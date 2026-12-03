@@ -1,12 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { build } from "esbuild";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
+import { loadCreateCua } from "./support.mjs";
 
 const root =
-  process.env.CUA_REFERENCE_ROOT ?? "/usr/lib/chatgpt/resources/cua_node";
+  process.env["CUA_REFERENCE_ROOT"] ?? "/usr/lib/chatgpt/resources/cua_node";
 const bindingPath = `${root}/lib/node_modules/@oai/cua/dist/lib/js/oai_js_cua/src/tinysky_alt/bind_linux_app.js`;
+/**
+ * @param {unknown} value
+ * @returns {unknown}
+ */
 const normalize = (value) =>
   value instanceof Uint8Array
     ? [...value]
@@ -16,36 +20,47 @@ const normalize = (value) =>
         )
       : value;
 
+/**
+ * Call an API method by name, as agent code may.
+ * @param {object} app
+ * @param {string} method
+ * @param {unknown[]} args
+ * @returns {Promise<unknown>}
+ */
+async function callMethod(app, method, args) {
+  /** @type {unknown} */
+  const fn = Reflect.get(app, method);
+  if (typeof fn !== "function") throw new Error(`${method} is not a method`);
+  return await Reflect.apply(fn, app, args);
+}
+
 test(
   "same native app inputs produce the reference observations, return values and validation errors",
   {
     skip: !existsSync(bindingPath),
   },
   async (t) => {
-    const source = await build({
-      entryPoints: [fileURLToPath(new URL("../src/api.ts", import.meta.url))],
-      bundle: true,
-      write: false,
-      format: "esm",
-      platform: "node",
-    });
-    const { createCua } = await import(
-      `data:text/javascript;base64,${Buffer.from(source.outputFiles[0].text).toString("base64")}`
-    );
+    const createCua = await loadCreateCua();
     const { bind_linux_app } = await import(pathToFileURL(bindingPath).href);
     const bytes = Uint8Array.from([1, 2, 3]);
     const text = "0 frame Example";
+    /** @type {object[]} */
     let emitted = [];
+    /**
+     * @param {unknown} value
+     * @param {string} [name]
+     */
     const write = (value, name) => {
       emitted.push({ value, name });
     };
+    /** @param {Uint8Array} value */
     const emitImage = async (value) => {
       emitted.push({ image: [...value] });
     };
-    const previous = globalThis.nodeRepl;
-    globalThis.nodeRepl = { write, emitImage };
+    const previous = Reflect.get(globalThis, "nodeRepl");
+    Reflect.set(globalThis, "nodeRepl", { write, emitImage });
     t.after(() => {
-      globalThis.nodeRepl = previous;
+      Reflect.set(globalThis, "nodeRepl", previous);
     });
     const window = { id: 42 };
     const sky = {
@@ -56,17 +71,22 @@ test(
         screenshots: [{ bytes }],
       }),
       type_characters: async () => 2,
+      ...Object.fromEntries(
+        [
+          "click",
+          "drag",
+          "scroll",
+          "type_text",
+          "press_key",
+          "perform_secondary_action",
+        ].map((method) => [method, async () => undefined]),
+      ),
     };
-    for (const method of [
-      "click",
-      "drag",
-      "scroll",
-      "type_text",
-      "press_key",
-      "perform_secondary_action",
-    ])
-      sky[method] = async () => undefined;
     const reference = bind_linux_app(sky, window);
+    /**
+     * @param {string} op
+     * @param {Record<string, unknown>} [args]
+     */
     const native = async (op, args = {}) => {
       if (op === "windows") return { items: [window] };
       if (op === "bind") return { identity: "window" };
@@ -88,7 +108,7 @@ test(
               line: "frame Example",
             },
           ],
-          ...(args.image
+          ...(args["image"]
             ? {
                 image: Buffer.from(bytes).toString("base64"),
                 width: 1,
@@ -104,7 +124,8 @@ test(
     const actual = await createCua(native, write, emitImage).getApp({
       windowId: 42,
     });
-    for (const [method, args] of [
+    /** @type {[string, unknown[]][]} */
+    const calls = [
       ["getAXState", []],
       ["getAXState", [{ emit: false }]],
       ["getScreenshot", []],
@@ -135,13 +156,21 @@ test(
           [30, 40],
         ],
       ],
-    ]) {
+    ];
+    for (const [method, args] of calls) {
+      /** @param {object} app */
       async function observe(app) {
         emitted = [];
         try {
-          return { value: normalize(await app[method](...args)), emitted };
+          return {
+            value: normalize(await callMethod(app, method, args)),
+            emitted,
+          };
         } catch (error) {
-          return { error: error.message, emitted };
+          return {
+            error: error instanceof Error ? error.message : String(error),
+            emitted,
+          };
         }
       }
       const expected = await observe(reference);

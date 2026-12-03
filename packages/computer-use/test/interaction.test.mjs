@@ -1,110 +1,68 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn, execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import {
-  mkdtemp,
-  mkdir,
-  readFile,
-  readdir,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import {
+  DESKTOP,
+  SERVER,
+  definedEnvironment,
+  desktopEnvironment as environment,
+  hasPyQt,
+  output,
+} from "./support.mjs";
 
-const desktop = !!process.env.OPENCURIA_CUA_DESKTOP_TEST;
-const chrome = process.env.CUA_TEST_CHROME ?? "/opt/google/chrome/chrome";
-const output = (result) =>
-  result.content
-    .filter((block) => block.type === "text")
-    .map((block) => block.text)
-    .join("\n");
+/** @typedef {import("node:test").TestContext} TestContext */
+/** @typedef {NodeJS.ProcessEnv} Environment */
+
+const desktop = DESKTOP;
+const chrome = process.env["CUA_TEST_CHROME"] ?? "/opt/google/chrome/chrome";
+/** @param {string} name */
 const fixture = (name) =>
   fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
 
-async function environment() {
-  const values = { ...process.env, NO_AT_BRIDGE: "0" };
-  if (!values.DBUS_SESSION_BUS_ADDRESS) {
-    for (const pid of await readdir("/proc")) {
-      if (!/^\d+$/.test(pid)) continue;
-      try {
-        if (
-          !(await readFile(`/proc/${pid}/cmdline`, "utf8")).startsWith(
-            "xfce4-session\0",
-          )
-        )
-          continue;
-        const session = Object.fromEntries(
-          (await readFile(`/proc/${pid}/environ`, "utf8"))
-            .split("\0")
-            .filter((v) => v.includes("="))
-            .map((v) => [
-              v.slice(0, v.indexOf("=")),
-              v.slice(v.indexOf("=") + 1),
-            ]),
-        );
-        if (
-          session.DISPLAY === values.DISPLAY &&
-          session.DBUS_SESSION_BUS_ADDRESS
-        ) {
-          values.DBUS_SESSION_BUS_ADDRESS = session.DBUS_SESSION_BUS_ADDRESS;
-          break;
-        }
-      } catch {}
-    }
-  }
-  for (const property of ["IsEnabled", "ScreenReaderEnabled"]) {
-    execFileSync(
-      "gdbus",
-      [
-        "call",
-        "--session",
-        "--dest",
-        "org.a11y.Bus",
-        "--object-path",
-        "/org/a11y/bus",
-        "--method",
-        "org.freedesktop.DBus.Properties.Set",
-        "org.a11y.Status",
-        property,
-        "<true>",
-      ],
-      { env: values, timeout: 5000 },
-    );
-  }
-  return values;
-}
-
-// Deployed servers inherit the runner's session bus, not the desktop's; the
-// driver must find the desktop session and its accessibility bus itself.
+/**
+ * Deployed servers inherit the runner's session bus, not the desktop's; the
+ * driver must find the desktop session and its accessibility bus itself.
+ * @param {Environment} values
+ */
 const serverBus = (values) => {
-  const runnerBus = `/run/user/${process.getuid()}/bus`;
+  const runnerBus = `/run/user/${String(process.getuid?.())}/bus`;
   return existsSync(runnerBus)
     ? `unix:path=${runnerBus}`
-    : values.DBUS_SESSION_BUS_ADDRESS;
+    : values["DBUS_SESSION_BUS_ADDRESS"];
 };
 
+/**
+ * @param {TestContext} t
+ * @param {Environment} values
+ */
 async function session(t, values) {
   const client = new Client({ name: "cua-interaction", version: "1" });
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
-      args: [fileURLToPath(new URL("../dist/server.js", import.meta.url))],
-      env: {
-        PATH: process.env.PATH,
-        DISPLAY: values.DISPLAY,
-        XAUTHORITY: values.XAUTHORITY ?? "/root/.Xauthority",
+      args: [SERVER],
+      env: definedEnvironment({
+        PATH: process.env["PATH"],
+        DISPLAY: values["DISPLAY"],
+        XAUTHORITY: values["XAUTHORITY"] ?? "/root/.Xauthority",
         DBUS_SESSION_BUS_ADDRESS: serverBus(values),
         OPENCURIA_CUA_SESSION_ID: "interaction",
         OPENCURIA_CUA_TURN_ID: "interaction",
-      },
+      }),
       stderr: "pipe",
     }),
   );
   t.after(() => client.close());
+  /**
+   * @param {string} code
+   * @param {{ error?: boolean }} [options]
+   */
   return async (code, { error = false } = {}) => {
     const result = await client.callTool({
       name: "js",
@@ -115,6 +73,13 @@ async function session(t, values) {
   };
 }
 
+/**
+ * Start a program in its own process group, ended with the test.
+ * @param {TestContext} t
+ * @param {string} command
+ * @param {string[]} args
+ * @param {Environment} values
+ */
 function launch(t, command, args, values) {
   const child = spawn(command, args, {
     env: values,
@@ -122,13 +87,22 @@ function launch(t, command, args, values) {
     stdio: "ignore",
   });
   t.after(() => {
+    if (child.pid === undefined) return;
     try {
       process.kill(-child.pid, "SIGTERM");
-    } catch {}
+    } catch {
+      // The program already ended.
+    }
   });
   return child;
 }
 
+/**
+ * @param {TestContext} t
+ * @param {Environment} values
+ * @param {string} page
+ * @param {string} windowClass
+ */
 async function chromeWindow(t, values, page, windowClass) {
   const profile = await mkdtemp(`${tmpdir()}/opencuria-cua-chrome-`);
   t.after(() =>
@@ -163,7 +137,7 @@ test(
   { skip: !desktop || !existsSync(chrome), timeout: 180000 },
   async (t) => {
     const values = await environment();
-    const windowClass = `CuaForm${process.pid}`;
+    const windowClass = `CuaForm${String(process.pid)}`;
     await chromeWindow(t, values, "web/form.html", windowClass);
     const js = await session(t, values);
     await js(
@@ -235,7 +209,7 @@ test(
     await writeFile(`${folder}/a/shot2.png`, "PNG22");
     await writeFile(`${folder}/b/Datei mit Leerzeichen.txt`, "Ünïcödé");
     await writeFile(`${folder}/b/notes.txt`, "hello!");
-    const windowClass = `CuaUpload${process.pid}`;
+    const windowClass = `CuaUpload${String(process.pid)}`;
     await chromeWindow(t, values, "web/upload.html", windowClass);
     const js = await session(t, values);
     await js(
@@ -260,6 +234,7 @@ test(
 
 // Common web patterns, written the way an agent uses the API. Each pattern
 // logs "OK: …" into the page when it worked.
+/** @param {string} text */
 const ok = (text) =>
   `await web.waitFor({ role: 'listitem', name: ${JSON.stringify("OK: " + text)} }, { timeoutMs: 8000 });`;
 const widgetScenarios = [
@@ -403,7 +378,7 @@ test(
   { skip: !desktop || !existsSync(chrome), timeout: 300000 },
   async (t) => {
     const values = await environment();
-    const windowClass = `CuaWidgets${process.pid}`;
+    const windowClass = `CuaWidgets${String(process.pid)}`;
     await chromeWindow(t, values, "web/widgets.html", windowClass);
     const js = await session(t, values);
     await js(
@@ -422,15 +397,9 @@ for (const toolkit of ["GTK", "Qt"]) {
     `real ${toolkit}: a whole form by queries, layout contexts and its file dialog`,
     { skip: !desktop, timeout: 120000 },
     async (t) => {
-      if (toolkit === "Qt") {
-        try {
-          execFileSync("/usr/bin/python3", ["-c", "import PyQt5"], {
-            stdio: "ignore",
-          });
-        } catch {
-          t.skip("Install python3-pyqt5");
-          return;
-        }
+      if (toolkit === "Qt" && !hasPyQt()) {
+        t.skip("Install python3-pyqt5");
+        return;
       }
       const values = await environment();
       const folder = await mkdtemp(`${tmpdir()}/opencuria-cua-${toolkit}-`);
@@ -438,7 +407,7 @@ for (const toolkit of ["GTK", "Qt"]) {
       await writeFile(`${folder}/one.txt`, "1");
       await mkdir(`${folder}/other`);
       await writeFile(`${folder}/other/two.txt`, "2");
-      const title = `OpenCuria ${toolkit} form ${process.pid}`;
+      const title = `OpenCuria ${toolkit} form ${String(process.pid)}`;
       const result = `${folder}/result.json`;
       launch(
         t,

@@ -1,18 +1,21 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { build } from "esbuild";
-import { fileURLToPath } from "node:url";
+import { loadCreateCua } from "./support.mjs";
 
-const source = await build({
-  entryPoints: [fileURLToPath(new URL("../src/api.ts", import.meta.url))],
-  bundle: true,
-  write: false,
-  format: "esm",
-  platform: "node",
-});
-const { createCua } = await import(
-  `data:text/javascript;base64,${Buffer.from(source.outputFiles[0].text).toString("base64")}`
-);
+const createCua = await loadCreateCua();
+
+/** @typedef {{ id: number; app: string; title: string; window_type?: string }} Window */
+/** @typedef {{ id: string; displayName: string; windows?: Window[] }} App */
+/** @typedef {ReturnType<typeof node>} Node */
+/** @typedef {Record<string, unknown>} Args */
+/**
+ * @typedef {object} FakeState
+ * @property {Window[]} windows
+ * @property {Node[]} nodes
+ * @property {number} reads
+ * @property {[string, string][]} failures
+ * @property {((state: FakeState) => void) | undefined} onRead
+ */
 
 const ROLES = [
   "push button",
@@ -25,11 +28,17 @@ const ROLES = [
   "dialog",
   "text",
 ];
+/**
+ * @param {number} id
+ * @param {string} line
+ * @param {{ role?: string; name?: string; parent?: number; depth?: number; value?: string; context?: string; states?: string[]; actions?: string[] }} [extra]
+ */
 const node = (id, line, extra = {}) => {
   const role =
     extra.role ??
     ROLES.find((candidate) => line.startsWith(`${candidate} `)) ??
-    line.split(" ")[0];
+    line.split(" ")[0] ??
+    "";
   const name =
     extra.name ??
     line
@@ -37,28 +46,93 @@ const node = (id, line, extra = {}) => {
       .replace(/^ \([^)]*\)/, "")
       .replace(/,.*$/, "")
       .trim();
+  const fields = {
+    /** @type {number | null} */
+    parent: null,
+    depth: 1,
+    value: "",
+    context: "",
+    states: ["enabled"],
+    /** @type {string[]} */
+    actions: [],
+    ...extra,
+  };
   return {
     id,
-    parent: extra.parent ?? null,
-    depth: extra.depth ?? 1,
+    parent: fields.parent,
+    depth: fields.depth,
     role,
     name,
-    value: extra.value ?? "",
+    value: fields.value,
     description: "",
-    context: extra.context ?? "",
-    states: extra.states ?? ["enabled"],
-    actions: extra.actions ?? [],
+    context: fields.context,
+    states: fields.states,
+    actions: fields.actions,
     line,
   };
 };
 
+/**
+ * Replies of the fake driver per operation.
+ * @param {FakeState} state
+ * @param {App[]} apps
+ * @returns {Map<string, (args: Args) => Args>}
+ */
+function fakeReplies(state, apps) {
+  /** @type {[string, (args: Args) => Args][]} */
+  const entries = [
+    ["windows", () => ({ items: state.windows })],
+    ["apps", () => ({ items: apps })],
+    [
+      "launch_app",
+      () => {
+        state.windows = [
+          ...state.windows,
+          { id: 9, app: "Mousepad", title: "Untitled - Mousepad" },
+        ];
+        return {};
+      },
+    ],
+    ["bind", (args) => ({ identity: `bound-${String(args["windowId"])}` })],
+    [
+      "state",
+      (args) => {
+        state.reads++;
+        if (state.onRead) state.onRead(state);
+        const result = { source: "at_spi", nodes: state.nodes };
+        if (args["image"])
+          Object.assign(result, {
+            image: Buffer.from([1, 2]).toString("base64"),
+            width: 2,
+            height: 1,
+            scale: 1,
+            region: null,
+          });
+        return result;
+      },
+    ],
+    ["set_value", (args) => ({ value: args["value"] })],
+    [
+      "choose_files",
+      (args) => ({ files: [args["paths"]].flat(), dialog: "Open Files" }),
+    ],
+    ["drop_files", (args) => ({ files: [args["paths"]].flat() })],
+    ["bounds", () => ({ x: 1, y: 2, width: 3, height: 4 })],
+  ];
+  return new Map(entries);
+}
+
+/** @param {{ windows?: Window[]; apps?: App[]; nodes?: Node[] }} [options] */
 function fake({
   windows = [{ id: 5, app: "Chrome", title: "Form - Chrome" }],
   apps = [],
   nodes,
 } = {}) {
+  /** @type {[string, Args][]} */
   const calls = [];
+  /** @type {string[]} */
   const output = [];
+  /** @type {FakeState} */
   const state = {
     windows,
     nodes: nodes ?? [
@@ -73,45 +147,27 @@ function fake({
     ],
     reads: 0,
     failures: [],
+    onRead: undefined,
   };
+  const replies = fakeReplies(state, apps);
+  /**
+   * @param {string} op
+   * @param {Args} [args]
+   */
   const native = async (op, args = {}) => {
     calls.push([op, args]);
-    if (state.failures.length && state.failures[0][0] === op)
-      throw new Error(state.failures.shift()[1]);
-    if (op === "windows") return { items: state.windows };
-    if (op === "apps") return { items: apps };
-    if (op === "launch_app") {
-      state.windows = [
-        ...state.windows,
-        { id: 9, app: "Mousepad", title: "Untitled - Mousepad" },
-      ];
-      return {};
+    const failure = state.failures[0];
+    if (failure && failure[0] === op) {
+      state.failures.shift();
+      throw new Error(failure[1]);
     }
-    if (op === "bind") return { identity: `bound-${args.windowId}` };
-    if (op === "state") {
-      state.reads++;
-      if (state.onRead) state.onRead(state);
-      const result = { source: "at_spi", nodes: state.nodes };
-      if (args.image)
-        Object.assign(result, {
-          image: Buffer.from([1, 2]).toString("base64"),
-          width: 2,
-          height: 1,
-          scale: 1,
-          region: null,
-        });
-      return result;
-    }
-    if (op === "set_value") return { value: args.value };
-    if (op === "choose_files")
-      return { files: [].concat(args.paths), dialog: "Open Files" };
-    if (op === "drop_files") return { files: [].concat(args.paths) };
-    if (op === "bounds") return { x: 1, y: 2, width: 3, height: 4 };
-    return {};
+    return (replies.get(op) ?? (() => ({})))(args);
   };
   const cua = createCua(
     native,
-    (value) => output.push(String(value)),
+    (value) => {
+      output.push(String(value));
+    },
     async () => {
       output.push("[image]");
     },
@@ -121,6 +177,14 @@ function fake({
     calls,
     output,
     state,
+    /** The argument `key` of the last driver call. @param {string} key */
+    arg: (key) => {
+      const call = calls.at(-1);
+      assert.ok(call);
+      return call[1][key];
+    },
+    /** The last text the API wrote. */
+    last: () => output.at(-1) ?? "",
     printed: () =>
       output.filter((text) => !text.startsWith("## Computer Use")).join(""),
   };
@@ -154,7 +218,7 @@ test("getApp finds windows by name, explains ambiguity and launches installed ap
   assert.ok(
     launch.calls.some(
       ([op, args]) =>
-        op === "launch_app" && args.app === "org.xfce.mousepad.desktop",
+        op === "launch_app" && args["app"] === "org.xfce.mousepad.desktop",
     ),
   );
   // A title names an existing window: no launch could produce it.
@@ -202,7 +266,7 @@ test("getApp finds windows by name, explains ambiguity and launches installed ap
 });
 
 test("queries resolve to operable controls, prefer exact names and report ambiguity", async () => {
-  const { cua, calls } = fake();
+  const { cua, calls, arg } = fake();
   const app = await cua.getApp("Chrome", { emit: false });
   await app.setValue({ name: "Keywords" }, "äöü");
   assert.deepEqual(calls.at(-1), [
@@ -210,11 +274,11 @@ test("queries resolve to operable controls, prefer exact names and report ambigu
     { windowId: 5, identity: "bound-5", elementId: 3, value: "äöü" },
   ]);
   await app.click({ role: "button", name: "Save" });
-  assert.equal(calls.at(-1)[1].elementId, 4);
+  assert.equal(arg("elementId"), 4);
   await app.click({ role: "button", name: "save", index: 1 });
-  assert.equal(calls.at(-1)[1].elementId, 5);
+  assert.equal(arg("elementId"), 5);
   await app.click("Save draft");
-  assert.equal(calls.at(-1)[1].elementId, 5);
+  assert.equal(arg("elementId"), 5);
   await assert.rejects(
     app.click({ role: "button" }),
     /2 elements match \{role:"button"\}[\s\S]*4 push button Save/,
@@ -224,10 +288,10 @@ test("queries resolve to operable controls, prefer exact names and report ambigu
     /No element matches \{name:"Missing"\} after 0 ms/,
   );
   await app.click([10, 20], { key: "shift" });
-  assert.deepEqual(calls.at(-1)[1].coordinates, [10, 20]);
+  assert.deepEqual(arg("coordinates"), [10, 20]);
   // A RegExp role also covers the toolkit roles behind common names.
   await app.setValue({ role: /textbox|search/, name: "Keywords" }, "x");
-  assert.equal(calls.at(-1)[1].elementId, 3);
+  assert.equal(arg("elementId"), 3);
 });
 
 test("menus and popovers do not make an app name ambiguous", async () => {
@@ -246,7 +310,7 @@ test("menus and popovers do not make an app name ambiguous", async () => {
 });
 
 test("of several matches the exact, operable one with content wins", async () => {
-  const { cua, calls } = fake({
+  const { cua, arg } = fake({
     nodes: [
       node(1, "frame Writer", { depth: 0, name: "Writer" }),
       node(2, "menu Formatting Mark", {
@@ -262,11 +326,11 @@ test("of several matches the exact, operable one with content wins", async () =>
   });
   const app = await cua.getApp("Chrome", { emit: false });
   await app.click({ role: "menu", name: "Format" });
-  assert.equal(calls.at(-1)[1].elementId, 4);
+  assert.equal(arg("elementId"), 4);
 });
 
 test("an app bound by name follows a replaced window", async () => {
-  const { cua, calls, state, output } = fake();
+  const { cua, state, output, arg } = fake();
   const app = await cua.getApp("Chrome", { emit: false });
   state.windows = [{ id: 8, app: "Chrome", title: "Form - Chrome" }];
   state.failures.push([
@@ -275,7 +339,7 @@ test("an app bound by name follows a replaced window", async () => {
   ]);
   await app.click({ role: "button", name: "Save" });
   assert.equal(app.windowId, 8);
-  assert.equal(calls.at(-1)[1].windowId, 8);
+  assert.equal(arg("windowId"), 8);
   assert.match(output.join(""), /window was replaced; now bound to 8 Chrome/);
   const fixed = await fake().cua.getApp({ windowId: 5 }, { emit: false });
   assert.equal(fixed.windowId, 5);
@@ -296,29 +360,31 @@ test("getAXState prints changes after the first full tree, and everything on req
   const filler = Array.from({ length: 40 }, (_, index) =>
     node(100 + index, `text Paragraph ${index}`, { parent: 1, role: "static" }),
   );
-  const { cua, output, state } = fake();
+  const { cua, state, last } = fake();
   state.nodes = [...state.nodes, ...filler];
   const app = await cua.getApp("Chrome");
   assert.match(
-    output.at(-1),
+    last(),
     /^Accessibility source: at_spi\n1 frame Form\n\t2 text Keywords/,
   );
+  const [frame, keywords, , save] = state.nodes;
+  assert.ok(frame && keywords && save);
   state.nodes = [
-    state.nodes[0],
-    state.nodes[1],
+    frame,
+    keywords,
     node(3, "entry (settable) Keywords, Value: neu", {
       parent: 1,
       value: "neu",
       states: ["editable"],
     }),
-    state.nodes[3],
+    save,
     node(6, "dialog Content Rights", { parent: 1 }),
     node(7, "push button Done", { parent: 6, depth: 2 }),
     ...filler,
   ];
   const full = await app.getAXState();
   assert.match(full, /^Accessibility source: at_spi\n1 frame Form/);
-  const printed = output.at(-1);
+  const printed = last();
   assert.match(printed, /changes since the previous state/);
   assert.match(printed, /~ 3 entry \(settable\) Keywords, Value: neu/);
   assert.match(
@@ -327,9 +393,9 @@ test("getAXState prints changes after the first full tree, and everything on req
   );
   assert.match(printed, /- 5 push button Save draft/);
   await app.getAXState();
-  assert.match(output.at(-1), /No changes since the previous state/);
+  assert.match(last(), /No changes since the previous state/);
   await app.getAXState({ disableDiffing: true });
-  assert.match(output.at(-1), /^Accessibility source: at_spi\n1 frame Form/);
+  assert.match(last(), /^Accessibility source: at_spi\n1 frame Form/);
 });
 
 test("large trees are cut at a line with a notice; return values stay complete", async () => {
@@ -341,25 +407,25 @@ test("large trees are cut at a line with a notice; return values stay complete",
         role: "static",
       }),
     );
-  const { cua, output } = fake({ nodes });
+  const { cua, last } = fake({ nodes });
   const app = await cua.getApp("Chrome", { emit: false });
   const full = await app.getAXState();
   assert.equal(full.split("\n").length, 3000);
-  assert.ok(Buffer.byteLength(output.at(-1)) <= 32 * 1024 + 1);
-  assert.match(output.at(-1), /\[Showing \d+ of 2999 lines \(output limit\)/);
+  assert.ok(Buffer.byteLength(last()) <= 32 * 1024 + 1);
+  assert.match(last(), /\[Showing \d+ of 2999 lines \(output limit\)/);
 });
 
 test("find prints only matches; waitFor waits for appearance and disappearance", async () => {
-  const { cua, output, state } = fake();
+  const { cua, state, last } = fake();
   const app = await cua.getApp("Chrome", { emit: false });
   const found = await app.find({ role: "button" });
   assert.deepEqual(
     found.map((item) => item.id),
     [4, 5],
   );
-  assert.equal(output.at(-1), "4 push button Save\n5 push button Save draft");
+  assert.equal(last(), "4 push button Save\n5 push button Save draft");
   assert.deepEqual(await app.find("nothing"), []);
-  assert.match(output.at(-1), /No element matches "nothing"/);
+  assert.match(last(), /No element matches "nothing"/);
   state.onRead = (current) => {
     if (current.reads === 4)
       current.nodes = [
@@ -368,7 +434,7 @@ test("find prints only matches; waitFor waits for appearance and disappearance",
       ];
   };
   const saved = await app.waitFor("Saved", { timeoutMs: 3000 });
-  assert.equal(saved.id, 8);
+  assert.equal(saved?.id, 8);
   state.onRead = (current) => {
     current.nodes = current.nodes.filter((item) => item.id !== 8);
   };
@@ -376,7 +442,7 @@ test("find prints only matches; waitFor waits for appearance and disappearance",
     await app.waitFor("Saved", { gone: true, timeoutMs: 3000 }),
     undefined,
   );
-  assert.match(output.at(-1), /Gone: "Saved"/);
+  assert.match(last(), /Gone: "Saved"/);
   state.onRead = undefined;
   await assert.rejects(
     app.waitFor("Never", { timeoutMs: 300 }),
@@ -388,11 +454,13 @@ test("waitFor re-reads the whole tree about once per second for toolkits without
   const { cua, calls } = fake();
   const app = await cua.getApp("Chrome", { emit: false });
   await assert.rejects(app.waitFor("Never", { timeoutMs: 1300 }));
-  assert.ok(calls.some(([op, args]) => op === "state" && args.fresh === true));
+  assert.ok(
+    calls.some(([op, args]) => op === "state" && args["fresh"] === true),
+  );
 });
 
 test("files, screenshots and bounds pass their targets to the driver", async () => {
-  const { cua, calls, output } = fake();
+  const { cua, arg, last } = fake();
   const app = await cua.getApp("Chrome", { emit: false });
   assert.deepEqual(
     await app.chooseFiles(["/a.png", "/b.png"], {
@@ -400,16 +468,16 @@ test("files, screenshots and bounds pass their targets to the driver", async () 
     }),
     { files: ["/a.png", "/b.png"], dialog: "Open Files" },
   );
-  assert.equal(calls.at(-1)[1].triggerElementId, 4);
-  assert.match(output.at(-1), /Chose 2 file\(s\) in “Open Files”/);
+  assert.equal(arg("triggerElementId"), 4);
+  assert.match(last(), /Chose 2 file\(s\) in “Open Files”/);
   await app.dropFiles("/a.png", { name: "Keywords", role: "entry" });
-  assert.equal(calls.at(-1)[1].elementId, 3);
+  assert.equal(arg("elementId"), 3);
   await app.getScreenshot({
     region: { role: "button", name: "Save draft" },
     maxDimension: 800,
   });
-  assert.equal(calls.at(-1)[1].region, 5);
-  assert.equal(calls.at(-1)[1].maxDimension, 800);
+  assert.equal(arg("region"), 5);
+  assert.equal(arg("maxDimension"), 800);
   assert.deepEqual(await app.getBounds("Save draft"), {
     x: 1,
     y: 2,

@@ -2,15 +2,20 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
-import { pathToFileURL, fileURLToPath } from "node:url";
+import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { SERVER, definedEnvironment } from "./support.mjs";
 
 const referenceRoot =
-  process.env.CUA_REFERENCE_ROOT ?? "/usr/lib/chatgpt/resources/cua_node";
+  process.env["CUA_REFERENCE_ROOT"] ?? "/usr/lib/chatgpt/resources/cua_node";
 const png =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
 
+/**
+ * @param {import("node:test").TestContext} t
+ * @param {boolean} reference
+ */
 async function connect(t, reference) {
   const client = new Client({ name: "cua-compatibility", version: "1" });
   const transport = reference
@@ -19,24 +24,24 @@ async function connect(t, reference) {
         args: [
           `${referenceRoot}/lib/node_modules/@oai/cua-repl/bin/cua-repl.mjs`,
         ],
-        env: {
-          PATH: process.env.PATH,
+        env: definedEnvironment({
+          PATH: process.env["PATH"],
           NODE_REPL_NODE_PATH: `${referenceRoot}/bin/node`,
           CUA_REPL_NODE_REPL_PATH: `${referenceRoot}/bin/node_repl`,
           CUA_REPL_ENABLED_SURFACES: "computer",
           NODE_REPL_JS_BANNER: "",
           NODE_REPL_DISABLE_ANALYTICS: "1",
           NODE_REPL_TRUSTED_SERVICES: "{}",
-        },
+        }),
       }
     : {
         command: process.execPath,
-        args: [fileURLToPath(new URL("../dist/server.js", import.meta.url))],
-        env: {
-          PATH: process.env.PATH,
+        args: [SERVER],
+        env: definedEnvironment({
+          PATH: process.env["PATH"],
           OPENCURIA_CUA_SESSION_ID: "parity",
           OPENCURIA_CUA_TURN_ID: "parity",
-        },
+        }),
       };
   await client.connect(
     new StdioClientTransport({ ...transport, stderr: "pipe" }),
@@ -81,6 +86,7 @@ test(
       "nodeRepl.write(retained);",
     ];
     for (const code of inputs) {
+      /** @param {Client} client */
       const call = (client) =>
         client.callTool({ name: "js", arguments: { code } });
       const [expected, result] = await Promise.all([

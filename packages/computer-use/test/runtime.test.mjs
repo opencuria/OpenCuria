@@ -2,8 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { fileURLToPath } from "node:url";
+import {
+  SERVER,
+  definedEnvironment,
+  imageBlocks,
+  output as text,
+} from "./support.mjs";
 
+/** @param {import("node:test").TestContext} t */
 async function runtime(t) {
   const client = new Client({
     name: "computer-use-contract-test",
@@ -11,24 +17,18 @@ async function runtime(t) {
   });
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: [fileURLToPath(new URL("../dist/server.js", import.meta.url))],
-    env: {
-      PATH: process.env.PATH,
+    args: [SERVER],
+    env: definedEnvironment({
+      PATH: process.env["PATH"],
       OPENCURIA_CUA_SESSION_ID: "test-session",
       OPENCURIA_CUA_TURN_ID: "test-turn",
-    },
+    }),
     stderr: "pipe",
   });
   await client.connect(transport);
   t.after(() => client.close());
   return client;
 }
-
-const text = (result) =>
-  result.content
-    .filter((item) => item.type === "text")
-    .map((item) => item.text)
-    .join("\n");
 
 test("exposes bounded JS/reset and internal lifecycle schemas", async (t) => {
   const client = await runtime(t);
@@ -37,8 +37,10 @@ test("exposes bounded JS/reset and internal lifecycle schemas", async (t) => {
     result.tools.map((tool) => tool.name),
     ["js", "js_reset", "turn_ended"],
   );
-  assert.equal(result.tools[0].annotations, undefined);
-  assert.deepEqual(result.tools[2]._meta.ui.visibility, []);
+  assert.equal(result.tools[0]?.annotations, undefined);
+  const ui = result.tools[2]?._meta?.["ui"];
+  assert.ok(typeof ui === "object" && ui !== null && "visibility" in ui);
+  assert.deepEqual(ui.visibility, []);
 });
 
 test("retains lexical state and top-level await, then resets bindings", async (t) => {
@@ -87,7 +89,7 @@ test("reference text channels and console formatting remain stable without the r
     { type: "text", text: "hello 2\nlast" },
   ]);
   assert.equal(
-    typeof result._meta["codex/nodeReplExecutionDurationMs"],
+    typeof result._meta?.["codex/nodeReplExecutionDurationMs"],
     "number",
   );
   assert.equal(result.structuredContent, undefined);
@@ -125,10 +127,7 @@ test("images beyond the limit are left out without ending the call or its state"
     },
   });
   assert.equal(result.isError, false);
-  assert.equal(
-    result.content.filter((item) => item.type === "image").length,
-    2,
-  );
+  assert.equal(imageBlocks(result).length, 2);
   assert.match(text(result), /Image omitted/);
   assert.match(text(result), /done/);
   assert.equal(
@@ -179,15 +178,29 @@ test("syntax errors preserve bindings and say that nothing ran; infinite code is
   );
 });
 
+/**
+ * @param {string} turn
+ * @param {Record<string, unknown>} [extra]
+ */
 const meta = (turn, extra = {}) => ({
   "opencuria/context": { session_id: "test-session", turn_id: turn, ...extra },
 });
+/**
+ * @param {Client} client
+ * @param {string} code
+ * @param {string} turn
+ * @param {Record<string, unknown>} [extra]
+ */
 const run = (client, code, turn, extra) =>
   client.callTool({
     name: "js",
     arguments: { code },
     _meta: meta(turn, extra),
   });
+/**
+ * @param {Client} client
+ * @param {string} turn
+ */
 const end = (client, turn, reason = "Stop", session = "test-session") =>
   client.callTool({
     name: "turn_ended",

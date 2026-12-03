@@ -47,7 +47,9 @@ for (const input of Object.keys(bundled.metafile.inputs)) {
         packages.add(directory);
         break;
       }
-    } catch {}
+    } catch {
+      // No package.json here: keep walking up.
+    }
     directory = path.dirname(directory);
   }
 }
@@ -59,7 +61,7 @@ for (const directory of [...packages].sort()) {
     await readFile(path.join(directory, "package.json"), "utf8"),
   );
   const licenses = (await readdir(directory)).filter((name) =>
-    /^(licen[sc]e|copying|notice)([.\-]|$)/i.test(name),
+    /^(licen[sc]e|copying|notice)([.-]|$)/i.test(name),
   );
   for (const name of licenses) {
     notices.push(
@@ -70,6 +72,7 @@ for (const directory of [...packages].sort()) {
     throw new Error(`Missing license notice for ${pkg.name}`);
 }
 await writeFile(path.join(output, "NOTICES.txt"), notices.join("\n\n"));
+/** @type {Record<string, string>} */
 const files = {};
 for (const name of ["server.js", "worker.js", ...driver, "NOTICES.txt"]) {
   files[name] = createHash("sha256")
