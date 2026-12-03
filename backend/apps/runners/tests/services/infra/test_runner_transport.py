@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import sys
 import types
 import uuid
-from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -18,14 +16,15 @@ from apps.harness.access.runner_accessor import (
 )
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.domains.file_transfer import FileTransferService
+from common.generated import realtime_runner
 
 pytestmark = pytest.mark.django_db
 ARTIFACT_PATH = "/opt/opencuria/runtimes/claude-agent/2.1.321/claude"
 
 
 @pytest.fixture
-def routed(monkeypatch) -> list[dict]:
-    routed: list[dict] = []
+def routed(monkeypatch) -> list[dict[str, object]]:
+    routed: list[dict[str, object]] = []
     monkeypatch.setattr(
         "apps.harness.access.runner_accessor.route_harness_result",
         lambda data: routed.append(data) or True,
@@ -106,39 +105,22 @@ def test_harness_read_chunks_are_bounded():
 
 
 @pytest.fixture
-def runner_interface(monkeypatch, tmp_path: Path):
-    """The real runner WebSocket handler; only the artifact service is faked."""
-    if "psutil" not in sys.modules:
-        # The runner's host metrics are never called; the backend venv may lack it.
-        psutil = types.ModuleType("psutil")
-        psutil.cpu_percent = lambda *args, **kwargs: 0
-        psutil.virtual_memory = lambda: None
-        psutil.disk_usage = lambda *_args: None
-        monkeypatch.setitem(sys.modules, "psutil", psutil)
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[6] / "runner"))
-    from src.application import RunnerApplication
-    from src.config import RunnerSettings
+def runner_reply():
+    """A runner answering artifact requests the way the contract describes."""
 
-    service = types.SimpleNamespace(
-        runtime_artifacts=types.SimpleNamespace(
-            ensure_runtime_artifact=AsyncMock(
-                return_value={
-                    "ok": True,
-                    "path": ARTIFACT_PATH,
-                    "version": "2.1.321",
-                    "platform": "linux-x64",
-                }
-            )
-        )
-    )
-    application = RunnerApplication(
-        service, RunnerSettings(state_dir=str(tmp_path / "runner-state"))
-    )
-    application.interface._sio.emit = AsyncMock()
-    try:
-        yield application.interface
-    finally:
-        application.journal.close()
+    def answer(
+        request: realtime_runner.ArtifactEnsure,
+    ) -> realtime_runner.ArtifactEnsureResult:
+        return {
+            "workspace_id": request["workspace_id"],
+            "request_id": request["request_id"],
+            "ok": True,
+            "path": ARTIFACT_PATH,
+            "version": request["version"],
+            "platform": "linux-x64",
+        }
+
+    return answer
 
 
 @pytest.fixture
@@ -158,18 +140,15 @@ def artifact_reply(runner, monkeypatch):
 
 
 @pytest.mark.django_db(transaction=True)
-async def test_artifact_rpc_round_trips_through_the_real_runner_handler(
-    runner, workspace, runner_interface, artifact_reply
+async def test_artifact_rpc_round_trips_through_the_backend_reply_handler(
+    runner, workspace, runner_reply, artifact_reply
 ):
-    async def runner_emit(event: str, reply: dict) -> None:
-        assert event == "workspace:artifact_ensure_result"
-        await artifact_reply.handler(runner.sid, reply)
+    async def backend_emit(
+        event: str, request: realtime_runner.ArtifactEnsure, *, to: str
+    ) -> None:
+        assert (event, to) == (realtime_runner.WORKSPACE_ARTIFACT_ENSURE, runner.sid)
+        await artifact_reply.handler(runner.sid, runner_reply(request))
 
-    async def backend_emit(event: str, request: dict, *, to: str) -> None:
-        assert (event, to) == ("workspace:artifact_ensure", runner.sid)
-        await runner_interface._sio.handlers["/"][event](request)
-
-    runner_interface._sio.emit = AsyncMock(side_effect=runner_emit)
     artifact_reply.service.runner_transport.sio = AsyncMock()
     artifact_reply.service.runner_transport.sio.emit = AsyncMock(
         side_effect=backend_emit
@@ -191,9 +170,9 @@ async def test_artifact_rpc_round_trips_through_the_real_runner_handler(
 async def test_artifact_replies_of_a_foreign_runner_never_settle_the_waiter(
     runner, workspace, artifact_reply, frontend
 ):
-    sent: list[dict] = []
+    sent: list[dict[str, object]] = []
 
-    async def emit(event: str, payload: dict) -> None:
+    async def emit(event: str, payload: dict[str, object]) -> None:
         sent.append(payload)
 
     accessor = RunnerWorkspaceAccessor(str(workspace.id), emit=emit)

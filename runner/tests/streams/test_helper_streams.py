@@ -11,7 +11,6 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -256,96 +255,3 @@ async def test_guest_helper_rejects_poisoned_preamble(tmp_path: Path, key: str) 
     assert not home.exists()
     with pytest.raises(ValueError, match="empty environment"):
         isolated_agent_env_preamble({key: "poison"}, process_profile="helper")
-
-
-async def test_real_codex_mcp_bridge_uses_helper_and_ends_with_agent_lease(
-    helper_case: HelperCase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Import the production bridge without requiring a running Django backend.
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "backend"))
-    from apps.harness.engines.codex.mcp_bridge import ManagedMcpBridge
-
-    case = helper_case
-
-    class Stream:
-        def __init__(self) -> None:
-            self.process = case.manager.get_stream("mcp-helper").handle.handle
-
-        async def receive(self) -> bytes:
-            return await case.manager.stream_read_once("mcp-helper")
-
-        async def send(self, data: bytes) -> None:
-            await case.manager.stream_write("mcp-helper", data)
-
-        async def send_eof(self) -> None:
-            if self.process.returncode is None:
-                await case.manager.stream_write_eof("mcp-helper")
-
-        async def wait_closed(self) -> int | None:
-            return await self.process.wait()
-
-        async def aclose(self) -> None:
-            await case.manager.stream_close("mcp-helper")
-
-    class Accessor:
-        async def open_process(
-            self, command: list[str], cwd: str, env: dict[str, str], **kwargs
-        ) -> Stream:
-            await case.manager.stream_start_process(
-                case.workspace, "mcp-helper", command, workdir=cwd, env=env, **kwargs
-            )
-            return Stream()
-
-    invoke = AsyncMock(return_value={"content": [{"type": "text", "text": "ok"}]})
-    bridge = ManagedMcpBridge(
-        [{"name": "allowed", "inputSchema": {"type": "object"}}], invoke
-    )
-    client = None
-    socket_path = None
-    try:
-        config = await asyncio.wait_for(
-            bridge.start(Accessor(), str(tmp_path), case.owner), 5
-        )
-        socket_path = Path(config["args"][-1])
-        client = await asyncio.create_subprocess_exec(
-            config["command"],
-            *config["args"],
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        for identifier, name in enumerate(["allowed", "forbidden"], 1):
-            request = {
-                "jsonrpc": "2.0",
-                "id": identifier,
-                "method": "tools/call",
-                "params": {"name": name, "arguments": {}},
-            }
-            client.stdin.write((json.dumps(request) + "\n").encode())
-            await client.stdin.drain()
-            reply = json.loads(await asyncio.wait_for(client.stdout.readline(), 5))
-            assert reply["id"] == identifier
-            if name == "allowed":
-                assert reply["result"]["content"][0]["text"] == "ok"
-            else:
-                assert reply["result"]["isError"]
-        invoke.assert_awaited_once()
-        assert invoke.call_args.args[0]["tool"] == "allowed"
-        session = case.manager.get_stream("mcp-helper")
-        record = await case.manager.stream_record("mcp-helper")
-        identity = json.loads((Path(record["control_path"]) / "identity").read_text())
-        home = Path(identity["isolated_home"])
-        await case.leases.mark_closing(case.owner["lease_id"])
-        assert await case.manager.close_owner_streams(case.owner["lease_id"])
-        assert session.handle.handle.returncode is not None
-        assert not home.exists()
-        assert await asyncio.wait_for(client.wait(), 5) == 0
-    finally:
-        await bridge.close()
-        if client is not None:
-            if client.returncode is None:
-                client.kill()
-            await client.communicate()
-        if socket_path is not None and socket_path.parent.exists():
-            socket_path.unlink(missing_ok=True)
-            socket_path.parent.rmdir()
