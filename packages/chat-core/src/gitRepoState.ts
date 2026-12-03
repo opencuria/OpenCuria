@@ -26,6 +26,32 @@ export function gitErrorMessage(error: unknown): string {
   return typeof error === "string" && error ? error : "Unknown error";
 }
 
+/** Loaded details follow the branch and HEAD their newer summaries report. */
+function detailsAtSummaries(
+  details: GitSnapshot["repoDetails"],
+  summaries: GitRepoSummary[],
+): GitSnapshot["repoDetails"] {
+  let next = details;
+  for (const summary of summaries) {
+    const detail = next[summary.path];
+    if (
+      !detail ||
+      (detail.currentBranch === summary.currentBranch &&
+        detail.headHash === summary.headHash)
+    )
+      continue;
+    next = {
+      ...next,
+      [summary.path]: {
+        ...detail,
+        currentBranch: summary.currentBranch,
+        headHash: summary.headHash,
+      },
+    };
+  }
+  return next;
+}
+
 export abstract class GitRepoState {
   protected snapshot: GitSnapshot = INITIAL_GIT_SNAPSHOT;
   private readonly listeners = new Set<() => void>();
@@ -91,44 +117,32 @@ export abstract class GitRepoState {
   }
 
   private applySummaries(next: GitRepoSummary[]): void {
-    let repoDetails = this.snapshot.repoDetails;
-    for (const summary of next) {
-      const detail = repoDetails[summary.path];
-      if (
-        detail &&
-        (detail.currentBranch !== summary.currentBranch ||
-          detail.headHash !== summary.headHash)
-      ) {
-        repoDetails = {
-          ...repoDetails,
-          [summary.path]: {
-            ...detail,
-            currentBranch: summary.currentBranch,
-            headHash: summary.headHash,
-          },
-        };
-      }
-    }
-    const previous = this.snapshot.repos.find(
-      (repo) => repo.id === this.snapshot.selectedRepoId,
-    );
-    const selected =
-      next.find((repo) => repo.path === this.selectedRepoPath) ??
-      next.find((repo) => repo.id === this.snapshot.selectedRepoId) ??
-      (previous
-        ? next.find((repo) => repo.path === previous.path)
-        : undefined) ??
-      next[0];
+    const selected = this.summaryToSelect(next);
     const selectedRepoId = selected?.id ?? "";
     if (selected) this.rememberSelection(selected.path);
     const changed = selectedRepoId !== this.snapshot.selectedRepoId;
     this.set({
       repos: next,
       loaded: true,
-      repoDetails,
+      repoDetails: detailsAtSummaries(this.snapshot.repoDetails, next),
       selectedRepoId,
       ...(changed ? { expandedCommitHash: null } : {}),
     });
+  }
+
+  /**
+   * The remembered repo, else the selected one (by id, then by path after a
+   * rename), else the first.
+   */
+  private summaryToSelect(next: GitRepoSummary[]): GitRepoSummary | undefined {
+    const { repos, selectedRepoId } = this.snapshot;
+    const previous = repos.find((repo) => repo.id === selectedRepoId);
+    return (
+      next.find((repo) => repo.path === this.selectedRepoPath) ??
+      next.find((repo) => repo.id === selectedRepoId) ??
+      next.find((repo) => repo.path === previous?.path) ??
+      next[0]
+    );
   }
 
   private loadSelection(): Promise<void> {
@@ -218,48 +232,52 @@ export abstract class GitRepoState {
       // A silent summaries poll may be in flight; still load details after it.
       if (options.withDetails === false) return this.refreshTask;
       return this.refreshTask.then(async (ok) => {
-        const repo = this.repo;
-        if (repo)
-          await this.ensureDetails(repo.path, {
-            force: options.force,
-            silent: true,
-          });
+        await this.loadSelectedDetails(options.force === true, true);
         return ok;
       });
     }
-    const gen = this.generation;
-    const silent = options.silent === true;
     const holder: { task?: Promise<boolean> } = {};
-    const task = (async () => {
-      if (!silent) this.set({ loading: true, error: null });
-      try {
-        const [res] = await Promise.all([
-          this.git.repos(this.workspaceId),
-          this.loadSelection(),
-        ]);
-        if (!this.current(gen)) return false;
-        this.applySummaries((res.repos ?? []).map(normalizeRepoSummary));
-        if (!silent) this.set({ loading: false, error: null });
-        const repo = this.repo;
-        if (options.withDetails !== false && repo)
-          await this.ensureDetails(repo.path, {
-            force: options.force ?? silent,
-            silent,
-          });
-        return this.current(gen);
-      } catch (error) {
-        if (!this.current(gen)) return false;
-        const message = gitErrorMessage(error);
-        if (!silent || this.snapshot.repos.length === 0)
-          this.set({ loading: false, error: message });
-        return false;
-      } finally {
-        if (this.refreshTask === holder.task) this.refreshTask = null;
-      }
-    })();
+    const task = this.loadSummaries(options).finally(() => {
+      if (this.refreshTask === holder.task) this.refreshTask = null;
+    });
     holder.task = task;
     this.refreshTask = task;
     return task;
+  }
+
+  private async loadSummaries(options: {
+    silent?: boolean;
+    withDetails?: boolean;
+    force?: boolean;
+  }): Promise<boolean> {
+    const gen = this.generation;
+    const silent = options.silent === true;
+    if (!silent) this.set({ loading: true, error: null });
+    try {
+      const [res] = await Promise.all([
+        this.git.repos(this.workspaceId),
+        this.loadSelection(),
+      ]);
+      if (!this.current(gen)) return false;
+      this.applySummaries(res.repos.map(normalizeRepoSummary));
+      if (!silent) this.set({ loading: false, error: null });
+      if (options.withDetails !== false)
+        await this.loadSelectedDetails(options.force ?? silent, silent);
+      return this.current(gen);
+    } catch (error) {
+      if (!this.current(gen)) return false;
+      if (!silent || this.snapshot.repos.length === 0)
+        this.set({ loading: false, error: gitErrorMessage(error) });
+      return false;
+    }
+  }
+
+  private async loadSelectedDetails(
+    force: boolean,
+    silent: boolean,
+  ): Promise<void> {
+    const repo = this.repo;
+    if (repo) await this.ensureDetails(repo.path, { force, silent });
   }
 
   /** Load (or reload with `force`) one repo's full details. */
@@ -269,6 +287,13 @@ export abstract class GitRepoState {
   ): Promise<boolean> {
     if (this.detailsInFlight.has(repoPath)) return false;
     if (!options.force && this.snapshot.repoDetails[repoPath]) return true;
+    return this.loadDetails(repoPath, options.silent === true);
+  }
+
+  private async loadDetails(
+    repoPath: string,
+    silent: boolean,
+  ): Promise<boolean> {
     const gen = this.generation;
     this.detailsInFlight.add(repoPath);
     this.set({
@@ -280,18 +305,25 @@ export abstract class GitRepoState {
       this.applyRepoSnapshot(normalizeRepoSnapshot(res.snapshot));
       return true;
     } catch (error) {
-      if (!this.current(gen)) return false;
-      if (!options.silent && !Object.keys(this.snapshot.repoDetails).length)
+      // Report only while nothing is shown yet.
+      const shown = Object.keys(this.snapshot.repoDetails).length > 0;
+      if (this.current(gen) && !silent && !shown)
         this.set({ error: gitErrorMessage(error) });
       return false;
     } finally {
       this.detailsInFlight.delete(repoPath);
-      if (this.current(gen)) {
-        const detailsLoading = { ...this.snapshot.detailsLoading };
-        delete detailsLoading[repoPath];
-        this.set({ detailsLoading });
-      }
+      if (this.current(gen)) this.detailsLoaded(repoPath);
     }
+  }
+
+  private detailsLoaded(repoPath: string): void {
+    this.set({
+      detailsLoading: Object.fromEntries(
+        Object.entries(this.snapshot.detailsLoading).filter(
+          ([path]) => path !== repoPath,
+        ),
+      ),
+    });
   }
 
   private startPolling(): void {

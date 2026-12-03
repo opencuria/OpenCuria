@@ -23,19 +23,36 @@ import {
 } from "./gitModel";
 import { GitCommitHistory } from "./gitCommitHistory";
 import { gitErrorMessage } from "./gitRepoState";
+import { selectedGitRepo } from "./gitSnapshot";
+import { nonEmpty } from "./text";
 import type { GitOperationRequest, GitRepo } from "./gitTypes";
 
 interface OperationFeedback {
-  successTitle?: string;
-  successMessage?: string;
-  errorTitle?: string;
+  successTitle?: string | undefined;
+  successMessage?: string | undefined;
+  errorTitle?: string | undefined;
+}
+
+/** One queued mutation: what it sends and how it reports. */
+interface OperationRun {
+  label: string;
+  repoPath: string;
+  payload: Omit<GitOperationRequest, "repo_path">;
+  generation: number;
+  feedback: OperationFeedback;
+  silent: boolean;
 }
 
 /** Snapshot carried by an HTTP 409 merge conflict, else null. */
 function mergeConflictSnapshot(error: unknown) {
-  const failure = error as { status?: unknown; code?: unknown; data?: unknown };
-  return failure?.status === 409 && failure.code === "conflict"
-    ? conflictSnapshotOf(failure.data)
+  if (typeof error !== "object" || error === null) return null;
+  const isConflict =
+    "status" in error &&
+    error.status === 409 &&
+    "code" in error &&
+    error.code === "conflict";
+  return isConflict
+    ? conflictSnapshotOf("data" in error ? error.data : undefined)
     : null;
 }
 
@@ -58,56 +75,68 @@ export class GitController extends GitCommitHistory {
       if (!options.silent) this.notify("error", "No repository selected");
       return Promise.resolve(false);
     }
-    const repoPath = repo.path;
-    const payload = build(repo);
-    const gen = this.generation;
-    const task = this.opQueue.then(async (): Promise<boolean> => {
-      if (!this.current(gen)) return false;
-      this.set({ busyOperation: label, lastConflict: false });
-      try {
-        const res = await this.git.operation(this.workspaceId, {
-          ...payload,
-          repo_path: repoPath,
-        });
-        if (!this.current(gen)) return false;
-        this.applyRepoSnapshot(normalizeRepoSnapshot(res.snapshot));
-        this.invalidateCommitDetails(repoPath);
-        if (this.snapshot.expandedCommitHash)
-          void this.ensureCommitDetails(this.snapshot.expandedCommitHash);
-        if (feedback.successTitle && !options.silent)
-          this.notify(
-            "success",
-            feedback.successTitle,
-            feedback.successMessage,
-          );
-        return true;
-      } catch (error) {
-        if (!this.current(gen)) return false;
-        const snapshot = mergeConflictSnapshot(error);
-        if (snapshot) {
-          this.applyRepoSnapshot(normalizeRepoSnapshot(snapshot));
-          this.invalidateCommitDetails(repoPath);
-          this.set({ lastConflict: true });
-          if (!options.silent)
-            this.notify("warning", "Merge conflict", gitErrorMessage(error));
-          return false;
-        }
-        if (!options.silent)
-          this.notify(
-            "error",
-            feedback.errorTitle ?? "Git operation failed",
-            gitErrorMessage(error),
-          );
-        return false;
-      } finally {
-        if (this.current(gen)) this.set({ busyOperation: null });
-      }
-    });
+    const run: OperationRun = {
+      label,
+      repoPath: repo.path,
+      payload: build(repo),
+      generation: this.generation,
+      feedback,
+      silent: options.silent ?? false,
+    };
+    const task = this.opQueue.then(() => this.execute(run));
     this.opQueue = task.then(
       () => undefined,
       () => undefined,
     );
     return task;
+  }
+
+  private async execute(run: OperationRun): Promise<boolean> {
+    if (!this.current(run.generation)) return false;
+    this.set({ busyOperation: run.label, lastConflict: false });
+    try {
+      const res = await this.git.operation(this.workspaceId, {
+        ...run.payload,
+        repo_path: run.repoPath,
+      });
+      if (!this.current(run.generation)) return false;
+      this.operationSucceeded(run, normalizeRepoSnapshot(res.snapshot));
+      return true;
+    } catch (error) {
+      if (this.current(run.generation)) this.operationFailed(run, error);
+      return false;
+    } finally {
+      if (this.current(run.generation)) this.set({ busyOperation: null });
+    }
+  }
+
+  private operationSucceeded(run: OperationRun, repo: GitRepo): void {
+    this.applyRepoSnapshot(repo);
+    this.invalidateCommitDetails(run.repoPath);
+    if (this.snapshot.expandedCommitHash)
+      void this.ensureCommitDetails(this.snapshot.expandedCommitHash);
+    const { successTitle, successMessage } = run.feedback;
+    if (successTitle && !run.silent)
+      this.notify("success", successTitle, successMessage);
+  }
+
+  /** A 409 conflict applies its snapshot; other failures only report. */
+  private operationFailed(run: OperationRun, error: unknown): void {
+    const snapshot = mergeConflictSnapshot(error);
+    if (snapshot) {
+      this.applyRepoSnapshot(normalizeRepoSnapshot(snapshot));
+      this.invalidateCommitDetails(run.repoPath);
+      this.set({ lastConflict: true });
+    }
+    if (run.silent) return;
+    if (snapshot)
+      this.notify("warning", "Merge conflict", gitErrorMessage(error));
+    else
+      this.notify(
+        "error",
+        run.feedback.errorTitle ?? "Git operation failed",
+        gitErrorMessage(error),
+      );
   }
 
   /** Batched path mutation; stops at the first failed batch. */
@@ -175,7 +204,8 @@ export class GitController extends GitCommitHistory {
   discardAll(paths: string[]): Promise<boolean> {
     return this.runPathsOperation("discard", paths, {
       successTitle: "Discarded changes",
-      successMessage: paths.length === 1 ? paths[0] : `${paths.length} files`,
+      successMessage:
+        paths.length === 1 ? paths[0] : `${String(paths.length)} files`,
       errorTitle: "Discard all failed",
     });
   }
@@ -188,8 +218,10 @@ export class GitController extends GitCommitHistory {
     this.set({ generatingCommitMessage: true });
     try {
       const res = await this.git.commitMessage(this.workspaceId, repo.path);
-      if (!this.current(gen) || this.repo?.path !== repo.path) return null;
-      return res.message?.trim() || null;
+      // Read the selection again: it can change while the request runs.
+      const selected = selectedGitRepo(this.snapshot);
+      if (!this.current(gen) || selected?.path !== repo.path) return null;
+      return res.message.trim() || null;
     } catch (error) {
       if (this.current(gen))
         this.notify(
@@ -323,7 +355,7 @@ export class GitController extends GitCommitHistory {
         ...(local ? { local_name: local } : {}),
       }),
       {
-        successTitle: `Checked out ${local || remoteBranchLocalName(remoteRef)}`,
+        successTitle: `Checked out ${nonEmpty(local) ?? remoteBranchLocalName(remoteRef)}`,
         errorTitle: "Checkout failed",
       },
     );

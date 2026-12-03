@@ -63,19 +63,27 @@ export function runNotice(
 ): NoticeSheetState | null {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i];
-    if (!message) continue;
-    if (message.role === "user") return null;
-    if (!message.error) continue;
-    if (message.notice_dismissed_at || dismissedIds[message.id]) continue;
-    const stoppedByUser =
-      message.finish === "aborted" && message.error === "aborted by user";
-    return {
-      messageId: message.id,
-      text: stoppedByUser ? "Run stopped by user" : message.error,
-      tone: stoppedByUser ? "info" : "error",
-    };
+    if (message?.role === "user") return null;
+    const notice = message && openNotice(message, dismissedIds);
+    if (notice) return notice;
   }
   return null;
+}
+
+/** The notice of an assistant error nobody dismissed yet. */
+function openNotice(
+  message: RunNoticeMessage,
+  dismissedIds: Readonly<Record<string, boolean>>,
+): NoticeSheetState | null {
+  if (!message.error) return null;
+  if (message.notice_dismissed_at || dismissedIds[message.id]) return null;
+  const stoppedByUser =
+    message.finish === "aborted" && message.error === "aborted by user";
+  return {
+    messageId: message.id,
+    text: stoppedByUser ? "Run stopped by user" : message.error,
+    tone: stoppedByUser ? "info" : "error",
+  };
 }
 
 interface MentionSheetState {
@@ -127,6 +135,70 @@ const SHEET_ORDER: Record<ComposerSheetKind, number> = {
   todos: 7,
 };
 
+type SheetBuilder = (input: ComposerSheetInput) => ComposerSheet | null;
+
+function mentionSheet({ mention }: ComposerSheetInput): ComposerSheet | null {
+  return mention && mention.candidates.length > 0
+    ? { kind: "mention", mention }
+    : null;
+}
+
+function questionSheet(input: ComposerSheetInput): ComposerSheet | null {
+  const questions = (input.questions ?? []).filter(
+    (request) => request.questions.length > 0,
+  );
+  const [question] = questions;
+  return question ? { kind: "question", question, questions } : null;
+}
+
+function permissionSheet(input: ComposerSheetInput): ComposerSheet | null {
+  const permissions = input.permissions ?? [];
+  const [permission] = permissions;
+  return permission ? { kind: "permission", permission, permissions } : null;
+}
+
+/** Steers of the running turn, then scheduled messages, earliest first. */
+function queueSheet(input: ComposerSheetInput): ComposerSheet | null {
+  const queue = input.queue ?? [];
+  const scheduled = [...(input.scheduled ?? [])].sort(
+    (a, b) =>
+      Date.parse(a.send_at) - Date.parse(b.send_at) ||
+      Date.parse(a.created_at) - Date.parse(b.created_at),
+  );
+  return queue.length > 0 || scheduled.length > 0
+    ? { kind: "queue", queue, scheduled }
+    : null;
+}
+
+function noticeSheet({ notice }: ComposerSheetInput): ComposerSheet | null {
+  return notice ? { kind: "notice", notice } : null;
+}
+
+function processesSheet(input: ComposerSheetInput): ComposerSheet | null {
+  return input.processesOpen ? { kind: "processes" } : null;
+}
+
+function contextSheet(input: ComposerSheetInput): ComposerSheet | null {
+  return input.contextOpen && input.context
+    ? { kind: "context", context: input.context }
+    : null;
+}
+
+function todosSheet({ todos }: ComposerSheetInput): ComposerSheet | null {
+  return todos?.length ? { kind: "todos", todos } : null;
+}
+
+const SHEET_BUILDERS: readonly SheetBuilder[] = [
+  mentionSheet,
+  questionSheet,
+  permissionSheet,
+  queueSheet,
+  noticeSheet,
+  processesSheet,
+  contextSheet,
+  todosSheet,
+];
+
 /**
  * Build the ordered composer sheet stack from the currently active
  * overlays. Empty sources contribute no sheet.
@@ -134,47 +206,9 @@ const SHEET_ORDER: Record<ComposerSheetKind, number> = {
 export function buildComposerSheets(
   input: ComposerSheetInput,
 ): ComposerSheet[] {
-  const sheets: ComposerSheet[] = [];
-  if (input.mention && input.mention.candidates.length > 0) {
-    sheets.push({ kind: "mention", mention: input.mention });
-  }
-  const questions = (input.questions ?? []).filter(
-    (request) => request.questions.length > 0,
+  return SHEET_BUILDERS.flatMap((build) => build(input) ?? []).sort(
+    (a, b) => SHEET_ORDER[a.kind] - SHEET_ORDER[b.kind],
   );
-  if (questions.length > 0) {
-    sheets.push({ kind: "question", question: questions[0], questions });
-  }
-  const permissions = input.permissions ?? [];
-  if (permissions.length > 0 && permissions[0]) {
-    sheets.push({
-      kind: "permission",
-      permission: permissions[0],
-      permissions,
-    });
-  }
-  const queue = input.queue ?? [];
-  const scheduled = [...(input.scheduled ?? [])].sort(
-    (a, b) =>
-      Date.parse(a.send_at) - Date.parse(b.send_at) ||
-      Date.parse(a.created_at) - Date.parse(b.created_at),
-  );
-  if (queue.length > 0 || scheduled.length > 0) {
-    sheets.push({ kind: "queue", queue, scheduled });
-  }
-  if (input.notice) {
-    sheets.push({ kind: "notice", notice: input.notice });
-  }
-  if (input.processesOpen) {
-    sheets.push({ kind: "processes" });
-  }
-  if (input.contextOpen && input.context) {
-    sheets.push({ kind: "context", context: input.context });
-  }
-  if ((input.todos ?? []).length > 0) {
-    sheets.push({ kind: "todos", todos: input.todos });
-  }
-  sheets.sort((a, b) => SHEET_ORDER[a.kind] - SHEET_ORDER[b.kind]);
-  return sheets;
 }
 
 /** Letter label for option rows (`A`, `B`, …, `Z`, `AA`, …). */

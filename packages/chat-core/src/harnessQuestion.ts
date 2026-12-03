@@ -125,7 +125,7 @@ export function collectQuestionAnswers(
       return [...selected, ...(custom ? [custom] : [])].join(
         QUESTION_MULTI_SELECT_SEPARATOR,
       );
-    return custom || selected[0] || "";
+    return custom || (selected[0] ?? "");
   });
 }
 
@@ -136,9 +136,9 @@ export interface HarnessQuestionRow {
 
 function asQuestionList(value: unknown): { question: string }[] {
   if (!Array.isArray(value)) return [];
-  return value.flatMap((item) => {
-    if (!item || typeof item !== "object") return [];
-    const question = (item as { question?: unknown }).question;
+  return value.flatMap((item: unknown) => {
+    if (!item || typeof item !== "object" || !("question" in item)) return [];
+    const { question } = item;
     if (typeof question !== "string" || !question) return [];
     return [{ question }];
   });
@@ -151,39 +151,45 @@ function asAnswerList(value: unknown): string[] {
   );
 }
 
+/** The bounded question rows a light timeline row carries, if any. */
+function displayQuestionRows(part: HarnessPart): HarnessQuestionRow[] | null {
+  const rows = part.display?.question_rows;
+  if (part.detail_loaded !== false || !Array.isArray(rows) || !rows.length)
+    return null;
+  return rows.flatMap((row) =>
+    typeof row.question === "string"
+      ? [
+          {
+            question: row.question,
+            answer: typeof row.answer === "string" ? row.answer : "",
+          },
+        ]
+      : [],
+  );
+}
+
+/** Answers from the part's meta, else from its JSON output. */
+function partAnswers(part: HarnessPart): string[] {
+  const answers = asAnswerList(part.meta?.["answers"]);
+  if (answers.length > 0 || !part.output) return answers;
+  try {
+    const parsed: unknown = JSON.parse(part.output);
+    return parsed && typeof parsed === "object" && "answers" in parsed
+      ? asAnswerList(parsed.answers)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Pair asked questions with their answers (index-aligned). */
 export function parseQuestionRows(part: HarnessPart): HarnessQuestionRow[] {
-  const displayRows = part.display?.question_rows;
-  if (
-    part.detail_loaded === false &&
-    Array.isArray(displayRows) &&
-    displayRows.length > 0
-  ) {
-    return displayRows.flatMap((row) =>
-      typeof row.question === "string"
-        ? [
-            {
-              question: row.question,
-              answer: typeof row.answer === "string" ? row.answer : "",
-            },
-          ]
-        : [],
-    );
-  }
-  const args = parseToolArguments(part);
-  const questions = asQuestionList(part.meta?.["questions"] ?? args.questions);
-  let answers = asAnswerList(part.meta?.["answers"]);
-  if (answers.length === 0 && part.output) {
-    try {
-      const parsed: unknown = JSON.parse(part.output);
-      if (parsed && typeof parsed === "object" && "answers" in parsed) {
-        answers = asAnswerList(parsed.answers);
-      }
-    } catch {
-      answers = [];
-    }
-  }
-  if (questions.length === 0 && answers.length === 0) return [];
+  const shown = displayQuestionRows(part);
+  if (shown) return shown;
+  const questions = asQuestionList(
+    part.meta?.["questions"] ?? parseToolArguments(part)["questions"],
+  );
+  const answers = partAnswers(part);
   if (questions.length === 0) {
     return answers.map((answer) => ({ question: "Answer", answer }));
   }
