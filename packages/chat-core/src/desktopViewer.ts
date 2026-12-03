@@ -12,6 +12,7 @@
  */
 
 import type { components } from "./generated/openapi";
+import { platformRandomBytes, platformRandomUuid } from "./platformRandom";
 import { nonEmpty } from "./text";
 
 export type DesktopViewerIntent =
@@ -51,46 +52,23 @@ function uuidFromHex(hex: string): string {
   ].join("-");
 }
 
-/** The parts of Web Crypto the id needs; either may be missing. */
-interface ViewerCrypto {
-  randomUUID?: () => string;
-  getRandomValues?: (array: Uint8Array) => Uint8Array;
-}
-
 /** RFC 4122 UUID. Safari and non-secure pages omit crypto.randomUUID. */
 export function createViewerClientId(): string {
-  const cryptoApi = (globalThis as { crypto?: ViewerCrypto }).crypto;
-  return (
-    randomUuid(cryptoApi) ??
-    uuidFromRandomBytes(cryptoApi) ??
-    uuidFromMathRandom()
-  );
+  return randomUuid() ?? uuidFromRandomBytes() ?? uuidFromMathRandom();
 }
 
-function randomUuid(cryptoApi: ViewerCrypto | undefined): string | undefined {
-  try {
-    const uuid = cryptoApi?.randomUUID?.();
-    return typeof uuid === "string" && UUID_RE.test(uuid) ? uuid : undefined;
-  } catch {
-    // randomUUID throws in some non-secure contexts; use getRandomValues.
-    return undefined;
-  }
+function randomUuid(): string | undefined {
+  const uuid = platformRandomUuid();
+  return uuid !== undefined && UUID_RE.test(uuid) ? uuid : undefined;
 }
 
-function uuidFromRandomBytes(
-  cryptoApi: ViewerCrypto | undefined,
-): string | undefined {
-  try {
-    const bytes = cryptoApi?.getRandomValues?.(new Uint8Array(16));
-    if (bytes?.length !== 16) return undefined;
-    const hex = Array.from(bytes, (byte, index) =>
-      versionedByte(byte, index).toString(16).padStart(2, "0"),
-    ).join("");
-    return uuidFromHex(hex);
-  } catch {
-    // Fall through so module init never throws.
-    return undefined;
-  }
+function uuidFromRandomBytes(): string | undefined {
+  const bytes = platformRandomBytes(16);
+  if (!bytes) return undefined;
+  const hex = Array.from(bytes, (byte, index) =>
+    versionedByte(byte, index).toString(16).padStart(2, "0"),
+  ).join("");
+  return uuidFromHex(hex);
 }
 
 /** A random byte with the RFC 4122 version 4 and variant bits set. */

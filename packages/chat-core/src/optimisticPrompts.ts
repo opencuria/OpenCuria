@@ -13,22 +13,13 @@ import {
   isOptimisticPrompt,
   sortHarnessMessages,
 } from "./harnessSnapshots";
+import { platformRandomUuid } from "./platformRandom";
 
 let fallbackSequence = 0;
 
-/** Web Crypto as far as every runtime has it (Hermes may lack randomUUID). */
-interface OptionalCrypto {
-  randomUUID?: () => string;
-}
-
 function localSuffix(): string {
-  const cryptoApi = (globalThis as { crypto?: OptionalCrypto }).crypto;
-  try {
-    const uuid = cryptoApi?.randomUUID?.();
-    if (uuid) return uuid;
-  } catch {
-    // Fall through to the counter below.
-  }
+  const uuid = platformRandomUuid();
+  if (uuid) return uuid;
   fallbackSequence += 1;
   return `${Date.now().toString(36)}-${String(fallbackSequence)}`;
 }
