@@ -110,11 +110,11 @@ beforeEach(() => {
   vi.mocked(saveEditorFile).mockImplementation((_workspace, path, content) =>
     Promise.resolve({ path, content, revision: 'revision-2' }),
   )
-  vi.mocked(readGitFileContent).mockImplementation((_workspace, _repo, _path, revision) =>
+  vi.mocked(readGitFileContent).mockImplementation((_workspace, file) =>
     Promise.resolve({
       ok: true,
-      content: revision === 'worktree' ? 'after\n' : 'before\n',
-      revision: `${revision}-revision`,
+      content: file.revision === 'worktree' ? 'after\n' : 'before\n',
+      revision: `${file.revision}-revision`,
       exists: true,
     }),
   )
