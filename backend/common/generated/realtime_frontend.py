@@ -228,8 +228,8 @@ class HarnessScheduledMessage(TypedDict):
     content: str
     send_at: str
     status: Literal['pending', 'sending', 'failed']
-    error: NotRequired[str]
-    skill_ids: NotRequired[list[str]]
+    error: str
+    skill_ids: list[str]
     created_at: str
 
 
@@ -353,18 +353,10 @@ class ProcessRemoved(TypedDict):
     process_id: str
 
 
-class ProcessStatusChanged(TypedDict):
-    """
-    A background process changed its status.
-    """
-
-    workspace_id: str
-    process_id: str
-    status: str
-    exit_code: int | None
-    pid: int | None
-    log_path: NotRequired[str]
-    run_count: NotRequired[int]
+ProcessStatus: TypeAlias = Literal['running', 'exited', 'killed', 'failed']
+"""
+Lifecycle status of a workspace background process (REST ProcessStatus).
+"""
 
 
 class RunnerConnectivity(TypedDict):
@@ -560,6 +552,20 @@ class HarnessQuestionItem(TypedDict):
     question: str
     options: NotRequired[list[HarnessQuestionOption]]
     multiple: NotRequired[bool]
+
+
+class ProcessStatusChanged(TypedDict):
+    """
+    A background process changed its status.
+    """
+
+    workspace_id: str
+    process_id: str
+    status: ProcessStatus
+    exit_code: int | None
+    pid: int | None
+    log_path: NotRequired[str]
+    run_count: NotRequired[int]
 
 
 class HarnessPartDelta(TypedDict):

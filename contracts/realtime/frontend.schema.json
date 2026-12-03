@@ -995,6 +995,8 @@
         "content",
         "send_at",
         "status",
+        "error",
+        "skill_ids",
         "created_at"
       ]
     },
@@ -1297,7 +1299,7 @@
           "type": "string"
         },
         "status": {
-          "type": "string"
+          "$ref": "#/$defs/ProcessStatus"
         },
         "exit_code": {
           "anyOf": [
@@ -1332,6 +1334,16 @@
         "status",
         "exit_code",
         "pid"
+      ]
+    },
+    "ProcessStatus": {
+      "type": "string",
+      "description": "Lifecycle status of a workspace background process (REST ProcessStatus).",
+      "enum": [
+        "running",
+        "exited",
+        "killed",
+        "failed"
       ]
     },
     "RunnerConnectivity": {

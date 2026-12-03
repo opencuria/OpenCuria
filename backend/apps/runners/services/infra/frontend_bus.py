@@ -209,6 +209,8 @@ class FrontendBusService:
         run_count: int | None = None,
     ) -> None:
         """Forward a background-process status change to the frontend."""
+        if status not in ("running", "exited", "killed", "failed"):
+            raise ValueError(f"Unknown background process status {status!r}")
         payload: events.ProcessStatusChanged = {
             "workspace_id": workspace_id,
             "process_id": process_id,
