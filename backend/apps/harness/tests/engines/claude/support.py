@@ -79,7 +79,42 @@ async def require_pinned_cli() -> None:
     _VERIFIED_CLI.append(version)
 
 
-class FakeProcessStream(WorkspaceByteStream):
+class LocalProcessStream(WorkspaceByteStream):
+    """A local subprocess behind the runner's process stream contract."""
+
+    def __init__(self, process: asyncio.subprocess.Process) -> None:
+        super().__init__("local", uuid.uuid4().hex)
+        self.process = process
+
+    @override
+    async def receive(self) -> bytes:
+        assert self.process.stdout is not None
+        return await self.process.stdout.read(64 * 1024)
+
+    @override
+    async def send(self, data: bytes) -> None:
+        assert self.process.stdin is not None
+        self.process.stdin.write(data)
+        await self.process.stdin.drain()
+
+    @override
+    async def send_eof(self) -> None:
+        if self.process.stdin is not None and not self.process.stdin.is_closing():
+            self.process.stdin.close()
+            await self.process.stdin.wait_closed()
+
+    @override
+    async def wait_closed(self) -> int | None:
+        return await self.process.wait()
+
+    @override
+    async def aclose(self) -> None:
+        if self.process.returncode is None:
+            self.process.kill()
+            await self.process.wait()
+
+
+class FakeProcessStream(LocalProcessStream):
     """Workspace-byte-stream adapter for a local bundled Claude CLI process."""
 
     def __init__(
@@ -90,8 +125,7 @@ class FakeProcessStream(WorkspaceByteStream):
         remote_config_dir: str,
         local_config_dir: str,
     ) -> None:
-        super().__init__("local", uuid.uuid4().hex)
-        self.process = process
+        super().__init__(process)
         self.guest_workspace = str(guest_root / "workspace").encode()
         self.guest_config = local_config_dir.encode()
         self.remote_config = remote_config_dir.encode()
@@ -119,26 +153,8 @@ class FakeProcessStream(WorkspaceByteStream):
         return json.dumps(frame, ensure_ascii=False).encode() + b"\n"
 
     @override
-    async def send(self, data: bytes) -> None:
-        assert self.process.stdin is not None
-        self.process.stdin.write(data)
-        await self.process.stdin.drain()
-
-    @override
-    async def send_eof(self) -> None:
-        if self.process.stdin is not None and not self.process.stdin.is_closing():
-            self.process.stdin.close()
-            await self.process.stdin.wait_closed()
-
-    @override
-    async def wait_closed(self) -> int | None:
-        return await self.process.wait()
-
-    @override
     async def aclose(self) -> None:
-        if self.process.returncode is None:
-            self.process.kill()
-            await self.process.wait()
+        await super().aclose()
         await self._stderr
 
 

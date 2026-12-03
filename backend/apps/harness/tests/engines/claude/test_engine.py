@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import uuid
 from pathlib import Path
@@ -40,19 +41,27 @@ _RUNNER_MANIFEST = (
 )
 
 
+def _sha256_and_size(path: Path) -> tuple[str, int]:
+    """Hash a large file in chunks (the bundled CLI is several hundred MB)."""
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as handle:
+        while chunk := handle.read(1 << 20):
+            digest.update(chunk)
+            size += len(chunk)
+    return digest.hexdigest(), size
+
+
 async def test_bundled_cli_matches_runner_artifact_and_sdk_pin() -> None:
     """Real-CLI contracts must exercise exactly the production runner artifact."""
-    import hashlib
-
     await require_pinned_cli()
     manifest = json.loads(await asyncio.to_thread(_RUNNER_MANIFEST.read_text))[
         "artifacts"
     ]["claude-agent"]
     assert manifest["version"] == CLAUDE_CODE_CLI_VERSION
-    binary = await asyncio.to_thread(BUNDLED_CLAUDE.read_bytes)
-    digest = hashlib.sha256(binary).hexdigest()
+    digest, size = await asyncio.to_thread(_sha256_and_size, BUNDLED_CLAUDE)
     assert any(
-        pin["sha256"] == digest and pin["size"] == len(binary)
+        pin["sha256"] == digest and pin["size"] == size
         for pin in manifest["platforms"].values()
     )
 

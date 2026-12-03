@@ -19,42 +19,8 @@ from apps.harness.engines.claude.runtime_state import (
     ClaudeRuntimeState,
     validate_claude_skills,
 )
+from apps.harness.tests.engines.claude.support import LocalProcessStream
 from apps.harness.tests.fakes import FakeAccessor
-
-
-class _LocalProcessStream(WorkspaceByteStream):
-    """Execute exactly the secret-free managed scripts on the host filesystem."""
-
-    def __init__(self, process: asyncio.subprocess.Process) -> None:
-        super().__init__("managed-state-test", "local")
-        self.process = process
-
-    @override
-    async def send(self, data: bytes) -> None:
-        assert self.process.stdin is not None
-        self.process.stdin.write(data)
-        await self.process.stdin.drain()
-
-    @override
-    async def send_eof(self) -> None:
-        if self.process.stdin is not None and not self.process.stdin.is_closing():
-            self.process.stdin.close()
-            await self.process.stdin.wait_closed()
-
-    @override
-    async def receive(self) -> bytes:
-        assert self.process.stdout is not None
-        return await self.process.stdout.read(64 * 1024)
-
-    @override
-    async def wait_closed(self) -> int | None:
-        return await self.process.wait()
-
-    @override
-    async def aclose(self) -> None:
-        if self.process.returncode is None:
-            self.process.kill()
-            await self.process.wait()
 
 
 class _LocalAccessor(FakeAccessor):
@@ -84,7 +50,7 @@ class _LocalAccessor(FakeAccessor):
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        return _LocalProcessStream(process)
+        return LocalProcessStream(process)
 
 
 def _runtime(root: Path) -> ClaudeRuntimeState:
