@@ -8,6 +8,7 @@
  */
 
 import type { HarnessId } from "./harness";
+import { nonEmpty } from "./text";
 
 /** The chat a draft belongs to. */
 export interface ChatInputScope {
@@ -38,8 +39,8 @@ export interface ChatInputCache {
 
 /** Storage key of a draft. */
 export function chatInputCacheKey(scope: ChatInputScope): string {
-  const chat = scope.sessionId || "default";
-  const engine = scope.harnessId || "native";
+  const chat = nonEmpty(scope.sessionId) ?? "default";
+  const engine = nonEmpty(scope.harnessId) ?? "native";
   return `chat-input-${scope.workspaceId}-${chat}-${engine}`;
 }
 

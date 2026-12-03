@@ -330,52 +330,58 @@ const FILE_NAME_RULE_ICONS = [
   "prettier",
 ];
 
+/** A file name rule: exact (lower-case) names or name prefixes. */
+interface FileNameRule {
+  icon: string;
+  names?: readonly string[];
+  prefixes?: readonly string[];
+}
+
+/** Checked in order after the exact names; the first match wins. */
+const FILE_NAME_RULES: readonly FileNameRule[] = [
+  { icon: "docker", names: ["dockerfile"], prefixes: ["dockerfile."] },
+  { icon: "docker", names: ["containerfile"], prefixes: ["containerfile."] },
+  { icon: "makefile", names: ["makefile", "gnumakefile"] },
+  { icon: "just", names: ["justfile", ".justfile"] },
+  { icon: "readme", names: ["readme"], prefixes: ["readme."] },
+  {
+    icon: "changelog",
+    names: ["changelog", "changes"],
+    prefixes: ["changelog.", "changes."],
+  },
+  {
+    icon: "license",
+    names: ["license", "licence", "copying", "copyright"],
+    prefixes: ["license.", "licence.", "copying.", "copyright."],
+  },
+  { icon: "tsconfig", names: ["tsconfig.json"], prefixes: ["tsconfig."] },
+  { icon: "vite", prefixes: ["vite.config."] },
+  { icon: "vitest", prefixes: ["vitest."] },
+  { icon: "vue-config", prefixes: ["vue.config."] },
+  { icon: "docker", prefixes: ["docker-compose.", "compose."] },
+  { icon: "tune", names: [".env"], prefixes: [".env."] },
+  {
+    icon: "eslint",
+    names: [".eslintrc"],
+    prefixes: [".eslintrc.", "eslint.config."],
+  },
+  {
+    icon: "prettier",
+    names: [".prettierrc"],
+    prefixes: [".prettierrc.", "prettier.config."],
+  },
+];
+
 /** Exact-name + prefix rules (case-insensitive) → icon key, if any. */
 function matchFileName(lower: string): string | null {
   const exact = FILE_NAME_ICONS[lower];
   if (exact) return exact;
-
-  if (lower === "dockerfile" || lower.startsWith("dockerfile."))
-    return "docker";
-  if (lower === "containerfile" || lower.startsWith("containerfile."))
-    return "docker";
-  if (lower === "makefile" || lower === "gnumakefile") return "makefile";
-  if (lower === "justfile" || lower === ".justfile") return "just";
-  if (lower === "readme" || lower.startsWith("readme.")) return "readme";
-  if (
-    lower === "changelog" ||
-    lower.startsWith("changelog.") ||
-    lower === "changes" ||
-    lower.startsWith("changes.")
-  ) {
-    return "changelog";
-  }
-  for (const base of ["license", "licence", "copying", "copyright"]) {
-    if (lower === base || lower.startsWith(`${base}.`)) return "license";
-  }
-  if (lower === "tsconfig.json" || lower.startsWith("tsconfig."))
-    return "tsconfig";
-  if (lower.startsWith("vite.config.")) return "vite";
-  if (lower.startsWith("vitest.")) return "vitest";
-  if (lower.startsWith("vue.config.")) return "vue-config";
-  if (lower.startsWith("docker-compose.") || lower.startsWith("compose."))
-    return "docker";
-  if (lower === ".env" || lower.startsWith(".env.")) return "tune";
-  if (
-    lower === ".eslintrc" ||
-    lower.startsWith(".eslintrc.") ||
-    lower.startsWith("eslint.config.")
-  ) {
-    return "eslint";
-  }
-  if (
-    lower === ".prettierrc" ||
-    lower.startsWith(".prettierrc.") ||
-    lower.startsWith("prettier.config.")
-  ) {
-    return "prettier";
-  }
-  return null;
+  const rule = FILE_NAME_RULES.find(
+    ({ names = [], prefixes = [] }) =>
+      names.includes(lower) ||
+      prefixes.some((prefix) => lower.startsWith(prefix)),
+  );
+  return rule?.icon ?? null;
 }
 
 /** Resolve a file basename to its bundled SVG key (no `.svg`). */
@@ -402,7 +408,8 @@ export function resolveFileIconKey(target: FileIconTarget): string {
 function resolveFolderIconKey(target: FileIconTarget): string {
   const base = displayName(target);
   const lower = base.toLowerCase();
-  const folderBase = (lower && FOLDER_NAME_ICONS[lower]) || DEFAULT_FOLDER_ICON;
+  const folderBase =
+    (lower ? FOLDER_NAME_ICONS[lower] : undefined) ?? DEFAULT_FOLDER_ICON;
   if (target.expanded) {
     return folderBase === DEFAULT_FOLDER_ICON
       ? DEFAULT_FOLDER_OPEN_ICON

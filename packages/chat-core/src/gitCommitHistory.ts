@@ -5,12 +5,12 @@
  */
 
 import {
-  GIT_HISTORY_LIMIT,
   commitDetailsKey,
   mergeGitHistoryPage,
   normalizeCommitDetails,
 } from "./gitModel";
 import { GitRepoState, gitErrorMessage } from "./gitRepoState";
+import type { GitRepo } from "./gitTypes";
 import type { WorkspaceFileLink } from "./workspaceFiles";
 
 export abstract class GitCommitHistory extends GitRepoState {
@@ -95,19 +95,23 @@ export abstract class GitCommitHistory extends GitRepoState {
     }
   }
 
+  /** Loaded details with more history, while nothing else runs. */
+  private canLoadMoreHistory(repo: GitRepo | null): repo is GitRepo {
+    return (
+      repo !== null &&
+      repo.hasMore &&
+      !this.snapshot.historyLoading &&
+      !this.snapshot.busyOperation &&
+      this.snapshot.repoDetails[repo.path] !== undefined
+    );
+  }
+
   /** Append the next history page (optionally filtered to one branch). */
   async loadMoreHistory(branch?: string): Promise<void> {
     const repo = this.repo;
-    if (
-      !repo ||
-      !repo.hasMore ||
-      this.snapshot.historyLoading ||
-      this.snapshot.busyOperation ||
-      !this.snapshot.repoDetails[repo.path]
-    )
-      return;
+    if (!this.canLoadMoreHistory(repo)) return;
     const gen = this.generation;
-    const pageSize = repo.historyLimit ?? GIT_HISTORY_LIMIT;
+    const pageSize = repo.historyLimit;
     const skip = repo.commits.length;
     this.set({ historyLoading: true });
     try {

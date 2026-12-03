@@ -127,18 +127,29 @@ export function changedAgentConfigs(
       effort_strategy: inherit ? current.strategy : "fixed",
     };
   }).filter((next) => {
-    const previous = byAgent.get(next.agent);
-    const inherited =
-      previous?.inherit_model ??
-      SUBAGENT_IDS.includes(next.agent as AgentConfigId);
+    const stored = storedAgentConfig(next.agent, byAgent.get(next.agent));
     return (
-      next.model !== (previous?.model ?? "") ||
-      next.effort !== (previous?.effort ?? "") ||
-      next.inherit_model !== inherited ||
-      next.effort_strategy !==
-        (previous?.effort_strategy ?? (inherited ? "inherit" : "fixed"))
+      next.model !== stored.model ||
+      next.effort !== stored.effort ||
+      next.inherit_model !== stored.inherit ||
+      next.effort_strategy !== stored.strategy
     );
   });
+}
+
+/** The stored configuration of an agent, or its default when none is stored. */
+function storedAgentConfig(
+  agent: string,
+  previous: AgentConfig | undefined,
+): { model: string; effort: string; inherit: boolean; strategy: string } {
+  const inherit =
+    previous?.inherit_model ?? SUBAGENT_IDS.includes(agent as AgentConfigId);
+  return {
+    model: previous?.model ?? "",
+    effort: previous?.effort ?? "",
+    inherit,
+    strategy: previous?.effort_strategy ?? (inherit ? "inherit" : "fixed"),
+  };
 }
 
 /** A save is valid when every changed primary agent names a model. */

@@ -5,7 +5,7 @@ export const CHAT_UPLOAD_DIR = "/workspace/.opencuria/user-uploaded";
 
 /** Sanitize browser filename input to the runner-compatible safe name. */
 export function sanitizeUploadFilename(name: string): string {
-  const raw = (name ?? "").trim();
+  const raw = name.trim();
   const safe = raw.replace(/[^a-zA-Z0-9._-]/g, "_");
   if (!safe || safe === "." || safe === "..") return "upload";
   return safe;

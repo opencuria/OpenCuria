@@ -61,9 +61,10 @@ export function formatContextLength(contextLength: number): string {
   if (!Number.isFinite(contextLength) || contextLength <= 0) return "";
   if (contextLength >= 1_000_000) {
     const millions = contextLength / 1_000_000;
-    return `${Number.isInteger(millions) ? millions : millions.toFixed(1)}m`;
+    return `${Number.isInteger(millions) ? String(millions) : millions.toFixed(1)}m`;
   }
-  if (contextLength >= 1_000) return `${Math.round(contextLength / 1_000)}k`;
+  if (contextLength >= 1_000)
+    return `${String(Math.round(contextLength / 1_000))}k`;
   return String(contextLength);
 }
 

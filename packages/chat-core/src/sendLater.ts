@@ -9,6 +9,7 @@
 
 import type { HarnessId, HarnessSessionMode } from "./harness";
 import type { ScheduledTaskInput } from "./scheduledTasks";
+import { nonEmpty } from "./text";
 
 /** Local hour of the morning presets. */
 const SEND_LATER_MORNING_HOUR = 9;
@@ -111,7 +112,7 @@ export function sendLaterDefault(now: Date = new Date()): Date {
 export function sendLaterFields(at: Date): { date: string; time: string } {
   const pad = (value: number) => String(value).padStart(2, "0");
   return {
-    date: `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`,
+    date: `${String(at.getFullYear())}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`,
     time: `${pad(at.getHours())}:${pad(at.getMinutes())}`,
   };
 }
@@ -175,9 +176,8 @@ export function sendLaterTaskInput(input: {
     run_date: date,
     local_time: time,
     timezone_name:
-      input.timeZone ||
-      Intl.DateTimeFormat().resolvedOptions().timeZone ||
-      "UTC",
+      nonEmpty(input.timeZone) ??
+      (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"),
     enabled: true,
   };
 }

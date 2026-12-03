@@ -102,8 +102,7 @@ function topMentionFiles(query: string, paths: string[]): MentionCandidate[] {
     if (score === 99) continue;
     const label = workspaceRelativePath(path);
     let index = best.length;
-    while (index > 0) {
-      const previous = best[index - 1]!;
+    for (let previous = best[index - 1]; previous; previous = best[index - 1]) {
       const order =
         score - previous.score || label.localeCompare(previous.label);
       // Equal ranks stay in input order, as with a stable full sort.

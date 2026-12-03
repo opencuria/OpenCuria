@@ -81,5 +81,5 @@ export function canTransferFile(size: number): boolean {
 
 /** "Files up to 500 MB can be transferred." */
 export function fileTransferLimitMessage(): string {
-  return `Files up to ${FILE_TRANSFER_MAX_BYTES / MEBIBYTE} MB can be transferred.`;
+  return `Files up to ${String(FILE_TRANSFER_MAX_BYTES / MEBIBYTE)} MB can be transferred.`;
 }
