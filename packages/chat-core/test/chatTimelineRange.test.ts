@@ -4,56 +4,70 @@ import type {
   ChatTimelineSnapshot,
   TimelineRange,
 } from "../src/chatTimelineTypes";
-import type { HarnessMessage, HarnessSession } from "../src/harness";
+import type {
+  HarnessMessage,
+  HarnessPart,
+  HarnessSession,
+} from "../src/harness";
 
 const SESSION = "session";
 
-function row(position: number, overrides: Partial<HarnessMessage> = {}) {
-  const role = position % 2 === 0 ? "user" : "assistant";
-  return {
-    id: `m${position}`,
+/** A stored message: rows of the backend always have a position. */
+type Row = HarnessMessage & { position: number };
+
+function row(position: number, overrides: Partial<HarnessMessage> = {}): Row {
+  const id = `m${String(position)}`;
+  const base = {
+    id,
     session_id: SESSION,
-    role,
-    content: role === "user" ? `prompt ${position}` : "",
     position,
     completed_at: "2026-01-01T00:00:00Z",
-    parts:
-      role === "assistant"
-        ? [
-            {
-              id: `p${position}`,
-              session_id: SESSION,
-              message_id: `m${position}`,
-              type: "text",
-              state: "completed",
-              title: "",
-              output: `answer ${position}`,
-              position: 0,
-            },
-          ]
-        : [],
+  };
+  if (position % 2 === 0)
+    return {
+      ...base,
+      role: "user",
+      content: `prompt ${String(position)}`,
+      parts: [],
+      ...overrides,
+    };
+  const part: HarnessPart = {
+    id: `p${String(position)}`,
+    session_id: SESSION,
+    message_id: id,
+    type: "text",
+    state: "completed",
+    title: "",
+    output: `answer ${String(position)}`,
+    position: 0,
+  };
+  return {
+    ...base,
+    role: "assistant",
+    content: "",
+    parts: [part],
     ...overrides,
-  } as HarnessMessage;
+  };
 }
 
 /** A backend that honours ranges the way the timeline endpoint does. */
-function server(initial: number, honourRanges = true) {
-  const rows = new Map<number, HarnessMessage>();
+function server(initial: number) {
+  const rows = new Map<number, Row>();
   for (let position = 0; position < initial; position += 1)
     rows.set(position, row(position));
   const answer = (range?: TimelineRange): ChatTimelineSnapshot => {
-    const all = [...rows.values()].sort((a, b) => a.position! - b.position!);
-    if (!honourRanges || !range) return { messages: structuredClone(all) };
+    const all = [...rows.values()].sort((a, b) => a.position - b.position);
+    if (!range) return { messages: structuredClone(all), older_count: 0 };
     let shown = all.filter(
       (message) =>
-        (range.since === undefined || message.position! >= range.since) &&
-        (range.before === undefined || message.position! < range.before),
+        (range.since === undefined || message.position >= range.since) &&
+        (range.before === undefined || message.position < range.before),
     );
     if (range.limit !== undefined) shown = shown.slice(-range.limit);
     const first = shown[0]?.position ?? range.before ?? range.since ?? 0;
     return {
       messages: structuredClone(shown),
-      older_count: all.filter((message) => message.position! < first).length,
+      older_count: all.filter((message) => message.position < first).length,
     };
   };
   return { rows, answer };
@@ -65,8 +79,8 @@ function setup(
 ) {
   const store = new Map<string, HarnessMessage[]>();
   const sessions = [{ id: SESSION, status: "idle", parent_id: null }];
-  const load = vi.fn(async (_id: string, range?: TimelineRange) =>
-    backend.answer(range),
+  const load = vi.fn((_id: string, range?: TimelineRange) =>
+    Promise.resolve(backend.answer(range)),
   );
   const onChange = vi.fn();
   const controller = new ChatTimelineController<ChatTimelineSnapshot>({
@@ -102,7 +116,7 @@ describe("ChatTimelineController ranges", () => {
     expect(h.controller.hasOlder(SESSION)).toBe(false);
     expect(h.onChange).toHaveBeenCalledTimes(3);
     // Older rows are shown exactly like loaded ones.
-    expect(h.store.get(SESSION)![1]).toMatchObject({
+    expect(h.store.get(SESSION)?.[1]).toMatchObject({
       session_id: SESSION,
       content: "answer 1",
     });
@@ -176,7 +190,9 @@ describe("ChatTimelineController ranges", () => {
     await h.controller.fetch(SESSION);
     let release!: () => void;
     h.load
-      .mockImplementationOnce(async (_id, range) => backend.answer(range))
+      .mockImplementationOnce((_id, range) =>
+        Promise.resolve(backend.answer(range)),
+      )
       .mockImplementationOnce(async (_id, range) => {
         await new Promise<void>((resolve) => (release = resolve));
         return backend.answer(range);

@@ -6,6 +6,7 @@ import type {
   HarnessPart,
   HarnessSession,
 } from "../src/harness";
+import { itemAt } from "../src/lists";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -103,6 +104,24 @@ function harness(
   return {
     controller,
     messages,
+    /** The stored transcript of a session, which must exist. */
+    transcript: (id = "session") => {
+      const rows = messages.get(id);
+      if (!rows) throw new Error(`No transcript for ${id}`);
+      return rows;
+    },
+    resolveLoad: (
+      index: number,
+      snapshot: Pick<ChatTimelineSnapshot, "messages">,
+    ) => {
+      itemAt(loads, index).resolve({ older_count: 0, ...snapshot });
+    },
+    rejectLoad: (index: number, error: Error) => {
+      itemAt(loads, index).reject(error);
+    },
+    resolveDetail: (index: number, detail: HarnessPart) => {
+      itemAt(details, index).resolve(detail);
+    },
     statuses,
     parents,
     retainedIds,
@@ -127,9 +146,9 @@ describe.each([false, true])(
       expect(h.load).toHaveBeenCalledTimes(1);
       selection = "second";
       const second = h.controller.fetch("session", { context: "second" });
-      h.loads[1]!.resolve({ messages: [message("new")] });
+      h.resolveLoad(1, { messages: [message("new")] });
       await second;
-      h.loads[0]!.resolve({ messages: [message("old")] });
+      h.resolveLoad(0, { messages: [message("old")] });
       await Promise.all([first, duplicate]);
       expect(h.messages.get("session")?.[0]?.content).toBe("new");
     });
@@ -144,9 +163,9 @@ describe.each([false, true])(
       ]);
       h.messages.set("session", previous);
       const request = h.controller.fetch("session");
-      h.loads[0]!.resolve({ messages: [message("live")] });
+      h.resolveLoad(0, { messages: [message("live")] });
       await request;
-      const current = h.messages.get("session")!;
+      const current = h.transcript();
       expect(current[0]?.content).toBe("live answer");
       expect(current[0]?.parts[0]?.state).toBe("completed");
       expect(previous[0]?.content).toBe("live answer");
@@ -158,11 +177,11 @@ describe.each([false, true])(
       h.messages.set("session", freeze([message("final answer")]));
       const request = h.controller.fetch("session");
       h.statuses.set("session", "idle");
-      h.loads[0]!.resolve({ messages: [message("final")] });
+      h.resolveLoad(0, { messages: [message("final")] });
       await request;
       expect(h.messages.get("session")?.[0]?.content).toBe("final answer");
       const terminal = h.controller.fetch("session");
-      h.loads[1]!.resolve({
+      h.resolveLoad(1, {
         messages: [message("authoritative", { completed_at: "done" })],
       });
       await terminal;
@@ -200,7 +219,7 @@ describe.each([false, true])(
 
       // A snapshot from before the send must not hide the prompt.
       const stale = h.controller.fetch("session");
-      h.loads[0]!.resolve({ messages: [asked, answered] });
+      h.resolveLoad(0, { messages: [asked, answered] });
       await stale;
       expect(h.messages.get("session")?.map((row) => row.id)).toEqual([
         "question",
@@ -209,15 +228,23 @@ describe.each([false, true])(
       ]);
 
       const echoed = h.controller.fetch("session");
-      h.loads[1]!.resolve({
+      h.resolveLoad(1, {
         messages: [
           asked,
           answered,
-          { ...prompt, id: "server-user", client_key: undefined, position: 2 },
+          {
+            id: "server-user",
+            session_id: "session",
+            role: "user",
+            content: "next",
+            parts: [],
+            created_at: "2026-11-17T10:00:00.000Z",
+            position: 2,
+          },
         ],
       });
       await echoed;
-      const rows = h.messages.get("session")!;
+      const rows = h.transcript();
       expect(rows.map((row) => row.id)).toEqual([
         "question",
         "answer",
@@ -275,7 +302,7 @@ describe.each([false, true])(
         () => sent.promise,
       );
 
-      const shown = h.messages.get("session")!;
+      const shown = h.transcript();
       expect(shown.map((row) => row.content)).toEqual([
         "first",
         "done",
@@ -292,14 +319,14 @@ describe.each([false, true])(
       const admission = h.controller.fetch("session");
       sent.resolve("accepted");
       await expect(edit).resolves.toBe("accepted");
-      h.loads[0]!.resolve({ messages: [asked, answered, edited, stopped] });
-      h.loads[1]!.resolve({ messages: [asked, answered, edited, stopped] });
+      h.resolveLoad(0, { messages: [asked, answered, edited, stopped] });
+      h.resolveLoad(1, { messages: [asked, answered, edited, stopped] });
       await Promise.all([stale, admission]);
       expect(h.messages.get("session")).toBe(shown);
 
       // Later snapshots skip the replaced rows; the echo takes the bubble.
       const fresh = h.controller.fetch("session");
-      h.loads[2]!.resolve({
+      h.resolveLoad(2, {
         messages: [
           asked,
           answered,
@@ -314,7 +341,7 @@ describe.each([false, true])(
         ],
       });
       await fresh;
-      const rows = h.messages.get("session")!;
+      const rows = h.transcript();
       expect(rows.map((row) => row.id)).toEqual([
         "question",
         "answer",
@@ -344,12 +371,12 @@ describe.each([false, true])(
       const h = harness(immutable);
       const request = h.controller.fetch("session");
       h.controller.clear();
-      h.loads[0]!.resolve({ messages: [message("private")] });
+      h.resolveLoad(0, { messages: [message("private")] });
       await request;
       expect(h.messages.has("session")).toBe(false);
       const next = h.controller.fetch("session");
       h.controller.forget("session");
-      h.loads[1]!.resolve({ messages: [message("deleted")] });
+      h.resolveLoad(1, { messages: [message("deleted")] });
       await next;
       expect(h.messages.has("session")).toBe(false);
     });
@@ -358,11 +385,11 @@ describe.each([false, true])(
       const h = harness(immutable);
       const first = h.controller.fetch("session");
       const failure = expect(first).rejects.toThrow("offline");
-      h.loads[0]!.reject(new Error("offline"));
+      h.rejectLoad(0, new Error("offline"));
       await failure;
       const old = h.controller.fetch("session");
       h.controller.invalidate("session");
-      h.loads[1]!.reject(new Error("obsolete"));
+      h.rejectLoad(1, new Error("obsolete"));
       await expect(old).resolves.toBeUndefined();
     });
 
@@ -379,7 +406,8 @@ describe.each([false, true])(
       const first = h.controller.requestDetail("session", "part");
       const same = h.controller.requestDetail("session", "part");
       expect(h.loadDetail).toHaveBeenCalledTimes(1);
-      h.details[0]!.resolve(
+      h.resolveDetail(
+        0,
         part({
           type: "tool",
           state: "completed",
@@ -390,7 +418,7 @@ describe.each([false, true])(
       await Promise.all([first, same]);
       const before = h.messages.get("session");
       const timeline = h.controller.fetch("session");
-      h.loads[0]!.resolve({
+      h.resolveLoad(0, {
         messages: [
           message("", { parts: [part({ type: "tool", state: "completed" })] }),
         ],
@@ -416,7 +444,7 @@ describe.each([false, true])(
       });
       selected = false;
       const failure = expect(request).rejects.toThrow("Conversation changed");
-      h.details[0]!.resolve(part({ output: "secret", detail_loaded: true }));
+      h.resolveDetail(0, part({ output: "secret", detail_loaded: true }));
       await failure;
       expect(h.messages.get("session")?.[0]?.parts[0]?.detail_loaded).not.toBe(
         true,
@@ -425,11 +453,11 @@ describe.each([false, true])(
       const next = h.controller.requestDetail("session", "part");
       h.controller.invalidateDetails("session");
       const invalid = expect(next).rejects.toThrow("Conversation changed");
-      h.details[1]!.resolve(part({ output: "old" }));
+      h.resolveDetail(1, part({ output: "old" }));
       await invalid;
     });
 
-    it("bounds detail retention while protecting pinned rows and preserving errors", async () => {
+    it("bounds detail retention while protecting pinned rows and preserving errors", () => {
       const h = harness(immutable, { detailLimit: 1 });
       const first = part({
         id: "first",
