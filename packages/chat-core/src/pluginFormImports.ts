@@ -4,6 +4,7 @@
  * command line or a URL).
  */
 
+import { itemAt } from "./lists";
 import {
   emptyMcpForm,
   emptyVariableRow,
@@ -23,36 +24,61 @@ export interface SkillDocument {
 }
 
 const FRONTMATTER = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+const BLOCK_SCALARS = new Set(["|", ">", "|-", ">-", "|+", ">+"]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/** Blank or indented lines continue a block scalar. */
+function continuesBlock(line: string): boolean {
+  return !line.trim() || /^[ \t]/.test(line);
+}
+
+/** The non-blank lines of a block scalar after `index`, and the last line it uses. */
+function blockScalar(
+  lines: readonly string[],
+  index: number,
+): { values: string[]; last: number } {
+  const values: string[] = [];
+  let last = index;
+  while (last + 1 < lines.length && continuesBlock(itemAt(lines, last + 1))) {
+    last += 1;
+    const line = itemAt(lines, last).trim();
+    if (line) values.push(line);
+  }
+  return { values, last };
+}
+
+/** Lower-cased frontmatter keys with their (block or quoted) values. */
+function frontmatterValues(frontmatter: string): Map<string, string> {
+  const values = new Map<string, string>();
+  const lines = frontmatter.split(/\r?\n/);
+  for (let index = 0; index < lines.length; index += 1) {
+    const found = /^([A-Za-z][\w-]*):[ \t]*(.*)$/.exec(itemAt(lines, index));
+    if (!found) continue;
+    const key = (found[1] ?? "").toLowerCase();
+    const raw = (found[2] ?? "").trim();
+    if (!BLOCK_SCALARS.has(raw)) {
+      values.set(key, raw.replace(/^(["'])(.*)\1$/, "$2").trim());
+      continue;
+    }
+    const block = blockScalar(lines, index);
+    index = block.last;
+    values.set(key, block.values.join(raw.startsWith("|") ? "\n" : " "));
+  }
+  return values;
+}
 
 /** Parse a SKILL.md (frontmatter optional; mirrors the backend parser). */
 export function parseSkillMarkdown(text: string): SkillDocument {
-  const match = FRONTMATTER.exec(text ?? "");
-  if (!match) return { name: "", description: "", body: (text ?? "").trim() };
-  const values: Record<string, string> = {};
-  const lines = match[1]!.split(/\r?\n/);
-  for (let index = 0; index < lines.length; index += 1) {
-    const found = /^([A-Za-z][\w-]*):[ \t]*(.*)$/.exec(lines[index]!);
-    if (!found) continue;
-    const key = found[1]!.toLowerCase();
-    const raw = found[2]!.trim();
-    if (["|", ">", "|-", ">-", "|+", ">+"].includes(raw)) {
-      const block: string[] = [];
-      while (
-        index + 1 < lines.length &&
-        (!lines[index + 1]!.trim() || /^[ \t]/.test(lines[index + 1]!))
-      ) {
-        index += 1;
-        if (lines[index]!.trim()) block.push(lines[index]!.trim());
-      }
-      values[key] = block.join(raw.startsWith("|") ? "\n" : " ");
-    } else {
-      values[key] = raw.replace(/^(["'])(.*)\1$/, "$2").trim();
-    }
-  }
+  const match = FRONTMATTER.exec(text);
+  if (!match) return { name: "", description: "", body: text.trim() };
+  const values = frontmatterValues(match[1] ?? "");
   return {
-    name: values.name ?? "",
-    description: values.description ?? "",
-    body: (text ?? "").slice(match[0].length).trim(),
+    name: values.get("name") ?? "",
+    description: values.get("description") ?? "",
+    body: text.slice(match[0].length).trim(),
   };
 }
 
@@ -65,7 +91,7 @@ export function applySkillMarkdown(
   text: string,
 ): PluginSkillForm {
   const parsed = parseSkillMarkdown(text);
-  if (!FRONTMATTER.test(text ?? "")) return { ...skill, body: text };
+  if (!FRONTMATTER.test(text)) return { ...skill, body: text };
   return {
     ...skill,
     name: skill.name.trim() ? skill.name : humanize(parsed.name),
@@ -81,41 +107,49 @@ function humanize(identifier: string): string {
   return words ? words.charAt(0).toUpperCase() + words.slice(1) : "";
 }
 
-/** A readable server name from a package, URL host or config key. */
-function serverNameFrom(source: string): string {
-  const text = source.trim();
+const URL_NOISE = new Set(["www", "mcp", "api", "com", "io", "dev", "ai"]);
+const PACKAGE_RUNNERS = new Set([
+  "npx",
+  "uvx",
+  "pnpm",
+  "bunx",
+  "pipx",
+  "dlx",
+  "run",
+  "exec",
+]);
+
+/** A server name from a URL's host, or undefined when the text is no URL. */
+function urlServerName(text: string): string | undefined {
+  let url: URL;
   try {
-    const url = new URL(text);
-    const parts = url.hostname
-      .split(".")
-      .filter(
-        (part) =>
-          !["www", "mcp", "api", "com", "io", "dev", "ai"].includes(part),
-      );
-    return humanize(parts[0] ?? url.hostname);
+    url = new URL(text);
   } catch {
-    // Not a URL.
+    return undefined; // Not a URL.
   }
-  let argv: string[] = [];
+  const parts = url.hostname.split(".").filter((part) => !URL_NOISE.has(part));
+  return humanize(parts[0] ?? url.hostname);
+}
+
+/** The package or program a command line starts. */
+function commandTarget(text: string): string {
+  let argv: string[];
   try {
     argv = splitCommandLine(text);
   } catch {
     argv = text.split(/\s+/);
   }
-  const runners = new Set([
-    "npx",
-    "uvx",
-    "pnpm",
-    "bunx",
-    "pipx",
-    "dlx",
-    "run",
-    "exec",
-  ]);
-  const target =
-    argv.slice(1).find((arg) => !arg.startsWith("-") && !runners.has(arg)) ??
+  return (
+    argv
+      .slice(1)
+      .find((arg) => !arg.startsWith("-") && !PACKAGE_RUNNERS.has(arg)) ??
     argv[0] ??
-    "";
+    ""
+  );
+}
+
+/** A server name from a package name without scope noise or version. */
+function packageServerName(target: string): string {
   const withoutVersion = target.replace(/(.)@[^/]*$/, "$1");
   const [scope, pkg] = withoutVersion.startsWith("@")
     ? withoutVersion.slice(1).split("/")
@@ -127,13 +161,26 @@ function serverNameFrom(source: string): string {
   return humanize(chosen || target);
 }
 
+/** A readable server name from a package, URL host or config key. */
+function serverNameFrom(source: string): string {
+  const text = source.trim();
+  return urlServerName(text) ?? packageServerName(commandTarget(text));
+}
+
 /** Values a pasted config expects the user to fill in, e.g. `${TOKEN}`. */
 const PLACEHOLDER_VALUE = /\$\{[^}]*\}|<[^>]+>|^your[_-]|^x{3,}$|^\.\.\.$/i;
 
+/** A config value as text: objects as JSON, nothing as an empty string. */
+function configText(raw: unknown): string {
+  if (typeof raw === "string") return raw;
+  if (typeof raw === "number" || typeof raw === "boolean") return String(raw);
+  return raw === null || raw === undefined ? "" : JSON.stringify(raw);
+}
+
 function variablesFromConfig(values: unknown): VariableRow[] {
-  if (!values || typeof values !== "object") return [];
-  return Object.entries(values as Record<string, unknown>).map(([key, raw]) => {
-    const value = typeof raw === "string" ? raw : String(raw ?? "");
+  if (!isRecord(values)) return [];
+  return Object.entries(values).map(([key, raw]) => {
+    const value = configText(raw);
     const placeholder = PLACEHOLDER_VALUE.test(value.trim());
     return {
       ...emptyVariableRow(key, placeholder ? "" : value),
@@ -142,32 +189,49 @@ function variablesFromConfig(values: unknown): VariableRow[] {
   });
 }
 
+function urlServer(
+  name: string,
+  config: Record<string, unknown>,
+  url: string,
+): PluginMcpForm {
+  const type = configText(config["type"] ?? config["transport"]).toLowerCase();
+  const server = emptyMcpForm("url");
+  server.name = name ? humanize(name) : serverNameFrom(url);
+  server.url = url;
+  server.transport =
+    type === "sse" || /\/sse\/?$/.test(url) ? "sse" : "streamable_http";
+  server.variables = variablesFromConfig(
+    config["headers"] ?? config["http_headers"],
+  );
+  return server;
+}
+
+function commandServer(
+  name: string,
+  config: Record<string, unknown>,
+): PluginMcpForm {
+  const command = config["command"];
+  const program = typeof command === "string" ? command : "";
+  const rawArgs = config["args"];
+  const args = Array.isArray(rawArgs) ? rawArgs.map(String) : [];
+  const server = emptyMcpForm("command");
+  server.commandLine = args.length
+    ? joinCommandLine([program, ...args])
+    : program;
+  server.name = name ? humanize(name) : "";
+  server.variables = variablesFromConfig(config["env"]);
+  if (!server.name) server.name = serverNameFrom(server.commandLine);
+  return server;
+}
+
 function serverFromConfig(
   name: string,
   config: Record<string, unknown>,
 ): PluginMcpForm {
-  const type = String(config.type ?? config.transport ?? "").toLowerCase();
-  const url = typeof config.url === "string" ? config.url : "";
-  const server = emptyMcpForm(url ? "url" : "command");
-  server.name = name ? humanize(name) : "";
-  if (url) {
-    server.url = url;
-    server.transport =
-      type === "sse" || /\/sse\/?$/.test(url) ? "sse" : "streamable_http";
-    server.variables = variablesFromConfig(
-      config.headers ?? config.http_headers,
-    );
-    if (!server.name) server.name = serverNameFrom(url);
-    return server;
-  }
-  const command = typeof config.command === "string" ? config.command : "";
-  const args = Array.isArray(config.args) ? config.args.map(String) : [];
-  server.commandLine = args.length
-    ? joinCommandLine([command, ...args])
-    : command;
-  server.variables = variablesFromConfig(config.env);
-  if (!server.name) server.name = serverNameFrom(server.commandLine);
-  return server;
+  const url = config["url"];
+  return typeof url === "string" && url
+    ? urlServer(name, config, url)
+    : commandServer(name, config);
 }
 
 /** Result of reading a pasted MCP configuration. */
@@ -176,62 +240,71 @@ export interface McpImport {
   error?: string;
 }
 
+function isServer(value: Record<string, unknown>): boolean {
+  return "command" in value || "url" in value;
+}
+
+/** Named server configs of pasted JSON (one unnamed server for a bare config). */
+function jsonServers(data: unknown): [string, Record<string, unknown>][] {
+  const record: Record<string, unknown> = isRecord(data) ? data : {};
+  if (isServer(record)) return [["", record]];
+  const map =
+    record["mcpServers"] ??
+    record["servers"] ??
+    record["mcp_servers"] ??
+    record;
+  return Object.entries(isRecord(map) ? map : {}).flatMap<
+    [string, Record<string, unknown>]
+  >(([name, value]) =>
+    isRecord(value) && isServer(value) ? [[name, value]] : [],
+  );
+}
+
+function parseMcpJson(source: string): McpImport {
+  let data: unknown;
+  try {
+    data = JSON.parse(source);
+  } catch {
+    return { servers: [], error: "This is not valid JSON." };
+  }
+  const entries = jsonServers(data);
+  if (!entries.length)
+    return {
+      servers: [],
+      error: "No MCP server found. Expected `command` or `url` entries.",
+    };
+  return {
+    servers: entries.map(([name, value]) => serverFromConfig(name, value)),
+  };
+}
+
+function parseCommandLine(source: string): McpImport {
+  const line = source.replace(/^(claude|codex)\s+mcp\s+add\b.*?\s--\s+/, "");
+  try {
+    splitCommandLine(line);
+  } catch (cause) {
+    return {
+      servers: [],
+      error: cause instanceof Error ? cause.message : String(cause),
+    };
+  }
+  const server = emptyMcpForm("command");
+  server.commandLine = line;
+  server.name = serverNameFrom(line);
+  return { servers: [server] };
+}
+
 /**
  * Read MCP servers from pasted text: `{"mcpServers": {...}}` (Claude,
  * Cursor), `{"servers": {...}}` (VS Code), a map of named servers, a single
  * server object, a URL or a command line such as `npx -y <package>`.
  */
 export function parseMcpConfig(text: string): McpImport {
-  const source = (text ?? "").trim();
+  const source = text.trim();
   if (!source) return { servers: [], error: "Paste a configuration first." };
-  if (source.startsWith("{") || source.startsWith("[")) {
-    let data: unknown;
-    try {
-      data = JSON.parse(source);
-    } catch {
-      return { servers: [], error: "This is not valid JSON." };
-    }
-    const record = (data && typeof data === "object" ? data : {}) as Record<
-      string,
-      unknown
-    >;
-    const isServer = (value: unknown) =>
-      !!value &&
-      typeof value === "object" &&
-      ("command" in value || "url" in value);
-    let entries: [string, unknown][];
-    if (isServer(record)) entries = [["", record]];
-    else {
-      const map = (record.mcpServers ??
-        record.servers ??
-        record.mcp_servers ??
-        record) as Record<string, unknown>;
-      entries = Object.entries(map ?? {}).filter(([, value]) =>
-        isServer(value),
-      );
-    }
-    if (!entries.length)
-      return {
-        servers: [],
-        error: "No MCP server found. Expected `command` or `url` entries.",
-      };
-    return {
-      servers: entries.map(([name, value]) =>
-        serverFromConfig(name, value as Record<string, unknown>),
-      ),
-    };
-  }
-  if (/^https?:\/\//i.test(source)) {
+  if (source.startsWith("{") || source.startsWith("["))
+    return parseMcpJson(source);
+  if (/^https?:\/\//i.test(source))
     return { servers: [serverFromConfig("", { url: source })] };
-  }
-  const line = source.replace(/^(claude|codex)\s+mcp\s+add\b.*?\s--\s+/, "");
-  try {
-    splitCommandLine(line);
-  } catch (cause) {
-    return { servers: [], error: (cause as Error).message };
-  }
-  const server = emptyMcpForm("command");
-  server.commandLine = line;
-  server.name = serverNameFrom(line);
-  return { servers: [server] };
+  return parseCommandLine(source);
 }

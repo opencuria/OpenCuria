@@ -40,11 +40,11 @@ function variablesFrom(
       secret: true,
       source: requirement.credential_id ? "value" : "per_user",
       credentialId: requirement.credential_id ?? "",
-      credentialName: requirement.credential_name ?? "",
+      credentialName: requirement.credential_name,
       serviceId: requirement.service_id,
       requirementKey: requirement.key,
       required: requirement.required,
-      description: requirement.description ?? "",
+      description: requirement.description,
     };
   });
 }
@@ -52,9 +52,9 @@ function variablesFrom(
 /** Requirement keys bound to a variable of any server. */
 function boundRequirementKeys(plugin: Plugin): Set<string> {
   const keys = new Set<string>();
-  for (const server of plugin.mcp_servers ?? []) {
+  for (const server of plugin.mcp_servers) {
     const mapping = server.transport === "stdio" ? server.env : server.headers;
-    for (const value of Object.values(mapping ?? {})) {
+    for (const value of Object.values(mapping)) {
       const key = boundCredentialKey(value);
       if (key) keys.add(key);
     }
@@ -62,57 +62,64 @@ function boundRequirementKeys(plugin: Plugin): Set<string> {
   return keys;
 }
 
+type PluginMcpServer = Plugin["mcp_servers"][number];
+
+function mcpToForm(
+  server: PluginMcpServer,
+  requirements: Map<string, PluginCredentialRequirement>,
+): PluginMcpForm {
+  const command = server.transport === "stdio";
+  return {
+    uid: newUid("mcp"),
+    id: server.id,
+    name: server.name,
+    kind: command ? "command" : "url",
+    commandLine: command
+      ? joinCommandLine([server.command, ...server.args])
+      : "",
+    url: command ? "" : server.url,
+    transport: server.transport === "sse" ? "sse" : "streamable_http",
+    variables: variablesFrom(
+      command ? server.env : server.headers,
+      requirements,
+    ),
+    authType: server.auth_type,
+    oauthRequirementKey: server.oauth_requirement_key,
+    cwd: server.cwd || "/workspace",
+    desktop: server.resources.desktop
+      ? server.resources.desktop.activation
+      : "none",
+    toolPolicy: server.tool_policy,
+    runtimeArtifact: server.runtime_artifact,
+  };
+}
+
 /** Build an editable form from an existing plugin. */
 export function pluginToForm(plugin: Plugin): PluginFormModel {
   const requirements = new Map(
-    (plugin.credential_requirements ?? []).map((r) => [r.key, r]),
+    plugin.credential_requirements.map((r) => [r.key, r]),
   );
   const bound = boundRequirementKeys(plugin);
   return {
     name: plugin.name,
-    description: plugin.description ?? "",
+    description: plugin.description,
     scope: plugin.scope === "organization" ? "organization" : "personal",
-    skills: [...(plugin.skills ?? [])]
+    skills: [...plugin.skills]
       .sort((a, b) => a.position - b.position)
       .map((skill) => ({
         uid: newUid("skill"),
         id: skill.id,
         name: skill.name,
-        description: skill.description ?? "",
+        description: skill.description,
         body: skill.body,
       })),
-    mcps: (plugin.mcp_servers ?? []).map((server) => {
-      const command = server.transport === "stdio";
-      return {
-        uid: newUid("mcp"),
-        id: server.id,
-        name: server.name,
-        kind: command ? "command" : "url",
-        commandLine: command
-          ? joinCommandLine([server.command, ...(server.args ?? [])])
-          : "",
-        url: command ? "" : (server.url ?? ""),
-        transport: server.transport === "sse" ? "sse" : "streamable_http",
-        variables: variablesFrom(
-          command ? server.env : server.headers,
-          requirements,
-        ),
-        authType: server.auth_type ?? "none",
-        oauthRequirementKey: server.oauth_requirement_key ?? "",
-        cwd: server.cwd || "/workspace",
-        desktop: server.resources?.desktop
-          ? (server.resources.desktop.activation ?? "server_start")
-          : "none",
-        toolPolicy: server.tool_policy,
-        runtimeArtifact: server.runtime_artifact,
-      };
-    }),
-    requirements: (plugin.credential_requirements ?? [])
+    mcps: plugin.mcp_servers.map((server) => mcpToForm(server, requirements)),
+    requirements: plugin.credential_requirements
       .filter((r) => !bound.has(r.key))
       .map((r) => ({
         uid: newUid("req"),
         reqKey: r.key,
-        description: r.description ?? "",
+        description: r.description,
         required: r.required,
         serviceId: r.service_id,
         credentialType: toServiceType(r.credential_type),
