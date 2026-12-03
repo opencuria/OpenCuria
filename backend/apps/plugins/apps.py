@@ -15,6 +15,6 @@ class PluginsConfig(AppConfig):
 
     def ready(self) -> None:
         """Seed the built-in and catalog plugins after every migrate."""
-        from apps.plugins.services import catalog
+        from apps.plugins.services import catalog  # noqa: PLC0415 -- models need the app registry, ready() runs after it
 
         post_migrate.connect(catalog.seed, sender=self)
