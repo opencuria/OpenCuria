@@ -410,16 +410,12 @@ export const useEditorStore = defineStore('editor', () => {
           const [original, modified] = await Promise.all([
             readGitFileContent(
               tab.workspaceId,
-              tab.repoPath!,
-              tab.oldPath,
-              `${tab.commitHash}^`,
+              { repoPath: tab.repoPath!, path: tab.oldPath, revision: `${tab.commitHash}^` },
               controller.signal,
             ),
             readGitFileContent(
               tab.workspaceId,
-              tab.repoPath!,
-              tab.path,
-              tab.commitHash!,
+              { repoPath: tab.repoPath!, path: tab.path, revision: tab.commitHash! },
               controller.signal,
             ),
           ])
@@ -431,24 +427,18 @@ export const useEditorStore = defineStore('editor', () => {
           const [index, worktree, head] = await Promise.all([
             readGitFileContent(
               tab.workspaceId,
-              tab.repoPath!,
-              tab.path,
-              'index',
+              { repoPath: tab.repoPath!, path: tab.path, revision: 'index' },
               controller.signal,
             ),
             readGitFileContent(
               tab.workspaceId,
-              tab.repoPath!,
-              tab.path,
-              'worktree',
+              { repoPath: tab.repoPath!, path: tab.path, revision: 'worktree' },
               controller.signal,
             ),
             tab.staged
               ? readGitFileContent(
                   tab.workspaceId,
-                  tab.repoPath!,
-                  tab.oldPath,
-                  'head',
+                  { repoPath: tab.repoPath!, path: tab.oldPath, revision: 'head' },
                   controller.signal,
                 )
               : Promise.resolve(null),

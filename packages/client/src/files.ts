@@ -1,6 +1,8 @@
 import type { components } from "@opencuria/chat-core/generated/openapi";
 import type { ApiClient, FetchLike } from "./api";
 import { ApiRequestError } from "./api";
+import { isRecord } from "@opencuria/chat-core/records";
+import { nonEmpty } from "@opencuria/chat-core/text";
 import {
   FILE_TRANSFER_MAX_BYTES,
   fileTransferLimitMessage,
@@ -109,7 +111,7 @@ function toError(error: unknown, fallback: string): Error {
 }
 
 function abortError(signal: AbortSignal): Error {
-  const reason = signal.reason;
+  const reason: unknown = signal.reason;
   if (reason instanceof Error) return reason;
   const error = new Error("The operation was aborted.");
   error.name = "AbortError";
@@ -121,7 +123,9 @@ function withSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
   if (signal.aborted) return Promise.reject(abortError(signal));
   return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(abortError(signal));
+    const onAbort = () => {
+      reject(abortError(signal));
+    };
     signal.addEventListener("abort", onAbort, { once: true });
     promise.then(
       (value) => {
@@ -130,9 +134,88 @@ function withSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
       },
       (error: unknown) => {
         signal.removeEventListener("abort", onAbort);
-        reject(error);
+        reject(toError(error, "The request failed."));
       },
     );
+  });
+}
+
+/** Callers waiting for the same path, grouped. */
+function groupByPath(items: Pending[]): Map<string, Pending[]> {
+  const byPath = new Map<string, Pending[]>();
+  for (const item of items) {
+    const list = byPath.get(item.path) ?? [];
+    list.push(item);
+    byPath.set(item.path, list);
+  }
+  return byPath;
+}
+
+/** One request standing for every caller waiting on the same path. */
+function joinedRequest(path: string, waiting: Pending[]): Pending {
+  return {
+    path,
+    resolve: (link) => {
+      for (const item of waiting) item.resolve(link);
+    },
+    reject: (error) => {
+      for (const item of waiting) item.reject(error);
+    },
+  };
+}
+
+/** Progress and cancellation of one upload. */
+interface UploadOptions {
+  onProgress?: ((sent: number, total: number) => void) | undefined;
+  signal?: AbortSignal | undefined;
+}
+
+/** PUT with XMLHttpRequest, which reports upload progress. */
+function xhrUpload(
+  url: string,
+  body: Blob,
+  options: UploadOptions,
+): Promise<WorkspaceFileUploadResult> {
+  const { signal, onProgress } = options;
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const onAbort = () => {
+      xhr.abort();
+    };
+    const settle = () => {
+      signal?.removeEventListener("abort", onAbort);
+    };
+    xhr.open("PUT", url);
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.upload.onprogress = (event) => {
+      onProgress?.(event.loaded, event.total || body.size);
+    };
+    xhr.onload = () => {
+      settle();
+      uploadResult(xhr.status, Promise.resolve(xhr.responseText)).then(
+        resolve,
+        reject,
+      );
+    };
+    xhr.onerror = () => {
+      settle();
+      reject(
+        new FileTransferError(
+          "The upload failed. Check your connection.",
+          "network",
+        ),
+      );
+    };
+    xhr.onabort = () => {
+      settle();
+      reject(
+        signal
+          ? abortError(signal)
+          : new FileTransferError("Upload cancelled.", "cancelled"),
+      );
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    xhr.send(body);
   });
 }
 
@@ -144,46 +227,101 @@ function withSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
  * one call per workspace, and links are cached until shortly before they
  * expire (cleared when server, organization or session change).
  */
-export function createWorkspaceFilesApi(
-  api: () => ApiClient,
-  fetchImpl?: FetchLike,
-) {
-  const cache = new Map<string, WorkspaceFileLink>();
-  const queued = new Map<string, Pending[]>();
-  let flushTimer: ReturnType<typeof setTimeout> | null = null;
-  let generation = 0;
-  let subscribed: { client: ApiClient; unsubscribe: () => void } | undefined;
+class WorkspaceFiles {
+  private readonly cache = new Map<string, WorkspaceFileLink>();
+  private readonly queued = new Map<string, Pending[]>();
+  private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private generation = 0;
+  private subscribed:
+    | { client: ApiClient; unsubscribe: () => void }
+    | undefined;
 
-  function reset(): void {
-    generation += 1;
-    cache.clear();
+  constructor(
+    private readonly api: () => ApiClient,
+    private readonly fetchImpl: FetchLike | undefined,
+  ) {}
+
+  private reset(): void {
+    this.generation += 1;
+    this.cache.clear();
   }
 
   /** Follow the current REST client; a new client means a new context. */
-  function subscribe(): void {
-    const client = api();
-    if (subscribed?.client === client) return;
-    if (subscribed) {
-      subscribed.unsubscribe();
-      reset();
+  private subscribe(): void {
+    const client = this.api();
+    if (this.subscribed?.client === client) return;
+    if (this.subscribed) {
+      this.subscribed.unsubscribe();
+      this.reset();
     }
-    subscribed = { client, unsubscribe: client.onContextChange(reset) };
+    this.subscribed = {
+      client,
+      unsubscribe: client.onContextChange(() => {
+        this.reset();
+      }),
+    };
   }
 
-  const key = (workspaceId: string, path: string) => `${workspaceId}\0${path}`;
-  const absolute = (url: string) =>
-    url ? `${api().getContext().baseUrl}${url}` : "";
-
-  function fresh(
-    link: WorkspaceFileLink | undefined,
-  ): link is WorkspaceFileLink {
-    return !!link && link.expiresAt - nowSeconds() > LINK_RENEW_MARGIN_SECONDS;
+  private fetch(input: string, init: RequestInit): Promise<Response> {
+    return (this.fetchImpl ?? fetch)(input, init);
   }
 
-  async function request(workspaceId: string, batch: Pending[]): Promise<void> {
-    const started = generation;
+  /** Signed link and metadata for one workspace path (batched, cached). */
+  link(
+    workspaceId: string,
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceFileLink> {
+    const cached = this.peekLink(workspaceId, path);
+    if (cached) return Promise.resolve(cached);
+    const promise = new Promise<WorkspaceFileLink>((resolve, reject) => {
+      const list = this.queued.get(workspaceId) ?? [];
+      list.push({ path, resolve, reject });
+      this.queued.set(workspaceId, list);
+      this.flushTimer ??= setTimeout(() => {
+        this.flush();
+      }, 0);
+    });
+    return withSignal(promise, signal);
+  }
+
+  /** The cached link, if still fresh (for synchronous rendering). */
+  peekLink(workspaceId: string, path: string): WorkspaceFileLink | undefined {
+    this.subscribe();
+    const cached = this.cache.get(linkKey(workspaceId, path));
+    return cached && isFresh(cached) ? cached : undefined;
+  }
+
+  /** Drop cached links after a file changed (one path or the workspace). */
+  forget(workspaceId: string, path?: string): void {
+    if (path !== undefined) {
+      this.cache.delete(linkKey(workspaceId, path));
+      return;
+    }
+    for (const cached of [...this.cache.keys()])
+      if (cached.startsWith(`${workspaceId}\0`)) this.cache.delete(cached);
+  }
+
+  private flush(): void {
+    this.flushTimer = null;
+    const groups = [...this.queued.entries()];
+    this.queued.clear();
+    for (const [workspaceId, items] of groups) {
+      const waiting = groupByPath(items);
+      const paths = [...waiting.keys()];
+      for (let start = 0; start < paths.length; start += LINK_BATCH_MAX) {
+        const batch = paths
+          .slice(start, start + LINK_BATCH_MAX)
+          .map((path) => joinedRequest(path, waiting.get(path) ?? []));
+        void this.request(workspaceId, batch);
+      }
+    }
+  }
+
+  private async request(workspaceId: string, batch: Pending[]): Promise<void> {
+    const started = this.generation;
     try {
-      const response = await api().post(
+      const response = await this.api().post(
         "/workspaces/{workspace_id}/files/links/",
         {
           path: { workspace_id: workspaceId },
@@ -196,16 +334,18 @@ export function createWorkspaceFilesApi(
       for (const item of batch) {
         const entry = byPath.get(item.path);
         if (!entry || entry.error) {
-          item.reject(fileLinkError(entry?.error || "file_not_found"));
+          item.reject(
+            fileLinkError(nonEmpty(entry?.error) ?? "file_not_found"),
+          );
           continue;
         }
         const link = workspaceFileLink(
           entry,
           response.expires_at,
-          api().getContext().baseUrl,
+          this.api().getContext().baseUrl,
         );
-        if (started === generation)
-          cache.set(key(workspaceId, item.path), link);
+        if (started === this.generation)
+          this.cache.set(linkKey(workspaceId, item.path), link);
         item.resolve(link);
       }
     } catch (error) {
@@ -214,74 +354,8 @@ export function createWorkspaceFilesApi(
     }
   }
 
-  function flush(): void {
-    flushTimer = null;
-    const groups = [...queued.entries()];
-    queued.clear();
-    for (const [workspaceId, items] of groups) {
-      const byPath = new Map<string, Pending[]>();
-      for (const item of items) {
-        const list = byPath.get(item.path) ?? [];
-        list.push(item);
-        byPath.set(item.path, list);
-      }
-      const paths = [...byPath.keys()];
-      for (let start = 0; start < paths.length; start += LINK_BATCH_MAX) {
-        const slice = paths.slice(start, start + LINK_BATCH_MAX);
-        void request(
-          workspaceId,
-          slice.map((path) => ({
-            path,
-            resolve: (link) =>
-              byPath.get(path)!.forEach((item) => item.resolve(link)),
-            reject: (error) =>
-              byPath.get(path)!.forEach((item) => item.reject(error)),
-          })),
-        );
-      }
-    }
-  }
-
-  /** Signed link and metadata for one workspace path (batched, cached). */
-  function link(
-    workspaceId: string,
-    path: string,
-    signal?: AbortSignal,
-  ): Promise<WorkspaceFileLink> {
-    subscribe();
-    const cached = cache.get(key(workspaceId, path));
-    if (fresh(cached)) return Promise.resolve(cached);
-    const promise = new Promise<WorkspaceFileLink>((resolve, reject) => {
-      const list = queued.get(workspaceId) ?? [];
-      list.push({ path, resolve, reject });
-      queued.set(workspaceId, list);
-      flushTimer ??= setTimeout(flush, 0);
-    });
-    return withSignal(promise, signal);
-  }
-
-  /** The cached link, if still fresh (for synchronous rendering). */
-  function peekLink(
-    workspaceId: string,
-    path: string,
-  ): WorkspaceFileLink | undefined {
-    subscribe();
-    const cached = cache.get(key(workspaceId, path));
-    return fresh(cached) ? cached : undefined;
-  }
-
-  /** Drop cached links after a file changed (one path or the workspace). */
-  function forget(workspaceId: string, path?: string): void {
-    if (path !== undefined) {
-      cache.delete(key(workspaceId, path));
-      return;
-    }
-    for (const cached of [...cache.keys()])
-      if (cached.startsWith(`${workspaceId}\0`)) cache.delete(cached);
-  }
-
   /** Sign the upload of one file; send its bytes with one `PUT uploadUrl`. */
-  async function createUpload(
+  async createUpload(
     workspaceId: string,
     input: WorkspaceFileUploadInput,
     signal?: AbortSignal,
@@ -289,7 +363,7 @@ export function createWorkspaceFilesApi(
     if (input.size > FILE_TRANSFER_MAX_BYTES)
       throw new FileTransferError(fileTransferLimitMessage(), "file_too_large");
     try {
-      const response = await api().post(
+      const response = await this.api().post(
         "/workspaces/{workspace_id}/files/uploads/",
         {
           path: { workspace_id: workspaceId },
@@ -302,8 +376,11 @@ export function createWorkspaceFilesApi(
           signal,
         },
       );
+      const baseUrl = this.api().getContext().baseUrl;
       return {
-        uploadUrl: absolute(response.upload_url),
+        uploadUrl: response.upload_url
+          ? `${baseUrl}${response.upload_url}`
+          : "",
         expiresAt: response.expires_at,
         maxBytes: response.max_bytes,
       };
@@ -317,101 +394,58 @@ export function createWorkspaceFilesApi(
    * `XMLHttpRequest` where available for progress; native apps upload the
    * file from disk with {@link createUpload} instead.
    */
-  async function upload(
+  async upload(
     workspaceId: string,
     input: Omit<WorkspaceFileUploadInput, "size"> & {
       body: Blob;
-      onProgress?: (sent: number, total: number) => void;
-      signal?: AbortSignal;
-    },
+    } & UploadOptions,
   ): Promise<WorkspaceFileUploadResult> {
-    const target = await createUpload(
+    const target = await this.createUpload(
       workspaceId,
       { ...input, size: input.body.size },
       input.signal,
     );
-    const result = await putBlob(target.uploadUrl, input.body, input);
-    forget(workspaceId, result.path);
+    const result = await this.putBlob(target.uploadUrl, input.body, input);
+    this.forget(workspaceId, result.path);
     return result;
   }
 
-  function putBlob(
+  private putBlob(
     url: string,
     body: Blob,
-    options: {
-      onProgress?: (sent: number, total: number) => void;
-      signal?: AbortSignal;
-    },
+    options: UploadOptions,
   ): Promise<WorkspaceFileUploadResult> {
-    const { signal, onProgress } = options;
+    const { signal } = options;
     if (signal?.aborted) return Promise.reject(abortError(signal));
-    if (typeof XMLHttpRequest === "undefined") {
-      return (fetchImpl ?? fetch)(url, {
-        method: "PUT",
-        body,
-        headers: { "Content-Type": "application/octet-stream" },
-        signal,
-      }).then((response) => uploadResult(response.status, response.text()));
-    }
-    return new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      const onAbort = () => xhr.abort();
-      xhr.open("PUT", url);
-      xhr.setRequestHeader("Content-Type", "application/octet-stream");
-      xhr.upload.onprogress = (event) =>
-        onProgress?.(event.loaded, event.total || body.size);
-      xhr.onload = () => {
-        signal?.removeEventListener("abort", onAbort);
-        uploadResult(
-          xhr.status,
-          Promise.resolve(String(xhr.responseText ?? "")),
-        ).then(resolve, reject);
-      };
-      xhr.onerror = () => {
-        signal?.removeEventListener("abort", onAbort);
-        reject(
-          new FileTransferError(
-            "The upload failed. Check your connection.",
-            "network",
-          ),
-        );
-      };
-      xhr.onabort = () => {
-        signal?.removeEventListener("abort", onAbort);
-        reject(
-          signal
-            ? abortError(signal)
-            : new FileTransferError("Upload cancelled.", "cancelled"),
-        );
-      };
-      signal?.addEventListener("abort", onAbort, { once: true });
-      xhr.send(body);
-    });
+    if (typeof XMLHttpRequest !== "undefined")
+      return xhrUpload(url, body, options);
+    return this.fetch(url, {
+      method: "PUT",
+      body,
+      headers: { "Content-Type": "application/octet-stream" },
+      ...(signal ? { signal } : {}),
+    }).then((response) => uploadResult(response.status, response.text()));
   }
 
   /** The first `maxBytes` of a file, for text previews. */
-  async function readBytes(
+  async readBytes(
     workspaceId: string,
     path: string,
     options: { maxBytes: number; signal?: AbortSignal },
   ): Promise<WorkspaceFileBytes> {
-    const fileLink = await link(workspaceId, path, options.signal);
+    const fileLink = await this.link(workspaceId, path, options.signal);
     if (fileLink.type !== "file")
       throw new FileTransferError("The path is a directory.", "is_directory");
     const maxBytes = Math.max(1, Math.floor(options.maxBytes));
     if (fileLink.size === 0)
       return { link: fileLink, bytes: new Uint8Array(), truncated: false };
-    let response: Response;
-    try {
-      response = await (fetchImpl ?? fetch)(fileLink.contentUrl, {
-        headers: { Range: `bytes=0-${maxBytes - 1}` },
-        signal: options.signal,
-      });
-    } catch (error) {
-      throw toError(error, "Could not reach the workspace.");
-    }
+    const response = await this.fetchRange(
+      fileLink.contentUrl,
+      maxBytes,
+      options.signal,
+    );
     if (response.status !== 200 && response.status !== 206) {
-      forget(workspaceId, path);
+      this.forget(workspaceId, path);
       throw await responseError(response.status, response.text());
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
@@ -422,7 +456,59 @@ export function createWorkspaceFilesApi(
     };
   }
 
-  return { link, peekLink, forget, createUpload, upload, readBytes };
+  private async fetchRange(
+    url: string,
+    maxBytes: number,
+    signal: AbortSignal | undefined,
+  ): Promise<Response> {
+    try {
+      return await this.fetch(url, {
+        headers: { Range: `bytes=0-${String(maxBytes - 1)}` },
+        ...(signal ? { signal } : {}),
+      });
+    } catch (error) {
+      throw toError(error, "Could not reach the workspace.");
+    }
+  }
+}
+
+function linkKey(workspaceId: string, path: string): string {
+  return `${workspaceId}\0${path}`;
+}
+
+function isFresh(link: WorkspaceFileLink): boolean {
+  return link.expiresAt - nowSeconds() > LINK_RENEW_MARGIN_SECONDS;
+}
+
+/** The workspace files API: plain functions, so callers may pass them around. */
+export function createWorkspaceFilesApi(
+  api: () => ApiClient,
+  fetchImpl?: FetchLike,
+) {
+  const files = new WorkspaceFiles(api, fetchImpl);
+  return {
+    link: (workspaceId: string, path: string, signal?: AbortSignal) =>
+      files.link(workspaceId, path, signal),
+    peekLink: (workspaceId: string, path: string) =>
+      files.peekLink(workspaceId, path),
+    forget: (workspaceId: string, path?: string) => {
+      files.forget(workspaceId, path);
+    },
+    createUpload: (
+      workspaceId: string,
+      input: WorkspaceFileUploadInput,
+      signal?: AbortSignal,
+    ) => files.createUpload(workspaceId, input, signal),
+    upload: (
+      workspaceId: string,
+      input: Parameters<WorkspaceFiles["upload"]>[1],
+    ) => files.upload(workspaceId, input),
+    readBytes: (
+      workspaceId: string,
+      path: string,
+      options: { maxBytes: number; signal?: AbortSignal },
+    ) => files.readBytes(workspaceId, path, options),
+  };
 }
 
 async function responseError(
@@ -430,19 +516,18 @@ async function responseError(
   text: Promise<string>,
 ): Promise<FileTransferError> {
   let detail = "";
-  let code = `http_${status}`;
+  let code = `http_${String(status)}`;
   try {
-    const payload = JSON.parse(await text) as {
-      detail?: string;
-      code?: string;
-    };
-    detail = payload.detail ?? "";
-    code = payload.code ?? code;
+    const payload: unknown = JSON.parse(await text);
+    if (isRecord(payload)) {
+      if (typeof payload["detail"] === "string") detail = payload["detail"];
+      if (typeof payload["code"] === "string") code = payload["code"];
+    }
   } catch {
     // Not JSON: keep the status code.
   }
   return new FileTransferError(
-    detail || `The server answered ${status}.`,
+    detail || `The server answered ${String(status)}.`,
     code,
   );
 }
@@ -452,8 +537,17 @@ async function uploadResult(
   text: Promise<string>,
 ): Promise<WorkspaceFileUploadResult> {
   if (status !== 201) throw await responseError(status, text);
-  const payload = JSON.parse(await text) as WorkspaceFileUploadResult;
-  return { path: payload.path, size: payload.size };
+  const payload: unknown = JSON.parse(await text);
+  if (
+    !isRecord(payload) ||
+    typeof payload["path"] !== "string" ||
+    typeof payload["size"] !== "number"
+  )
+    throw new FileTransferError(
+      "The server answered the upload without the file.",
+      "invalid_response",
+    );
+  return { path: payload["path"], size: payload["size"] };
 }
 
 export type WorkspaceFilesApi = ReturnType<typeof createWorkspaceFilesApi>;

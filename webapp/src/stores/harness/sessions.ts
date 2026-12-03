@@ -485,7 +485,7 @@ export function createSessions(state: HarnessState, harness: HarnessActions) {
     const auth = useAuthStore()
     const identity = { userId: auth.user?.id, organizationId: auth.activeOrganizationId }
     try {
-      await resolveHarnessQuestion(sessionId, requestId, answers, reject)
+      await resolveHarnessQuestion(sessionId, requestId, { answers, reject })
       // Navigation may reset pending state or switch accounts while the POST is in flight.
       clearQuestionInputCache(identity, request)
       if (

@@ -31,7 +31,11 @@ describe("workspace tools", () => {
       branch: "feat/x",
     });
     await client.git.commitDetails("ws", "/workspace/r", "abc123");
-    await client.git.fileContent("ws", "/workspace/r", "src/a.ts", "abc^");
+    await client.git.fileContent("ws", {
+      repoPath: "/workspace/r",
+      path: "src/a.ts",
+      revision: "abc^",
+    });
     await client.git.operation("ws", {
       operation: "stage",
       repo_path: "/workspace/r",

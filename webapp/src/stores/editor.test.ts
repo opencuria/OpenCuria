@@ -51,7 +51,7 @@ beforeEach(() => {
   vi.mocked(saveEditorFile).mockImplementation(async (_ws, path, text) =>
     content(path, text, 'worktree-2'),
   )
-  vi.mocked(readGitFileContent).mockImplementation(async (_ws, _repo, _path, revision) => ({
+  vi.mocked(readGitFileContent).mockImplementation(async (_ws, { revision }) => ({
     ok: true,
     content: revision === 'worktree' ? 'after\n' : revision === 'index' ? 'before\n' : 'head\n',
     revision: `${revision}-1`,

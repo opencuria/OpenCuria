@@ -1,4 +1,4 @@
-import type { ApiClient } from "./api";
+import { authHeaders, type ApiClient } from "./api";
 import type {
   AppFileRequest,
   AppGatewaySession,
@@ -75,14 +75,9 @@ export function createAppsApi(api: () => ApiClient, wsBaseUrl: string) {
       sha256: string,
     ): AppFileRequest => {
       const context = api().getContext();
-      const headers: Record<string, string> = {};
-      if (context.accessToken)
-        headers.Authorization = `Bearer ${context.accessToken}`;
-      if (context.organizationId)
-        headers["X-Organization-Id"] = context.organizationId;
       return {
         url: `${context.baseUrl}${versionPath(appId, versionId, `files/${encodeURIComponent(sha256)}/`)}`,
-        headers,
+        headers: authHeaders(context, context.accessToken),
       };
     },
   };

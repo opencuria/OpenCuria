@@ -17,7 +17,11 @@ it('uses the current web auth context and forwards editor cancellation through t
   writeStored(STORED.activeOrganization, 'org-b')
   const controller = new AbortController()
   fetchMock.mockImplementationOnce(() => new Promise(() => undefined))
-  const pending = readGitFileContent('ws', '/workspace/repo', 'a.txt', 'index', controller.signal)
+  const pending = readGitFileContent(
+    'ws',
+    { repoPath: '/workspace/repo', path: 'a.txt', revision: 'index' },
+    controller.signal,
+  )
   const cancelled = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
 
   expect(

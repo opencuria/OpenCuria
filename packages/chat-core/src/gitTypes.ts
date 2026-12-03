@@ -236,6 +236,13 @@ export interface GitOperationRequest {
 /** Git source of one file side: index, worktree, head or a commit-ish. */
 export type GitFileRevision = "index" | "worktree" | "head" | (string & {});
 
+/** One side of a file in a repository: its path at a revision. */
+export interface GitFileRequest {
+  repoPath: string;
+  path: string;
+  revision: GitFileRevision;
+}
+
 // ---------------------------------------------------------------------------
 // Domain models (camelCase)
 // ---------------------------------------------------------------------------

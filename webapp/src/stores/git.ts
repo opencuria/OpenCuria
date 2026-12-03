@@ -70,10 +70,8 @@ const transport: GitTransport = {
   commitDetails: (workspaceId, repoPath, hash) => getGitCommitDetails(workspaceId, repoPath, hash),
   operation: (workspaceId, payload) => runGitOperation(workspaceId, payload),
   commitMessage: (workspaceId, repoPath) => generateGitCommitMessage(workspaceId, repoPath),
-  fileContent: (workspaceId, repoPath, path, revision) =>
-    readGitFileContent(workspaceId, repoPath, path, revision),
-  fileLink: (workspaceId, repoPath, path, revision) =>
-    readGitFileLink(workspaceId, repoPath, path, revision),
+  fileContent: (workspaceId, file) => readGitFileContent(workspaceId, file),
+  fileLink: (workspaceId, file) => readGitFileLink(workspaceId, file),
 }
 
 export const useGitStore = defineStore('git', () => {

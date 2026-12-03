@@ -7,10 +7,10 @@
  */
 import type { paths } from "@opencuria/chat-core/generated/openapi";
 
-const API_ROOT = "/api/v1";
+type ApiRoot = "/api/v1";
 
 type Paths = {
-  [P in keyof paths as P extends `${typeof API_ROOT}${infer Path}`
+  [P in keyof paths as P extends `${ApiRoot}${infer Path}`
     ? Path
     : never]: paths[P];
 };

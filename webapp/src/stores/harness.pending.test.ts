@@ -217,7 +217,7 @@ describe('harness store pending gate hydration', () => {
 
     await store.resolveQuestion('session-1', 'q-1', answers, reject)
 
-    expect(resolveQuestionMock).toHaveBeenCalledWith('session-1', 'q-1', answers, reject)
+    expect(resolveQuestionMock).toHaveBeenCalledWith('session-1', 'q-1', { answers, reject })
     expect(loadQuestionInputCache(cacheKey, 1)).toBeNull()
     expect(store.pendingQuestions['q-1']).toBeUndefined()
   })

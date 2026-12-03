@@ -1,3 +1,5 @@
+import { platformRandomUuid } from "@opencuria/chat-core/platformRandom";
+import { isRecord } from "@opencuria/chat-core/records";
 import { FileTransferError } from "./files";
 import type { RealtimeRequestPort } from "./realtime";
 import type {
@@ -8,8 +10,8 @@ import type {
 
 export interface RealtimeFileRequestOptions {
   /** List and find requests fail after this long without a reply. */
-  timeoutMs?: number;
-  createRequestId?: () => string;
+  timeoutMs?: number | undefined;
+  createRequestId?: (() => string) | undefined;
 }
 
 const FILE_REQUEST_TIMEOUT_MS = 30_000;
@@ -18,23 +20,43 @@ const CONNECT_WAIT_MS = 10_000;
 
 type FileRequestKind = "list" | "find";
 
+/** The reply payload of each request kind. */
+interface FileResults {
+  list: FileListResult;
+  find: FileFindResultEvent;
+}
+
 const RESULT_EVENTS: Record<FileRequestKind, string> = {
   list: "files:list_result",
   find: "files:find_result",
 };
 
-interface PendingFile {
+/** What every pending request holds besides its kind and resolver. */
+interface PendingRequest {
   requestId: string;
   workspaceId: string;
   path: string;
-  kind: FileRequestKind;
-  resolve: (data: any) => void;
   reject: (error: Error) => void;
   timer?: ReturnType<typeof setTimeout>;
   /** Emits the request once the transport connects; unset after sending. */
-  send?: () => void;
+  send?: (() => void) | undefined;
   releaseRoom: () => void;
   removeAbortListener?: () => void;
+}
+
+type PendingFile = {
+  [K in FileRequestKind]: PendingRequest & {
+    kind: K;
+    resolve: (data: FileResults[K]) => void;
+  };
+}[FileRequestKind];
+
+/** One request before it is pending. */
+interface FileRequest {
+  workspaceId: string;
+  path: string;
+  emit: (requestId: string) => void;
+  signal: AbortSignal | undefined;
 }
 
 function notConnected(): FileTransferError {
@@ -50,18 +72,52 @@ function timedOut(): FileTransferError {
 }
 
 function makeId(): string {
-  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
-  return `file-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return (
+    platformRandomUuid() ??
+    `file-${String(Date.now())}-${Math.random().toString(36).slice(2)}`
+  );
 }
 
+/** A path of the workspace without `.`/`..` parts, backslashes or controls. */
 function isSafeWorkspacePath(path: unknown): path is string {
   if (
     typeof path !== "string" ||
     !(path === "/workspace" || path.startsWith("/workspace/"))
   )
     return false;
-  if (path.includes("\\") || /[\u0000-\u001f\u007f]/.test(path)) return false;
+  if (hasBackslashOrControl(path)) return false;
   return path.split("/").every((part) => part !== "." && part !== "..");
+}
+
+/** A backslash, a C0 control character or DEL. */
+function hasBackslashOrControl(text: string): boolean {
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    if (code === 0x5c || code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function isListResult(
+  data: Record<string, unknown>,
+): data is Record<string, unknown> & FileListResult {
+  return typeof data["path"] === "string" && Array.isArray(data["entries"]);
+}
+
+function isFindResult(
+  data: Record<string, unknown>,
+): data is Record<string, unknown> & FileFindResultEvent {
+  return Array.isArray(data["paths"]);
+}
+
+/** The error a failed reply reports, or null for a successful one. */
+function replyError(data: Record<string, unknown>): FileTransferError | null {
+  const { error, code } = data;
+  if (!error) return null;
+  return new FileTransferError(
+    typeof error === "string" ? error : JSON.stringify(error),
+    typeof code === "string" && code ? code : "file_transfer_error",
+  );
 }
 
 /**
@@ -79,9 +135,15 @@ export class RealtimeFileRequests {
   ) {
     this.timeoutMs = Math.max(1, options.timeoutMs ?? FILE_REQUEST_TIMEOUT_MS);
     for (const kind of ["list", "find"] as const)
-      port.on(RESULT_EVENTS[kind], (data) => this.onResult(kind, data));
-    port.onConnect(() => this.sendDeferred());
-    port.onInterrupt((error) => this.rejectAll(error));
+      port.on(RESULT_EVENTS[kind], (data) => {
+        this.onResult(kind, data);
+      });
+    port.onConnect(() => {
+      this.sendDeferred();
+    });
+    port.onInterrupt((error) => {
+      this.rejectAll(error);
+    });
   }
 
   /** Search workspace-relative names. Wire `{path,name}` entries become full paths at the client boundary. */
@@ -92,23 +154,25 @@ export class RealtimeFileRequests {
     signal?: AbortSignal,
   ): Promise<FileFindResult> {
     const result = await this.request<FileFindResultEvent>(
-      "find",
-      workspaceId,
-      query,
-      (requestId) => {
-        this.port.emit("frontend:files_find", {
-          workspace_id: workspaceId,
-          request_id: requestId,
-          query,
-          limit,
-        });
+      {
+        workspaceId,
+        path: query,
+        signal,
+        emit: (requestId) => {
+          this.port.emit("frontend:files_find", {
+            workspace_id: workspaceId,
+            request_id: requestId,
+            query,
+            limit,
+          });
+        },
       },
-      signal,
+      (base, resolve) => ({ ...base, kind: "find", resolve }),
     );
     return {
       ...result,
       paths: result.paths.flatMap((entry) => {
-        const path = entry?.path;
+        const path: unknown = entry.path;
         // Require absolute paths in /workspace. Do not synthesize from a name;
         // this avoids turning malicious/out-of-root names into trusted targets.
         return isSafeWorkspacePath(path) ? [path] : [];
@@ -123,29 +187,31 @@ export class RealtimeFileRequests {
   ): Promise<FileListResult> {
     const wantedPath = path || "/workspace";
     return this.request<FileListResult>(
-      "list",
-      workspaceId,
-      wantedPath,
-      (requestId) => {
-        this.port.emit("frontend:files_list", {
-          workspace_id: workspaceId,
-          request_id: requestId,
-          path: wantedPath,
-        });
+      {
+        workspaceId,
+        path: wantedPath,
+        signal,
+        emit: (requestId) => {
+          this.port.emit("frontend:files_list", {
+            workspace_id: workspaceId,
+            request_id: requestId,
+            path: wantedPath,
+          });
+        },
       },
-      signal,
+      (base, resolve) => ({ ...base, kind: "list", resolve }),
     );
   }
 
   private request<T>(
-    kind: FileRequestKind,
-    workspaceId: string,
-    path: string,
-    emitRequest: (requestId: string) => void,
-    signal?: AbortSignal,
+    request: FileRequest,
+    pendingOf: (
+      base: PendingRequest,
+      resolve: (data: T) => void,
+    ) => PendingFile,
   ): Promise<T> {
     this.port.ensureContext();
-    if (signal?.aborted) return Promise.reject(cancelled());
+    if (request.signal?.aborted) return Promise.reject(cancelled());
     if (!this.port.available()) return Promise.reject(notConnected());
     // A reconnecting transport gets a moment instead of failing the request
     // (often a user's retry) right away.
@@ -162,47 +228,58 @@ export class RealtimeFileRequests {
     return new Promise<T>((resolve, reject) => {
       // Each request holds its own room reference until it settles; a context
       // change drops it without leaving the new context's rooms.
-      const pending: PendingFile = {
-        requestId,
-        workspaceId,
-        path,
-        kind,
+      const pending = pendingOf(
+        {
+          requestId,
+          workspaceId: request.workspaceId,
+          path: request.path,
+          reject,
+          releaseRoom: this.port.holdWorkspace(request.workspaceId),
+        },
         resolve,
-        reject,
-        releaseRoom: this.port.holdWorkspace(workspaceId),
-      };
+      );
       this.pending.set(requestId, pending);
       this.armTimer(pending, this.timeoutMs, timedOut());
-      if (signal) {
-        const abort = () => this.fail(requestId, cancelled());
-        signal.addEventListener("abort", abort, { once: true });
-        pending.removeAbortListener = () =>
-          signal.removeEventListener("abort", abort);
-      }
-      // Holding the room joined it before this request; while disconnected,
-      // the connect handler joins and then sends.
-      const send = () => {
-        emitRequest(requestId);
-      };
-      if (this.port.connected()) {
-        send();
-      } else {
-        pending.send = send;
-        this.armTimer(
-          pending,
-          Math.min(CONNECT_WAIT_MS, this.timeoutMs),
-          notConnected(),
-        );
-      }
+      this.watchAbort(pending, request.signal);
+      this.sendOrDefer(pending, () => {
+        request.emit(requestId);
+      });
     });
+  }
+
+  private watchAbort(pending: PendingFile, signal: AbortSignal | undefined) {
+    if (!signal) return;
+    const abort = () => {
+      this.fail(pending.requestId, cancelled());
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    pending.removeAbortListener = () => {
+      signal.removeEventListener("abort", abort);
+    };
+  }
+
+  /**
+   * Holding the room joined it before this request; while disconnected, the
+   * connect handler joins and then sends.
+   */
+  private sendOrDefer(pending: PendingFile, send: () => void): void {
+    if (this.port.connected()) {
+      send();
+      return;
+    }
+    pending.send = send;
+    this.armTimer(
+      pending,
+      Math.min(CONNECT_WAIT_MS, this.timeoutMs),
+      notConnected(),
+    );
   }
 
   private armTimer(pending: PendingFile, delay: number, error: Error): void {
     clearTimeout(pending.timer);
-    pending.timer = setTimeout(
-      () => this.fail(pending.requestId, error),
-      delay,
-    );
+    pending.timer = setTimeout(() => {
+      this.fail(pending.requestId, error);
+    }, delay);
   }
 
   /** Send requests held while disconnected; their reply deadline starts now. */
@@ -216,16 +293,18 @@ export class RealtimeFileRequests {
     }
   }
 
-  private onResult(kind: FileRequestKind, data: any): void {
-    if (!data || typeof data.request_id !== "string") return;
-    const pending = this.pending.get(data.request_id);
+  private onResult(kind: FileRequestKind, data: unknown): void {
+    if (!isRecord(data)) return;
+    const requestId = data["request_id"];
+    if (typeof requestId !== "string") return;
+    const pending = this.pending.get(requestId);
     if (!pending) return;
     if (
-      pending.workspaceId !== data.workspace_id ||
-      (pending.kind !== "find" && pending.path !== data.path)
+      pending.workspaceId !== data["workspace_id"] ||
+      (pending.kind !== "find" && pending.path !== data["path"])
     ) {
       this.fail(
-        data.request_id,
+        requestId,
         new FileTransferError(
           "File result context mismatch",
           "correlation_error",
@@ -234,15 +313,23 @@ export class RealtimeFileRequests {
       return;
     }
     if (pending.kind !== kind) return;
-    if (data.error) {
+    const error = replyError(data);
+    if (error) this.fail(requestId, error);
+    else this.resolve(pending, data);
+  }
+
+  private resolve(pending: PendingFile, data: Record<string, unknown>): void {
+    if (pending.kind === "list" && isListResult(data)) pending.resolve(data);
+    else if (pending.kind === "find" && isFindResult(data))
+      pending.resolve(data);
+    else {
       this.fail(
-        data.request_id,
-        new FileTransferError(data.error, data.code || "file_transfer_error"),
+        pending.requestId,
+        new FileTransferError("Malformed file result", "file_transfer_error"),
       );
       return;
     }
-    pending.resolve(data);
-    this.clear(data.request_id);
+    this.clear(pending.requestId);
   }
 
   private clear(requestId: string): void {

@@ -1,4 +1,4 @@
-import { io, type Socket } from "socket.io-client";
+import { io } from "socket.io-client";
 import { FileTransferError } from "./files";
 import type {
   ClientEvents,
@@ -11,12 +11,11 @@ type SocketAuth = (callback: (data: Record<string, string>) => void) => void;
 export interface RealtimeSocket {
   connected: boolean;
   /** Server-assigned connection id while connected. */
-  id?: string;
-  active?: boolean;
-  volatile?: { emit(event: string, ...args: any[]): RealtimeSocket };
-  on(event: string, callback: (...args: any[]) => void): this;
-  off(event: string, callback?: (...args: any[]) => void): this;
-  emit(event: string, ...args: any[]): this;
+  id?: string | undefined;
+  active?: boolean | undefined;
+  on(event: string, callback: (...args: never[]) => void): this;
+  off(event: string, callback?: (...args: never[]) => void): this;
+  emit(event: string, ...args: unknown[]): this;
   connect(): this;
   disconnect(): this;
 }
@@ -38,9 +37,9 @@ export interface RealtimeOptions {
   getAccessToken: () => string | null;
   /** Context string changes when the API base URL, org, or auth generation changes. */
   getContextKey: () => string;
-  onContextChange?: (callback: () => void) => () => void;
+  onContextChange?: ((callback: () => void) => () => void) | undefined;
   refreshAccessToken: () => Promise<boolean>;
-  socketFactory?: SocketFactory;
+  socketFactory?: SocketFactory | undefined;
 }
 
 /** What request/response transports built on the realtime client use of it. */
@@ -68,6 +67,20 @@ const RECONNECT_DELAY_MS = 1_000;
 const RECONNECT_DELAY_MAX_MS = 10_000;
 
 type AnyCallback = (data: unknown) => void;
+
+/** Socket.IO's own client. */
+const ioSocketFactory: SocketFactory = (uri, options) => io(uri, options);
+
+/** Connection URI and Engine.IO path of the `/frontend` namespace. */
+function frontendEndpoint(wsBaseUrl: string): { uri: string; path: string } {
+  const base = wsBaseUrl.replace(/\/+$/, "");
+  const server = base ? new URL(base) : null;
+  const prefix = server?.pathname.replace(/\/+$/, "") ?? "";
+  return {
+    uri: server ? `${server.origin}/frontend` : "/frontend",
+    path: `${prefix}/ws/runner`,
+  };
+}
 
 function reconnectDelay(attempt: number): number {
   return Math.min(RECONNECT_DELAY_MS * 2 ** attempt, RECONNECT_DELAY_MAX_MS);
@@ -108,25 +121,17 @@ export class RealtimeClient {
 
   connect(): void {
     this.assertNotDisposed();
-    if (!this.detachContextListener && this.options.onContextChange) {
-      this.detachContextListener = this.options.onContextChange(() =>
-        this.resetForContextChange(),
-      );
-    }
+    this.watchContext();
     this.resetForContextChange(false);
     if (!this.active) return;
     if (this.socket) {
       if (!this.socket.connected && !this.socket.active) this.socket.connect();
       return;
     }
-    const factory =
-      this.options.socketFactory ??
-      ((uri, opts) => io(uri, opts as any) as unknown as Socket);
-    const base = this.options.wsBaseUrl.replace(/\/+$/, "");
-    const server = base ? new URL(base) : null;
-    const prefix = server?.pathname.replace(/\/+$/, "") ?? "";
-    const socket = factory(server ? `${server.origin}/frontend` : "/frontend", {
-      path: `${prefix}/ws/runner`,
+    const factory = this.options.socketFactory ?? ioSocketFactory;
+    const { uri, path } = frontendEndpoint(this.options.wsBaseUrl);
+    const socket = factory(uri, {
+      path,
       transports: ["websocket", "polling"],
       reconnection: true,
       reconnectionDelay: RECONNECT_DELAY_MS,
@@ -138,6 +143,13 @@ export class RealtimeClient {
     });
     this.socket = socket;
     this.bindSocket(socket);
+  }
+
+  private watchContext(): void {
+    if (this.detachContextListener || !this.options.onContextChange) return;
+    this.detachContextListener = this.options.onContextChange(() => {
+      this.resetForContextChange();
+    });
   }
 
   disconnect(): void {
@@ -194,7 +206,7 @@ export class RealtimeClient {
   on(event: string, callback: (data: unknown) => void): () => void {
     this.assertNotDisposed();
     const handlers = this.listeners.get(event) ?? new Set<AnyCallback>();
-    const handler = callback as AnyCallback;
+    const handler = callback;
     handlers.add(handler);
     this.listeners.set(event, handlers);
     const unsubscribe = this.bindListener(this.socket, event, handler);
@@ -276,7 +288,9 @@ export class RealtimeClient {
       },
       available: () => this.active && Boolean(this.socket),
       connected: () => this.isConnected,
-      revive: () => this.revive(),
+      revive: () => {
+        this.revive();
+      },
       emit: (event, payload) => {
         this.socket?.emit(event, payload);
       },
@@ -307,8 +321,7 @@ export class RealtimeClient {
         );
     });
     socket.on("connect_error", (error: Error) => {
-      if (socket !== this.socket || !this.isAuthError(error?.message ?? ""))
-        return;
+      if (socket !== this.socket || !this.isAuthError(error.message)) return;
       // Namespace authentication failures do not participate in Socket.IO's
       // automatic transport retry loop; explicitly reconnect after refresh.
       // Back off and retry while the refresh cannot get through (offline,
@@ -317,9 +330,9 @@ export class RealtimeClient {
       void this.options
         .refreshAccessToken()
         .catch(() => false)
-        .then((refreshed) =>
-          this.retryHandshake(socket, refreshed ? 0 : reconnectDelay(attempt)),
-        );
+        .then((refreshed) => {
+          this.retryHandshake(socket, refreshed ? 0 : reconnectDelay(attempt));
+        });
     });
     for (const [event, callbacks] of this.listeners) {
       const subscriptions =
@@ -340,7 +353,10 @@ export class RealtimeClient {
   ): (() => void) | undefined {
     if (!socket) return undefined;
     const prior = this.listenerBindings.get(socket)?.get(event)?.get(callback);
-    if (prior) return () => socket.off(event, prior);
+    if (prior)
+      return () => {
+        socket.off(event, prior);
+      };
     const binding = (data: unknown): void => {
       if (socket === this.socket) callback(data);
     };

@@ -42,6 +42,7 @@ import type {
   WindowsProductKeyCreateInput,
   WindowsProductKeyUpdateInput,
 } from "./types/windowsLicensing";
+import { isRecord } from "@opencuria/chat-core/records";
 
 /**
  * Run now may wait for a stopped workspace to start; the server allows two
@@ -50,11 +51,11 @@ import type {
 const RUN_NOW_TIMEOUT_MS = 150_000;
 
 function errorDetail(data: unknown, fallback: string): [string, string] {
-  const payload =
-    data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+  const payload: Record<string, unknown> = isRecord(data) ? data : {};
+  const { detail, code } = payload;
   return [
-    typeof payload.detail === "string" ? payload.detail : fallback,
-    typeof payload.code === "string" ? payload.code : "error",
+    typeof detail === "string" ? detail : fallback,
+    typeof code === "string" ? code : "error",
   ];
 }
 
@@ -202,31 +203,8 @@ export function createProviderAccountsApi(getApi: () => ApiClient) {
         signal,
       }),
     /** Maps an expired (410) or unknown (404) flow to a status instead of throwing. */
-    async chatGptOAuthStatus(
-      flowId: string,
-      signal?: AbortSignal,
-    ): Promise<ChatGptOAuthStatus> {
-      const result = await getApi().getWithStatus(
-        "/provider-config/providers/chatgpt/oauth/status/",
-        { query: { flow_id: flowId }, signal },
-      );
-      const accountId = result.data?.account_id ?? "";
-      if (result.status === 404)
-        return { status: "no_flow", account_id: accountId };
-      if (result.status === 410)
-        return {
-          status: result.data?.status === "denied" ? "denied" : "expired",
-          account_id: accountId,
-        };
-      if (!result.ok || !result.data) {
-        const [detail, code] = errorDetail(
-          result.data,
-          "OAuth status request failed",
-        );
-        throw new ApiRequestError(result.status, detail, code, result.data);
-      }
-      return result.data;
-    },
+    chatGptOAuthStatus: (flowId: string, signal?: AbortSignal) =>
+      chatGptOAuthStatus(getApi(), flowId, signal),
     cancelChatGptOAuth: async (flowId: string, signal?: AbortSignal) => {
       await getApi().post("/provider-config/providers/chatgpt/oauth/cancel/", {
         body: { flow_id: flowId },
@@ -234,6 +212,33 @@ export function createProviderAccountsApi(getApi: () => ApiClient) {
       });
     },
   };
+}
+
+async function chatGptOAuthStatus(
+  api: ApiClient,
+  flowId: string,
+  signal?: AbortSignal,
+): Promise<ChatGptOAuthStatus> {
+  const result = await api.getWithStatus(
+    "/provider-config/providers/chatgpt/oauth/status/",
+    { query: { flow_id: flowId }, signal },
+  );
+  const accountId = result.data?.account_id ?? "";
+  if (result.status === 404)
+    return { status: "no_flow", account_id: accountId };
+  if (result.status === 410)
+    return {
+      status: result.data?.status === "denied" ? "denied" : "expired",
+      account_id: accountId,
+    };
+  if (!result.ok || !result.data) {
+    const [detail, code] = errorDetail(
+      result.data,
+      "OAuth status request failed",
+    );
+    throw new ApiRequestError(result.status, detail, code, result.data);
+  }
+  return result.data;
 }
 
 /** Organization-wide agent limits and the voice model catalog. */
@@ -363,11 +368,20 @@ export function createApiKeysApi(getApi: () => ApiClient) {
   };
 }
 
+const IMAGE_DEFINITION = "/image-definitions/{definition_id}/" as const;
+const RUNNER_BUILDS = `${IMAGE_DEFINITION}runner-builds/` as const;
+const RUNNER_BUILD = `${RUNNER_BUILDS}{runner_id}/` as const;
+
 /** Captured images, image definitions and their builds on runners. */
 export function createImagesApi(getApi: () => ApiClient) {
-  const definition = "/image-definitions/{definition_id}/" as const;
-  const builds = `${definition}runner-builds/` as const;
-  const build = `${builds}{runner_id}/` as const;
+  return {
+    ...capturedImagesApi(getApi),
+    ...imageDefinitionsApi(getApi),
+    ...runnerBuildsApi(getApi),
+  };
+}
+
+function capturedImagesApi(getApi: () => ApiClient) {
   return {
     listCaptured: (signal?: AbortSignal) =>
       getApi().get("/captured-images/", { signal }),
@@ -388,6 +402,12 @@ export function createImagesApi(getApi: () => ApiClient) {
         body: input,
         signal,
       }),
+  };
+}
+
+function imageDefinitionsApi(getApi: () => ApiClient) {
+  const definition = IMAGE_DEFINITION;
+  return {
     listDefinitions: (signal?: AbortSignal) =>
       getApi().get("/image-definitions/", { signal }),
     createDefinition: (input: ImageDefinitionInput, signal?: AbortSignal) =>
@@ -419,6 +439,13 @@ export function createImagesApi(getApi: () => ApiClient) {
         path: { definition_id: definitionId },
         signal,
       }),
+  };
+}
+
+function runnerBuildsApi(getApi: () => ApiClient) {
+  const builds = RUNNER_BUILDS;
+  const build = RUNNER_BUILD;
+  return {
     listRunnerBuilds: (definitionId: string, signal?: AbortSignal) =>
       getApi().get(builds, { path: { definition_id: definitionId }, signal }),
     /** Build (or retry) the definition on a runner. */

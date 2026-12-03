@@ -10,7 +10,10 @@ import {
   normalizeCommitDetails,
 } from "./gitModel";
 import { GitRepoState, gitErrorMessage } from "./gitRepoState";
-import type { GitRepo } from "./gitTypes";
+import type { GitFileRequest, GitRepo } from "./gitTypes";
+
+/** A file side of the selected repository. */
+type GitFileSide = Omit<GitFileRequest, "repoPath">;
 import type { WorkspaceFileLink } from "./workspaceFiles";
 
 export abstract class GitCommitHistory extends GitRepoState {
@@ -143,43 +146,43 @@ export abstract class GitCommitHistory extends GitRepoState {
   // -- diffs --------------------------------------------------------------------
 
   /** Both sides of a working-tree change (staged: HEAD→index, else index→worktree). */
-  async workingDiff(
+  workingDiff(
     path: string,
     oldPath: string | null,
     staged: boolean,
   ): Promise<{ original: string; modified: string }> {
-    const repo = this.repo;
-    if (!repo) throw new Error("No repository selected");
-    const [original, modified] = await Promise.all([
-      this.git.fileContent(
-        this.workspaceId,
-        repo.path,
-        staged ? (oldPath ?? path) : path,
-        staged ? "head" : "index",
-      ),
-      this.git.fileContent(
-        this.workspaceId,
-        repo.path,
-        path,
-        staged ? "index" : "worktree",
-      ),
-    ]);
-    return { original: original.content, modified: modified.content };
+    return this.fileSides(
+      {
+        path: staged ? (oldPath ?? path) : path,
+        revision: staged ? "head" : "index",
+      },
+      { path, revision: staged ? "index" : "worktree" },
+    );
   }
 
   /** Both sides of one file in a commit (parent → commit). */
-  async commitDiff(
+  commitDiff(
     hash: string,
     path: string,
     oldPath: string,
   ): Promise<{ original: string; modified: string }> {
+    return this.fileSides(
+      { path: oldPath, revision: `${hash}^` },
+      { path, revision: hash },
+    );
+  }
+
+  /** The contents of two sides of files in the selected repository. */
+  private async fileSides(
+    original: GitFileSide,
+    modified: GitFileSide,
+  ): Promise<{ original: string; modified: string }> {
     const repo = this.repo;
     if (!repo) throw new Error("No repository selected");
-    const [original, modified] = await Promise.all([
-      this.git.fileContent(this.workspaceId, repo.path, oldPath, `${hash}^`),
-      this.git.fileContent(this.workspaceId, repo.path, path, hash),
-    ]);
-    return { original: original.content, modified: modified.content };
+    const read = (side: GitFileSide) =>
+      this.git.fileContent(this.workspaceId, { ...side, repoPath: repo.path });
+    const [before, after] = await Promise.all([read(original), read(modified)]);
+    return { original: before.content, modified: after.content };
   }
 
   /**
@@ -194,6 +197,10 @@ export abstract class GitCommitHistory extends GitRepoState {
     if (!repo) throw new Error("No repository selected");
     const revision =
       "hash" in side ? side.hash : side.staged ? "index" : "worktree";
-    return this.git.fileLink(this.workspaceId, repo.path, path, revision);
+    return this.git.fileLink(this.workspaceId, {
+      repoPath: repo.path,
+      path,
+      revision,
+    });
   }
 }

@@ -296,12 +296,11 @@ it("keeps a commit's files after a checkout and opens a file's diff above it", a
   fireEvent.press(screen.getByTestId("git-commit-file"));
   expect(await screen.findByTestId("git-diff-sheet")).toBeTruthy();
   await waitFor(() =>
-    expect(git.fileContent).toHaveBeenCalledWith(
-      "ws",
-      "/workspace/app",
-      "src/a.ts",
-      "aaaaaaaa11",
-    ),
+    expect(git.fileContent).toHaveBeenCalledWith("ws", {
+      repoPath: "/workspace/app",
+      path: "src/a.ts",
+      revision: "aaaaaaaa11",
+    }),
   );
 });
 
@@ -317,12 +316,11 @@ it("streams the staged version of a changed image into the media cache", async (
   renderPanel(client, media as unknown as MediaCache);
   fireEvent.press(await screen.findByTestId("git-staged-file"));
   expect(await screen.findByLabelText("logo.png")).toBeTruthy();
-  expect(git.fileLink).toHaveBeenCalledWith(
-    "ws",
-    "/workspace/app",
-    "assets/logo.png",
-    "index",
-  );
+  expect(git.fileLink).toHaveBeenCalledWith("ws", {
+    repoPath: "/workspace/app",
+    path: "assets/logo.png",
+    revision: "index",
+  });
   expect(media.pinLink).toHaveBeenCalledWith(
     await git.fileLink.mock.results[0]!.value,
   );

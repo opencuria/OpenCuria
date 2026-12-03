@@ -134,10 +134,11 @@ function closeRunningStreams(
   }
 }
 
+/** Routing of a delta; optional fields may be forwarded as undefined. */
 export interface HarnessPartDeltaOptions {
-  step?: number;
-  partId?: string | null;
-  partPosition?: number;
+  step?: number | undefined;
+  partId?: string | null | undefined;
+  partPosition?: number | undefined;
   messageId: string;
 }
 

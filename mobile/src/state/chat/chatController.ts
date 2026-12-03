@@ -333,12 +333,10 @@ export class ChatController extends ChatTurns {
     if (!request) return;
     const context = this.captureSelection();
     try {
-      await this.client.harness.resolveQuestion(
-        request.session_id,
-        requestId,
+      await this.client.harness.resolveQuestion(request.session_id, requestId, {
         answers,
         reject,
-      );
+      });
       if (
         this.disposed ||
         !context ||

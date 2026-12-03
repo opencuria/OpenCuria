@@ -1,5 +1,5 @@
 import type {
-  GitFileRevision,
+  GitFileRequest,
   GitOperationRequest,
   RawGitCommitDetailsResponse,
   RawGitFileContent,
@@ -13,6 +13,7 @@ import type { WorkspaceFileLink } from "@opencuria/chat-core/workspaceFiles";
 import type { ApiClient } from "./api";
 import { fileLinkError, workspaceFileLink } from "./files";
 import type { RealtimeClient } from "./realtime";
+import { nonEmpty } from "@opencuria/chat-core/text";
 
 const GIT = "/workspaces/{workspace_id}/git/" as const;
 
@@ -25,6 +26,11 @@ function at(workspaceId: string) {
  * runner protocol owns the repository payloads the backend passes through.
  */
 export function createGitApi(api: () => ApiClient) {
+  return { ...gitRepoApi(api), ...gitFileApi(api) };
+}
+
+/** Repositories, history, commits and typed mutations. */
+function gitRepoApi(api: () => ApiClient) {
   return {
     /** Light repo summaries (no branches/commits/changes). */
     repos: async (workspaceId: string, signal?: AbortSignal) =>
@@ -88,17 +94,25 @@ export function createGitApi(api: () => ApiClient) {
         body: { repo_path: repoPath },
         signal,
       }),
+  };
+}
+
+function fileQuery(file: GitFileRequest) {
+  return { repo_path: file.repoPath, path: file.path, revision: file.revision };
+}
+
+/** Both sides of files: contents and signed streaming links. */
+function gitFileApi(api: () => ApiClient) {
+  return {
     /** One file side: `index`, `worktree`, `head` or a commit-ish. */
     fileContent: async (
       workspaceId: string,
-      repoPath: string,
-      path: string,
-      revision: GitFileRevision,
+      file: GitFileRequest,
       signal?: AbortSignal,
     ) =>
       (await api().get(`${GIT}file-content/`, {
         path: at(workspaceId),
-        query: { repo_path: repoPath, path, revision },
+        query: fileQuery(file),
         signal,
       })) as RawGitFileContent,
     /**
@@ -107,20 +121,18 @@ export function createGitApi(api: () => ApiClient) {
      */
     fileLink: async (
       workspaceId: string,
-      repoPath: string,
-      path: string,
-      revision: GitFileRevision,
+      file: GitFileRequest,
       signal?: AbortSignal,
     ): Promise<WorkspaceFileLink | null> => {
       const response = await api().get(`${GIT}file-link/`, {
         path: at(workspaceId),
-        query: { repo_path: repoPath, path, revision },
+        query: fileQuery(file),
         signal,
       });
       const entry = response.files[0];
       if (entry?.error === "file_not_found") return null;
       if (!entry || entry.error)
-        throw fileLinkError(entry?.error || "file_unreadable");
+        throw fileLinkError(nonEmpty(entry?.error) ?? "file_unreadable");
       return workspaceFileLink(
         entry,
         response.expires_at,

@@ -1,4 +1,4 @@
-import { ApiClient, type ApiClientOptions, type FetchLike } from "./api";
+import { ApiClient, type ApiClientOptions } from "./api";
 import { createHarnessApi } from "./harness";
 import {
   createAgentSettingsApi,
@@ -22,11 +22,7 @@ import { createDesktopApi } from "./desktop";
 import { createVoiceApi } from "./voice";
 import { buildDesktopViewerUrl } from "@opencuria/chat-core/desktopSurface";
 import type { DesktopViewerIntent } from "@opencuria/chat-core/desktopViewer";
-import {
-  RealtimeClient,
-  type RealtimeOptions,
-  type SocketFactory,
-} from "./realtime";
+import { RealtimeClient, type SocketFactory } from "./realtime";
 import { RealtimeFileRequests } from "./realtimeFiles";
 import type {
   AgentActivitySnapshot,
@@ -49,27 +45,19 @@ import type {
   WorkspaceUpdateResult,
 } from "./types/workspaces";
 
-export interface CreateClientOptions {
-  apiBaseUrl: string;
+/** The REST options (cookies are always omitted) plus realtime and files. */
+export interface CreateClientOptions extends Omit<
+  ApiClientOptions,
+  "credentials"
+> {
   wsBaseUrl: string;
-  getAccessToken: () => string | null;
-  getRefreshToken: () => string | null;
-  setTokens: (tokens: TokenPair) => Promise<void> | void;
-  getOrganizationId: () => string | null;
-  onAuthenticationExpired: () => void;
-  fetch?: FetchLike;
   socketFactory?: SocketFactory;
-  requestTimeoutMs?: number;
   fileTransferTimeoutMs?: number;
   createFileRequestId?: () => string;
 }
 
-interface ClientApi extends ApiClient {
-  readonly baseUrl: string;
-}
-
 export interface OpenCuriaClient {
-  api: ClientApi;
+  api: ApiClient;
   notifications: {
     capabilities(signal?: AbortSignal): Promise<PushCapabilities>;
     registerDevice(
@@ -177,166 +165,36 @@ export interface OpenCuriaClient {
 
 /** Create an isolated API/realtime client instance without browser storage or framework state. */
 export function createClient(options: CreateClientOptions): OpenCuriaClient {
-  const apiOptions: ApiClientOptions = {
-    apiBaseUrl: options.apiBaseUrl,
-    credentials: "omit",
-    getAccessToken: options.getAccessToken,
-    getRefreshToken: options.getRefreshToken,
-    setTokens: options.setTokens,
-    getOrganizationId: options.getOrganizationId,
-    onAuthenticationExpired: options.onAuthenticationExpired,
-    fetch: options.fetch,
-    requestTimeoutMs: options.requestTimeoutMs,
-  };
-  const api = new ApiClient(apiOptions) as ClientApi;
-  Object.defineProperty(api, "baseUrl", {
-    enumerable: true,
-    get: () => api.getContext().baseUrl,
-  });
-  const realtimeOptions: RealtimeOptions = {
+  const api = new ApiClient({ ...options, credentials: "omit" });
+  const realtime = new RealtimeClient({
     wsBaseUrl: options.wsBaseUrl,
     getAccessToken: options.getAccessToken,
     getContextKey: () => {
       const context = api.getContext();
-      return `${context.generation}:${context.baseUrl}:${context.organizationId ?? ""}`;
+      return `${String(context.generation)}:${context.baseUrl}:${context.organizationId ?? ""}`;
     },
     onContextChange: (callback) => api.onContextChange(callback),
     refreshAccessToken: () => api.refreshAccessToken(),
     socketFactory: options.socketFactory,
-  };
-  const realtime = new RealtimeClient(realtimeOptions);
+  });
   const fileRequests = new RealtimeFileRequests(realtime.requestPort(), {
     timeoutMs: options.fileTransferTimeoutMs,
     createRequestId: options.createFileRequestId,
   });
   const harness = createHarnessApi(() => api);
-
   return {
     api,
-    notifications: {
-      capabilities: (signal) =>
-        api.get("/notifications/capabilities/", { signal }),
-      registerDevice: (id, input, signal) =>
-        api.put("/notifications/devices/{device_id}/", {
-          path: { device_id: id },
-          body: input,
-          signal,
-        }),
-      unregisterDevice: async (id, signal) => {
-        await api.delete("/notifications/devices/{device_id}/", {
-          path: { device_id: id },
-          signal,
-        });
-      },
-      registerActivity: async (id, pushHandle, signal) => {
-        await api.put("/notifications/devices/{device_id}/activity/", {
-          path: { device_id: id },
-          body: { push_handle: pushHandle },
-          signal,
-        });
-      },
-      activity: (id, signal) =>
-        api.get("/notifications/devices/{device_id}/activity/", {
-          path: { device_id: id },
-          signal,
-        }),
-    },
-    auth: {
-      async login(email, password) {
-        const tokens = await api.post("/auth/login/", {
-          body: { email, password },
-        });
-        await options.setTokens(tokens);
-        api.notifyTokensChanged();
-        return tokens;
-      },
-      me: (signal) => api.get("/auth/me/", { signal }),
-    },
-    workspaces: {
-      list: (runnerId, signal) =>
-        api.get("/workspaces/", {
-          query: runnerId ? { runner_id: runnerId } : {},
-          signal,
-        }),
-      get: (workspaceId, signal) =>
-        api.get("/workspaces/{workspace_id}/", {
-          path: { workspace_id: workspaceId },
-          signal,
-        }),
-      create: (data, signal) => {
-        const { image_id: imageId, ...rest } = data;
-        return api.post("/workspaces/", {
-          body: { ...rest, image_instance_id: imageId },
-          signal,
-        });
-      },
-      update: (workspaceId, data, signal) =>
-        api.patch("/workspaces/{workspace_id}/", {
-          path: { workspace_id: workspaceId },
-          body: data,
-          signal,
-        }),
-      delete: (workspaceId, signal) =>
-        api.delete("/workspaces/{workspace_id}/", {
-          path: { workspace_id: workspaceId },
-          signal,
-        }),
-      stop: (workspaceId, signal) =>
-        api.post("/workspaces/{workspace_id}/stop/", {
-          path: { workspace_id: workspaceId },
-          signal,
-        }),
-      resume: (workspaceId, signal) =>
-        api.post("/workspaces/{workspace_id}/resume/", {
-          path: { workspace_id: workspaceId },
-          signal,
-        }),
-      recreate: (workspaceId, imageId, signal) =>
-        api.post("/workspaces/{workspace_id}/recreate/", {
-          path: { workspace_id: workspaceId },
-          body: { image_id: imageId },
-          signal,
-        }),
-      captureImage: (workspaceId, data, signal) =>
-        api.post("/workspaces/{workspace_id}/image-instances/", {
-          path: { workspace_id: workspaceId },
-          body: data,
-          signal,
-        }),
-    },
-    runners: createRunnersApi(() => api),
-    plugins: createPluginsApi(() => api),
-    credentials: createCredentialsApi(() => api),
-    credentialServices: createCredentialServicesApi(() => api),
-    organizations: createOrganizationsApi(() => api),
-    windowsLicensing: createWindowsLicensingApi(() => api),
-    providerAccounts: createProviderAccountsApi(() => api),
-    agentSettings: createAgentSettingsApi(() => api),
-    apiKeys: createApiKeysApi(() => api),
-    deletions: createDeletionsApi(() => api),
-    images: createImagesApi(() => api),
+    notifications: notificationsApi(api),
+    auth: authApi(api, options.setTokens),
+    workspaces: workspacesApi(api),
+    ...settingsApis(() => api),
     conversations: {
       list: harness.listConversations,
     },
-    scheduledTasks: createScheduledTasksApi(() => api),
     harness,
     apps: createAppsApi(() => api, options.wsBaseUrl),
     git: createGitApi(() => api),
-    desktop: (() => {
-      const desktop = createDesktopApi(() => api);
-      return {
-        ...desktop,
-        viewerUrl: async (workspaceId, proxyUrl, intent, signal) => {
-          const { ticket } = await desktop.ticket(workspaceId, signal);
-          return buildDesktopViewerUrl(
-            options.wsBaseUrl,
-            proxyUrl,
-            ticket,
-            intent,
-          );
-        },
-      };
-    })(),
+    desktop: desktopApi(api, options.wsBaseUrl),
     terminal: createTerminalApi(() => api, realtime),
     skills: createSkillsApi(() => api),
     voice: createVoiceApi(() => api),
@@ -345,6 +203,139 @@ export function createClient(options: CreateClientOptions): OpenCuriaClient {
       listFiles: fileRequests.listFiles.bind(fileRequests),
       findFiles: fileRequests.findFiles.bind(fileRequests),
       ...createWorkspaceFilesApi(() => api, options.fetch),
+    },
+  };
+}
+
+/** Organization settings, catalogs and admin resources. */
+function settingsApis(getApi: () => ApiClient) {
+  return {
+    runners: createRunnersApi(getApi),
+    plugins: createPluginsApi(getApi),
+    credentials: createCredentialsApi(getApi),
+    credentialServices: createCredentialServicesApi(getApi),
+    organizations: createOrganizationsApi(getApi),
+    windowsLicensing: createWindowsLicensingApi(getApi),
+    providerAccounts: createProviderAccountsApi(getApi),
+    agentSettings: createAgentSettingsApi(getApi),
+    apiKeys: createApiKeysApi(getApi),
+    deletions: createDeletionsApi(getApi),
+    images: createImagesApi(getApi),
+    scheduledTasks: createScheduledTasksApi(getApi),
+  };
+}
+
+function notificationsApi(api: ApiClient): OpenCuriaClient["notifications"] {
+  return {
+    capabilities: (signal) =>
+      api.get("/notifications/capabilities/", { signal }),
+    registerDevice: (id, input, signal) =>
+      api.put("/notifications/devices/{device_id}/", {
+        path: { device_id: id },
+        body: input,
+        signal,
+      }),
+    unregisterDevice: async (id, signal) => {
+      await api.delete("/notifications/devices/{device_id}/", {
+        path: { device_id: id },
+        signal,
+      });
+    },
+    registerActivity: async (id, pushHandle, signal) => {
+      await api.put("/notifications/devices/{device_id}/activity/", {
+        path: { device_id: id },
+        body: { push_handle: pushHandle },
+        signal,
+      });
+    },
+    activity: (id, signal) =>
+      api.get("/notifications/devices/{device_id}/activity/", {
+        path: { device_id: id },
+        signal,
+      }),
+  };
+}
+
+function authApi(
+  api: ApiClient,
+  setTokens: CreateClientOptions["setTokens"],
+): OpenCuriaClient["auth"] {
+  return {
+    async login(email, password) {
+      const tokens = await api.post("/auth/login/", {
+        body: { email, password },
+      });
+      await setTokens(tokens);
+      api.notifyTokensChanged();
+      return tokens;
+    },
+    me: (signal) => api.get("/auth/me/", { signal }),
+  };
+}
+
+function workspacesApi(api: ApiClient): OpenCuriaClient["workspaces"] {
+  const at = (workspaceId: string) => ({ workspace_id: workspaceId });
+  return {
+    list: (runnerId, signal) =>
+      api.get("/workspaces/", {
+        query: runnerId ? { runner_id: runnerId } : {},
+        signal,
+      }),
+    get: (workspaceId, signal) =>
+      api.get("/workspaces/{workspace_id}/", { path: at(workspaceId), signal }),
+    create: (data, signal) => {
+      const { image_id: imageId, ...rest } = data;
+      return api.post("/workspaces/", {
+        body: { ...rest, image_instance_id: imageId },
+        signal,
+      });
+    },
+    update: (workspaceId, data, signal) =>
+      api.patch("/workspaces/{workspace_id}/", {
+        path: at(workspaceId),
+        body: data,
+        signal,
+      }),
+    delete: (workspaceId, signal) =>
+      api.delete("/workspaces/{workspace_id}/", {
+        path: at(workspaceId),
+        signal,
+      }),
+    stop: (workspaceId, signal) =>
+      api.post("/workspaces/{workspace_id}/stop/", {
+        path: at(workspaceId),
+        signal,
+      }),
+    resume: (workspaceId, signal) =>
+      api.post("/workspaces/{workspace_id}/resume/", {
+        path: at(workspaceId),
+        signal,
+      }),
+    recreate: (workspaceId, imageId, signal) =>
+      api.post("/workspaces/{workspace_id}/recreate/", {
+        path: at(workspaceId),
+        body: { image_id: imageId },
+        signal,
+      }),
+    captureImage: (workspaceId, data, signal) =>
+      api.post("/workspaces/{workspace_id}/image-instances/", {
+        path: at(workspaceId),
+        body: data,
+        signal,
+      }),
+  };
+}
+
+function desktopApi(
+  api: ApiClient,
+  wsBaseUrl: string,
+): OpenCuriaClient["desktop"] {
+  const desktop = createDesktopApi(() => api);
+  return {
+    ...desktop,
+    viewerUrl: async (workspaceId, proxyUrl, intent, signal) => {
+      const { ticket } = await desktop.ticket(workspaceId, signal);
+      return buildDesktopViewerUrl(wsBaseUrl, proxyUrl, ticket, intent);
     },
   };
 }

@@ -19,13 +19,24 @@ import type {
   RecentModelUsage,
 } from "./types/harness";
 
+const session = "/harness/sessions/{session_id}" as const;
+const message = `${session}/messages/{message_id}` as const;
+const scheduled = `${session}/scheduled-messages/{message_id}` as const;
+const at = (sessionId: string) => ({ session_id: sessionId });
+
 /** Share chat routes while resolving the caller's current transport and context. */
 export function createHarnessApi(getApi: () => ApiClient) {
-  const session = "/harness/sessions/{session_id}" as const;
-  const message = `${session}/messages/{message_id}` as const;
-  const scheduled = `${session}/scheduled-messages/{message_id}` as const;
-  const at = (sessionId: string) => ({ session_id: sessionId });
+  return {
+    ...sessionsApi(getApi),
+    ...turnsApi(getApi),
+    ...gatesApi(getApi),
+    ...scheduledMessagesApi(getApi),
+    ...modelCatalogApi(getApi),
+  };
+}
 
+/** Sessions of a workspace and the conversation list. */
+function sessionsApi(getApi: () => ApiClient) {
   return {
     listConversations: (signal?: AbortSignal) =>
       getApi().get("/harness/conversations/", { signal }),
@@ -44,6 +55,52 @@ export function createHarnessApi(getApi: () => ApiClient) {
         body: input,
         signal,
       }),
+    fork: (
+      sessionId: string,
+      input: HarnessForkIn = {},
+      signal?: AbortSignal,
+    ) =>
+      getApi().post(`${session}/fork`, {
+        path: at(sessionId),
+        body: input,
+        signal,
+      }),
+    rename: (sessionId: string, title: string, signal?: AbortSignal) =>
+      getApi().patch(session, {
+        path: at(sessionId),
+        body: { title },
+        signal,
+      }),
+    patchSession: (
+      sessionId: string,
+      input: HarnessSessionPatchIn,
+      signal?: AbortSignal,
+    ) => getApi().patch(session, { path: at(sessionId), body: input, signal }),
+    deleteSession: async (sessionId: string, signal?: AbortSignal) => {
+      await getApi().delete(session, { path: at(sessionId), signal });
+    },
+    markRead: async (sessionId: string, signal?: AbortSignal) => {
+      await getApi().post(`${session}/read`, { path: at(sessionId), signal });
+    },
+    markUnread: async (sessionId: string, signal?: AbortSignal) => {
+      await getApi().post(`${session}/unread`, { path: at(sessionId), signal });
+    },
+    setMode: (
+      sessionId: string,
+      mode: HarnessSessionMode,
+      signal?: AbortSignal,
+    ) =>
+      getApi().patch(`${session}/mode`, {
+        path: at(sessionId),
+        body: { mode },
+        signal,
+      }),
+  };
+}
+
+/** Turns of a session: messages, timeline, steering and gates. */
+function turnsApi(getApi: () => ApiClient) {
+  return {
     send: (sessionId: string, input: HarnessMessageIn, signal?: AbortSignal) =>
       getApi().post(`${session}/message`, {
         path: at(sessionId),
@@ -85,36 +142,6 @@ export function createHarnessApi(getApi: () => ApiClient) {
         body: input,
         signal,
       }),
-    fork: (
-      sessionId: string,
-      input: HarnessForkIn = {},
-      signal?: AbortSignal,
-    ) =>
-      getApi().post(`${session}/fork`, {
-        path: at(sessionId),
-        body: input,
-        signal,
-      }),
-    rename: (sessionId: string, title: string, signal?: AbortSignal) =>
-      getApi().patch(session, {
-        path: at(sessionId),
-        body: { title },
-        signal,
-      }),
-    patchSession: (
-      sessionId: string,
-      input: HarnessSessionPatchIn,
-      signal?: AbortSignal,
-    ) => getApi().patch(session, { path: at(sessionId), body: input, signal }),
-    deleteSession: async (sessionId: string, signal?: AbortSignal) => {
-      await getApi().delete(session, { path: at(sessionId), signal });
-    },
-    markRead: async (sessionId: string, signal?: AbortSignal) => {
-      await getApi().post(`${session}/read`, { path: at(sessionId), signal });
-    },
-    markUnread: async (sessionId: string, signal?: AbortSignal) => {
-      await getApi().post(`${session}/unread`, { path: at(sessionId), signal });
-    },
     steer: (sessionId: string, prompt: string, signal?: AbortSignal) =>
       getApi().post(`${session}/steer`, {
         path: at(sessionId),
@@ -126,6 +153,51 @@ export function createHarnessApi(getApi: () => ApiClient) {
         path: { session_id: sessionId, steer_id: steerId },
         signal,
       }),
+  };
+}
+
+/** Notices and the permission and question gates of a run. */
+function gatesApi(getApi: () => ApiClient) {
+  return {
+    dismissNotice: async (
+      sessionId: string,
+      messageId: string,
+      signal?: AbortSignal,
+    ) => {
+      await getApi().post(`${message}/notice-dismiss`, {
+        path: { session_id: sessionId, message_id: messageId },
+        signal,
+      });
+    },
+    resolvePermission: (
+      sessionId: string,
+      permission: HarnessPermissionRequest,
+      response: HarnessPermissionResponse,
+      signal?: AbortSignal,
+    ) =>
+      getApi().post(`${session}/permissions/{request_id}`, {
+        path: { session_id: sessionId, request_id: permission.request_id },
+        body: { response },
+        signal,
+      }),
+    /** Answer a question gate, or reject it (`reject: true`, no answers). */
+    resolveQuestion: (
+      sessionId: string,
+      requestId: string,
+      reply: { answers: string[]; reject?: boolean },
+      signal?: AbortSignal,
+    ) =>
+      getApi().post(`${session}/questions/{question_id}`, {
+        path: { session_id: sessionId, question_id: requestId },
+        body: { answers: reply.answers, reject: reply.reject ?? false },
+        signal,
+      }),
+  };
+}
+
+/** Messages a session sends later. */
+function scheduledMessagesApi(getApi: () => ApiClient) {
+  return {
     scheduleMessage: (
       sessionId: string,
       input: HarnessScheduledMessageIn,
@@ -165,49 +237,12 @@ export function createHarnessApi(getApi: () => ApiClient) {
         path: { session_id: sessionId, message_id: messageId },
         signal,
       }),
-    dismissNotice: async (
-      sessionId: string,
-      messageId: string,
-      signal?: AbortSignal,
-    ) => {
-      await getApi().post(`${message}/notice-dismiss`, {
-        path: { session_id: sessionId, message_id: messageId },
-        signal,
-      });
-    },
-    resolvePermission: (
-      sessionId: string,
-      permission: HarnessPermissionRequest,
-      response: HarnessPermissionResponse,
-      signal?: AbortSignal,
-    ) =>
-      getApi().post(`${session}/permissions/{request_id}`, {
-        path: { session_id: sessionId, request_id: permission.request_id },
-        body: { response },
-        signal,
-      }),
-    resolveQuestion: (
-      sessionId: string,
-      requestId: string,
-      answers: string[],
-      reject = false,
-      signal?: AbortSignal,
-    ) =>
-      getApi().post(`${session}/questions/{question_id}`, {
-        path: { session_id: sessionId, question_id: requestId },
-        body: { answers, reject },
-        signal,
-      }),
-    setMode: (
-      sessionId: string,
-      mode: HarnessSessionMode,
-      signal?: AbortSignal,
-    ) =>
-      getApi().patch(`${session}/mode`, {
-        path: at(sessionId),
-        body: { mode },
-        signal,
-      }),
+  };
+}
+
+/** Engines, models, agent configurations and recent model choices. */
+function modelCatalogApi(getApi: () => ApiClient) {
+  return {
     listEngines: (signal?: AbortSignal) =>
       getApi().get("/harness/engines/", { signal }),
     listEngineModels: (engineId: string, signal?: AbortSignal) =>

@@ -30,7 +30,9 @@ describe("REST endpoint wrappers", () => {
       },
       "once",
     );
-    await client.harness.resolveQuestion("session-id", "question-id", ["yes"]);
+    await client.harness.resolveQuestion("session-id", "question-id", {
+      answers: ["yes"],
+    });
     await client.harness.timeline("session-id");
     await client.harness.timeline("session-id", undefined, {
       limit: 40,

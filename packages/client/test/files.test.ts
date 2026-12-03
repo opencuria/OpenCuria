@@ -281,12 +281,11 @@ describe("git file links", () => {
     const fetch = vi.fn(async (_url: string) => jsonResponse(answers.shift()));
     const client = makeClient(fetch as any);
 
-    const link = await client.git.fileLink(
-      "ws",
-      "/workspace/r",
-      "logo.png",
-      "index",
-    );
+    const link = await client.git.fileLink("ws", {
+      repoPath: "/workspace/r",
+      path: "logo.png",
+      revision: "index",
+    });
     expect(fetch.mock.calls[0]![0]).toBe(
       "https://api.example/api/v1/workspaces/ws/git/file-link/?repo_path=%2Fworkspace%2Fr&path=logo.png&revision=index",
     );
@@ -298,10 +297,18 @@ describe("git file links", () => {
         "https://api.example/api/v1/workspace-files/content/tok/logo.png?v=1234-1700",
     });
     await expect(
-      client.git.fileLink("ws", "/workspace/r", "logo.png", "worktree"),
+      client.git.fileLink("ws", {
+        repoPath: "/workspace/r",
+        path: "logo.png",
+        revision: "worktree",
+      }),
     ).resolves.toBeNull();
     await expect(
-      client.git.fileLink("ws", "/workspace/r", "x", "head"),
+      client.git.fileLink("ws", {
+        repoPath: "/workspace/r",
+        path: "x",
+        revision: "head",
+      }),
     ).rejects.toMatchObject({
       code: "unsupported_file",
     });

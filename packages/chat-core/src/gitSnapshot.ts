@@ -6,7 +6,7 @@
 import { shallowGitRepo } from "./gitModel";
 import type {
   GitCommitDetails,
-  GitFileRevision,
+  GitFileRequest,
   GitOperationRequest,
   GitRepo,
   GitRepoSummary,
@@ -44,16 +44,12 @@ export interface GitTransport {
   ): Promise<RawGitCommitMessageResponse>;
   fileContent(
     workspaceId: string,
-    repoPath: string,
-    path: string,
-    revision: GitFileRevision,
+    file: GitFileRequest,
   ): Promise<RawGitFileContent>;
   /** Streaming link to one file side; null when that side has no file. */
   fileLink(
     workspaceId: string,
-    repoPath: string,
-    path: string,
-    revision: GitFileRevision,
+    file: GitFileRequest,
   ): Promise<WorkspaceFileLink | null>;
 }
 
