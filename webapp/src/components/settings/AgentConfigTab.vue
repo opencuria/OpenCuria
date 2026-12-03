@@ -8,10 +8,11 @@
   row as their main model (`ComputerUseConfigPanel`).
 -->
 <script setup lang="ts">
+import AgentConfigRow from './AgentConfigRow.vue'
+import SettingsLoadState from './SettingsLoadState.vue'
 import { computed, onMounted, ref } from 'vue'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import ComputerUseConfigPanel from './ComputerUseConfigPanel.vue'
 import ModelPicker from '@/components/common/ModelPicker.vue'
 import SettingsSection from './SettingsSection.vue'
@@ -155,44 +156,26 @@ onMounted(() => {
 
 <template>
   <div class="space-y-6">
-    <div v-if="loading" class="flex justify-center py-12">
-      <LoadingSpinner :size="24" />
-    </div>
-
-    <div
-      v-else-if="error"
-      class="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
-    >
-      {{ error }}
-    </div>
-
-    <template v-else>
+    <SettingsLoadState :loading="loading" :error="error">
       <SettingsSection title="Primary agents" description="Defaults for new runs.">
         <div class="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
-          <div
+          <AgentConfigRow
             v-for="agent in PRIMARY_AGENTS"
             :key="agent"
-            :data-testid="`agent-row-${agent}`"
-            class="flex flex-col gap-2 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+            :agent="agent"
+            :name="agentDisplayName(agent)"
+            :hint="agentHints[agent]"
           >
-            <div class="min-w-0 space-y-1">
-              <Label :for="`agent-model-${agent}`" class="block text-sm font-medium">
-                {{ agentDisplayName(agent) }}
-              </Label>
-              <p class="text-sm text-muted-foreground">{{ agentHints[agent] }}</p>
-            </div>
-            <div class="w-full shrink-0 sm:w-80">
-              <ModelPicker
-                v-model:model="state[agent].model"
-                v-model:effort="state[agent].effort"
-                :input-id="`agent-model-${agent}`"
-                :models="catalog"
-                variant="field"
-                manual-fallback
-                :effort-defaults="{ label: 'Provider default', fillFromModel: true }"
-              />
-            </div>
-          </div>
+            <ModelPicker
+              v-model:model="state[agent].model"
+              v-model:effort="state[agent].effort"
+              :input-id="`agent-model-${agent}`"
+              :models="catalog"
+              variant="field"
+              manual-fallback
+              :effort-defaults="{ label: 'Provider default', fillFromModel: true }"
+            />
+          </AgentConfigRow>
         </div>
         <p v-if="primaryMissing" class="text-xs text-muted-foreground">Select a model</p>
       </SettingsSection>
@@ -244,44 +227,37 @@ onMounted(() => {
               </p>
             </div>
           </div>
-          <div
+          <AgentConfigRow
             v-for="agent in SUBAGENT_IDS"
             :key="agent"
-            :data-testid="`agent-row-${agent}`"
-            class="flex flex-col gap-2 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+            :agent="agent"
+            :name="agentDisplayName(agent)"
+            :hint="agentHints[agent]"
           >
-            <div class="min-w-0 space-y-1">
-              <Label :for="`agent-model-${agent}`" class="block text-sm font-medium">
-                {{ agentDisplayName(agent) }}
-              </Label>
-              <p class="text-sm text-muted-foreground">{{ agentHints[agent] }}</p>
-            </div>
-            <div class="w-full shrink-0 sm:w-80">
-              <ModelPicker
-                :input-id="`agent-model-${agent}`"
-                :model="state[agent].inherit ? '' : state[agent].model"
-                :effort="state[agent].inherit ? state[agent].strategy : state[agent].effort"
-                :models="catalog"
-                :effort-defaults="{
-                  label: 'Provider default',
-                  value: state[agent].strategy,
-                  inherited: inheritedEfforts,
-                  fillFromModel: true,
-                }"
-                variant="field"
-                default-option="Inherit"
-                manual-fallback
-                @update:model="setSubagentModel(agent, $event)"
-                @update:effort="setSubagentEffort(agent, $event)"
-              />
-            </div>
-          </div>
+            <ModelPicker
+              :input-id="`agent-model-${agent}`"
+              :model="state[agent].inherit ? '' : state[agent].model"
+              :effort="state[agent].inherit ? state[agent].strategy : state[agent].effort"
+              :models="catalog"
+              :effort-defaults="{
+                label: 'Provider default',
+                value: state[agent].strategy,
+                inherited: inheritedEfforts,
+                fillFromModel: true,
+              }"
+              variant="field"
+              default-option="Inherit"
+              manual-fallback
+              @update:model="setSubagentModel(agent, $event)"
+              @update:effort="setSubagentEffort(agent, $event)"
+            />
+          </AgentConfigRow>
         </div>
       </SettingsSection>
 
       <AutosaveStatus :state="modelsAutosave" data-testid="agent-configs-status" />
 
       <ComputerUseConfigPanel />
-    </template>
+    </SettingsLoadState>
   </div>
 </template>

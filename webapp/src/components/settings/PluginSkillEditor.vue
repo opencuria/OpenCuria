@@ -4,10 +4,11 @@
   name and description from its frontmatter.
 -->
 <script setup lang="ts">
+import FormErrorList from './FormErrorList.vue'
+import PluginEntryHeader from './PluginEntryHeader.vue'
 import { computed } from 'vue'
-import { BookText, ChevronRight, Trash2 } from '@lucide/vue'
-import { Button } from '@/components/ui/button'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { BookText } from '@lucide/vue'
+import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
@@ -42,38 +43,16 @@ function setBody(text: string): void {
     :class="errors.length && !open ? 'border-destructive/40' : undefined"
     :data-testid="`plugin-skill-${index}`"
   >
-    <div class="flex items-center gap-2 px-3 py-2">
-      <CollapsibleTrigger
-        class="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <ChevronRight
-          :size="15"
-          class="shrink-0 text-muted-foreground transition-transform"
-          :class="open ? 'rotate-90' : undefined"
-        />
-        <BookText :size="15" class="shrink-0 text-muted-foreground" />
-        <span class="min-w-0 truncate text-sm font-medium">{{ title }}</span>
-        <span
-          v-if="!open && skill.description"
-          class="hidden min-w-0 flex-1 truncate text-xs text-muted-foreground sm:block"
-          >{{ skill.description }}</span
-        >
-        <span v-if="!open && errors.length" class="ml-auto shrink-0 text-xs text-destructive">{{
-          errors[0]
-        }}</span>
-      </CollapsibleTrigger>
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        type="button"
-        class="text-muted-foreground hover:text-destructive"
-        :aria-label="`Remove ${title}`"
-        :data-testid="`plugin-remove-skill-${index}`"
-        :disabled="props.disabled"
-        @click="emit('remove')"
-        ><Trash2
-      /></Button>
-    </div>
+    <PluginEntryHeader
+      :icon="BookText"
+      :title="title"
+      :summary="skill.description"
+      :open="open"
+      :errors="errors"
+      :remove-test-id="`plugin-remove-skill-${index}`"
+      :disabled="props.disabled"
+      @remove="emit('remove')"
+    />
     <CollapsibleContent>
       <div class="space-y-4 border-t border-border px-4 py-4">
         <div class="space-y-2">
@@ -112,9 +91,7 @@ function setBody(text: string): void {
             Markdown. Paste a SKILL.md to fill in name and description.
           </p>
         </div>
-        <ul v-if="errors.length" class="space-y-0.5 text-xs text-destructive">
-          <li v-for="error in errors" :key="error">{{ error }}</li>
-        </ul>
+        <FormErrorList :errors="errors" />
       </div>
     </CollapsibleContent>
   </Collapsible>

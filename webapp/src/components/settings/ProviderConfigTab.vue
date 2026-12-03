@@ -1,9 +1,9 @@
 <!-- Provider accounts plus organization-wide small-model defaults (admins only). -->
 <script setup lang="ts">
+import SettingsLoadState from './SettingsLoadState.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import ProviderConnectionDialog from './ProviderConnectionDialog.vue'
 import ModelPicker from '@/components/common/ModelPicker.vue'
 import SettingsRow from './SettingsRow.vue'
@@ -232,18 +232,7 @@ watch(organizationId, () => {
 
 <template>
   <div class="space-y-6">
-    <div v-if="loading" class="flex justify-center py-12">
-      <LoadingSpinner :size="24" />
-    </div>
-
-    <div
-      v-else-if="error"
-      class="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
-    >
-      {{ error }}
-    </div>
-
-    <template v-else>
+    <SettingsLoadState :loading="loading" :error="error">
       <SettingsSection
         title="Providers"
         :description="
@@ -413,7 +402,7 @@ watch(organizationId, () => {
         </p>
         <AutosaveStatus :state="autosave" data-testid="voice-defaults-status" />
       </SettingsSection>
-    </template>
+    </SettingsLoadState>
 
     <ProviderConnectionDialog
       :open="activeProvider !== null"

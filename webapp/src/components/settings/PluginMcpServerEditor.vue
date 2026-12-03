@@ -5,10 +5,12 @@
   values are kept as credentials of the plugin and never shown again.
 -->
 <script setup lang="ts">
+import FormErrorList from './FormErrorList.vue'
+import PluginEntryHeader from './PluginEntryHeader.vue'
 import { computed } from 'vue'
-import { ChevronRight, Globe, Plus, Terminal, Trash2 } from '@lucide/vue'
+import { Globe, Plus, Terminal } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -104,42 +106,17 @@ const kinds: { value: McpKind; label: string }[] = [
     :class="errors.length && !open ? 'border-destructive/40' : undefined"
     :data-testid="`plugin-mcp-${index}`"
   >
-    <div class="flex items-center gap-2 px-3 py-2">
-      <CollapsibleTrigger
-        class="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <ChevronRight
-          :size="15"
-          class="shrink-0 text-muted-foreground transition-transform"
-          :class="open ? 'rotate-90' : undefined"
-        />
-        <component
-          :is="isCommand ? Terminal : Globe"
-          :size="15"
-          class="shrink-0 text-muted-foreground"
-        />
-        <span class="min-w-0 truncate text-sm font-medium">{{ title }}</span>
-        <span
-          v-if="!open && summary"
-          class="hidden min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground sm:block"
-          >{{ summary }}</span
-        >
-        <span v-if="!open && errors.length" class="ml-auto shrink-0 text-xs text-destructive">{{
-          errors[0]
-        }}</span>
-      </CollapsibleTrigger>
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        type="button"
-        class="text-muted-foreground hover:text-destructive"
-        :aria-label="`Remove ${title}`"
-        :data-testid="`plugin-remove-mcp-${index}`"
-        :disabled="disabled"
-        @click="emit('remove')"
-        ><Trash2
-      /></Button>
-    </div>
+    <PluginEntryHeader
+      :icon="isCommand ? Terminal : Globe"
+      :title="title"
+      :summary="summary"
+      mono-summary
+      :open="open"
+      :errors="errors"
+      :remove-test-id="`plugin-remove-mcp-${index}`"
+      :disabled="disabled"
+      @remove="emit('remove')"
+    />
     <CollapsibleContent>
       <div class="space-y-4 border-t border-border px-4 py-4">
         <div class="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-end">
@@ -285,9 +262,7 @@ const kinds: { value: McpKind; label: string }[] = [
             @remove="removeVariable(row.uid)"
           />
         </div>
-        <ul v-if="errors.length" class="space-y-0.5 text-xs text-destructive">
-          <li v-for="error in errors" :key="error">{{ error }}</li>
-        </ul>
+        <FormErrorList :errors="errors" />
       </div>
     </CollapsibleContent>
   </Collapsible>
