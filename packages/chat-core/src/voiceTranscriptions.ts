@@ -13,6 +13,7 @@ import {
   type DictationRecordingKind,
   type VoiceFailure,
 } from "./voiceInput";
+import { Subscribers } from "./subscribers";
 
 /** Text of a recording as the server returns it (see `@opencuria/client`). */
 export interface VoiceTranscriptText {
@@ -362,7 +363,7 @@ export class VoiceTranscriptionQueue<Target = string> {
   /** Settles once the saved clips are back in the queue. */
   readonly ready: Promise<void>;
   private entries: VoiceClipEntry<Target>[] = [];
-  private readonly listeners = new Set<() => void>();
+  private readonly subscribers = new Subscribers();
   private readonly nudges = new Set<(online: boolean) => void>();
   private running: { id: string; abort: AbortController } | null = null;
   private disposed = false;
@@ -391,10 +392,7 @@ export class VoiceTranscriptionQueue<Target = string> {
     this.ready = this.restore();
   }
 
-  subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  };
+  readonly subscribe = this.subscribers.subscribe;
 
   getSnapshot = (): readonly VoiceClipEntry<Target>[] => this.entries;
 
@@ -443,7 +441,7 @@ export class VoiceTranscriptionQueue<Target = string> {
     this.disposed = true;
     this.running?.abort.abort();
     this.running = null;
-    this.listeners.clear();
+    this.subscribers.clear();
   }
 
   private async restore(): Promise<void> {
@@ -481,7 +479,7 @@ export class VoiceTranscriptionQueue<Target = string> {
 
   private publish(entries: VoiceClipEntry<Target>[]): void {
     this.entries = entries;
-    for (const listener of [...this.listeners]) listener();
+    this.subscribers.notify();
   }
 
   private update(id: string, change: Partial<VoiceClipEntry<Target>>): void {

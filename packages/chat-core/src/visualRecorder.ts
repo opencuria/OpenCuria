@@ -42,6 +42,7 @@ import {
   type Size,
   type TargetRegion,
 } from "./visualRecording";
+import { Subscribers } from "./subscribers";
 
 /**
  * A frame a port captured; `t_ms` counts from the recording's start.
@@ -493,7 +494,7 @@ export class VisualRecorder {
   private readonly sources: string[] = [];
   private readonly views: RecordingView[] = [];
   private readonly events: AppRecordingEvent[] = [];
-  private readonly listeners = new Set<() => void>();
+  private readonly subscribers = new Subscribers();
   private previousFrameId: string | null = null;
   private capturing: Pending | null = null;
   private shown = false;
@@ -522,8 +523,7 @@ export class VisualRecorder {
 
   /** Calls `listener` when the active surface changes. */
   subscribe(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    return this.subscribers.subscribe(listener);
   }
 
   /** Show a surface on top of the others; invalid workspace paths show nothing. */
@@ -729,6 +729,6 @@ export class VisualRecorder {
   }
 
   private emit(): void {
-    for (const listener of [...this.listeners]) listener();
+    this.subscribers.notify();
   }
 }

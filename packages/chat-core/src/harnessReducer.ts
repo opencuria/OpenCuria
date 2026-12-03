@@ -37,9 +37,24 @@ export function routeAssistantMessage(
   sessionId: string,
   messageId: string,
 ): HarnessMessage {
+  const existing = findAssistant(messages, messageId);
+  if (existing) return existing;
+  const created = assistantShell(sessionId, messageId);
+  messages.push(created);
+  return created;
+}
+
+function findAssistant(
+  messages: HarnessMessage[],
+  messageId: string,
+): HarnessMessage | undefined {
   const existing = messages.find((message) => message.id === messageId);
-  if (existing?.role === "assistant") return existing;
-  const created: HarnessMessage = {
+  return existing?.role === "assistant" ? existing : undefined;
+}
+
+/** An empty assistant turn the next deltas fill. */
+function assistantShell(sessionId: string, messageId: string): HarnessMessage {
+  return {
     id: messageId,
     session_id: sessionId,
     role: "assistant",
@@ -47,8 +62,6 @@ export function routeAssistantMessage(
     parts: [],
     created_at: new Date().toISOString(),
   };
-  messages.push(created);
-  return created;
 }
 
 /**
@@ -66,16 +79,9 @@ export function ensureBusyAssistant(
   messageId: string,
   userMessageId?: string,
 ): HarnessMessage {
-  const existing = messages.find((m) => m.id === messageId);
-  if (existing?.role === "assistant") return existing;
-  const created: HarnessMessage = {
-    id: messageId,
-    session_id: sessionId,
-    role: "assistant",
-    content: "",
-    parts: [],
-    created_at: new Date().toISOString(),
-  };
+  const existing = findAssistant(messages, messageId);
+  if (existing) return existing;
+  const created = assistantShell(sessionId, messageId);
   if (userMessageId) {
     const anchor = messages.findIndex((m) => m.id === userMessageId);
     if (anchor !== -1) {
