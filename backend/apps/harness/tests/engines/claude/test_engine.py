@@ -6,12 +6,13 @@ import asyncio
 import json
 import uuid
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from pydantic import BaseModel, Field
+from typing_extensions import override
 
+from apps.harness.access.base import ProcessProfile, WorkspaceByteStream
 from apps.harness.agents.definitions import get_agent
 from apps.harness.engines.catalog import (
     CLAUDE_CODE_CLI_VERSION,
@@ -25,12 +26,18 @@ from apps.harness.tests.engines.claude.support import (
     FixtureSessionStore,
     api_final_message,
     api_message_start,
+    bridge_case,
     require_pinned_cli,
     run_local_cli_fixture,
     sse,
 )
+from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
+
+_RUNNER_MANIFEST = (
+    Path(__file__).resolve().parents[6] / "runner/src/runtime/artifact_manifest.json"
+)
 
 
 async def test_bundled_cli_matches_runner_artifact_and_sdk_pin() -> None:
@@ -38,11 +45,7 @@ async def test_bundled_cli_matches_runner_artifact_and_sdk_pin() -> None:
     import hashlib
 
     await require_pinned_cli()
-    manifest_path = (
-        Path(__file__).resolve().parents[6]
-        / "runner/src/runtime/artifact_manifest.json"
-    )
-    manifest = json.loads(await asyncio.to_thread(manifest_path.read_text))[
+    manifest = json.loads(await asyncio.to_thread(_RUNNER_MANIFEST.read_text))[
         "artifacts"
     ]["claude-agent"]
     assert manifest["version"] == CLAUDE_CODE_CLI_VERSION
@@ -71,20 +74,25 @@ class WriteNoteTool(Tool):
     def __init__(self) -> None:
         self.writes: list[str] = []
 
+    def _note(self, args: BaseModel | dict[str, Any]) -> WriteNoteArgs:
+        validated = self.coerce_args(args)
+        assert isinstance(validated, WriteNoteArgs)
+        return validated
+
     def title(self, args: BaseModel) -> str:
-        return f"Write note: {self.coerce_args(args).text}"
+        return f"Write note: {self._note(args).text}"
 
     async def execute(
         self, args: BaseModel | dict[str, Any], ctx: ToolContext
     ) -> ToolResult:
-        validated = self.coerce_args(args)
-        self.writes.append(validated.text)
-        return ToolResult(output=f"saved: {validated.text}")
+        note = self._note(args)
+        self.writes.append(note.text)
+        return ToolResult(output=f"saved: {note.text}")
 
 
 @pytest.fixture
 def engine() -> ClaudeEngine:
-    return ClaudeEngine(tools=default_tool_registry(), accessor=object())
+    return ClaudeEngine(tools=default_tool_registry(), accessor=FakeAccessor())
 
 
 async def test_missing_resume_transcript_fails_without_fresh_or_local_fallback() -> (
@@ -96,7 +104,7 @@ async def test_missing_resume_transcript_fails_without_fresh_or_local_fallback()
     store = FixtureSessionStore()
     engine = ClaudeEngine(
         tools=default_tool_registry(),
-        accessor=object(),
+        accessor=FakeAccessor(),
         session=ClaudeSession(external_session_id=external_id, session_store=store),
     )
     engine._project_key = "workspace"
@@ -107,7 +115,7 @@ async def test_missing_resume_transcript_fails_without_fresh_or_local_fallback()
 
 
 def test_cli_argv_is_explicit_bounded_and_resume_is_uuid() -> None:
-    engine = ClaudeEngine(tools=default_tool_registry(), accessor=object())
+    engine = ClaudeEngine(tools=default_tool_registry(), accessor=FakeAccessor())
     sid = str(uuid.uuid4())
     argv = engine._runtime_state.build_command(
         CliLaunch(
@@ -145,14 +153,24 @@ async def test_run_rejects_oversized_skills_before_managed_processes() -> None:
     from apps.harness.contracts.engine import RunOptions
     from apps.harness.engines.claude.runtime_state import MAX_SKILL_BODY_BYTES
 
-    class RecordingAccessor:
-        workspace_id = str(uuid.uuid4())
-
+    class RecordingAccessor(FakeAccessor):
         def __init__(self) -> None:
+            super().__init__(str(uuid.uuid4()))
             self.open_process_calls: list[list[str]] = []
 
-        async def open_process(self, command: list[str], **_kwargs: Any) -> None:
+        @override
+        async def open_process(
+            self,
+            command: list[str],
+            workdir: str = "/workspace",
+            env: dict[str, str] | None = None,
+            timeout: float | None = None,
+            *,
+            owner: dict[str, str] | None = None,
+            process_profile: ProcessProfile | None = None,
+        ) -> WorkspaceByteStream:
             self.open_process_calls.append(command)
+            raise AssertionError("no managed process may start")
 
     accessor = RecordingAccessor()
     engine = ClaudeEngine(tools=default_tool_registry(), accessor=accessor)
@@ -595,14 +613,13 @@ async def test_claude_mcp_child_scope_uses_approved_parent_identity(
 ):
     from unittest.mock import AsyncMock
 
-    from apps.harness.contracts.engine import RunOptions
-
     tools = default_tool_registry()
-    tools.execute = AsyncMock(return_value=ToolResult(output="ok"))
-    engine = ClaudeEngine(tools=tools, accessor=fake_accessor)
-    engine._options = RunOptions(session_id="root", workspace_id="workspace")
-    engine._agent = get_agent("build")
-    engine._bridge = SimpleNamespace(take_mcp_call=AsyncMock(return_value="child-call"))
+    execute = AsyncMock(return_value=ToolResult(output="ok"))
+    monkeypatch.setattr(tools, "execute", execute)
+    engine, bridge, _options, _events = bridge_case(fake_accessor, registry=tools)
+    bridge.queue_mcp_call(
+        "mcp_computer-use_cua_repl_desktop", {"action": "start"}, "child-call"
+    )
     engine.tool_events["child-call"] = {
         "permission_decision": "allow",
         "parent_tool_use_id": "delegate-call",
@@ -613,7 +630,7 @@ async def test_claude_mcp_child_scope_uses_approved_parent_identity(
         {"action": "start"}
     )
     assert not result["is_error"]
-    assert tools.execute.call_args.args[2].agent_scope == "claude:delegate-call"
+    assert execute.call_args.args[2].agent_scope == "claude:delegate-call"
     ended = AsyncMock()
     monkeypatch.setattr(
         "apps.harness.engines.claude.engine.close_desktop_agent_scope", ended
@@ -639,7 +656,7 @@ def test_project_key_follows_the_guest_native_cwd() -> None:
         "C--workspace-my-app"
     )
     with pytest.raises(ValueError, match="outside"):
-        claude_project_key("/tmp", WINDOWS_GUEST)
+        claude_project_key("/srv", WINDOWS_GUEST)
 
 
 async def test_native_edit_snapshots_map_windows_paths() -> None:

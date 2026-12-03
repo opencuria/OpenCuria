@@ -108,15 +108,10 @@ async def test_real_cli_cancellation_cleans_up_pending_question_and_process(
     async def record_cli_process(
         self: LocalSseWorkspaceAccessor,
         command: list[str],
-        workdir: str = "/workspace",
-        env: dict[str, str] | None = None,
-        timeout: float | None = None,
-        *,
-        owner: dict[str, str] | None = None,
+        *args: Any,
+        **kwargs: Any,
     ) -> Any:
-        stream = await original_open_process(
-            self, command, workdir, env, timeout, owner=owner
-        )
+        stream = await original_open_process(self, command, *args, **kwargs)
         if command and command[0].endswith("/claude"):
             cli_streams.append(stream)
         return stream

@@ -189,7 +189,7 @@ def test_strict_explore_read_only_command_allowlist(command: str) -> None:
         "./pytest -q",
         "./rg pattern .",
         "/workspace/bin/git status",
-        "/tmp/pytest -q",
+        "/home/agent/pytest -q",
         "ruff check --fix .",
         "ruff check --config=/workspace/ruff.toml --no-cache .",
         "ruff check --output-format=json --no-cache .",

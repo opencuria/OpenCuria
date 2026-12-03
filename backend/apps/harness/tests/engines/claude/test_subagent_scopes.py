@@ -16,6 +16,11 @@ from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.hooks import ClaudeToolHooks
 from apps.harness.engines.claude.permissionbridge import PermissionBridge
 from apps.harness.permissions.evaluator import PermissionEvaluator
+from apps.harness.tests.engines.claude.events_support import (
+    sdk_message,
+    task_notification,
+    task_progress,
+)
 from apps.harness.tests.engines.claude.support import (
     bridge_case,
     permission_decision,
@@ -93,16 +98,12 @@ async def test_subagent_stop_waits_for_terminal_task_notification(
     assert not [event for event in events if event["type"] == "subtask_finished"]
 
     await engine.handle_task_notification(
-        type(
-            "TaskNotification",
-            (),
-            {
-                "task_id": "child-task",
-                "tool_use_id": "parent-task-call",
-                "status": "killed",
-                "summary": "Completed the first file before cancellation.",
-            },
-        )()
+        task_notification(
+            "child-task",
+            "parent-task-call",
+            "killed",
+            "Completed the first file before cancellation.",
+        )
     )
     finished = [event for event in events if event["type"] == "subtask_finished"]
     assert len(finished) == 1
@@ -155,7 +156,6 @@ async def test_general_child_can_write_in_plan_mode_without_approval(
 async def test_unknown_subagent_hook_type_never_uses_requested_general(
     fake_accessor, agent_type: str | None
 ) -> None:
-    from claude_agent_sdk._internal.message_parser import parse_message
 
     engine, bridge, _options, events = bridge_case(fake_accessor)
     await pre_hook(bridge, engine)(
@@ -170,7 +170,7 @@ async def test_unknown_subagent_hook_type_never_uses_requested_general(
         {"agent_id": "unknown-child", "agent_type": agent_type}, "parent-call", None
     )
     await engine.handle_message(
-        parse_message(
+        sdk_message(
             {
                 "type": "system",
                 "subtype": "task_started",
@@ -294,42 +294,25 @@ async def test_workflow_agents_get_own_general_scope_until_the_run_ends(
     )
     assert permission_decision(allowed) == "allow"
 
-    progress = type(
-        "TaskProgress",
-        (),
-        {
-            "task_id": "workflow-task",
-            "tool_use_id": "workflow-call",
-            "data": {
-                "workflow_progress": [
-                    {"type": "workflow_phase", "index": 1},
-                    {
-                        "type": "workflow_agent",
-                        "agentId": "agent-one",
-                        "state": "done",
-                        "resultPreview": "a.txt has 2 lines",
-                    },
-                    {
-                        "type": "workflow_agent",
-                        "agentId": "agent-two",
-                        "state": "start",
-                    },
-                ]
+    progress = task_progress(
+        "workflow-task",
+        "workflow-call",
+        workflow_progress=[
+            {"type": "workflow_phase", "index": 1},
+            {
+                "type": "workflow_agent",
+                "agentId": "agent-one",
+                "state": "done",
+                "resultPreview": "a.txt has 2 lines",
             },
-        },
-    )()
+            {"type": "workflow_agent", "agentId": "agent-two", "state": "start"},
+        ],
+    )
     await engine.handle_task_progress(progress)
     await engine.handle_task_notification(
-        type(
-            "TaskNotification",
-            (),
-            {
-                "task_id": "workflow-task",
-                "tool_use_id": "workflow-call",
-                "status": "killed",
-                "summary": "Workflow stopped",
-            },
-        )()
+        task_notification(
+            "workflow-task", "workflow-call", "killed", "Workflow stopped"
+        )
     )
 
     finished = {

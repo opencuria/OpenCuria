@@ -264,6 +264,7 @@ def test_result_usage_ignores_resumed_cumulative_model_usage() -> None:
             "total_cost_usd": 0.5,
         }
     )
+    assert isinstance(result, ResultMessage)
     assert ClaudeEventNormalizer.result_usage(result) == Usage(
         prompt_tokens=1015, completion_tokens=5, total_tokens=1020, cost=0.5
     )

@@ -16,6 +16,7 @@ from apps.harness.agents.definitions import get_agent
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.prompts.opencuria import opencuria_context
 from apps.harness.tests.engines.claude.support import (
+    CliRun,
     FixtureSessionStore,
     api_final_message,
     api_tool_message,
@@ -119,15 +120,7 @@ async def test_real_cli_reuses_binding_with_minimal_extension_in_plan(
     context_path.parent.mkdir(parents=True, exist_ok=True)
     context_path.write_text("BUILD_CONTEXT_MARKER: original project rules\n")
 
-    (
-        built,
-        _build_events,
-        _build_questions,
-        build_requests,
-        _build_permissions,
-        build_store,
-        build_accessor,
-    ) = await run_local_cli_fixture(
+    build = await run_local_cli_fixture(
         tmp_path,
         tool_name="",
         tool_arguments={},
@@ -137,31 +130,26 @@ async def test_real_cli_reuses_binding_with_minimal_extension_in_plan(
         session_id=session_id,
         cwd="/workspace",
     )
-    external_id = str(built.metadata["external_session_id"])
+    external_id = str(build.result.metadata["external_session_id"])
     assert external_id
     uuid.UUID(external_id)
-    _assert_cli_permission_mode(build_accessor, "build")
+    _assert_cli_permission_mode(build.accessor, "build")
     assert not any(
-        "BUILD_CONTEXT_MARKER" in _system_text(item) for item in build_requests
+        "BUILD_CONTEXT_MARKER" in _system_text(item) for item in build.requests
     )
 
     context_path.write_text("PLAN_CONTEXT_MARKER: revised project rules\n")
     plan_target = "resumed-plan-bash.txt"
-    plan_command = _bash_write_command(
-        Path(plan_target), "resumed plan file contents", "resumed plan command output"
-    )
-    (
-        planned,
-        plan_events,
-        _plan_questions,
-        plan_requests,
-        plan_permissions,
-        plan_store,
-        plan_accessor,
-    ) = await run_local_cli_fixture(
+    plan = await run_local_cli_fixture(
         tmp_path,
         tool_name="Bash",
-        tool_arguments={"command": plan_command},
+        tool_arguments={
+            "command": _bash_write_command(
+                Path(plan_target),
+                "resumed plan file contents",
+                "resumed plan command output",
+            )
+        },
         tools=default_tool_registry(),
         prompt="Continue the build-history marker and execute the scoped check.",
         store=store,
@@ -171,22 +159,34 @@ async def test_real_cli_reuses_binding_with_minimal_extension_in_plan(
         mode="plan",
     )
 
-    assert planned.metadata["external_session_id"] == external_id
-    _assert_cli_permission_mode(plan_accessor, "plan")
-    assert plan_permissions == []
-    assert plan_accessor.guest_path(f"/workspace/{plan_target}").read_text() == (
+    assert plan.result.metadata["external_session_id"] == external_id
+    _assert_cli_permission_mode(plan.accessor, "plan")
+    assert plan.permissions == []
+    assert plan.accessor.guest_path(f"/workspace/{plan_target}").read_text() == (
         "resumed plan file contents"
     )
     plan_bash = [
         event
-        for event in plan_events
+        for event in plan.events
         if event.get("type") == "tool_completed" and event.get("tool") == "bash"
     ]
     assert len(plan_bash) == 1
     assert "resumed plan command output" in plan_bash[0]["output"]
-    assert build_store is store
-    assert plan_store is store
-    assert f"--resume={external_id}" in plan_accessor.opened[0]["argv"]
+    _assert_resumed_from_one_store(build, plan, store, external_id, session_id)
+    _assert_plan_resume_prompt(build, plan)
+
+
+def _assert_resumed_from_one_store(
+    build: CliRun,
+    plan: CliRun,
+    store: FixtureSessionStore,
+    external_id: str,
+    session_id: str,
+) -> None:
+    """The plan turn resumed the build turn's transcript from the same store."""
+    assert build.store is store
+    assert plan.store is store
+    assert f"--resume={external_id}" in plan.accessor.opened[0]["argv"]
     assert store.load_calls == [("-workspace", external_id, "")]
     assert any(
         key[1] == external_id
@@ -194,19 +194,23 @@ async def test_real_cli_reuses_binding_with_minimal_extension_in_plan(
         for key, rows in store.entries.items()
     )
     managed_session_root = f"/harness/claude/{session_id}/"
-    assert managed_session_root in " ".join(build_accessor.opened[0]["argv"])
-    assert managed_session_root in " ".join(plan_accessor.opened[0]["argv"])
-    assert build_accessor.opened[0]["guest_cwd"] == plan_accessor.opened[0]["guest_cwd"]
+    assert managed_session_root in " ".join(build.accessor.opened[0]["argv"])
+    assert managed_session_root in " ".join(plan.accessor.opened[0]["argv"])
+    assert build.accessor.opened[0]["guest_cwd"] == plan.accessor.opened[0]["guest_cwd"]
 
-    system_text = "\n".join(_system_text(item) for item in plan_requests)
+
+def _assert_plan_resume_prompt(build: CliRun, plan: CliRun) -> None:
+    """Resumed history carries the turns, not composed OpenCuria project context."""
+
+    system_text = "\n".join(_system_text(item) for item in plan.requests)
     assert "# Available tools" not in system_text
     assert "PLAN_CONTEXT_MARKER" not in system_text
     assert "BUILD_CONTEXT_MARKER" not in system_text
     assert "Remember the build-history marker" not in system_text
-    assert "ORIGINAL_USER_TURN" in json.dumps(plan_requests)
-    assert "Continue the build-history marker" in json.dumps(plan_requests)
+    assert "ORIGINAL_USER_TURN" in json.dumps(plan.requests)
+    assert "Continue the build-history marker" in json.dumps(plan.requests)
     root_requests = [
-        request for request in build_requests + plan_requests if _tool_schemas(request)
+        request for request in build.requests + plan.requests if _tool_schemas(request)
     ]
     assert root_requests
     for request in root_requests:
@@ -358,6 +362,21 @@ async def test_real_cli_root_plan_write_still_requires_explicit_approval(
     )
 
 
+def _content_blocks(request: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return every content block of a model request's messages."""
+    return [
+        block
+        for message in request.get("messages", [])
+        for block in (message.get("content") or [])
+        if isinstance(block, dict)
+    ]
+
+
+def _has_document(request: dict[str, Any]) -> bool:
+    """Return whether a model request carries a document block."""
+    return any(block.get("type") == "document" for block in _content_blocks(request))
+
+
 async def test_real_cli_hydrates_png_and_pdf_file_references_once(
     tmp_path: Path,
 ) -> None:
@@ -368,15 +387,7 @@ async def test_real_cli_hydrates_png_and_pdf_file_references_once(
         "Inspect @file:/workspace/screenshot.png and "
         "@file:/workspace/report.pdf attached"
     )
-    (
-        result,
-        _events,
-        _questions,
-        requests,
-        _permissions,
-        _store,
-        _accessor,
-    ) = await run_local_cli_fixture(
+    run = await run_local_cli_fixture(
         tmp_path,
         tool_name="",
         tool_arguments={},
@@ -386,31 +397,15 @@ async def test_real_cli_hydrates_png_and_pdf_file_references_once(
         fixture_files={"screenshot.png": TINY_PNG, "report.pdf": pdf},
     )
 
-    assert result.output == "fixture answer"
-    user_requests = [
-        request
-        for request in requests
-        if any(
-            isinstance(message.get("content"), list)
-            and any(
-                isinstance(block, dict) and block.get("type") == "document"
-                for block in message["content"]
-            )
-            for message in request.get("messages", [])
-        )
-    ]
+    assert run.result.output == "fixture answer"
+    user_requests = [request for request in run.requests if _has_document(request)]
     assert len(user_requests) == 1
-    media_request = user_requests[0]
-    media_schemas = _tool_schemas(media_request)
-    media_names = [str(item.get("name") or "") for item in media_schemas]
+    media_names = [
+        str(item.get("name") or "") for item in _tool_schemas(user_requests[0])
+    ]
     assert "Read" in media_names
     assert len(media_names) == len(set(media_names))
-    media_blocks = [
-        block
-        for message in media_request.get("messages", [])
-        for block in (message.get("content") or [])
-        if isinstance(block, dict)
-    ]
+    media_blocks = _content_blocks(user_requests[0])
     images = [block for block in media_blocks if block.get("type") == "image"]
     documents = [block for block in media_blocks if block.get("type") == "document"]
     assert len(images) == len(documents) == 1
@@ -430,6 +425,40 @@ async def test_real_cli_hydrates_png_and_pdf_file_references_once(
 
 @pytest.mark.parametrize("subagent_type", ["general", "explore"])
 @pytest.mark.parametrize("mode", ["build", "plan"])
+async def _delegated_child_run(
+    tmp_path: Path, task_args: dict[str, str], mode: str
+) -> tuple[CliRun, dict[str, Any]]:
+    """Run until the real CLI starts the native Task child; return its request.
+
+    The pinned CLI may expose the delegated-call wire name as Task or Agent;
+    both real schemas are tried with the helper's local SSE fixture.
+    """
+    for candidate in ("Task", "Agent"):
+        run = await run_local_cli_fixture(
+            tmp_path / candidate,
+            tool_name=candidate,
+            tool_arguments=task_args,
+            tools=default_tool_registry(),
+            prompt=f"Delegate this fixture request to {task_args['subagent_type']}.",
+            cwd="/workspace",
+            mode=mode,
+            fixture_files={
+                "AGENTS.md": b"CHILD_PROJECT_CONTEXT_MARKER: scoped rules\n"
+            },
+        )
+        for request in run.requests:
+            user_messages = [
+                message
+                for message in request.get("messages", [])
+                if message.get("role") == "user"
+            ]
+            if task_args["prompt"] in json.dumps(user_messages):
+                return run, request
+    pytest.fail("The real CLI did not start the native Task child")
+
+
+@pytest.mark.parametrize("subagent_type", ["general", "explore"])
+@pytest.mark.parametrize("mode", ["build", "plan"])
 async def test_real_cli_task_child_gets_shared_context_and_scoped_tools(
     tmp_path: Path,
     subagent_type: str,
@@ -442,54 +471,12 @@ async def test_real_cli_task_child_gets_shared_context_and_scoped_tools(
         "prompt": "CHILD_TASK_MARKER: Read the fixture context and summarize it.",
         "subagent_type": subagent_type,
     }
-    selected: tuple[Any, list[dict[str, Any]]] | None = None
-    # The pinned CLI may expose the native delegated-call wire name as Task or
-    # Agent; try both real schemas while keeping the helper's SSE fixture local.
-    for candidate in ("Task", "Agent"):
-        (
-            result,
-            events,
-            _questions,
-            requests,
-            _permissions,
-            _store,
-            _accessor,
-        ) = await run_local_cli_fixture(
-            tmp_path / candidate,
-            tool_name=candidate,
-            tool_arguments=task_args,
-            tools=default_tool_registry(),
-            prompt=f"Delegate this fixture request to {subagent_type}.",
-            cwd="/workspace",
-            mode=mode,
-            fixture_files={
-                "AGENTS.md": b"CHILD_PROJECT_CONTEXT_MARKER: scoped rules\n"
-            },
-        )
-        child_requests = [
-            request
-            for request in requests
-            if task_args["prompt"]
-            in json.dumps(
-                [
-                    message
-                    for message in request.get("messages", [])
-                    if message.get("role") == "user"
-                ]
-            )
-        ]
-        if child_requests:
-            selected = (result, child_requests)
-            break
-
-    assert selected is not None, "The real CLI did not start the native Task child"
-    result, child_requests = selected
-    assert result.output == "fixture answer"
-    child_request = child_requests[0]
+    run, child_request = await _delegated_child_run(tmp_path, task_args, mode)
+    assert run.result.output == "fixture answer"
     system = _system_text(child_request)
     task_calls = [
         event
-        for event in events
+        for event in run.events
         if event.get("type") == "tool_started" and event.get("tool") == "task"
     ]
     assert len(task_calls) == 1

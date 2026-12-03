@@ -12,6 +12,8 @@ from claude_agent_sdk import (
     create_sdk_mcp_server,
 )
 
+from apps.harness.engines.claude.engine import ClaudeEngine
+from apps.harness.engines.claude.permissionbridge import PermissionBridge
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tests.engines.claude.support import (
     PersistNoteTool,
@@ -23,6 +25,56 @@ from apps.harness.tests.engines.claude.support import (
 )
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolRegistry
+
+_SECRET_ARGUMENTS = {"text": "fixture-secret-token"}
+_CALL_IDS = ("persist-call-1", "persist-call-2")
+
+
+async def _approve_twice(
+    engine: ClaudeEngine, bridge: PermissionBridge, wire: str
+) -> None:
+    """Ask for and approve two identical MCP calls through the hooks."""
+    pre_tool = pre_hook(bridge, engine)
+    for call_id in _CALL_IDS:
+        hook_result = await pre_tool(
+            {"tool_name": wire, "tool_input": _SECRET_ARGUMENTS}, call_id, None
+        )
+        assert permission_decision(hook_result) == "ask"
+        assert engine.tool_arguments[call_id] == _SECRET_ARGUMENTS
+        result = await bridge.can_use_tool(
+            engine, wire, _SECRET_ARGUMENTS, ToolPermissionContext(tool_use_id=call_id)
+        )
+        assert isinstance(result, PermissionResultAllow)
+
+
+async def _dispatch_by_metadata(handler: Any, tool: PersistNoteTool) -> None:
+    """Dispatch both approved calls by their SDK metadata, exactly once."""
+    # A valid metadata ID does not excuse altered arguments: the unmatched
+    # attempt fails closed without consuming the approved original invocation.
+    mismatch = await call_sdk_handler(
+        handler, tool.original_name, {"text": "different raw arguments"}, _CALL_IDS[0]
+    )
+    assert mismatch["is_error"] is True
+    assert tool.calls == []
+    # Identical calls are independently claimed by their SDK metadata, even
+    # while handlers overlap; each registry execution receives its own call ID.
+    results = await asyncio.gather(
+        call_sdk_handler(handler, tool.original_name, _SECRET_ARGUMENTS, _CALL_IDS[0]),
+        call_sdk_handler(
+            handler,
+            tool.original_name,
+            _SECRET_ARGUMENTS,
+            _CALL_IDS[1],
+            nested_meta=True,
+        ),
+    )
+    assert all(not result["is_error"] for result in results)
+    assert tool.calls == [("fixture-secret-token", call_id) for call_id in _CALL_IDS]
+    # The consumed IDs cannot dispatch a second time.
+    duplicate_dispatch = await call_sdk_handler(
+        handler, tool.original_name, _SECRET_ARGUMENTS, _CALL_IDS[0]
+    )
+    assert duplicate_dispatch["is_error"] is True
 
 
 async def test_mcp_ask_uses_registry_identity_raw_args_and_exact_concurrent_call_ids(
@@ -53,77 +105,20 @@ async def test_mcp_ask_uses_registry_identity_raw_args_and_exact_concurrent_call
         ]
     )
     assert [definition.name for definition in sdk_tools] == [tool.original_name]
-    server = create_sdk_mcp_server("opencuria", tools=sdk_tools)
-    assert server["name"] == "opencuria"
-    handler = sdk_tools[0].handler
-    wire = f"mcp__opencuria__{tool.original_name}"
-    arguments = {"text": "fixture-secret-token"}
-    pre_tool = pre_hook(bridge, engine)
-    permission_context = ToolPermissionContext
-
-    for call_id in ("persist-call-1", "persist-call-2"):
-        hook_result = await pre_tool(
-            {"tool_name": wire, "tool_input": arguments}, call_id, None
-        )
-        assert permission_decision(hook_result) == "ask"
-        assert engine.tool_arguments[call_id] == arguments
-        result = await bridge.can_use_tool(
-            engine,
-            wire,
-            arguments,
-            permission_context(tool_use_id=call_id),
-        )
-        assert isinstance(result, PermissionResultAllow)
-
+    assert create_sdk_mcp_server("opencuria", tools=sdk_tools)["name"] == "opencuria"
+    await _approve_twice(engine, bridge, f"mcp__opencuria__{tool.original_name}")
     assert len(approvals) == 2
     assert all(item["tool"] == tool.name for item in approvals)
     assert all(item["action"] == tool.original_name for item in approvals)
-    assert {item["call_id"] for item in approvals} == {
-        "persist-call-1",
-        "persist-call-2",
-    }
+    assert {item["call_id"] for item in approvals} == set(_CALL_IDS)
     queued = [event for event in events if event["type"] == "tool_queued"]
     assert len(queued) == 2
     assert all("fixture-secret-token" not in event["arguments"] for event in queued)
-
-    # A valid metadata ID does not excuse altered arguments: the unmatched
-    # attempt fails closed without consuming the approved original invocation.
-    mismatch = await call_sdk_handler(
-        handler,
-        tool.original_name,
-        {"text": "different raw arguments"},
-        "persist-call-1",
-    )
-    assert mismatch["is_error"] is True
-    assert tool.calls == []
-
-    # Identical calls are independently claimed by their SDK metadata, even
-    # while handlers overlap; each registry execution receives its own call ID.
-    results = await asyncio.gather(
-        call_sdk_handler(handler, tool.original_name, arguments, "persist-call-1"),
-        call_sdk_handler(
-            handler,
-            tool.original_name,
-            arguments,
-            "persist-call-2",
-            nested_meta=True,
-        ),
-    )
-    assert all(not result["is_error"] for result in results)
-    assert tool.calls == [
-        ("fixture-secret-token", "persist-call-1"),
-        ("fixture-secret-token", "persist-call-2"),
-    ]
-
-    # The consumed IDs cannot dispatch a second time. PostToolUse then retires
-    # each lifecycle exactly once.
-    duplicate_dispatch = await call_sdk_handler(
-        handler, tool.original_name, arguments, "persist-call-1"
-    )
-    assert duplicate_dispatch["is_error"] is True
+    await _dispatch_by_metadata(sdk_tools[0].handler, tool)
+    # PostToolUse then retires each lifecycle exactly once.
     post_tool = post_hook(bridge, engine)
-    await post_tool({}, "persist-call-1", None)
-    await post_tool({}, "persist-call-2", None)
+    for call_id in _CALL_IDS:
+        await post_tool({}, call_id, None)
     assert len(tool.calls) == 2
     assert len([event for event in events if event["type"] == "tool_started"]) == 2
     assert len([event for event in events if event["type"] == "tool_completed"]) == 2

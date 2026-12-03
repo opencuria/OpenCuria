@@ -24,6 +24,7 @@ from apps.harness.tests.engines.claude.support import (
     post_hook,
     pre_hook,
 )
+from apps.harness.tests.fakes import FakeAccessor
 
 
 async def test_native_and_mcp_hook_gates_fail_closed_and_keep_question_on_mcp(
@@ -103,121 +104,77 @@ async def test_native_and_mcp_hook_gates_fail_closed_and_keep_question_on_mcp(
     }
 
 
-async def test_plan_and_child_native_tool_policy_is_applied_at_hook_boundary(
-    fake_accessor,
-) -> None:
-    native_approvals: list[dict[str, Any]] = []
+class _PlanCase:
+    """A plan-mode bridge with an explore child and a child at max depth."""
 
-    async def approve_native(**kwargs: Any) -> str:
-        native_approvals.append(dict(kwargs))
+    def __init__(self, accessor: FakeAccessor) -> None:
+        self.native_approvals: list[dict[str, Any]] = []
+        self.engine, self.bridge, self.options, _events = bridge_case(
+            accessor,
+            agent="plan",
+            mode="plan",
+            evaluator=PermissionEvaluator(),
+            on_permission=self.approve_native,
+        )
+        engine = self.engine
+        engine.agent_parent_tool["explore-child"] = "parent-task-call"
+        engine.agent_type_raw["explore-child"] = "explore"
+        engine.agent_depth["explore-child"] = 1
+        engine.tool_events["parent-task-call"] = {"tool": "task"}
+        engine.agent_parent_tool["max-depth-child"] = "parent-task-call"
+        engine.agent_type_raw["max-depth-child"] = "build"
+        engine.agent_depth["max-depth-child"] = self.options.max_depth
+
+    async def approve_native(self, **kwargs: Any) -> str:
+        self.native_approvals.append(dict(kwargs))
         return "once"
 
-    engine, bridge, options, _events = bridge_case(
-        fake_accessor,
-        agent="plan",
-        mode="plan",
-        evaluator=PermissionEvaluator(),
-        on_permission=approve_native,
-    )
-    engine.agent_parent_tool["explore-child"] = "parent-task-call"
-    engine.agent_type_raw["explore-child"] = "explore"
-    engine.agent_depth["explore-child"] = 1
-    engine.tool_events["parent-task-call"] = {"tool": "task"}
-    engine.agent_parent_tool["max-depth-child"] = "parent-task-call"
-    engine.agent_type_raw["max-depth-child"] = "build"
-    engine.agent_depth["max-depth-child"] = options.max_depth
-    pre_tool = pre_hook(bridge, engine)
-
-    read = await pre_tool(
-        {
-            "tool_name": "Read",
-            "tool_input": {"file_path": "/workspace/a.txt"},
-        },
-        "plan-read",
-        None,
-    )
-    plan_write = await pre_tool(
-        {
-            "tool_name": "Write",
-            "tool_input": {"file_path": "/workspace/plan.txt", "content": "x"},
-        },
-        "plan-write",
-        None,
-    )
-    bash_read_only = await pre_tool(
-        {"tool_name": "Bash", "tool_input": {"command": "git status"}},
-        "plan-bash-read",
-        None,
-    )
-    bash_mutation = await pre_tool(
-        {
-            "tool_name": "Bash",
-            "tool_input": {"command": "git branch -D fixture"},
-        },
-        "plan-bash-mutation",
-        None,
-    )
-    explore_write = await pre_tool(
-        {
-            "tool_name": "Write",
-            "tool_input": {"file_path": "/workspace/child.txt", "content": "x"},
-            "agent_id": "explore-child",
-        },
-        "explore-write",
-        None,
-    )
-    explore_bash = await pre_tool(
-        {
-            "tool_name": "Bash",
-            "tool_input": {"command": 'env python -c \'open("x", "w").write("x")\''},
-            "agent_id": "explore-child",
-        },
-        "explore-bash",
-        None,
-    )
-    selected_skill = await pre_tool(
-        {"tool_name": "Skill", "tool_input": {"skill": "selected-skill"}},
-        "selected-skill",
-        None,
-    )
-    unselected_skill = await pre_tool(
-        {"tool_name": "Skill", "tool_input": {"skill": "not-managed"}},
-        "unselected-skill",
-        None,
-    )
-    max_depth_task = await pre_tool(
-        {
-            "tool_name": "Task",
-            "tool_input": {"description": "nested task"},
-            "agent_id": "max-depth-child",
-        },
-        "max-depth-task",
-        None,
-    )
-
-    def decision(result: dict[str, Any]) -> str:
+    async def decide(
+        self, tool: str, tool_input: dict[str, Any], call_id: str, agent: str = ""
+    ) -> object:
+        """Return the PreToolUse decision of one native call."""
+        payload: dict[str, Any] = {"tool_name": tool, "tool_input": tool_input}
+        if agent:
+            payload["agent_id"] = agent
+        result = await pre_hook(self.bridge, self.engine)(payload, call_id, None)
         return permission_decision(result)
 
-    assert decision(read) == "ask"  # Route Plan's native allow to the host callback.
-    assert engine.tool_events["plan-read"]["permission_decision"] == "allow"
-    native_read_result = await bridge.can_use_tool(
-        engine,
-        "Read",
-        {"file_path": "/workspace/a.txt"},
-        ToolPermissionContext(tool_use_id="plan-read"),
-    )
-    assert isinstance(native_read_result, PermissionResultAllow)
+    async def host_allows(
+        self, tool: str, tool_input: dict[str, Any], call_id: str
+    ) -> bool:
+        """Return whether the host approval callback allows the asked call."""
+        result = await self.bridge.can_use_tool(
+            self.engine, tool, tool_input, ToolPermissionContext(tool_use_id=call_id)
+        )
+        return isinstance(result, PermissionResultAllow)
+
+    def native_names(self, agent: str, depth: int) -> list[str]:
+        return native_tools_for_claude(
+            ToolScope(
+                tools=self.engine.tools,
+                agent=get_agent(agent),
+                evaluator=self.engine.evaluator,
+                mode="plan",
+                depth=depth,
+                max_depth=self.options.max_depth,
+                selected_skills=["selected-skill"],
+            )
+        )
+
+
+async def test_plan_native_reads_and_writes_ask_the_host_once(fake_accessor) -> None:
+    case = _PlanCase(fake_accessor)
+    read = {"file_path": "/workspace/a.txt"}
+    write = {"file_path": "/workspace/plan.txt", "content": "x"}
+    # Route Plan's native allow to the host callback.
+    assert await case.decide("Read", read, "plan-read") == "ask"
+    assert case.engine.tool_events["plan-read"]["permission_decision"] == "allow"
+    assert await case.host_allows("Read", read, "plan-read")
     # Plan's explicit agent-level edit permission still asks, but the bridge
     # adds no separate unconditional plan-mode edit gate.
-    assert decision(plan_write) == "ask"
-    plan_write_result = await bridge.can_use_tool(
-        engine,
-        "Write",
-        {"file_path": "/workspace/plan.txt", "content": "x"},
-        ToolPermissionContext(tool_use_id="plan-write"),
-    )
-    assert isinstance(plan_write_result, PermissionResultAllow)
-    assert native_approvals == [
+    assert await case.decide("Write", write, "plan-write") == "ask"
+    assert await case.host_allows("Write", write, "plan-write")
+    assert case.native_approvals == [
         {
             "tool": "write",
             "action": "/workspace/plan.txt",
@@ -226,95 +183,65 @@ async def test_plan_and_child_native_tool_policy_is_applied_at_hook_boundary(
             "key": "permission",
         }
     ]
-    assert decision(bash_read_only) == "ask"
-    assert decision(bash_mutation) == "ask"
-    assert engine.tool_events["plan-bash-mutation"]["permission_decision"] == "allow"
-    mutation_result = await bridge.can_use_tool(
-        engine,
-        "Bash",
-        {"command": "git branch -D fixture"},
-        ToolPermissionContext(tool_use_id="plan-bash-mutation"),
+
+
+async def test_plan_bash_asks_without_a_second_approval(fake_accessor) -> None:
+    case = _PlanCase(fake_accessor)
+    mutation = {"command": "git branch -D fixture"}
+    assert (
+        await case.decide("Bash", {"command": "git status"}, "plan-bash-read") == "ask"
     )
-    assert isinstance(mutation_result, PermissionResultAllow)
-    assert len(native_approvals) == 1
-    assert decision(explore_write) == "deny"
-    assert decision(explore_bash) == "deny"
+    assert await case.decide("Bash", mutation, "plan-bash-mutation") == "ask"
+    events = case.engine.tool_events
+    assert events["plan-bash-mutation"]["permission_decision"] == "allow"
+    assert await case.host_allows("Bash", mutation, "plan-bash-mutation")
+    assert case.native_approvals == []
+
+
+async def test_explore_child_is_read_only_and_asks_for_web_tools(fake_accessor) -> None:
+    case = _PlanCase(fake_accessor)
+    write = {"file_path": "/workspace/child.txt", "content": "x"}
+    python_write = {"command": 'env python -c \'open("x", "w").write("x")\''}
+    child = "explore-child"
+    assert await case.decide("Write", write, "explore-write", child) == "deny"
+    assert await case.decide("Bash", python_write, "explore-bash", child) == "deny"
     assert get_agent("explore").permissions["mcp_*"] == "deny"
     assert "WebFetch" not in get_agent("explore").system_prompt
     assert "WebSearch" not in get_agent("explore").system_prompt
-    explore_webfetch = await pre_tool(
-        {
-            "tool_name": "WebFetch",
-            "tool_input": {"url": "https://example.test"},
-            "agent_id": "explore-child",
-        },
-        "explore-webfetch",
-        None,
+    fetch = {"url": "https://example.test"}
+    search = {"query": "OpenCuria policy"}
+    assert await case.decide("WebFetch", fetch, "explore-webfetch", child) == "ask"
+    assert await case.decide("WebSearch", search, "explore-websearch", child) == "ask"
+
+
+async def test_plan_skills_and_tasks_follow_selection_and_depth(fake_accessor) -> None:
+    case = _PlanCase(fake_accessor)
+    selected = {"skill": "selected-skill"}
+    unselected = {"skill": "not-managed"}
+    task = {"description": "nested task"}
+    assert await case.decide("Skill", selected, "selected-skill") == "ask"
+    assert await case.decide("Skill", unselected, "unselected-skill") == "deny"
+    assert (
+        await case.decide("Task", task, "max-depth-task", "max-depth-child") == "deny"
     )
-    explore_websearch = await pre_tool(
-        {
-            "tool_name": "WebSearch",
-            "tool_input": {"query": "OpenCuria policy"},
-            "agent_id": "explore-child",
-        },
-        "explore-websearch",
-        None,
-    )
-    assert decision(explore_webfetch) == "ask"
-    assert decision(explore_websearch) == "ask"
-    assert decision(selected_skill) == "ask"
-    assert decision(unselected_skill) == "deny"
-    assert decision(max_depth_task) == "deny"
-    schemas = engine._schemas(get_agent("plan"), "plan", 0, options.max_depth)
-    assert {"question", "todowrite"}.issubset({schema["name"] for schema in schemas})
-    assert not {"read", "edit", "bash", "glob", "grep"} & {
-        schema["name"] for schema in schemas
-    }
-    root_native_names = native_tools_for_claude(
-        ToolScope(
-            tools=engine.tools,
-            agent=get_agent("plan"),
-            evaluator=engine.evaluator,
-            mode="plan",
-            depth=0,
-            max_depth=options.max_depth,
-            selected_skills=["selected-skill"],
-        )
-    )
-    assert "Task" in root_native_names
-    max_depth_native_names = native_tools_for_claude(
-        ToolScope(
-            tools=engine.tools,
-            agent=get_agent("build"),
-            evaluator=engine.evaluator,
-            mode="plan",
-            depth=options.max_depth,
-            max_depth=options.max_depth,
-            selected_skills=["selected-skill"],
-        )
-    )
-    assert "Task" not in max_depth_native_names
-    explore_native_names = native_tools_for_claude(
-        ToolScope(
-            tools=engine.tools,
-            agent=get_agent("explore"),
-            evaluator=engine.evaluator,
-            mode="plan",
-            depth=1,
-            max_depth=options.max_depth,
-            selected_skills=["selected-skill"],
-        )
-    )
+
+
+async def test_plan_tool_surfaces_by_agent_and_depth(fake_accessor) -> None:
+    case = _PlanCase(fake_accessor)
+    engine, max_depth = case.engine, case.options.max_depth
+    assert max_depth == 2
+    schemas = engine._schemas(get_agent("plan"), "plan", 0, max_depth)
+    names = {schema["name"] for schema in schemas}
+    assert {"question", "todowrite"}.issubset(names)
+    assert not {"read", "edit", "bash", "glob", "grep"} & names
+    assert "Task" in case.native_names("plan", 0)
+    assert "Task" not in case.native_names("build", max_depth)
+    explore_native_names = case.native_names("explore", 1)
     assert "Task" not in explore_native_names
     assert {"WebFetch", "WebSearch"}.issubset(explore_native_names)
     assert "mcp_web_search" not in engine.tools
-    explore_engine_schemas = engine._schemas(
-        get_agent("explore"), "plan", 1, options.max_depth
-    )
-    assert all(
-        not schema["name"].startswith("mcp_") for schema in explore_engine_schemas
-    )
-    assert options.max_depth == 2
+    explore_schemas = engine._schemas(get_agent("explore"), "plan", 1, max_depth)
+    assert all(not schema["name"].startswith("mcp_") for schema in explore_schemas)
 
 
 async def test_redacted_native_once_scope_separates_secret_actions(

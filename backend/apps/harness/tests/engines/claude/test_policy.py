@@ -316,7 +316,7 @@ def test_workflow_is_offered_only_at_the_root_of_ultracode_runs() -> None:
 
 
 def _windows_decision(
-    source_name: str, arguments: dict, rules: dict, guest=None
+    source_name: str, arguments: dict[str, Any], rules: dict[str, Any], guest=None
 ) -> tuple[str, str]:
     from apps.harness.access.guest import WINDOWS_GUEST
 

@@ -7,6 +7,7 @@ from typing import Any
 
 from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.hooks import ClaudeToolHooks
+from apps.harness.engines.claude.permissionbridge import PermissionBridge, ToolPolicy
 from apps.harness.engines.shared.observers import EngineObservers
 from apps.harness.tests.engines.claude.events_support import stream_event
 from apps.harness.tests.engines.claude.support import permission_decision
@@ -15,14 +16,10 @@ from apps.harness.tools import default_tool_registry
 
 def _policy_engine(
     accessor: Any, rules: dict[str, str], on_permission: Any = None
-) -> tuple[ClaudeEngine, list[dict[str, Any]]]:
+) -> tuple[ClaudeEngine, PermissionBridge, list[dict[str, Any]]]:
     """Build an engine with the per-run permission bridge but no SDK process."""
     from apps.harness.agents.definitions import get_agent
     from apps.harness.contracts.engine import RunOptions
-    from apps.harness.engines.claude.permissionbridge import (
-        PermissionBridge,
-        ToolPolicy,
-    )
     from apps.harness.permissions.evaluator import PermissionEvaluator
 
     events: list[dict[str, Any]] = []
@@ -43,7 +40,7 @@ def _policy_engine(
     )
     engine._options = options
     engine._agent = get_agent("build")
-    engine._bridge = PermissionBridge(
+    bridge = PermissionBridge(
         ToolPolicy(
             tools=engine.tools,
             evaluator=engine.evaluator,
@@ -54,8 +51,9 @@ def _policy_engine(
         options=options,
         engine=engine,
     )
+    engine._bridge = bridge
     engine.wire_to_registry = {"Read": "read"}
-    return engine, events
+    return engine, bridge, events
 
 
 async def test_early_tool_queue_is_updated_by_policy_hook_without_duplicate_queue(
@@ -69,7 +67,7 @@ async def test_early_tool_queue_is_updated_by_policy_hook_without_duplicate_queu
         approvals.append(str(kwargs["call_id"]))
         return "once"
 
-    engine, events = _policy_engine(fake_accessor, {"read": "ask"}, approve)
+    engine, bridge, events = _policy_engine(fake_accessor, {"read": "ask"}, approve)
     await engine._emit_partial(
         stream_event(
             {"type": "message_start", "message": {"id": "api-tool", "content": []}}
@@ -89,7 +87,7 @@ async def test_early_tool_queue_is_updated_by_policy_hook_without_duplicate_queu
             }
         )
     )
-    hook = ClaudeToolHooks(engine._bridge, engine).pre_tool_use
+    hook = ClaudeToolHooks(bridge, engine).pre_tool_use
     result = await hook(
         {"tool_name": "Read", "tool_input": {"file_path": "/workspace/doc.md"}},
         "early-read",
@@ -104,7 +102,7 @@ async def test_early_tool_queue_is_updated_by_policy_hook_without_duplicate_queu
         "path": "/workspace/doc.md"
     }
     assert permission_decision(result) == "ask"
-    approval = await engine._bridge.can_use_tool(
+    approval = await bridge.can_use_tool(
         engine,
         "Read",
         {"file_path": "/workspace/doc.md"},
@@ -121,7 +119,7 @@ async def test_tool_hook_waits_until_buffered_reasoning_is_projected(
     fake_accessor,
 ) -> None:
     """A hook overtaking buffered deltas must not split the thinking block."""
-    engine, events = _policy_engine(fake_accessor, {"read": "allow"})
+    engine, bridge, events = _policy_engine(fake_accessor, {"read": "allow"})
     chunks = ["The frontend opens a block per part_id th", "e backend sends."]
 
     async def stream(event: dict[str, Any]) -> None:
@@ -143,7 +141,7 @@ async def test_tool_hook_waits_until_buffered_reasoning_is_projected(
         }
     )
     # The SDK dispatches the hook while later stream messages are still queued.
-    hook = ClaudeToolHooks(engine._bridge, engine).pre_tool_use
+    hook = ClaudeToolHooks(bridge, engine).pre_tool_use
     pending = asyncio.create_task(
         hook(
             {"tool_name": "Read", "tool_input": {"file_path": "/workspace/a.txt"}},

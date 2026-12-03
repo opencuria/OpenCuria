@@ -10,7 +10,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, TypedDict, Unpack
+from typing import Any, NamedTuple, TypedDict, Unpack
 
 import anyio
 import claude_agent_sdk
@@ -559,17 +559,18 @@ class CliFixtureOptions(TypedDict, total=False):
     refresh_plugins: Callable[[], Awaitable[object]]
 
 
-#: result, events, question call ids, model requests, permission requests,
-#: transcript store and workspace of one real-CLI fixture run.
-CliFixtureResult = tuple[
-    RunResult,
-    list[dict[str, Any]],
-    list[str],
-    list[dict[str, Any]],
-    list[dict[str, Any]],
-    FixtureSessionStore,
-    "LocalSseWorkspaceAccessor",
-]
+class CliRun(NamedTuple):
+    """What one real-CLI fixture run produced (unpacks like a tuple)."""
+
+    result: RunResult
+    events: list[dict[str, Any]]
+    #: Call ids of the questions the run asked.
+    questions: list[str]
+    #: Model requests the CLI sent to the local endpoint.
+    requests: list[dict[str, Any]]
+    permissions: list[dict[str, Any]]
+    store: FixtureSessionStore
+    accessor: LocalSseWorkspaceAccessor
 
 
 class _FakeAnthropic:
@@ -689,7 +690,7 @@ async def run_local_cli_fixture(
     tool_arguments: dict[str, Any],
     tools: ToolRegistry,
     **options: Unpack[CliFixtureOptions],
-) -> CliFixtureResult:
+) -> CliRun:
     """Run the actual pinned SDK CLI against an in-process local SSE endpoint."""
     model = _FakeAnthropic(tool_name, tool_arguments, options)
     server, port = await model.serve()
@@ -735,7 +736,7 @@ async def run_local_cli_fixture(
         )
     finally:
         await server.cleanup()
-    return (
+    return CliRun(
         result,
         observers.emitted,
         observers.questions,

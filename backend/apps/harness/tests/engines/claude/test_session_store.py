@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 import pytest
 from asgiref.sync import sync_to_async
@@ -109,7 +110,7 @@ async def test_session_store_rejects_invalid_project_and_path(
         await store.load({"project_key": "workspace", "session_id": str(uuid.uuid4())})
 
 
-def _read_image_entry(encoded: str) -> dict:
+def _read_image_entry(encoded: str) -> dict[str, Any]:
     """Return a native Read result row as Claude Code mirrors it."""
     return {
         "type": "user",
@@ -158,7 +159,9 @@ async def test_session_store_never_persists_inline_media(harness_workspace) -> N
 
     await store.append(key, [entry])
 
-    stored = (await store.load(key))[0]
+    loaded = await store.load(key)
+    assert loaded is not None
+    stored = loaded[0]
     result = stored["message"]["content"][0]
     assert result["content"] == [{"type": "text", "text": OMITTED_MEDIA_NOTICE}]
     assert stored["toolUseResult"]["file"] == {
