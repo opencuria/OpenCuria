@@ -14,6 +14,6 @@ class CredentialsConfig(AppConfig):
 
     def ready(self) -> None:
         """Seed the service catalog and activations for new organizations."""
-        from apps.credentials import signals  # noqa: PLC0415 -- models need the app registry, ready() runs after it
+        from apps.credentials import signals
 
         signals.connect(self)

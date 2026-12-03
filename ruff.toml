@@ -62,6 +62,9 @@ ignore = [
 # SDK has no public way to add an in-process MCP server to a connected client or
 # to derive a native cwd's project key; versions are pinned and checked at run start.
 "backend/apps/harness/engines/claude/sdk_internals.py" = ["SLF001"]
+# Django builds the app registry before AppConfig.ready(); modules that need
+# models (signals, catalog seeding) can only be imported there.
+"backend/apps/*/apps.py" = ["PLC0415"]
 # Owners of banned APIs (flake8-tidy-imports.banned-api, TID251). An owner may
 # use only the banned API its comment names; the ignore covers the whole file,
 # so keep every other banned API out of it.
