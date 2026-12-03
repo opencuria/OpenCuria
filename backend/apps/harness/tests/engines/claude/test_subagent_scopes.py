@@ -16,15 +16,15 @@ from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.hooks import ClaudeToolHooks
 from apps.harness.engines.claude.permissionbridge import PermissionBridge
 from apps.harness.permissions.evaluator import PermissionEvaluator
+from apps.harness.tests.engines.claude.bridge_support import (
+    bridge_case,
+    permission_decision,
+    pre_hook,
+)
 from apps.harness.tests.engines.claude.events_support import (
     sdk_message,
     task_notification,
     task_progress,
-)
-from apps.harness.tests.engines.claude.support import (
-    bridge_case,
-    permission_decision,
-    pre_hook,
 )
 
 

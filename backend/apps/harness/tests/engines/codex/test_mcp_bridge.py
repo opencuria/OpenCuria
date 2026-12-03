@@ -153,7 +153,7 @@ async def test_native_mcp_stays_direct_and_preserves_media_and_permissions(
 async def test_native_mcp_child_identity_and_replay_are_fenced(monkeypatch):
     from apps.harness.agents.definitions import get_agent
     from apps.harness.contracts.engine import RunOptions
-    from apps.harness.engines.codex.engine import CodexSession
+    from apps.harness.engines.codex.turn import CodexSession
     from apps.harness.tests.engines.codex.support import auth, codex_engine
     from apps.harness.tools.base import ToolResult
     from apps.harness.tools.desktop import DesktopTool

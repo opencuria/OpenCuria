@@ -399,6 +399,7 @@ containers = ["apps.harness.engines.codex"]
 exhaustive = true
 layers = [
   "engine",
+  "turn",
   "app_server | configuration",
   "auth | session_store | tools | turn_stream",
   "catalog | errors | events | mcp_bridge | media | protocol | rollout_media | state_io",

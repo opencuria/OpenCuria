@@ -15,7 +15,7 @@ from claude_agent_sdk import (
 from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.permissionbridge import PermissionBridge
 from apps.harness.permissions.evaluator import PermissionEvaluator
-from apps.harness.tests.engines.claude.support import (
+from apps.harness.tests.engines.claude.bridge_support import (
     PersistNoteTool,
     bridge_case,
     call_sdk_handler,

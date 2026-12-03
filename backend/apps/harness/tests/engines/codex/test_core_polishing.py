@@ -309,7 +309,7 @@ async def test_changed_registry_resumes_with_the_thread_tool_set() -> None:
     later are not authorized in it, and the run proceeds to launch (here it
     stops at the missing accessor instead of a fork error).
     """
-    from apps.harness.engines.codex.engine import CodexSession
+    from apps.harness.engines.codex.turn import CodexSession
     from apps.harness.tests.engines.codex.support import auth, codex_engine
 
     engine = codex_engine(

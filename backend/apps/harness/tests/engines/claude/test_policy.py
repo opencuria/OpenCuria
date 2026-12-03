@@ -118,7 +118,7 @@ def test_native_identity_is_explicit_and_file_paths_are_canonicalized() -> None:
     ["persist_note", "mcp__opencuria__persist_note"],
 )
 def test_native_and_mcp_identity_routes_remain_explicit(wire_name: str) -> None:
-    from apps.harness.tests.engines.claude.support import PersistNoteTool
+    from apps.harness.tests.engines.claude.bridge_support import PersistNoteTool
     from apps.harness.tools.base import ToolRegistry
 
     tool = PersistNoteTool()

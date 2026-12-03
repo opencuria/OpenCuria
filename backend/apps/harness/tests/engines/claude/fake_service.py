@@ -13,7 +13,7 @@ from apps.harness.models.sessions import HarnessSession
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import Usage
 from apps.harness.services import HarnessService
-from apps.harness.tests.engines.claude.support import permission_decision
+from apps.harness.tests.engines.claude.bridge_support import permission_decision
 from apps.harness.tests.fakes import FakeAccessor
 
 

@@ -18,10 +18,10 @@ from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex import app_server, session_store
 from apps.harness.engines.codex import engine as codex_engine_module
 from apps.harness.engines.codex.configuration import CodexSettings, runtime_settings
-from apps.harness.engines.codex.engine import CodexSession
 from apps.harness.engines.codex.events import CodexEventProjector
 from apps.harness.engines.codex.mcp_bridge import ManagedMcpBridge
 from apps.harness.engines.codex.media import image_attachments
+from apps.harness.engines.codex.turn import CodexSession
 from apps.harness.tests.engines.codex.support import auth, codex_engine
 from apps.harness.tests.fakes import TINY_PNG, FakeAccessor
 from apps.harness.tools import default_tool_registry

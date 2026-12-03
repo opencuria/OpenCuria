@@ -18,7 +18,6 @@ from apps.harness.access.guest import LINUX_GUEST
 from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex.configuration import runtime_settings
-from apps.harness.engines.codex.engine import CodexSession
 from apps.harness.engines.codex.media import image_attachments
 from apps.harness.engines.codex.session_store import (
     capture,
@@ -28,6 +27,7 @@ from apps.harness.engines.codex.session_store import (
     state_action,
 )
 from apps.harness.engines.codex.tools import ManagedToolInvoker
+from apps.harness.engines.codex.turn import CodexSession
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.prompts.opencuria import opencuria_context
 from apps.harness.tests.engines.codex.support import (

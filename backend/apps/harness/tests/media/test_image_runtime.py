@@ -26,10 +26,8 @@ from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.providers.base import LLMMessage
 from apps.harness.providers.openai_compatible import OpenAICompatibleAdapter
-from apps.harness.tests.engines.claude.support import (
-    require_pinned_cli,
-    run_local_cli_fixture,
-)
+from apps.harness.tests.engines.claude.cli_support import run_local_cli_fixture
+from apps.harness.tests.engines.claude.support import require_pinned_cli
 from apps.harness.tests.engines.codex.support import fixture_run
 from apps.harness.tests.fakes import TINY_PNG, FakeAccessor
 from apps.harness.tools import default_tool_registry

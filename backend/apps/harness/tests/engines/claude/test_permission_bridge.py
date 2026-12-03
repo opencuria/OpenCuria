@@ -18,7 +18,7 @@ from apps.harness.engines.claude.hooks import ClaudeToolHooks
 from apps.harness.engines.claude.policy import ToolScope, native_tools_for_claude
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.scopes import permission_scope_matches
-from apps.harness.tests.engines.claude.support import (
+from apps.harness.tests.engines.claude.bridge_support import (
     bridge_case,
     permission_decision,
     post_hook,

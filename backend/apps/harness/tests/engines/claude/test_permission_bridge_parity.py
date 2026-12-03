@@ -11,7 +11,7 @@ from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.claude.permissionbridge import PermissionBridge, ToolPolicy
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
-from apps.harness.tests.engines.claude.support import PersistNoteTool
+from apps.harness.tests.engines.claude.bridge_support import PersistNoteTool
 from apps.harness.tools import default_tool_registry
 
 

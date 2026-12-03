@@ -24,7 +24,10 @@ from apps.harness.engines.claude.message_projection import (
 from apps.harness.media.context import build_user_content
 from apps.harness.media.formats import data_url_block
 from apps.harness.providers.base import LLMMessage
-from apps.harness.tests.engines.claude.support import bridge_case, call_sdk_handler
+from apps.harness.tests.engines.claude.bridge_support import (
+    bridge_case,
+    call_sdk_handler,
+)
 from apps.harness.tests.fakes import TINY_PNG, make_image
 from apps.harness.tests.fakes import FakeAccessor as WorkspaceFake
 from apps.harness.tools import default_tool_registry
@@ -198,10 +201,8 @@ async def test_history_image_parts_are_preserved_but_resume_omits_duplicate_hist
 async def test_local_sse_real_cli_receives_workspace_image_without_provider_network(
     tmp_path: Path,
 ) -> None:
-    from apps.harness.tests.engines.claude.support import (
-        require_pinned_cli,
-        run_local_cli_fixture,
-    )
+    from apps.harness.tests.engines.claude.cli_support import run_local_cli_fixture
+    from apps.harness.tests.engines.claude.support import require_pinned_cli
 
     await require_pinned_cli()
     payload = TINY_PNG

@@ -15,13 +15,13 @@ from apps.harness.access.guest import LINUX_GUEST
 from apps.harness.agents.definitions import get_agent
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.prompts.opencuria import opencuria_context
-from apps.harness.tests.engines.claude.support import (
+from apps.harness.tests.engines.claude.cli_support import (
     CliRun,
-    FixtureSessionStore,
     api_final_message,
     api_tool_message,
     run_local_cli_fixture,
 )
+from apps.harness.tests.engines.claude.support import FixtureSessionStore
 from apps.harness.tests.engines.claude.support import (
     require_pinned_cli as _require_pinned_cli,
 )

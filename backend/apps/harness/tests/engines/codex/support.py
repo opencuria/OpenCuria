@@ -30,11 +30,12 @@ from apps.harness.access.file_types import FileContent
 from apps.harness.contracts.engine import RunOptions, RunResult
 from apps.harness.contracts.steering import SteeringChannel
 from apps.harness.engines.codex.auth import CodexAuthConfiguration
-from apps.harness.engines.codex.engine import CodexEngine, CodexSession
+from apps.harness.engines.codex.engine import CodexEngine
 from apps.harness.engines.codex.session_store import (
     home_for,
     validate_snapshot,
 )
+from apps.harness.engines.codex.turn import CodexSession
 from apps.harness.engines.shared.observers import (
     BindingCallback,
     ChildEventCallback,

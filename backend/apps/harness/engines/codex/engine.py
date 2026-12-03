@@ -5,21 +5,20 @@ from __future__ import annotations
 import asyncio
 import base64
 import uuid
-from collections.abc import Coroutine, Mapping
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from functools import partial
-from typing import Any, Protocol, TypeVar
+from typing import Any
 
 import structlog
 
 from apps.harness.access.base import WorkspaceAccessor, sanitize_exec_workdir
-from apps.harness.access.guest import GuestPlatform, guest_of
+from apps.harness.access.guest import guest_of
 from apps.harness.agents.definitions import AgentDefinition, get_agent
 from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.contracts.engine import RunOptions, RunResult
 from apps.harness.engines.shared.observers import EngineObservers
-from apps.harness.engines.shared.tasks import cancel_current_task
+from apps.harness.engines.shared.tasks import cancel_current_task, finish_shielded
 from apps.harness.mcp_client.scopes import close_desktop_agent_scope
 from apps.harness.media.context import mcp_content_blocks
 from apps.harness.permissions.evaluator import PermissionEvaluator
@@ -29,9 +28,9 @@ from apps.harness.redaction import redact_text, redact_value
 from apps.harness.tools.base import ToolRegistry
 
 from .app_server import CodexAppServer
-from .auth import AuthRefresh, CodexAuthConfiguration, refresh_codex_auth
+from .auth import refresh_codex_auth
 from .catalog import CODEX_VERSION, codex_provider
-from .configuration import CodexSettings, config_file, runtime_argv, runtime_settings
+from .configuration import config_file, runtime_argv, runtime_settings
 from .errors import CodexRecoveryError
 from .events import CodexEventProjector
 from .mcp_bridge import ManagedMcpCalls
@@ -44,7 +43,6 @@ from .protocol import (
     Message,
 )
 from .session_store import (
-    CheckpointStore,
     ThreadCheckpoint,
     capture,
     home_for,
@@ -58,102 +56,21 @@ from .tools import (
     ToolCallScope,
     plan_tools,
 )
+from .turn import (
+    CodexSession,
+    SteerRpc,
+    TurnLaunch,
+    TurnProcess,
+    validated_binary,
+)
 from .turn_stream import CodexTurnStream
 
 log = structlog.get_logger(__name__)
-
-_T = TypeVar("_T")
 
 _NOT_CHECKPOINTED = (
     "execution was not checkpointed. "
     "Workspace effects may remain; fork or start a new conversation."
 )
-
-
-async def _finish_cleanup(
-    cleanup: Coroutine[object, object, _T], *, propagate_cancel: bool = False
-) -> _T:
-    """Join one bounded cleanup task despite repeated outer cancellation."""
-    task = asyncio.create_task(cleanup)
-    cancelled = False
-    while not task.done():
-        try:
-            await asyncio.shield(task)
-        except asyncio.CancelledError:
-            cancelled = True
-            continue
-    result = task.result()
-    if cancelled and propagate_cancel:
-        raise asyncio.CancelledError()
-    return result
-
-
-class SteerRpc(Protocol):
-    """The protocol call that delivers a steering message."""
-
-    async def request(self, method: str, params: Message) -> Message:
-        """Await one correlated reply."""
-        ...
-
-
-@dataclass(frozen=True)
-class CodexSession:
-    """The harness session a Codex engine runs: account, thread, checkpoints."""
-
-    #: Server-side resolved account authorization (never put into events).
-    auth: CodexAuthConfiguration
-    #: Re-resolves *auth* when the app-server asks for fresh ChatGPT tokens.
-    refresh_auth: AuthRefresh | None = None
-    #: Codex thread to resume ("" starts a new one).
-    external_session_id: str = ""
-    #: Engine state stored with the session (binding, tools, checkpoint).
-    engine_state: Mapping[str, object] | None = None
-    session_store: CheckpointStore | None = None
-    effort: str = "low"
-
-
-@dataclass(frozen=True)
-class _TurnLaunch:
-    """Everything the app-server process of one turn starts with."""
-
-    provider: str
-    home: str
-    cwd: str
-    native_cwd: str
-    plan: CodexToolPlan
-    readonly: bool
-    settings: CodexSettings
-    provider_name: str
-    wire_model: str
-    instructions: str
-    content: list[dict[str, Any]]
-    binary: str
-
-
-@dataclass
-class _TurnProcess:
-    """The resources one turn acquired; cleanup releases them on every exit."""
-
-    lease: DesktopLease
-    server: CodexAppServer
-    rpc: CodexProtocol | None = None
-    steer: asyncio.Task[None] | None = None
-    error: BaseException | None = None
-    result: RunResult | None = None
-    callback_error: Exception | None = None
-
-
-def _validated_binary(binary: object, guest: GuestPlatform) -> str:
-    """Return the provisioned Codex executable path or fail closed."""
-    if isinstance(binary, dict):
-        binary = binary.get("path")
-    if (
-        not isinstance(binary, str)
-        or not binary.startswith("/")
-        or not binary.endswith(guest.executable_suffix)
-    ):
-        raise ValueError("Codex provisioner returned an invalid binary path")
-    return binary
 
 
 def _accepts(
@@ -438,7 +355,7 @@ class CodexEngine:
             raise
         finally:
             try:
-                await _finish_cleanup(
+                await finish_shielded(
                     self._cleanup(launch, process),
                     propagate_cancel=process.error is None,
                 )
@@ -505,7 +422,7 @@ class CodexEngine:
             or restricted
         )
 
-    async def _prepare_launch(self, prompt: str, provider: str) -> _TurnLaunch:
+    async def _prepare_launch(self, prompt: str, provider: str) -> TurnLaunch:
         """Build the turn's tools, settings, instructions, input and binary."""
         opts = self.opts
         home = home_for(opts.session_id)
@@ -531,11 +448,11 @@ class CodexEngine:
             include_history=not self.external_session_id,
         )
         self._image_history = [*opts.history, LLMMessage(role="user", content=prompt)]
-        binary = _validated_binary(
+        binary = validated_binary(
             await self.accessor.ensure_runtime_artifact("codex-agent", CODEX_VERSION),
             guest,
         )
-        return _TurnLaunch(
+        return TurnLaunch(
             provider=provider,
             home=home,
             cwd=cwd,
@@ -550,7 +467,7 @@ class CodexEngine:
             binary=binary,
         )
 
-    def _open_process(self) -> _TurnProcess:
+    def _open_process(self) -> TurnProcess:
         """Create the turn's lease, app-server and fresh projection state."""
         lease = DesktopLease(
             self.accessor,
@@ -558,7 +475,7 @@ class CodexEngine:
             owner_id=str(uuid.UUID(self.opts.session_id)),
             on_failure=cancel_current_task(),
         )
-        process = _TurnProcess(
+        process = TurnProcess(
             lease=lease,
             server=CodexAppServer(self.accessor, lease, self._server_request),
         )
@@ -570,7 +487,7 @@ class CodexEngine:
         )
         return process
 
-    async def _execute(self, launch: _TurnLaunch, process: _TurnProcess) -> RunResult:
+    async def _execute(self, launch: TurnLaunch, process: TurnProcess) -> RunResult:
         """Launch or resume the thread, run one turn and return its result."""
         rpc = process.rpc = await self._launch(launch, process)
         await self._open_thread(launch, rpc)
@@ -603,9 +520,7 @@ class CodexEngine:
             self.opts.steering.end_feed()
         return self._result()
 
-    async def _launch(
-        self, launch: _TurnLaunch, process: _TurnProcess
-    ) -> CodexProtocol:
+    async def _launch(self, launch: TurnLaunch, process: TurnProcess) -> CodexProtocol:
         """Reserve the lease, prepare the managed home and start the app-server."""
         lease = process.lease
         await lease.reserve()
@@ -641,7 +556,7 @@ class CodexEngine:
             self.auth,
         )
 
-    async def _bind_dirty(self, launch: _TurnLaunch) -> None:
+    async def _bind_dirty(self, launch: TurnLaunch) -> None:
         """Mark the thread as executing (not checkpointed) with its tool set."""
         await self._bind(
             provider_id=launch.provider,
@@ -650,7 +565,7 @@ class CodexEngine:
             codex_dynamic_tools=launch.plan.thread_dynamic,
         )
 
-    async def _open_thread(self, launch: _TurnLaunch, rpc: CodexProtocol) -> None:
+    async def _open_thread(self, launch: TurnLaunch, rpc: CodexProtocol) -> None:
         """Resume the bound thread or start a new one with its dynamic tools."""
         params: Message = {
             "model": launch.wire_model,
@@ -697,13 +612,13 @@ class CodexEngine:
             },
         )
 
-    async def _abort(self, exc: BaseException, process: _TurnProcess) -> None:
+    async def _abort(self, exc: BaseException, process: TurnProcess) -> None:
         """Interrupt a cancelled turn; map protocol failures to recovery errors."""
         cancelled = isinstance(exc, asyncio.CancelledError)
         self._stopping = cancelled
         rpc = process.rpc
         if cancelled and rpc and self.turn_id and not self.terminal.is_set():
-            await _finish_cleanup(self._interrupt(rpc))
+            await finish_shielded(self._interrupt(rpc))
         if isinstance(exc, CodexProtocolError):
             detail = (
                 " (event buffer limit exceeded)"
@@ -727,7 +642,7 @@ class CodexEngine:
             # Best effort while stopping: cleanup still fences the process tree.
             log.info("codex_interrupt_unconfirmed", exc_info=True)
 
-    async def _cleanup(self, launch: _TurnLaunch, process: _TurnProcess) -> None:
+    async def _cleanup(self, launch: TurnLaunch, process: TurnProcess) -> None:
         """Fence process death before taking and publishing a checkpoint."""
         if process.steer:
             process.steer.cancel()
@@ -748,7 +663,7 @@ class CodexEngine:
         elif transport_error and error is None:
             raise RuntimeError("Codex process cleanup unconfirmed")
 
-    def _interrupted_cleanly(self, process: _TurnProcess) -> bool:
+    def _interrupted_cleanly(self, process: TurnProcess) -> bool:
         """Return whether a stopped turn was fully observed and may checkpoint.
 
         An uncertain RPC (including an in-flight steer) cannot certify a fully
@@ -763,7 +678,7 @@ class CodexEngine:
             and healthy
         )
 
-    async def _release(self, process: _TurnProcess) -> Exception | None:
+    async def _release(self, process: TurnProcess) -> Exception | None:
         """Close the app-server and release the lease; return a transport error."""
         lease = process.lease
         process.callback_error = await self._owner_phase(lease, "closing")

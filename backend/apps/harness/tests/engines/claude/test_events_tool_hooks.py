@@ -9,8 +9,8 @@ from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.hooks import ClaudeToolHooks
 from apps.harness.engines.claude.permissionbridge import PermissionBridge, ToolPolicy
 from apps.harness.engines.shared.observers import EngineObservers
+from apps.harness.tests.engines.claude.bridge_support import permission_decision
 from apps.harness.tests.engines.claude.events_support import stream_event
-from apps.harness.tests.engines.claude.support import permission_decision
 from apps.harness.tools import default_tool_registry
 
 

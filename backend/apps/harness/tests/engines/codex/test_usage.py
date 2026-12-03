@@ -6,7 +6,8 @@ from typing import Any
 
 import pytest
 
-from apps.harness.engines.codex.engine import CodexEngine, CodexSession
+from apps.harness.engines.codex.engine import CodexEngine
+from apps.harness.engines.codex.turn import CodexSession
 from apps.harness.providers.base import Usage
 from apps.harness.tests.engines.codex.support import auth, codex_engine
 from apps.harness.tools.base import ToolRegistry

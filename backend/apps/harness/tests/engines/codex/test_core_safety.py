@@ -14,7 +14,6 @@ from asgiref.sync import async_to_sync
 from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex.auth import CodexAuthConfiguration
-from apps.harness.engines.codex.engine import CodexSession
 from apps.harness.engines.codex.protocol import CodexProtocol, CodexProtocolError
 from apps.harness.engines.codex.session_store import (
     CodexSessionStore,
@@ -22,6 +21,7 @@ from apps.harness.engines.codex.session_store import (
     validate_snapshot,
 )
 from apps.harness.engines.codex.tools import ManagedToolInvoker, ToolCallScope
+from apps.harness.engines.codex.turn import CodexSession
 from apps.harness.tests.engines.codex.support import (
     QueueStream,
     auth,

@@ -12,11 +12,11 @@ import pytest
 
 from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.permissionbridge import PermissionBridge
+from apps.harness.tests.engines.claude.cli_support import run_local_cli_fixture
 from apps.harness.tests.engines.claude.support import (
     FixtureSessionStore,
     LocalSseWorkspaceAccessor,
     require_pinned_cli,
-    run_local_cli_fixture,
 )
 from apps.harness.tools import default_tool_registry
 

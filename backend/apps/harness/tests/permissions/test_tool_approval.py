@@ -13,7 +13,7 @@ from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex.tools import ManagedToolInvoker
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.permissions.evaluator import PermissionEvaluator
-from apps.harness.tests.engines.claude.support import bridge_case, pre_hook
+from apps.harness.tests.engines.claude.bridge_support import bridge_case, pre_hook
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import Tool, ToolContext, ToolResult
 from apps.harness.tools.invocation import AuthorizedToolDispatcher, PendingToolCall

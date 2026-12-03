@@ -16,8 +16,9 @@ from apps.harness.tools.base import ToolRegistry
 
 from .claude.engine import ClaudeEngine, ClaudeSession
 from .codex.auth import AuthRefresh, CodexAuthConfiguration
-from .codex.engine import CodexEngine, CodexSession
+from .codex.engine import CodexEngine
 from .codex.session_store import CheckpointStore
+from .codex.turn import CodexSession
 from .shared.observers import (
     BindingCallback,
     ChildEventCallback,

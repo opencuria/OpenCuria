@@ -22,15 +22,17 @@ from apps.harness.engines.claude.engine import ClaudeEngine, ClaudeSession
 from apps.harness.engines.claude.policy import ToolScope, decide_tool
 from apps.harness.engines.claude.runtime_state import CliLaunch
 from apps.harness.permissions.evaluator import PermissionEvaluator
+from apps.harness.tests.engines.claude.bridge_support import bridge_case
+from apps.harness.tests.engines.claude.cli_support import (
+    api_final_message,
+    api_message_start,
+    run_local_cli_fixture,
+    sse,
+)
 from apps.harness.tests.engines.claude.support import (
     BUNDLED_CLAUDE,
     FixtureSessionStore,
-    api_final_message,
-    api_message_start,
-    bridge_case,
     require_pinned_cli,
-    run_local_cli_fixture,
-    sse,
 )
 from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.tools import default_tool_registry

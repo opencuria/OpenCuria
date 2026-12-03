@@ -401,12 +401,12 @@ async def test_real_claude_cli_sees_tools_of_a_plugin_enabled_mid_turn(
     """
     from pydantic import BaseModel
 
-    from apps.harness.tests.engines.claude.support import (
+    from apps.harness.tests.engines.claude.cli_support import (
         api_final_message,
         api_tool_message,
-        require_pinned_cli,
         run_local_cli_fixture,
     )
+    from apps.harness.tests.engines.claude.support import require_pinned_cli
     from apps.harness.tools import default_tool_registry
     from apps.harness.tools.base import Tool, ToolResult
 
