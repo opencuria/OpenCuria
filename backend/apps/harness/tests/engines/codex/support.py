@@ -50,6 +50,33 @@ PINNED = Path(
 )
 
 
+def responses_stream(response_id: str, item: dict[str, Any]) -> web.Response:
+    """Answer one Responses API call with *item* as its only streamed output."""
+    events = [
+        {
+            "type": "response.created",
+            "response": {"id": response_id, "status": "in_progress", "output": []},
+        },
+        {"type": "response.output_item.added", "output_index": 0, "item": item},
+        {"type": "response.output_item.done", "output_index": 0, "item": item},
+        {
+            "type": "response.completed",
+            "response": {
+                "id": response_id,
+                "status": "completed",
+                "output": [item],
+                "usage": {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+            },
+        },
+    ]
+    return web.Response(
+        text="".join(
+            "event: " + e["type"] + "\ndata: " + json.dumps(e) + "\n\n" for e in events
+        ),
+        content_type="text/event-stream",
+    )
+
+
 def codex_engine(
     tools: ToolRegistry,
     accessor: WorkspaceAccessor | None = None,
@@ -334,34 +361,7 @@ async def fixture_run(
                 ],
             }
         rid = f"response_{calls}"
-        events = [
-            {
-                "type": "response.created",
-                "response": {"id": rid, "status": "in_progress", "output": []},
-            },
-            {"type": "response.output_item.added", "output_index": 0, "item": item},
-            {"type": "response.output_item.done", "output_index": 0, "item": item},
-            {
-                "type": "response.completed",
-                "response": {
-                    "id": rid,
-                    "status": "completed",
-                    "output": [item],
-                    "usage": {
-                        "input_tokens": 10,
-                        "output_tokens": 5,
-                        "total_tokens": 15,
-                    },
-                },
-            },
-        ]
-        return web.Response(
-            text="".join(
-                "event: " + e["type"] + "\ndata: " + json.dumps(e) + "\n\n"
-                for e in events
-            ),
-            content_type="text/event-stream",
-        )
+        return responses_stream(rid, item)
 
     app = web.Application(client_max_size=16 * 1024 * 1024)
     app.router.add_post("/v1/responses", responses)

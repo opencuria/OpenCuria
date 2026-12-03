@@ -57,6 +57,16 @@ class ClaudeToolProjection(ClaudeEngineBase):
             parent_tool_use_id=parent_id,
         )
 
+    def _settle_step(
+        self, call_id: str, state: dict[str, Any], parent_id: str | None
+    ) -> None:
+        """Drop a finished call from its step; the last one ends the step."""
+        scope = str(parent_id or state.get("parent_tool_use_id") or "")
+        step = self.step_states.setdefault(scope, StepState())
+        step.active_calls.discard(call_id)
+        if step.started and not step.active_calls:
+            step.awaiting_next_step = True
+
     @override
     async def finish_tool_completed(
         self,
@@ -75,11 +85,7 @@ class ClaudeToolProjection(ClaudeEngineBase):
             return
         await self.flush_stream_redactors(parent=parent_id or "")
         output = redact_text(output, self.event_secrets())
-        scope = str(parent_id or state.get("parent_tool_use_id") or "")
-        step = self.step_states.setdefault(scope, StepState())
-        step.active_calls.discard(call_id)
-        if step.started and not step.active_calls:
-            step.awaiting_next_step = True
+        self._settle_step(call_id, state, parent_id)
         safe_attachments = sanitize_mcp_attachments(attachments)
         await self.publish(
             {
@@ -132,11 +138,7 @@ class ClaudeToolProjection(ClaudeEngineBase):
         self.clear_native_snapshot(call_id)
         await self.flush_stream_redactors(parent=parent_id or "")
         error = redact_text(error, self.event_secrets())
-        scope = str(parent_id or state.get("parent_tool_use_id") or "")
-        step = self.step_states.setdefault(scope, StepState())
-        step.active_calls.discard(call_id)
-        if step.started and not step.active_calls:
-            step.awaiting_next_step = True
+        self._settle_step(call_id, state, parent_id)
         await self.publish(
             {
                 "type": "tool_error",

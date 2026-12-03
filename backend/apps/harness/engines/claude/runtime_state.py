@@ -56,18 +56,22 @@ def restrict(parent, name, child):
         os.chmod(name, 0o700, dir_fd=parent, follow_symlinks=False)
 
 
+def enter(parent, name):
+    try:
+        return os.open(name, flags, dir_fd=parent)
+    except FileNotFoundError:
+        try:
+            os.mkdir(name, 0o700, dir_fd=parent)
+        except FileExistsError:
+            pass
+        return os.open(name, flags, dir_fd=parent)
+
+
 fd = os.open(os.sep, flags)
 try:
     parts = root.lstrip(os.sep).split(os.sep)
     for index, part in enumerate(parts):
-        try:
-            child = os.open(part, flags, dir_fd=fd)
-        except FileNotFoundError:
-            try:
-                os.mkdir(part, 0o700, dir_fd=fd)
-            except FileExistsError:
-                pass
-            child = os.open(part, flags, dir_fd=fd)
+        child = enter(fd, part)
         if index == len(parts) - 1:
             restrict(fd, part, child)
         os.close(fd)
@@ -75,14 +79,7 @@ try:
     relative = os.path.relpath(path, root)
     if relative != ".":
         for part in relative.split(os.sep):
-            try:
-                child = os.open(part, flags, dir_fd=fd)
-            except FileNotFoundError:
-                try:
-                    os.mkdir(part, 0o700, dir_fd=fd)
-                except FileExistsError:
-                    pass
-                child = os.open(part, flags, dir_fd=fd)
+            child = enter(fd, part)
             restrict(fd, part, child)
             os.close(fd)
             fd = child
@@ -177,29 +174,22 @@ except FileNotFoundError:
 if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
     raise SystemExit(3)
 tree = os.open(leaf, flags, dir_fd=fd)
-def verify(directory):
+def walk(directory, remove):
+    # A first pass (remove=False) refuses any symlink before anything is deleted.
     for name in os.listdir(directory):
         item = os.stat(name, dir_fd=directory, follow_symlinks=False)
         if stat.S_ISLNK(item.st_mode):
             raise SystemExit(3)
         if stat.S_ISDIR(item.st_mode):
             child = os.open(name, flags, dir_fd=directory)
-            verify(child)
+            walk(child, remove)
             os.close(child)
-def clear(directory):
-    for name in os.listdir(directory):
-        item = os.stat(name, dir_fd=directory, follow_symlinks=False)
-        if stat.S_ISLNK(item.st_mode):
-            raise SystemExit(3)
-        if stat.S_ISDIR(item.st_mode):
-            child = os.open(name, flags, dir_fd=directory)
-            clear(child)
-            os.close(child)
-            os.rmdir(name, dir_fd=directory)
-        else:
+            if remove:
+                os.rmdir(name, dir_fd=directory)
+        elif remove:
             os.unlink(name, dir_fd=directory)
-verify(tree)
-clear(tree)
+walk(tree, False)
+walk(tree, True)
 os.close(tree)
 os.rmdir(leaf, dir_fd=fd)
 os.close(fd)

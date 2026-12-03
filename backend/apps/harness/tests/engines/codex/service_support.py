@@ -9,7 +9,7 @@ from aiohttp import web
 
 from apps.harness.repositories.engine_runs import HarnessRunRepository
 from apps.harness.services import HarnessService
-from apps.harness.tests.engines.codex.support import LocalAccessor
+from apps.harness.tests.engines.codex.support import LocalAccessor, responses_stream
 from apps.plugins.services.runtime_snapshot import (
     PreparedPluginRuntime,
     WorkspacePluginSnapshot,
@@ -180,34 +180,7 @@ class Responses:
         if item["type"] == "function_call":
             item["call_id"] = f"call_{index}"
         rid = f"response_{index}"
-        events = [
-            {
-                "type": "response.created",
-                "response": {"id": rid, "status": "in_progress", "output": []},
-            },
-            {"type": "response.output_item.added", "output_index": 0, "item": item},
-            {"type": "response.output_item.done", "output_index": 0, "item": item},
-            {
-                "type": "response.completed",
-                "response": {
-                    "id": rid,
-                    "status": "completed",
-                    "output": [item],
-                    "usage": {
-                        "input_tokens": 10,
-                        "output_tokens": 5,
-                        "total_tokens": 15,
-                    },
-                },
-            },
-        ]
-        return web.Response(
-            text="".join(
-                "event: " + e["type"] + "\ndata: " + json.dumps(e) + "\n\n"
-                for e in events
-            ),
-            content_type="text/event-stream",
-        )
+        return responses_stream(rid, item)
 
 
 def new_session(data, *, prompt="Local test", **kwargs):
