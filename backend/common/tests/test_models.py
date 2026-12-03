@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from common.model_fields import creation_timestamp, update_timestamp, uuid_primary_key
+from common.models import creation_timestamp, update_timestamp, uuid_primary_key
 
 
 def test_uuid_primary_key_is_random_and_never_edited() -> None:

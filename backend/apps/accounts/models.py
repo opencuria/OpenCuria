@@ -14,7 +14,7 @@ from typing import ClassVar
 from django.contrib.auth import models as auth_models
 from django.db import models
 
-from common.model_fields import creation_timestamp, uuid_primary_key
+from common.models import creation_timestamp, uuid_primary_key
 
 
 class APIKeyPermission(str, enum.Enum):

@@ -13,7 +13,7 @@ from django.conf import settings
 from django.db import models
 
 from apps.accounts.models import User
-from common.model_fields import creation_timestamp, update_timestamp, uuid_primary_key
+from common.models import creation_timestamp, update_timestamp, uuid_primary_key
 
 
 class Organization(models.Model):

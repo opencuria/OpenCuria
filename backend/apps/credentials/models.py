@@ -26,7 +26,7 @@ from pydantic import JsonValue
 
 from apps.credentials.enums import CredentialType
 from apps.organizations.models import optional_organization
-from common.model_fields import creation_timestamp, update_timestamp, uuid_primary_key
+from common.models import creation_timestamp, update_timestamp, uuid_primary_key
 
 if TYPE_CHECKING:
     from apps.accounts.models import User

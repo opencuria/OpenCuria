@@ -40,7 +40,7 @@ from django.db import models
 from pydantic import JsonValue
 
 from apps.organizations.models import optional_organization
-from common.model_fields import creation_timestamp, update_timestamp, uuid_primary_key
+from common.models import creation_timestamp, update_timestamp, uuid_primary_key
 
 if TYPE_CHECKING:
     from django.db.models.fields.related_descriptors import RelatedManager
