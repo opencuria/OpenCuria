@@ -20,12 +20,18 @@ import asyncio
 import contextlib
 import json
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 from email.utils import formatdate
-from typing import Any
 from urllib.parse import parse_qs, quote
 
 import structlog
+from asgiref.typing import (
+    ASGIReceiveCallable,
+    ASGISendCallable,
+    HTTPResponseStartEvent,
+    HTTPScope,
+    Scope,
+)
 
 from apps.workspace_files.services import tokens
 from apps.workspace_files.services.files import (
@@ -36,8 +42,8 @@ from apps.workspace_files.services.files import (
 
 log = structlog.get_logger(__name__)
 
-ASGIReceive = Callable[[], Awaitable[dict]]
-ASGISend = Callable[[dict], Awaitable[None]]
+ASGIReceive = ASGIReceiveCallable
+ASGISend = ASGISendCallable
 
 #: URL prefix of the transport (inside the API base URL ``/api/v1``).
 PREFIX = "/api/v1/workspace-files/"
@@ -61,8 +67,8 @@ _CORS = [
 _CACHE_SECONDS = 3600
 
 
-def _header(scope: dict, name: bytes) -> str:
-    for key, value in scope.get("headers", []):
+def _header(scope: HTTPScope, name: bytes) -> str:
+    for key, value in scope["headers"]:
         if key.lower() == name:
             return value.decode("latin-1")
     return ""
@@ -107,27 +113,39 @@ def _security_headers(content_type: str) -> list[tuple[bytes, bytes]]:
     return headers + _CORS
 
 
+def _start(status: int, headers: list[tuple[bytes, bytes]]) -> HTTPResponseStartEvent:
+    return {
+        "type": "http.response.start",
+        "status": status,
+        "headers": headers,
+        "trailers": False,
+    }
+
+
+async def _send_body(send: ASGISend, body: bytes, *, more: bool = False) -> None:
+    await send({"type": "http.response.body", "body": body, "more_body": more})
+
+
 async def _send_json(
     send: ASGISend,
     status: int,
-    body: dict[str, Any],
+    body: dict[str, str | int],
     extra: list[tuple[bytes, bytes]] | None = None,
 ) -> None:
     payload = json.dumps(body).encode()
     await send(
-        {
-            "type": "http.response.start",
-            "status": status,
-            "headers": [
+        _start(
+            status,
+            [
                 (b"content-type", b"application/json"),
                 (b"content-length", str(len(payload)).encode()),
                 (b"cache-control", b"no-store"),
                 *_CORS,
                 *(extra or []),
             ],
-        }
+        )
     )
-    await send({"type": "http.response.body", "body": payload})
+    await _send_body(send, payload)
 
 
 async def _send_error(send: ASGISend, error: FileAccessError) -> None:
@@ -136,7 +154,7 @@ async def _send_error(send: ASGISend, error: FileAccessError) -> None:
         extra.append((b"retry-after", str(error.retry_after).encode()))
     if error.status == 416 and error.size is not None:
         extra.append((b"content-range", f"bytes */{error.size}".encode()))
-    body: dict[str, Any] = {"detail": error.message, "code": error.code}
+    body: dict[str, str | int] = {"detail": error.message, "code": error.code}
     if error.size is not None:
         body["size"] = error.size
     await _send_json(send, error.status, body, extra)
@@ -154,8 +172,8 @@ async def _stream(
 
     async def pump() -> None:
         async for chunk in body:
-            await send({"type": "http.response.body", "body": chunk, "more_body": True})
-        await send({"type": "http.response.body", "body": b""})
+            await _send_body(send, chunk, more=True)
+        await _send_body(send, b"")
 
     pumping = asyncio.create_task(pump())
     watching = asyncio.create_task(_wait_disconnect(receive))
@@ -165,9 +183,10 @@ async def _stream(
         for task in (pumping, watching):
             task.cancel()
         await asyncio.gather(pumping, watching, return_exceptions=True)
-    if not pumping.cancelled() and pumping.exception() is not None:
+    failure = None if pumping.cancelled() else pumping.exception()
+    if failure is not None:
         # Headers are out: break the connection so the client sees a failure.
-        raise pumping.exception()
+        raise failure
 
 
 def _content_headers(
@@ -204,12 +223,12 @@ def _content_headers(
 
 
 async def _content(
-    scope: dict, receive: ASGIReceive, send: ASGISend, token: str
+    scope: HTTPScope, receive: ASGIReceive, send: ASGISend, token: str
 ) -> None:
     claims = tokens.verify_token(token, "read") or tokens.verify_token(token, "blob")
     if claims is None:
         raise FileAccessError(404, "link_expired", "This link expired or is invalid.")
-    query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+    query = parse_qs(scope["query_string"].decode("latin-1"))
     download = query.get("download", [""])[0] in ("1", "true")
     version = query.get("v", [""])[0]
     head = scope["method"] == "HEAD"
@@ -227,10 +246,8 @@ async def _content(
     try:
         headers = _content_headers(transfer, download=download, version=version)
         if transfer.status == 304:
-            await send(
-                {"type": "http.response.start", "status": 304, "headers": headers}
-            )
-            await send({"type": "http.response.body", "body": b""})
+            await send(_start(304, headers))
+            await _send_body(send, b"")
             return
         partial = byte_range is not None
         length = transfer.size if head else transfer.length
@@ -242,33 +259,26 @@ async def _content(
                     f"bytes {transfer.first}-{transfer.last}/{transfer.size}".encode(),
                 )
             )
-        await send(
-            {
-                "type": "http.response.start",
-                "status": 206 if partial else 200,
-                "headers": headers,
-            }
-        )
+        await send(_start(206 if partial else 200, headers))
         if head or transfer.body is None:
-            await send({"type": "http.response.body", "body": b""})
+            await _send_body(send, b"")
             return
         await _stream(send, receive, transfer.body)
     finally:
         await transfer.close()
 
 
-async def _thumbnail(scope: dict, send: ASGISend, token: str) -> None:
+async def _thumbnail(scope: HTTPScope, send: ASGISend, token: str) -> None:
     claims = tokens.verify_token(token, "read")
     if claims is None:
         raise FileAccessError(404, "link_expired", "This link expired or is invalid.")
-    query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+    query = parse_qs(scope["query_string"].decode("latin-1"))
     version = query.get("v", [""])[0]
     data = await get_workspace_file_service().thumbnail(claims, version)
     await send(
-        {
-            "type": "http.response.start",
-            "status": 200,
-            "headers": [
+        _start(
+            200,
+            [
                 (b"content-type", b"image/jpeg"),
                 (b"content-length", str(len(data)).encode()),
                 (
@@ -277,13 +287,13 @@ async def _thumbnail(scope: dict, send: ASGISend, token: str) -> None:
                 ),
                 *_security_headers("image/jpeg"),
             ],
-        }
+        )
     )
-    await send({"type": "http.response.body", "body": data})
+    await _send_body(send, data)
 
 
 async def _upload(
-    scope: dict, receive: ASGIReceive, send: ASGISend, token: str
+    scope: HTTPScope, receive: ASGIReceive, send: ASGISend, token: str
 ) -> None:
     claims = tokens.verify_token(token, "upload")
     if claims is None:
@@ -298,8 +308,11 @@ async def _upload(
                 raise FileAccessError(
                     400, "upload_incomplete", "The upload was aborted."
                 )
-            if message.get("body"):
-                yield message["body"]
+            if message["type"] != "http.request":
+                return
+            chunk = message.get("body", b"")
+            if chunk:
+                yield chunk
             if not message.get("more_body", False):
                 return
 
@@ -310,7 +323,7 @@ async def _upload(
 
 
 async def workspace_files_app(
-    scope: dict, receive: ASGIReceive, send: ASGISend
+    scope: Scope, receive: ASGIReceive, send: ASGISend
 ) -> None:
     """Serve one request below :data:`PREFIX`."""
     if scope["type"] != "http":
@@ -318,10 +331,9 @@ async def workspace_files_app(
     method = scope["method"]
     if method == "OPTIONS":
         await send(
-            {
-                "type": "http.response.start",
-                "status": 204,
-                "headers": [
+            _start(
+                204,
+                [
                     *_CORS,
                     (b"access-control-allow-methods", b"GET, HEAD, PUT, OPTIONS"),
                     (
@@ -330,11 +342,11 @@ async def workspace_files_app(
                     ),
                     (b"access-control-max-age", b"86400"),
                 ],
-            }
+            )
         )
-        await send({"type": "http.response.body", "body": b""})
+        await _send_body(send, b"")
         return
-    match = _ROUTE.match(scope.get("path", "")[len(PREFIX) :])
+    match = _ROUTE.match(scope["path"][len(PREFIX) :])
     try:
         if match is None:
             raise FileAccessError(404, "not_found", "Not found.")

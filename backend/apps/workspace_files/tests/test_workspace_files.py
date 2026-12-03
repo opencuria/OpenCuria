@@ -6,7 +6,6 @@ import gzip
 import io
 import json
 import shutil
-import subprocess
 import tarfile
 import time
 from pathlib import Path
@@ -19,7 +18,7 @@ from apps.organizations.models import Membership
 from apps.workspace_files.realtime.file_links import parse_range
 from apps.workspace_files.services import thumbnails, tokens, transfers
 
-from .conftest import call
+from .conftest import call, run_in_guest
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -41,16 +40,12 @@ def test_read_tokens_are_deterministic_scoped_and_expire():
     expiry = tokens.read_link_expiry(now=1000)
     assert expiry == 3600 + 3600
     token = tokens.issue_read_token(
-        user_id=7,
-        organization_id="org",
-        workspace_id="ws",
+        tokens.LinkScope(7, "org", "ws"),
         path="/workspace/a",
         expires_at=expiry,
     )
     again = tokens.issue_read_token(
-        user_id=7,
-        organization_id="org",
-        workspace_id="ws",
+        tokens.LinkScope(7, "org", "ws"),
         path="/workspace/a",
         expires_at=expiry,
     )
@@ -67,17 +62,13 @@ def test_read_tokens_are_deterministic_scoped_and_expire():
 
 def test_upload_tokens_carry_the_exact_file():
     token, expires_at = tokens.issue_upload_token(
-        user_id=1,
-        organization_id="org",
-        workspace_id="ws",
-        directory="/workspace/in",
-        filename="a.txt",
-        size=3,
-        conflict="replace",
+        tokens.LinkScope(1, "org", "ws"),
+        tokens.UploadTarget("/workspace/in", "a.txt", 3, "replace"),
         now=100,
     )
     assert expires_at == 100 + tokens.UPLOAD_LINK_LIFETIME_SECONDS
     claims = tokens.verify_token(token, "upload", now=100)
+    assert claims is not None
     assert (claims.filename, claims.size, claims.conflict) == ("a.txt", 3, "replace")
     assert tokens.verify_token(token, "read", now=100) is None
 
@@ -85,9 +76,7 @@ def test_upload_tokens_carry_the_exact_file():
 def test_blob_tokens_name_one_git_object_and_only_stream_it():
     object_id = "a" * 40
     token = tokens.issue_blob_token(
-        user_id=3,
-        organization_id="org",
-        workspace_id="ws",
+        tokens.LinkScope(3, "org", "ws"),
         path="/workspace/repo/logo.png",
         repo="/workspace/repo",
         object_id=object_id,
@@ -100,13 +89,11 @@ def test_blob_tokens_name_one_git_object_and_only_stream_it():
     assert tokens.verify_token(token, "read", now=1000) is None
     assert tokens.verify_token(token, "upload", now=1000) is None
     read = tokens.issue_read_token(
-        user_id=3, organization_id="org", workspace_id="ws", path="/a", expires_at=5000
+        tokens.LinkScope(3, "org", "ws"), path="/a", expires_at=5000
     )
     assert tokens.verify_token(read, "blob", now=1000) is None
     forged = tokens.issue_blob_token(
-        user_id=3,
-        organization_id="org",
-        workspace_id="ws",
+        tokens.LinkScope(3, "org", "ws"),
         path="/workspace/repo/logo.png",
         repo="/workspace/repo",
         object_id="HEAD",
@@ -347,14 +334,19 @@ def test_busy_workspaces_answer_retry_later(file_world, monkeypatch):
 # -- Git file sides -----------------------------------------------------------
 
 
-def _git(repo: Path, *args: str) -> str:
-    return subprocess.run(
-        ["git", "-c", "user.name=T", "-c", "user.email=t@x.test", *args],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
+def _git(root: Path, *args: str) -> str:
+    """Run git in the guest repository ``/workspace/repo``."""
+    return run_in_guest(
+        root,
+        "git",
+        "-C",
+        "/workspace/repo",
+        "-c",
+        "user.name=T",
+        "-c",
+        "user.email=t@x.test",
+        *args,
+    )
 
 
 @pytest.fixture
@@ -362,21 +354,21 @@ def git_world(file_world):
     """A repository whose logo differs between commit, index and worktree."""
     repo = file_world.root / "repo"
     repo.mkdir()
-    _git(repo, "init", "-q")
+    _git(file_world.root, "init", "-q")
     committed, staged = _png(30, 20), _png(60, 20)
     (repo / "assets").mkdir()
     (repo / "assets" / "logo.png").write_bytes(committed)
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-q", "-m", "Logo")
+    _git(file_world.root, "add", ".")
+    _git(file_world.root, "commit", "-q", "-m", "Logo")
     (repo / "assets" / "logo.png").write_bytes(staged)
-    _git(repo, "add", ".")
+    _git(file_world.root, "add", ".")
     (repo / "assets" / "logo.png").unlink()
     file_world.git = file_world.client(
         permissions=[APIKeyPermission.WORKSPACES_GIT_READ.value]
     )
-    commit = _git(repo, "rev-parse", "HEAD")
+    commit = _git(file_world.root, "rev-parse", "HEAD")
     file_world.blobs = {
-        revision: (data, _git(repo, "rev-parse", f"{name}:assets/logo.png"))
+        revision: (data, _git(file_world.root, "rev-parse", f"{name}:assets/logo.png"))
         for revision, name, data in (
             ("head", "HEAD", committed),
             (commit, commit, committed),
@@ -431,7 +423,7 @@ def test_git_links_keep_streaming_the_signed_blob(git_world):
     link = _git_link(git_world, "index").json()["files"][0]
     repo = git_world.root / "repo"
     (repo / "assets" / "logo.png").write_bytes(b"newer")
-    _git(repo, "add", ".")
+    _git(git_world.root, "add", ".")
     status, _, body = call("GET", _api(link["content_url"]))
     assert status == 200
     assert body == git_world.blobs["index"][0]
@@ -558,13 +550,10 @@ def test_upload_links_validate_names_sizes_and_permissions(file_world):
     )
     assert response.status_code == 403
     expired, _ = tokens.issue_upload_token(
-        user_id=file_world.owner.id,
-        organization_id=str(file_world.org.id),
-        workspace_id=str(file_world.workspace.id),
-        directory="/workspace",
-        filename="a",
-        size=1,
-        conflict="rename",
+        tokens.LinkScope(
+            file_world.owner.id, str(file_world.org.id), str(file_world.workspace.id)
+        ),
+        tokens.UploadTarget("/workspace", "a", 1, "rename"),
         now=0,
     )
     assert call("PUT", f"/api/v1/workspace-files/upload/{expired}", body=b"x")[0] == 404
@@ -590,27 +579,23 @@ def test_thumbnails_are_tiny_blurred_jpegs_and_cached(file_world):
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 def test_thumbnails_of_jpegs_and_videos(file_world):
-    import subprocess
-
     buffer = io.BytesIO()
     Image.new("RGB", (400, 300), (30, 30, 200)).save(buffer, format="JPEG")
     (file_world.root / "photo.jpg").write_bytes(buffer.getvalue())
     for name, duration in (("clip.mp4", "3"), ("blip.mp4", "0.2")):
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-v",
-                "error",
-                "-y",
-                "-f",
-                "lavfi",
-                "-i",
-                f"testsrc=duration={duration}:size=320x180:rate=25",
-                "-pix_fmt",
-                "yuv420p",
-                str(file_world.root / name),
-            ],
-            check=True,
+        run_in_guest(
+            file_world.root,
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"testsrc=duration={duration}:size=320x180:rate=25",
+            "-pix_fmt",
+            "yuv420p",
+            f"/workspace/{name}",
         )
     links = file_world.links(
         "/workspace/photo.jpg", "/workspace/clip.mp4", "/workspace/blip.mp4"
@@ -619,7 +604,8 @@ def test_thumbnails_of_jpegs_and_videos(file_world):
         status, _, body = call("GET", _api(link["thumbnail_url"]))
         assert status == 200, path
         with Image.open(io.BytesIO(body)) as image:
-            assert image.format == "JPEG" and image.size[0] > image.size[1], path
+            assert image.format == "JPEG", path
+            assert image.size[0] > image.size[1], path
 
 
 def test_image_thumbnails_without_ffmpeg_are_rendered_by_the_backend(file_world):

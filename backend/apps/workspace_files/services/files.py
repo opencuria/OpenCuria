@@ -13,15 +13,17 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import json
 import posixpath
 import uuid
-from collections.abc import AsyncIterator, Callable
-from typing import Any
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
 
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.accounts.models import User
 from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
 from apps.runners.domain.git_validation import validate_git_args, validate_repo_path
 from apps.workspace_files.media_types import ARCHIVE_TYPE, MediaType, media_type
@@ -34,7 +36,9 @@ from apps.workspace_files.services.transfers import (
     FileLink,
     FileLinks,
     FileTransfer,
+    GuestAnswer,
     GuestStreams,
+    RunnerServiceFactory,
     UploadLink,
     UploadResult,
     bounded_body,
@@ -56,6 +60,20 @@ log = structlog.get_logger(__name__)
 #: Paths per link request (one guest call for all of them).
 MAX_LINK_PATHS = 100
 STAT_TIMEOUT = 20.0
+#: Guest metadata of one path (``type``, ``size``, ``mtime``) or ``error``.
+StatEntry = dict[str, object]
+
+
+@dataclass(frozen=True)
+class GitFileSide:
+    """One side of a file in a Git repository of the workspace.
+
+    ``revision`` is ``worktree``, ``index``, ``head`` or a commit hash.
+    """
+
+    repo_path: str
+    path: str
+    revision: str
 
 
 class WorkspaceFileService:
@@ -65,7 +83,7 @@ class WorkspaceFileService:
         self,
         *,
         accessor_factory: AccessorFactory | None = None,
-        runner_service: Callable[[], Any] | None = None,
+        runner_service: RunnerServiceFactory | None = None,
     ) -> None:
         self._runner_service = runner_service or default_runner_service
         self.streams = GuestStreams(
@@ -76,7 +94,7 @@ class WorkspaceFileService:
     # -- Authorization ------------------------------------------------------
 
     async def _authorize_user(
-        self, workspace_id: uuid.UUID, *, user: Any, organization_id: uuid.UUID
+        self, workspace_id: uuid.UUID, *, user: User, organization_id: uuid.UUID
     ) -> None:
         """Require that *user* owns the workspace in the active organization."""
         access = self._runner_service().workspace_access
@@ -108,7 +126,7 @@ class WorkspaceFileService:
         workspace_id: uuid.UUID,
         paths: list[str],
         *,
-        user: Any,
+        user: User,
         organization_id: uuid.UUID,
     ) -> FileLinks:
         """Stat *paths* in one guest call and sign a read link for each."""
@@ -124,10 +142,11 @@ class WorkspaceFileService:
             with contextlib.suppress(FileAccessError):
                 valid.append(clean_workspace_path(path))
         valid = list(dict.fromkeys(valid))
-        entries: dict[str, Any] = {}
+        entries: dict[str, object] = {}
         if valid:
             entries = await self._stat(workspace_id, valid)
         expires_at = tokens.read_link_expiry()
+        scope = _scope(user, organization_id, workspace_id)
         files: list[FileLink] = []
         for path in paths:
             try:
@@ -136,26 +155,16 @@ class WorkspaceFileService:
                 files.append(FileLink(path=str(path), name="", error="invalid_path"))
                 continue
             files.append(
-                self._link(
-                    entries.get(clean),
-                    clean,
-                    user.id,
-                    organization_id,
-                    workspace_id,
-                    expires_at,
-                    requested=str(path),
-                )
+                _link(entries.get(clean), clean, scope, expires_at, requested=str(path))
             )
         return FileLinks(files=files, expires_at=expires_at)
 
     async def git_link(
         self,
         workspace_id: uuid.UUID,
+        side: GitFileSide,
         *,
-        repo_path: str,
-        path: str,
-        revision: str,
-        user: Any,
+        user: User,
         organization_id: uuid.UUID,
     ) -> FileLinks:
         """Sign a link to one side of a file in a Git repository.
@@ -165,9 +174,9 @@ class WorkspaceFileService:
         immutable object. A side without the file links ``file_not_found``.
         """
         try:
-            repo = clean_workspace_path(validate_repo_path(repo_path))
+            repo = clean_workspace_path(validate_repo_path(side.repo_path))
             args = validate_git_args(
-                "file_content", {"path": path, "revision": revision}
+                "file_content", {"path": side.path, "revision": side.revision}
             )
         except ValueError as exc:
             raise FileAccessError(400, "invalid_path", str(exc)) from exc
@@ -185,12 +194,10 @@ class WorkspaceFileService:
         )
         entry = await self._stat_blob(workspace_id, repo, prefix + args["path"])
         expires_at = tokens.read_link_expiry()
-        link = self._link(
+        link = _link(
             entry,
             file_path,
-            user.id,
-            organization_id,
-            workspace_id,
+            _scope(user, organization_id, workspace_id),
             expires_at,
             requested=file_path,
         )
@@ -198,7 +205,7 @@ class WorkspaceFileService:
 
     async def _stat_blob(
         self, workspace_id: uuid.UUID, repo: str, name: str
-    ) -> dict[str, Any]:
+    ) -> StatEntry:
         """Return a stat entry for the Git blob *name* of *repo*."""
         accessor = await self.streams.accessor(str(workspace_id))
         try:
@@ -232,7 +239,9 @@ class WorkspaceFileService:
             503, "workspace_unavailable", "The workspace did not answer."
         )
 
-    async def _stat(self, workspace_id: uuid.UUID, paths: list[str]) -> dict[str, Any]:
+    async def _stat(
+        self, workspace_id: uuid.UUID, paths: list[str]
+    ) -> dict[str, object]:
         """Return guest metadata per path in one guest call."""
         accessor = await self.streams.accessor(str(workspace_id))
         try:
@@ -254,112 +263,25 @@ class WorkspaceFileService:
             raise FileAccessError(
                 503, "workspace_unavailable", "The workspace did not answer."
             ) from exc
-        return dict(zip(paths, entries))
-
-    @staticmethod
-    def _link(
-        entry: Any,
-        path: str,
-        user_id: int,
-        organization_id: uuid.UUID,
-        workspace_id: uuid.UUID,
-        expires_at: int,
-        *,
-        requested: str,
-    ) -> FileLink:
-        name = posixpath.basename(path) or "workspace"
-        if not isinstance(entry, dict) or entry.get("error"):
-            error = entry.get("error") if isinstance(entry, dict) else "unreadable"
-            code = GUEST_ERRORS.get(str(error), GUEST_ERRORS["unreadable"])[1]
-            return FileLink(path=requested, name=name, error=code)
-        kind_of_entry = "directory" if entry.get("type") == "directory" else "file"
-        size = int(entry.get("size") or 0) if kind_of_entry == "file" else 0
-        modified_at = int(entry.get("mtime") or 0)
-        object_id = str(entry.get("object_id") or "")
-        if object_id:
-            token = tokens.issue_blob_token(
-                user_id=user_id,
-                organization_id=str(organization_id),
-                workspace_id=str(workspace_id),
-                path=path,
-                repo=str(entry["repo"]),
-                object_id=object_id,
-                expires_at=expires_at,
-            )
-            version = object_id
-        else:
-            token = tokens.issue_read_token(
-                user_id=user_id,
-                organization_id=str(organization_id),
-                workspace_id=str(workspace_id),
-                path=path,
-                expires_at=expires_at,
-            )
-            version = f"{size}-{modified_at}"
-        if kind_of_entry == "directory":
-            archive = f"{name}.tar.gz"
-            return FileLink(
-                path=requested,
-                name=name,
-                type="directory",
-                modified_at=modified_at,
-                kind="binary",
-                mime_type=ARCHIVE_TYPE.content_type,
-                download_url=content_url(token, archive, version) + "&download=1",
-            )
-        media = media_type(name)
-        url = content_url(token, name, version)
-        return FileLink(
-            path=requested,
-            name=name,
-            type="file",
-            size=size,
-            modified_at=modified_at,
-            kind=media.kind,
-            mime_type=media.content_type.split(";")[0],
-            content_url=url,
-            download_url=url + "&download=1",
-            thumbnail_url=(
-                thumbnail_url(token, version)
-                if media.kind in ("image", "video") and size > 0 and not object_id
-                else ""
-            ),
-            object_id=object_id,
-        )
+        return dict(zip(paths, entries, strict=True))
 
     # -- Uploads ------------------------------------------------------------
 
     async def create_upload(
         self,
         workspace_id: uuid.UUID,
+        target: tokens.UploadTarget,
         *,
-        directory: str,
-        filename: str,
-        size: int,
-        conflict: tokens.UploadConflict,
-        user: Any,
+        user: User,
         organization_id: uuid.UUID,
     ) -> UploadLink:
-        """Sign an upload of exactly *size* bytes as *directory*/*filename*."""
-        target = clean_workspace_path(directory)
-        name = clean_filename(filename)
-        if not isinstance(size, int) or size < 0:
-            raise FileAccessError(400, "invalid_size", "The size is invalid.")
-        if size > transfers.FILE_TRANSFER_MAX_BYTES:
-            raise too_large(size)
-        if conflict not in ("rename", "replace"):
-            raise FileAccessError(400, "invalid_conflict", "Unknown conflict policy.")
+        """Sign an upload of exactly ``target.size`` bytes into the workspace."""
+        checked = _checked_upload(target)
         await self._authorize_user(
             workspace_id, user=user, organization_id=organization_id
         )
         token, expires_at = tokens.issue_upload_token(
-            user_id=user.id,
-            organization_id=str(organization_id),
-            workspace_id=str(workspace_id),
-            directory=target,
-            filename=name,
-            size=size,
-            conflict=conflict,
+            _scope(user, organization_id, workspace_id), checked
         )
         return UploadLink(
             upload_url=upload_url(token),
@@ -386,40 +308,7 @@ class WorkspaceFileService:
         async with self.streams.transfer_slot(claims.workspace_id):
             stream = await self.streams.open(claims.workspace_id, command)
             try:
-                received = 0
-                closed = False
-                pending = bytearray()
-
-                async def flush(final: bool) -> None:
-                    # Each send is one runner round trip: send full chunks.
-                    nonlocal closed
-                    while pending and (final or len(pending) >= chunk_size()):
-                        piece = bytes(pending[: chunk_size()])
-                        del pending[: chunk_size()]
-                        if closed:
-                            continue
-                        try:
-                            await stream.send(piece)
-                        except StreamClosedError:
-                            closed = True  # The guest refused; its answer follows.
-
-                async for chunk in body:
-                    received += len(chunk)
-                    if received > claims.size:
-                        raise FileAccessError(
-                            400, "size_mismatch", "The body is larger than announced."
-                        )
-                    pending += chunk
-                    await flush(final=False)
-                if received != claims.size:
-                    raise FileAccessError(
-                        400, "upload_incomplete", "The upload ended early."
-                    )
-                await flush(final=True)
-                if not closed:
-                    with contextlib.suppress(StreamClosedError):
-                        await stream.send_eof()
-                output = await read_all(stream, limit=8192)
+                output = await _send_upload(stream, body, claims.size)
             except BaseException:
                 # End stdin instead of killing the guest: it sees a short
                 # upload and removes its temporary file itself.
@@ -432,13 +321,12 @@ class WorkspaceFileService:
         status, _, rest = output.decode("utf-8", "replace").partition("\n")
         words = status.split()
         if len(words) == 2 and words[0] == "OK" and rest.strip():
-            path = rest.rstrip("\n")
             log.info(
                 "workspace_file_uploaded",
                 workspace_id=claims.workspace_id,
                 size=claims.size,
             )
-            return UploadResult(path=path, size=int(words[1]))
+            return UploadResult(path=rest.rstrip("\n"), size=int(words[1]))
         raise guest_error(words)
 
     # -- Downloads ----------------------------------------------------------
@@ -459,57 +347,40 @@ class WorkspaceFileService:
         """
         await self.authorize(claims)
         name = posixpath.basename(claims.path) or "workspace"
-        first, last, suffix = byte_range or (None, None, None)
+        window = guest_scripts.ReadWindow(
+            *(byte_range or (None, None, None)),
+            maximum=transfers.FILE_TRANSFER_MAX_BYTES,
+            etag=if_none_match,
+        )
         if claims.operation == "blob":
             command = guest_scripts.git_read_command(
-                claims.repo,
-                claims.object_id,
-                first=first,
-                last=last,
-                suffix=suffix,
-                maximum=transfers.FILE_TRANSFER_MAX_BYTES,
-                etag=if_none_match,
+                claims.repo, claims.object_id, window
             )
         else:
-            command = guest_scripts.read_command(
-                claims.path,
-                first=first,
-                last=last,
-                suffix=suffix,
-                maximum=transfers.FILE_TRANSFER_MAX_BYTES,
-                etag=if_none_match,
-            )
+            command = guest_scripts.read_command(claims.path, window)
         slot = self.streams.transfer_slot(claims.workspace_id)
         await slot.__aenter__()
         try:
-            stream, words, leftover = await self.streams.open_with_header(
-                claims.workspace_id, command
-            )
+            answer = await self.streams.open_with_header(claims.workspace_id, command)
             if (
-                words[:2] == ["ERR", "directory"]
+                answer.words[:2] == ["ERR", "directory"]
                 and byte_range is None
                 and claims.operation == "read"
             ):
-                await stream.aclose()
-                stream, words, leftover = await self.streams.open_with_header(
+                await answer.stream.aclose()
+                answer = await self.streams.open_with_header(
                     claims.workspace_id,
                     guest_scripts.archive_command(
                         claims.path, transfers.FILE_TRANSFER_MAX_BYTES
                     ),
                 )
-                transfer = await self._transfer(
-                    words, leftover, stream, ARCHIVE_TYPE, f"{name}.tar.gz", head
+                transfer = await _transfer(
+                    answer, ARCHIVE_TYPE, f"{name}.tar.gz", head=head
                 )
                 transfer.ranged = False
             else:
-                transfer = await self._transfer(
-                    words,
-                    leftover,
-                    stream,
-                    media_type(name),
-                    name,
-                    head,
-                    etag=claims.object_id,
+                transfer = await _transfer(
+                    answer, media_type(name), name, head=head, etag=claims.object_id
                 )
         except BaseException:
             await slot.__aexit__(None, None, None)
@@ -525,73 +396,205 @@ class WorkspaceFileService:
         transfer.close = close
         return transfer
 
-    async def _transfer(
-        self,
-        words: list[str],
-        leftover: bytes,
-        stream: WorkspaceByteStream,
-        media: MediaType,
-        filename: str,
-        head: bool,
-        *,
-        etag: str = "",
-    ) -> FileTransfer:
-        """Turn a guest header into a response and its body iterator.
-
-        The ETag is ``<size>-<mtime>`` unless the caller knows a better one
-        (a blob's object id).
-        """
-        tag = words[0] if words else ""
-        if tag == "NOTMOD" and len(words) == 3:
-            size, modified_at = int(words[1]), int(words[2])
-            await stream.aclose()
-            return FileTransfer(
-                304,
-                media,
-                filename,
-                size=size,
-                etag=etag or f"{size}-{modified_at}",
-                modified_at=modified_at,
-            )
-        if tag == "RANGE" and len(words) == 2:
-            await stream.aclose()
-            raise FileAccessError(
-                416,
-                "range_not_satisfiable",
-                "Range not satisfiable.",
-                size=int(words[1]),
-            )
-        if tag != "OK" or len(words) != 5:
-            await stream.aclose()
-            raise guest_error(words)
-        size, modified_at, first, last = (int(word) for word in words[1:])
-        transfer = FileTransfer(
-            200,
-            media,
-            filename,
-            size=size,
-            first=first,
-            last=last,
-            etag=etag or f"{size}-{modified_at}",
-            modified_at=modified_at,
-            close=stream.aclose,
-        )
-        if not head:
-            transfer.body = bounded_body(stream, leftover, transfer.length)
-        return transfer
-
     async def thumbnail(self, claims: tokens.FileLinkClaims, version: str) -> bytes:
         """Return a small blurred JPEG of an image or video (cached)."""
         await self.authorize(claims)
         return await self.thumbnails.render(claims, version)
 
 
-_service: WorkspaceFileService | None = None
+def _scope(
+    user: User, organization_id: uuid.UUID, workspace_id: uuid.UUID
+) -> tokens.LinkScope:
+    return tokens.LinkScope(
+        user_id=user.id,
+        organization_id=str(organization_id),
+        workspace_id=str(workspace_id),
+    )
 
 
+def _link(
+    entry: object,
+    path: str,
+    scope: tokens.LinkScope,
+    expires_at: int,
+    *,
+    requested: str,
+) -> FileLink:
+    """Describe one stat entry and sign the links that stream it."""
+    name = posixpath.basename(path) or "workspace"
+    if not isinstance(entry, dict) or entry.get("error"):
+        error = entry.get("error") if isinstance(entry, dict) else "unreadable"
+        code = GUEST_ERRORS.get(str(error), GUEST_ERRORS["unreadable"])[1]
+        return FileLink(path=requested, name=name, error=code)
+    kind_of_entry = "directory" if entry.get("type") == "directory" else "file"
+    size = int(entry.get("size") or 0) if kind_of_entry == "file" else 0
+    modified_at = int(entry.get("mtime") or 0)
+    object_id = str(entry.get("object_id") or "")
+    if object_id:
+        token = tokens.issue_blob_token(
+            scope,
+            path=path,
+            repo=str(entry["repo"]),
+            object_id=object_id,
+            expires_at=expires_at,
+        )
+        version = object_id
+    else:
+        token = tokens.issue_read_token(scope, path=path, expires_at=expires_at)
+        version = f"{size}-{modified_at}"
+    if kind_of_entry == "directory":
+        archive = f"{name}.tar.gz"
+        return FileLink(
+            path=requested,
+            name=name,
+            type="directory",
+            modified_at=modified_at,
+            kind="binary",
+            mime_type=ARCHIVE_TYPE.content_type,
+            download_url=content_url(token, archive, version) + "&download=1",
+        )
+    media = media_type(name)
+    url = content_url(token, name, version)
+    return FileLink(
+        path=requested,
+        name=name,
+        type="file",
+        size=size,
+        modified_at=modified_at,
+        kind=media.kind,
+        mime_type=media.content_type.split(";")[0],
+        content_url=url,
+        download_url=url + "&download=1",
+        thumbnail_url=(
+            thumbnail_url(token, version)
+            if media.kind in ("image", "video") and size > 0 and not object_id
+            else ""
+        ),
+        object_id=object_id,
+    )
+
+
+async def _transfer(
+    answer: GuestAnswer,
+    media: MediaType,
+    filename: str,
+    *,
+    head: bool,
+    etag: str = "",
+) -> FileTransfer:
+    """Turn a guest header into a response and its body iterator.
+
+    The ETag is ``<size>-<mtime>`` unless the caller knows a better one
+    (a blob's object id).
+    """
+    stream, words, leftover = answer
+    tag = words[0] if words else ""
+    if tag == "NOTMOD" and len(words) == 3:
+        size, modified_at = int(words[1]), int(words[2])
+        await stream.aclose()
+        return FileTransfer(
+            304,
+            media,
+            filename,
+            size=size,
+            etag=etag or f"{size}-{modified_at}",
+            modified_at=modified_at,
+        )
+    if tag == "RANGE" and len(words) == 2:
+        await stream.aclose()
+        raise FileAccessError(
+            416,
+            "range_not_satisfiable",
+            "Range not satisfiable.",
+            size=int(words[1]),
+        )
+    if tag != "OK" or len(words) != 5:
+        await stream.aclose()
+        raise guest_error(words)
+    size, modified_at, first, last = (int(word) for word in words[1:])
+    transfer = FileTransfer(
+        200,
+        media,
+        filename,
+        size=size,
+        first=first,
+        last=last,
+        etag=etag or f"{size}-{modified_at}",
+        modified_at=modified_at,
+        close=stream.aclose,
+    )
+    if not head:
+        transfer.body = bounded_body(stream, leftover, transfer.length)
+    return transfer
+
+
+def _checked_upload(target: tokens.UploadTarget) -> tokens.UploadTarget:
+    """Return *target* with a clean directory and name, or refuse it."""
+    directory = clean_workspace_path(target.directory)
+    filename = clean_filename(target.filename)
+    if target.size < 0:
+        raise FileAccessError(400, "invalid_size", "The size is invalid.")
+    if target.size > transfers.FILE_TRANSFER_MAX_BYTES:
+        raise too_large(target.size)
+    if target.conflict not in ("rename", "replace"):
+        raise FileAccessError(400, "invalid_conflict", "Unknown conflict policy.")
+    return tokens.UploadTarget(directory, filename, target.size, target.conflict)
+
+
+class _GuestWriter:
+    """Send an upload body in full chunks; a refusing guest stops the sends."""
+
+    def __init__(self, stream: WorkspaceByteStream) -> None:
+        self.stream = stream
+        self.closed = False
+        self.pending = bytearray()
+
+    async def write(self, chunk: bytes) -> None:
+        """Queue *chunk* and send every full chunk."""
+        self.pending += chunk
+        await self._flush(final=False)
+
+    async def finish(self) -> None:
+        """Send the rest and end the guest's stdin."""
+        await self._flush(final=True)
+        if not self.closed:
+            with contextlib.suppress(StreamClosedError):
+                await self.stream.send_eof()
+
+    async def _flush(self, *, final: bool) -> None:
+        # Each send is one runner round trip: send full chunks.
+        size = chunk_size()
+        while self.pending and (final or len(self.pending) >= size):
+            piece = bytes(self.pending[:size])
+            del self.pending[:size]
+            if self.closed:
+                continue
+            try:
+                await self.stream.send(piece)
+            except StreamClosedError:
+                self.closed = True  # The guest refused; its answer follows.
+
+
+async def _send_upload(
+    stream: WorkspaceByteStream, body: AsyncIterator[bytes], size: int
+) -> bytes:
+    """Send exactly *size* body bytes to the guest and return its answer."""
+    writer = _GuestWriter(stream)
+    received = 0
+    async for chunk in body:
+        received += len(chunk)
+        if received > size:
+            raise FileAccessError(
+                400, "size_mismatch", "The body is larger than announced."
+            )
+        await writer.write(chunk)
+    if received != size:
+        raise FileAccessError(400, "upload_incomplete", "The upload ended early.")
+    await writer.finish()
+    return await read_all(stream, limit=8192)
+
+
+@functools.cache
 def get_workspace_file_service() -> WorkspaceFileService:
     """Return the process-wide service (it owns the transfer budgets)."""
-    global _service
-    if _service is None:
-        _service = WorkspaceFileService()
-    return _service
+    return WorkspaceFileService()

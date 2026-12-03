@@ -7,6 +7,7 @@ import hashlib
 import io
 
 from django.core.cache import cache
+from PIL import Image, ImageFilter, ImageOps
 
 from apps.workspace_files.media_types import media_type
 from apps.workspace_files.services import guest_scripts, tokens
@@ -79,10 +80,9 @@ class ThumbnailRenderer:
             claims.workspace_id,
             guest_scripts.read_command(
                 claims.path,
-                first=None,
-                last=None,
-                suffix=None,
-                maximum=THUMBNAIL_IMAGE_SOURCE_MAX_BYTES,
+                guest_scripts.ReadWindow(
+                    None, None, None, THUMBNAIL_IMAGE_SOURCE_MAX_BYTES
+                ),
             ),
         )
         try:
@@ -111,8 +111,6 @@ def _thumbnail_cache_key(claims: tokens.FileLinkClaims, version: str) -> str:
 
 def render_thumbnail(source: bytes) -> bytes:
     """Return a blurred JPEG of at most :data:`THUMBNAIL_EDGE` pixels per side."""
-    from PIL import Image, ImageFilter, ImageOps
-
     with Image.open(
         io.BytesIO(source), formats=("PNG", "JPEG", "GIF", "WEBP", "BMP")
     ) as image:

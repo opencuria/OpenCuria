@@ -18,6 +18,8 @@ empty). Streaming commands answer with one header line before any payload::
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 #: Root every client-facing file operation is confined to.
 WORKSPACE_ROOT = "/workspace"
 
@@ -238,28 +240,34 @@ def stat_command(paths: list[str]) -> list[str]:
     return ["python3", "-c", _STAT, *paths]
 
 
-def read_command(
-    path: str,
-    *,
-    first: int | None,
-    last: int | None,
-    suffix: int | None,
-    maximum: int,
-    etag: str = "",
-) -> list[str]:
+@dataclass(frozen=True)
+class ReadWindow:
+    """The bytes a read streams, its size limit and the client's ETag.
+
+    ``first``/``last`` select a range, ``suffix`` the last bytes; all None
+    stream the whole file.
+    """
+
+    first: int | None
+    last: int | None
+    suffix: int | None
+    maximum: int
+    etag: str = ""
+
+    def args(self) -> list[str]:
+        """Return the window as positional script arguments."""
+        return [
+            _optional(self.first),
+            _optional(self.last),
+            _optional(self.suffix),
+            str(self.maximum),
+            self.etag or "-",
+        ]
+
+
+def read_command(path: str, window: ReadWindow) -> list[str]:
     """Return argv streaming a regular file or one byte range of it."""
-    return [
-        "sh",
-        "-c",
-        _READ,
-        "opencuria-file-read",
-        path,
-        _optional(first),
-        _optional(last),
-        _optional(suffix),
-        str(maximum),
-        etag or "-",
-    ]
+    return ["sh", "-c", _READ, "opencuria-file-read", path, *window.args()]
 
 
 def git_stat_command(repo: str, name: str) -> list[str]:
@@ -267,16 +275,7 @@ def git_stat_command(repo: str, name: str) -> list[str]:
     return ["sh", "-c", _GIT_STAT, "opencuria-git-stat", repo, name]
 
 
-def git_read_command(
-    repo: str,
-    object_id: str,
-    *,
-    first: int | None,
-    last: int | None,
-    suffix: int | None,
-    maximum: int,
-    etag: str = "",
-) -> list[str]:
+def git_read_command(repo: str, object_id: str, window: ReadWindow) -> list[str]:
     """Return argv streaming one Git blob or one byte range of it."""
     return [
         "sh",
@@ -284,11 +283,7 @@ def git_read_command(
         _GIT_READ,
         "opencuria-git-read",
         repo,
-        _optional(first),
-        _optional(last),
-        _optional(suffix),
-        str(maximum),
-        etag or "-",
+        *window.args(),
         object_id,
     ]
 

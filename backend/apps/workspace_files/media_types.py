@@ -149,16 +149,16 @@ def media_type(name: str) -> MediaType:
     ext = extension(name)
     if ext in _IMAGES:
         content_type = _IMAGES[ext]
-        return MediaType("image", content_type, content_type in _INLINE_IMAGES)
+        return MediaType("image", content_type, inline=content_type in _INLINE_IMAGES)
     if ext in _VIDEOS:
-        return MediaType("video", _VIDEOS[ext], True)
+        return MediaType("video", _VIDEOS[ext], inline=True)
     if ext in _AUDIO:
-        return MediaType("audio", _AUDIO[ext], True)
+        return MediaType("audio", _AUDIO[ext], inline=True)
     if ext == "pdf":
-        return MediaType("pdf", "application/pdf", True)
+        return MediaType("pdf", "application/pdf", inline=True)
     if ext in _TEXT:
-        return MediaType("text", "text/plain; charset=utf-8", True)
-    return MediaType("binary", "application/octet-stream", False)
+        return MediaType("text", "text/plain; charset=utf-8", inline=True)
+    return MediaType("binary", "application/octet-stream", inline=False)
 
 
-ARCHIVE_TYPE = MediaType("binary", "application/gzip", False)
+ARCHIVE_TYPE = MediaType("binary", "application/gzip", inline=False)

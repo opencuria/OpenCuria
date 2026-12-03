@@ -13,15 +13,17 @@ import contextlib
 import json
 import subprocess
 import uuid
+from collections.abc import Awaitable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
 from asgiref.sync import async_to_sync
+from asgiref.typing import ASGIReceiveEvent, ASGISendEvent, HTTPScope
 from django.test import Client
 
-from apps.accounts.models import APIKey, APIKeyPermission
+from apps.accounts.models import APIKey, APIKeyPermission, User
 from apps.accounts.tests.factories import create_user
 from apps.harness.access.base import ExecResult, StreamClosedError, WorkspaceByteStream
 from apps.organizations.models import Membership, MembershipRole, Organization
@@ -29,6 +31,8 @@ from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
 from apps.runners.tests.factories import create_workspace
+from apps.workspace_files import api as files_api
+from apps.workspace_files.realtime import file_links
 from apps.workspace_files.services import files as file_services
 from common.utils import generate_api_token, hash_token
 from common.workspace_lifecycle import WorkspaceStatus
@@ -95,17 +99,35 @@ class LocalAccessor:
         self.commands.append(command)
         return argv
 
-    async def exec_wait(self, command, workdir="/workspace", env=None, timeout=None):
+    # The accessor interface takes a timeout the fake ignores: plain methods
+    # that return the awaitable, so no coroutine has a timeout (ASYNC109).
+    def exec_wait(
+        self,
+        command: list[str],
+        workdir: str = "/workspace",
+        env: dict[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> Awaitable[ExecResult]:
+        return self._exec(list(command))
+
+    async def _exec(self, command: list[str]) -> ExecResult:
         result = await asyncio.to_thread(
-            subprocess.run, self._argv(list(command)), capture_output=True, text=True
+            subprocess.run, self._argv(command), capture_output=True, text=True
         )
         return ExecResult(result.returncode, result.stdout, result.stderr)
 
-    async def open_process(
-        self, command, workdir="/workspace", env=None, timeout=None, **_
-    ):
+    def open_process(
+        self,
+        command: list[str],
+        workdir: str = "/workspace",
+        env: dict[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> Awaitable[LocalStream]:
+        return self._open(command)
+
+    async def _open(self, command: list[str]) -> LocalStream:
         process = await asyncio.create_subprocess_exec(
-            *self._argv(list(command)),
+            *self._argv(command),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
@@ -115,11 +137,18 @@ class LocalAccessor:
         return stream
 
 
+def run_in_guest(root: Path, *argv: str) -> str:
+    """Run a setup command in the local guest (``/workspace`` is *root*)."""
+    result = async_to_sync(LocalAccessor(root)._exec)(list(argv))
+    assert result.exit_code == 0, result.stderr
+    return result.stdout.strip()
+
+
 @dataclass
 class FileWorld:
     org: Organization
-    owner: Any
-    stranger: Any
+    owner: User
+    stranger: User
     workspace: Workspace
     root: Path
     accessor: LocalAccessor
@@ -143,7 +172,9 @@ class FileWorld:
         )
         return Client(HTTP_X_API_KEY=token, HTTP_X_ORGANIZATION_ID=str(self.org.id))
 
-    def links(self, *paths: str, client: Client | None = None) -> dict:
+    def links(
+        self, *paths: str, client: Client | None = None
+    ) -> dict[str, dict[str, Any]]:
         response = (client or self.client()).post(
             f"/api/v1/workspaces/{self.workspace.id}/files/links/",
             data=json.dumps({"paths": list(paths)}),
@@ -176,7 +207,8 @@ def file_world(db, tmp_path, monkeypatch) -> FileWorld:
         return accessor
 
     service = file_services.WorkspaceFileService(accessor_factory=factory)
-    monkeypatch.setattr(file_services, "_service", service)
+    for consumer in (files_api, file_links):
+        monkeypatch.setattr(consumer, "get_workspace_file_service", lambda: service)
     return FileWorld(org, owner, stranger, workspace, root, accessor, service)
 
 
@@ -193,18 +225,25 @@ async def asgi_call(
     from apps.workspace_files.realtime.file_links import workspace_files_app
 
     path, _, query = url.partition("?")
-    scope = {
+    scope: HTTPScope = {
         "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "scheme": "http",
         "method": method,
         "path": path,
         "raw_path": path.encode(),
         "query_string": query.encode(),
+        "root_path": "",
         "headers": [
             (k.lower().encode(), v.encode()) for k, v in (headers or {}).items()
         ],
+        "client": None,
+        "server": None,
+        "extensions": None,
     }
     pieces = [body[i : i + chunk] for i in range(0, len(body), chunk)] or [b""]
-    queue: asyncio.Queue[dict] = asyncio.Queue()
+    queue: asyncio.Queue[ASGIReceiveEvent] = asyncio.Queue()
     for index, piece in enumerate(pieces):
         queue.put_nowait(
             {
@@ -218,13 +257,13 @@ async def asgi_call(
     received = bytearray()
     disconnected = asyncio.Event()
 
-    async def receive() -> dict:
+    async def receive() -> ASGIReceiveEvent:
         if not queue.empty():
             return queue.get_nowait()
         await disconnected.wait()
         return {"type": "http.disconnect"}
 
-    async def send(message: dict) -> None:
+    async def send(message: ASGISendEvent) -> None:
         nonlocal status
         if message["type"] == "http.response.start":
             status = message["status"]
