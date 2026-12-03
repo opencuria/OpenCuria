@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from typing import Protocol
 
 import structlog
 
 from apps.accounts.models import User
+from apps.credentials.domain import WorkspaceScope
 from apps.credentials.enums import SERVER_SIDE_CREDENTIAL_TYPES, CredentialType
 from apps.credentials.models import Credential, CredentialService
 from apps.credentials.oauth.tokens import oauth_credential_status
@@ -23,34 +23,6 @@ from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.utils import decrypt_value, encrypt_value, generate_ssh_keypair
 
 logger = structlog.get_logger(__name__)
-
-
-class WorkspaceRunner(Protocol):
-    """The runner field credential resolution reads: its organization."""
-
-    @property
-    def organization_id(self) -> uuid.UUID | None:
-        """The organization the runner (and so the workspace) belongs to."""
-        ...
-
-
-class CredentialWorkspace(Protocol):
-    """The workspace fields credential resolution reads."""
-
-    @property
-    def id(self) -> uuid.UUID:
-        """The workspace id its attachments are stored under."""
-        ...
-
-    @property
-    def created_by(self) -> User | None:
-        """The owner whose personal credentials the workspace may use."""
-        ...
-
-    @property
-    def runner(self) -> WorkspaceRunner:
-        """The runner whose organization owns the workspace."""
-        ...
 
 
 @dataclass
@@ -377,15 +349,19 @@ class CredentialSvc:
                 ", ".join(str(m) for m in missing),
             )
 
-        return self._resolve(credentials, user=user, org_id=org_id)
+        return self._resolve(credentials, owner_id=user.id, org_id=org_id)
 
-    def resolve_workspace_credentials(
-        self, workspace: CredentialWorkspace
-    ) -> ResolvedCredentials:
-        """Resolve ordinary credentials; reject any internal account attachment."""
-        credentials = self.list_workspace_credentials(
-            workspace.id, include_internal=True
-        )
+    def resolve_workspace_credentials(self, workspace: object) -> ResolvedCredentials:
+        """Resolve ordinary credentials; reject any internal account attachment.
+
+        *workspace* is a workspace with its runner loaded (see
+        :class:`WorkspaceScope`); its owner's and organization's credentials
+        resolve.
+        """
+        scope = WorkspaceScope.of(workspace)
+        if scope is None:
+            raise ConflictError("Workspace owner and organization are required")
+        credentials = self.list_workspace_credentials(scope.id, include_internal=True)
         if any(
             credential.service.credential_type == CredentialType.PROVIDER_SECRET
             for credential in credentials
@@ -396,39 +372,39 @@ class CredentialSvc:
         if not credentials:
             return ResolvedCredentials()
         return self._resolve(
-            credentials,
-            user=workspace.created_by,
-            org_id=workspace.runner.organization_id,
+            credentials, owner_id=scope.owner_id, org_id=scope.organization_id
         )
 
     def _resolve(
         self,
         credentials: list[Credential],
         *,
-        user: User | None,
+        owner_id: int | None,
         org_id: uuid.UUID | None,
     ) -> ResolvedCredentials:
         """Check owners, OAuth bindings and uniqueness, then decrypt the values."""
-        if org_id is None or user is None:
+        if org_id is None or owner_id is None:
             raise ConflictError("Workspace owner and organization are required")
-        self._validate_credential_ownership(credentials, user=user, org_id=org_id)
-        self._validate_oauth_bindings(credentials, user=user, org_id=org_id)
+        self._validate_credential_ownership(
+            credentials, owner_id=owner_id, org_id=org_id
+        )
+        self._validate_oauth_bindings(credentials, owner_id=owner_id, org_id=org_id)
         self.assert_unique_workspace_credentials(credentials)
         return self._build_resolved_credentials(credentials)
 
     @staticmethod
     def _validate_credential_ownership(
-        credentials: list[Credential], *, user: User, org_id: uuid.UUID
+        credentials: list[Credential], *, owner_id: int, org_id: uuid.UUID
     ) -> None:
         """Fail closed on every credential owner and organization boundary."""
         for credential in credentials:
             if credential.service.organization_id not in {None, org_id}:
                 raise NotFoundError("Credential", str(credential.id))
-            if credential.service.owner_id not in {None, user.id}:
+            if credential.service.owner_id not in {None, owner_id}:
                 raise NotFoundError("Credential", str(credential.id))
             if credential.user_id is not None:
                 if (
-                    credential.user_id != user.id
+                    credential.user_id != owner_id
                     or credential.organization_id is not None
                 ):
                     raise NotFoundError("Credential", str(credential.id))
@@ -437,7 +413,7 @@ class CredentialSvc:
 
     @staticmethod
     def _validate_oauth_bindings(
-        credentials: list[Credential], *, user: User, org_id: uuid.UUID
+        credentials: list[Credential], *, owner_id: int, org_id: uuid.UUID
     ) -> None:
         """Validate OAuth ownership and grant integrity without plugin lookups."""
         for credential in credentials:
@@ -458,7 +434,7 @@ class CredentialSvc:
                 raise ConflictError("MCP OAuth credential status is invalid")
             if credential.service.organization_id not in {None, org_id}:
                 raise NotFoundError("Credential", str(credential.id))
-            if credential.user_id is not None and credential.user_id != user.id:
+            if credential.user_id is not None and credential.user_id != owner_id:
                 raise NotFoundError("Credential", str(credential.id))
             if (
                 credential.organization_id is not None

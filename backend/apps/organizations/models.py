@@ -48,6 +48,24 @@ class Organization(models.Model):
         return self.name
 
 
+def optional_organization(
+    *, related_name: str, help_text: str
+) -> models.ForeignKey[Organization | None]:
+    """Return the key of a row an organization may own (null: global or personal).
+
+    Catalog entries such as plugins, credential services and credentials are
+    organization-owned or not; deleting the organization deletes its rows.
+    """
+    return models.ForeignKey(
+        Organization,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name=related_name,
+        help_text=help_text,
+    )
+
+
 class MembershipRole(models.TextChoices):
     """Roles a user can have within an organization."""
 

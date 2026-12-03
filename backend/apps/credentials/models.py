@@ -23,6 +23,7 @@ from django.conf import settings
 from django.db import models
 
 from apps.credentials.enums import CredentialType
+from apps.organizations.models import optional_organization
 
 if TYPE_CHECKING:
     from apps.accounts.models import User
@@ -40,13 +41,9 @@ class CredentialService(models.Model):
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization: models.ForeignKey[Organization | None] = models.ForeignKey(
-        "organizations.Organization",
-        on_delete=models.CASCADE,
-        null=True,
-        blank=True,
+    organization = optional_organization(
         related_name="credential_services",
-        help_text=("Null for global services; set for organization-owned services."),
+        help_text="Null for global services; set for organization-owned services.",
     )
     organization_id: uuid.UUID | None
     owner: models.ForeignKey[User | None] = models.ForeignKey(
@@ -169,11 +166,7 @@ class Credential(models.Model):
         ),
     )
     user_id: int | None
-    organization: models.ForeignKey[Organization | None] = models.ForeignKey(
-        "organizations.Organization",
-        on_delete=models.CASCADE,
-        null=True,
-        blank=True,
+    organization = optional_organization(
         related_name="credentials",
         help_text="Set for org credentials (mutually exclusive with user).",
     )
