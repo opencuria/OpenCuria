@@ -68,7 +68,7 @@ class LinuxDriver(
         try:
             self._enable_accessibility()
             self.atspi = AtspiBus(self._atspi_addresses())
-        except Exception as exc:  # noqa: BLE001 - X11 remains usable without AT-SPI
+        except Exception as exc:  # noqa: BLE001 -- X11 remains usable without AT-SPI
             log.warning(
                 "computer_use_accessibility_unavailable", error_type=type(exc).__name__
             )
@@ -94,7 +94,7 @@ class LinuxDriver(
                     1000,
                     None,
                 )
-        except Exception as exc:  # noqa: BLE001 - X11 remains usable without a bridge
+        except Exception as exc:  # noqa: BLE001 -- X11 remains usable without a bridge
             log.warning(
                 "computer_use_accessibility_activation_failed",
                 error_type=type(exc).__name__,
@@ -189,7 +189,7 @@ class LinuxDriver(
                     bound.mirror = None
                 try:
                     self.atspi.listen()
-                except Exception as exc:  # noqa: BLE001 - settle falls back to a fixed wait
+                except Exception as exc:  # noqa: BLE001 -- settle uses a fixed wait
                     log.warning(
                         "computer_use_events_unavailable", error_type=type(exc).__name__
                     )

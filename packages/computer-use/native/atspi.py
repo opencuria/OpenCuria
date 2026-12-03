@@ -65,7 +65,7 @@ class AtspiBus:
                 )
                 self.address = address
                 break
-            except Exception as exc:  # noqa: BLE001 - a stale address: try the next
+            except Exception as exc:  # noqa: BLE001 -- a stale address: try the next
                 failure = exc
         if self.connection is None:
             raise failure or RuntimeError("No accessibility bus")
@@ -224,7 +224,7 @@ class AtspiBus:
             ) -> None:
                 try:
                     results[index] = connection.call_finish(result).unpack()
-                except Exception as exc:  # noqa: BLE001 - returned to the caller
+                except Exception as exc:  # noqa: BLE001 -- returned to the caller
                     results[index] = exc
                 pending[0] -= 1
 
@@ -264,6 +264,6 @@ class AtspiBus:
                         1000,
                     )[0]
                 )
-            except Exception:  # noqa: BLE001 - some brokers hide credentials
+            except Exception:  # noqa: BLE001 -- some brokers hide credentials
                 self.pids[bus] = None
         return self.pids[bus]

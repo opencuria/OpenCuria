@@ -38,7 +38,7 @@ class PopupMixin:
             return []
         try:
             children = bus.call(bus_name, ROOT, ACC, "GetChildren", timeout=1000)[0]
-        except Exception:  # noqa: BLE001 - popups are optional
+        except Exception:  # noqa: BLE001 -- popups are optional
             return []
         paths = [
             path
@@ -122,7 +122,7 @@ class PopupMixin:
         assert bus is not None
         try:
             frames = bus.call(bus_name, ROOT, ACC, "GetChildren")[0]
-        except Exception:  # noqa: BLE001 - popups are optional
+        except Exception:  # noqa: BLE001 -- popups are optional
             return []
         frames = [
             path
@@ -144,7 +144,7 @@ class PopupMixin:
         found = []
         try:
             children = self.root.query_tree().children
-        except Exception:  # noqa: BLE001 - no display, no popups
+        except Exception:  # noqa: BLE001 -- no display, no popups
             return found
         for child in children:
             try:
@@ -210,14 +210,14 @@ class PopupMixin:
                 ex, ey, ew, eh = self.atspi.call(
                     ref.bus, path, COMPONENT, "GetExtents", (WINDOW,), "(u)"
                 )[0]
-            except Exception:  # noqa: BLE001 - no position to correct
+            except Exception:  # noqa: BLE001 -- no position to correct
                 return 0, 0
             for px, py, pw, ph in popups:
                 if abs(ew - pw) <= 2 and abs(eh - ph) <= 2:
                     return px - (origin_x + ex), py - (origin_y + ey)
             try:
                 parent = self.atspi.get(ref.bus, path, ACC, "Parent")
-            except Exception:  # noqa: BLE001 - top reached
+            except Exception:  # noqa: BLE001 -- top reached
                 return 0, 0
             if not parent or parent[1] in {ROOT, "/org/a11y/atspi/null"}:
                 return 0, 0

@@ -57,7 +57,7 @@ class ElementMixin:
                     (ref.bus, ref.path, ACC, "GetState", None, None),
                 ]
             )
-        except Exception as exc:  # noqa: BLE001 - reported as stale
+        except Exception as exc:  # noqa: BLE001 -- reported as stale
             raise DriverError(
                 "STALE_ELEMENT", f"Element {identifier} no longer exists"
             ) from exc
@@ -152,7 +152,7 @@ class ElementMixin:
             x, y, width, height = self.atspi.call(
                 ref.bus, ref.path, COMPONENT, "GetExtents", (kind,), "(u)"
             )[0]
-        except Exception as exc:  # noqa: BLE001 - reported as an action failure
+        except Exception as exc:  # noqa: BLE001 -- reported as an action failure
             raise DriverError(
                 "UNSUPPORTED_ACTION", "The element has no on-screen position"
             ) from exc
@@ -248,7 +248,7 @@ class ElementMixin:
         for _ in range(12):
             try:
                 parent = self.atspi.get(ref.bus, path, ACC, "Parent")
-            except Exception:  # noqa: BLE001 - top reached
+            except Exception:  # noqa: BLE001 -- top reached
                 break
             if not parent or parent[1] in {ROOT, "/org/a11y/atspi/null"}:
                 break
@@ -350,7 +350,7 @@ class ElementMixin:
             while time.monotonic() < deadline:
                 try:
                     state = _states(bus.call(ref.bus, ref.path, ACC, "GetState"))
-                except Exception as exc:  # noqa: BLE001 - transient item-view objects
+                except Exception as exc:  # noqa: BLE001 -- transient item-view objects
                     raise DriverError(
                         "STALE_ELEMENT",
                         f"{ref.role} {ref.name!r} disappeared while focusing it",

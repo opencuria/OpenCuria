@@ -87,11 +87,11 @@ async def main() -> None:
                 identifier = request["id"]
                 result = await driver.dispatch(request["op"], request.get("args") or {})
                 reply = {"id": identifier, "ok": True, "output": result}
-            except Exception as exc:  # noqa: BLE001 - bound native protocol failures
+            except Exception as exc:  # noqa: BLE001 -- bound native protocol failures
                 reply = {"id": identifier, **error_reply(exc)}
             protocol_output.write(json.dumps(reply, ensure_ascii=False) + "\n")
             protocol_output.flush()
-    except Exception as exc:  # noqa: BLE001 - keep native diagnostics on stderr
+    except Exception as exc:  # noqa: BLE001 -- keep native diagnostics on stderr
         log.error("computer_use_driver_failed", error_type=type(exc).__name__)
     finally:
         if pump is not None:

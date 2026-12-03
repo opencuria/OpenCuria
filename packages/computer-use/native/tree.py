@@ -48,7 +48,7 @@ class TreeMixin:
         bus.pump()
         try:
             apps = bus.call(REGISTRY, ROOT, ACC, "GetChildren")[0]
-        except Exception:  # noqa: BLE001 - the registry may be restarting
+        except Exception:  # noqa: BLE001 -- the registry may be restarting
             return None
         candidates = []
         for app_bus, app_path in apps[:200]:
@@ -161,7 +161,7 @@ class TreeMixin:
             return matching[0]
         try:
             listed = self._list_windows()
-        except Exception:  # noqa: BLE001 - no inventory, no guess
+        except Exception:  # noqa: BLE001 -- no inventory, no guess
             return None
         twins = sorted(
             window["id"]
@@ -185,7 +185,7 @@ class TreeMixin:
             try:
                 self.atspi.call(*bound.root, ACC, "GetRoleName", timeout=1000)
                 return bound.root
-            except Exception:  # noqa: BLE001 - rediscover a replaced frame
+            except Exception:  # noqa: BLE001 -- rediscover a replaced frame
                 bound.root = None
         bound.root = self._ax_root(self._metadata(bound.window))
         return bound.root
@@ -274,7 +274,7 @@ class TreeMixin:
             x, y, width, height = bus.call(
                 bus_name, node["path"], COMPONENT, "GetExtents", (kind,), "(u)"
             )[0]
-        except Exception:  # noqa: BLE001 - nothing visible to probe
+        except Exception:  # noqa: BLE001 -- nothing visible to probe
             return []
         if self.viewport is not None:
             vx, vy, vw, vh = self.viewport
