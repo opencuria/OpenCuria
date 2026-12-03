@@ -140,8 +140,8 @@ async def test_native_mcp_stays_direct_and_preserves_media_and_permissions(
 async def test_native_mcp_child_identity_and_replay_are_fenced(monkeypatch):
     from apps.harness.agents.definitions import get_agent
     from apps.harness.contracts.engine import RunOptions
-    from apps.harness.engines.codex.engine import CodexEngine
-    from apps.harness.tests.engines.codex.support import auth
+    from apps.harness.engines.codex.engine import CodexSession
+    from apps.harness.tests.engines.codex.support import auth, codex_engine
     from apps.harness.tools.base import ToolResult
     from apps.harness.tools.desktop import DesktopTool
 
@@ -155,7 +155,7 @@ async def test_native_mcp_child_identity_and_replay_are_fenced(monkeypatch):
     registry = extension_registry()
     tool = Probe(None)
     registry.register(tool)
-    engine = CodexEngine(tools=registry, accessor=None, auth=auth())
+    engine = codex_engine(registry, session=CodexSession(auth=auth()))
     engine.thread_id, engine.turn_id = "root-thread", "root-turn"
     engine.agent, engine.mode, engine.opts = get_agent("build"), "build", RunOptions()
     engine.model = "chatgpt/gpt-6.1-sol"

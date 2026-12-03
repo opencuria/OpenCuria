@@ -6,9 +6,9 @@ from typing import Any
 
 import pytest
 
-from apps.harness.engines.codex.engine import CodexEngine
+from apps.harness.engines.codex.engine import CodexEngine, CodexSession
 from apps.harness.providers.base import Usage
-from apps.harness.tests.engines.codex.support import auth
+from apps.harness.tests.engines.codex.support import auth, codex_engine
 from apps.harness.tools.base import ToolRegistry
 
 EngineEvents = tuple[CodexEngine, list[dict[str, Any]]]
@@ -43,7 +43,7 @@ def engine() -> EngineEvents:
     async def emit(event: dict[str, Any]) -> None:
         events.append(event)
 
-    runtime = CodexEngine(tools=ToolRegistry(), accessor=None, auth=auth(), emit=emit)
+    runtime = codex_engine(ToolRegistry(), session=CodexSession(auth=auth()), emit=emit)
     runtime.thread_id, runtime.turn_id = "thread", "turn"
     runtime.stream.usage_baseline = Usage(1000, 200, 1200)
     return runtime, events

@@ -23,7 +23,7 @@ def _is_inline_image(value: dict[str, Any]) -> bool:
     )
 
 
-def _strip(value: Any) -> Any:
+def _strip(value: object) -> object:
     """Replace inline image items with a same-schema text notice."""
     if isinstance(value, list):
         return [_strip(item) for item in value]

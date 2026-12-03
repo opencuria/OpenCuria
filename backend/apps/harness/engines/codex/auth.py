@@ -55,15 +55,14 @@ AuthRefresh = Callable[[], Awaitable[CodexAuthConfiguration]]
 
 async def refresh_codex_auth(
     auth: CodexAuthConfiguration,
-    callback: Callable[[], Awaitable[CodexAuthConfiguration]] | None,
-    previous_account_id: Any,
+    callback: AuthRefresh | None,
+    previous_account_id: object,
 ) -> CodexAuthConfiguration:
     """Answer an app-server token refresh for exactly the bound ChatGPT account."""
     if previous_account_id and previous_account_id != auth.credentials.get(
         "account_id"
     ):
         raise RuntimeError("Codex authorization account mismatch")
-    callback = callback or getattr(auth, "refresh", None)
     if auth.provider_id != "chatgpt" or callback is None:
         raise RuntimeError("Codex authorization refresh unavailable; reconnect account")
     fresh = await asyncio.wait_for(callback(), 9)
@@ -77,7 +76,7 @@ async def refresh_codex_auth(
 
 def resolve_codex_auth(
     organization_id: uuid.UUID,
-    user_id: int,
+    user_id: int | None,
     account_ids: dict[str, str] | None,
     model: str,
 ) -> CodexAuthConfiguration:

@@ -89,11 +89,12 @@ async def test_rpc_invalid_oversized_frames_fail_pending(payload):
     await rpc.close()
 
 
-async def test_rpc_timeout_never_retries():
+async def test_rpc_timeout_never_retries(monkeypatch):
+    monkeypatch.setattr(CodexProtocol, "REPLY_TIMEOUTS", {"turn/start": 0.01})
     stream = QueueStream()
     rpc = CodexProtocol(stream, lambda *_: None)
     with pytest.raises(TimeoutError):
-        await rpc.request("turn/start", {}, timeout=0.01)
+        await rpc.request("turn/start", {})
     assert stream.output.qsize() == 1
     assert rpc.failure is not None
     await rpc.close()

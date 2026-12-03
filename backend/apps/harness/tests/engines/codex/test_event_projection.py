@@ -9,8 +9,8 @@ import pytest
 from apps.harness.access.file_types import FileContent
 from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import RunOptions
-from apps.harness.engines.codex.engine import CodexEngine
-from apps.harness.tests.engines.codex.support import auth
+from apps.harness.engines.codex.engine import CodexSession
+from apps.harness.tests.engines.codex.support import auth, codex_engine
 from apps.harness.tests.fakes import TINY_PNG
 from apps.harness.tools.base import ToolRegistry
 
@@ -22,10 +22,9 @@ async def test_projection_routes_events_and_redacts_current_secrets(
 ) -> None:
     """Explicit children cannot leak to root; managed scopes keep their fallback."""
     root, child = AsyncMock(), AsyncMock()
-    engine = CodexEngine(
-        tools=ToolRegistry(),
-        accessor=None,
-        auth=auth(),
+    engine = codex_engine(
+        ToolRegistry(),
+        session=CodexSession(auth=auth()),
         emit=root,
         on_child_event=child if child_handler else None,
     )
@@ -65,10 +64,9 @@ async def test_projection_routes_events_and_redacts_current_secrets(
 async def test_projection_uses_current_run_inputs_and_replays_early_children() -> None:
     """Projection observes run setup and binds early text to the native child."""
     root, child = AsyncMock(), AsyncMock()
-    engine = CodexEngine(
-        tools=ToolRegistry(),
-        accessor=None,
-        auth=auth(),
+    engine = codex_engine(
+        ToolRegistry(),
+        session=CodexSession(auth=auth()),
         emit=root,
         on_child_event=child,
     )
@@ -126,8 +124,8 @@ async def test_projection_omits_failed_image_previews(failure: str) -> None:
     class Accessor:
         read_file_no_follow = reader
 
-    engine = CodexEngine(
-        tools=ToolRegistry(), accessor=Accessor(), auth=auth(), emit=root
+    engine = codex_engine(
+        ToolRegistry(), Accessor(), session=CodexSession(auth=auth()), emit=root
     )
     engine.agent, engine.mode, engine.opts = get_agent("build"), "build", RunOptions()
     await engine.projector.item(

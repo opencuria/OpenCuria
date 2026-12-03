@@ -18,17 +18,25 @@ from typing import Any
 import pytest
 from aiohttp import web
 
+from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.access.file_types import FileContent
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.contracts.steering import SteeringChannel
 from apps.harness.engines.codex.auth import CodexAuthConfiguration
-from apps.harness.engines.codex.engine import CodexEngine
+from apps.harness.engines.codex.engine import CodexEngine, CodexSession
 from apps.harness.engines.codex.session_store import (
     home_for,
     validate_snapshot,
 )
+from apps.harness.engines.shared.observers import (
+    BindingCallback,
+    ChildEventCallback,
+    EmitCallback,
+    EngineObservers,
+)
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.providers.base import LLMMessage
+from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolRegistry
 from apps.harness.tools.files import WriteTool
@@ -40,6 +48,28 @@ PINNED = Path(
         / ".opencuria/codex-test-runtime/package/bin/codex-app-server",
     )
 )
+
+
+def codex_engine(
+    tools: ToolRegistry,
+    accessor: WorkspaceAccessor | None = None,
+    *,
+    session: CodexSession,
+    emit: EmitCallback | None = None,
+    on_binding: BindingCallback | None = None,
+    on_child_event: ChildEventCallback | None = None,
+    evaluator: PermissionEvaluator | None = None,
+) -> CodexEngine:
+    """Build a Codex engine like the service runtime (in-memory workspace default)."""
+    return CodexEngine(
+        tools=tools,
+        accessor=FakeAccessor() if accessor is None else accessor,
+        session=session,
+        observers=EngineObservers(
+            emit=emit, on_binding=on_binding, on_child_event=on_child_event
+        ),
+        evaluator=evaluator,
+    )
 
 
 class McpWriteTool(WriteTool):
@@ -415,13 +445,12 @@ async def fixture_run(
         base_url=f"http://127.0.0.1:{port}/v1",
     )
     try:
-        engine = CodexEngine(
-            tools=registry or extension_registry(),
-            accessor=accessor,
-            auth=auth,
+        engine = codex_engine(
+            registry or extension_registry(),
+            accessor,
+            session=CodexSession(auth=auth, session_store=store),
             emit=emit,
             evaluator=evaluator,
-            session_store=store,
             on_binding=binding,
         )
         owner = asyncio.create_task(
@@ -456,16 +485,18 @@ async def fixture_run(
         result = await asyncio.wait_for(owner, 35)
         for next_agent, next_mode in [(agent, mode)] if resume else resume_modes:
             shutil.rmtree(accessor.path(home_for(session)))
-            engine = CodexEngine(
-                tools=extension_registry(),
-                accessor=accessor,
-                auth=auth,
+            engine = codex_engine(
+                extension_registry(),
+                accessor,
+                session=CodexSession(
+                    auth=auth,
+                    session_store=store,
+                    external_session_id=external,
+                    engine_state=state,
+                ),
                 emit=emit,
                 evaluator=evaluator,
-                session_store=store,
                 on_binding=binding,
-                external_session_id=external,
-                engine_state=state,
             )
             result = await asyncio.wait_for(
                 engine.run(

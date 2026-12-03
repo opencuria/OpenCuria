@@ -13,13 +13,13 @@ import pytest
 from apps.harness.access.guest import LINUX_GUEST, WINDOWS_GUEST
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex import app_server, session_store
-from apps.harness.engines.codex import engine as codex_engine
+from apps.harness.engines.codex import engine as codex_engine_module
 from apps.harness.engines.codex.configuration import runtime_settings
-from apps.harness.engines.codex.engine import CodexEngine
+from apps.harness.engines.codex.engine import CodexSession
 from apps.harness.engines.codex.events import CodexEventProjector
 from apps.harness.engines.codex.mcp_bridge import ManagedMcpBridge
 from apps.harness.engines.codex.media import image_attachments
-from apps.harness.tests.engines.codex.support import auth
+from apps.harness.tests.engines.codex.support import auth, codex_engine
 from apps.harness.tests.fakes import TINY_PNG, FakeAccessor
 from apps.harness.tools import default_tool_registry
 
@@ -92,18 +92,18 @@ def _patch_launch(monkeypatch) -> tuple[list[tuple[str, dict]], list[str]]:
         return None
 
     monkeypatch.setattr(app_server, "CodexProtocol", Protocol)
-    monkeypatch.setattr(codex_engine, "DesktopLease", _Lease)
-    monkeypatch.setattr(codex_engine, "state_action", state_action)
+    monkeypatch.setattr(codex_engine_module, "DesktopLease", _Lease)
+    monkeypatch.setattr(codex_engine_module, "state_action", state_action)
     monkeypatch.setattr(session_store, "state_action", state_action)
     monkeypatch.setattr(session_store, "materialize_skills", materialize_skills)
     return requests, configs
 
 
 async def _launch(accessor: _LaunchAccessor) -> None:
-    engine = CodexEngine(
-        tools=default_tool_registry(accessor.guest),
-        accessor=accessor,
-        auth=auth(),
+    engine = codex_engine(
+        default_tool_registry(accessor.guest),
+        accessor,
+        session=CodexSession(auth=auth()),
     )
     await engine.run(
         "Local test only.",

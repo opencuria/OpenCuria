@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Awaitable, Callable, Iterable
+import uuid
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 import structlog
+from typing_extensions import override
 
 from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.agents.definitions import AgentDefinition
-from apps.harness.contracts.engine import RunOptions
+from apps.harness.contracts.engine import PermissionCallback, RunOptions
 from apps.harness.engines.shared.shellpolicy import shell_command_is_explore_safe
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.scopes import is_permission_scope, permission_scope
@@ -20,7 +22,22 @@ from apps.harness.redaction import redact_action, redact_title
 from apps.harness.tools.base import Tool, ToolContext, ToolRegistry
 from apps.harness.tools.invocation import AuthorizedToolDispatcher, PendingToolCall
 
+from .media import dynamic_content
+
 log = structlog.get_logger(__name__)
+
+
+@runtime_checkable
+class NativeRelayTool(Protocol):
+    """A tool Codex can reach through a native MCP relay server.
+
+    MCP server tools and the desktop claim tool carry their native server and
+    original tool name; ``code_mode`` in ``omit_tools_from`` selects the relay.
+    """
+
+    native_mcp_server: str
+    original_name: str
+    annotations: dict[str, Any] | None
 
 
 def is_extension_tool(tool: Tool) -> bool:
@@ -34,13 +51,44 @@ def is_extension_tool(tool: Tool) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class ToolCallScope:
+    """The live run policy one managed tool call is dispatched under."""
+
+    agent: AgentDefinition
+    mode: str
+    opts: RunOptions
+    model: str
+    #: Tool names this thread may call (its dynamic tools and native relays).
+    allowed: set[str]
+
+
+def _tool_result(text: str) -> dict[str, Any]:
+    """Return a failed dynamic tool result carrying *text*."""
+    return {"contentItems": [{"type": "inputText", "text": text}], "success": False}
+
+
+def _redacting_permission(
+    callback: PermissionCallback, display: str, scope: str
+) -> PermissionCallback:
+    """Wrap *callback* so it only ever sees the redacted action and safe scope."""
+
+    async def safe_permission(**kwargs: str) -> str:
+        kwargs["action"] = display
+        if is_permission_scope(scope):
+            kwargs["permission_action"] = scope
+        return await callback(**kwargs)
+
+    return safe_permission
+
+
 class ManagedToolInvoker(AuthorizedToolDispatcher):
     """Adapt Codex RPC calls without requiring a native model or provider."""
 
     def __init__(
         self,
         tools: ToolRegistry,
-        accessor: WorkspaceAccessor | None,
+        accessor: WorkspaceAccessor,
         emit: Callable[[dict[str, Any]], Awaitable[None]],
         evaluator: PermissionEvaluator | None = None,
         *,
@@ -48,14 +96,16 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
     ) -> None:
         """Configure dispatch and a live secret source (including refreshed auth)."""
         super().__init__(tools=tools, accessor=accessor, emit=emit, evaluator=evaluator)
-        self._secrets = secrets or (lambda: ())
+        self._secrets: Callable[[], Iterable[str]] = secrets or (lambda: ())
         self.seen: set[str] = set()
         self.active: dict[str, str] = {}
 
+    @override
     def _permission_log_action(self, action: str) -> str:
         """Keep provider secrets out of dispatch diagnostic logs."""
         return redact_action(super()._permission_log_action(action), self._secrets())
 
+    @override
     async def _resolve_ask(
         self,
         *,
@@ -72,14 +122,6 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
         display = redact_action(action, secrets)
         scope = permission_scope(action, display)
         callback = opts.on_permission
-
-        async def safe_permission(**kwargs: Any) -> str:
-            kwargs["action"] = display
-            if is_permission_scope(scope):
-                kwargs["permission_action"] = scope
-            assert callback is not None
-            return await callback(**kwargs)
-
         return await super()._resolve_ask(
             tool_name=tool_name,
             action=scope,
@@ -87,19 +129,36 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
             call_id=call_id,
             step=step,
             doom_loop=doom_loop,
-            opts=replace(opts, on_permission=safe_permission if callback else None),
+            opts=replace(
+                opts,
+                on_permission=(
+                    _redacting_permission(callback, display, scope)
+                    if callback
+                    else None
+                ),
+            ),
         )
 
+    @override
     def _decide(
         self,
         agent: AgentDefinition,
         tool_name: str,
         action: str,
         mode: str,
-        **kwargs: Any,
+        *,
+        doom_loop: bool = False,
+        external_directory: bool = False,
     ) -> str:
         """Keep primary plan edits gated even if a caller passed the build role."""
-        decision = super()._decide(agent, tool_name, action, mode, **kwargs)
+        decision = super()._decide(
+            agent,
+            tool_name,
+            action,
+            mode,
+            doom_loop=doom_loop,
+            external_directory=external_directory,
+        )
         if (
             (agent.name == "plan" or (agent.name == "build" and mode == "plan"))
             and self._permission_key(tool_name) == "edit"
@@ -108,13 +167,34 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
             return "ask"
         return decision
 
+    async def authorize_read(
+        self, agent: AgentDefinition, path: str, mode: str, opts: RunOptions
+    ) -> bool:
+        """Apply the current read policy (asking if required) to user media."""
+        decision = self._decide(agent, "read", path, mode)
+        if decision == "allow":
+            return True
+        if decision == "deny":
+            return False
+        return await self._resolve_ask(
+            tool_name="read",
+            action=path,
+            title=f"Read {path}",
+            call_id=f"media-{uuid.uuid4()}",
+            step=1,
+            doom_loop=False,
+            opts=opts,
+        )
+
+    @override
     async def _send(self, event: dict[str, Any]) -> None:
         """Track lifecycle balance before forwarding engine events."""
         key = event.get("call_id")
-        if event.get("type") == "tool_queued":
-            self.active[key] = event.get("tool", "tool")
-        elif event.get("type") in {"tool_completed", "tool_error"}:
-            self.active.pop(key, None)
+        if isinstance(key, str):
+            if event.get("type") == "tool_queued":
+                self.active[key] = event.get("tool", "tool")
+            elif event.get("type") in {"tool_completed", "tool_error"}:
+                self.active.pop(key, None)
         await self._emit(event)
 
     async def finish_abandoned(self) -> None:
@@ -130,9 +210,7 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
                 }
             )
 
-    def schemas(
-        self, agent: AgentDefinition, mode: str, opts: RunOptions
-    ) -> list[dict[str, Any]]:
+    def schemas(self) -> list[dict[str, Any]]:
         """Register a stable ceiling; every invocation uses current permissions.
 
         A thread retains its dynamic signatures across plan/build transitions.
@@ -150,56 +228,67 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
             if is_extension_tool(tool)
         ]
 
+    def _authorized(
+        self, name: str, params: dict[str, Any], scope: ToolCallScope
+    ) -> bool:
+        """Return whether this thread may call *name* in the current run."""
+        return (
+            bool(params.get("callId"))
+            and name in scope.allowed
+            and name in {x["name"] for x in self.schemas()}
+            and not params.get("namespace")
+            and not (name == "task" and scope.opts.run_subagent is None)
+        )
+
+    def _rejection(
+        self, params: dict[str, Any], args: object, scope: ToolCallScope
+    ) -> str:
+        """Return why the run may not make this call ("" when it may)."""
+        name = str(params.get("tool") or "")
+        if not isinstance(args, dict) or not self._authorized(name, params, scope):
+            return "Tool is not authorized in the current run"
+        if scope.agent.name == "explore" and not _explore_permits(name, args):
+            return "Explore permits only read-only tools and allowlisted shell reads"
+        return ""
+
+    def _context(self, params: dict[str, Any], scope: ToolCallScope) -> ToolContext:
+        """Return the tool context of one dispatched call."""
+        accessor = self.accessor
+        if accessor is None:
+            raise RuntimeError("Codex managed tools require a workspace")
+        opts = scope.opts
+        return ToolContext(
+            session_id=opts.session_id,
+            workspace_id=opts.workspace_id,
+            accessor=accessor,
+            agent_name=scope.agent.name,
+            directory=opts.cwd,
+            depth=opts.depth,
+            max_depth=opts.max_depth,
+            model=scope.model,
+            registry=self.tools,
+            run_subagent=opts.run_subagent,
+            on_question=opts.on_question,
+            question_timeout=opts.question_timeout,
+            agent_scope=str(params.get("agentScope") or ""),
+        )
+
     async def invoke(
-        self,
-        params: dict[str, Any],
-        *,
-        agent: AgentDefinition,
-        mode: str,
-        opts: RunOptions,
-        model: str,
-        allowed: set[str],
+        self, params: dict[str, Any], scope: ToolCallScope
     ) -> dict[str, Any]:
         """Validate an RPC request and dispatch under this run's live policy."""
         name = str(params.get("tool") or "")
         call_id = str(params.get("callId") or "")
-        args = params.get("arguments")
         if call_id in self.seen:
-            return {
-                "contentItems": [
-                    {
-                        "type": "inputText",
-                        "text": (
-                            "Duplicate tool request rejected; "
-                            "original action not repeated."
-                        ),
-                    }
-                ],
-                "success": False,
-            }
+            return _tool_result(
+                "Duplicate tool request rejected; original action not repeated."
+            )
         self.seen.add(call_id)
         if len(self.seen) > 4096:
             raise RuntimeError("Codex tool count limit reached")
-        error = ""
-        if (
-            not call_id
-            or name not in allowed
-            or name not in {x["name"] for x in self.schemas(agent, mode, opts)}
-            or not isinstance(args, dict)
-            or params.get("namespace")
-            or (name == "task" and opts.run_subagent is None)
-        ):
-            error = "Tool is not authorized in the current run"
-        elif agent.name == "explore" and (
-            name in {"write", "edit", "task"}
-            or name.startswith(("mcp_", "process_"))
-            or (
-                name == "bash"
-                and not shell_command_is_explore_safe(str(args.get("command") or ""))
-            )
-        ):
-            error = "Explore permits only read-only tools and allowlisted shell reads"
-        if error:
+        args = params.get("arguments")
+        error = self._rejection(params, args, scope)
+        if error or not isinstance(args, dict):
             await self._send(
                 {
                     "type": "tool_error",
@@ -209,11 +298,9 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
                     "error": error,
                 }
             )
-            return {
-                "contentItems": [{"type": "inputText", "text": error}],
-                "success": False,
-            }
-        raw = json.dumps(args, ensure_ascii=False)
+            return _tool_result(error)
+        arguments: dict[str, Any] = args
+        raw = json.dumps(arguments, ensure_ascii=False)
         if len(raw.encode()) > 256 * 1024:
             raise ValueError("Codex tool arguments exceed limit")
         await self._send(
@@ -225,34 +312,17 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
                 "arguments": raw,
             }
         )
-        ctx = ToolContext(
-            session_id=opts.session_id,
-            workspace_id=opts.workspace_id,
-            accessor=self.accessor,
-            agent_name=agent.name,
-            directory=opts.cwd,
-            depth=opts.depth,
-            max_depth=opts.max_depth,
-            model=model,
-            registry=self.tools,
-            run_subagent=opts.run_subagent,
-            on_question=opts.on_question,
-            question_timeout=opts.question_timeout,
-            agent_scope=str(params.get("agentScope") or ""),
-        )
         outcome = await self._dispatch_tool_call(
-            call=PendingToolCall(call_id, name, args, raw),
-            ctx=ctx,
-            agent=agent,
-            mode=mode,
+            call=PendingToolCall(call_id, name, arguments, raw),
+            ctx=self._context(params, scope),
+            agent=scope.agent,
+            mode=scope.mode,
             step=1,
-            depth=opts.depth,
-            max_depth=opts.max_depth,
+            depth=scope.opts.depth,
+            max_depth=scope.opts.max_depth,
             doom_loop=False,
-            opts=opts,
+            opts=scope.opts,
         )
-        from .media import dynamic_content
-
         try:
             content = await dynamic_content(outcome.message.content)
         except ValueError as exc:
@@ -262,6 +332,15 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
                 "contentItems": [{"type": "inputText", "text": str(exc)}],
             }
         return {"contentItems": content, "success": outcome.result is not None}
+
+
+def _explore_permits(name: str, args: Mapping[str, object]) -> bool:
+    """Return whether the read-only explore agent may make this call."""
+    if name in {"write", "edit", "task"} or name.startswith(("mcp_", "process_")):
+        return False
+    return name != "bash" or shell_command_is_explore_safe(
+        str(args.get("command") or "")
+    )
 
 
 @dataclass
@@ -281,11 +360,64 @@ class CodexToolPlan:
     native_managed_tools: set[str] = field(default_factory=set)
 
 
+def _native_relay_tool(tool: Tool) -> NativeRelayTool | None:
+    """Return *tool* when Codex reaches it through a native relay MCP server."""
+    if isinstance(tool, NativeRelayTool) and "code_mode" in tool.omit_tools_from:
+        return tool
+    return None
+
+
+def _thread_dynamic(
+    current_dynamic: list[str],
+    fingerprint: str,
+    engine_state: Mapping[str, object],
+    session_id: str,
+) -> tuple[list[str], str]:
+    """Return the dynamic tools and fingerprint a resumed thread started with.
+
+    When plugins were enabled, disabled or edited since, the thread resumes
+    with that original set: tools that disappeared answer with an error,
+    tools added later arrive with the next new chat. Native relay servers
+    follow the current registry on every run.
+    """
+    stored = engine_state.get("codex_dynamic_tools")
+    thread_dynamic = (
+        [str(name) for name in stored] if isinstance(stored, list) else current_dynamic
+    )
+    if engine_state.get("codex_tools") != fingerprint:
+        log.info(
+            "codex_tool_set_changed",
+            session_id=session_id,
+            added=sorted(set(current_dynamic) - set(thread_dynamic)),
+            removed=sorted(set(thread_dynamic) - set(current_dynamic)),
+        )
+        fingerprint = str(engine_state.get("codex_tools") or fingerprint)
+    return thread_dynamic, fingerprint
+
+
+def _add_native_tool(
+    plan: CodexToolPlan, tool: NativeRelayTool, spec: dict[str, Any]
+) -> None:
+    """Serve *tool* through its native relay server in *plan*."""
+    server = tool.native_mcp_server
+    name = tool.original_name
+    plan.native_groups.setdefault(server, []).append(
+        {
+            "name": name,
+            "description": spec["description"],
+            "inputSchema": spec["inputSchema"],
+            **({"annotations": tool.annotations} if tool.annotations else {}),
+        }
+    )
+    plan.native_names.setdefault(server, {})[name] = spec["name"]
+    plan.native_managed_tools.add(f"mcp__{server}__{name}")
+
+
 def plan_tools(
     tools: ToolRegistry,
     schemas: list[dict[str, Any]],
     *,
-    engine_state: dict[str, Any],
+    engine_state: Mapping[str, object],
     resumed: bool,
     session_id: str,
 ) -> CodexToolPlan:
@@ -302,54 +434,28 @@ def plan_tools(
     fingerprint = hashlib.sha256(
         json.dumps(signatures, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
-    current_dynamic = sorted(
-        spec["name"]
-        for spec in schemas
-        if "code_mode" not in tools.get(spec["name"]).omit_tools_from
-    )
-    # A thread keeps the dynamic tools it started with. When plugins were
-    # enabled, disabled or edited since, resume with that original set:
-    # tools that disappeared answer with an error, tools added later
-    # arrive with the next new chat. Native relay servers follow the
-    # current registry on every run.
+    native = {
+        spec["name"]: _native_relay_tool(tools.get(spec["name"])) for spec in schemas
+    }
+    current_dynamic = sorted(name for name, tool in native.items() if tool is None)
     thread_dynamic = current_dynamic
     if resumed:
-        stored = engine_state.get("codex_dynamic_tools")
-        if isinstance(stored, list):
-            thread_dynamic = [str(name) for name in stored]
-        if engine_state.get("codex_tools") != fingerprint:
-            log.info(
-                "codex_tool_set_changed",
-                session_id=session_id,
-                added=sorted(set(current_dynamic) - set(thread_dynamic)),
-                removed=sorted(set(thread_dynamic) - set(current_dynamic)),
-            )
-            fingerprint = str(engine_state.get("codex_tools") or fingerprint)
+        thread_dynamic, fingerprint = _thread_dynamic(
+            current_dynamic, fingerprint, engine_state, session_id
+        )
     plan = CodexToolPlan(
         fingerprint=fingerprint,
         thread_dynamic=thread_dynamic,
         allowed={
-            spec["name"]
-            for spec in schemas
-            if spec["name"] in thread_dynamic
-            or "code_mode" in tools.get(spec["name"]).omit_tools_from
+            name
+            for name, tool in native.items()
+            if name in thread_dynamic or tool is not None
         },
     )
     for spec in schemas:
-        tool = tools.get(spec["name"])
-        if "code_mode" not in tool.omit_tools_from:
+        tool = native[spec["name"]]
+        if tool is None:
             plan.dynamic_schemas.append(spec)
-            continue
-        server = tool.native_mcp_server
-        name = tool.original_name
-        plan.native_groups.setdefault(server, []).append(
-            {
-                "name": name,
-                "description": spec["description"],
-                "inputSchema": spec["inputSchema"],
-                **({"annotations": tool.annotations} if tool.annotations else {}),
-            }
-        )
-        plan.native_names.setdefault(server, {})[name] = spec["name"]
-        plan.native_managed_tools.add(f"mcp__{server}__{name}")
+        else:
+            _add_native_tool(plan, tool, spec)
     return plan

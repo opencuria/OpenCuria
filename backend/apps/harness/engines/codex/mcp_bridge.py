@@ -8,14 +8,28 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import uuid
 from collections.abc import Awaitable, Callable
+from pathlib import PurePosixPath
 from typing import Any
 
-from apps.harness.access.base import WorkspaceAccessor
+import structlog
+
+from apps.harness.access.base import WorkspaceAccessor, WorkspaceByteStream
 from apps.harness.access.guest import guest_of
 
+log = structlog.get_logger(__name__)
+
 MAX_LINE = 8 * 1024 * 1024
+#: Name of the relay's ``mkdtemp(prefix="opencuria-mcp-")`` socket directory.
+_RELAY_DIRECTORY = re.compile(r"opencuria-mcp-[a-z0-9_]+")
+_RELAY_FAILED = {"code": -32603, "message": "Managed MCP request failed"}
+_RUN_ENDED = {"isError": True, "content": [{"type": "text", "text": "Agent run ended"}]}
+#: Dispatches one relayed call through the run's managed tool invoker.
+ManagedInvoke = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
+#: A native call's identity: thread, turn and provider call id.
+CallKey = tuple[str, str, str]
 
 # A disposable workspace process, owned by the same runner lease as Codex.
 # No project file, listening network port or provider credential is required.
@@ -76,26 +90,52 @@ while data:=connection.recv(65536):
 """
 
 
+def relay_socket_path(value: object) -> str:
+    """Validate the socket path the relay reports: ``<tmp>/<mkdtemp dir>/rpc``.
+
+    The relay creates its directory with ``tempfile.mkdtemp`` in the guest's
+    ``/tmp`` (its environment is empty); anything else, including traversal
+    segments, is rejected before the path reaches the Codex configuration.
+    """
+    text = str(value)
+    parts = PurePosixPath(text).parts
+    if (
+        len(parts) != 4
+        or parts[:2] != ("/", "tmp")
+        or _RELAY_DIRECTORY.fullmatch(parts[2]) is None
+        or parts[3] != "rpc"
+    ):
+        raise ValueError("Managed MCP relay returned an invalid socket path")
+    return text
+
+
 class ManagedMcpBridge:
     """Expose one managed server directly, retaining all dispatch gates."""
 
     def __init__(
         self,
         schemas: list[dict[str, Any]],
-        invoke: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]],
+        invoke: ManagedInvoke,
         names: dict[str, str] | None = None,
     ) -> None:
         self.schemas = schemas
         self.invoke = invoke
         self.names = names or {item["name"]: item["name"] for item in schemas}
-        self.stream = None
-        self.task: asyncio.Task | None = None
+        self.stream: WorkspaceByteStream | None = None
+        self.task: asyncio.Task[None] | None = None
         self.tail = bytearray()
+
+    @property
+    def _relay(self) -> WorkspaceByteStream:
+        """Return the started relay process stream."""
+        if self.stream is None:
+            raise RuntimeError("Managed MCP relay is not started")
+        return self.stream
 
     async def _receive(self) -> dict[str, Any]:
         """Read exactly one bounded relay message without losing buffered data."""
         while b"\n" not in self.tail:
-            chunk = await self.stream.receive()
+            chunk = await self._relay.receive()
             if not chunk:
                 raise RuntimeError("Managed MCP relay disconnected")
             self.tail.extend(chunk)
@@ -106,7 +146,7 @@ class ManagedMcpBridge:
         return json.loads(line)
 
     async def start(
-        self, accessor: WorkspaceAccessor, cwd: str, owner: dict[str, Any]
+        self, accessor: WorkspaceAccessor, cwd: str, owner: dict[str, str]
     ) -> dict[str, Any]:
         """Start the owned relay and return the native Codex MCP configuration.
 
@@ -121,9 +161,7 @@ class ManagedMcpBridge:
             process_profile="helper",
         )
         ready = await asyncio.wait_for(self._receive(), 10)
-        path = ready.get("ready", "")
-        if not isinstance(path, str) or not path.startswith("/tmp/opencuria-mcp-"):
-            raise ValueError("Managed MCP relay returned an invalid socket path")
+        path = relay_socket_path(ready.get("ready", ""))
         self.task = asyncio.create_task(self._serve())
         return {
             "command": guest_of(accessor).native_python,
@@ -145,40 +183,41 @@ class ManagedMcpBridge:
             envelope = await self._receive()
             request = envelope["request"]
             identifier = request.get("id")
-            response = None
-            if identifier is not None:
-                try:
-                    # A child-scope exit may cancel this invocation without
-                    # destroying the relay used by the parent and other agents.
-                    operation = asyncio.create_task(self._request(request))
-                    try:
-                        result = await operation
-                    except asyncio.CancelledError:
-                        if asyncio.current_task().cancelling():
-                            raise
-                        result = {
-                            "isError": True,
-                            "content": [{"type": "text", "text": "Agent run ended"}],
-                        }
-                    response = {"jsonrpc": "2.0", "id": identifier, "result": result}
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    response = {
-                        "jsonrpc": "2.0",
-                        "id": identifier,
-                        "error": {
-                            "code": -32603,
-                            "message": "Managed MCP request failed",
-                        },
-                    }
+            response = (
+                None if identifier is None else await self._respond(identifier, request)
+            )
             data = (
                 json.dumps({"id": envelope["id"], "response": response}) + "\n"
             ).encode()
             if len(data) > MAX_LINE:
                 raise ValueError("Managed MCP result exceeds limit")
             for offset in range(0, len(data), 64 * 1024):
-                await self.stream.send(data[offset : offset + 64 * 1024])
+                await self._relay.send(data[offset : offset + 64 * 1024])
+
+    async def _respond(
+        self, identifier: object, request: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Answer one JSON-RPC request; a failed request never ends the relay."""
+        try:
+            result = await self._isolated_request(request)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # Relay boundary: the parent and other agents keep using the relay.
+            log.warning("codex_managed_mcp_request_failed", exc_info=True)
+            return {"jsonrpc": "2.0", "id": identifier, "error": _RELAY_FAILED}
+        return {"jsonrpc": "2.0", "id": identifier, "result": result}
+
+    async def _isolated_request(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Run one request in its own task so a child-scope exit only ends it."""
+        operation = asyncio.create_task(self._request(request))
+        try:
+            return await operation
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if current is not None and current.cancelling():
+                raise
+            return _RUN_ENDED
 
     async def _request(self, request: dict[str, Any]) -> dict[str, Any]:
         """Keep the native MCP surface small; never expose internal tools."""
@@ -194,27 +233,30 @@ class ManagedMcpBridge:
         if method == "tools/list":
             return {"tools": self.schemas}
         if method == "tools/call":
-            params = request.get("params") or {}
-            if params.get("name") not in {item["name"] for item in self.schemas}:
-                return {
-                    "isError": True,
-                    "content": [{"type": "text", "text": "Unknown tool"}],
-                }
-            metadata = params.get("_meta") or {}
-            turn = metadata.get("x-codex-turn-metadata") or {}
-            if not isinstance(turn, dict):
-                raise ValueError("Invalid native MCP turn identity")
-            return await self.invoke(
-                {
-                    "tool": self.names[params["name"]],
-                    "arguments": params.get("arguments", {}),
-                    "callId": "mcp_" + uuid.uuid4().hex,
-                    "sourceCallId": metadata.get("callId", ""),
-                    "sourceThreadId": turn.get("thread_id", ""),
-                    "sourceTurnId": turn.get("turn_id", ""),
-                }
-            )
+            return await self._call(request.get("params") or {})
         raise ValueError("Unsupported managed MCP method")
+
+    async def _call(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Dispatch one ``tools/call`` with the native call's identity."""
+        if params.get("name") not in {item["name"] for item in self.schemas}:
+            return {
+                "isError": True,
+                "content": [{"type": "text", "text": "Unknown tool"}],
+            }
+        metadata = params.get("_meta") or {}
+        turn = metadata.get("x-codex-turn-metadata") or {}
+        if not isinstance(turn, dict):
+            raise TypeError("Invalid native MCP turn identity")
+        return await self.invoke(
+            {
+                "tool": self.names[params["name"]],
+                "arguments": params.get("arguments", {}),
+                "callId": "mcp_" + uuid.uuid4().hex,
+                "sourceCallId": metadata.get("callId", ""),
+                "sourceThreadId": turn.get("thread_id", ""),
+                "sourceTurnId": turn.get("turn_id", ""),
+            }
+        )
 
     async def close(self) -> None:
         """Cancel pending dispatch before closing the runner-owned relay stream."""
@@ -240,8 +282,8 @@ class ManagedMcpCalls:
     MAX_CONTEXTS = 4096
 
     def __init__(self) -> None:
-        self.contexts: dict[tuple[str, str, str], dict[str, Any]] = {}
-        self.used: set[tuple[str, str, str]] = set()
+        self.contexts: dict[CallKey, dict[str, str]] = {}
+        self.used: set[CallKey] = set()
         self.scopes_ready: set[str] = set()
         self.changed = asyncio.Event()
 
@@ -255,9 +297,11 @@ class ManagedMcpCalls:
         """Record a started native call of the registered *tool_name*."""
         if len(self.contexts) >= self.MAX_CONTEXTS:
             raise ValueError("Managed MCP call context limit reached")
-        self.contexts[(params.get("threadId"), params.get("turnId"), call_id)] = {
-            "threadId": params.get("threadId"),
-            "turnId": params.get("turnId"),
+        thread = str(params.get("threadId") or "")
+        turn = str(params.get("turnId") or "")
+        self.contexts[(thread, turn, call_id)] = {
+            "threadId": thread,
+            "turnId": turn,
             "tool": tool_name,
         }
         self.changed.set()
@@ -274,17 +318,9 @@ class ManagedMcpCalls:
 
     async def claim(
         self, params: dict[str, Any], root_thread: Callable[[], str]
-    ) -> dict[str, Any]:
+    ) -> dict[str, str]:
         """Return the observed context of a relayed call exactly once."""
-        source = tuple(
-            params.get(key)
-            for key in ("sourceThreadId", "sourceTurnId", "sourceCallId")
-        )
-        if any(
-            not isinstance(value, str) or not value or len(value) > 256
-            for value in source
-        ):
-            raise RuntimeError("Managed MCP request lacks native call identity")
+        source = _source_key(params)
         async with asyncio.timeout(5):
             while True:
                 context = self.contexts.get(source)
@@ -303,3 +339,15 @@ class ManagedMcpCalls:
             raise RuntimeError("Managed MCP call identity does not match its tool")
         self.used.add(source)
         return context
+
+
+def _source_key(params: dict[str, Any]) -> CallKey:
+    """Return the native identity a relayed call carries, or fail closed."""
+    thread, turn, call = (
+        params.get(key) for key in ("sourceThreadId", "sourceTurnId", "sourceCallId")
+    )
+    if not (
+        isinstance(thread, str) and isinstance(turn, str) and isinstance(call, str)
+    ) or any(not value or len(value) > 256 for value in (thread, turn, call)):
+        raise RuntimeError("Managed MCP request lacks native call identity")
+    return thread, turn, call

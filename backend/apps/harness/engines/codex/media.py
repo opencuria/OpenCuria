@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
+
+import structlog
 
 from apps.harness.access.base import WorkspaceAccessor, sanitize_harness_path
 from apps.harness.access.file_types import guess_mime_type
@@ -19,9 +22,44 @@ from apps.harness.media.context import build_user_content
 from apps.harness.media.formats import content_blocks, data_url_block
 from apps.harness.media.limits import MAX_CLAUDE_DOCUMENT_BYTES, MAX_USER_CONTENT_BYTES
 
+log = structlog.get_logger(__name__)
+
 PDF_TIMEOUT = 10
 MAX_PDF_TEXT_BYTES = 512 * 1024
 _PDF_WORKER = Path(__file__).resolve().parents[1] / "shared" / "pdf_worker.py"
+
+
+def _pdf_record_text(output: bytes) -> str:
+    """Return the text of the PDF worker's bounded JSON result."""
+    if len(output) > MAX_PDF_TEXT_BYTES * 6 + 1024:
+        raise ValueError("PDF extraction exceeded its output limit")
+    record = json.loads(output)
+    if "error" in record:
+        raise ValueError(record["error"])
+    text = record["text"]
+    if not isinstance(text, str) or len(text.encode()) > MAX_PDF_TEXT_BYTES:
+        raise ValueError("Extracted PDF exceeds the text limit")
+    return "PDF extracted text only (images and layout are not preserved):\n" + text
+
+
+async def _reap(process: asyncio.subprocess.Process) -> None:
+    """Kill and reap *process*, even while the caller is being cancelled."""
+    # wait_for cancels communicate, not the child. Always kill and reap it,
+    # including on caller cancellation; never leave a parser thread running.
+    if process.returncode is None:
+        # The process may exit between the status check and kill.
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+    reaped = asyncio.create_task(process.wait())
+    cancelled = False
+    while not reaped.done():
+        try:
+            await asyncio.shield(reaped)
+        except asyncio.CancelledError:
+            cancelled = True
+    reaped.result()
+    if cancelled:
+        raise asyncio.CancelledError
 
 
 async def _pdf_text(block: dict[str, Any]) -> str:
@@ -49,33 +87,9 @@ async def _pdf_text(block: dict[str, Any]) -> str:
             raise ValueError("PDF extraction exceeded its time limit") from None
         if process.returncode:
             raise ValueError("PDF extraction exceeded resource limits or failed")
-        if len(output) > MAX_PDF_TEXT_BYTES * 6 + 1024:
-            raise ValueError("PDF extraction exceeded its output limit")
-        record = json.loads(output)
-        if "error" in record:
-            raise ValueError(record["error"])
-        text = record["text"]
-        if not isinstance(text, str) or len(text.encode()) > MAX_PDF_TEXT_BYTES:
-            raise ValueError("Extracted PDF exceeds the text limit")
-        return "PDF extracted text only (images and layout are not preserved):\n" + text
+        return _pdf_record_text(output)
     finally:
-        # wait_for cancels communicate, not the child. Always kill and reap it,
-        # including on caller cancellation; never leave a parser thread running.
-        if process.returncode is None:
-            try:
-                process.kill()
-            except ProcessLookupError:
-                pass  # The process may exit between the status check and kill.
-        reaped = asyncio.create_task(process.wait())
-        cancelled = False
-        while not reaped.done():
-            try:
-                await asyncio.shield(reaped)
-            except asyncio.CancelledError:
-                cancelled = True
-        reaped.result()
-        if cancelled:
-            raise asyncio.CancelledError
+        await _reap(process)
 
 
 async def convert(
@@ -140,6 +154,59 @@ async def dynamic_content(
     return await convert(content_blocks(content), dynamic=True)
 
 
+_PREVIEW_MIME_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
+_MAX_PREVIEW_BYTES = 6_000_000
+
+
+def _inline_image(item: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return a generated image's inline base64 result as an attachment."""
+    encoded = item.get("result")
+    if not isinstance(encoded, str) or not encoded or len(encoded) > 8_000_000:
+        return []
+    url = encoded if encoded.startswith("data:") else "data:image/png;base64," + encoded
+    try:
+        block = data_url_block(url)
+    except ValueError:
+        return []
+    if block.get("type") != "image":
+        return []
+    return [
+        {
+            "type": "file",
+            "mime": block["source"]["media_type"],
+            "url": url,
+            "filename": "generated.png",
+        }
+    ]
+
+
+async def _workspace_image(
+    raw_path: str,
+    accessor: WorkspaceAccessor,
+    authorize_read: Callable[[str], Awaitable[bool]],
+) -> list[dict[str, Any]]:
+    """Read one authorized workspace image as an attachment."""
+    path = sanitize_harness_path(raw_path, guest_of(accessor))
+    if not path.startswith("/workspace/") or not await authorize_read(path):
+        return []
+    stored = await read_media_no_follow(accessor, path, max_size=_MAX_PREVIEW_BYTES)
+    mime = guess_mime_type(path)
+    if (
+        stored.truncated
+        or len(stored.content) > _MAX_PREVIEW_BYTES
+        or mime not in _PREVIEW_MIME_TYPES
+    ):
+        return []
+    return [
+        {
+            "type": "file",
+            "mime": mime,
+            "filename": path.rsplit("/", 1)[-1],
+            "url": f"data:{mime};base64," + base64.b64encode(stored.content).decode(),
+        }
+    ]
+
+
 async def image_attachments(
     item: dict[str, Any],
     *,
@@ -151,50 +218,12 @@ async def image_attachments(
         return []
     raw_path = item.get("savedPath") or item.get("path")
     if not raw_path:
-        encoded = item.get("result")
-        if not isinstance(encoded, str) or not encoded or len(encoded) > 8_000_000:
-            return []
-        url = (
-            encoded
-            if encoded.startswith("data:")
-            else "data:image/png;base64," + encoded
-        )
-        try:
-            block = data_url_block(url)
-        except ValueError:
-            return []
-        if block.get("type") != "image":
-            return []
-        return [
-            {
-                "type": "file",
-                "mime": block["source"]["media_type"],
-                "url": url,
-                "filename": "generated.png",
-            }
-        ]
+        return _inline_image(item)
     if not accessor:
         return []
     try:
-        path = sanitize_harness_path(raw_path, guest_of(accessor))
-        if not path.startswith("/workspace/"):
-            return []
-        if not await authorize_read(path):
-            return []
-        stored = await read_media_no_follow(accessor, path, max_size=6_000_000)
-        mime = guess_mime_type(path)
-        if stored.truncated or len(stored.content) > 6_000_000:
-            return []
-        if mime not in {"image/png", "image/jpeg", "image/gif", "image/webp"}:
-            return []
-        return [
-            {
-                "type": "file",
-                "mime": mime,
-                "filename": path.rsplit("/", 1)[-1],
-                "url": f"data:{mime};base64,"
-                + base64.b64encode(stored.content).decode(),
-            }
-        ]
+        return await _workspace_image(str(raw_path), accessor, authorize_read)
     except Exception:
-        return []  # A missing preview must not fail an already executed tool.
+        # A missing preview must not fail an already executed tool.
+        log.info("codex_image_preview_unavailable", exc_info=True)
+        return []

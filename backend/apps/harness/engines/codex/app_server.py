@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
 from typing import Any
+
+import structlog
 
 from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.computer_use.desktop_leases import DesktopLease
 
 from .auth import CodexAuthConfiguration
-from .mcp_bridge import ManagedMcpBridge
-from .protocol import CodexProtocol
+from .mcp_bridge import ManagedInvoke, ManagedMcpBridge
+from .protocol import CodexProtocol, CodexStream, ServerRequestHandler
 from .tools import CodexToolPlan
 
-ServerRequest = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
+log = structlog.get_logger(__name__)
 
 
 class CodexAppServer:
@@ -24,23 +25,20 @@ class CodexAppServer:
         self,
         accessor: WorkspaceAccessor,
         lease: DesktopLease,
-        server_request: ServerRequest,
+        server_request: ServerRequestHandler,
     ) -> None:
         self.accessor = accessor
         self.lease = lease
         self.server_request = server_request
-        self.stream: Any = None
+        self.stream: CodexStream | None = None
         self.rpc: CodexProtocol | None = None
         self.bridges: list[ManagedMcpBridge] = []
 
     async def start_relays(
-        self,
-        plan: CodexToolPlan,
-        invoke: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]],
-        cwd: str,
-        settings: dict[str, Any],
-    ) -> None:
-        """Start one relay per native MCP server and add it to *settings*."""
+        self, plan: CodexToolPlan, invoke: ManagedInvoke, cwd: str
+    ) -> dict[str, dict[str, Any]]:
+        """Start one relay per native MCP server; return their Codex settings."""
+        settings: dict[str, dict[str, Any]] = {}
         for server, server_schemas in plan.native_groups.items():
             bridge = ManagedMcpBridge(
                 server_schemas, invoke, names=plan.native_names[server]
@@ -49,6 +47,7 @@ class CodexAppServer:
             settings[f"mcp_servers.{server}"] = await bridge.start(
                 self.accessor, cwd, self.lease.owner
             )
+        return settings
 
     async def launch(
         self,
@@ -74,9 +73,7 @@ class CodexAppServer:
         )
         await rpc.send({"method": "initialized"})
         if auth.provider_id == "chatgpt":
-            login = await rpc.request(
-                "account/login/start", auth.login_data, timeout=10
-            )
+            login = await rpc.request("account/login/start", auth.login_data)
             if login.get("type") != "chatgptAuthTokens":
                 raise RuntimeError("Codex rejected external ChatGPT authorization")
         return rpc
@@ -94,10 +91,13 @@ class CodexAppServer:
             elif self.stream:
                 await asyncio.wait_for(self.stream.aclose(), 15)
         except Exception as exc:
+            # Teardown boundary: the relays still close; the caller decides.
+            log.warning("codex_process_close_failed", exc_info=True)
             error = exc
         for bridge in reversed(self.bridges):
             try:
                 await bridge.close()
             except Exception as exc:
+                log.warning("codex_relay_close_failed", exc_info=True)
                 error = error or exc
         return error

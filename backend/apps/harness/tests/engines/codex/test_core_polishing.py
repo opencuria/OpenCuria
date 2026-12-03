@@ -16,12 +16,13 @@ from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex import media
 from apps.harness.engines.codex.session_store import CodexSessionStore, home_for
-from apps.harness.engines.codex.tools import ManagedToolInvoker
+from apps.harness.engines.codex.tools import ManagedToolInvoker, ToolCallScope
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.scopes import permission_scope_matches
 from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
 from apps.harness.tests.engines.codex.support import snapshot
+from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.invocation import AuthorizedToolDispatcher
 
@@ -145,11 +146,9 @@ async def test_pdf_timeout_and_cancellation_reap_parser(
 
 async def test_stable_ceiling_dispatch_uses_live_role_depth_and_policy() -> None:
     """Stored primary signatures cannot bypass role, depth or global decisions."""
-    invoker = ManagedToolInvoker(default_tool_registry(), None, drop_event)
+    invoker = ManagedToolInvoker(default_tool_registry(), FakeAccessor(), drop_event)
     opts = RunOptions()
-    signatures = invoker.schemas(get_agent("plan"), "plan", opts)
-    assert signatures == invoker.schemas(get_agent("build"), "build", opts)
-    assert signatures == invoker.schemas(get_agent("plan"), "plan", opts)
+    signatures = invoker.schemas()
     assert issubclass(HarnessRunner, AuthorizedToolDispatcher)
     allowed = {x["name"] for x in signatures}
     requests = []
@@ -165,11 +164,13 @@ async def test_stable_ceiling_dispatch_uses_live_role_depth_and_policy() -> None
             "callId": "primary-plan",
             "arguments": {"path": "/workspace/a", "content": "x"},
         },
-        agent=get_agent("build"),
-        mode="plan",
-        opts=opts,
-        model="model",
-        allowed=allowed,
+        ToolCallScope(
+            agent=get_agent("build"),
+            mode="plan",
+            opts=opts,
+            model="model",
+            allowed=allowed,
+        ),
     )
     assert result["success"] is False
     assert requests == []
@@ -183,21 +184,25 @@ async def test_stable_ceiling_dispatch_uses_live_role_depth_and_policy() -> None
     for name, args in [("task", {}), ("todowrite", {})]:
         result = await invoker.invoke(
             {"tool": name, "callId": name, "arguments": args},
-            agent=get_agent("general"),
-            mode="plan",
-            opts=opts,
-            model="model",
-            allowed=allowed,
+            ToolCallScope(
+                agent=get_agent("general"),
+                mode="plan",
+                opts=opts,
+                model="model",
+                allowed=allowed,
+            ),
         )
         assert result["success"] is False
     invoker.evaluator = PermissionEvaluator(global_rules={"read": "deny"})
     result = await invoker.invoke(
         {"tool": "read", "callId": "global", "arguments": {"path": "/workspace/a"}},
-        agent=get_agent("build"),
-        mode="build",
-        opts=opts,
-        model="model",
-        allowed=allowed,
+        ToolCallScope(
+            agent=get_agent("build"),
+            mode="build",
+            opts=opts,
+            model="model",
+            allowed=allowed,
+        ),
     )
     assert result["success"] is False
 
@@ -207,7 +212,7 @@ async def test_permission_secret_projection_keeps_exact_action_scope() -> None:
     secrets = ["current-private-token"]
     invoker = ManagedToolInvoker(
         default_tool_registry(),
-        None,
+        FakeAccessor(),
         drop_event,
         secrets=lambda: secrets,
     )
@@ -307,20 +312,21 @@ async def test_changed_registry_resumes_with_the_thread_tool_set() -> None:
     later are not authorized in it, and the run proceeds to launch (here it
     stops at the missing accessor instead of a fork error).
     """
-    from apps.harness.engines.codex.engine import CodexEngine
-    from apps.harness.tests.engines.codex.support import auth
+    from apps.harness.engines.codex.engine import CodexSession
+    from apps.harness.tests.engines.codex.support import auth, codex_engine
 
-    engine = CodexEngine(
-        tools=default_tool_registry(),
-        accessor=None,
-        auth=auth("openrouter"),
-        external_session_id=str(uuid.uuid4()),
-        engine_state={
-            "codex_tools": "old-plugin-schema-fingerprint",
-            "codex_dynamic_tools": ["question"],
-        },
+    engine = codex_engine(
+        default_tool_registry(),
+        session=CodexSession(
+            auth=auth("openrouter"),
+            external_session_id=str(uuid.uuid4()),
+            engine_state={
+                "codex_tools": "old-plugin-schema-fingerprint",
+                "codex_dynamic_tools": ["question"],
+            },
+        ),
     )
-    with pytest.raises(AttributeError, match="ensure_runtime_artifact"):
+    with pytest.raises(NotImplementedError, match="runtime artifacts"):
         await engine.run(
             "Continue",
             "build",
@@ -379,11 +385,13 @@ async def test_explore_never_exposes_duplicate_managed_bash() -> None:
             "callId": "safe-shell",
             "arguments": {"command": "ls /workspace"},
         },
-        agent=get_agent("explore"),
-        mode="plan",
-        opts=RunOptions(),
-        model="model",
-        allowed={"bash"},
+        ToolCallScope(
+            agent=get_agent("explore"),
+            mode="plan",
+            opts=RunOptions(),
+            model="model",
+            allowed={"bash"},
+        ),
     )
     assert result["success"] is False
     assert "not authorized" in str(result)

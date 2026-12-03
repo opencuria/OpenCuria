@@ -16,7 +16,7 @@ from apps.harness.tools.base import ToolRegistry
 
 from .claude.engine import ClaudeEngine, ClaudeSession
 from .codex.auth import AuthRefresh, CodexAuthConfiguration
-from .codex.engine import CodexEngine
+from .codex.engine import CodexEngine, CodexSession
 from .codex.session_store import CodexSessionStore
 from .shared.observers import (
     BindingCallback,
@@ -33,13 +33,13 @@ class _EngineOptions(TypedDict, total=False):
     """Ports every engine accepts."""
 
     tools: Required[ToolRegistry]
-    accessor: WorkspaceAccessor
     emit: EmitCallback | None
 
 
 class NativeEngineOptions(_EngineOptions, total=False):
-    """Options of the built-in harness loop."""
+    """Options of the built-in harness loop (the workspace is optional)."""
 
+    accessor: WorkspaceAccessor
     model_resolver: Required[ModelResolver]
     chat_options: ChatOptions | None
 
@@ -47,6 +47,7 @@ class NativeEngineOptions(_EngineOptions, total=False):
 class _ExternalEngineOptions(_EngineOptions, total=False):
     """Options of the CLI engines that continue an external transcript."""
 
+    accessor: Required[WorkspaceAccessor]
     external_session_id: str
     engine_state: Mapping[str, object] | None
     on_binding: BindingCallback | None
@@ -114,17 +115,16 @@ def _create_codex_engine(**options: Unpack[CodexEngineOptions]) -> HarnessEngine
     return CodexEngine(
         tools=options["tools"],
         accessor=options["accessor"],
-        emit=options.get("emit"),
-        auth=options["auth"],
-        refresh_auth=options.get("refresh_auth"),
-        external_session_id=options.get("external_session_id", ""),
-        engine_state=dict(options.get("engine_state") or {}),
-        session_store=options.get("session_store"),
-        on_binding=options.get("on_binding"),
-        on_child_event=options.get("on_child_event"),
-        on_owner=options.get("on_owner"),
+        session=CodexSession(
+            auth=options["auth"],
+            refresh_auth=options.get("refresh_auth"),
+            external_session_id=options.get("external_session_id", ""),
+            engine_state=options.get("engine_state"),
+            session_store=options.get("session_store"),
+            effort=options.get("effort", "low"),
+        ),
+        observers=_observers(options),
         evaluator=options.get("evaluator"),
-        effort=options.get("effort", "low"),
     )
 
 

@@ -16,7 +16,7 @@ from apps.harness.access.guest import LINUX_GUEST
 from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex.configuration import runtime_settings
-from apps.harness.engines.codex.engine import CodexEngine
+from apps.harness.engines.codex.engine import CodexSession
 from apps.harness.engines.codex.media import image_attachments
 from apps.harness.engines.codex.session_store import (
     capture,
@@ -28,8 +28,13 @@ from apps.harness.engines.codex.session_store import (
 from apps.harness.engines.codex.tools import ManagedToolInvoker
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.prompts.opencuria import opencuria_context
-from apps.harness.tests.engines.codex.support import LocalAccessor, auth, fixture_run
-from apps.harness.tests.fakes import TINY_PNG
+from apps.harness.tests.engines.codex.support import (
+    LocalAccessor,
+    auth,
+    codex_engine,
+    fixture_run,
+)
+from apps.harness.tests.fakes import TINY_PNG, FakeAccessor
 from apps.harness.tools import default_tool_registry
 
 
@@ -50,16 +55,13 @@ def test_codex_keeps_native_capabilities_and_small_stable_extension_surface() ->
         "features.skip_host_skill_discovery",
     ):
         assert key not in settings
-    invoker = ManagedToolInvoker(default_tool_registry(), None, lambda _: None)
-    names = {
-        x["name"] for x in invoker.schemas(get_agent("build"), "build", RunOptions())
-    }
+    invoker = ManagedToolInvoker(
+        default_tool_registry(), FakeAccessor(), lambda _: None
+    )
+    names = {x["name"] for x in invoker.schemas()}
     assert names == {"question", "todowrite"} | {
         x.name for x in default_tool_registry().list() if x.name.startswith("process_")
     }
-    assert invoker.schemas(get_agent("plan"), "plan", RunOptions()) == invoker.schemas(
-        get_agent("build"), "build", RunOptions()
-    )
 
 
 async def test_real_runtime_retains_native_base_prompt_search_and_delegation(tmp_path):
@@ -127,8 +129,8 @@ async def test_native_items_keep_payloads_errors_and_unknown_tools(tmp_path):
     async def emit(event):
         events.append(event)
 
-    engine = CodexEngine(
-        tools=default_tool_registry(), accessor=None, auth=auth(), emit=emit
+    engine = codex_engine(
+        default_tool_registry(), session=CodexSession(auth=auth()), emit=emit
     )
     items = [
         {
@@ -192,8 +194,11 @@ async def test_image_generation_enriches_prompt_and_uses_authorized_no_follow_me
     async def emit(event):
         events.append(event)
 
-    engine = CodexEngine(
-        tools=default_tool_registry(), accessor=Accessor(), auth=auth(), emit=emit
+    engine = codex_engine(
+        default_tool_registry(),
+        Accessor(),
+        session=CodexSession(auth=auth()),
+        emit=emit,
     )
     engine.agent, engine.mode, engine.opts = get_agent("build"), "build", RunOptions()
     item = {
@@ -298,10 +303,9 @@ async def test_native_child_dynamic_tools_use_child_policy_and_timeline():
     async def emit_child(parent, event):
         child.append((parent, event))
 
-    engine = CodexEngine(
-        tools=default_tool_registry(),
-        accessor=None,
-        auth=auth(),
+    engine = codex_engine(
+        default_tool_registry(),
+        session=CodexSession(auth=auth()),
         emit=emit,
         on_child_event=emit_child,
     )
@@ -336,7 +340,7 @@ async def test_native_child_dynamic_tools_use_child_policy_and_timeline():
 
 
 async def test_inline_generated_image_is_bounded_and_not_a_remote_url():
-    engine = CodexEngine(tools=default_tool_registry(), accessor=None, auth=auth())
+    engine = codex_engine(default_tool_registry(), session=CodexSession(auth=auth()))
     encoded = base64.b64encode(TINY_PNG).decode()
     result = await image_attachments(
         {"type": "imageGeneration", "result": encoded},

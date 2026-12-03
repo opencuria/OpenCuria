@@ -41,6 +41,7 @@ from apps.harness.engines.catalog import (
     resolve_claude_sdk_model,
 )
 from apps.harness.engines.shared.observers import EngineObservers
+from apps.harness.engines.shared.tasks import cancel_current_task
 from apps.harness.mcp_client.scopes import close_desktop_agent_scope
 from apps.harness.permissions.evaluator import DEFAULT_GLOBAL_RULES, PermissionEvaluator
 from apps.harness.prompts.composer import ComposedPrompt
@@ -561,17 +562,11 @@ class ClaudeEngine(
         self, process: _RunProcess, scope: _RunScope, launch: _Launch
     ) -> ClaudeSDKClient:
         """Reserve the agent lease, start the CLI and connect the SDK client."""
-        owner_task = asyncio.current_task()
-
-        def cancel_owner() -> None:
-            if owner_task is not None:
-                owner_task.cancel()
-
         lease = process.lease = DesktopLease(
             self.accessor,
             kind="agent",
             owner_id=launch.files.directory,
-            on_failure=cancel_owner if owner_task else None,
+            on_failure=cancel_current_task(),
         )
         await lease.reserve()
         await self._notify_owner(lease, "reserved")

@@ -13,15 +13,21 @@ from asgiref.sync import async_to_sync
 from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex.auth import CodexAuthConfiguration
-from apps.harness.engines.codex.engine import CodexEngine
+from apps.harness.engines.codex.engine import CodexSession
 from apps.harness.engines.codex.protocol import CodexProtocol, CodexProtocolError
 from apps.harness.engines.codex.session_store import (
     CodexSessionStore,
     home_for,
     validate_snapshot,
 )
-from apps.harness.engines.codex.tools import ManagedToolInvoker
-from apps.harness.tests.engines.codex.support import QueueStream, auth, snapshot
+from apps.harness.engines.codex.tools import ManagedToolInvoker, ToolCallScope
+from apps.harness.tests.engines.codex.support import (
+    QueueStream,
+    auth,
+    codex_engine,
+    snapshot,
+)
+from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolRegistry
 
@@ -41,11 +47,9 @@ async def test_refresh_is_exact_account_bounded_and_private():
     async def emit(event):
         events.append(event)
 
-    engine = CodexEngine(
-        tools=ToolRegistry(),
-        accessor=None,
-        auth=original,
-        refresh_auth=refresh,
+    engine = codex_engine(
+        ToolRegistry(),
+        session=CodexSession(auth=original, refresh_auth=refresh),
         emit=emit,
     )
     response = await engine._server_request("account/chatgptAuthTokens/refresh", {})
@@ -68,7 +72,7 @@ async def test_refresh_is_exact_account_bounded_and_private():
 
 
 async def test_refresh_and_stale_tool_requests_deny_without_callback():
-    engine = CodexEngine(tools=ToolRegistry(), accessor=None, auth=auth())
+    engine = codex_engine(ToolRegistry(), session=CodexSession(auth=auth()))
     with pytest.raises(RuntimeError, match="refresh unavailable"):
         await engine._server_request("account/chatgptAuthTokens/refresh", {})
     engine.turn_ready.set()
@@ -93,10 +97,9 @@ async def test_stop_drain_only_tolerates_timeline_cancellation(
     async def reject(*args):
         raise failure()
 
-    engine = CodexEngine(
-        tools=ToolRegistry(),
-        accessor=None,
-        auth=auth(),
+    engine = codex_engine(
+        ToolRegistry(),
+        session=CodexSession(auth=auth()),
         emit=reject,
         on_child_event=reject,
     )
@@ -116,7 +119,7 @@ async def test_stop_drain_still_propagates_its_own_task_cancellation():
         entered.set()
         await asyncio.Event().wait()
 
-    engine = CodexEngine(tools=ToolRegistry(), accessor=None, auth=auth(), emit=emit)
+    engine = codex_engine(ToolRegistry(), session=CodexSession(auth=auth()), emit=emit)
     engine._stopping = True
     task = asyncio.create_task(engine._send({"type": "step_finish"}))
     await asyncio.wait_for(entered.wait(), 1)
@@ -158,11 +161,12 @@ async def test_rpc_cancellation_fails_other_requests_and_drains_tasks():
 
 
 async def test_dirty_checkpoint_never_launches_or_restores():
-    engine = CodexEngine(
-        tools=ToolRegistry(),
-        accessor=None,
-        auth=auth("openrouter"),
-        engine_state={"provider_id": "openrouter", "codex_dirty": True},
+    engine = codex_engine(
+        ToolRegistry(),
+        session=CodexSession(
+            auth=auth("openrouter"),
+            engine_state={"provider_id": "openrouter", "codex_dirty": True},
+        ),
     )
     with pytest.raises(RuntimeError, match="fork or start"):
         await engine.run(
@@ -180,7 +184,7 @@ async def test_explore_denies_delegation_and_unsafe_shell_even_if_forced():
     async def emit(event):
         events.append(event)
 
-    invoker = ManagedToolInvoker(default_tool_registry(), None, emit)
+    invoker = ManagedToolInvoker(default_tool_registry(), FakeAccessor(), emit)
     opts = RunOptions(session_id=str(uuid.uuid4()))
     for index, (name, args) in enumerate(
         [
@@ -194,11 +198,13 @@ async def test_explore_denies_delegation_and_unsafe_shell_even_if_forced():
     ):
         result = await invoker.invoke(
             {"tool": name, "callId": str(index), "arguments": args},
-            agent=get_agent("explore"),
-            mode="build",
-            opts=opts,
-            model="openrouter/test/model",
-            allowed={name},
+            ToolCallScope(
+                agent=get_agent("explore"),
+                mode="build",
+                opts=opts,
+                model="openrouter/test/model",
+                allowed={name},
+            ),
         )
         assert result["success"] is False
     assert all(e["type"] == "tool_error" for e in events)
@@ -210,7 +216,7 @@ async def test_snapshot_authoritative_text_ignores_stale_and_duplicate_completio
     async def emit(event):
         events.append(event)
 
-    engine = CodexEngine(tools=ToolRegistry(), accessor=None, auth=auth(), emit=emit)
+    engine = codex_engine(ToolRegistry(), session=CodexSession(auth=auth()), emit=emit)
     engine.thread_id, engine.turn_id = "thread", "turn"
     engine.opts = RunOptions()
     item = {"type": "agentMessage", "id": "message", "text": "Hello world"}
@@ -333,7 +339,7 @@ async def test_steering_delivery_waits_for_upstream_ack_and_keeps_rejection_pend
 
     channel = SteeringChannel(deliver)
     first = channel.submit("accepted message")
-    engine = CodexEngine(tools=ToolRegistry(), accessor=None, auth=auth())
+    engine = codex_engine(ToolRegistry(), session=CodexSession(auth=auth()))
     engine.opts = RunOptions(steering=channel)
     engine.thread_id, engine.turn_id = "thread", "turn"
     started, allow = asyncio.Event(), asyncio.Event()
