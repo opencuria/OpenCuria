@@ -5,7 +5,7 @@
 -->
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { ChevronDown, Key, Pencil, Plus, Trash2, X } from '@lucide/vue'
+import { Key, Plus, X } from '@lucide/vue'
 import {
   addWindowsProductKey,
   deleteWindowsProductKey,
@@ -16,9 +16,7 @@ import {
 } from '@/services/licensing.api'
 import { useAuthStore } from '@/stores/auth'
 import { useAutosave } from '@/composables/useAutosave'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
   Dialog,
   DialogBody,
@@ -37,14 +35,13 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import AutosaveStatus from './AutosaveStatus.vue'
-import SettingsRow from './SettingsRow.vue'
 import SettingsSection from './SettingsSection.vue'
 import WindowsProductKeyDialog from './WindowsProductKeyDialog.vue'
-import { windowsActivationLabel } from '@opencuria/chat-core/windowsLicense'
+import WindowsProductKeyRow from './WindowsProductKeyRow.vue'
 import type {
   WindowsLicenseMode,
   WindowsLicenseUsage,
@@ -191,7 +188,9 @@ const autosave = useAutosave({
     const input = { ...changes.value }
     if (!Object.keys(input).length) return
     const sent = formSnapshot()
-    const updated = await updateWindowsLicensing(activeOrganizationId.value!, input)
+    const organizationId = activeOrganizationId.value
+    if (!organizationId) return
+    const updated = await updateWindowsLicensing(organizationId, input)
     if (!isCurrent()) return
     licensing.value = updated
     // Take server normalization (e.g. a trimmed host) unless the form changed meanwhile.
@@ -308,10 +307,6 @@ async function setLicensed(userId: string, licensed: boolean): Promise<void> {
   } finally {
     memberBusy.value = null
   }
-}
-
-function keyTitle(key: WindowsProductKey): string {
-  return key.label || 'Product key'
 }
 </script>
 
@@ -484,76 +479,13 @@ function keyTitle(key: WindowsProductKey): string {
           <div
             class="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card"
           >
-            <SettingsRow v-for="key in keys" :key="key.id" :data-testid="`windows-key-${key.id}`">
-              <template #icon><Key :size="16" /></template>
-              <div class="min-w-0 space-y-0.5">
-                <div class="truncate text-sm font-medium">{{ keyTitle(key) }}</div>
-                <div class="font-mono text-xs text-muted-foreground">…{{ key.key_suffix }}</div>
-              </div>
-              <template #badges>
-                <Badge variant="outline" :title="`${key.used_seats} of ${key.seats} seats used`">
-                  {{ key.used_seats }}/{{ key.seats }}
-                </Badge>
-              </template>
-              <template #actions>
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  :aria-label="`Edit ${keyTitle(key)}`"
-                  :data-testid="`windows-key-edit-${key.id}`"
-                  @click="openKeyDialog(key)"
-                >
-                  <Pencil />
-                </Button>
-                <Tooltip :disabled="key.used_seats === 0">
-                  <TooltipTrigger as-child>
-                    <span class="inline-flex">
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        :aria-label="`Delete ${keyTitle(key)}`"
-                        :disabled="key.used_seats > 0"
-                        :data-testid="`windows-key-delete-${key.id}`"
-                        @click="askDelete(key)"
-                      >
-                        <Trash2 />
-                      </Button>
-                    </span>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    In use by {{ key.used_seats }} workspace{{ key.used_seats === 1 ? '' : 's' }}
-                  </TooltipContent>
-                </Tooltip>
-              </template>
-              <template v-if="key.assignments.length" #detail>
-                <Collapsible>
-                  <CollapsibleTrigger
-                    class="group inline-flex items-center gap-1 rounded-sm text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-                    :data-testid="`windows-key-assignments-${key.id}`"
-                  >
-                    {{ key.assignments.length }} assigned
-                    <ChevronDown
-                      class="size-3.5 transition-transform group-data-[state=open]:rotate-180"
-                      aria-hidden="true"
-                    />
-                  </CollapsibleTrigger>
-                  <CollapsibleContent>
-                    <ul class="mt-2 space-y-1 text-xs">
-                      <li
-                        v-for="(assignment, index) in key.assignments"
-                        :key="index"
-                        class="flex items-center justify-between gap-3"
-                      >
-                        <span class="min-w-0 truncate">{{ assignment.owner_label }}</span>
-                        <span class="shrink-0 text-muted-foreground">
-                          {{ windowsActivationLabel(assignment.activation_status).label }}
-                        </span>
-                      </li>
-                    </ul>
-                  </CollapsibleContent>
-                </Collapsible>
-              </template>
-            </SettingsRow>
+            <WindowsProductKeyRow
+              v-for="key in keys"
+              :key="key.id"
+              :product-key="key"
+              @edit="openKeyDialog"
+              @delete="askDelete"
+            />
           </div>
         </TooltipProvider>
       </SettingsSection>

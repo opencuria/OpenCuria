@@ -8,30 +8,16 @@ import { useImageStore } from '@/stores/images'
 import { usePolling } from '@/composables/usePolling'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { Input } from '@/components/ui/input'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import ImageDeletionDialog from '@/components/images/ImageDeletionDialog.vue'
 import ImageVersionList from '@/components/images/ImageVersionList.vue'
 import SettingsSection from './SettingsSection.vue'
 import SettingsRow from './SettingsRow.vue'
+import CapturedImageActions from './CapturedImageActions.vue'
+import CapturedImageSummary from './CapturedImageSummary.vue'
 import CreateImageInstanceDialog from '@/components/workspaces/CreateImageInstanceDialog.vue'
-import CreateWorkspaceFromImageInstanceDialog from '@/components/workspaces/CreateWorkspaceFromImageInstanceDialog.vue'
-import {
-  Camera,
-  ChevronDown,
-  Copy,
-  Trash2,
-  HardDrive,
-  Pencil,
-  Check,
-  X,
-  Loader2,
-  WifiOff,
-} from '@lucide/vue'
+import { Camera, Loader2 } from '@lucide/vue'
 import { cn } from '@/lib/utils'
-import { formatStorageBytes } from '@opencuria/chat-core/workspaceDisk'
 import type { CapturedImage, ImageInstance } from '@opencuria/client/types/images'
 import type { DeletionTarget } from '@opencuria/client/types/runners'
 
@@ -148,98 +134,22 @@ async function confirmRename(image: CapturedImage): Promise<void> {
               <Camera v-else :size="16" />
             </template>
 
-            <div class="min-w-0 space-y-1.5">
-              <div v-if="editingId === image.id" class="flex items-center gap-1.5">
-                <Input
-                  v-model="editName"
-                  class="h-8 max-w-xs"
-                  @keydown.enter="confirmRename(image)"
-                  @keydown.escape="cancelRename"
-                />
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  class="text-success hover:text-success"
-                  @click="confirmRename(image)"
-                >
-                  <Check />
-                </Button>
-                <Button variant="ghost" size="icon-sm" @click="cancelRename">
-                  <X />
-                </Button>
-              </div>
-              <div v-else class="flex items-center gap-2">
-                <span class="min-w-0 text-sm font-medium break-words text-foreground">
-                  {{ image.name }}
-                </span>
-                <Button
-                  v-if="image.status === 'active'"
-                  variant="ghost"
-                  size="icon-sm"
-                  title="Rename image"
-                  @click="startRename(image)"
-                >
-                  <Pencil />
-                </Button>
-              </div>
-
-              <div class="flex flex-wrap items-center gap-1.5">
-                <Badge v-if="image.latest_version" variant="secondary">
-                  v{{ image.latest_version }}
-                </Badge>
-                <Badge v-else variant="destructive">No ready version</Badge>
-                <Badge v-if="isCapturing(image)" variant="outline">Capturing…</Badge>
-                <Badge v-if="image.status === 'pending_deletion'" variant="destructive">
-                  Deleting when unused
-                </Badge>
-                <Badge
-                  v-if="!image.runner_online"
-                  variant="outline"
-                  class="inline-flex items-center gap-1"
-                >
-                  <WifiOff :size="11" />
-                  Runner offline
-                </Badge>
-              </div>
-
-              <CollapsibleTrigger
-                class="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground [&[data-state=open]>svg]:rotate-180"
-                data-testid="captured-image-versions-toggle"
-              >
-                <HardDrive :size="12" />
-                {{ image.versions.length }}
-                {{ image.versions.length === 1 ? 'version' : 'versions' }} ·
-                {{ formatStorageBytes(image.total_size_bytes) }}
-                <template v-if="image.workspace_count">
-                  · used by {{ image.workspace_count }}
-                  {{ image.workspace_count === 1 ? 'workspace' : 'workspaces' }}
-                </template>
-                <ChevronDown :size="12" class="transition-transform" />
-              </CollapsibleTrigger>
-            </div>
+            <CapturedImageSummary
+              v-model:draft-name="editName"
+              :image="image"
+              :capturing="isCapturing(image)"
+              :editing="editingId === image.id"
+              @start-rename="startRename(image)"
+              @confirm-rename="confirmRename(image)"
+              @cancel-rename="cancelRename"
+            />
 
             <template #actions>
-              <CreateWorkspaceFromImageInstanceDialog
-                v-if="latestOf(image)"
-                :image-instance="latestOf(image)!"
-                :captured-image-id="image.id"
-                :disabled="!image.runner_online"
-              >
-                <Button variant="outline" size="sm" :disabled="!image.runner_online">
-                  <Copy />
-                  New workspace
-                </Button>
-              </CreateWorkspaceFromImageInstanceDialog>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                title="Delete image"
-                aria-label="Delete image or inspect pending request"
-                class="text-destructive hover:text-destructive"
-                @click="deleteImage(image)"
-              >
-                <Trash2 />
-              </Button>
+              <CapturedImageActions
+                :image="image"
+                :latest="latestOf(image) ?? null"
+                @delete="deleteImage(image)"
+              />
             </template>
           </SettingsRow>
           <CollapsibleContent class="px-4 pb-3">
