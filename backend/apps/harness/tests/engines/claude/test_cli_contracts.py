@@ -423,8 +423,6 @@ async def test_real_cli_hydrates_png_and_pdf_file_references_once(
     assert all(block.get("type") != "tool_use" for block in media_blocks)
 
 
-@pytest.mark.parametrize("subagent_type", ["general", "explore"])
-@pytest.mark.parametrize("mode", ["build", "plan"])
 async def _delegated_child_run(
     tmp_path: Path, task_args: dict[str, str], mode: str
 ) -> tuple[CliRun, dict[str, Any]]:
