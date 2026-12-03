@@ -41,7 +41,7 @@ def test_activation_inheritance_and_workspace_flow(client: Client):
     assert blocked.status_code == 409
     assert blocked.json()["code"] == "missing_plugin_credentials"
     assert blocked.json()["gaps"][0]["service_id"] == plugin["service_id"]
-    assert not workspace.plugin_activations.exists()
+    assert not WorkspacePluginActivation.objects.filter(workspace=workspace).exists()
 
     workspace.credentials.add(org_credential(ctx, plugin["service_id"]))
     ok = put_json(client, path, ctx["headers"], {"plugin_ids": [plugin["id"]]})

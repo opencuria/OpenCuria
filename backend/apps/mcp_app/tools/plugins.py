@@ -7,6 +7,7 @@ harness picks up the plugin's skills and MCP tools at the agent's next step.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from asgiref.sync import sync_to_async
@@ -17,7 +18,14 @@ from apps.mcp_app.errors import ToolError
 from apps.mcp_app.registry import ToolSpec, registrar
 from apps.mcp_app.results import compact, paginate, preview
 from apps.mcp_app.schema import OFFSET, array, boolean, enum, limit, obj, string
-from apps.plugins.services.plugins import PluginService
+from apps.plugins.schemas import PluginPayload
+from apps.plugins.services.plugins import (
+    PluginChanges,
+    PluginComponents,
+    PluginDraft,
+    PluginEditor,
+    PluginService,
+)
 from apps.plugins.services.workspace_selection import WorkspacePluginService
 from apps.runners.services.composition import get_runner_service
 
@@ -165,7 +173,7 @@ ENABLE = boolean(
 # ---------------------------------------------------------------------------
 
 
-def _editable(ctx: ToolContext, ref: str, action: str) -> dict[str, Any]:
+def _editable(ctx: ToolContext, ref: str, action: str) -> PluginPayload:
     plugin = resolve.plugin(ctx, ref)
     if plugin["scope"] == "builtin":
         raise ToolError(
@@ -181,7 +189,7 @@ def _editable(ctx: ToolContext, ref: str, action: str) -> dict[str, Any]:
 
 
 async def _set_workspace_plugin(
-    ctx: ToolContext, workspace: Any, plugin: dict[str, Any], active: bool
+    ctx: ToolContext, workspace: Any, plugin: Mapping[str, Any], active: bool
 ) -> dict[str, Any]:
     """Enable or disable *plugin* in *workspace* and report its state there."""
 
@@ -428,19 +436,21 @@ def _create_schema(*, admin: bool) -> dict[str, Any]:
 async def plugin_create(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     scope = args.get("scope", "personal")
 
-    def create() -> tuple[dict[str, Any], Any]:
+    def create() -> tuple[PluginPayload, Any]:
         service = PluginService()
         components = plugin_components(ctx, args)
         plugin = service.create_plugin(
-            org_id=ctx.organization_id,
-            user=ctx.user,
-            admin=ctx.is_admin,
-            scope=scope,
-            name=args["name"],
-            description=args.get("description", ""),
-            skills=components.get("skills"),
-            mcp_servers=components.get("mcp_servers"),
-            credential_requirements=components.get("credential_requirements"),
+            PluginEditor(ctx.organization_id, ctx.user, admin=ctx.is_admin),
+            PluginDraft(
+                name=args["name"],
+                scope=scope,
+                description=args.get("description", ""),
+            ),
+            PluginComponents(
+                skills=components.get("skills"),
+                mcp_servers=components.get("mcp_servers"),
+                credential_requirements=components.get("credential_requirements"),
+            ),
         )
         if scope == "organization":
             plugin = service.set_org_activation(
@@ -496,14 +506,13 @@ async def plugin_update(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any
         components = plugin_components(ctx, args, plugin)
         updated = PluginService().update_plugin(
             plugin["id"],
-            org_id=ctx.organization_id,
-            user=ctx.user,
-            admin=ctx.is_admin,
-            name=args.get("name"),
-            description=args.get("description"),
-            skills=components.get("skills"),
-            mcp_servers=components.get("mcp_servers"),
-            credential_requirements=components.get("credential_requirements"),
+            PluginEditor(ctx.organization_id, ctx.user, admin=ctx.is_admin),
+            PluginChanges(name=args.get("name"), description=args.get("description")),
+            PluginComponents(
+                skills=components.get("skills"),
+                mcp_servers=components.get("mcp_servers"),
+                credential_requirements=components.get("credential_requirements"),
+            ),
         )
         return plugin_details(updated, admin=ctx.is_admin)
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from django.test import Client
 
@@ -29,7 +31,7 @@ def test_oauth_plugin_references_existing_service_endpoint(client: Client):
     OrgCredentialServiceActivation.objects.create(
         organization=ctx["org"], credential_service=service
     )
-    body = {
+    body: dict[str, Any] = {
         "name": "OAuth plugin",
         "slug": "oauth-plugin",
         "scope": "organization",

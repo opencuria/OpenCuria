@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import shlex
+from collections.abc import Mapping
 from typing import Any
 
 from apps.credentials.services.service_definitions import CredentialServiceSvc
@@ -16,7 +17,7 @@ from apps.plugins.services.validation import placeholder_keys
 _EXACT_PLACEHOLDER = re.compile(r"^\{\{\s*credential\.([A-Za-z0-9_.-]{1,128})\s*\}\}$")
 
 
-def plugin_summary(plugin: dict[str, Any], *, admin: bool = True) -> dict[str, Any]:
+def plugin_summary(plugin: Mapping[str, Any], *, admin: bool = True) -> dict[str, Any]:
     """Summarize a plugin; organization release is an admin setting."""
     shared = plugin["scope"] != "personal"
     return compact(
@@ -102,7 +103,7 @@ def _quote(arg: str) -> str:
     return shlex.quote(arg)
 
 
-def plugin_details(plugin: dict[str, Any], *, admin: bool = True) -> dict[str, Any]:
+def plugin_details(plugin: Mapping[str, Any], *, admin: bool = True) -> dict[str, Any]:
     data = plugin_summary(plugin, admin=admin)
     data["description"] = plugin["description"]
     full_config = admin or plugin["scope"] == "personal"
@@ -192,7 +193,7 @@ def _credential_plan(
     ctx: ToolContext,
     args: dict[str, Any],
     servers: list[dict[str, Any]] | None,
-    current: dict[str, Any] | None,
+    current: Mapping[str, Any] | None,
     plugin_name: str,
 ) -> list[dict] | None:
     """Turn server ``secrets`` into placeholders plus credential requirements.
@@ -303,7 +304,7 @@ def _servers(
 
 
 def plugin_components(
-    ctx: ToolContext, args: dict[str, Any], current: dict[str, Any] | None = None
+    ctx: ToolContext, args: dict[str, Any], current: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:
     """Return create/update keyword arguments for the given component fields."""
     values: dict[str, Any] = {}

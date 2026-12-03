@@ -23,7 +23,13 @@ from apps.plugins.models import (
     WorkspacePluginActivation,
 )
 from apps.plugins.services import runtime as plugin_runtime
-from apps.plugins.services.plugins import PluginPermissionError, PluginService
+from apps.plugins.services.plugins import (
+    PluginChanges,
+    PluginComponents,
+    PluginEditor,
+    PluginPermissionError,
+    PluginService,
+)
 from apps.plugins.services.workspace_selection import WorkspacePluginService
 from apps.plugins.tests.personal_support import (
     PLUGINS,
@@ -117,7 +123,9 @@ def test_admin_cannot_change_another_users_personal_plugin():
     assert service.can_edit(model, user_id=owner.user.id, admin=False) is True
     with pytest.raises(NotFoundError):
         service.update_plugin(
-            plugin["id"], org_id=org.id, user=admin.user, admin=True, name="Mine"
+            plugin["id"],
+            PluginEditor(org.id, admin.user, admin=True),
+            PluginChanges(name="Mine"),
         )
     with pytest.raises(NotFoundError):
         service.delete_plugin(plugin["id"], org_id=org.id, user=admin.user, admin=True)
@@ -253,7 +261,7 @@ def test_personal_plugin_is_not_available_in_other_users_workspaces(client: Clie
     )
 
     assert response.status_code == 404, response.content[:500]
-    assert not workspace.plugin_activations.exists()
+    assert not WorkspacePluginActivation.objects.filter(workspace=workspace).exists()
     # A stale or forged selection row stays ineffective.
     WorkspacePluginActivation.objects.create(
         workspace=workspace, plugin_id=plugin["id"]
@@ -344,9 +352,9 @@ def test_workspace_fingerprint_changes_when_a_personal_plugin_changes():
 
     PluginService().update_plugin(
         plugin["id"],
-        org_id=org.id,
-        user=owner.user,
-        skills=[{"name": "Guide", "body": "Two."}],
+        PluginEditor(org.id, owner.user),
+        PluginChanges(),
+        PluginComponents(skills=[{"name": "Guide", "body": "Two."}]),
     )
 
     after = plugin_runtime.workspace_plugin_fingerprint(workspace_id=workspace.id)

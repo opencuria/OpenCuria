@@ -64,6 +64,7 @@ def test_snapshot_preserves_selection_order_and_bindings(runtime_catalogue) -> N
         assert stdio.env == {"TOKEN": "{{credential.api_key}}"}
         assert stdio.args == ("--example",)
         assert stdio.cwd == "/workspace/tools"
+        assert stdio.resources.desktop is not None
         assert stdio.resources.desktop.activation == "first_tool"
         assert (stdio.startup_timeout_seconds, stdio.request_timeout_seconds) == (
             45,

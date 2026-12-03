@@ -8,11 +8,12 @@ belong to the workspace owner (personal) or the workspace's organization.
 from __future__ import annotations
 
 import uuid
-from typing import Any
+
+from apps.credentials.models import Credential
 
 
 def usable_credential(
-    credential: Any,
+    credential: Credential | None,
     *,
     service_id: uuid.UUID,
     owner_id: int | None,

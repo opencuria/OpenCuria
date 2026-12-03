@@ -33,13 +33,25 @@ Activations:
 from __future__ import annotations
 
 import uuid
+from typing import TYPE_CHECKING, Final, Literal
 
 from django.conf import settings
 from django.db import models
 
-SCOPE_PERSONAL = "personal"
-SCOPE_ORGANIZATION = "organization"
-SCOPE_BUILTIN = "builtin"
+from apps.organizations.models import optional_organization
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
+
+    from apps.accounts.models import User
+    from apps.credentials.models import Credential, CredentialService
+    from apps.organizations.models import Organization
+
+SCOPE_PERSONAL: Final = "personal"
+SCOPE_ORGANIZATION: Final = "organization"
+SCOPE_BUILTIN: Final = "builtin"
+#: Who manages a plugin: its owner, its organization's admins, or staff.
+PluginScope = Literal["personal", "organization", "builtin"]
 
 
 class PluginTransport(models.TextChoices):
@@ -59,15 +71,12 @@ class Plugin(models.Model):
     """A plugin definition (built-in, organization or personal)."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(
-        "organizations.Organization",
-        on_delete=models.CASCADE,
-        null=True,
-        blank=True,
+    organization = optional_organization(
         related_name="plugins",
         help_text="Null for built-in and personal plugins; set for org plugins.",
     )
-    owner = models.ForeignKey(
+    organization_id: uuid.UUID | None
+    owner: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         null=True,
@@ -75,13 +84,15 @@ class Plugin(models.Model):
         related_name="personal_plugins",
         help_text="Set for personal plugins (mutually exclusive with organization).",
     )
-    created_by = models.ForeignKey(
+    owner_id: int | None
+    created_by: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="created_plugins",
     )
+    created_by_id: int | None
     name = models.CharField(max_length=255)
     slug = models.SlugField(max_length=255)
     description = models.TextField(blank=True, default="")
@@ -121,11 +132,16 @@ class Plugin(models.Model):
             ),
         ]
 
+    # Reverse relations of the components (declared for the type checker).
+    skills: RelatedManager[PluginSkill]
+    mcp_servers: RelatedManager[PluginMcpServer]
+    credential_requirements: RelatedManager[PluginCredentialRequirement]
+
     def __str__(self) -> str:
         return self.name
 
     @property
-    def scope(self) -> str:
+    def scope(self) -> PluginScope:
         """``personal``, ``organization`` or ``builtin``."""
         if self.owner_id is not None:
             return SCOPE_PERSONAL
@@ -136,11 +152,12 @@ class PluginSkill(models.Model):
     """Markdown instructions belonging to a plugin (an Agent Skill)."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    plugin = models.ForeignKey(
+    plugin: models.ForeignKey[Plugin] = models.ForeignKey(
         Plugin,
         on_delete=models.CASCADE,
         related_name="plugin_skills",
     )
+    plugin_id: uuid.UUID
     name = models.CharField(max_length=255)
     slug = models.SlugField(max_length=255)
     description = models.TextField(
@@ -172,11 +189,12 @@ class PluginMcpServer(models.Model):
     """An MCP server definition belonging to a plugin."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    plugin = models.ForeignKey(
+    plugin: models.ForeignKey[Plugin] = models.ForeignKey(
         Plugin,
         on_delete=models.CASCADE,
         related_name="mcp_servers",
     )
+    plugin_id: uuid.UUID
     name = models.CharField(max_length=255)
     slug = models.SlugField(max_length=255)
     transport = models.CharField(
@@ -240,21 +258,23 @@ class PluginCredentialRequirement(models.Model):
     """A credential service a plugin needs, optionally with its credential."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    plugin = models.ForeignKey(
+    plugin: models.ForeignKey[Plugin] = models.ForeignKey(
         Plugin,
         on_delete=models.CASCADE,
         related_name="credential_requirements",
     )
+    plugin_id: uuid.UUID
     key = models.SlugField(
         max_length=255,
         help_text="Stable requirement identifier within the plugin.",
     )
-    credential_service = models.ForeignKey(
+    credential_service: models.ForeignKey[CredentialService] = models.ForeignKey(
         "credentials.CredentialService",
         on_delete=models.PROTECT,
         related_name="plugin_requirements",
     )
-    credential = models.ForeignKey(
+    credential_service_id: uuid.UUID
+    credential: models.ForeignKey[Credential | None] = models.ForeignKey(
         "credentials.Credential",
         on_delete=models.SET_NULL,
         null=True,
@@ -263,6 +283,7 @@ class PluginCredentialRequirement(models.Model):
         help_text="Optional credential of credential_service the plugin always "
         "uses; otherwise each workspace attaches its own.",
     )
+    credential_id: uuid.UUID | None
     required = models.BooleanField(default=True)
     description = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -290,23 +311,26 @@ class OrgPluginActivation(models.Model):
     """Org-wide release of a plugin (row existence = enabled)."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(
+    organization: models.ForeignKey[Organization] = models.ForeignKey(
         "organizations.Organization",
         on_delete=models.CASCADE,
         related_name="plugin_activations",
     )
-    plugin = models.ForeignKey(
+    organization_id: uuid.UUID
+    plugin: models.ForeignKey[Plugin] = models.ForeignKey(
         Plugin,
         on_delete=models.CASCADE,
         related_name="org_activations",
     )
-    enabled_by = models.ForeignKey(
+    plugin_id: uuid.UUID
+    enabled_by: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="org_plugin_activations",
     )
+    enabled_by_id: int | None
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -339,18 +363,21 @@ class WorkspacePluginActivation(models.Model):
         on_delete=models.CASCADE,
         related_name="plugin_activations",
     )
-    plugin = models.ForeignKey(
+    workspace_id: uuid.UUID
+    plugin: models.ForeignKey[Plugin] = models.ForeignKey(
         Plugin,
         on_delete=models.CASCADE,
         related_name="workspace_activations",
     )
-    enabled_by = models.ForeignKey(
+    plugin_id: uuid.UUID
+    enabled_by: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="workspace_plugin_activations",
     )
+    enabled_by_id: int | None
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

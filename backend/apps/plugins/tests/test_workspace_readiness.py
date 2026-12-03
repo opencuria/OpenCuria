@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import uuid
+from typing import Any
 
 import pytest
 
@@ -21,7 +23,7 @@ from apps.plugins.models import (
     PluginMcpServer,
     WorkspacePluginActivation,
 )
-from apps.plugins.services.workspace_selection import WorkspacePluginService
+from apps.plugins.services.workspace_selection import PluginGap, WorkspacePluginService
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
 from apps.runners.tests.factories import create_workspace
@@ -30,7 +32,7 @@ from common.utils import encrypt_value
 
 
 @pytest.fixture
-def readiness(db: None) -> tuple:
+def readiness(db: None) -> tuple[Any, ...]:
     """Isolate plugin counts from seeds and supply both credential types."""
     Plugin.objects.all().delete()
     org = Organization.objects.create(name="Readiness", slug="readiness")
@@ -52,7 +54,7 @@ def readiness(db: None) -> tuple:
     return org, foreign, workspace, services
 
 
-def _plugin(readiness: tuple, index: int, *, oauth: bool = False) -> Plugin:
+def _plugin(readiness: tuple[Any, ...], index: int, *, oauth: bool = False) -> Plugin:
     org, _, _, services = readiness
     plugin = Plugin.objects.create(
         organization=org if index % 2 else None,
@@ -114,7 +116,7 @@ def _attach(workspace: Workspace, service: CredentialService) -> Credential:
     return credential
 
 
-def test_gap_order_and_workspace_state(readiness: tuple) -> None:
+def test_gap_order_and_workspace_state(readiness: tuple[Any, ...]) -> None:
     """Listing uses plugin/key order; validation retains deduplicated input order."""
     org, _, workspace, services = readiness
     plugins = [_plugin(readiness, index) for index in range(3)]
@@ -158,7 +160,9 @@ def test_gap_order_and_workspace_state(readiness: tuple) -> None:
     "scope",
     ["personal", "org", "foreign_user", "foreign_org", "foreign_service", "internal"],
 )
-def test_credential_ownership_is_fail_closed(readiness: tuple, scope: str) -> None:
+def test_credential_ownership_is_fail_closed(
+    readiness: tuple[Any, ...], scope: str
+) -> None:
     org, foreign, workspace, services = readiness
     plugin = _plugin(readiness, 0)
     credential = _attach(workspace, services[0])
@@ -211,7 +215,7 @@ def test_credential_ownership_is_fail_closed(readiness: tuple, scope: str) -> No
     ],
 )
 def test_oauth_requires_all_bound_servers_and_valid_grant(
-    readiness: tuple, case: str
+    readiness: tuple[Any, ...], case: str
 ) -> None:
     org, _, workspace, services = readiness
     plugin = _plugin(readiness, 0, oauth=True)
@@ -237,6 +241,7 @@ def test_oauth_requires_all_bound_servers_and_valid_grant(
         credential.save()
     elif case == "registration_changed":
         registration = credential.oauth_registration
+        assert registration is not None
         registration.server_url = "https://other.test/mcp"
         registration.save()
 
@@ -256,7 +261,7 @@ def test_oauth_requires_all_bound_servers_and_valid_grant(
 
 
 def test_visibility_optional_requirements_and_unavailable_selection(
-    readiness: tuple,
+    readiness: tuple[Any, ...],
 ) -> None:
     org, foreign, workspace, _ = readiness
     available = _plugin(readiness, 0)
@@ -279,21 +284,27 @@ def test_visibility_optional_requirements_and_unavailable_selection(
     assert len(rows) == 1
     assert rows[0]["id"] == available.id
     assert rows[0]["ready"]
-    selection = {"credentials": [], "owner": workspace.created_by, "org_id": org.id}
-    with pytest.raises(NotFoundError):
-        service.validate_workspace_plugin_selection(plugin_ids=[hidden.id], **selection)
-    with pytest.raises(ConflictError) as error:
-        service.validate_workspace_plugin_selection(plugin_ids=unavailable, **selection)
-    assert error.value.code == "plugin_not_available"
-    assert (
-        service.validate_workspace_plugin_selection(
-            plugin_ids=[available.id, *unavailable], allow_unavailable=True, **selection
+
+    def select(plugin_ids: list[uuid.UUID], **flags: bool) -> list[PluginGap]:
+        return service.validate_workspace_plugin_selection(
+            plugin_ids=plugin_ids,
+            credentials=[],
+            owner=workspace.created_by,
+            org_id=org.id,
+            **flags,
         )
-        == []
-    )
+
+    with pytest.raises(NotFoundError):
+        select([hidden.id])
+    with pytest.raises(ConflictError) as error:
+        select(unavailable)
+    assert error.value.code == "plugin_not_available"
+    assert select([available.id, *unavailable], allow_unavailable=True) == []
 
 
-def test_oauth_bindings_are_scoped_to_plugin_and_requirement(readiness: tuple) -> None:
+def test_oauth_bindings_are_scoped_to_plugin_and_requirement(
+    readiness: tuple[Any, ...],
+) -> None:
     """Shared requirement keys cannot mix endpoints or optional server bindings."""
     org, _, workspace, services = readiness
     first = _plugin(readiness, 0, oauth=True)

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import uuid
+from typing import Any, TypedDict
 
 from django.test import Client
 
-from apps.accounts.models import APIKey, APIKeyPermission
+from apps.accounts.models import APIKey, APIKeyPermission, User
 from apps.accounts.tests.factories import create_user
 from apps.credentials.domain import ServiceDefinition
 from apps.credentials.enums import CredentialType
@@ -19,9 +20,17 @@ from apps.runners.tests.factories import create_workspace
 from common.utils import generate_api_token, hash_token
 
 
+class ApiContext(TypedDict):
+    """An API key caller: its user, organization and request headers."""
+
+    user: User
+    org: Organization
+    headers: dict[str, str]
+
+
 def api_context(
     *, role: str = MembershipRole.ADMIN, permissions: list[str] | None = None
-):
+) -> ApiContext:
     user = create_user(
         email=f"plugin-{uuid.uuid4().hex[:8]}@example.com", password="secret"
     )
@@ -61,7 +70,9 @@ def api_context(
     }
 
 
-def prepare_plugin_dependencies(body: dict, headers: dict) -> dict:
+def prepare_plugin_dependencies(
+    body: dict[str, Any], headers: dict[str, str]
+) -> dict[str, Any]:
     """Adapt concise test fixtures to the top-level service_id API contract."""
     if "credential_requirements" not in body:
         return body
@@ -113,7 +124,7 @@ def prepare_plugin_dependencies(body: dict, headers: dict) -> dict:
     return {**body, "credential_requirements": requirements}
 
 
-def post_json(client: Client, path: str, headers: dict, body: dict):
+def post_json(client: Client, path: str, headers: dict[str, str], body: dict[str, Any]):
     if path == "/api/v1/plugins/":
         body = prepare_plugin_dependencies(body, headers)
     return client.post(
@@ -124,7 +135,9 @@ def post_json(client: Client, path: str, headers: dict, body: dict):
     )
 
 
-def patch_json(client: Client, path: str, headers: dict, body: dict):
+def patch_json(
+    client: Client, path: str, headers: dict[str, str], body: dict[str, Any]
+):
     if "credential_requirements" in body:
         body = prepare_plugin_dependencies(body, headers)
     return client.patch(
@@ -135,7 +148,7 @@ def patch_json(client: Client, path: str, headers: dict, body: dict):
     )
 
 
-def put_json(client: Client, path: str, headers: dict, body: dict):
+def put_json(client: Client, path: str, headers: dict[str, str], body: dict[str, Any]):
     return client.patch(
         path,
         data=json.dumps(body),
@@ -144,7 +157,7 @@ def put_json(client: Client, path: str, headers: dict, body: dict):
     )
 
 
-def workspace_for(ctx) -> Workspace:
+def workspace_for(ctx: ApiContext) -> Workspace:
     runner = Runner.objects.create(
         name="r",
         api_token_hash=hash_token(uuid.uuid4().hex),
@@ -155,7 +168,7 @@ def workspace_for(ctx) -> Workspace:
 
 def minimal_plugin_body(
     name: str = "My Plugin", *, scope: str = "organization"
-) -> dict:
+) -> dict[str, Any]:
     return {
         "name": name,
         "scope": scope,
@@ -173,7 +186,9 @@ def minimal_plugin_body(
     }
 
 
-def plugin_with_secret(client: Client, ctx: dict, name: str, *, active=True) -> dict:
+def plugin_with_secret(
+    client: Client, ctx: ApiContext, name: str, *, active=True
+) -> dict[str, Any]:
     """Create an organization plugin requiring one new env service."""
     body = minimal_plugin_body(name)
     body["credential_requirements"] = [
@@ -194,7 +209,7 @@ def plugin_with_secret(client: Client, ctx: dict, name: str, *, active=True) -> 
     return created
 
 
-def org_credential(ctx: dict, service_id: str):
+def org_credential(ctx: ApiContext, service_id: str):
     return CredentialSvc().create_org_credential(
         organization_id=ctx["org"].id,
         service_id=uuid.UUID(service_id),

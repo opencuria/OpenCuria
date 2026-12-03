@@ -10,6 +10,7 @@ import pytest
 
 from apps.credentials.domain import ServiceDefinition
 from apps.credentials.enums import CredentialType
+from apps.plugins.services.plugins import PluginComponents, PluginDraft, PluginEditor
 from apps.runners.tests.factories import create_workspace
 
 # -- snapshot fail-closed -------------------------------------------------------
@@ -69,40 +70,38 @@ def test_foreign_credential_attach_ignored(db, caplog):
     )
     workspace = create_workspace(runner=runner, name="w", created_by=user)
     created = PluginService().create_plugin(
-        org_id=org.id,
-        user=user,
-        scope="organization",
-        admin=True,
-        name="FP",
-        slug="fp",
-        skills=[],
-        mcp_servers=[
-            {
-                "name": "T",
-                "transport": "stdio",
-                "command": "npx",
-                "env": {"TOKEN": "{{credential.api_key}}"},
-            }
-        ],
-        credential_requirements=[
-            {
-                "key": "api_key",
-                "required": True,
-                "service_id": str(
-                    CredentialServiceSvc()
-                    .create_service(
-                        ServiceDefinition(
-                            name="S",
-                            slug=f"s-{_uuid.uuid4().hex[:8]}",
-                            credential_type=CredentialType.ENV,
-                            env_var_name="S_TOKEN",
-                        ),
-                        organization_id=org.id,
-                    )
-                    .id
-                ),
-            }
-        ],
+        PluginEditor(org.id, user, admin=True),
+        PluginDraft(name="FP", slug="fp", scope="organization"),
+        PluginComponents(
+            skills=[],
+            mcp_servers=[
+                {
+                    "name": "T",
+                    "transport": "stdio",
+                    "command": "npx",
+                    "env": {"TOKEN": "{{credential.api_key}}"},
+                }
+            ],
+            credential_requirements=[
+                {
+                    "key": "api_key",
+                    "required": True,
+                    "service_id": str(
+                        CredentialServiceSvc()
+                        .create_service(
+                            ServiceDefinition(
+                                name="S",
+                                slug=f"s-{_uuid.uuid4().hex[:8]}",
+                                credential_type=CredentialType.ENV,
+                                env_var_name="S_TOKEN",
+                            ),
+                            organization_id=org.id,
+                        )
+                        .id
+                    ),
+                }
+            ],
+        ),
     )
     plugin_id = created["id"]
     PluginService().set_org_activation(plugin_id, org_id=org.id, user=user, active=True)

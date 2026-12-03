@@ -7,9 +7,14 @@ Encapsulates all database queries. Services never use the ORM directly.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import TypedDict, TypeVar, Unpack
 
 from django.db.models import Q, QuerySet
 
+from apps.accounts.models import User
+from apps.credentials.models import Credential, CredentialService
 from apps.plugins.models import (
     OrgPluginActivation,
     Plugin,
@@ -19,18 +24,58 @@ from apps.plugins.models import (
     WorkspacePluginActivation,
 )
 
+
+@dataclass(frozen=True)
+class NewPlugin:
+    """A plugin to create: personal (``owner``) or organization-owned."""
+
+    name: str
+    slug: str
+    description: str
+    organization_id: uuid.UUID | None
+    created_by: User
+    owner: User | None = None
+    enabled: bool = True
+    published: bool = True
+
+
+class PluginFields(TypedDict, total=False):
+    """Mutable plugin metadata; omitted (or None) fields stay."""
+
+    name: str
+    slug: str
+    description: str
+    enabled: bool
+    published: bool
+
+
+class RequirementRow(TypedDict):
+    """One credential requirement to store for a plugin."""
+
+    key: str
+    service: CredentialService
+    credential: Credential | None
+    required: bool
+    description: str
+
+
+_Component = TypeVar("_Component", PluginSkill, PluginMcpServer)
+
+#: A validated component (skill or MCP server) as stored field values.
+ComponentValues = Mapping[str, object]
+
 # ---------------------------------------------------------------------------
 # Plugin Repository
 # ---------------------------------------------------------------------------
 
 
 def _replace_components(
-    model: type[PluginSkill] | type[PluginMcpServer],
+    model: type[_Component],
     plugin: Plugin,
-    items: list[dict],
+    items: Sequence[ComponentValues],
     *,
     fields: tuple[str, ...],
-) -> list:
+) -> list[_Component]:
     """Replace a plugin's component rows, updating matched rows in place.
 
     An entry matches a stored row by its ``id`` first, then by ``slug``;
@@ -44,7 +89,7 @@ def _replace_components(
     for item in items:
         row = by_id.get(str(item.get("id") or ""))
         if row is None or row.id in used:
-            row = by_slug.get(item["slug"])
+            row = by_slug.get(str(item["slug"]))
         if row is not None and row.id in used:
             row = None
         if row is not None:
@@ -120,31 +165,21 @@ class PluginRepository:
         return Plugin.objects.filter(slug=slug, organization_id=org_id).first()
 
     @staticmethod
-    def create(
-        *,
-        name: str,
-        slug: str,
-        description: str,
-        organization_id: uuid.UUID | None,
-        created_by,
-        owner=None,
-        enabled: bool = True,
-        published: bool = True,
-    ) -> Plugin:
-        """Create a plugin record (personal when *owner* is given)."""
+    def create(new: NewPlugin) -> Plugin:
+        """Create a plugin record (personal when ``new.owner`` is set)."""
         return Plugin.objects.create(
-            name=name,
-            slug=slug,
-            description=description,
-            organization_id=organization_id,
-            owner=owner,
-            created_by=created_by,
-            enabled=enabled,
-            published=published,
+            name=new.name,
+            slug=new.slug,
+            description=new.description,
+            organization_id=new.organization_id,
+            owner=new.owner,
+            created_by=new.created_by,
+            enabled=new.enabled,
+            published=new.published,
         )
 
     @staticmethod
-    def update(plugin: Plugin, **fields) -> Plugin:
+    def update(plugin: Plugin, **fields: Unpack[PluginFields]) -> Plugin:
         """Update mutable plugin metadata fields."""
         allowed = {"name", "slug", "description", "enabled", "published"}
         update_fields = ["updated_at"]
@@ -172,12 +207,14 @@ class PluginSkillRepository:
 
     @staticmethod
     def list_for_plugin(plugin_id: uuid.UUID) -> QuerySet[PluginSkill]:
+        """Return a plugin's skills in position order."""
         return PluginSkill.objects.filter(plugin_id=plugin_id).order_by(
             "position", "name"
         )
 
     @staticmethod
     def list_for_plugins(plugin_ids: list[uuid.UUID]) -> QuerySet[PluginSkill]:
+        """Return the skills of several plugins, grouped by plugin."""
         return PluginSkill.objects.filter(plugin_id__in=plugin_ids).order_by(
             "plugin_id", "position", "name"
         )
@@ -200,7 +237,9 @@ class PluginSkillRepository:
         )
 
     @staticmethod
-    def replace_for_plugin(plugin, skills: list[dict]) -> list[PluginSkill]:
+    def replace_for_plugin(
+        plugin: Plugin, skills: Sequence[ComponentValues]
+    ) -> list[PluginSkill]:
         """Replace the skill list of a plugin, keeping the IDs of kept skills.
 
         Entries match a stored skill by ``id`` (survives renames), then by
@@ -220,6 +259,7 @@ class PluginMcpServerRepository:
 
     @staticmethod
     def list_for_plugin(plugin_id: uuid.UUID) -> QuerySet[PluginMcpServer]:
+        """Return a plugin's MCP servers by name."""
         return PluginMcpServer.objects.filter(plugin_id=plugin_id).order_by("name")
 
     @staticmethod
@@ -237,17 +277,20 @@ class PluginMcpServerRepository:
     def list_for_plugins(
         plugin_ids: list[uuid.UUID],
     ) -> QuerySet[PluginMcpServer]:
+        """Return the MCP servers of several plugins, grouped by plugin."""
         return PluginMcpServer.objects.filter(plugin_id__in=plugin_ids).order_by(
             "plugin_id", "name"
         )
 
     @staticmethod
     def list_existing(plugin_id: uuid.UUID) -> list[PluginMcpServer]:
-        """Stored servers of one plugin, for matching replacement entries."""
+        """Return the stored servers of one plugin, to match replacements."""
         return list(PluginMcpServer.objects.filter(plugin_id=plugin_id))
 
     @staticmethod
-    def replace_for_plugin(plugin, servers: list[dict]) -> list[PluginMcpServer]:
+    def replace_for_plugin(
+        plugin: Plugin, servers: Sequence[ComponentValues]
+    ) -> list[PluginMcpServer]:
         """Replace MCP servers, retaining IDs (by ``id``, then slug)."""
         return _replace_components(
             PluginMcpServer,
@@ -281,6 +324,7 @@ class PluginCredentialRequirementRepository:
     def list_for_plugin(
         plugin_id: uuid.UUID,
     ) -> QuerySet[PluginCredentialRequirement]:
+        """Return a plugin's requirements with services and credentials."""
         return PluginCredentialRequirement.objects.filter(
             plugin_id=plugin_id
         ).select_related("credential_service", "credential", "credential__service")
@@ -289,26 +333,30 @@ class PluginCredentialRequirementRepository:
     def list_for_plugins(
         plugin_ids: list[uuid.UUID],
     ) -> QuerySet[PluginCredentialRequirement]:
+        """Return the requirements of several plugins."""
         return PluginCredentialRequirement.objects.filter(
             plugin_id__in=plugin_ids
         ).select_related("credential_service", "credential", "credential__service")
 
     @staticmethod
     def delete_for_plugin(plugin_id: uuid.UUID) -> int:
+        """Delete a plugin's requirements; return the row count."""
         count, _ = PluginCredentialRequirement.objects.filter(
             plugin_id=plugin_id
         ).delete()
         return count
 
     @staticmethod
-    def bulk_create_for_plugin(plugin, prepared: list[dict]) -> None:
+    def bulk_create_for_plugin(
+        plugin: Plugin, prepared: Sequence[RequirementRow]
+    ) -> None:
         """Persist prepared requirements for a plugin."""
         instances = [
             PluginCredentialRequirement(
                 plugin=plugin,
                 key=item["key"],
                 credential_service=item["service"],
-                credential=item.get("credential"),
+                credential=item["credential"],
                 required=item["required"],
                 description=item["description"],
             )
@@ -337,7 +385,9 @@ class OrgPluginActivationRepository:
         return set(queryset.values_list("plugin_id", flat=True))
 
     @staticmethod
-    def set_enabled(*, org_id: uuid.UUID, plugin, enabled_by, active: bool) -> bool:
+    def set_enabled(
+        *, org_id: uuid.UUID, plugin: Plugin, enabled_by: User | None, active: bool
+    ) -> bool:
         """Create or delete the org activation row. Returns new state."""
         if active:
             OrgPluginActivation.objects.get_or_create(
@@ -381,11 +431,12 @@ class WorkspacePluginActivationRepository:
 
     @staticmethod
     def enabled_plugin_ids(workspace_id: uuid.UUID) -> set[uuid.UUID]:
+        """Return the plugins the workspace selected."""
         return set(WorkspacePluginActivationRepository.list_plugin_ids(workspace_id))
 
     @staticmethod
     def selection_fingerprint(workspace_id: uuid.UUID) -> str:
-        """Selected plugin IDs with their last change, as one string.
+        """Return the selected plugin IDs with their last change, as one string.
 
         Plugin edits touch ``Plugin.updated_at``; enabling, disabling and
         organization releases change the selection or its activation rows.
@@ -405,7 +456,7 @@ class WorkspacePluginActivationRepository:
 
     @staticmethod
     def replace_for_workspace(
-        workspace_id: uuid.UUID, plugin_ids: list[uuid.UUID], *, enabled_by
+        workspace_id: uuid.UUID, plugin_ids: list[uuid.UUID], *, enabled_by: User | None
     ) -> None:
         """Replace activations in the caller's validated transaction scope."""
         WorkspacePluginActivation.objects.filter(workspace_id=workspace_id).delete()

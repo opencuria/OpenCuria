@@ -12,20 +12,25 @@ transport. No secret values are logged or persisted.
 
 from __future__ import annotations
 
-import logging
 import re
 import uuid
 from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from typing import TypeGuard
 
+import structlog
+from cryptography.fernet import InvalidToken
+
+from apps.credentials.domain import WorkspaceScope
+from apps.credentials.models import Credential
+from apps.credentials.oauth.tokens import oauth_credential_status
 from apps.credentials.services.credentials import CredentialSvc
 from apps.plugins.bundled import computer_use
 from apps.plugins.models import (
     Plugin,
     PluginCredentialRequirement,
     PluginMcpServer,
-    PluginSkill,
 )
 from apps.plugins.repositories.plugins import (
     OrgPluginActivationRepository,
@@ -51,12 +56,14 @@ from apps.plugins.services.runtime_snapshot import (
     PreparedPluginRuntime,
     WorkspacePluginSnapshot,
 )
+from apps.plugins.services.serialization import LoadedComponents
 from apps.plugins.services.validation import PLACEHOLDER_RE, placeholder_keys
 from common.exceptions import ConflictError
 from common.guest_os import WINDOWS
 from common.utils import decrypt_value
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
+
 
 #: Guest OS deviations of seeded global MCP servers, by (plugin, server) slug.
 GLOBAL_SERVER_GUEST_OVERRIDES: dict[
@@ -81,33 +88,24 @@ class PluginCredentialConfigError(ValueError):
     """
 
 
-def _workspace_org_id(workspace) -> uuid.UUID | None:
-    """Return the workspace org id from the loaded relation (no queries).
+def _verify_workspace_org(workspace: object, org_id: uuid.UUID) -> WorkspaceScope:
+    """Return the workspace scope, failing closed on an organization mismatch.
 
-    The caller must pass a workspace with ``runner`` (and
-    ``runner.organization_id``) already loaded — the workspace context
-    loads it that way before calling :func:`prepare_workspace_runtime`.
-    A missing relation fails closed (``None``) instead of issuing a lazy
-    ORM query from the runtime layer.
-    """
-    runner = getattr(workspace, "runner", None)
-    return getattr(runner, "organization_id", None)
-
-
-def _verify_workspace_org(workspace, org_id: uuid.UUID) -> uuid.UUID:
-    """Return the workspace org id, failing closed on mismatch.
-
-    The workspace org is ``workspace.runner.organization_id`` (the
-    backend source of truth, loaded by the caller via the repository).
-    A mismatch means the caller mixed tenants: refuse instead of
+    The workspace org is ``workspace.runner.organization_id`` (the backend
+    source of truth, loaded by the caller via the repository). A missing
+    relation or a mismatch means the caller mixed tenants: refuse instead of
     leaking cross-org plugins or credentials.
     """
-    runner_org_id = _workspace_org_id(workspace)
-    if runner_org_id is None or str(runner_org_id) != str(org_id):
+    scope = WorkspaceScope.of(workspace)
+    if (
+        scope is None
+        or scope.organization_id is None
+        or str(scope.organization_id) != str(org_id)
+    ):
         raise PluginCredentialConfigError(
             "Workspace organization mismatch; refusing plugin resolution."
         )
-    return runner_org_id
+    return scope
 
 
 def _guest_overrides(
@@ -119,8 +117,180 @@ def _guest_overrides(
     return dict(GLOBAL_SERVER_GUEST_OVERRIDES.get((plugin.slug, server.slug), {}))
 
 
+def _effective_plugins(scope: WorkspaceScope, org_id: uuid.UUID) -> list[Plugin]:
+    """Return the workspace-activated plugins that are effective for its owner."""
+    owner_id = scope.owner_id
+    visible = [
+        plugin
+        for plugin in PluginRepository.list_visible(
+            scope.organization_id or org_id, owner_id
+        )
+        if plugin.owner_id is not None or (plugin.enabled and plugin.published)
+    ]
+    if not visible:
+        return []
+    org_enabled = OrgPluginActivationRepository.enabled_plugin_ids(org_id)
+    ws_enabled = WorkspacePluginActivationRepository.enabled_plugin_ids(scope.id)
+    return [
+        p
+        for p in visible
+        if p.id in ws_enabled
+        and (p.id in org_enabled or (owner_id and p.owner_id == owner_id))
+    ]
+
+
+def _load_components(
+    plugin_ids: list[uuid.UUID],
+) -> defaultdict[uuid.UUID, LoadedComponents]:
+    """Load skills, servers and requirements once per kind, by plugin."""
+    loaded: defaultdict[uuid.UUID, LoadedComponents] = defaultdict(LoadedComponents)
+    if not plugin_ids:
+        return loaded
+    for skill in PluginSkillRepository.list_for_plugins(plugin_ids):
+        loaded[skill.plugin_id].skills.append(skill)
+    for server in PluginMcpServerRepository.list_for_plugins(plugin_ids):
+        loaded[server.plugin_id].mcps.append(server)
+    for requirement in PluginCredentialRequirementRepository.list_for_plugins(
+        plugin_ids
+    ):
+        loaded[requirement.plugin_id].reqs.append(requirement)
+    return loaded
+
+
+@dataclass(frozen=True)
+class _Credentials:
+    """A plugin's usable linked credentials and the marker of their state.
+
+    Servers restart mid-run when the credentials they render change.
+    """
+
+    linked: dict[uuid.UUID, Credential]
+    service_by_key: dict[str, uuid.UUID]
+    marker: str
+
+
+def _plugin_credentials(
+    requirements: list[PluginCredentialRequirement],
+    *,
+    owner_id: int | None,
+    org_id: uuid.UUID,
+) -> _Credentials:
+    linked: dict[uuid.UUID, Credential] = {}
+    for req in requirements:
+        if req.credential is not None and usable_credential(
+            req.credential,
+            service_id=req.credential_service_id,
+            owner_id=owner_id,
+            org_id=org_id,
+        ):
+            linked[req.id] = req.credential
+    marker = ",".join(
+        sorted(
+            f"{req.key}:{linked[req.id].id}:{linked[req.id].updated_at}"
+            for req in requirements
+            if req.id in linked
+        )
+    )
+    return _Credentials(
+        linked=linked,
+        service_by_key={req.key: req.credential_service_id for req in requirements},
+        marker=marker,
+    )
+
+
+def _resources(server: PluginMcpServer) -> PluginResourcesSnapshot:
+    desktop = server.resources.get("desktop")
+    return PluginResourcesSnapshot(
+        desktop=(
+            DesktopResourceSnapshot(
+                activation=server.resources["desktop"].get("activation", "server_start")
+            )
+            if desktop is not None
+            else None
+        ),
+    )
+
+
+def _server_snapshot(
+    plugin: Plugin, server: PluginMcpServer, credentials: _Credentials
+) -> PluginMcpServerSnapshot:
+    return PluginMcpServerSnapshot(
+        id=server.id,
+        name=server.name,
+        slug=server.slug,
+        transport=server.transport,
+        command=server.command or "",
+        args=tuple(server.args or []),
+        cwd=server.cwd or "/workspace",
+        resources=_resources(server),
+        env=dict(server.env or {}),
+        url=server.url or "",
+        headers=dict(server.headers or {}),
+        auth_type=server.auth_type,
+        oauth_requirement_key=server.oauth_requirement_key,
+        oauth_service_id=credentials.service_by_key.get(server.oauth_requirement_key),
+        startup_timeout_seconds=server.startup_timeout_seconds,
+        request_timeout_seconds=server.request_timeout_seconds,
+        tool_policy=dict(server.tool_policy or {}),
+        runtime_artifact=dict(server.runtime_artifact or {}),
+        guest_overrides=_guest_overrides(plugin, server),
+        updated_at=(
+            f"{server.updated_at.isoformat() if server.updated_at else ''}"
+            f"|{credentials.marker}"
+        ),
+    )
+
+
+def _requirement_snapshot(
+    req: PluginCredentialRequirement, credentials: _Credentials
+) -> PluginRequirementSnapshot:
+    linked = credentials.linked.get(req.id)
+    return PluginRequirementSnapshot(
+        id=req.id,
+        key=req.key,
+        required=bool(req.required),
+        description=req.description or "",
+        service_id=req.credential_service_id,
+        service_slug=req.credential_service.slug,
+        credential_type=req.credential_service.credential_type,
+        credential_id=linked.id if linked is not None else None,
+    )
+
+
+def _plugin_snapshot(
+    plugin: Plugin, components: LoadedComponents, credentials: _Credentials
+) -> EffectivePluginSnapshot:
+    return EffectivePluginSnapshot(
+        id=plugin.id,
+        name=plugin.name,
+        slug=plugin.slug,
+        description=plugin.description or "",
+        organization_id=plugin.organization_id,
+        is_global=plugin.scope == "builtin",
+        skills=tuple(
+            PluginSkillSnapshot(
+                id=skill.id,
+                name=skill.name,
+                slug=skill.slug,
+                body=skill.body,
+                position=skill.position,
+                description=skill.description,
+            )
+            for skill in components.skills
+        ),
+        mcp_servers=tuple(
+            _server_snapshot(plugin, server, credentials) for server in components.mcps
+        ),
+        requirements=tuple(
+            _requirement_snapshot(req, credentials) for req in components.reqs
+        ),
+        scope=plugin.scope,
+        updated_at=plugin.updated_at.isoformat() if plugin.updated_at else "",
+    )
+
+
 def build_workspace_plugin_snapshot(
-    *, workspace, org_id: uuid.UUID
+    *, workspace: object, org_id: uuid.UUID
 ) -> WorkspacePluginSnapshot:
     """Return the immutable snapshot of effective plugins for *workspace*.
 
@@ -130,149 +300,29 @@ def build_workspace_plugin_snapshot(
     requirements are ordered deterministically (by name / position / key).
     Components are loaded once per kind, not per plugin.
     """
-    workspace_org_id = _verify_workspace_org(workspace, org_id)
-    owner_id = getattr(workspace, "created_by_id", None)
-    visible = [
-        plugin
-        for plugin in PluginRepository.list_visible(workspace_org_id, owner_id)
-        if plugin.owner_id is not None or (plugin.enabled and plugin.published)
+    scope = _verify_workspace_org(workspace, org_id)
+    effective = _effective_plugins(scope, org_id)
+    loaded = _load_components([plugin.id for plugin in effective])
+    snapshots = [
+        _plugin_snapshot(
+            plugin,
+            loaded[plugin.id],
+            _plugin_credentials(
+                loaded[plugin.id].reqs,
+                owner_id=scope.owner_id,
+                org_id=org_id,
+            ),
+        )
+        for plugin in effective
     ]
-    if not visible:
-        return WorkspacePluginSnapshot(
-            workspace_id=workspace.id, organization_id=org_id, plugins=()
-        )
-    org_enabled = OrgPluginActivationRepository.enabled_plugin_ids(org_id)
-    ws_enabled = WorkspacePluginActivationRepository.enabled_plugin_ids(workspace.id)
-    effective = [
-        p
-        for p in visible
-        if p.id in ws_enabled
-        and (p.id in org_enabled or (owner_id and p.owner_id == owner_id))
-    ]
-    plugin_ids = [plugin.id for plugin in effective]
-    skills_by_plugin: dict[uuid.UUID, list[PluginSkill]] = defaultdict(list)
-    servers_by_plugin: dict[uuid.UUID, list[PluginMcpServer]] = defaultdict(list)
-    requirements_by_plugin: dict[uuid.UUID, list[PluginCredentialRequirement]] = (
-        defaultdict(list)
-    )
-    if plugin_ids:
-        for skill in PluginSkillRepository.list_for_plugins(plugin_ids):
-            skills_by_plugin[skill.plugin_id].append(skill)
-        for server in PluginMcpServerRepository.list_for_plugins(plugin_ids):
-            servers_by_plugin[server.plugin_id].append(server)
-        for requirement in PluginCredentialRequirementRepository.list_for_plugins(
-            plugin_ids
-        ):
-            requirements_by_plugin[requirement.plugin_id].append(requirement)
-    snapshots: list[EffectivePluginSnapshot] = []
-    for plugin in effective:
-        skills = tuple(
-            PluginSkillSnapshot(
-                id=skill.id,
-                name=skill.name,
-                slug=skill.slug,
-                body=skill.body,
-                position=skill.position,
-                description=skill.description,
-            )
-            for skill in skills_by_plugin.pop(plugin.id, [])
-        )
-        plugin_requirements = requirements_by_plugin.pop(plugin.id, [])
-        service_by_key = {
-            req.key: req.credential_service_id for req in plugin_requirements
-        }
-        linked = {
-            req.id: req.credential
-            for req in plugin_requirements
-            if usable_credential(
-                req.credential,
-                service_id=req.credential_service_id,
-                owner_id=owner_id,
-                org_id=workspace_org_id,
-            )
-        }
-        # Servers restart mid-run when the credentials they render change.
-        credentials_marker = ",".join(
-            sorted(
-                f"{req.key}:{linked[req.id].id}:{linked[req.id].updated_at}"
-                for req in plugin_requirements
-                if req.id in linked
-            )
-        )
-        servers = tuple(
-            PluginMcpServerSnapshot(
-                id=server.id,
-                name=server.name,
-                slug=server.slug,
-                transport=server.transport,
-                command=server.command or "",
-                args=tuple(server.args or []),
-                cwd=server.cwd or "/workspace",
-                resources=PluginResourcesSnapshot(
-                    desktop=(
-                        DesktopResourceSnapshot(
-                            activation=server.resources["desktop"].get(
-                                "activation", "server_start"
-                            )
-                        )
-                        if server.resources.get("desktop") is not None
-                        else None
-                    ),
-                ),
-                env=dict(server.env or {}),
-                url=server.url or "",
-                headers=dict(server.headers or {}),
-                auth_type=server.auth_type,
-                oauth_requirement_key=server.oauth_requirement_key,
-                oauth_service_id=service_by_key.get(server.oauth_requirement_key),
-                startup_timeout_seconds=server.startup_timeout_seconds,
-                request_timeout_seconds=server.request_timeout_seconds,
-                tool_policy=dict(server.tool_policy or {}),
-                runtime_artifact=dict(server.runtime_artifact or {}),
-                guest_overrides=_guest_overrides(plugin, server),
-                updated_at=(
-                    f"{server.updated_at.isoformat() if server.updated_at else ''}"
-                    f"|{credentials_marker}"
-                ),
-            )
-            for server in servers_by_plugin.pop(plugin.id, [])
-        )
-        requirements = tuple(
-            PluginRequirementSnapshot(
-                id=req.id,
-                key=req.key,
-                required=bool(req.required),
-                description=req.description or "",
-                service_id=req.credential_service_id,
-                service_slug=req.credential_service.slug,
-                credential_type=req.credential_service.credential_type,
-                credential_id=linked[req.id].id if req.id in linked else None,
-            )
-            for req in plugin_requirements
-        )
-        snapshots.append(
-            EffectivePluginSnapshot(
-                id=plugin.id,
-                name=plugin.name,
-                slug=plugin.slug,
-                description=plugin.description or "",
-                organization_id=plugin.organization_id,
-                is_global=plugin.scope == "builtin",
-                skills=skills,
-                mcp_servers=servers,
-                requirements=requirements,
-                scope=plugin.scope,
-                updated_at=plugin.updated_at.isoformat() if plugin.updated_at else "",
-            )
-        )
     return WorkspacePluginSnapshot(
-        workspace_id=workspace.id, organization_id=org_id, plugins=tuple(snapshots)
+        workspace_id=scope.id, organization_id=org_id, plugins=tuple(snapshots)
     )
 
 
 def _workspace_credentials_by_service(
-    workspace, *, org_id: uuid.UUID
-) -> dict[uuid.UUID, object]:
+    scope: WorkspaceScope, *, org_id: uuid.UUID
+) -> dict[uuid.UUID, Credential]:
     """Map attached ``service_id -> Credential`` (fail-closed ownership).
 
     Only credentials owned by ``workspace.created_by`` (personal) or by
@@ -281,12 +331,12 @@ def _workspace_credentials_by_service(
     are ignored, so they surface as missing-required gaps.
     """
     attached = CredentialSvc().list_workspace_credentials(
-        workspace.id, include_internal=True
+        scope.id, include_internal=True
     )
     if any(row.service.credential_type == "provider_secret" for row in attached):
         raise ConflictError("Internal provider secrets cannot be used by plugins")
-    by_service: dict[uuid.UUID, object] = {}
-    owner_id = getattr(workspace, "created_by_id", None)
+    by_service: dict[uuid.UUID, Credential] = {}
+    owner_id = scope.owner_id
     for credential in attached:
         if usable_credential(
             credential,
@@ -298,11 +348,11 @@ def _workspace_credentials_by_service(
     return by_service
 
 
-CredentialFor = Callable[[PluginRequirementSnapshot], object | None]
+CredentialFor = Callable[[PluginRequirementSnapshot], Credential | None]
 
 
 def credential_resolver(
-    snapshot: WorkspacePluginSnapshot, *, workspace
+    snapshot: WorkspacePluginSnapshot, *, workspace: object
 ) -> CredentialFor:
     """Return the lookup of the credential each requirement runs on.
 
@@ -310,9 +360,10 @@ def credential_resolver(
     of the service attached to the workspace. Both are re-checked here
     with the same ownership rule (fail closed).
     """
-    org_id = _verify_workspace_org(workspace, snapshot.organization_id)
-    owner_id = getattr(workspace, "created_by_id", None)
-    attached = _workspace_credentials_by_service(workspace, org_id=org_id)
+    scope = _verify_workspace_org(workspace, snapshot.organization_id)
+    org_id = snapshot.organization_id
+    owner_id = scope.owner_id
+    attached = _workspace_credentials_by_service(scope, org_id=org_id)
     linked_ids = [
         requirement.credential_id
         for plugin in snapshot.plugins
@@ -325,8 +376,12 @@ def credential_resolver(
         else {}
     )
 
-    def credential_for(requirement: PluginRequirementSnapshot) -> object | None:
-        own = linked.get(requirement.credential_id)
+    def credential_for(requirement: PluginRequirementSnapshot) -> Credential | None:
+        own = (
+            linked.get(requirement.credential_id)
+            if requirement.credential_id is not None
+            else None
+        )
         for candidate in (own, attached.get(requirement.service_id)):
             if usable_credential(
                 candidate,
@@ -363,7 +418,7 @@ def resolve_plugin_plaintexts(
             continue
         try:
             plaintext = decrypt_value(credential.encrypted_value)
-        except Exception:
+        except (InvalidToken, ValueError):
             raise PluginCredentialConfigError(
                 f"Plugin '{plugin.slug}' credential '{key}' cannot be decrypted."
             ) from None
@@ -450,10 +505,21 @@ def render_server_config(
     return rendered_env, rendered_headers
 
 
+def _connected_oauth(credential: Credential | None, url: str) -> TypeGuard[Credential]:
+    """Whether *credential* is a connected MCP OAuth grant for *url*."""
+    if credential is None or credential.service.credential_type != "mcp_oauth":
+        return False
+    return (
+        credential.oauth_server_url == url
+        and credential.service.oauth_server_url == url
+        and oauth_credential_status(credential).connected
+    )
+
+
 def resolve_runtime_oauth_credentials(
     snapshot: WorkspacePluginSnapshot,
     *,
-    workspace,
+    workspace: object,
     credential_for: CredentialFor | None = None,
 ) -> dict[uuid.UUID, uuid.UUID]:
     """Resolve only matching OAuth credential row IDs; no token refresh here."""
@@ -480,19 +546,9 @@ def resolve_runtime_oauth_credentials(
                 None,
             )
             credential = credential_for(requirement) if requirement else None
-            if (
-                credential is not None
-                and credential.service.credential_type == "mcp_oauth"
-            ):
-                from apps.credentials.oauth.tokens import oauth_credential_status
-
-                if (
-                    credential.oauth_server_url == server.url
-                    and credential.service.oauth_server_url == server.url
-                    and oauth_credential_status(credential).connected
-                ):
-                    resolved[server.id] = credential.id
-                    connected_keys.add(server.oauth_requirement_key)
+            if _connected_oauth(credential, server.url):
+                resolved[server.id] = credential.id
+                connected_keys.add(server.oauth_requirement_key)
         for key, requirement in plugin_oauth_requirements.items():
             if key not in connected_keys:
                 raise PluginCredentialConfigError(
@@ -506,7 +562,7 @@ def resolve_runtime_oauth_credentials(
 def resolve_runtime_credentials(
     snapshot: WorkspacePluginSnapshot,
     *,
-    workspace,
+    workspace: object,
     credential_for: CredentialFor | None = None,
 ) -> dict[uuid.UUID, dict[str, str]]:
     """Decrypt credentials for all effective plugins.
@@ -520,7 +576,7 @@ def resolve_runtime_credentials(
         snapshot, workspace=workspace
     )
 
-    def ordinary(requirement: PluginRequirementSnapshot) -> object | None:
+    def ordinary(requirement: PluginRequirementSnapshot) -> Credential | None:
         credential = credential_for(requirement)
         if credential is None or credential.service.credential_type == "mcp_oauth":
             return None
@@ -544,14 +600,16 @@ def resolve_runtime_credentials(
             replace(plugin, requirements=ordinary_requirements), ordinary
         )
     logger.info(
-        "plugin runtime credentials resolved for workspace %s (%d plugins)",
-        snapshot.workspace_id,
-        len(snapshot.plugins),
+        "plugin_runtime_credentials_resolved",
+        workspace_id=str(snapshot.workspace_id),
+        plugins=len(snapshot.plugins),
     )
     return resolved
 
 
-def prepare_workspace_runtime(*, workspace, org_id: uuid.UUID) -> PreparedPluginRuntime:
+def prepare_workspace_runtime(
+    *, workspace: object, org_id: uuid.UUID
+) -> PreparedPluginRuntime:
     """Build the effective snapshot and resolve its credentials exactly once.
 
     Credential gaps raise :class:`PluginCredentialConfigError` here, before

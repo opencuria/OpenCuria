@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from typing import Any
 
+from apps.accounts.models import User
+from apps.credentials.domain import WorkspaceScope
+from apps.credentials.models import Credential
 from apps.credentials.oauth.tokens import oauth_credential_status
 from apps.credentials.services.credentials import CredentialSvc
 from apps.plugins.models import SCOPE_BUILTIN, Plugin, PluginMcpServer
@@ -16,6 +18,7 @@ from apps.plugins.repositories.plugins import (
     PluginRepository,
     WorkspacePluginActivationRepository,
 )
+from apps.plugins.schemas import CredentialRemovalGap, PluginGap, WorkspacePluginView
 from apps.plugins.services.credential_links import usable_credential
 from common.exceptions import ConflictError, NotFoundError
 
@@ -23,7 +26,7 @@ from common.exceptions import ConflictError, NotFoundError
 class PluginSelectionError(ConflictError):
     """Workspace plugin selection conflict with safe missing-credential details."""
 
-    def __init__(self, message: str, gaps: list[dict]) -> None:
+    def __init__(self, message: str, gaps: list[PluginGap]) -> None:
         super().__init__(message, code="missing_plugin_credentials")
         self.gaps = gaps
 
@@ -53,7 +56,7 @@ class WorkspacePluginService:
         workspace_id: uuid.UUID,
         plugin_ids: list[uuid.UUID],
         *,
-        enabled_by: Any,
+        enabled_by: User | None,
     ) -> None:
         """Persist an already-validated selection, deduplicating requested IDs.
 
@@ -69,10 +72,10 @@ class WorkspacePluginService:
         self,
         *,
         plugins: list[Plugin],
-        credentials: list,
-        owner_id: int,
+        credentials: list[Credential],
+        owner_id: int | None,
         org_id: uuid.UUID,
-    ) -> dict[uuid.UUID, list[dict]]:
+    ) -> dict[uuid.UUID, list[PluginGap]]:
         """Batch dependency reads and apply fail-closed ownership checks once."""
         if not plugins:
             return {}
@@ -94,7 +97,7 @@ class WorkspacePluginService:
                 (server.plugin_id, server.oauth_requirement_key)
             ].append(server)
 
-        valid_by_service: dict[uuid.UUID, list] = {}
+        valid_by_service: dict[uuid.UUID, list[Credential]] = {}
         for credential in credentials:
             if usable_credential(
                 credential,
@@ -106,7 +109,7 @@ class WorkspacePluginService:
                     credential
                 )
 
-        gaps: dict[uuid.UUID, list[dict]] = {
+        gaps: dict[uuid.UUID, list[PluginGap]] = {
             plugin_id: [] for plugin_id in plugins_by_id
         }
         for requirement in requirements:
@@ -116,7 +119,8 @@ class WorkspacePluginService:
             linked = requirement.credential
             candidates = (
                 [linked]
-                if usable_credential(
+                if linked is not None
+                and usable_credential(
                     linked,
                     service_id=requirement.credential_service_id,
                     owner_id=owner_id,
@@ -141,16 +145,14 @@ class WorkspacePluginService:
             if not ready:
                 plugin = plugins_by_id[requirement.plugin_id]
                 gaps[plugin.id].append(
-                    {
-                        "plugin_id": str(plugin.id),
-                        "plugin_name": plugin.name,
-                        "key": requirement.key,
-                        "service_id": str(requirement.credential_service_id),
-                        "service_name": requirement.credential_service.name,
-                        "credential_type": (
-                            requirement.credential_service.credential_type
-                        ),
-                    }
+                    PluginGap(
+                        plugin_id=str(plugin.id),
+                        plugin_name=plugin.name,
+                        key=requirement.key,
+                        service_id=str(requirement.credential_service_id),
+                        service_name=requirement.credential_service.name,
+                        credential_type=requirement.credential_service.credential_type,
+                    )
                 )
         return gaps
 
@@ -161,7 +163,7 @@ class WorkspacePluginService:
         owner_id: int | None,
         visible: list[Plugin] | None = None,
     ) -> list[Plugin]:
-        """Plugins a workspace of *owner_id* may enable, ordered by name.
+        """Return the plugins a workspace of *owner_id* may enable, by name.
 
         *visible* reuses an already loaded ``list_visible`` result.
         """
@@ -179,14 +181,14 @@ class WorkspacePluginService:
         self,
         *,
         plugin_ids: list[uuid.UUID],
-        credentials: list,
-        owner,
+        credentials: list[Credential],
+        owner: User | None,
         org_id: uuid.UUID,
         allow_unavailable: bool = False,
-    ) -> list[dict]:
+    ) -> list[PluginGap]:
         """Validate a complete plugin selection and return missing requirements."""
         desired = list(dict.fromkeys(plugin_ids))
-        owner_id = getattr(owner, "id", None)
+        owner_id = None if owner is None else owner.id
         loaded = list(self.plugins.list_visible(org_id, owner_id))
         visible = {p.id: p for p in loaded}
         unknown = [pid for pid in desired if pid not in visible]
@@ -214,41 +216,49 @@ class WorkspacePluginService:
         )
         return [gap for plugin in plugins for gap in gaps[plugin.id]]
 
-    def list_workspace_plugins(self, *, workspace, org_id: uuid.UUID) -> list[dict]:
-        """List the plugins a workspace may enable, with state + credential gaps."""
-        plugins = self._available_for_owner(
-            org_id=org_id, owner_id=workspace.created_by_id
-        )
-        ws_enabled = self.workspace_activations.enabled_plugin_ids(workspace.id)
-        attached_credentials = CredentialSvc().list_workspace_credentials(workspace.id)
+    def list_workspace_plugins(
+        self, *, workspace: object, org_id: uuid.UUID
+    ) -> list[WorkspacePluginView]:
+        """List the plugins a workspace may enable, with state + credential gaps.
+
+        *workspace* is read as a :class:`WorkspaceScope`.
+        """
+        scope = WorkspaceScope.of(workspace)
+        if scope is None:
+            raise NotFoundError("Workspace")
+        plugins = self._available_for_owner(org_id=org_id, owner_id=scope.owner_id)
+        ws_enabled = self.workspace_activations.enabled_plugin_ids(scope.id)
+        attached_credentials = CredentialSvc().list_workspace_credentials(scope.id)
         gaps = self._workspace_required_gaps(
             plugins=plugins,
             credentials=attached_credentials,
-            owner_id=workspace.created_by_id,
+            owner_id=scope.owner_id,
             org_id=org_id,
         )
-        result = []
-        for plugin in plugins:
-            missing = gaps[plugin.id]
-            result.append(
-                {
-                    "id": plugin.id,
-                    "name": plugin.name,
-                    "slug": plugin.slug,
-                    "description": plugin.description,
-                    "organization_id": plugin.organization_id,
-                    "is_global": plugin.scope == SCOPE_BUILTIN,
-                    "scope": plugin.scope,
-                    "workspace_enabled": plugin.id in ws_enabled,
-                    "missing_required_credentials": missing,
-                    "ready": not missing,
-                }
+        return [
+            WorkspacePluginView(
+                id=plugin.id,
+                name=plugin.name,
+                slug=plugin.slug,
+                description=plugin.description,
+                organization_id=plugin.organization_id,
+                is_global=plugin.scope == SCOPE_BUILTIN,
+                scope=plugin.scope,
+                workspace_enabled=plugin.id in ws_enabled,
+                missing_required_credentials=gaps[plugin.id],
+                ready=not gaps[plugin.id],
             )
-        return result
+            for plugin in plugins
+        ]
 
     def credential_removal_gaps(
-        self, credential, *, workspace_id: uuid.UUID, org_id: uuid.UUID, owner_id=None
-    ) -> list[dict]:
+        self,
+        credential: Credential,
+        *,
+        workspace_id: uuid.UUID,
+        org_id: uuid.UUID,
+        owner_id: int | None = None,
+    ) -> list[CredentialRemovalGap]:
         """Return a workspace's effective plugin requirements *credential* backs.
 
         ``org_id`` is the workspace's organization and ``owner_id`` its
@@ -256,7 +266,7 @@ class WorkspacePluginService:
         attached.
         """
         selected = self.workspace_activations.enabled_plugin_ids(workspace_id)
-        gaps = []
+        gaps: list[CredentialRemovalGap] = []
         for plugin in self._available_for_owner(org_id=org_id, owner_id=owner_id):
             if plugin.id not in selected:
                 continue
@@ -278,13 +288,13 @@ class WorkspacePluginService:
                     and requirement.credential_service_id == credential.service_id
                 ):
                     gaps.append(
-                        {
-                            "workspace_id": str(workspace_id),
-                            "plugin_id": str(plugin.id),
-                            "plugin_name": plugin.name,
-                            "key": requirement.key,
-                            "service_id": str(requirement.credential_service_id),
-                            "service_name": requirement.credential_service.name,
-                        }
+                        CredentialRemovalGap(
+                            workspace_id=str(workspace_id),
+                            plugin_id=str(plugin.id),
+                            plugin_name=plugin.name,
+                            key=requirement.key,
+                            service_id=str(requirement.credential_service_id),
+                            service_name=requirement.credential_service.name,
+                        )
                     )
         return gaps

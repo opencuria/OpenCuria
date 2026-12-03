@@ -12,7 +12,13 @@ from django.test import Client
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.accounts.tests.factories import create_user
 from apps.organizations.models import Membership, MembershipRole, Organization
-from apps.plugins.services.plugins import PluginService
+from apps.plugins.schemas import PluginPayload
+from apps.plugins.services.plugins import (
+    PluginComponents,
+    PluginDraft,
+    PluginEditor,
+    PluginService,
+)
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
 from apps.runners.tests.factories import create_workspace
@@ -41,7 +47,7 @@ class Caller:
     def get(self, client: Client, path: str):
         return client.get(path, headers=self.headers)
 
-    def post(self, client: Client, path: str, body: dict):
+    def post(self, client: Client, path: str, body: dict[str, Any]):
         return client.post(
             path,
             data=json.dumps(body),
@@ -49,7 +55,7 @@ class Caller:
             headers=self.headers,
         )
 
-    def patch(self, client: Client, path: str, body: dict):
+    def patch(self, client: Client, path: str, body: dict[str, Any]):
         return client.patch(
             path,
             data=json.dumps(body),
@@ -105,7 +111,7 @@ def make_workspace(caller: Caller) -> Workspace:
     )
 
 
-def plugin_body(name: str = "Acme", **extra: Any) -> dict:
+def plugin_body(name: str = "Acme", **extra: Any) -> dict[str, Any]:
     return {
         "name": name,
         "skills": [{"name": "Guide", "body": "# Guide\n\nUse the v2 API."}],
@@ -114,6 +120,17 @@ def plugin_body(name: str = "Acme", **extra: Any) -> dict:
     }
 
 
-def create_plugin(service_user: Any, org: Organization, **values: Any) -> dict:
+def create_plugin(service_user: Any, org: Organization, **values: Any) -> PluginPayload:
+    """Create a plugin from flat keyword values like the REST payload."""
+    admin = values.pop("admin", False)
+    components = {
+        key: values.pop(key)
+        for key in ("skills", "mcp_servers", "credential_requirements")
+        if key in values
+    }
     values.setdefault("name", "Personal")
-    return PluginService().create_plugin(org_id=org.id, user=service_user, **values)
+    return PluginService().create_plugin(
+        PluginEditor(org.id, service_user, admin=admin),
+        PluginDraft(**values),
+        PluginComponents(**components),
+    )

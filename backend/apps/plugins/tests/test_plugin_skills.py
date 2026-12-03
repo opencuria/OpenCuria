@@ -11,13 +11,19 @@ import pytest
 from django.test import Client
 
 from apps.accounts.models import APIKeyPermission
-from apps.organizations.models import MembershipRole
+from apps.organizations.models import MembershipRole, Organization
 from apps.plugins.models import (
     OrgPluginActivation,
     Plugin,
     PluginSkill,
 )
-from apps.plugins.services.plugins import PluginService
+from apps.plugins.schemas import PluginPayload
+from apps.plugins.services.plugins import (
+    PluginChanges,
+    PluginComponents,
+    PluginEditor,
+    PluginService,
+)
 from apps.plugins.services.skills import PluginSkillService
 from apps.plugins.services.validation import normalize_skill_payload
 from apps.plugins.tests.personal_support import create_plugin, make_caller, make_org
@@ -72,12 +78,14 @@ def test_skill_ids_survive_renames_and_reorders():
 
     updated = service.update_plugin(
         plugin["id"],
-        org_id=org.id,
-        user=owner.user,
-        skills=[
-            {"id": str(beta["id"]), "name": "Bee", "body": "B2."},
-            {"name": "Alpha", "body": "A2."},
-        ],
+        PluginEditor(org.id, owner.user),
+        PluginChanges(),
+        PluginComponents(
+            skills=[
+                {"id": str(beta["id"]), "name": "Bee", "body": "B2."},
+                {"name": "Alpha", "body": "A2."},
+            ]
+        ),
     )
     assert [(s["id"], s["name"], s["position"]) for s in updated["skills"]] == [
         (beta["id"], "Bee", 0),
@@ -90,9 +98,9 @@ def test_skill_ids_survive_renames_and_reorders():
     gamma_id = other["skills"][0]["id"]
     replaced = service.update_plugin(
         plugin["id"],
-        org_id=org.id,
-        user=owner.user,
-        skills=[{"id": str(gamma_id), "name": "Delta", "body": "D."}],
+        PluginEditor(org.id, owner.user),
+        PluginChanges(),
+        PluginComponents(skills=[{"id": str(gamma_id), "name": "Delta", "body": "D."}]),
     )
     # IDs of another plugin's skills are never adopted.
     assert replaced["skills"][0]["id"] not in {alpha["id"], beta["id"], gamma_id}
@@ -100,11 +108,24 @@ def test_skill_ids_survive_renames_and_reorders():
     assert not PluginSkill.objects.filter(id__in=[alpha["id"], beta["id"]]).exists()
 
 
+def _released_builtin(org) -> None:
+    builtin = Plugin.objects.create(name="Builtin", slug=f"b-{uuid.uuid4().hex[:6]}")
+    PluginSkill.objects.create(plugin=builtin, name="Builtin", slug="builtin", body="B")
+    OrgPluginActivation.objects.create(organization=org, plugin=builtin)
+
+
+def _released_elsewhere(plugin: PluginPayload) -> Organization:
+    """Move an organization plugin to another organization that releases it."""
+    foreign_org = make_org("Foreign")
+    Plugin.objects.filter(id=plugin["id"]).update(organization=foreign_org)
+    OrgPluginActivation.objects.create(organization=foreign_org, plugin_id=plugin["id"])
+    return foreign_org
+
+
 @pytest.mark.django_db
 def test_plugin_skill_service_selects_usable_skills():
     org = make_org()
     member = make_caller(org)
-    stranger = make_caller(org)
     admin = make_caller(org, role=MembershipRole.ADMIN)
     mine = create_plugin(
         member.user,
@@ -113,7 +134,7 @@ def test_plugin_skill_service_selects_usable_skills():
         skills=[{"name": "Mine", "description": "Personal.", "body": "Mine body."}],
     )
 
-    def shared(name: str, *, released: bool, **fields: Any) -> dict:
+    def shared(name: str, *, released: bool, **fields: Any) -> PluginPayload:
         plugin = create_plugin(
             admin.user,
             org,
@@ -131,17 +152,13 @@ def test_plugin_skill_service_selects_usable_skills():
     draft = shared("Draft", released=False)
     shared("Disabled", released=True, enabled=False)
     create_plugin(
-        stranger.user, org, name="Theirs", skills=[{"name": "Theirs", "body": "T"}]
+        make_caller(org).user,
+        org,
+        name="Theirs",
+        skills=[{"name": "Theirs", "body": "T"}],
     )
-    builtin = Plugin.objects.create(name="Builtin", slug=f"b-{uuid.uuid4().hex[:6]}")
-    PluginSkill.objects.create(plugin=builtin, name="Builtin", slug="builtin", body="B")
-    OrgPluginActivation.objects.create(organization=org, plugin=builtin)
-    foreign_org = make_org("Foreign")
-    foreign = shared("Foreign", released=False)
-    Plugin.objects.filter(id=foreign["id"]).update(organization=foreign_org)
-    OrgPluginActivation.objects.create(
-        organization=foreign_org, plugin_id=foreign["id"]
-    )
+    _released_builtin(org)
+    foreign_org = _released_elsewhere(shared("Foreign", released=False))
     created = {"Mine", "Team", "Draft", "Disabled", "Theirs", "Builtin", "Foreign"}
     service = PluginSkillService()
 

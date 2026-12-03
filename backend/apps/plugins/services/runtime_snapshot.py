@@ -60,7 +60,7 @@ class SkillEntry:
     body: str
 
     def markdown(self) -> str:
-        """The skill as a SKILL.md document."""
+        """Return the skill as a SKILL.md document."""
         return render_skill_markdown(
             identifier=self.identifier, description=self.description, body=self.body
         )
@@ -109,8 +109,8 @@ class PluginMcpServerSnapshot:
     oauth_service_id: uuid.UUID | None = None
     startup_timeout_seconds: int = 30
     request_timeout_seconds: int = 60
-    tool_policy: dict = field(default_factory=dict)
-    runtime_artifact: dict = field(default_factory=dict)
+    tool_policy: dict[str, object] = field(default_factory=dict)
+    runtime_artifact: dict[str, object] = field(default_factory=dict)
     guest_overrides: dict[str, McpServerGuestOverride] = field(default_factory=dict)
     updated_at: str = ""
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import uuid
 
+from apps.plugins.models import PluginSkill
 from apps.plugins.repositories.plugins import (
     OrgPluginActivationRepository,
     PluginSkillRepository,
@@ -31,7 +32,9 @@ class PluginSkillService:
         self.skills = PluginSkillRepository
         self.org_activations = OrgPluginActivationRepository
 
-    def list_usable(self, *, user_id: int, organization_id: uuid.UUID) -> list:
+    def list_usable(
+        self, *, user_id: int, organization_id: uuid.UUID
+    ) -> list[PluginSkill]:
         """Return the usable skills (with their plugin loaded), ordered."""
         activated = self.org_activations.enabled_plugin_ids(organization_id)
         return list(
@@ -53,7 +56,7 @@ class PluginSkillService:
 
     def _usable_by_id(
         self, *, user_id: int, organization_id: uuid.UUID
-    ) -> dict[uuid.UUID, object]:
+    ) -> dict[uuid.UUID, PluginSkill]:
         return {
             skill.id: skill
             for skill in self.list_usable(

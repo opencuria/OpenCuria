@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -22,8 +23,15 @@ from apps.credentials.models import (
 from apps.credentials.services.credentials import CredentialSvc
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins.models import Plugin
+from apps.plugins.schemas import PluginPayload
 from apps.plugins.services import runtime as plugin_runtime
-from apps.plugins.services.plugins import PluginService
+from apps.plugins.services.plugins import (
+    PluginChanges,
+    PluginComponents,
+    PluginDraft,
+    PluginEditor,
+    PluginService,
+)
 from apps.plugins.services.workspace_selection import WorkspacePluginService
 from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
@@ -64,48 +72,75 @@ def org_ctx(db):
     return {"user": user, "org": org, "workspace": workspace}
 
 
+def _org_credential(org_ctx, service_id: uuid.UUID, value: str) -> Credential:
+    """Create an organization credential of *service_id* holding *value*."""
+    return CredentialSvc().create_org_credential(
+        organization_id=org_ctx["org"].id,
+        service_id=service_id,
+        name="tok",
+        value=value,
+        user=org_ctx["user"],
+    )
+
+
+def _enable_with_credential(org_ctx, plugin_id, credential: Credential) -> None:
+    """Attach *credential* to the test workspace and enable *plugin_id* there."""
+    from apps.runners.services.workspace_configuration import (
+        WorkspaceConfigurationService,
+    )
+
+    org_ctx["workspace"].credentials.add(credential)
+    WorkspaceConfigurationService().update(
+        workspace_id=org_ctx["workspace"].id,
+        user=org_ctx["user"],
+        organization_id=org_ctx["org"].id,
+        credentials=[credential],
+        plugin_ids=[plugin_id],
+    )
+
+
 def _make_plugin(org, user, *, name="P", slug="p", published=True, enabled=True):
     return PluginService().create_plugin(
-        scope="organization",
-        admin=True,
-        org_id=org.id,
-        user=user,
-        name=name,
-        slug=slug,
-        enabled=enabled,
-        published=published,
-        skills=[{"name": "Guide", "body": "# guide", "position": 0}],
-        mcp_servers=[
-            {
-                "name": "Tools",
-                "transport": "stdio",
-                "command": "npx",
-                "args": ["-y", "thing"],
-                "env": {"TOKEN": "{{credential.api_key}}"},
-            }
-        ],
-        credential_requirements=[
-            {
-                "key": "api_key",
-                "required": True,
-                "service_id": str(_runtime_service(org, "RT Service", "RT_TOKEN").id),
-            }
-        ],
+        PluginEditor(org.id, user, admin=True),
+        PluginDraft(
+            name=name,
+            slug=slug,
+            scope="organization",
+            enabled=enabled,
+            published=published,
+        ),
+        PluginComponents(
+            skills=[{"name": "Guide", "body": "# guide", "position": 0}],
+            mcp_servers=[
+                {
+                    "name": "Tools",
+                    "transport": "stdio",
+                    "command": "npx",
+                    "args": ["-y", "thing"],
+                    "env": {"TOKEN": "{{credential.api_key}}"},
+                }
+            ],
+            credential_requirements=[
+                {
+                    "key": "api_key",
+                    "required": True,
+                    "service_id": str(
+                        _runtime_service(org, "RT Service", "RT_TOKEN").id
+                    ),
+                }
+            ],
+        ),
     )
 
 
 @pytest.mark.django_db
 def test_snapshot_only_effective_plugins(org_ctx):
     PluginService().create_plugin(
-        scope="organization",
-        admin=True,
-        org_id=org_ctx["org"].id,
-        user=org_ctx["user"],
-        name="Hidden",
-        slug="hidden",
-        published=False,
-        skills=[],
-        mcp_servers=[],
+        PluginEditor(org_ctx["org"].id, org_ctx["user"], admin=True),
+        PluginDraft(
+            name="Hidden", slug="hidden", scope="organization", published=False
+        ),
+        PluginComponents(skills=[], mcp_servers=[]),
     )
     payload = _make_plugin(org_ctx["org"], org_ctx["user"])
     plugin_id = payload["id"]
@@ -124,34 +159,17 @@ def test_snapshot_only_effective_plugins(org_ctx):
     )
     assert snapshot.plugins == ()
 
-    credential = CredentialSvc().create_org_credential(
-        organization_id=org_ctx["org"].id,
-        service_id=service_id,
-        name="tok",
-        value="secret-value",
-        user=org_ctx["user"],
-    )
-    org_ctx["workspace"].credentials.add(credential)
-    from apps.runners.services.workspace_configuration import (
-        WorkspaceConfigurationService,
-    )
-
-    WorkspaceConfigurationService().update(
-        workspace_id=org_ctx["workspace"].id,
-        user=org_ctx["user"],
-        organization_id=org_ctx["org"].id,
-        credentials=[credential],
-        plugin_ids=[plugin_id],
-    )
+    credential = _org_credential(org_ctx, service_id, "secret-value")
+    _enable_with_credential(org_ctx, plugin_id, credential)
     snapshot = plugin_runtime.build_workspace_plugin_snapshot(
         workspace=org_ctx["workspace"], org_id=org_ctx["org"].id
     )
     assert [p.slug for p in snapshot.plugins] == ["p"]
     assert len(snapshot.plugins[0].skills) == 1
     assert len(snapshot.plugins[0].mcp_servers) == 1
-    assert (
-        snapshot.plugins[0].mcp_servers[0].resources.desktop.activation == "first_tool"
-    )
+    desktop = snapshot.plugins[0].mcp_servers[0].resources.desktop
+    assert desktop is not None
+    assert desktop.activation == "first_tool"
     assert snapshot.plugin_skills
     assert "guide" in snapshot.plugin_skills[0].lower()
 
@@ -164,25 +182,8 @@ def test_org_deactivate_makes_workspace_activation_ineffective(org_ctx):
     PluginService().set_org_activation(
         plugin_id, org_id=org_ctx["org"].id, user=org_ctx["user"], active=True
     )
-    credential = CredentialSvc().create_org_credential(
-        organization_id=org_ctx["org"].id,
-        service_id=service_id,
-        name="tok",
-        value="secret-value",
-        user=org_ctx["user"],
-    )
-    org_ctx["workspace"].credentials.add(credential)
-    from apps.runners.services.workspace_configuration import (
-        WorkspaceConfigurationService,
-    )
-
-    WorkspaceConfigurationService().update(
-        workspace_id=org_ctx["workspace"].id,
-        user=org_ctx["user"],
-        organization_id=org_ctx["org"].id,
-        credentials=[credential],
-        plugin_ids=[plugin_id],
-    )
+    credential = _org_credential(org_ctx, service_id, "secret-value")
+    _enable_with_credential(org_ctx, plugin_id, credential)
     PluginService().set_org_activation(
         plugin_id, org_id=org_ctx["org"].id, user=org_ctx["user"], active=False
     )
@@ -235,18 +236,7 @@ def test_personal_and_org_credential_templates(org_ctx):
         user=org_ctx["user"],
         org_id=org_ctx["org"].id,
     )
-    org_ctx["workspace"].credentials.add(credential)
-    from apps.runners.services.workspace_configuration import (
-        WorkspaceConfigurationService,
-    )
-
-    WorkspaceConfigurationService().update(
-        workspace_id=org_ctx["workspace"].id,
-        user=org_ctx["user"],
-        organization_id=org_ctx["org"].id,
-        credentials=[credential],
-        plugin_ids=[plugin_id],
-    )
+    _enable_with_credential(org_ctx, plugin_id, credential)
     snapshot = plugin_runtime.build_workspace_plugin_snapshot(
         workspace=org_ctx["workspace"], org_id=org_ctx["org"].id
     )
@@ -285,30 +275,28 @@ def test_missing_required_credential_fails_fast(org_ctx):
 @pytest.mark.django_db
 def test_optional_placeholder_referenced_but_missing_is_config_error(org_ctx):
     created = PluginService().create_plugin(
-        scope="organization",
-        admin=True,
-        org_id=org_ctx["org"].id,
-        user=org_ctx["user"],
-        name="Opt",
-        slug="opt",
-        skills=[],
-        mcp_servers=[
-            {
-                "name": "Tools",
-                "transport": "stdio",
-                "command": "npx",
-                "env": {"OPTIONAL": "prefix-{{credential.opt_key}}-suffix"},
-            }
-        ],
-        credential_requirements=[
-            {
-                "key": "opt_key",
-                "required": False,
-                "service_id": str(
-                    _runtime_service(org_ctx["org"], "Opt Service", "OPT_TOKEN").id
-                ),
-            }
-        ],
+        PluginEditor(org_ctx["org"].id, org_ctx["user"], admin=True),
+        PluginDraft(name="Opt", slug="opt", scope="organization"),
+        PluginComponents(
+            skills=[],
+            mcp_servers=[
+                {
+                    "name": "Tools",
+                    "transport": "stdio",
+                    "command": "npx",
+                    "env": {"OPTIONAL": "prefix-{{credential.opt_key}}-suffix"},
+                }
+            ],
+            credential_requirements=[
+                {
+                    "key": "opt_key",
+                    "required": False,
+                    "service_id": str(
+                        _runtime_service(org_ctx["org"], "Opt Service", "OPT_TOKEN").id
+                    ),
+                }
+            ],
+        ),
     )
     plugin_id = created["id"]
     PluginService().set_org_activation(
@@ -332,21 +320,19 @@ def test_optional_placeholder_referenced_but_missing_is_config_error(org_ctx):
 @pytest.mark.django_db
 def test_unknown_placeholder_key_is_config_error(org_ctx):
     created = PluginService().create_plugin(
-        scope="organization",
-        admin=True,
-        org_id=org_ctx["org"].id,
-        user=org_ctx["user"],
-        name="Bad",
-        slug="bad",
-        skills=[],
-        mcp_servers=[
-            {
-                "name": "Tools",
-                "transport": "stdio",
-                "command": "npx",
-                "env": {"TOKEN": "{{credential.nope}}"},
-            }
-        ],
+        PluginEditor(org_ctx["org"].id, org_ctx["user"], admin=True),
+        PluginDraft(name="Bad", slug="bad", scope="organization"),
+        PluginComponents(
+            skills=[],
+            mcp_servers=[
+                {
+                    "name": "Tools",
+                    "transport": "stdio",
+                    "command": "npx",
+                    "env": {"TOKEN": "{{credential.nope}}"},
+                }
+            ],
+        ),
     )
     plugin_id = created["id"]
     PluginService().set_org_activation(
@@ -366,31 +352,29 @@ def test_unknown_placeholder_key_is_config_error(org_ctx):
 @pytest.mark.django_db
 def test_literals_preserved_and_unused_mapping_validated(org_ctx):
     created = PluginService().create_plugin(
-        scope="organization",
-        admin=True,
-        org_id=org_ctx["org"].id,
-        user=org_ctx["user"],
-        name="Lit",
-        slug="lit",
-        skills=[],
-        mcp_servers=[
-            {
-                "name": "HTTP",
-                "transport": "streamable_http",
-                "url": "http://localhost:9000/mcp",
-                "env": {"IGNORED": "plain"},
-                "headers": {"X-Mode": "mode-{{credential.req_key}}-end"},
-            }
-        ],
-        credential_requirements=[
-            {
-                "key": "req_key",
-                "required": True,
-                "service_id": str(
-                    _runtime_service(org_ctx["org"], "Lit Service", "LIT_TOKEN").id
-                ),
-            }
-        ],
+        PluginEditor(org_ctx["org"].id, org_ctx["user"], admin=True),
+        PluginDraft(name="Lit", slug="lit", scope="organization"),
+        PluginComponents(
+            skills=[],
+            mcp_servers=[
+                {
+                    "name": "HTTP",
+                    "transport": "streamable_http",
+                    "url": "http://localhost:9000/mcp",
+                    "env": {"IGNORED": "plain"},
+                    "headers": {"X-Mode": "mode-{{credential.req_key}}-end"},
+                }
+            ],
+            credential_requirements=[
+                {
+                    "key": "req_key",
+                    "required": True,
+                    "service_id": str(
+                        _runtime_service(org_ctx["org"], "Lit Service", "LIT_TOKEN").id
+                    ),
+                }
+            ],
+        ),
     )
     service_id = uuid.UUID(str(created["credential_requirements"][0]["service_id"]))
     credential = CredentialSvc().create_org_credential(
@@ -436,25 +420,8 @@ def test_no_secret_values_in_snapshot(caplog, org_ctx):
     PluginService().set_org_activation(
         plugin_id, org_id=org_ctx["org"].id, user=org_ctx["user"], active=True
     )
-    credential = CredentialSvc().create_org_credential(
-        organization_id=org_ctx["org"].id,
-        service_id=service_id,
-        name="tok",
-        value="top-secret-value",
-        user=org_ctx["user"],
-    )
-    org_ctx["workspace"].credentials.add(credential)
-    from apps.runners.services.workspace_configuration import (
-        WorkspaceConfigurationService,
-    )
-
-    WorkspaceConfigurationService().update(
-        workspace_id=org_ctx["workspace"].id,
-        user=org_ctx["user"],
-        organization_id=org_ctx["org"].id,
-        credentials=[credential],
-        plugin_ids=[plugin_id],
-    )
+    credential = _org_credential(org_ctx, service_id, "top-secret-value")
+    _enable_with_credential(org_ctx, plugin_id, credential)
     with caplog.at_level("INFO"):
         snapshot = plugin_runtime.build_workspace_plugin_snapshot(
             workspace=org_ctx["workspace"], org_id=org_ctx["org"].id
@@ -479,25 +446,8 @@ def test_prepared_runtime_repr_hides_plaintexts(org_ctx):
     PluginService().set_org_activation(
         plugin_id, org_id=org_ctx["org"].id, user=org_ctx["user"], active=True
     )
-    credential = CredentialSvc().create_org_credential(
-        organization_id=org_ctx["org"].id,
-        service_id=service_id,
-        name="tok",
-        value="prepared-top-secret",
-        user=org_ctx["user"],
-    )
-    org_ctx["workspace"].credentials.add(credential)
-    from apps.runners.services.workspace_configuration import (
-        WorkspaceConfigurationService,
-    )
-
-    WorkspaceConfigurationService().update(
-        workspace_id=org_ctx["workspace"].id,
-        user=org_ctx["user"],
-        organization_id=org_ctx["org"].id,
-        credentials=[credential],
-        plugin_ids=[plugin_id],
-    )
+    credential = _org_credential(org_ctx, service_id, "prepared-top-secret")
+    _enable_with_credential(org_ctx, plugin_id, credential)
     snapshot = plugin_runtime.build_workspace_plugin_snapshot(
         workspace=org_ctx["workspace"], org_id=org_ctx["org"].id
     )
@@ -527,11 +477,13 @@ def test_stale_workspace_org_relation_fails_closed_without_query(org_ctx):
     from apps.runners.models.workspaces import Workspace as _Workspace
 
     bare = _Workspace(id=org_ctx["workspace"].id)
-    with CaptureQueriesContext(connection) as queries:
-        with pytest.raises(plugin_runtime.PluginCredentialConfigError):
-            plugin_runtime.build_workspace_plugin_snapshot(
-                workspace=bare, org_id=org_ctx["org"].id
-            )
+    with (
+        CaptureQueriesContext(connection) as queries,
+        pytest.raises(plugin_runtime.PluginCredentialConfigError),
+    ):
+        plugin_runtime.build_workspace_plugin_snapshot(
+            workspace=bare, org_id=org_ctx["org"].id
+        )
     assert queries.captured_queries == []
 
 
@@ -541,7 +493,7 @@ def test_stale_workspace_org_relation_fails_closed_without_query(org_ctx):
     "scope", ["global", "current", "foreign", "internal", "missing"]
 )
 def test_requirement_service_visibility_and_atomicity(
-    org_ctx: dict, operation: str, scope: str
+    org_ctx: dict[str, Any], operation: str, scope: str
 ) -> None:
     """Dependency lookup preserves visibility and rolls back rejected edits."""
     service_id = uuid.uuid4()
@@ -561,20 +513,21 @@ def test_requirement_service_visibility_and_atomicity(
 
     service = PluginService()
     original = _make_plugin(org_ctx["org"], org_ctx["user"])
-    payload = {
-        "org_id": org_ctx["org"].id,
-        "user": org_ctx["user"],
-        "admin": True,
-        "name": "Changed",
-        "credential_requirements": [{"key": "token", "service_id": str(service_id)}],
-    }
+    editor = PluginEditor(org_ctx["org"].id, org_ctx["user"], admin=True)
+    components = PluginComponents(
+        credential_requirements=[{"key": "token", "service_id": str(service_id)}]
+    )
 
-    def write() -> dict:
+    def write() -> PluginPayload:
         if operation == "create":
             return service.create_plugin(
-                slug="changed", scope="organization", **payload
+                editor,
+                PluginDraft(name="Changed", slug="changed", scope="organization"),
+                components,
             )
-        return service.update_plugin(original["id"], **payload)
+        return service.update_plugin(
+            original["id"], editor, PluginChanges(name="Changed"), components
+        )
 
     if scope in {"global", "current"}:
         result = write()
@@ -591,7 +544,7 @@ def test_requirement_service_visibility_and_atomicity(
 @pytest.mark.django_db
 @pytest.mark.parametrize("foreign_owner", [False, True])
 def test_runtime_attachment_order_and_ownership(
-    org_ctx: dict, foreign_owner: bool
+    org_ctx: dict[str, Any], foreign_owner: bool
 ) -> None:
     """Newest valid attachment wins; a newer foreign personal row is ignored."""
     payload = _make_plugin(org_ctx["org"], org_ctx["user"])
@@ -645,7 +598,7 @@ def test_runtime_attachment_order_and_ownership(
     ],
 )
 def test_plugin_runtime_rejects_internal_provider_attachments(
-    org_ctx: dict, resolve: Callable
+    org_ctx: dict[str, Any], resolve: Callable[..., Any]
 ) -> None:
     """Even an empty plugin snapshot must reject an internal secret attachment."""
     service = CredentialService.objects.create(
@@ -683,16 +636,19 @@ def test_seeded_servers_carry_their_windows_deviations(org_ctx):
     org, user = org_ctx["org"], org_ctx["user"]
     playwright = Plugin.objects.get(slug="playwright", organization__isnull=True)
     copy = PluginService().create_plugin(
-        scope="organization",
-        admin=True,
-        org_id=org.id,
-        user=user,
-        name="Playwright copy",
-        slug="playwright",
-        skills=[],
-        mcp_servers=[
-            {"name": "Playwright", "slug": "playwright", "command": "npx", "args": []}
-        ],
+        PluginEditor(org.id, user, admin=True),
+        PluginDraft(name="Playwright copy", slug="playwright", scope="organization"),
+        PluginComponents(
+            skills=[],
+            mcp_servers=[
+                {
+                    "name": "Playwright",
+                    "slug": "playwright",
+                    "command": "npx",
+                    "args": [],
+                }
+            ],
+        ),
     )
     plugin_ids = [playwright.id, computer_use.PLUGIN_ID, uuid.UUID(str(copy["id"]))]
     for plugin_id in plugin_ids:

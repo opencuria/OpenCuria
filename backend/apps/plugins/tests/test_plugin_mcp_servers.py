@@ -6,6 +6,7 @@ returned) and stdio command lines.
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 import pytest
 from django.test import Client
@@ -37,12 +38,10 @@ from common.utils import decrypt_value
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.django_db
-def test_plugin_credentials_link_a_service_and_optionally_a_credential(client: Client):
-    owner = make_caller(
-        make_org(),
-        permissions=[*DEFAULT_PERMISSIONS, APIKeyPermission.CREDENTIALS_WRITE.value],
-    )
+def _create_plugin_with_secret(
+    client: Client, owner
+) -> tuple[dict[str, Any], Credential]:
+    """Create a plugin whose secret becomes its own personal credential."""
     created = owner.post(
         client,
         PLUGINS,
@@ -78,6 +77,18 @@ def test_plugin_credentials_link_a_service_and_optionally_a_credential(client: C
     assert credential.service_id == service.id
     assert "sk-live-123" not in credential.encrypted_value
     assert decrypt_value(credential.encrypted_value) == "sk-live-123"
+
+    return plugin, credential
+
+
+@pytest.mark.django_db
+def test_plugin_credentials_link_a_service_and_optionally_a_credential(client: Client):
+    owner = make_caller(
+        make_org(),
+        permissions=[*DEFAULT_PERMISSIONS, APIKeyPermission.CREDENTIALS_WRITE.value],
+    )
+    plugin, credential = _create_plugin_with_secret(client, owner)
+    requirement = plugin["credential_requirements"][0]
 
     # The plugin brings its credential: nothing is attached to the workspace.
     workspace = make_workspace(owner)

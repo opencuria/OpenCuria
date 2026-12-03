@@ -11,7 +11,7 @@ from pydantic import ConfigDict, Field, model_serializer
 from typing_extensions import TypedDict
 
 from apps.credentials.enums import CredentialType
-from apps.plugins.models import PluginTransport
+from apps.plugins.models import PluginScope, PluginTransport
 
 
 class DesktopResource(Schema):
@@ -269,3 +269,127 @@ class PluginActivationIn(Schema):
     """Toggle org-wide activation of a plugin."""
 
     active: bool
+
+
+# --- Service payloads (serialized for REST and MCP callers) ---
+
+
+class SkillFields(TypedDict):
+    """The content of a plugin skill, validated and serialized alike."""
+
+    name: str
+    slug: str
+    description: str
+    body: str
+    position: int
+
+
+class SkillPayload(SkillFields):
+    """A plugin skill as callers see it."""
+
+    id: uuid.UUID
+
+
+class McpServerFields(TypedDict):
+    """The definition of an MCP server, validated and serialized alike."""
+
+    name: str
+    slug: str
+    transport: str
+    command: str
+    args: list[str]
+    cwd: str
+    env: dict[str, str]
+    resources: dict[str, object]
+    tool_policy: dict[str, object]
+    url: str
+    headers: dict[str, str]
+    auth_type: str
+    oauth_requirement_key: str
+
+
+class McpServerPayload(McpServerFields):
+    """An MCP server definition; members get it with its configuration blank."""
+
+    id: uuid.UUID
+    runtime_artifact: dict[str, object] | None
+
+
+class CredentialView(TypedDict):
+    """The plugin's own credential of a requirement, or blanks."""
+
+    credential_id: uuid.UUID | None
+    credential_name: str
+    credential_scope: Literal["personal", "organization", ""]
+
+
+class RequirementPayload(CredentialView):
+    """A credential requirement (no secret values)."""
+
+    id: uuid.UUID
+    key: str
+    description: str
+    required: bool
+    service_id: uuid.UUID
+    service_name: str
+    service_slug: str
+    credential_type: str
+
+
+class PluginPayload(TypedDict):
+    """A plugin with its components, serialized for one caller."""
+
+    id: uuid.UUID
+    name: str
+    slug: str
+    description: str
+    scope: PluginScope
+    enabled: bool
+    published: bool
+    organization_id: uuid.UUID | None
+    is_global: bool
+    org_enabled: bool
+    available: bool
+    editable: bool
+    skills: list[SkillPayload]
+    mcp_servers: list[McpServerPayload]
+    credential_requirements: list[RequirementPayload]
+    created_at: datetime
+    updated_at: datetime
+
+
+class PluginGap(TypedDict):
+    """A required credential an enabled plugin lacks (metadata only)."""
+
+    plugin_id: str
+    plugin_name: str
+    key: str
+    service_id: str
+    service_name: str
+    credential_type: str
+
+
+class CredentialRemovalGap(TypedDict):
+    """A workspace plugin requirement a credential deletion would break."""
+
+    workspace_id: str
+    plugin_id: str
+    plugin_name: str
+    key: str
+    service_id: str
+    service_name: str
+
+
+class WorkspacePluginView(TypedDict):
+    """A plugin a workspace may enable, with its state and credential gaps."""
+
+    id: uuid.UUID
+    name: str
+    slug: str
+    description: str
+    organization_id: uuid.UUID | None
+    is_global: bool
+    scope: str
+    workspace_enabled: bool
+    missing_required_credentials: list[PluginGap]
+    ready: bool

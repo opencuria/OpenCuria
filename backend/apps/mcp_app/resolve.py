@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterable
 from typing import Any, TypeVar
 
 from apps.credentials.services.credentials import CredentialSvc
+from apps.plugins.schemas import PluginPayload
 from apps.plugins.services.plugins import PluginService
 from apps.plugins.services.skills import PluginSkillService
 from apps.runners.services.composition import get_runner_service
@@ -158,7 +159,7 @@ def skill_names(ctx: ToolContext, ids: Iterable[Any]) -> list[str]:
     return [by_id[value] for value in wanted if value in by_id]
 
 
-def plugin(ctx: ToolContext, ref: str) -> dict[str, Any]:
+def plugin(ctx: ToolContext, ref: str) -> PluginPayload:
     """Resolve a visible plugin by ID, slug or name (serialized dict).
 
     Members only resolve their personal plugins and plugins released for

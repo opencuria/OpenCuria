@@ -12,41 +12,46 @@ workspace-scoped plugin listing lives with the other workspace routers in
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable, Sequence
+from typing import TypeVar
 
 from django.http import HttpRequest
 from ninja import Router, Status
 
-from apps.accounts.api_auth import check_api_key_permission
+from apps.accounts.api_auth import authenticated_user, check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.services import OrganizationService
-from apps.plugins.services.plugins import PluginPermissionError, PluginService
+from apps.plugins.schemas import (
+    PluginActivationIn,
+    PluginCreateIn,
+    PluginCredentialRequirementIn,
+    PluginOut,
+    PluginPayload,
+    PluginUpdateIn,
+    SkillOut,
+)
+from apps.plugins.services.plugins import (
+    PluginChanges,
+    PluginComponents,
+    PluginDraft,
+    PluginEditor,
+    PluginPermissionError,
+    PluginService,
+)
 from apps.plugins.services.skills import PluginSkillService
 from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import ConflictError, NotFoundError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
 
-from .schemas import (
-    PluginActivationIn,
-    PluginCreateIn,
-    PluginCredentialRequirementOut,
-    PluginMcpServerOut,
-    PluginOut,
-    PluginSkillOut,
-    PluginUpdateIn,
-    SkillOut,
-)
+_Body = TypeVar("_Body")
+#: A plugins answer: the body, an error, or the missing API key scope.
+Answer = Status[_Body] | Status[ErrorOut] | Status[dict[str, str]]
 
 
-def _get_org_service() -> OrganizationService:
-    return OrganizationService()
-
-
-def _get_plugin_service() -> PluginService:
-    return PluginService()
-
-
-def _stores_credentials(requirements) -> bool:
+def _stores_credentials(
+    requirements: Sequence[PluginCredentialRequirementIn] | None,
+) -> bool:
     """Whether a payload creates credential services or credential values."""
     return any(
         item.value is not None or item.new_service is not None
@@ -54,38 +59,50 @@ def _stores_credentials(requirements) -> bool:
     )
 
 
-def _caller(request: HttpRequest) -> tuple[uuid.UUID, bool]:
-    """Return the active organization and whether the caller administers it."""
+def _write_scopes_missing(
+    request: HttpRequest,
+    requirements: Sequence[PluginCredentialRequirementIn] | None,
+) -> Status[dict[str, str]] | None:
+    """Refuse keys without plugin write (or credential write, for secrets)."""
+    if not check_api_key_permission(request, APIKeyPermission.PLUGINS_WRITE):
+        return api_key_permission_denied(APIKeyPermission.PLUGINS_WRITE.value)
+    if _stores_credentials(requirements) and (
+        not check_api_key_permission(request, APIKeyPermission.CREDENTIALS_WRITE)
+    ):
+        return api_key_permission_denied(APIKeyPermission.CREDENTIALS_WRITE.value)
+    return None
+
+
+def _editor(request: HttpRequest) -> PluginEditor:
+    """Return the caller in the active organization and whether they administer it."""
+    user = authenticated_user(request)
     org_id = get_organization_id(request)
-    org_service = _get_org_service()
-    org_service.require_membership(request.user, org_id)
-    return org_id, org_service.get_user_role(request.user, org_id) == "admin"
-
-
-def _plugin_to_out(payload: dict) -> PluginOut:
-    """Map a serialized plugin dict to its output schema."""
-    return PluginOut(
-        id=payload["id"],
-        name=payload["name"],
-        slug=payload["slug"],
-        description=payload["description"],
-        enabled=payload["enabled"],
-        published=payload["published"],
-        organization_id=payload["organization_id"],
-        scope=payload["scope"],
-        is_global=payload["is_global"],
-        org_enabled=payload["org_enabled"],
-        available=payload["available"],
-        editable=payload["editable"],
-        skills=[PluginSkillOut(**s) for s in payload["skills"]],
-        mcp_servers=[PluginMcpServerOut(**m) for m in payload["mcp_servers"]],
-        credential_requirements=[
-            PluginCredentialRequirementOut(**r)
-            for r in payload["credential_requirements"]
-        ],
-        created_at=payload["created_at"],
-        updated_at=payload["updated_at"],
+    org_service = OrganizationService()
+    org_service.require_membership(user, org_id)
+    return PluginEditor(
+        org_id, user, admin=org_service.get_user_role(user, org_id) == "admin"
     )
+
+
+def _guarded(
+    call: Callable[[], Status[_Body]], *, not_found: int = 404
+) -> Status[_Body] | Status[ErrorOut]:
+    """Run a service call and map its errors to ``{detail, code}`` responses."""
+    try:
+        return call()
+    except PluginPermissionError as exc:
+        return error_status(403, exc)
+    except NotFoundError as exc:
+        return error_status(not_found, exc)
+    except ConflictError as exc:
+        return error_status(409, exc)
+    except ValueError as exc:
+        return Status(400, ErrorOut(detail=str(exc), code="validation_error"))
+
+
+def _plugin_to_out(payload: PluginPayload) -> PluginOut:
+    """Map a serialized plugin to its output schema (validated like input)."""
+    return PluginOut.model_validate(payload)
 
 
 # ===========================================================================
@@ -100,7 +117,7 @@ plugin_router = Router(tags=["plugins"])
     response={200: list[PluginOut], 403: ErrorOut},
     summary="List plugins",
 )
-def list_plugins(request: HttpRequest):
+def list_plugins(request: HttpRequest) -> Answer[list[PluginOut]]:
     """Return built-in, organization and the caller's personal plugins.
 
     Members get only built-in and organization plugins released for the
@@ -108,11 +125,11 @@ def list_plugins(request: HttpRequest):
     """
     if not check_api_key_permission(request, APIKeyPermission.PLUGINS_READ):
         return api_key_permission_denied(APIKeyPermission.PLUGINS_READ.value)
-    org_id, admin = _caller(request)
-    payloads = _get_plugin_service().list_visible(
-        org_id=org_id, user=request.user, admin=admin
+    editor = _editor(request)
+    payloads = PluginService().list_visible(
+        org_id=editor.org_id, user=editor.user, admin=editor.admin
     )
-    return [_plugin_to_out(p) for p in payloads]
+    return Status(200, [_plugin_to_out(p) for p in payloads])
 
 
 @plugin_router.post(
@@ -120,41 +137,59 @@ def list_plugins(request: HttpRequest):
     response={201: PluginOut, 400: ErrorOut, 403: ErrorOut, 409: ErrorOut},
     summary="Create a plugin",
 )
-def create_plugin(request: HttpRequest, payload: PluginCreateIn):
+def create_plugin(request: HttpRequest, payload: PluginCreateIn) -> Answer[PluginOut]:
     """Create a personal plugin, or (admins only) an organization plugin."""
-    if not check_api_key_permission(request, APIKeyPermission.PLUGINS_WRITE):
-        return api_key_permission_denied(APIKeyPermission.PLUGINS_WRITE.value)
-    if _stores_credentials(payload.credential_requirements) and (
-        not check_api_key_permission(request, APIKeyPermission.CREDENTIALS_WRITE)
-    ):
-        return api_key_permission_denied(APIKeyPermission.CREDENTIALS_WRITE.value)
-    org_id, admin = _caller(request)
-    try:
-        created = _get_plugin_service().create_plugin(
-            org_id=org_id,
-            user=request.user,
-            admin=admin,
-            scope=payload.scope,
-            name=payload.name,
-            slug=payload.slug,
-            description=payload.description,
-            enabled=payload.enabled,
-            published=payload.published,
-            skills=[s.model_dump() for s in payload.skills],
-            mcp_servers=[m.model_dump() for m in payload.mcp_servers],
-            credential_requirements=[
-                r.model_dump() for r in payload.credential_requirements
-            ],
-        )
-        return Status(201, _plugin_to_out(created))
-    except PluginPermissionError as e:
-        return error_status(403, e)
-    except ConflictError as e:
-        return error_status(409, e)
-    except NotFoundError as e:
-        return error_status(400, e)
-    except ValueError as e:
-        return Status(400, ErrorOut(detail=str(e), code="validation_error"))
+    refusal = _write_scopes_missing(request, payload.credential_requirements)
+    if refusal is not None:
+        return refusal
+    editor = _editor(request)
+    return _guarded(
+        lambda: Status(
+            201,
+            _plugin_to_out(
+                PluginService().create_plugin(
+                    editor,
+                    PluginDraft(
+                        name=payload.name,
+                        slug=payload.slug,
+                        scope=payload.scope,
+                        description=payload.description,
+                        enabled=payload.enabled,
+                        published=payload.published,
+                    ),
+                    PluginComponents(
+                        skills=[s.model_dump() for s in payload.skills],
+                        mcp_servers=[m.model_dump() for m in payload.mcp_servers],
+                        credential_requirements=[
+                            r.model_dump() for r in payload.credential_requirements
+                        ],
+                    ),
+                )
+            ),
+        ),
+        not_found=400,
+    )
+
+
+def _components(payload: PluginUpdateIn) -> PluginComponents:
+    """Return the component lists an update replaces (None keeps a list)."""
+    return PluginComponents(
+        skills=(
+            [s.model_dump() for s in payload.skills]
+            if payload.skills is not None
+            else None
+        ),
+        mcp_servers=(
+            [m.model_dump() for m in payload.mcp_servers]
+            if payload.mcp_servers is not None
+            else None
+        ),
+        credential_requirements=(
+            [r.model_dump() for r in payload.credential_requirements]
+            if payload.credential_requirements is not None
+            else None
+        ),
+    )
 
 
 @plugin_router.patch(
@@ -168,55 +203,35 @@ def create_plugin(request: HttpRequest, payload: PluginCreateIn):
     },
     summary="Update a plugin",
 )
-def update_plugin(request: HttpRequest, plugin_id: uuid.UUID, payload: PluginUpdateIn):
+def update_plugin(
+    request: HttpRequest, plugin_id: uuid.UUID, payload: PluginUpdateIn
+) -> Answer[PluginOut]:
     """Replace metadata and/or full component lists.
 
     Owners change personal plugins, admins organization plugins; built-in
     plugins are read-only.
     """
-    if not check_api_key_permission(request, APIKeyPermission.PLUGINS_WRITE):
-        return api_key_permission_denied(APIKeyPermission.PLUGINS_WRITE.value)
-    if _stores_credentials(payload.credential_requirements) and (
-        not check_api_key_permission(request, APIKeyPermission.CREDENTIALS_WRITE)
-    ):
-        return api_key_permission_denied(APIKeyPermission.CREDENTIALS_WRITE.value)
-    org_id, admin = _caller(request)
-    try:
-        updated = _get_plugin_service().update_plugin(
-            plugin_id,
-            org_id=org_id,
-            user=request.user,
-            admin=admin,
-            name=payload.name,
-            slug=payload.slug,
-            description=payload.description,
-            enabled=payload.enabled,
-            published=payload.published,
-            skills=(
-                [s.model_dump() for s in payload.skills]
-                if payload.skills is not None
-                else None
-            ),
-            mcp_servers=(
-                [m.model_dump() for m in payload.mcp_servers]
-                if payload.mcp_servers is not None
-                else None
-            ),
-            credential_requirements=(
-                [r.model_dump() for r in payload.credential_requirements]
-                if payload.credential_requirements is not None
-                else None
+    refusal = _write_scopes_missing(request, payload.credential_requirements)
+    if refusal is not None:
+        return refusal
+    editor = _editor(request)
+    changes = PluginChanges(
+        name=payload.name,
+        slug=payload.slug,
+        description=payload.description,
+        enabled=payload.enabled,
+        published=payload.published,
+    )
+    return _guarded(
+        lambda: Status(
+            200,
+            _plugin_to_out(
+                PluginService().update_plugin(
+                    plugin_id, editor, changes, _components(payload)
+                )
             ),
         )
-        return Status(200, _plugin_to_out(updated))
-    except PluginPermissionError as e:
-        return error_status(403, e)
-    except NotFoundError as e:
-        return error_status(404, e)
-    except ConflictError as e:
-        return error_status(409, e)
-    except ValueError as e:
-        return Status(400, ErrorOut(detail=str(e), code="validation_error"))
+    )
 
 
 @plugin_router.delete(
@@ -224,22 +239,19 @@ def update_plugin(request: HttpRequest, plugin_id: uuid.UUID, payload: PluginUpd
     response={204: None, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
     summary="Delete a plugin",
 )
-def delete_plugin(request: HttpRequest, plugin_id: uuid.UUID):
+def delete_plugin(request: HttpRequest, plugin_id: uuid.UUID) -> Answer[None]:
     """Delete a personal (owner) or organization (admin) plugin."""
     if not check_api_key_permission(request, APIKeyPermission.PLUGINS_WRITE):
         return api_key_permission_denied(APIKeyPermission.PLUGINS_WRITE.value)
-    org_id, admin = _caller(request)
-    try:
-        _get_plugin_service().delete_plugin(
-            plugin_id, org_id=org_id, user=request.user, admin=admin
+    editor = _editor(request)
+
+    def delete() -> Status[None]:
+        PluginService().delete_plugin(
+            plugin_id, org_id=editor.org_id, user=editor.user, admin=editor.admin
         )
         return Status(204, None)
-    except PluginPermissionError as e:
-        return error_status(403, e)
-    except NotFoundError as e:
-        return error_status(404, e)
-    except ConflictError as e:
-        return error_status(409, e)
+
+    return _guarded(delete)
 
 
 @plugin_router.post(
@@ -254,7 +266,7 @@ def delete_plugin(request: HttpRequest, plugin_id: uuid.UUID):
 )
 def toggle_plugin_activation(
     request: HttpRequest, plugin_id: uuid.UUID, payload: PluginActivationIn
-):
+) -> Answer[PluginOut]:
     """Release or withdraw a built-in/organization plugin (admin only).
 
     Enabling requires an enabled+published definition (409
@@ -262,21 +274,22 @@ def toggle_plugin_activation(
     """
     if not check_api_key_permission(request, APIKeyPermission.PLUGINS_WRITE):
         return api_key_permission_denied(APIKeyPermission.PLUGINS_WRITE.value)
-    org_id, admin = _caller(request)
-    if not admin:
+    editor = _editor(request)
+    if not editor.admin:
         return Status(403, ErrorOut(detail="Admin role required", code="forbidden"))
-    try:
-        updated = _get_plugin_service().set_org_activation(
-            plugin_id,
-            org_id=org_id,
-            user=request.user,
-            active=payload.active,
+    return _guarded(
+        lambda: Status(
+            200,
+            _plugin_to_out(
+                PluginService().set_org_activation(
+                    plugin_id,
+                    org_id=editor.org_id,
+                    user=editor.user,
+                    active=payload.active,
+                )
+            ),
         )
-        return Status(200, _plugin_to_out(updated))
-    except NotFoundError as e:
-        return error_status(404, e)
-    except ConflictError as e:
-        return error_status(409, e)
+    )
 
 
 # ===========================================================================
@@ -291,24 +304,27 @@ skill_router = Router(tags=["skills"])
     response={200: list[SkillOut], 403: ErrorOut},
     summary="List selectable skills",
 )
-def list_skills(request: HttpRequest):
+def list_skills(request: HttpRequest) -> Answer[list[SkillOut]]:
     """Return the skills of the plugins the user can use, by plugin name.
 
     Skills are edited as part of their plugin (``/api/v1/plugins/``).
     """
     if not check_api_key_permission(request, APIKeyPermission.SKILLS_READ):
         return api_key_permission_denied(APIKeyPermission.SKILLS_READ.value)
-    org_id, _ = _caller(request)
-    return [
-        SkillOut(
-            id=skill.id,
-            name=skill.name,
-            description=skill.description,
-            plugin_id=skill.plugin_id,
-            plugin_name=skill.plugin.name,
-            scope=skill.plugin.scope,
-        )
-        for skill in PluginSkillService().list_usable(
-            user_id=request.user.id, organization_id=org_id
-        )
-    ]
+    editor = _editor(request)
+    return Status(
+        200,
+        [
+            SkillOut(
+                id=skill.id,
+                name=skill.name,
+                description=skill.description,
+                plugin_id=skill.plugin_id,
+                plugin_name=skill.plugin.name,
+                scope=skill.plugin.scope,
+            )
+            for skill in PluginSkillService().list_usable(
+                user_id=editor.user.id, organization_id=editor.org_id
+            )
+        ],
+    )

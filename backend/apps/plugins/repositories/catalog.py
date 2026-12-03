@@ -98,7 +98,7 @@ class PluginCatalogRepository:
             _write_children(plugin, seed, using)
 
 
-def _plugin_fields(seed: PluginSeed) -> dict:
+def _plugin_fields(seed: PluginSeed) -> dict[str, object]:
     return {
         "organization": None,
         "owner": None,

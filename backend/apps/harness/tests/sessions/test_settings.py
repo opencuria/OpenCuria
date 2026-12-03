@@ -9,7 +9,12 @@ import pytest
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.settings import SessionSettingsService
-from apps.plugins.services.plugins import PluginService
+from apps.plugins.services.plugins import (
+    PluginComponents,
+    PluginDraft,
+    PluginEditor,
+    PluginService,
+)
 from apps.runners.models.workspaces import Workspace
 from common.exceptions import ConflictError
 
@@ -113,22 +118,20 @@ def test_skill_selection_validates_visibility_and_keeps_order(
     owner = harness_workspace.created_by
     plugins = PluginService()
     personal = plugins.create_plugin(
-        org_id=session.organization_id,
-        user=owner,
-        name="Mine",
-        skills=[
-            {"name": "First", "body": "First body"},
-            {"name": "Second", "body": "Second body"},
-        ],
+        PluginEditor(session.organization_id, owner),
+        PluginDraft(name="Mine"),
+        PluginComponents(
+            skills=[
+                {"name": "First", "body": "First body"},
+                {"name": "Second", "body": "Second body"},
+            ]
+        ),
     )
     first, second = (skill["id"] for skill in personal["skills"])
     unreleased = plugins.create_plugin(
-        org_id=session.organization_id,
-        user=owner,
-        admin=True,
-        scope="organization",
-        name="Team",
-        skills=[{"name": "Team", "body": "Team body"}],
+        PluginEditor(session.organization_id, owner, admin=True),
+        PluginDraft(name="Team", scope="organization"),
+        PluginComponents(skills=[{"name": "Team", "body": "Team body"}]),
     )["skills"][0]["id"]
     service = SessionSettingsService()
     kwargs = {"user_id": owner.id, "organization_id": session.organization_id}

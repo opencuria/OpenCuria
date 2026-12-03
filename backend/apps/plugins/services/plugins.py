@@ -4,29 +4,42 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from typing import Any
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 
 import structlog
 from django.db import transaction
 
+from apps.accounts.models import User
 from apps.plugins.models import (
     SCOPE_ORGANIZATION,
     SCOPE_PERSONAL,
     Plugin,
-    PluginCredentialRequirement,
     PluginMcpServer,
-    PluginSkill,
 )
 from apps.plugins.repositories.plugins import (
+    NewPlugin,
     OrgPluginActivationRepository,
     PluginCredentialRequirementRepository,
+    PluginFields,
     PluginMcpServerRepository,
     PluginRepository,
     PluginSkillRepository,
 )
-from apps.plugins.services.requirements import PluginRequirementService
-from apps.plugins.services.serialization import member_view, serialize_plugin
+from apps.plugins.schemas import PluginPayload
+from apps.plugins.services.requirements import (
+    PluginRequirementService,
+    PreparedRequirement,
+)
+from apps.plugins.services.serialization import (
+    LoadedComponents,
+    member_view,
+    serialize_plugin,
+)
 from apps.plugins.services.validation import (
+    McpServerValues,
+    RequirementLink,
+    SkillValues,
     assert_unique_slugs,
     normalize_mcp_payload,
     normalize_skill_payload,
@@ -39,12 +52,122 @@ from common.exceptions import ConflictError, NotFoundError, ServiceError
 
 logger = structlog.get_logger(__name__)
 
+#: The longest plugin description.
+MAX_DESCRIPTION_LENGTH = 10_000
+
 
 class PluginPermissionError(ServiceError):
     """The caller may see the plugin but not change it (HTTP 403)."""
 
     def __init__(self, message: str) -> None:
         super().__init__(message, code="forbidden")
+
+
+@dataclass(frozen=True)
+class PluginEditor:
+    """Who changes plugins: a member, their organization and admin role."""
+
+    org_id: uuid.UUID
+    user: User
+    admin: bool = False
+
+
+@dataclass(frozen=True)
+class PluginComponents:
+    """Component lists as callers send them; None keeps a stored list."""
+
+    skills: Sequence[object] | None = None
+    mcp_servers: Sequence[object] | None = None
+    credential_requirements: Sequence[object] | None = None
+
+
+@dataclass(frozen=True)
+class PluginDraft:
+    """A new plugin's metadata."""
+
+    name: str
+    slug: str = ""
+    scope: str = SCOPE_PERSONAL
+    description: str = ""
+    enabled: bool = True
+    published: bool = True
+
+
+@dataclass(frozen=True)
+class PluginChanges:
+    """Metadata changes of a plugin; None keeps a field.
+
+    An empty ``slug`` derives the slug from the (new) name.
+    """
+
+    name: str | None = None
+    slug: str | None = None
+    description: str | None = None
+    enabled: bool | None = None
+    published: bool | None = None
+
+
+@dataclass
+class _Validated:
+    """Normalized replacement lists; None keeps a stored list."""
+
+    skills: list[SkillValues] | None = None
+    mcps: list[McpServerValues] | None = None
+    requirements: list[PreparedRequirement] | None = None
+    stored_servers: list[PluginMcpServer] = field(default_factory=list)
+
+
+def _description(value: str) -> str:
+    description = (value or "").strip()
+    if len(description) > MAX_DESCRIPTION_LENGTH:
+        raise ValueError("Plugin description is too long")
+    return description
+
+
+def _mappings(items: Sequence[object] | None) -> list[dict[str, object]]:
+    """Return the component entries that are JSON objects (others are empty)."""
+    return [
+        {str(key): value for key, value in item.items()}
+        if isinstance(item, dict)
+        else {}
+        for item in items or []
+    ]
+
+
+def _skills(items: Sequence[object]) -> list[SkillValues]:
+    skills = [normalize_skill_payload(s, i) for i, s in enumerate(_mappings(items))]
+    assert_unique_slugs([s["slug"] for s in skills], "Skill")
+    return skills
+
+
+def _mcps(items: Sequence[object]) -> list[McpServerValues]:
+    mcps = [normalize_mcp_payload(m) for m in _mappings(items)]
+    assert_unique_slugs([m["slug"] for m in mcps], "MCP server")
+    return mcps
+
+
+def _stored_mcp(server: PluginMcpServer) -> McpServerValues:
+    """Re-validate a stored MCP server like a submitted one."""
+    return normalize_mcp_payload(
+        {
+            "name": server.name,
+            "slug": server.slug,
+            "transport": server.transport,
+            "command": server.command,
+            "args": server.args,
+            "cwd": server.cwd,
+            "env": server.env,
+            "resources": server.resources,
+            "tool_policy": server.tool_policy,
+            "runtime_artifact": server.runtime_artifact or None,
+            "url": server.url,
+            "headers": server.headers,
+            "auth_type": server.auth_type,
+            "oauth_requirement_key": server.oauth_requirement_key,
+            "startup_timeout_seconds": server.startup_timeout_seconds,
+            "request_timeout_seconds": server.request_timeout_seconds,
+        }
+    )
 
 
 class PluginService:
@@ -67,8 +190,8 @@ class PluginService:
     # -- Queries ------------------------------------------------------------
 
     def list_visible(
-        self, *, org_id: uuid.UUID, user: Any = None, admin: bool = True
-    ) -> list[dict]:
+        self, *, org_id: uuid.UUID, user: User | None = None, admin: bool = True
+    ) -> list[PluginPayload]:
         """Return the plugins the caller sees, serialized for them.
 
         Members (``admin=False``) see built-in and organization plugins only
@@ -76,7 +199,7 @@ class PluginService:
         server configuration admins maintain. Everyone sees their own
         personal plugins in full.
         """
-        user_id = getattr(user, "id", None)
+        user_id = None if user is None else user.id
         plugins = list(self.plugins.list_visible(org_id, user_id))
         payloads = self._serialize_plugins(
             plugins, org_id=org_id, user_id=user_id, admin=admin
@@ -90,23 +213,23 @@ class PluginService:
         ]
 
     def get_visible_model(
-        self, plugin_id: uuid.UUID, *, org_id: uuid.UUID, user: Any = None
+        self, plugin_id: uuid.UUID, *, org_id: uuid.UUID, user: User | None = None
     ) -> Plugin:
         """Return a plugin the caller sees or raise NotFoundError."""
         plugin = self.plugins.get_visible_by_id(
-            plugin_id, org_id, getattr(user, "id", None)
+            plugin_id, org_id, None if user is None else user.id
         )
         if plugin is None:
             raise NotFoundError("Plugin", str(plugin_id))
         return plugin
 
     def get_visible(
-        self, plugin_id: uuid.UUID, *, org_id: uuid.UUID, user: Any, admin: bool
-    ) -> dict:
+        self, plugin_id: uuid.UUID, *, org_id: uuid.UUID, user: User, admin: bool
+    ) -> PluginPayload:
         """Return one plugin serialized for the caller."""
         plugin = self.get_visible_model(plugin_id, org_id=org_id, user=user)
         payload = self._serialize_plugins(
-            [plugin], org_id=org_id, user_id=getattr(user, "id", None), admin=admin
+            [plugin], org_id=org_id, user_id=user.id, admin=admin
         )[0]
         if admin or payload["scope"] == SCOPE_PERSONAL:
             return payload
@@ -123,21 +246,23 @@ class PluginService:
             return user_id is not None and plugin.owner_id == user_id
         return plugin.organization_id is not None and admin
 
-    def _editable_model(
-        self, plugin_id: uuid.UUID, *, org_id: uuid.UUID, user: Any, admin: bool
-    ) -> Plugin:
-        plugin = self.get_visible_model(plugin_id, org_id=org_id, user=user)
+    def _released(self, plugin: Plugin, org_id: uuid.UUID) -> bool:
+        """Whether a shared plugin is available to the organization's members."""
+        return (
+            plugin.enabled
+            and plugin.published
+            and plugin.id
+            in self.org_activations.enabled_plugin_ids(org_id, plugin_ids=[plugin.id])
+        )
+
+    def _editable_model(self, plugin_id: uuid.UUID, editor: PluginEditor) -> Plugin:
+        plugin = self.get_visible_model(
+            plugin_id, org_id=editor.org_id, user=editor.user
+        )
         if (
-            not admin
+            not editor.admin
             and plugin.owner_id is None
-            and not (
-                plugin.enabled
-                and plugin.published
-                and plugin.id
-                in self.org_activations.enabled_plugin_ids(
-                    org_id, plugin_ids=[plugin.id]
-                )
-            )
+            and not self._released(plugin, editor.org_id)
         ):
             # Members never learn about shared plugins that are not released.
             raise NotFoundError("Plugin", str(plugin_id))
@@ -146,7 +271,7 @@ class PluginService:
                 "Built-in plugins cannot be changed; create a personal or "
                 "organization plugin instead"
             )
-        if not self.can_edit(plugin, user_id=getattr(user, "id", None), admin=admin):
+        if not self.can_edit(plugin, user_id=editor.user.id, admin=editor.admin):
             raise PluginPermissionError(
                 "Only organization admins can change this plugin"
             )
@@ -154,233 +279,189 @@ class PluginService:
 
     # -- Create / update / delete -------------------------------------------
 
+    def _slug_taken(
+        self,
+        slug: str,
+        *,
+        owner_id: int | None,
+        organization_id: uuid.UUID | None,
+    ) -> Plugin | None:
+        """Return the plugin of the same scope that already uses *slug*."""
+        if owner_id is not None:
+            return self.plugins.get_personal_by_slug(slug, owner_id)
+        if organization_id is None:
+            return None
+        return self.plugins.get_org_by_slug(slug, organization_id)
+
     @transaction.atomic
     def create_plugin(
         self,
-        *,
-        org_id: uuid.UUID,
-        user: Any,
-        name: str,
-        slug: str = "",
-        scope: str = SCOPE_PERSONAL,
-        admin: bool = False,
-        description: str = "",
-        enabled: bool = True,
-        published: bool = True,
-        skills: list[dict] | None = None,
-        mcp_servers: list[dict] | None = None,
-        credential_requirements: list[dict] | None = None,
-    ) -> dict:
+        editor: PluginEditor,
+        draft: PluginDraft,
+        components: PluginComponents | None = None,
+    ) -> PluginPayload:
         """Create a personal or (admins only) organization plugin, atomically."""
-        if scope not in {SCOPE_PERSONAL, SCOPE_ORGANIZATION}:
+        components = components or PluginComponents()
+        if draft.scope not in {SCOPE_PERSONAL, SCOPE_ORGANIZATION}:
             raise ValueError("Plugin scope must be 'personal' or 'organization'")
-        if scope == SCOPE_ORGANIZATION and not admin:
+        if draft.scope == SCOPE_ORGANIZATION and not editor.admin:
             raise PluginPermissionError(
                 "Only organization admins can create organization plugins"
             )
-        name = validate_name(name, field="Plugin name")
-        normalized_slug = normalize_slug(slug or name, field="Plugin slug")
-        taken = (
-            self.plugins.get_personal_by_slug(normalized_slug, user.id)
-            if scope == SCOPE_PERSONAL
-            else self.plugins.get_org_by_slug(normalized_slug, org_id)
-        )
-        if taken:
+        personal = draft.scope == SCOPE_PERSONAL
+        name = validate_name(draft.name, field="Plugin name")
+        slug = normalize_slug(draft.slug or name, field="Plugin slug")
+        if self._slug_taken(
+            slug,
+            owner_id=editor.user.id if personal else None,
+            organization_id=None if personal else editor.org_id,
+        ):
             raise ConflictError(f"A plugin named '{name}' already exists")
-        description = (description or "").strip()
-        if len(description) > 10_000:
-            raise ValueError("Plugin description is too long")
-
-        normalized_skills = [
-            normalize_skill_payload(dict(s), i) for i, s in enumerate(skills or [])
-        ]
-        assert_unique_slugs([s["slug"] for s in normalized_skills], "Skill")
-        normalized_mcps = [normalize_mcp_payload(dict(m)) for m in (mcp_servers or [])]
-        assert_unique_slugs([m["slug"] for m in normalized_mcps], "MCP server")
-
+        description = _description(draft.description)
+        skills = _skills(components.skills or [])
+        mcps = _mcps(components.mcp_servers or [])
         # Validate + prepare credential requirements before writing anything.
-        prepared_requirements = self.requirement_links.prepare(
-            credential_requirements or [],
-            org_id=org_id,
-            user=user,
-            scope=scope,
+        requirements = self.requirement_links.prepare(
+            components.credential_requirements or [],
+            org_id=editor.org_id,
+            user=editor.user,
+            scope=draft.scope,
+        )
+        validate_oauth_requirements(mcps, requirements, organization_id=editor.org_id)
+        validate_no_oauth_placeholders(mcps, requirements)
+        plugin = self.plugins.create(
+            NewPlugin(
+                name=name,
+                slug=slug,
+                description=description,
+                organization_id=None if personal else editor.org_id,
+                owner=editor.user if personal else None,
+                created_by=editor.user,
+                enabled=bool(draft.enabled),
+                published=bool(draft.published),
+            )
+        )
+        # New plugins never adopt component IDs a client sent.
+        self.skills.replace_for_plugin(plugin, [{**s, "id": None} for s in skills])
+        self.mcp_servers.replace_for_plugin(plugin, [{**m, "id": None} for m in mcps])
+        self.requirement_links.store_values(
+            plugin, requirements, org_id=editor.org_id, user=editor.user
+        )
+        self.requirement_links.create(plugin, requirements)
+        logger.info("plugin_created", plugin_id=str(plugin.id), scope=draft.scope)
+        return self._serialized(plugin.id, editor)
+
+    def _metadata_fields(self, plugin: Plugin, changes: PluginChanges) -> PluginFields:
+        """Validate metadata changes into the fields to write."""
+        fields = PluginFields()
+        if changes.name is not None:
+            fields["name"] = validate_name(changes.name, field="Plugin name")
+        if changes.slug is not None:
+            fields["slug"] = self._renamed_slug(plugin, changes.slug, fields)
+        if changes.description is not None:
+            fields["description"] = _description(changes.description)
+        if changes.enabled is not None:
+            fields["enabled"] = bool(changes.enabled)
+        if changes.published is not None:
+            fields["published"] = bool(changes.published)
+        return fields
+
+    def _renamed_slug(self, plugin: Plugin, slug: str, fields: PluginFields) -> str:
+        # An empty slug means "derive from the (new) name": clients never
+        # send user-editable slugs and ship `slug: ''` so renames
+        # re-generate the slug. `None` (field omitted) keeps the stored
+        # slug untouched for API clients.
+        source = slug.strip() or fields.get("name") or plugin.name
+        normalized = normalize_slug(source, field="Plugin slug")
+        existing = self._slug_taken(
+            normalized,
+            owner_id=plugin.owner_id,
+            organization_id=plugin.organization_id,
+        )
+        if existing is not None and existing.id != plugin.id:
+            raise ConflictError(
+                f"A plugin named '{fields.get('name', normalized)}' already exists"
+            )
+        return normalized
+
+    def _validated_components(
+        self, plugin: Plugin, editor: PluginEditor, components: PluginComponents
+    ) -> _Validated:
+        """Validate replacement lists against the components that stay."""
+        validated = _Validated(stored_servers=self.mcp_servers.list_existing(plugin.id))
+        if components.skills is not None:
+            validated.skills = _skills(components.skills)
+        if components.mcp_servers is not None:
+            validated.mcps = _mcps(components.mcp_servers)
+        if components.credential_requirements is not None:
+            validated.requirements = self.requirement_links.prepare(
+                components.credential_requirements,
+                org_id=editor.org_id,
+                user=editor.user,
+                scope=plugin.scope,
+            )
+        effective_mcps = (
+            validated.mcps
+            if validated.mcps is not None
+            else [_stored_mcp(m) for m in validated.stored_servers]
+        )
+        effective_reqs: Sequence[RequirementLink] = (
+            validated.requirements
+            if validated.requirements is not None
+            else [
+                RequirementLink(key=r.key, service=r.credential_service)
+                for r in self.requirements.list_for_plugin(plugin.id)
+            ]
         )
         validate_oauth_requirements(
-            normalized_mcps,
-            prepared_requirements,
-            organization_id=org_id,
+            effective_mcps, effective_reqs, organization_id=editor.org_id
         )
-        validate_no_oauth_placeholders(normalized_mcps, prepared_requirements)
-
-        plugin = self.plugins.create(
-            name=name,
-            slug=normalized_slug,
-            description=description,
-            organization_id=org_id if scope == SCOPE_ORGANIZATION else None,
-            owner=user if scope == SCOPE_PERSONAL else None,
-            created_by=user,
-            enabled=bool(enabled),
-            published=bool(published),
-        )
-        self.skills.replace_for_plugin(plugin, self._without_ids(normalized_skills))
-        self.mcp_servers.replace_for_plugin(plugin, self._without_ids(normalized_mcps))
-        self.requirement_links.store_values(
-            plugin, prepared_requirements, org_id=org_id, user=user
-        )
-        self.requirement_links.create(plugin, prepared_requirements)
-        logger.info("plugin_created", plugin_id=str(plugin.id), scope=scope)
-        return self._serialize_plugins(
-            [self.plugins.get_by_id(plugin.id)],
-            org_id=org_id,
-            user_id=user.id,
-            admin=admin,
-        )[0]
+        validate_no_oauth_placeholders(effective_mcps, effective_reqs)
+        return validated
 
     @transaction.atomic
     def update_plugin(
         self,
         plugin_id: uuid.UUID,
-        *,
-        org_id: uuid.UUID,
-        user: Any,
-        admin: bool = False,
-        name: str | None = None,
-        slug: str | None = None,
-        description: str | None = None,
-        enabled: bool | None = None,
-        published: bool | None = None,
-        skills: list[dict] | None = None,
-        mcp_servers: list[dict] | None = None,
-        credential_requirements: list[dict] | None = None,
-    ) -> dict:
+        editor: PluginEditor,
+        changes: PluginChanges | None = None,
+        components: PluginComponents | None = None,
+    ) -> PluginPayload:
         """Replace plugin metadata and full component lists, atomically.
 
         Owners change personal plugins, admins organization plugins;
         built-in plugins are read-only (403). Component lists that are sent
         replace the stored lists; omitted lists are kept.
         """
-        plugin = self._editable_model(plugin_id, org_id=org_id, user=user, admin=admin)
-
-        fields: dict = {}
-        if name is not None:
-            fields["name"] = validate_name(name, field="Plugin name")
-        if slug is not None:
-            # An empty slug means "derive from the (new) name": clients never
-            # send user-editable slugs and ship `slug: ''` so renames
-            # re-generate the slug. `None` (field omitted) keeps the stored
-            # slug untouched for API clients.
-            slug_source = slug.strip() or fields.get("name") or plugin.name
-            normalized = normalize_slug(slug_source, field="Plugin slug")
-            existing = (
-                self.plugins.get_personal_by_slug(normalized, plugin.owner_id)
-                if plugin.owner_id is not None
-                else self.plugins.get_org_by_slug(normalized, plugin.organization_id)
-            )
-            if existing is not None and existing.id != plugin.id:
-                raise ConflictError(
-                    f"A plugin named '{fields.get('name', normalized)}' already exists"
-                )
-            fields["slug"] = normalized
-        if description is not None:
-            description = (description or "").strip()
-            if len(description) > 10_000:
-                raise ValueError("Plugin description is too long")
-            fields["description"] = description
-        if enabled is not None:
-            fields["enabled"] = bool(enabled)
-        if published is not None:
-            fields["published"] = bool(published)
+        plugin = self._editable_model(plugin_id, editor)
+        fields = self._metadata_fields(plugin, changes or PluginChanges())
         if fields:
             self.plugins.update(plugin, **fields)
-            plugin = self.plugins.get_by_id(plugin.id)
-
+            plugin = self._reloaded(plugin.id)
         # Validate replacement lists before mutating stored components.
-        normalized_skills = normalized_mcps = None
-        if skills is not None:
-            normalized_skills = [
-                normalize_skill_payload(dict(s), i) for i, s in enumerate(skills)
-            ]
-            assert_unique_slugs([s["slug"] for s in normalized_skills], "Skill")
-        stored_servers = self.mcp_servers.list_existing(plugin.id)
-        if mcp_servers is not None:
-            normalized_mcps = [normalize_mcp_payload(dict(m)) for m in mcp_servers]
-            assert_unique_slugs([m["slug"] for m in normalized_mcps], "MCP server")
-        prepared_requirements = None
-        if credential_requirements is not None:
-            prepared_requirements = self.requirement_links.prepare(
-                credential_requirements,
-                org_id=org_id,
-                user=user,
-                scope=plugin.scope,
-            )
-        effective_mcps = (
-            normalized_mcps
-            if normalized_mcps is not None
-            else [
-                normalize_mcp_payload(
-                    {
-                        "name": m.name,
-                        "slug": m.slug,
-                        "transport": m.transport,
-                        "command": m.command,
-                        "args": m.args,
-                        "cwd": m.cwd,
-                        "env": m.env,
-                        "resources": m.resources,
-                        "tool_policy": m.tool_policy,
-                        "runtime_artifact": m.runtime_artifact or None,
-                        "url": m.url,
-                        "headers": m.headers,
-                        "auth_type": m.auth_type,
-                        "oauth_requirement_key": m.oauth_requirement_key,
-                        "startup_timeout_seconds": m.startup_timeout_seconds,
-                        "request_timeout_seconds": m.request_timeout_seconds,
-                    }
-                )
-                for m in stored_servers
-            ]
+        validated = self._validated_components(
+            plugin, editor, components or PluginComponents()
         )
-        effective_reqs = (
-            prepared_requirements
-            if prepared_requirements is not None
-            else [
-                {"key": r.key, "service": r.credential_service}
-                for r in self.requirements.list_for_plugin(plugin.id)
-            ]
-        )
-        validate_oauth_requirements(
-            effective_mcps,
-            effective_reqs,
-            organization_id=org_id,
-        )
-        validate_no_oauth_placeholders(effective_mcps, effective_reqs)
-
-        if normalized_skills is not None:
-            self.skills.replace_for_plugin(plugin, normalized_skills)
-        if normalized_mcps is not None:
-            self.mcp_servers.replace_for_plugin(plugin, normalized_mcps)
-        if prepared_requirements is not None:
+        if validated.skills is not None:
+            self.skills.replace_for_plugin(plugin, validated.skills)
+        if validated.mcps is not None:
+            self.mcp_servers.replace_for_plugin(plugin, validated.mcps)
+        if validated.requirements is not None:
             self.requirement_links.store_values(
-                plugin, prepared_requirements, org_id=org_id, user=user
+                plugin, validated.requirements, org_id=editor.org_id, user=editor.user
             )
-            self.requirement_links.replace(plugin, prepared_requirements)
+            self.requirement_links.replace(plugin, validated.requirements)
         # Touch the plugin so running agents notice changed components.
         self.plugins.update(plugin)
-
         logger.info("plugin_updated", plugin_id=str(plugin.id))
-        return self._serialize_plugins(
-            [self.plugins.get_by_id(plugin.id)],
-            org_id=org_id,
-            user_id=getattr(user, "id", None),
-            admin=admin,
-        )[0]
+        return self._serialized(plugin.id, editor)
 
     @transaction.atomic
     def delete_plugin(
-        self, plugin_id: uuid.UUID, *, org_id: uuid.UUID, user: Any, admin: bool
+        self, plugin_id: uuid.UUID, *, org_id: uuid.UUID, user: User, admin: bool
     ) -> Plugin:
         """Delete a personal or organization plugin; credentials are kept."""
-        plugin = self._editable_model(plugin_id, org_id=org_id, user=user, admin=admin)
+        plugin = self._editable_model(plugin_id, PluginEditor(org_id, user, admin))
         self.requirements.delete_for_plugin(plugin.id)
         self.plugins.delete(plugin.id)
         logger.info("plugin_deleted", plugin_id=str(plugin_id))
@@ -393,9 +474,9 @@ class PluginService:
         plugin_id: uuid.UUID,
         *,
         org_id: uuid.UUID,
-        user,
+        user: User,
         active: bool,
-    ) -> dict:
+    ) -> PluginPayload:
         """Release or withdraw a built-in/organization plugin org-wide.
 
         Workspace selections are kept. Activation requires an enabled and
@@ -418,19 +499,24 @@ class PluginService:
         self.org_activations.set_enabled(
             org_id=org_id, plugin=plugin, enabled_by=user, active=bool(active)
         )
-        return self._serialize_plugins(
-            [self.plugins.get_by_id(plugin.id)],
-            org_id=org_id,
-            user_id=getattr(user, "id", None),
-            admin=True,
-        )[0]
+        return self._serialized(plugin.id, PluginEditor(org_id, user, admin=True))
 
     # -- Internal helpers ----------------------------------------------------
 
-    @staticmethod
-    def _without_ids(items: list[dict]) -> list[dict]:
-        """New plugins never adopt component IDs a client sent."""
-        return [{**item, "id": None} for item in items]
+    def _reloaded(self, plugin_id: uuid.UUID) -> Plugin:
+        plugin = self.plugins.get_by_id(plugin_id)
+        if plugin is None:
+            raise NotFoundError("Plugin", str(plugin_id))
+        return plugin
+
+    def _serialized(self, plugin_id: uuid.UUID, editor: PluginEditor) -> PluginPayload:
+        """Serialize a just-written plugin for its editor."""
+        return self._serialize_plugins(
+            [self._reloaded(plugin_id)],
+            org_id=editor.org_id,
+            user_id=editor.user.id,
+            admin=editor.admin,
+        )[0]
 
     def _serialize_plugins(
         self,
@@ -439,29 +525,25 @@ class PluginService:
         org_id: uuid.UUID,
         user_id: int | None = None,
         admin: bool = True,
-    ) -> list[dict]:
+    ) -> list[PluginPayload]:
         """Load components once for the requested definitions, preserving order."""
         if not plugins:
             return []
         plugin_ids = [plugin.id for plugin in plugins]
-        skills: dict[uuid.UUID, list[PluginSkill]] = defaultdict(list)
-        mcps: dict[uuid.UUID, list[PluginMcpServer]] = defaultdict(list)
-        reqs: dict[uuid.UUID, list[PluginCredentialRequirement]] = defaultdict(list)
+        loaded: defaultdict[uuid.UUID, LoadedComponents] = defaultdict(LoadedComponents)
         for skill in self.skills.list_for_plugins(plugin_ids):
-            skills[skill.plugin_id].append(skill)
+            loaded[skill.plugin_id].skills.append(skill)
         for server in self.mcp_servers.list_for_plugins(plugin_ids):
-            mcps[server.plugin_id].append(server)
+            loaded[server.plugin_id].mcps.append(server)
         for requirement in self.requirements.list_for_plugins(plugin_ids):
-            reqs[requirement.plugin_id].append(requirement)
+            loaded[requirement.plugin_id].reqs.append(requirement)
         enabled_ids = self.org_activations.enabled_plugin_ids(
             org_id, plugin_ids=plugin_ids
         )
         return [
             serialize_plugin(
                 plugin,
-                skills=skills[plugin.id],
-                mcps=mcps[plugin.id],
-                reqs=reqs[plugin.id],
+                loaded[plugin.id],
                 org_enabled=plugin.id in enabled_ids,
                 editable=self.can_edit(plugin, user_id=user_id, admin=admin),
                 org_id=org_id,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 import pytest
 from django.core.management.sql import emit_post_migrate_signal
@@ -42,7 +43,7 @@ def migrate() -> None:
     emit_post_migrate_signal(verbosity=0, interactive=False, db=DEFAULT_DB_ALIAS)
 
 
-def catalog() -> dict:
+def catalog() -> dict[str, Any]:
     """Every catalog row with its id and editable fields (no timestamps)."""
     models = (
         CredentialService,

@@ -5,11 +5,22 @@ from __future__ import annotations
 import re
 import shlex
 import uuid
+from collections.abc import Mapping, Sequence
+from typing import NotRequired, TypedDict
 
 from django.utils.text import slugify
+from typing_extensions import ReadOnly
 
+from apps.credentials.models import CredentialService
 from apps.credentials.oauth.metadata import validate_oauth_server_url
 from apps.plugins.models import PluginTransport
+from apps.plugins.schemas import (
+    McpServerFields,
+    McpToolPolicy,
+    PluginResources,
+    RuntimeArtifact,
+    SkillFields,
+)
 from apps.plugins.services.skill_documents import (
     MAX_DESCRIPTION_LEN,
     default_description,
@@ -30,12 +41,63 @@ _MAX_MAPPING_ENTRIES = 64
 _MAX_MAPPING_KEY_LEN = 256
 _MAX_MAPPING_VALUE_LEN = 4096
 _MAX_URL_LEN = 2048
+_SHELL_CHARACTERS = (" ", "\x00", "\n", ";", "|", "&", "$", "`")
 
 #: Timeouts of user-defined MCP servers; users never configure them. Startup
 #: covers a cold ``npx``/``uvx`` download inside the workspace; requests may
 #: run long (browsers, builds) and the user can stop a run at any time.
 DEFAULT_STARTUP_TIMEOUT_SECONDS = 60
 DEFAULT_REQUEST_TIMEOUT_SECONDS = 600
+
+
+class PayloadTypeError(ValueError):
+    """A payload field has the wrong JSON type (invalid input, like ValueError)."""
+
+
+#: A plugin component as a caller sent it (decoded JSON or a schema dump).
+Payload = Mapping[str, object]
+#: The id a client sends to keep a stored component (or None for a new one).
+ComponentId = uuid.UUID | str | None
+
+
+class SkillValues(SkillFields):
+    """A validated skill, ready to store."""
+
+    id: ComponentId
+
+
+class McpServerValues(McpServerFields):
+    """A validated MCP server definition, ready to store (no artifact: empty)."""
+
+    id: ComponentId
+    runtime_artifact: dict[str, object]
+    startup_timeout_seconds: int
+    request_timeout_seconds: int
+
+
+class RequirementLink(TypedDict):
+    """The key and credential service of one plugin requirement (read-only).
+
+    Prepared requirements carry more fields; a missing ``required`` counts as
+    required.
+    """
+
+    key: ReadOnly[str]
+    service: ReadOnly[CredentialService]
+    required: ReadOnly[NotRequired[bool]]
+
+
+def _text(item: Payload, key: str, default: str = "") -> str:
+    """Return a text field of a payload; missing or empty gives *default*."""
+    value = item.get(key) or default
+    return value if isinstance(value, str) else str(value)
+
+
+def _component_id(item: Payload) -> ComponentId:
+    value = item.get("id") or None
+    if value is None or isinstance(value, uuid.UUID | str):
+        return value
+    return str(value)
 
 
 def normalize_slug(value: str, *, field: str = "slug") -> str:
@@ -75,37 +137,67 @@ def validate_name(value: str, *, field: str = "Name") -> str:
     return cleaned
 
 
-def validate_placeholder_mapping(mapping: dict, *, field: str) -> dict[str, str]:
+def _mapping_entry(raw_key: object, raw_value: object, *, field: str) -> str:
+    """Validate one env/header entry and return its stripped key."""
+    if not isinstance(raw_key, str) or not isinstance(raw_value, str):
+        raise PayloadTypeError(f"{field} keys and values must be strings")
+    key = raw_key.strip()
+    if not key or len(key) > _MAX_MAPPING_KEY_LEN:
+        raise ValueError(f"{field} keys must be 1..{_MAX_MAPPING_KEY_LEN} chars")
+    if len(raw_value) > _MAX_MAPPING_VALUE_LEN:
+        raise ValueError(
+            f"{field} value for '{key}' exceeds {_MAX_MAPPING_VALUE_LEN} characters"
+        )
+    # Values may be literals or contain {{credential.KEY}} placeholders;
+    # reject other template syntax. A cheap guard: balanced braces only
+    # appear via the credential placeholder pattern.
+    stripped = PLACEHOLDER_RE.sub("", raw_value)
+    if "{{" in stripped or "}}" in stripped:
+        raise ValueError(
+            f"{field} value for '{key}' contains an unsupported placeholder "
+            "(only {{credential.KEY}} is allowed)"
+        )
+    return key
+
+
+def validate_placeholder_mapping(mapping: object, *, field: str) -> dict[str, str]:
     """Validate env/header mappings (literals or {{credential.KEY}})."""
-    if not isinstance(mapping, dict):
-        raise ValueError(f"{field} must be a mapping")
-    if len(mapping) > _MAX_MAPPING_ENTRIES:
+    if not isinstance(mapping, Mapping):
+        raise PayloadTypeError(f"{field} must be a mapping")
+    entries: Mapping[object, object] = mapping
+    if len(entries) > _MAX_MAPPING_ENTRIES:
         raise ValueError(f"{field} must have at most {_MAX_MAPPING_ENTRIES} entries")
     cleaned: dict[str, str] = {}
-    for raw_key, raw_value in mapping.items():
-        if not isinstance(raw_key, str) or not isinstance(raw_value, str):
-            raise ValueError(f"{field} keys and values must be strings")
-        key = raw_key.strip()
-        if not key or len(key) > _MAX_MAPPING_KEY_LEN:
-            raise ValueError(f"{field} keys must be 1..{_MAX_MAPPING_KEY_LEN} chars")
-        if len(raw_value) > _MAX_MAPPING_VALUE_LEN:
-            raise ValueError(
-                f"{field} value for '{key}' exceeds {_MAX_MAPPING_VALUE_LEN} characters"
-            )
-        # Values may be literals or contain {{credential.KEY}} placeholders;
-        # reject other template syntax. A cheap guard: balanced braces only
-        # appear via the credential placeholder pattern.
-        stripped = PLACEHOLDER_RE.sub("", raw_value)
-        if "{{" in stripped or "}}" in stripped:
-            raise ValueError(
-                f"{field} value for '{key}' contains an unsupported placeholder "
-                "(only {{credential.KEY}} is allowed)"
-            )
-        cleaned[key] = raw_value
+    for raw_key, raw_value in entries.items():
+        cleaned[_mapping_entry(raw_key, raw_value, field=field)] = str(raw_value)
     return cleaned
 
 
-def normalize_skill_payload(item: dict, index: int) -> dict:
+def _skill_description(item: Payload, fallback: str, body: str) -> str:
+    description = item.get("description")
+    if description is not None and not isinstance(description, str):
+        raise PayloadTypeError("Skill description must be text")
+    text = " ".join(((description or "").strip() or fallback).split())
+    text = text or default_description(body)
+    if len(text) > MAX_DESCRIPTION_LEN:
+        raise ValueError(
+            f"Skill description must be at most {MAX_DESCRIPTION_LEN} characters"
+        )
+    return text
+
+
+def _skill_position(item: Payload, index: int) -> int:
+    raw = item.get("position", index)
+    try:
+        position = int(raw) if isinstance(raw, int | float | str) else int(str(raw))
+    except ValueError:
+        raise ValueError("Skill position must be an integer") from None
+    if position < 0 or position > 10_000:
+        raise ValueError("Skill position must be between 0 and 10000")
+    return position
+
+
+def normalize_skill_payload(item: Payload, index: int) -> SkillValues:
     """Validate a nested skill payload.
 
     A body that starts with SKILL.md frontmatter fills an empty name or
@@ -113,41 +205,25 @@ def normalize_skill_payload(item: dict, index: int) -> dict:
     """
     raw_body = item.get("body") or ""
     if not isinstance(raw_body, str):
-        raise ValueError("Skill body must be text")
+        raise PayloadTypeError("Skill body must be text")
     document = parse_skill_markdown(raw_body)
     name = validate_name(
-        (item.get("name") or "").strip() or document.name, field="Skill name"
+        _text(item, "name").strip() or document.name, field="Skill name"
     )
-    slug = normalize_slug(item.get("slug") or name, field="Skill slug")
+    slug = normalize_slug(_text(item, "slug") or name, field="Skill slug")
     body = document.body
     if not body.strip():
         raise ValueError("Skill body must not be empty")
     if len(body) > _MAX_BODY_LEN:
         raise ValueError(f"Skill body must be at most {_MAX_BODY_LEN} characters")
-    description = item.get("description")
-    if description is not None and not isinstance(description, str):
-        raise ValueError("Skill description must be text")
-    description = " ".join(
-        ((description or "").strip() or document.description).split()
-    ) or default_description(body)
-    if len(description) > MAX_DESCRIPTION_LEN:
-        raise ValueError(
-            f"Skill description must be at most {MAX_DESCRIPTION_LEN} characters"
-        )
-    try:
-        position = int(item.get("position", index))
-    except (TypeError, ValueError):
-        raise ValueError("Skill position must be an integer") from None
-    if position < 0 or position > 10_000:
-        raise ValueError("Skill position must be between 0 and 10000")
-    return {
-        "id": item.get("id") or None,
-        "name": name,
-        "slug": slug,
-        "description": description,
-        "body": body,
-        "position": position,
-    }
+    return SkillValues(
+        id=_component_id(item),
+        name=name,
+        slug=slug,
+        description=_skill_description(item, document.description, body),
+        body=body,
+        position=_skill_position(item, index),
+    )
 
 
 def split_command_line(command: str, args: list[str]) -> tuple[str, list[str]]:
@@ -172,29 +248,37 @@ def split_command_line(command: str, args: list[str]) -> tuple[str, list[str]]:
     return parts[0], parts[1:]
 
 
-def normalize_mcp_payload(item: dict) -> dict:
-    """Validate a nested MCP server payload."""
-    name = validate_name(item.get("name", ""), field="MCP server name")
-    slug = normalize_slug(
-        item.get("slug") or item.get("name", ""), field="MCP server slug"
-    )
-    transport = (item.get("transport") or "stdio").strip()
+def _transport(item: Payload) -> str:
+    transport = _text(item, "transport", "stdio").strip()
     # ``builtin`` is reserved for the seeded OpenCuria plugin.
     valid_transports = {
         c.value for c in PluginTransport if c is not PluginTransport.BUILTIN
     }
     if transport not in valid_transports:
         raise ValueError(f"MCP transport must be one of {sorted(valid_transports)}")
+    return transport
 
+
+def _string_list(value: object) -> list[str]:
+    """Return *value* as a list of strings, or raise."""
+    if not isinstance(value, list):
+        raise PayloadTypeError("MCP args must be a list of strings")
+    items: list[object] = list(value)
+    strings = [item for item in items if isinstance(item, str)]
+    if len(strings) != len(items):
+        raise PayloadTypeError("MCP args must be a list of strings")
+    return strings
+
+
+def _command_and_args(item: Payload, transport: str) -> tuple[str, list[str]]:
+    """Return the executable and its arguments (a stdio command line is split)."""
     command = item.get("command") or ""
     if not isinstance(command, str):
-        raise ValueError("MCP command must be a string")
+        raise PayloadTypeError("MCP command must be a string")
     command = command.strip()
-    args = item.get("args") or []
-    if not isinstance(args, list) or any(not isinstance(a, str) for a in args):
-        raise ValueError("MCP args must be a list of strings")
-    if transport == PluginTransport.STDIO and command:
-        command, args = split_command_line(command, list(args))
+    args = _string_list(item.get("args") or [])
+    if transport == PluginTransport.STDIO.value and command:
+        command, args = split_command_line(command, args)
     if len(args) > _MAX_ARGS_COUNT:
         raise ValueError(f"MCP args must have at most {_MAX_ARGS_COUNT} entries")
     for arg in args:
@@ -202,41 +286,60 @@ def normalize_mcp_payload(item: dict) -> dict:
             raise ValueError("MCP arg exceeds maximum length")
         if "\x00" in arg:
             raise ValueError("MCP args must not contain null bytes")
+    return command, args
 
-    auth_type = (item.get("auth_type") or "none").strip().lower()
+
+def _header_names(item: Payload) -> set[str]:
+    headers = item.get("headers") or {}
+    names: Mapping[object, object] = headers if isinstance(headers, Mapping) else {}
+    return {str(key).lower() for key in names}
+
+
+def _auth(item: Payload, transport: str) -> tuple[str, str]:
+    """Return the auth type and the OAuth requirement key of a server."""
+    auth_type = _text(item, "auth_type", "none").strip().lower()
     if auth_type not in {"none", "oauth"}:
         raise ValueError("MCP auth_type must be 'none' or 'oauth'")
-    oauth_requirement_key = (item.get("oauth_requirement_key") or "").strip()
-    if auth_type == "oauth":
-        if transport == PluginTransport.STDIO:
-            raise ValueError("OAuth is only supported for HTTP MCP servers")
-        if not oauth_requirement_key:
-            raise ValueError("OAuth MCP servers require oauth_requirement_key")
-        if "authorization" in {str(k).lower() for k in (item.get("headers") or {})}:
-            raise ValueError("OAuth Authorization header is managed by the server")
-    elif oauth_requirement_key:
-        raise ValueError("oauth_requirement_key requires auth_type='oauth'")
+    oauth_requirement_key = _text(item, "oauth_requirement_key").strip()
+    if auth_type != "oauth":
+        if oauth_requirement_key:
+            raise ValueError("oauth_requirement_key requires auth_type='oauth'")
+        return auth_type, oauth_requirement_key
+    if transport == PluginTransport.STDIO.value:
+        raise ValueError("OAuth is only supported for HTTP MCP servers")
+    if not oauth_requirement_key:
+        raise ValueError("OAuth MCP servers require oauth_requirement_key")
+    if "authorization" in _header_names(item):
+        raise ValueError("OAuth Authorization header is managed by the server")
+    return auth_type, oauth_requirement_key
 
+
+def _url(item: Payload) -> str:
     url = item.get("url") or ""
     if not isinstance(url, str):
-        raise ValueError("MCP url must be a string")
-    url = url.strip()
+        raise PayloadTypeError("MCP url must be a string")
+    return url.strip()
+
+
+def _cwd(item: Payload) -> str:
     cwd = item.get("cwd") or "/workspace"
     if not isinstance(cwd, str) or not cwd.strip():
         raise ValueError("MCP cwd must not be empty")
     cwd = cwd.strip()
     if len(cwd) > _MAX_COMMAND_LEN or "\x00" in cwd:
         raise ValueError("MCP cwd is invalid")
-    from apps.plugins.schemas import McpToolPolicy, PluginResources, RuntimeArtifact
+    return cwd
 
+
+def _runtime(
+    item: Payload, transport: str
+) -> tuple[PluginResources, McpToolPolicy, RuntimeArtifact | None]:
+    """Return the declared resources, tool policy and runtime artifact."""
     resources = PluginResources.model_validate(item.get("resources", {}))
     policy = McpToolPolicy.model_validate(item.get("tool_policy") or {})
-    artifact = (
-        RuntimeArtifact.model_validate(item["runtime_artifact"])
-        if item.get("runtime_artifact")
-        else None
-    )
-    if artifact and transport != PluginTransport.STDIO:
+    raw_artifact = item.get("runtime_artifact")
+    artifact = RuntimeArtifact.model_validate(raw_artifact) if raw_artifact else None
+    if artifact and transport != PluginTransport.STDIO.value:
         raise ValueError("Runtime artifacts require stdio transport")
     if policy.on_run_end and policy.on_run_end not in policy.internal_tools:
         raise ValueError("The lifecycle tool must be declared internal")
@@ -246,77 +349,105 @@ def normalize_mcp_payload(item: dict) -> dict:
         raise ValueError("Exclusive input requires a managed desktop")
     if policy.desktop_kind == "computeruse" and resources.desktop is None:
         raise ValueError("Computer-use tools require a managed desktop")
+    return resources, policy, artifact
+
+
+def _env(item: Payload, resources: PluginResources, transport: str) -> dict[str, str]:
     env = validate_placeholder_mapping(item.get("env") or {}, field="MCP env")
     if resources.desktop is not None:
-        if transport != PluginTransport.STDIO:
+        if transport != PluginTransport.STDIO.value:
             raise ValueError("Managed desktop resources require stdio transport")
         if {"DISPLAY", "XAUTHORITY"} & env.keys():
             raise ValueError(
                 "Managed desktop supplies DISPLAY and XAUTHORITY; remove these "
                 "env entries or disable the managed desktop resource"
             )
+    return env
+
+
+def _timeout(item: Payload, key: str, default: int) -> int:
+    raw = item.get(key) or default
+    try:
+        value = int(raw) if isinstance(raw, int | float | str) else int(str(raw))
+    except ValueError:
+        raise ValueError("MCP timeouts must be integers") from None
+    if not 1 <= value <= 600:
+        raise ValueError(f"{key} must be between 1 and 600")
+    return value
+
+
+def _check_stdio(command: str, url: str) -> None:
+    if not command:
+        raise ValueError("MCP command is required for stdio transport")
+    if len(command) > _MAX_COMMAND_LEN:
+        raise ValueError("MCP command exceeds maximum length")
+    if any(c in command for c in _SHELL_CHARACTERS):
+        raise ValueError(
+            "MCP command must be a single executable "
+            "(no shell metacharacters or arguments)"
+        )
+    if url:
+        raise ValueError("MCP url must be empty for stdio transport")
+
+
+def _checked_http_url(url: str, *, command: str, args: list[str], oauth: bool) -> str:
+    if not url or not re.match(r"^https?://", url, re.IGNORECASE):
+        raise ValueError("MCP url must be an http(s) URL for http/sse transports")
+    if len(url) > _MAX_URL_LEN:
+        raise ValueError("MCP url exceeds maximum length")
+    if command or args:
+        raise ValueError("MCP command/args must be empty for http/sse transports")
+    return validate_oauth_server_url(url) if oauth else url
+
+
+def normalize_mcp_payload(item: Payload) -> McpServerValues:
+    """Validate a nested MCP server payload."""
+    name = validate_name(_text(item, "name"), field="MCP server name")
+    slug = normalize_slug(
+        _text(item, "slug") or _text(item, "name"), field="MCP server slug"
+    )
+    transport = _transport(item)
+    command, args = _command_and_args(item, transport)
+    auth_type, oauth_requirement_key = _auth(item, transport)
+    url = _url(item)
+    cwd = _cwd(item)
+    resources, policy, artifact = _runtime(item, transport)
+    env = _env(item, resources, transport)
     headers = validate_placeholder_mapping(
         item.get("headers") or {}, field="MCP headers"
     )
-
-    try:
-        startup_timeout = int(
-            item.get("startup_timeout_seconds") or DEFAULT_STARTUP_TIMEOUT_SECONDS
-        )
-        request_timeout = int(
-            item.get("request_timeout_seconds") or DEFAULT_REQUEST_TIMEOUT_SECONDS
-        )
-    except (TypeError, ValueError):
-        raise ValueError("MCP timeouts must be integers") from None
-    if not 1 <= startup_timeout <= 600:
-        raise ValueError("startup_timeout_seconds must be between 1 and 600")
-    if not 1 <= request_timeout <= 600:
-        raise ValueError("request_timeout_seconds must be between 1 and 600")
-
-    if transport == PluginTransport.STDIO:
-        if not command:
-            raise ValueError("MCP command is required for stdio transport")
-        if len(command) > _MAX_COMMAND_LEN:
-            raise ValueError("MCP command exceeds maximum length")
-        if any(c in command for c in (" ", "\x00", "\n", ";", "|", "&", "$", "`")):
-            raise ValueError(
-                "MCP command must be a single executable "
-                "(no shell metacharacters or arguments)"
-            )
-        if url:
-            raise ValueError("MCP url must be empty for stdio transport")
+    timeouts = (
+        _timeout(item, "startup_timeout_seconds", DEFAULT_STARTUP_TIMEOUT_SECONDS),
+        _timeout(item, "request_timeout_seconds", DEFAULT_REQUEST_TIMEOUT_SECONDS),
+    )
+    if transport == PluginTransport.STDIO.value:
+        _check_stdio(command, url)
     else:
-        if not url or not re.match(r"^https?://", url, re.IGNORECASE):
-            raise ValueError("MCP url must be an http(s) URL for http/sse transports")
-        if len(url) > _MAX_URL_LEN:
-            raise ValueError("MCP url exceeds maximum length")
-        if command or args:
-            raise ValueError("MCP command/args must be empty for http/sse transports")
-        if auth_type == "oauth":
-            url = validate_oauth_server_url(url)
-
-    return {
-        "id": item.get("id") or None,
-        "name": name,
-        "slug": slug,
-        "transport": transport,
-        "command": command,
-        "args": list(args),
-        "cwd": cwd,
-        "env": env,
-        "resources": resources.model_dump(exclude_none=True),
-        "tool_policy": policy.model_dump(exclude_defaults=True),
-        "runtime_artifact": artifact.model_dump() if artifact else {},
-        "url": url,
-        "headers": headers,
-        "auth_type": auth_type,
-        "oauth_requirement_key": oauth_requirement_key,
-        "startup_timeout_seconds": startup_timeout,
-        "request_timeout_seconds": request_timeout,
-    }
+        url = _checked_http_url(
+            url, command=command, args=args, oauth=auth_type == "oauth"
+        )
+    return McpServerValues(
+        id=_component_id(item),
+        name=name,
+        slug=slug,
+        transport=transport,
+        command=command,
+        args=list(args),
+        cwd=cwd,
+        env=env,
+        resources=resources.model_dump(exclude_none=True),
+        tool_policy=policy.model_dump(exclude_defaults=True),
+        runtime_artifact=artifact.model_dump() if artifact else {},
+        url=url,
+        headers=headers,
+        auth_type=auth_type,
+        oauth_requirement_key=oauth_requirement_key,
+        startup_timeout_seconds=timeouts[0],
+        request_timeout_seconds=timeouts[1],
+    )
 
 
-def placeholder_keys(value: str) -> list[str]:
+def placeholder_keys(value: object) -> list[str]:
     """Return all ``{{credential.KEY}}`` keys referenced in *value*."""
     if not isinstance(value, str):
         return []
@@ -332,42 +463,49 @@ def assert_unique_slugs(slugs: list[str], label: str) -> None:
         seen.add(slug)
 
 
+def _oauth_service(
+    server: McpServerValues, link: RequirementLink | None, organization_id: uuid.UUID
+) -> str:
+    """Check an OAuth server against its requirement; return the requirement key."""
+    if server["transport"] == "stdio":
+        raise ValueError("OAuth is supported only on HTTP MCP transports")
+    key = server["oauth_requirement_key"]
+    service = link["service"] if link else None
+    if (
+        link is None
+        or service is None
+        or service.credential_type != "mcp_oauth"
+        or not link.get("required", True)
+    ):
+        raise ValueError(
+            f"OAuth server requirement '{key}' must reference a "
+            "required MCP OAuth service"
+        )
+    endpoint = validate_oauth_server_url(server["url"])
+    if service.oauth_server_url != endpoint:
+        raise ValueError(
+            "OAuth server URL must exactly match the credential service endpoint"
+        )
+    if service.organization_id not in {None, organization_id}:
+        raise ValueError("Credential service is not visible to the plugin organization")
+    return key
+
+
 def validate_oauth_requirements(
-    servers: list[dict],
-    requirements: list[dict],
+    servers: Sequence[McpServerValues],
+    requirements: Sequence[RequirementLink],
     *,
     organization_id: uuid.UUID,
 ) -> None:
     """Bind every OAuth server to a required MCP OAuth service with its URL."""
     by_key = {item["key"]: item for item in requirements}
-    oauth_keys = set()
-    for server in servers:
-        if server.get("auth_type", "none") != "oauth":
-            continue
-        if server.get("transport") == "stdio":
-            raise ValueError("OAuth is supported only on HTTP MCP transports")
-        key = server.get("oauth_requirement_key", "")
-        item = by_key.get(key)
-        service = item.get("service") if item else None
-        if (
-            service is None
-            or service.credential_type != "mcp_oauth"
-            or not item.get("required", True)
-        ):
-            raise ValueError(
-                f"OAuth server requirement '{key}' must reference a "
-                "required MCP OAuth service"
-            )
-        endpoint = validate_oauth_server_url(server.get("url", ""))
-        if service.oauth_server_url != endpoint:
-            raise ValueError(
-                "OAuth server URL must exactly match the credential service endpoint"
-            )
-        if service.organization_id not in {None, organization_id}:
-            raise ValueError(
-                "Credential service is not visible to the plugin organization"
-            )
-        oauth_keys.add(key)
+    oauth_keys = {
+        _oauth_service(
+            server, by_key.get(server["oauth_requirement_key"]), organization_id
+        )
+        for server in servers
+        if server["auth_type"] == "oauth"
+    }
     for item in requirements:
         if (
             item["service"].credential_type == "mcp_oauth"
@@ -377,7 +515,7 @@ def validate_oauth_requirements(
 
 
 def validate_no_oauth_placeholders(
-    servers: list[dict], requirements: list[dict]
+    servers: Sequence[McpServerValues], requirements: Sequence[RequirementLink]
 ) -> None:
     """Keep OAuth grants out of env and header placeholders."""
     oauth_keys = {
@@ -386,7 +524,7 @@ def validate_no_oauth_placeholders(
         if item["service"].credential_type == "mcp_oauth"
     }
     for server in servers:
-        for mapping in (server.get("env") or {}, server.get("headers") or {}):
+        for mapping in (server["env"], server["headers"]):
             for raw_value in mapping.values():
                 if oauth_keys.intersection(PLACEHOLDER_RE.findall(raw_value)):
                     raise ValueError(

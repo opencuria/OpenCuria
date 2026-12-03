@@ -7,6 +7,7 @@ plugins, atomic component updates and the managed desktop resource.
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 import pytest
 from django.test import Client
@@ -210,7 +211,7 @@ def test_patch_replaces_components_atomically(client: Client):
 def test_managed_desktop_roundtrip_and_conflicts(client):
     ctx = api_context()
     headers = ctx["headers"]
-    body = {
+    body: dict[str, Any] = {
         "name": "Desktop tools",
         "mcp_servers": [
             {
