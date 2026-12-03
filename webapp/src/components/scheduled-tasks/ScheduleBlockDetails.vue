@@ -37,12 +37,13 @@ const STATUS_CLASSES: Record<string, string> = {
   claimed: 'text-primary',
 }
 
-const first = computed(() => props.block.occurrences[0]!)
+const first = computed(() => props.block.occurrences[0])
 const ended = computed(() => isScheduleEnded(props.task))
 const isSeries = computed(() => props.block.occurrences.length > 1)
-const singleRun = computed(() => (isSeries.value ? null : (first.value.run ?? null)))
+const singleRun = computed(() => (isSeries.value ? null : (first.value?.run ?? null)))
 
 const when = computed(() => {
+  if (!first.value) return ''
   const day = new Intl.DateTimeFormat(undefined, {
     weekday: 'short',
     month: 'short',
@@ -55,7 +56,7 @@ const when = computed(() => {
 
 /** The task's own wall-clock time when it differs from the shown zone. */
 const taskTime = computed(() => {
-  if (isSeries.value || props.task.timezone_name === props.zone) return ''
+  if (!first.value || isSeries.value || props.task.timezone_name === props.zone) return ''
   return `${wallClock(first.value.at, props.task.timezone_name).time} ${props.task.timezone_name}`
 })
 

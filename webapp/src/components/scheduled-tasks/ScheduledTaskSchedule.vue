@@ -5,13 +5,7 @@ import { Plus, X } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import ScheduleIntervalFields from './ScheduleIntervalFields.vue'
 import {
   COMMON_TIME_ZONES,
   isValidTimeZone,
@@ -22,7 +16,6 @@ import {
   CRON_PRESETS,
   describeScheduleDraft,
   FREQUENT_RUNS_PER_DAY,
-  INTERVAL_OPTIONS,
   maxRunsPerDay,
   MAX_SCHEDULE_TIMES,
   nextScheduleTime,
@@ -57,10 +50,6 @@ const SCHEDULE_MODES: { value: ScheduleMode; label: string }[] = [
   { value: 'interval', label: 'Repeating' },
   { value: 'cron', label: 'Custom (cron)' },
 ]
-const HOURS = Array.from({ length: 25 }, (_, hour) => ({
-  value: hour,
-  label: `${String(hour).padStart(2, '0')}:00`,
-}))
 
 const timezoneValid = computed(() => isValidTimeZone(props.timezone))
 const scheduleErrors = computed(() => validateScheduleDraft(props.schedule))
@@ -103,9 +92,10 @@ const previewText = computed(() => {
 const laterRunsText = computed(() =>
   upcomingRuns.value
     .slice(1)
-    .map((date, index) =>
-      formatRunTime(date, localDayKey(date) !== localDayKey(upcomingRuns.value[index]!)),
-    )
+    .map((date, index) => {
+      const previous = upcomingRuns.value[index]
+      return formatRunTime(date, !previous || localDayKey(date) !== localDayKey(previous))
+    })
     .join(' · '),
 )
 
@@ -281,89 +271,13 @@ function removeTime(index: number): void {
       <span v-if="errors['times']" class="text-xs text-destructive">{{ errors['times'] }}</span>
     </div>
 
-    <div v-else-if="schedule.mode === 'interval'" class="flex flex-wrap items-end gap-x-4 gap-y-3">
-      <label class="block space-y-1.5"
-        ><span class="block text-xs font-medium">Every</span>
-        <Select
-          :model-value="schedule.interval"
-          :disabled="busy"
-          @update:model-value="updateSchedule('interval', String($event))"
-        >
-          <SelectTrigger class="h-9 w-36 rounded-lg" data-testid="task-interval"
-            ><SelectValue
-          /></SelectTrigger>
-          <SelectContent
-            ><SelectItem
-              v-for="option in INTERVAL_OPTIONS"
-              :key="option.value"
-              :value="option.value"
-              >{{ option.label }}</SelectItem
-            ></SelectContent
-          >
-        </Select>
-      </label>
-      <div class="space-y-1.5">
-        <label class="flex h-[18px] items-center gap-2 text-xs font-medium"
-          ><Switch
-            :model-value="schedule.window_enabled"
-            class="scale-90"
-            data-testid="task-window-enabled"
-            @update:model-value="updateSchedule('window_enabled', $event)"
-          />Only between</label
-        >
-        <div
-          class="flex items-center gap-1.5 text-xs text-muted-foreground"
-          :class="schedule.window_enabled ? '' : 'opacity-50'"
-        >
-          <Select
-            :model-value="String(schedule.window_start)"
-            :disabled="busy || !schedule.window_enabled"
-            @update:model-value="updateSchedule('window_start', Number($event))"
-          >
-            <SelectTrigger
-              class="h-9 w-24 rounded-lg"
-              aria-label="Start hour"
-              data-testid="task-window-start"
-              ><SelectValue
-            /></SelectTrigger>
-            <SelectContent
-              ><SelectItem
-                v-for="hour in HOURS.slice(0, 24)"
-                :key="hour.value"
-                :value="String(hour.value)"
-                >{{ hour.label }}</SelectItem
-              ></SelectContent
-            >
-          </Select>
-          and
-          <Select
-            :model-value="String(schedule.window_end)"
-            :disabled="busy || !schedule.window_enabled"
-            @update:model-value="updateSchedule('window_end', Number($event))"
-          >
-            <SelectTrigger
-              class="h-9 w-24 rounded-lg"
-              aria-label="End hour"
-              data-testid="task-window-end"
-              ><SelectValue
-            /></SelectTrigger>
-            <SelectContent
-              ><SelectItem
-                v-for="hour in HOURS.slice(1)"
-                :key="hour.value"
-                :value="String(hour.value)"
-                >{{ hour.label }}</SelectItem
-              ></SelectContent
-            >
-          </Select>
-        </div>
-      </div>
-      <span
-        v-if="schedule.window_enabled && scheduleErrors.window"
-        class="w-full text-xs text-destructive"
-        >{{ scheduleErrors.window }}</span
-      >
-    </div>
+    <ScheduleIntervalFields
+      v-else-if="schedule.mode === 'interval'"
+      :schedule="schedule"
+      :busy="busy"
+      :window-error="scheduleErrors.window ?? ''"
+      @update="(key, value) => emit('update', key, value)"
+    />
 
     <div v-else class="space-y-1.5">
       <label class="block space-y-1.5"

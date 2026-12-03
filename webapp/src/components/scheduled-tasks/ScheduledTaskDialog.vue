@@ -22,6 +22,7 @@ import { runScheduledTaskNow } from '@/services/scheduledTasks.api'
 import {
   isScheduleRunActive,
   scheduleRunWorkspaceId,
+  type ScheduledTask,
   type ScheduledTaskRun,
 } from '@opencuria/chat-core/scheduledTasks'
 import { useWorkspaceStore } from '@/stores/workspaces'
@@ -110,6 +111,10 @@ function sameOrganization(organizationId: string | null): boolean {
   )
 }
 
+function errorText(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback
+}
+
 function syncSelection(): void {
   selectedId.value = taskStore.selectedTaskId
   resetRuns()
@@ -147,6 +152,15 @@ function discardChanges(): void {
   postDiscardAction = null
   action()
 }
+function showSaved(saved: ScheduledTask): void {
+  selectedId.value = saved.id
+  taskStore.selectedTaskId = saved.id
+  applyTask(saved)
+  notifications.success(
+    'Schedule saved',
+    saved.enabled ? `${saved.name} is ready to run.` : `${saved.name} is paused.`,
+  )
+}
 async function save(): Promise<void> {
   if (busy.value || taskUnavailable.value || !validate()) return
   if (!dirty.value) return
@@ -158,20 +172,22 @@ async function save(): Promise<void> {
     const saved = selectedId.value
       ? await taskStore.update(selectedId.value, payload())
       : await taskStore.create(payload())
-    if (!sameOrganization(organizationId) || generation !== formGeneration()) return
-    selectedId.value = saved.id
-    taskStore.selectedTaskId = saved.id
-    applyTask(saved)
-    notifications.success(
-      'Schedule saved',
-      saved.enabled ? `${saved.name} is ready to run.` : `${saved.name} is paused.`,
-    )
+    if (sameOrganization(organizationId) && generation === formGeneration()) showSaved(saved)
   } catch (error) {
-    if (sameOrganization(organizationId))
-      apiError.value = error instanceof Error ? error.message : 'Please try again.'
+    if (sameOrganization(organizationId)) apiError.value = errorText(error, 'Please try again.')
   } finally {
     saving.value = false
   }
+}
+function announceRun(run: ScheduledTaskRun): void {
+  if (!isScheduleRunActive(run)) {
+    notifications.error('Task could not run', run.error || 'The run was skipped.')
+    return
+  }
+  notifications.info(
+    'Run started',
+    run.status === 'running' ? 'A new chat was created for this run.' : 'Your task is queued.',
+  )
 }
 async function runNow(): Promise<void> {
   if (!selectedTask.value || dirty.value || busy.value || taskUnavailable.value) return
@@ -181,19 +197,11 @@ async function runNow(): Promise<void> {
   try {
     const run = await runScheduledTaskNow(id)
     if (!sameOrganization(organizationId)) return
-    if (isScheduleRunActive(run))
-      notifications.info(
-        'Run started',
-        run.status === 'running' ? 'A new chat was created for this run.' : 'Your task is queued.',
-      )
-    else notifications.error('Task could not run', run.error || 'The run was skipped.')
+    announceRun(run)
     if (tab.value === 'runs') void loadRuns(id)
   } catch (error) {
     if (sameOrganization(organizationId))
-      notifications.error(
-        'Task could not run',
-        error instanceof Error ? error.message : 'Please try again.',
-      )
+      notifications.error('Task could not run', errorText(error, 'Please try again.'))
   } finally {
     actionBusy.value = false
   }
@@ -213,7 +221,7 @@ async function confirmDelete(): Promise<void> {
     taskStore.closeDialog()
   } catch (error) {
     if (sameOrganization(organizationId))
-      deleteError.value = error instanceof Error ? error.message : 'Could not delete schedule.'
+      deleteError.value = errorText(error, 'Could not delete schedule.')
   } finally {
     deleting.value = false
   }
@@ -221,13 +229,16 @@ async function confirmDelete(): Promise<void> {
 function openRunChat(run: ScheduledTaskRun): void {
   const sessionId = run.session_id
   if (!sessionId || busy.value) return
-  requestClose(async () => {
-    const workspaceId = scheduleRunWorkspaceId(run, selectedTask.value ?? form.value)
-    const path = `/workspaces/${workspaceId}?session=${encodeURIComponent(sessionId)}`
-    closeDialog()
-    await nextTick()
-    await router.push(path)
+  const workspaceId = scheduleRunWorkspaceId(run, selectedTask.value ?? form.value)
+  const path = `/workspaces/${workspaceId}?session=${encodeURIComponent(sessionId)}`
+  requestClose(() => {
+    void navigateAfterClose(path)
   })
+}
+async function navigateAfterClose(path: string): Promise<void> {
+  closeDialog()
+  await nextTick()
+  await router.push(path)
 }
 
 watch(
@@ -237,7 +248,7 @@ watch(
   },
 )
 watch(selectedTask, (task) => {
-  if (!props.open || !task || task.id !== selectedId.value || dirty.value) return
+  if (!props.open || task?.id !== selectedId.value || dirty.value) return
   if (!form.value.workspace_id || taskUnavailable.value) applyTask(task)
 })
 watch(
