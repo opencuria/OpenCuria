@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { useHarnessPartDetail } from '@/lib/harnessPartDetail'
+import { computed } from 'vue'
+import { useExpandablePartDetail } from '@/composables/useExpandablePartDetail'
 import { ChevronDown } from '@lucide/vue'
 import type { HarnessPart } from '@opencuria/chat-core/harness'
 import { diffFileName, parseFileDiff, type DiffLineType } from '@/lib/fileDiff'
@@ -9,18 +9,7 @@ const props = defineProps<{
   part: HarnessPart
 }>()
 
-const open = ref(false)
-const partRef = computed(() => props.part)
-const {
-  loading: detailLoading,
-  error: detailError,
-  load: loadDetail,
-  setExpanded,
-} = useHarnessPartDetail(partRef)
-watch(open, (expanded) => {
-  setExpanded(expanded)
-  if (expanded) void loadDetail()
-})
+const { open, detailLoading, detailError, loadDetail } = useExpandablePartDetail(() => props.part)
 
 const path = computed(() => {
   const metaPath = props.part.meta?.['path']

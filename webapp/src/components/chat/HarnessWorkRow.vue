@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch, type Component } from 'vue'
-import { useHarnessPartDetail } from '@/lib/harnessPartDetail'
+import { computed, watch, type Component } from 'vue'
+import { useExpandablePartDetail } from '@/composables/useExpandablePartDetail'
 import { ChevronRight } from '@lucide/vue'
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -47,23 +47,9 @@ const props = withDefaults(
   { grouped: false },
 )
 
-const open = ref(false)
-
-const partRef = computed(() => props.part)
-const {
-  loading: detailLoading,
-  error: detailError,
-  load: loadDetail,
-  setExpanded,
-} = useHarnessPartDetail(partRef)
-
-watch(
-  open,
-  (expanded) => {
-    setExpanded(expanded)
-    if (expanded) void loadDetail()
-  },
-  { immediate: true },
+const { open, detailLoading, detailError, loadDetail } = useExpandablePartDetail(
+  () => props.part,
+  true,
 )
 watch(
   () => props.part.state,
