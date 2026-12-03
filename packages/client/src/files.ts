@@ -64,7 +64,7 @@ export function workspaceFileLink(
 }
 
 /** Where one upload goes; `uploadUrl` is absolute and accepts one `PUT`. */
-export interface WorkspaceFileUploadTarget {
+interface WorkspaceFileUploadTarget {
   uploadUrl: string;
   expiresAt: number;
   maxBytes: number;
@@ -80,7 +80,7 @@ export interface WorkspaceFileUploadResult {
 export type WorkspaceFileUploadInput = components["schemas"]["FileUploadIn"];
 
 /** Bytes from the start of a file (a `Range` request). */
-export interface WorkspaceFileBytes {
+interface WorkspaceFileBytes {
   link: WorkspaceFileLink;
   bytes: Uint8Array;
   /** True when the file is longer than the bytes returned. */

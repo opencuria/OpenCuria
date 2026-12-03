@@ -1,3 +1,5 @@
+import { itemAt } from "./lists";
+
 /** Last observed filesystem usage inside a workspace (`/workspace`). */
 export interface WorkspaceDiskUsageInput {
   used_bytes: number;
@@ -35,7 +37,6 @@ export function usageLevel(percent: number): UsageLevel {
  * Share of usable space in use (0–100); reserved blocks count as unavailable.
  * @internal Exported for its tests.
  */
-import { itemAt } from "./lists";
 export function diskUsagePercent(usage: WorkspaceDiskUsageInput): number {
   const capacity = usage.used_bytes + usage.free_bytes;
   if (capacity <= 0) return 0;

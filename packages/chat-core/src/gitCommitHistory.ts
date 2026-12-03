@@ -11,10 +11,10 @@ import {
 } from "./gitModel";
 import { GitRepoState, gitErrorMessage } from "./gitRepoState";
 import type { GitFileRequest, GitRepo } from "./gitTypes";
+import type { WorkspaceFileLink } from "./workspaceFiles";
 
 /** A file side of the selected repository. */
 type GitFileSide = Omit<GitFileRequest, "repoPath">;
-import type { WorkspaceFileLink } from "./workspaceFiles";
 
 export abstract class GitCommitHistory extends GitRepoState {
   /** Drop the cached commit details of a repository an operation changed. */

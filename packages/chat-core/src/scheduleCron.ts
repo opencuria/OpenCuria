@@ -178,7 +178,7 @@ export function splitCronExpressions(value: string): string[] {
 }
 
 /** `year`, `month` (1-12), `day` of a local calendar date. */
-export function cronMatchesDate(
+function cronMatchesDate(
   spec: CronSpec,
   year: number,
   month: number,
