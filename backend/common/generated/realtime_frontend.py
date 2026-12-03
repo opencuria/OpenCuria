@@ -4,7 +4,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Final, Generic, Literal, NotRequired, TypeAlias, TypeVar
+from collections.abc import Awaitable
+from typing import Any, Final, Generic, Literal, NotRequired, Protocol, TypeAlias, TypeVar
 
 from typing_extensions import Self, TypedDict
 
@@ -649,6 +650,14 @@ class ServerEvent(str, Generic[P]):
         return event
 
 
+class ServerEventEmitter(Protocol):
+    """Sends a ``ServerEvent`` with its payload, for example ``sio.emit``."""
+
+    def __call__(self, event: ServerEvent[P], payload: P, /) -> Awaitable[None]:
+        """Send *payload* as *event*."""
+        ...
+
+
 WORKSPACE_STATUS_CHANGED: Final = ServerEvent[WorkspaceStatusChanged]("workspace:status_changed", WorkspaceStatusChanged)
 WORKSPACE_OPERATION_CHANGED: Final = ServerEvent[WorkspaceOperationChanged]("workspace:operation_changed", WorkspaceOperationChanged)
 WORKSPACE_DISK_USAGE_CHANGED: Final = ServerEvent[WorkspaceDiskUsageChanged]("workspace:disk_usage_changed", WorkspaceDiskUsageChanged)
@@ -724,6 +733,14 @@ class ClientEvent(str, Generic[P]):
         event = super().__new__(cls, name)
         event.payload = payload
         return event
+
+
+class ClientEventEmitter(Protocol):
+    """Sends a ``ClientEvent`` with its payload, for example ``sio.emit``."""
+
+    def __call__(self, event: ClientEvent[P], payload: P, /) -> Awaitable[None]:
+        """Send *payload* as *event*."""
+        ...
 
 
 FRONTEND_SUBSCRIBE_WORKSPACE: Final = ClientEvent[WorkspaceSubscription]("frontend:subscribe_workspace", WorkspaceSubscription)

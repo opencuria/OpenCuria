@@ -4,7 +4,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Final, Generic, Literal, TypeAlias, TypeVar
+from collections.abc import Awaitable
+from typing import Any, Final, Generic, Literal, Protocol, TypeAlias, TypeVar
 
 from typing_extensions import NotRequired, Self, TypedDict
 
@@ -1101,6 +1102,14 @@ class RunnerToBackendEvent(str, Generic[P]):
         return event
 
 
+class RunnerToBackendEventEmitter(Protocol):
+    """Sends a ``RunnerToBackendEvent`` with its payload, for example ``sio.emit``."""
+
+    def __call__(self, event: RunnerToBackendEvent[P], payload: P, /) -> Awaitable[None]:
+        """Send *payload* as *event*."""
+        ...
+
+
 RUNNER_REGISTER: Final = RunnerToBackendEvent[RunnerRegister]("runner:register", RunnerRegister)
 RUNNER_HEARTBEAT: Final = RunnerToBackendEvent[RunnerHeartbeat]("runner:heartbeat", RunnerHeartbeat)
 RUNNER_INVENTORY: Final = RunnerToBackendEvent[RunnerInventory]("runner:inventory", RunnerInventory)
@@ -1217,6 +1226,14 @@ class BackendToRunnerEvent(str, Generic[P]):
         event = super().__new__(cls, name)
         event.payload = payload
         return event
+
+
+class BackendToRunnerEventEmitter(Protocol):
+    """Sends a ``BackendToRunnerEvent`` with its payload, for example ``sio.emit``."""
+
+    def __call__(self, event: BackendToRunnerEvent[P], payload: P, /) -> Awaitable[None]:
+        """Send *payload* as *event*."""
+        ...
 
 
 OPERATION_ACK: Final = BackendToRunnerEvent[OperationIdentity]("operation:ack", OperationIdentity)

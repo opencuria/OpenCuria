@@ -122,6 +122,14 @@ class {name}(str, Generic[P]):
         event = super().__new__(cls, name)
         event.payload = payload
         return event
+
+
+class {name}Emitter(Protocol):
+    """Sends a ``{name}`` with its payload, for example ``sio.emit``."""
+
+    def __call__(self, event: {name}[P], payload: P, /) -> Awaitable[None]:
+        """Send *payload* as *event*."""
+        ...
 '''
 
 CALL_CLASS = '''
@@ -201,7 +209,12 @@ def payload_types(document: Json, schema: str, python: str) -> str:
         body = target.read_text()
     # The definitions-only root has no type of its own.
     body = body.replace("Model: TypeAlias = Any\n\n\n", "", 1)
-    body = add_imports(body, "typing", {"Final", "Generic", "TypeVar"})
+    body = add_imports(body, "typing", {"Final", "Generic", "Protocol", "TypeVar"})
+    body = body.replace(
+        "from __future__ import annotations\n\n",
+        "from __future__ import annotations\n\nfrom collections.abc import Awaitable\n",
+        1,
+    )
     return add_imports(body, "typing_extensions", {"Self"})
 
 
