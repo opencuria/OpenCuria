@@ -33,15 +33,15 @@ export function voiceRecordingLimits(
   } | null,
 ): { maxDurationMs: number; maxAudioBytes: number } {
   return {
-    maxDurationMs: Math.min(
-      config?.max_duration_ms || VOICE_MAX_DURATION_MS,
-      VOICE_MAX_DURATION_MS,
-    ),
-    maxAudioBytes: Math.min(
-      config?.max_audio_bytes || VOICE_MAX_AUDIO_BYTES,
-      VOICE_MAX_AUDIO_BYTES,
-    ),
+    maxDurationMs: lowerLimit(config?.max_duration_ms, VOICE_MAX_DURATION_MS),
+    maxAudioBytes: lowerLimit(config?.max_audio_bytes, VOICE_MAX_AUDIO_BYTES),
   };
+}
+
+/** The server's limit when it gives one (0 means none), never above `max`. */
+function lowerLimit(limit: number | undefined, max: number): number {
+  if (!limit) return max;
+  return Math.min(limit, max);
 }
 
 /**
@@ -101,7 +101,7 @@ export function voiceWaveformBars(
 /** `m:ss` of a recording's length. */
 export function formatVoiceDuration(milliseconds: number): string {
   const seconds = Math.max(0, Math.floor(milliseconds / 1000));
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  return `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 /**
@@ -153,9 +153,9 @@ const REJECTED_MESSAGE =
 const TEMPORARY_STATUSES = new Set([429, 502, 503, 504]);
 
 function field(error: unknown, name: string): unknown {
-  return error && typeof error === "object"
-    ? (error as Record<string, unknown>)[name]
-    : undefined;
+  if (!error || typeof error !== "object" || !(name in error)) return undefined;
+  const value: unknown = Reflect.get(error, name);
+  return value;
 }
 
 /** Whether `error` is an abort, which callers treat as cancellation. */
@@ -173,20 +173,21 @@ export function voiceFailure(error: unknown): VoiceFailure {
   const code = field(error, "code");
   const detail = field(error, "message");
   const message = typeof detail === "string" && detail.trim() ? detail : "";
-  const known = typeof code === "string" && code ? { code } : {};
-  if (typeof status === "number") {
-    if (status === 0)
-      return { kind: "timeout", message: VOICE_TIMEOUT_MESSAGE, ...known };
-    if (TEMPORARY_STATUSES.has(status))
-      return {
-        kind: "unavailable",
-        message: message || UNAVAILABLE_MESSAGE,
-        ...known,
-      };
-    return { kind: "rejected", message: message || REJECTED_MESSAGE, ...known };
-  }
+  if (typeof status === "number")
+    return {
+      ...statusFailure(status, message),
+      ...(typeof code === "string" && code ? { code } : {}),
+    };
   if (field(error, "name") === "TypeError")
     return { kind: "offline", message: VOICE_OFFLINE_MESSAGE };
+  return { kind: "rejected", message: message || REJECTED_MESSAGE };
+}
+
+/** An answer with an HTTP status (0: the client's own deadline). */
+function statusFailure(status: number, message: string): VoiceFailure {
+  if (status === 0) return { kind: "timeout", message: VOICE_TIMEOUT_MESSAGE };
+  if (TEMPORARY_STATUSES.has(status))
+    return { kind: "unavailable", message: message || UNAVAILABLE_MESSAGE };
   return { kind: "rejected", message: message || REJECTED_MESSAGE };
 }
 

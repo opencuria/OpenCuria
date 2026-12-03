@@ -40,7 +40,7 @@ function network(initial = true) {
 
 const offline = () => new TypeError("Network request failed");
 const status = (code: number) =>
-  Object.assign(new Error(`HTTP ${code}`), { status: code });
+  Object.assign(new Error(`HTTP ${String(code)}`), { status: code });
 
 async function flush(): Promise<void> {
   for (let index = 0; index < 60; index++) await Promise.resolve();
@@ -125,15 +125,22 @@ function memoryStore(initial: VoiceClip[] = []) {
   let saved = initial;
   const removed: string[] = [];
   const store: VoiceClipStore = {
-    load: vi.fn(async () => saved),
-    save: vi.fn(async (clips: VoiceClip[]) => {
+    load: vi.fn(() => Promise.resolve(saved)),
+    save: vi.fn((clips: VoiceClip[]) => {
       saved = clips;
+      return Promise.resolve();
     }),
-    remove: vi.fn(async (clip: VoiceClip) => {
+    remove: vi.fn((clip: VoiceClip) => {
       removed.push(clip.id);
+      return Promise.resolve();
     }),
   };
-  return { store, saved: () => saved, removed };
+  return {
+    store,
+    saved: () => saved,
+    savedIds: () => saved.map((item) => item.id),
+    removed,
+  };
 }
 
 function clip(id: string, extra: Partial<VoiceClip> = {}): VoiceClip {
@@ -158,7 +165,7 @@ describe("VoiceTranscriptionQueue", () => {
       .fn()
       .mockImplementationOnce(() => {
         // The recording is on the device before any request.
-        expect(memory.saved().map((item) => item.id)).toEqual(["a"]);
+        expect(memory.savedIds()).toEqual(["a"]);
         return first.promise;
       })
       .mockResolvedValueOnce({ text: "Second." });
@@ -193,7 +200,7 @@ describe("VoiceTranscriptionQueue", () => {
       connectivity: net.connectivity,
     });
     await first.add(clip("a", { send: true }));
-    expect(first.getSnapshot()[0]!.status).toMatchObject({
+    expect(first.getSnapshot()[0]?.status).toMatchObject({
       kind: "waiting",
       failure: { kind: "offline" },
       retryAt: null,
@@ -231,8 +238,8 @@ describe("VoiceTranscriptionQueue", () => {
     });
     await queue.add(clip("a"));
     await flush();
-    expect(queue.getSnapshot()[0]!.status.kind).toBe("failed");
-    expect(memory.saved()[0]!.transcript).toEqual({ text: "Once." });
+    expect(queue.getSnapshot()[0]?.status.kind).toBe("failed");
+    expect(memory.saved()[0]?.transcript).toEqual({ text: "Once." });
     queue.retry("a");
     await flush();
     expect(transcribe).toHaveBeenCalledTimes(1);
