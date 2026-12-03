@@ -1,24 +1,46 @@
 import { describe, expect, it, vi } from "vitest";
 import { FileTransferError } from "../src/files";
 import type { SocketFactory } from "../src/realtime";
-import type { FileFindResultEvent } from "../src/types/workspaces";
 import {
   clientOptions,
+  emittedRequestId,
+  fetchStub,
   jsonResponse,
   MockSocket,
   mockSocketFactory,
+  recordingSocketFactory,
+  socketAt,
 } from "./support";
+
+/** A client whose organization the test switches, with the sockets it opened. */
+function orgSwitchingClient() {
+  const sockets: MockSocket[] = [];
+  let organization = "org-a";
+  const client = clientOptions().create(fetchStub(), {
+    socketFactory: recordingSocketFactory(sockets),
+    getOrganizationId: () => organization,
+  });
+  return {
+    client,
+    sockets,
+    setOrganization: (value: string) => {
+      organization = value;
+    },
+  };
+}
 
 describe("realtime and file transfers", () => {
   it("does not double bind listeners on repeated connect and reconnects after auth refusal", async () => {
     const sockets: MockSocket[] = [];
     let refreshCalls = 0;
-    const fetch = vi.fn(async () =>
-      jsonResponse({
-        access_token: "new-access",
-        refresh_token: "new-refresh",
-      }),
-    ) as typeof globalThis.fetch;
+    const fetch = fetchStub(() =>
+      Promise.resolve(
+        jsonResponse({
+          access_token: "new-access",
+          refresh_token: "new-refresh",
+        }),
+      ),
+    );
     const client = clientOptions().create(fetch, {
       socketFactory: mockSocketFactory(sockets),
       fetch,
@@ -34,7 +56,7 @@ describe("realtime and file transfers", () => {
     client.realtime.connect();
     client.realtime.connect();
     expect(sockets).toHaveLength(1);
-    const socket = sockets[0];
+    const socket = socketAt(sockets, 0);
     socket.connect();
     socket.trigger("harness.part_updated", {});
     socket.trigger("harness.steer_queue", {
@@ -44,15 +66,16 @@ describe("realtime and file transfers", () => {
     });
     expect(count).toBe(1);
     expect(queuedSteer).toBe("Use pnpm");
-    // Replace the instance's refresh implementation with a deterministic successful refresh.
-    const realtime = client.realtime as any;
-    realtime.options.refreshAccessToken = async () => {
+    // A deterministic successful refresh of the client's shared session.
+    vi.spyOn(client.api, "refreshAccessToken").mockImplementation(() => {
       refreshCalls += 1;
-      return true;
-    };
+      return Promise.resolve(true);
+    });
     socket.active = false;
     socket.trigger("connect_error", new Error("Invalid or expired token"));
-    await vi.waitFor(() => expect(refreshCalls).toBe(1));
+    await vi.waitFor(() => {
+      expect(refreshCalls).toBe(1);
+    });
     expect(socket.connected).toBe(true);
     expect(sockets).toHaveLength(1);
     socket.trigger("harness.part_updated", {});
@@ -64,13 +87,14 @@ describe("realtime and file transfers", () => {
     vi.useFakeTimers();
     try {
       const sockets: MockSocket[] = [];
-      const client = clientOptions().create(vi.fn() as any, {
+      const client = clientOptions().create(fetchStub(), {
         socketFactory: mockSocketFactory(sockets),
       });
-      const refresh = vi.fn(async () => false);
-      (client.realtime as any).options.refreshAccessToken = refresh;
+      const refresh = vi
+        .spyOn(client.api, "refreshAccessToken")
+        .mockResolvedValue(false);
       client.realtime.connect();
-      const socket = sockets[0];
+      const socket = socketAt(sockets, 0);
       socket.refusal = "Invalid or expired token";
       socket.connect();
       await vi.advanceTimersByTimeAsync(999);
@@ -96,12 +120,12 @@ describe("realtime and file transfers", () => {
 
   it("revives a socket Socket.IO stopped retrying when files are requested", async () => {
     const sockets: MockSocket[] = [];
-    const client = clientOptions().create(vi.fn() as any, {
+    const client = clientOptions().create(fetchStub(), {
       socketFactory: mockSocketFactory(sockets),
       createFileRequestId: () => "revived",
     });
     client.realtime.connect();
-    const socket = sockets[0];
+    const socket = socketAt(sockets, 0);
     socket.connect();
     socket.disconnect();
     socket.active = false;
@@ -124,12 +148,12 @@ describe("realtime and file transfers", () => {
 
   it("holds file requests until a reconnecting transport is back, then joins and sends", async () => {
     const sockets: MockSocket[] = [];
-    const client = clientOptions().create(vi.fn() as any, {
+    const client = clientOptions().create(fetchStub(), {
       socketFactory: mockSocketFactory(sockets),
       createFileRequestId: () => "held",
     });
     client.realtime.connect();
-    const socket = sockets[0];
+    const socket = socketAt(sockets, 0);
     socket.active = true; // Socket.IO's own reconnect loop is running.
 
     const list = client.files.listFiles("ws-1", "/workspace");
@@ -153,31 +177,16 @@ describe("realtime and file transfers", () => {
   });
 
   it("clears old workspace subscriptions on org/token context reset", () => {
-    const sockets: MockSocket[] = [];
-    let organization = "org-a";
-    const client = clientOptions().create(
-      vi.fn(async () => jsonResponse({})),
-      {
-        socketFactory: (
-          _uri: string,
-          _options: Parameters<SocketFactory>[1],
-        ) => {
-          const socket = new MockSocket();
-          sockets.push(socket);
-          return socket;
-        },
-        getOrganizationId: () => organization,
-      },
-    );
+    const { client, sockets, setOrganization } = orgSwitchingClient();
     client.realtime.connect();
-    sockets[0].connect();
+    socketAt(sockets, 0).connect();
     client.realtime.subscribeWorkspace("private-workspace");
-    organization = "org-b";
+    setOrganization("org-b");
     client.realtime.connect();
     expect(sockets).toHaveLength(2);
-    sockets[1].connect();
+    socketAt(sockets, 1).connect();
     expect(
-      sockets[1].emitted.filter(
+      socketAt(sockets, 1).emitted.filter(
         ({ event }) => event === "frontend:subscribe_workspace",
       ),
     ).toHaveLength(0);
@@ -185,32 +194,17 @@ describe("realtime and file transfers", () => {
   });
 
   it("does not resume an old org workspace room when an old release handle fires", () => {
-    const sockets: MockSocket[] = [];
-    let organization = "org-a";
-    const client = clientOptions().create(
-      vi.fn(async () => jsonResponse({})),
-      {
-        socketFactory: (
-          _uri: string,
-          _options: Parameters<SocketFactory>[1],
-        ) => {
-          const socket = new MockSocket();
-          sockets.push(socket);
-          return socket;
-        },
-        getOrganizationId: () => organization,
-      },
-    );
+    const { client, sockets, setOrganization } = orgSwitchingClient();
     client.realtime.connect();
-    sockets[0].connect();
+    socketAt(sockets, 0).connect();
     const releaseOldOrg =
       client.realtime.subscribeWorkspace("private-workspace");
-    organization = "org-b";
+    setOrganization("org-b");
     client.realtime.connect();
-    sockets[1].connect();
+    socketAt(sockets, 1).connect();
     releaseOldOrg();
     expect(
-      sockets[1].emitted.filter(
+      socketAt(sockets, 1).emitted.filter(
         ({ event }) => event === "frontend:subscribe_workspace",
       ),
     ).toHaveLength(0);
@@ -219,11 +213,8 @@ describe("realtime and file transfers", () => {
 
   it("retains logical event and room subscriptions across ordinary reconnects", () => {
     const sockets: MockSocket[] = [];
-    const seenOptions: any[] = [];
-    const fetch = vi.fn(async () =>
-      jsonResponse({}),
-    ) as typeof globalThis.fetch;
-    const client = clientOptions().create(fetch, {
+    const seenOptions: Parameters<SocketFactory>[1][] = [];
+    const client = clientOptions().create(fetchStub(), {
       socketFactory: mockSocketFactory(sockets, seenOptions),
     });
     let eventCount = 0;
@@ -237,7 +228,7 @@ describe("realtime and file transfers", () => {
     const release = client.realtime.subscribeWorkspace("ws-1");
     const releaseSecond = client.realtime.subscribeWorkspace("ws-1");
     client.realtime.connect();
-    const socket = sockets[0];
+    const socket = socketAt(sockets, 0);
     socket.connect();
     socket.trigger("harness.part_updated", { workspace_id: "ws-1" });
     socket.disconnect();
@@ -252,9 +243,9 @@ describe("realtime and file transfers", () => {
     ).toHaveLength(2);
     expect(client.realtime.isConnected).toBe(true);
     expect(client.realtime.status).toBe("connected");
-    seenOptions[0].auth((data: Record<string, string>) =>
-      expect(data.token).toBe("old-access"),
-    );
+    seenOptions[0]?.auth((data) => {
+      expect(data["token"]).toBe("old-access");
+    });
     release();
     expect(socket.emitted.at(-1)?.event).toBe("frontend:subscribe_workspace");
     release();
@@ -268,29 +259,24 @@ describe("realtime and file transfers", () => {
 
   it("normalizes the actual runner find DTO object entries to trusted full workspace paths", async () => {
     const sockets: MockSocket[] = [];
-    const client = clientOptions().create(
-      vi.fn(async () => jsonResponse({})),
-      {
-        socketFactory: mockSocketFactory(sockets),
-        createFileRequestId: () => "find-dto",
-      },
-    );
+    const client = clientOptions().create(fetchStub(), {
+      socketFactory: mockSocketFactory(sockets),
+      createFileRequestId: () => "find-dto",
+    });
     client.realtime.connect();
-    const socket = sockets[0];
+    const socket = socketAt(sockets, 0);
     socket.connect();
     const find = client.files.findFiles("ws-1", "hello.py");
-    const request = socket.emitted.find(
-      ({ event }) => event === "frontend:files_find",
-    )!.data;
-    const actualRunnerPayload: FileFindResultEvent = {
+    const actualRunnerPayload = {
       workspace_id: "ws-1",
-      request_id: request.request_id,
+      request_id: emittedRequestId(socket, "frontend:files_find"),
       query: "hello.py",
       paths: [
         { name: "hello.py", path: "/workspace/src/hello.py" },
         { name: "escape", path: "/tmp/private" },
         { name: "traversal", path: "/workspace/../../secret" },
-        { name: "missing-path" } as any,
+        { name: "missing-path" },
+        null,
       ],
       truncated: false,
     };
@@ -304,39 +290,34 @@ describe("realtime and file transfers", () => {
   it("fails pending file requests and leaves their room when the organization changes", async () => {
     const sockets: MockSocket[] = [];
     let organization = "org-a";
-    const client = clientOptions().create(vi.fn() as any, {
+    const client = clientOptions().create(fetchStub(), {
       socketFactory: mockSocketFactory(sockets),
       getOrganizationId: () => organization,
     });
     client.realtime.connect();
-    sockets[0].connect();
+    socketAt(sockets, 0).connect();
     const list = client.files.listFiles("ws-1", "/workspace");
 
     organization = "org-b";
     client.realtime.connect();
 
     await expect(list).rejects.toMatchObject({ code: "context_changed" });
-    sockets[1].connect();
-    expect(sockets[1].emitted).toEqual([]);
+    socketAt(sockets, 1).connect();
+    expect(socketAt(sockets, 1).emitted).toEqual([]);
     client.realtime.dispose();
   });
 
   it("rejects mismatched workspace/path results and ignores late results", async () => {
     const sockets: MockSocket[] = [];
-    const client = clientOptions().create(
-      vi.fn(async () => jsonResponse({})),
-      {
-        socketFactory: mockSocketFactory(sockets),
-        createFileRequestId: () => "req-1",
-      },
-    );
+    const client = clientOptions().create(fetchStub(), {
+      socketFactory: mockSocketFactory(sockets),
+      createFileRequestId: () => "req-1",
+    });
     client.realtime.connect();
-    const socket = sockets[0];
+    const socket = socketAt(sockets, 0);
     socket.connect();
     const list = client.files.listFiles("ws-1", "/workspace/src");
-    const requestId = socket.emitted.find(
-      (item) => item.event === "frontend:files_list",
-    )!.data.request_id;
+    const requestId = emittedRequestId(socket, "frontend:files_list");
     socket.trigger("files:list_result", {
       workspace_id: "ws-2",
       request_id: requestId,
@@ -358,7 +339,7 @@ describe("reverse-proxy server prefixes", () => {
   it("keeps the frontend namespace at the origin and prefixes the Engine.IO transport path", () => {
     const socket = new MockSocket();
     const factory = vi.fn(() => socket);
-    const client = clientOptions().create(vi.fn(), {
+    const client = clientOptions().create(fetchStub(), {
       wsBaseUrl: "https://api.example/curia",
       socketFactory: factory,
     });

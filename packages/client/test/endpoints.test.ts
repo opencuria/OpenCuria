@@ -1,19 +1,16 @@
-import { describe, expect, it, vi } from "vitest";
-import { clientOptions, jsonResponse } from "./support";
+import { describe, expect, it } from "vitest";
+import { itemAt } from "@opencuria/chat-core/lists";
+import {
+  clientOptions,
+  fetchStub,
+  jsonResponse,
+  recordingFetch,
+  requestUrl,
+} from "./support";
 
 describe("REST endpoint wrappers", () => {
   it("uses authoritative routes and gate payloads", async () => {
-    const calls: { url: string; method: string; body?: string }[] = [];
-    const fetch = vi.fn(
-      async (input: RequestInfo | URL, init?: RequestInit) => {
-        calls.push({
-          url: String(input),
-          method: init?.method ?? "GET",
-          body: init?.body as string | undefined,
-        });
-        return jsonResponse([]);
-      },
-    ) as typeof globalThis.fetch;
+    const { fetch, calls } = recordingFetch(() => jsonResponse([]));
     const client = clientOptions().create(fetch);
     await client.auth.me();
     await client.workspaces.list("runner x");
@@ -77,34 +74,24 @@ describe("REST endpoint wrappers", () => {
       ],
       ["/harness/sessions/session-id/scheduled-messages/later%20id", "DELETE"],
     ]);
-    expect(JSON.parse(calls[3].body!)).toEqual({ response: "once" });
-    expect(JSON.parse(calls[4].body!)).toEqual({
+    expect(calls[3]?.body).toEqual({ response: "once" });
+    expect(calls[4]?.body).toEqual({
       answers: ["yes"],
       reject: false,
     });
-    expect(JSON.parse(calls[8].body!)).toEqual({ prompt: "Use pnpm" });
-    expect(JSON.parse(calls[10].body!)).toEqual({
+    expect(calls[8]?.body).toEqual({ prompt: "Use pnpm" });
+    expect(calls[10]?.body).toEqual({
       prompt: "Check CI",
       send_at: "2026-11-17T08:00:00.000Z",
       model: "m-1",
     });
-    expect(JSON.parse(calls[11].body!)).toEqual({
+    expect(calls[11]?.body).toEqual({
       send_at: "2026-11-18T08:00:00.000Z",
     });
   });
 
   it("manages workspaces, images and their catalogs over the webapp's REST contract", async () => {
-    const calls: { url: string; method: string; body?: string }[] = [];
-    const fetch = vi.fn(
-      async (input: RequestInfo | URL, init?: RequestInit) => {
-        calls.push({
-          url: String(input),
-          method: init?.method ?? "GET",
-          body: init?.body as string | undefined,
-        });
-        return jsonResponse({});
-      },
-    ) as typeof globalThis.fetch;
+    const { fetch, calls } = recordingFetch(() => jsonResponse({}));
     const client = clientOptions().create(fetch);
     await client.workspaces.create({
       name: "demo",
@@ -149,39 +136,21 @@ describe("REST endpoint wrappers", () => {
       ["/image-definitions/def%201/runner-builds/", "GET"],
       ["/captured-images/image/workspaces/", "POST"],
     ]);
-    expect(JSON.parse(calls[0].body!)).toEqual({
+    expect(calls[0]?.body).toEqual({
       name: "demo",
       image_instance_id: "instance",
       runner_id: "runner",
       qemu_vcpus: 4,
     });
-    expect(JSON.parse(calls[4].body!)).toEqual({ image_id: "version-2" });
-    expect(JSON.parse(calls[5].body!)).toEqual({
+    expect(calls[4]?.body).toEqual({ image_id: "version-2" });
+    expect(calls[5]?.body).toEqual({
       captured_image_id: "image",
       message: "Added Playwright",
     });
   });
 
   it("manages scheduled tasks and their runs with encoded ids and the active organization", async () => {
-    const calls: {
-      url: string;
-      method: string;
-      body?: string;
-      organization: string | null;
-    }[] = [];
-    const fetch = vi.fn(
-      async (input: RequestInfo | URL, init?: RequestInit) => {
-        calls.push({
-          url: String(input),
-          method: init?.method ?? "GET",
-          body: init?.body as string | undefined,
-          organization: new Headers(init?.headers).get("X-Organization-Id"),
-        });
-        return init?.method === "DELETE"
-          ? new Response(null, { status: 204 })
-          : jsonResponse({});
-      },
-    ) as typeof globalThis.fetch;
+    const { fetch, calls } = recordingFetch();
     const options = clientOptions();
     const client = options.create(fetch);
     const input = {
@@ -227,16 +196,16 @@ describe("REST endpoint wrappers", () => {
       "org-a",
       "org-b",
     ]);
-    expect(JSON.parse(calls[1].body!)).toEqual(input);
-    expect(JSON.parse(calls[2].body!)).toEqual({ enabled: false });
+    expect(calls[1]?.body).toEqual(input);
+    expect(calls[2]?.body).toEqual({ enabled: false });
   });
 });
 
 describe("shared harness actions", () => {
   it("keeps engine selection, inclusive forks and lazy part details on one client", async () => {
-    const fetch = vi
-      .fn()
-      .mockImplementation(async () => jsonResponse({ id: "answer" }));
+    const fetch = fetchStub(() =>
+      Promise.resolve(jsonResponse({ id: "answer" })),
+    );
     const client = clientOptions().create(fetch);
     const signal = new AbortController().signal;
     const input = {
@@ -252,9 +221,9 @@ describe("shared harness actions", () => {
         method: "POST",
         body: JSON.stringify(input),
         credentials: "omit",
-        signal: expect.any(AbortSignal),
       }),
     );
+    expect(fetch.mock.lastCall?.[1]?.signal).toBeInstanceOf(AbortSignal);
     await client.harness.fork("session/id", {
       message_id: "answer",
     });
@@ -276,13 +245,13 @@ describe("shared harness actions", () => {
 
 describe("mobile notification API", () => {
   it("uses the current auth, organization and proxy prefix for registration and revocation", async () => {
-    const fetch = vi
-      .fn()
-      .mockImplementation(async (_input, init) =>
+    const fetch = fetchStub((_input, init) =>
+      Promise.resolve(
         init?.method === "DELETE"
           ? new Response(null, { status: 204 })
           : jsonResponse({}),
-      );
+      ),
+    );
     const client = clientOptions({
       apiBaseUrl: "https://api.example/curia/api/v1",
     }).create(fetch);
@@ -323,10 +292,12 @@ describe("mobile notification API", () => {
 
 describe("apps", () => {
   it("lists apps, reads manifests and signs file downloads with the session", async () => {
-    const fetch = vi.fn(async (input: RequestInfo | URL) =>
-      String(input).includes("/manifest/")
-        ? jsonResponse({ app_id: "app 1", platform: "ios" })
-        : jsonResponse([]),
+    const fetch = fetchStub((input) =>
+      Promise.resolve(
+        requestUrl(input).includes("/manifest/")
+          ? jsonResponse({ app_id: "app 1", platform: "ios" })
+          : jsonResponse([]),
+      ),
     );
     const options = clientOptions();
     const client = options.create(fetch);
@@ -335,10 +306,8 @@ describe("apps", () => {
     await client.apps.manifest("app 1", "v/1", "ios");
     const request = client.apps.fileRequest("app 1", "v/1", "abc");
 
-    expect(String(fetch.mock.calls[0]![0])).toBe(
-      "https://api.example/api/v1/apps/",
-    );
-    expect(String(fetch.mock.calls[1]![0])).toBe(
+    expect(fetch.mock.calls[0]?.[0]).toBe("https://api.example/api/v1/apps/");
+    expect(fetch.mock.calls[1]?.[0]).toBe(
       "https://api.example/api/v1/apps/app%201/versions/v%2F1/manifest/?platform=ios",
     );
     expect(request).toEqual({
@@ -351,13 +320,15 @@ describe("apps", () => {
   });
 
   it("opens a gateway session on the server origin", async () => {
-    const fetch = vi.fn(async () =>
-      jsonResponse({
-        path: "/ws/app-backends/app-1",
-        token: "app-token",
-        expires_at: "2026-11-07T12:00:00Z",
-        domain: "opencuria.local",
-      }),
+    const fetch = fetchStub(() =>
+      Promise.resolve(
+        jsonResponse({
+          path: "/ws/app-backends/app-1",
+          token: "app-token",
+          expires_at: "2026-11-07T12:00:00Z",
+          domain: "opencuria.local",
+        }),
+      ),
     );
     const client = clientOptions({ wsBaseUrl: "wss://api.example/" }).create(
       fetch,
@@ -365,14 +336,11 @@ describe("apps", () => {
 
     const session = await client.apps.gatewaySession("app 1");
 
-    const [url, init] = fetch.mock.calls[0]! as unknown as [
-      string,
-      RequestInit,
-    ];
-    expect(String(url)).toBe(
+    const [url, init] = itemAt(fetch.mock.calls, 0);
+    expect(requestUrl(url)).toBe(
       "https://api.example/api/v1/apps/app%201/gateway-session/",
     );
-    expect(init.method).toBe("POST");
+    expect(init?.method).toBe("POST");
     expect(session).toEqual({
       url: "https://api.example/ws/app-backends/app-1",
       token: "app-token",

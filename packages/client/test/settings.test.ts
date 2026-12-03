@@ -1,20 +1,25 @@
 import { describe, expect, it, vi } from "vitest";
-import { clientOptions, jsonResponse } from "./support";
+import {
+  clientOptions,
+  jsonResponse,
+  requestJson,
+  requestUrl,
+} from "./support";
 
 describe("settings API", () => {
   function recordingFetch(
     respond: (url: string, init?: RequestInit) => Response = () =>
       new Response(null, { status: 204 }),
   ) {
-    return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
-      respond(String(input), init),
+    return vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      Promise.resolve(respond(requestUrl(input), init)),
     );
   }
   const calls = (fetch: ReturnType<typeof recordingFetch>) =>
     fetch.mock.calls.map(([input, init]) => [
-      String(input).replace("https://api.example/api/v1", ""),
+      requestUrl(input).replace("https://api.example/api/v1", ""),
       init?.method ?? "GET",
-      init?.body ? JSON.parse(String(init.body)) : undefined,
+      init?.body ? requestJson(init) : undefined,
     ]);
 
   it("manages provider accounts with encoded ids and an explicit empty selection", async () => {

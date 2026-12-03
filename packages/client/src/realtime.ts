@@ -13,8 +13,8 @@ export interface RealtimeSocket {
   /** Server-assigned connection id while connected. */
   id?: string | undefined;
   active?: boolean | undefined;
-  on(event: string, callback: (...args: never[]) => void): this;
-  off(event: string, callback?: (...args: never[]) => void): this;
+  on(event: string, callback: (...args: unknown[]) => void): this;
+  off(event: string, callback?: (...args: unknown[]) => void): this;
   emit(event: string, ...args: unknown[]): this;
   connect(): this;
   disconnect(): this;
@@ -320,8 +320,9 @@ export class RealtimeClient {
           new FileTransferError("Socket disconnected", "disconnected"),
         );
     });
-    socket.on("connect_error", (error: Error) => {
-      if (socket !== this.socket || !this.isAuthError(error.message)) return;
+    socket.on("connect_error", (error: unknown) => {
+      const message = error instanceof Error ? error.message : "";
+      if (socket !== this.socket || !this.isAuthError(message)) return;
       // Namespace authentication failures do not participate in Socket.IO's
       // automatic transport retry loop; explicitly reconnect after refresh.
       // Back off and retry while the refresh cannot get through (offline,

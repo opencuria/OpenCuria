@@ -171,8 +171,8 @@ export class RealtimeFileRequests {
     );
     return {
       ...result,
-      paths: result.paths.flatMap((entry) => {
-        const path: unknown = entry.path;
+      paths: result.paths.flatMap((entry: unknown) => {
+        const path = isRecord(entry) ? entry["path"] : undefined;
         // Require absolute paths in /workspace. Do not synthesize from a name;
         // this avoids turning malicious/out-of-root names into trusted targets.
         return isSafeWorkspacePath(path) ? [path] : [];

@@ -1,27 +1,31 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "../src/api";
 import {
-  clientOptions,
-  jsonResponse,
   MockSocket,
+  clientOptions,
+  fetchStub,
+  jsonResponse,
   mockSocketFactory,
+  requestJson,
+  requestUrl,
+  socketAt,
 } from "./support";
 
 describe("workspace tools", () => {
   it("calls the git REST contract with encoded paths and typed operations", async () => {
     const urls: string[] = [];
     const bodies: unknown[] = [];
-    const fetch = vi.fn(
-      async (input: RequestInfo | URL, init?: RequestInit) => {
-        urls.push(String(input));
-        if (init?.body) bodies.push(JSON.parse(String(init.body)));
-        return jsonResponse({
+    const fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      urls.push(requestUrl(input));
+      if (init?.body) bodies.push(requestJson(init));
+      return Promise.resolve(
+        jsonResponse({
           ok: true,
           repos: [],
           snapshot: { path: "/workspace/r" },
-        });
-      },
-    ) as unknown as typeof globalThis.fetch;
+        }),
+      );
+    }) as unknown as typeof globalThis.fetch;
     const client = clientOptions().create(fetch);
 
     await client.git.repos("ws 1");
@@ -59,15 +63,17 @@ describe("workspace tools", () => {
   });
 
   it("surfaces a 409 merge conflict with its snapshot payload", async () => {
-    const fetch = vi.fn(async () =>
-      jsonResponse(
-        {
-          ok: false,
-          code: "conflict",
-          detail: "Merge conflict",
-          snapshot: { path: "/workspace/r" },
-        },
-        409,
+    const fetch = vi.fn(() =>
+      Promise.resolve(
+        jsonResponse(
+          {
+            ok: false,
+            code: "conflict",
+            detail: "Merge conflict",
+            snapshot: { path: "/workspace/r" },
+          },
+          409,
+        ),
       ),
     ) as unknown as typeof globalThis.fetch;
     const client = clientOptions().create(fetch);
@@ -84,27 +90,27 @@ describe("workspace tools", () => {
 
   it("starts a terminal over REST and sends input, resize and close on the socket", async () => {
     const sockets: MockSocket[] = [];
-    const fetch = vi.fn(async () =>
-      jsonResponse({ task_id: "task-1" }),
-    ) as unknown as typeof globalThis.fetch;
+    const fetch = fetchStub(() =>
+      Promise.resolve(jsonResponse({ task_id: "task-1" })),
+    );
     const client = clientOptions().create(fetch, {
       socketFactory: mockSocketFactory(sockets),
     });
     await expect(client.terminal.start("ws", 100, 30)).resolves.toEqual({
       task_id: "task-1",
     });
-    expect(JSON.parse(String((fetch as any).mock.calls[0][1].body))).toEqual({
+    expect(requestJson(fetch.mock.calls[0]?.[1])).toEqual({
       cols: 100,
       rows: 30,
     });
 
     client.realtime.connect();
-    sockets[0]!.connect();
+    socketAt(sockets, 0).connect();
     client.terminal.input("ws", "t1", "bHM=");
     client.terminal.resize("ws", "t1", 90, 20);
     client.terminal.close("ws", "t1");
     expect(
-      sockets[0]!.emitted.filter((item) =>
+      socketAt(sockets, 0).emitted.filter((item) =>
         item.event.startsWith("frontend:terminal"),
       ),
     ).toEqual([
@@ -125,16 +131,16 @@ describe("workspace tools", () => {
 
   it("calls the desktop REST contract with this viewer's intent", async () => {
     const calls: { method: string; url: string; body: unknown }[] = [];
-    const fetch = vi.fn(
-      async (input: RequestInfo | URL, init?: RequestInit) => {
-        calls.push({
-          method: init?.method ?? "GET",
-          url: String(input),
-          body: init?.body ? JSON.parse(String(init.body)) : undefined,
-        });
-        return jsonResponse({ task_id: "t", text: "x", active: true });
-      },
-    ) as unknown as typeof globalThis.fetch;
+    const fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({
+        method: init?.method ?? "GET",
+        url: requestUrl(input),
+        body: init?.body ? requestJson(init) : undefined,
+      });
+      return Promise.resolve(
+        jsonResponse({ task_id: "t", text: "x", active: true }),
+      );
+    }) as unknown as typeof globalThis.fetch;
     const client = clientOptions().create(fetch);
     const intent = { viewer_client_id: "viewer", intent_revision: 3 };
 
@@ -178,12 +184,12 @@ describe("workspace tools", () => {
 
   it("opens the KasmVNC viewer with a fresh single-use ticket", async () => {
     const calls: { method: string; url: string }[] = [];
-    const fetch = vi.fn(
-      async (input: RequestInfo | URL, init?: RequestInit) => {
-        calls.push({ method: init?.method ?? "GET", url: String(input) });
-        return jsonResponse({ ticket: "ticket:1", expires_in: 60 });
-      },
-    ) as unknown as typeof globalThis.fetch;
+    const fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ method: init?.method ?? "GET", url: requestUrl(input) });
+      return Promise.resolve(
+        jsonResponse({ ticket: "ticket:1", expires_in: 60 }),
+      );
+    }) as unknown as typeof globalThis.fetch;
     const client = clientOptions().create(fetch);
 
     const url = new URL(

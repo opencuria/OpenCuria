@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "../src/api";
-import { clientOptions, deferred, jsonResponse } from "./support";
+import { clientOptions, deferred, jsonResponse, requestUrl } from "./support";
 
 describe("API authentication and errors", () => {
   it("refreshes only once for concurrent 401s and retries each request with fresh bearer token", async () => {
@@ -8,13 +8,13 @@ describe("API authentication and errors", () => {
     let refreshCalls = 0;
     const fetch = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
+        const url = requestUrl(input);
         if (url.endsWith("/auth/refresh/")) {
           refreshCalls += 1;
           return tokenReady.promise;
         }
-        const headers = init?.headers as Record<string, string>;
-        return headers.Authorization === "Bearer new-access"
+        return new Headers(init?.headers).get("Authorization") ===
+          "Bearer new-access"
           ? jsonResponse({ ok: true })
           : jsonResponse({ detail: "expired", code: "token_expired" }, 401);
       },
@@ -40,9 +40,9 @@ describe("API authentication and errors", () => {
     expect(
       vi
         .mocked(fetch)
-        .mock.calls.filter(([url]) =>
-          String(url).endsWith("/auth/refresh/"),
-        )[0][1],
+        .mock.calls.find(([url]) =>
+          requestUrl(url).endsWith("/auth/refresh/"),
+        )?.[1],
     ).toMatchObject({
       credentials: "omit",
       method: "POST",
@@ -53,13 +53,12 @@ describe("API authentication and errors", () => {
   it("does not log out on refresh network or server failure, only authoritative rejection", async () => {
     const setup = clientOptions();
     let refreshStatus = 503;
-    const fetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input).endsWith("/auth/refresh/"))
-        return jsonResponse(
-          { detail: "temporarily unavailable" },
-          refreshStatus,
+    const fetch = vi.fn((input: RequestInfo | URL) => {
+      if (requestUrl(input).endsWith("/auth/refresh/"))
+        return Promise.resolve(
+          jsonResponse({ detail: "temporarily unavailable" }, refreshStatus),
         );
-      return jsonResponse({ detail: "expired" }, 401);
+      return Promise.resolve(jsonResponse({ detail: "expired" }, 401));
     }) as typeof globalThis.fetch;
     const client = setup.create(fetch);
     await expect(client.api.get("/workspaces/")).rejects.toMatchObject({
@@ -86,8 +85,10 @@ describe("API authentication and errors", () => {
     });
     const setup = clientOptions();
     const client = setup.create(
-      vi.fn(async () =>
-        jsonResponse({ detail: "conflict", code: "conflict" }, 409),
+      vi.fn(() =>
+        Promise.resolve(
+          jsonResponse({ detail: "conflict", code: "conflict" }, 409),
+        ),
       ),
     );
     await expect(client.api.get("/runners/")).rejects.toMatchObject({
@@ -103,7 +104,7 @@ describe("API authentication and errors", () => {
     let refreshCalls = 0;
     const refreshGate = deferred<Response>();
     const fetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input).endsWith("/auth/refresh/")) {
+      if (requestUrl(input).endsWith("/auth/refresh/")) {
         refreshCalls += 1;
         return refreshGate.promise;
       }
@@ -129,10 +130,10 @@ describe("API authentication and errors", () => {
 
   it("does not let a stale successful refresh write tokens after the organization changes", async () => {
     const gate = deferred<Response>();
-    const started = deferred<void>();
+    const started = deferred<null>();
     const fetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input).endsWith("/auth/refresh/")) {
-        started.resolve();
+      if (requestUrl(input).endsWith("/auth/refresh/")) {
+        started.resolve(null);
         return gate.promise;
       }
       return jsonResponse({ detail: "expired" }, 401);
@@ -159,7 +160,7 @@ describe("API authentication and errors", () => {
     let refreshCalls = 0;
     const fetch = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
+        const url = requestUrl(input);
         if (url.endsWith("/auth/refresh/")) {
           refreshCalls += 1;
           return jsonResponse({
@@ -173,7 +174,7 @@ describe("API authentication and errors", () => {
             ? delayed.promise
             : jsonResponse({ ok: true });
         }
-        return (init?.headers as Record<string, string>).Authorization ===
+        return new Headers(init?.headers).get("Authorization") ===
           "Bearer new-access"
           ? jsonResponse({ ok: true })
           : jsonResponse({ detail: "expired" }, 401);
@@ -195,12 +196,12 @@ describe("API authentication and errors", () => {
 
   it("does not let an old refresh overwrite a changed organization context", async () => {
     const gate = deferred<Response>();
-    const refreshStarted = deferred<void>();
+    const refreshStarted = deferred<null>();
     let refreshCalls = 0;
     const fetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input).endsWith("/auth/refresh/")) {
+      if (requestUrl(input).endsWith("/auth/refresh/")) {
         refreshCalls += 1;
-        refreshStarted.resolve();
+        refreshStarted.resolve(null);
         return gate.promise;
       }
       return jsonResponse({ detail: "expired" }, 401);
@@ -223,8 +224,8 @@ describe("API authentication and errors", () => {
   });
 
   it("rejects absolute and protocol-relative paths before attaching auth", async () => {
-    const fetch = vi.fn(async () =>
-      jsonResponse({}),
+    const fetch = vi.fn(() =>
+      Promise.resolve(jsonResponse({})),
     ) as typeof globalThis.fetch;
     const client = clientOptions().create(fetch);
     // Typed callers cannot name such paths; untyped JavaScript still can.
@@ -240,11 +241,13 @@ describe("API authentication and errors", () => {
 
   it("retries a 401 once and does not refresh again after a failed retry", async () => {
     let calls = 0;
-    const fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const fetch = vi.fn((input: RequestInfo | URL) => {
       calls += 1;
-      if (String(input).endsWith("/auth/refresh/"))
-        return jsonResponse({ detail: "invalid refresh" }, 401);
-      return jsonResponse({ detail: "still expired" }, 401);
+      if (requestUrl(input).endsWith("/auth/refresh/"))
+        return Promise.resolve(
+          jsonResponse({ detail: "invalid refresh" }, 401),
+        );
+      return Promise.resolve(jsonResponse({ detail: "still expired" }, 401));
     }) as typeof globalThis.fetch;
     const setup = clientOptions();
     const client = setup.create(fetch);
@@ -256,6 +259,13 @@ describe("API authentication and errors", () => {
   });
 });
 
+/** A 200 response whose body never arrives. */
+function stalledBody(): Response {
+  const response = jsonResponse({});
+  vi.spyOn(response, "json").mockReturnValue(new Promise(() => undefined));
+  return response;
+}
+
 describe("REST request deadlines", () => {
   afterEach(() => vi.useRealTimers());
 
@@ -265,15 +275,11 @@ describe("REST request deadlines", () => {
       vi.useFakeTimers();
       const stalled = deferred<Response>();
       const fetch = vi
-        .fn()
+        .fn<typeof globalThis.fetch>()
         .mockImplementationOnce(() =>
           phase === "headers"
             ? stalled.promise
-            : Promise.resolve({
-                status: 200,
-                ok: true,
-                json: () => new Promise(() => undefined),
-              } as unknown as Response),
+            : Promise.resolve(stalledBody()),
         )
         .mockResolvedValue(jsonResponse([]));
       const setup = clientOptions();
@@ -283,7 +289,7 @@ describe("REST request deadlines", () => {
         name: "ApiRequestError",
         code: "timeout",
       });
-      const signal = fetch.mock.calls[0]?.[1]?.signal as AbortSignal;
+      const signal = fetch.mock.calls[0]?.[1]?.signal;
       await vi.advanceTimersByTimeAsync(30_000);
       expect(signal?.aborted).toBe(true);
       await rejected;
@@ -302,13 +308,13 @@ describe("REST request deadlines", () => {
         access_token: string;
         refresh_token: string;
       }>();
-      const started = deferred<void>();
+      const started = deferred<null>();
       let refreshCalls = 0;
       const fetch = vi.fn(
         async (input: RequestInfo | URL, init?: RequestInit) => {
-          if (String(input).endsWith("/auth/refresh/")) {
+          if (requestUrl(input).endsWith("/auth/refresh/")) {
             refreshCalls += 1;
-            started.resolve();
+            started.resolve(null);
             return refreshCalls === 1
               ? phase === "headers"
                 ? stalled.promise
@@ -322,7 +328,7 @@ describe("REST request deadlines", () => {
                   refresh_token: "new-refresh",
                 });
           }
-          return (init?.headers as Record<string, string>).Authorization ===
+          return new Headers(init?.headers).get("Authorization") ===
             "Bearer new-access"
             ? jsonResponse([])
             : jsonResponse({ detail: "expired" }, 401);
@@ -365,8 +371,8 @@ describe("REST request deadlines", () => {
     const tokens = deferred<Response>();
     const fetch = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
-        if (String(input).endsWith("/auth/refresh/")) return tokens.promise;
-        return (init?.headers as Record<string, string>).Authorization ===
+        if (requestUrl(input).endsWith("/auth/refresh/")) return tokens.promise;
+        return new Headers(init?.headers).get("Authorization") ===
           "Bearer new-access"
           ? jsonResponse([])
           : jsonResponse({ detail: "expired" }, 401);
@@ -392,11 +398,13 @@ describe("REST request deadlines", () => {
     await expect(current).resolves.toEqual([]);
     expect(
       fetch.mock.calls.filter(([url]) =>
-        String(url).endsWith("/auth/refresh/"),
+        requestUrl(url).endsWith("/auth/refresh/"),
       ),
     ).toHaveLength(1);
     expect(
-      fetch.mock.calls.filter(([url]) => String(url).endsWith("/workspaces/")),
+      fetch.mock.calls.filter(([url]) =>
+        requestUrl(url).endsWith("/workspaces/"),
+      ),
     ).toHaveLength(1);
     expect(setup.onAuthenticationExpired).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
@@ -406,9 +414,8 @@ describe("REST request deadlines", () => {
     "honors caller cancellation (already aborted: %s)",
     async (alreadyAborted) => {
       vi.useFakeTimers();
-      const fetch = vi.fn(
-        (_input: RequestInfo | URL, _init?: RequestInit) =>
-          new Promise<Response>(() => undefined),
+      const fetch = vi.fn<typeof globalThis.fetch>(
+        () => new Promise(() => undefined),
       );
       const client = clientOptions().create(fetch);
       const controller = new AbortController();
