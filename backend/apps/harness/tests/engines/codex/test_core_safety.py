@@ -6,6 +6,7 @@ import asyncio
 import base64
 import copy
 import uuid
+from typing import Any
 
 import pytest
 from asgiref.sync import async_to_sync
@@ -132,12 +133,13 @@ async def test_rpc_cancellation_fails_other_requests_and_drains_tasks():
     stream = QueueStream()
     started, cancelled = asyncio.Event(), asyncio.Event()
 
-    async def handler(method, params):
+    async def handler(method: str, params: dict[str, Any]) -> dict[str, Any]:
         started.set()
         try:
             await asyncio.Event().wait()
         finally:
             cancelled.set()
+        return {}
 
     rpc = CodexProtocol(stream, handler)
     await stream.input.put(

@@ -16,16 +16,16 @@ from apps.harness.providers.models_catalog import (
     normalize_openrouter_catalog,
 )
 from apps.harness.services import HarnessService
-from apps.harness.tests.engines.codex.service_support import Responses, ServiceAccessor
-from apps.harness.tests.engines.codex.support import PINNED, McpWriteTool
-from apps.plugins.services.runtime_snapshot import (
-    PreparedPluginRuntime,
-    WorkspacePluginSnapshot,
+from apps.harness.tests.engines.codex.service_support import (
+    NoPluginRuntime,
+    Responses,
+    ServiceAccessor,
 )
+from apps.harness.tests.engines.codex.support import PINNED, McpWriteTool
 
 
 @pytest.fixture
-def codex_setup(harness_workspace):
+def codex_setup(harness_workspace, monkeypatch):
     workspace = harness_workspace
     owner = workspace.created_by
     org = workspace.runner.organization_id
@@ -43,7 +43,7 @@ def codex_setup(harness_workspace):
         },
     )
     service = HarnessService()
-    service.conversation_events.emit_sync = lambda *_: None
+    monkeypatch.setattr(service.conversation_events, "emit_sync", lambda *_: None)
     clear_models_cache()
     return SimpleNamespace(
         workspace=workspace,
@@ -72,7 +72,7 @@ async def runtime(harness_workspace, tmp_path, monkeypatch):
     await server.setup()
     site = web.TCPSite(server, "127.0.0.1", 0)
     await site.start()
-    port = site._server.sockets[0].getsockname()[1]
+    port = server.addresses[0][1]
     accessor = ServiceAccessor(tmp_path / "workspace")
     events = []
 
@@ -82,7 +82,9 @@ async def runtime(harness_workspace, tmp_path, monkeypatch):
     async def access(_):
         return accessor
 
-    service = HarnessService(emit=emit, accessor_factory=access)
+    service = HarnessService(
+        emit=emit, accessor_factory=access, plugin_runtime=NoPluginRuntime()
+    )
     provider.observe = lambda: {
         key: {
             "account_ids": dict(ctx.get("account_ids") or {}),
@@ -91,7 +93,7 @@ async def runtime(harness_workspace, tmp_path, monkeypatch):
         for key, run in service.run_registry.records.items()
         if (ctx := run.context) is not None
     }
-    service.conversation_events.emit_sync = lambda *_: None
+    monkeypatch.setattr(service.conversation_events, "emit_sync", lambda *_: None)
     original_tools = harness_tools.default_tool_registry
 
     def registered_mcp_tools(*args, **kwargs):
@@ -100,15 +102,6 @@ async def runtime(harness_workspace, tmp_path, monkeypatch):
         return registry
 
     monkeypatch.setattr(harness_tools, "default_tool_registry", registered_mcp_tools)
-    # Empty, already-resolved plugin snapshot; real McpRuntime still executes.
-    service.plugin_runtime.prepare = lambda *_: PreparedPluginRuntime(
-        snapshot=WorkspacePluginSnapshot(
-            workspace_id=harness_workspace.id,
-            organization_id=harness_workspace.runner.organization_id,
-            plugins=(),
-        ),
-        plaintexts={},
-    )
     catalog = normalize_openrouter_catalog(
         {
             "data": [

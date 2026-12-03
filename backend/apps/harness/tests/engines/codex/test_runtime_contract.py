@@ -5,9 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -21,7 +22,7 @@ from apps.harness.tests.engines.codex.support import PINNED, ByteStream
 @asynccontextmanager
 async def runtime_client(
     root: Path, *, provider: str = "chatgpt", readonly: bool = False
-) -> AsyncIterator[CodexProtocol]:
+) -> AsyncGenerator[CodexProtocol]:
     """Launch the complete release with production overrides and no real auth."""
     if not PINNED.exists():
         pytest.skip("Pinned Codex binary unavailable; set OPENCURIA_TEST_CODEX_BINARY")
@@ -39,10 +40,10 @@ async def runtime_client(
         start_new_session=True,
     )
 
-    async def deny_request(method: str, params: dict) -> dict:
+    async def deny_request(method: str, params: dict[str, Any]) -> dict[str, Any]:
         raise AssertionError(f"Unexpected server request: {method}")
 
-    rpc = CodexProtocol(ByteStream(process), deny_request)
+    rpc = CodexProtocol(ByteStream(process, root), deny_request)
     try:
         await rpc.request(
             "initialize",

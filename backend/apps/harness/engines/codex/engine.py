@@ -44,7 +44,7 @@ from .protocol import (
     Message,
 )
 from .session_store import (
-    CodexSessionStore,
+    CheckpointStore,
     ThreadCheckpoint,
     capture,
     home_for,
@@ -108,7 +108,7 @@ class CodexSession:
     external_session_id: str = ""
     #: Engine state stored with the session (binding, tools, checkpoint).
     engine_state: Mapping[str, object] | None = None
-    session_store: CodexSessionStore | None = None
+    session_store: CheckpointStore | None = None
     effort: str = "low"
 
 

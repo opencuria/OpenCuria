@@ -5,12 +5,17 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from apps.harness.engines.codex.protocol import CodexProtocol, CodexProtocolError
 from apps.harness.permissions.evaluator import PermissionEvaluator
-from apps.harness.tests.engines.codex.support import QueueStream, fixture_run
+from apps.harness.tests.engines.codex.support import (
+    QueueStream,
+    fixture_run,
+    no_server_requests,
+)
 
 
 async def test_real_codex_managed_tool_checkpoint_cold_resume(tmp_path):
@@ -54,7 +59,7 @@ async def test_rpc_server_request_does_not_block_response_pump():
     stream = QueueStream()
     gate = asyncio.Event()
 
-    async def handler(method, params):
+    async def handler(method: str, params: dict[str, Any]) -> dict[str, Any]:
         await gate.wait()
         return {"success": False}
 
@@ -80,7 +85,7 @@ async def test_rpc_server_request_does_not_block_response_pump():
 )
 async def test_rpc_invalid_oversized_frames_fail_pending(payload):
     stream = QueueStream()
-    rpc = CodexProtocol(stream, lambda *_: None)
+    rpc = CodexProtocol(stream, no_server_requests)
     request = asyncio.create_task(rpc.request("test", {}))
     await stream.output.get()
     await stream.input.put(payload)
@@ -92,7 +97,7 @@ async def test_rpc_invalid_oversized_frames_fail_pending(payload):
 async def test_rpc_timeout_never_retries(monkeypatch):
     monkeypatch.setattr(CodexProtocol, "REPLY_TIMEOUTS", {"turn/start": 0.01})
     stream = QueueStream()
-    rpc = CodexProtocol(stream, lambda *_: None)
+    rpc = CodexProtocol(stream, no_server_requests)
     with pytest.raises(TimeoutError):
         await rpc.request("turn/start", {})
     assert stream.output.qsize() == 1

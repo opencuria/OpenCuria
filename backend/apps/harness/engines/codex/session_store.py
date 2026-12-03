@@ -8,7 +8,7 @@ import json
 import re
 import uuid
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from asgiref.sync import sync_to_async
 
@@ -73,6 +73,20 @@ def validate_snapshot(record: object, home: str) -> None:
             raise ValueError("Corrupt or oversized Codex checkpoint")
     if not any(name.startswith("sessions/") for name in seen):
         raise ValueError("Codex checkpoint has no rollout")
+
+
+class CheckpointStore(Protocol):
+    """Where a thread's encrypted, owner-fenced checkpoint lives."""
+
+    async def load(self, external_id: str, home: str) -> dict[str, Any]:
+        """Return the thread's one validated checkpoint entry."""
+        ...
+
+    async def save(
+        self, external_id: str, generation: str, snapshot: dict[str, Any]
+    ) -> None:
+        """Replace the thread's checkpoint with *generation*."""
+        ...
 
 
 class CodexSessionStore:
@@ -250,7 +264,7 @@ class ThreadCheckpoint:
     exactly *generation* of that thread.
     """
 
-    store: CodexSessionStore | None
+    store: CheckpointStore | None
     external_id: str
     generation: object
 

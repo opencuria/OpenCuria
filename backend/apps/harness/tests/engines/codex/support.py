@@ -10,17 +10,23 @@ import os
 import shutil
 import signal
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
+from typing import Any, TypedDict, Unpack
 
 import pytest
 from aiohttp import web
+from typing_extensions import override
 
-from apps.harness.access.base import WorkspaceAccessor
+from apps.harness.access.base import (
+    ExecResult,
+    ProcessProfile,
+    RunnerAccessorError,
+    WorkspaceAccessor,
+    WorkspaceByteStream,
+)
 from apps.harness.access.file_types import FileContent
-from apps.harness.contracts.engine import RunOptions
+from apps.harness.contracts.engine import RunOptions, RunResult
 from apps.harness.contracts.steering import SteeringChannel
 from apps.harness.engines.codex.auth import CodexAuthConfiguration
 from apps.harness.engines.codex.engine import CodexEngine, CodexSession
@@ -52,7 +58,7 @@ PINNED = Path(
 
 def responses_stream(response_id: str, item: dict[str, Any]) -> web.Response:
     """Answer one Responses API call with *item* as its only streamed output."""
-    events = [
+    events: list[dict[str, Any]] = [
         {
             "type": "response.created",
             "response": {"id": response_id, "status": "in_progress", "output": []},
@@ -112,30 +118,45 @@ def extension_registry() -> ToolRegistry:
     return registry
 
 
-class ByteStream:
-    def __init__(self, process):
+class ByteStream(WorkspaceByteStream):
+    """A local subprocess behind the runner's process stream contract."""
+
+    def __init__(self, process: asyncio.subprocess.Process, root: Path) -> None:
+        super().__init__("local", uuid.uuid4().hex)
         self.process = process
-        self.root = Path("/workspace")
+        self.root = root
+        assert process.stderr is not None
         self.stderr = asyncio.create_task(process.stderr.read())
 
-    async def send(self, data):
+    @property
+    def _stdin(self) -> asyncio.StreamWriter:
+        assert self.process.stdin is not None
+        return self.process.stdin
+
+    @override
+    async def send(self, data: bytes) -> None:
         data = data.replace(
             b'"cwd":"/workspace"', b'"cwd":' + json.dumps(str(self.root)).encode()
         )
-        self.process.stdin.write(data)
-        await self.process.stdin.drain()
+        self._stdin.write(data)
+        await self._stdin.drain()
 
-    async def receive(self):
+    @override
+    async def receive(self) -> bytes:
+        assert self.process.stdout is not None
         return await self.process.stdout.read(65536)
 
-    async def send_eof(self):
-        self.process.stdin.close()
+    @override
+    async def send_eof(self) -> None:
+        self._stdin.close()
 
-    async def wait_closed(self):
+    @override
+    async def wait_closed(self) -> int | None:
         return await self.process.wait()
 
-    async def aclose(self):
-        self.process.stdin.close()
+    @override
+    async def aclose(self) -> None:
+        self._stdin.close()
         try:
             await asyncio.wait_for(self.process.wait(), 5)
         except TimeoutError:
@@ -144,15 +165,36 @@ class ByteStream:
         await self.stderr
 
 
-class LocalAccessor:
-    def __init__(self, root):
+def _snapshot_chunks(parent: Path, home: str) -> str:
+    """Rewrite snapshot chunks with the guest home; return their checksum line."""
+    chunks = sorted(
+        parent.glob("snapshot-*.part"),
+        key=lambda path: int(path.stem.split("-")[-1]),
+    )
+    record = json.loads(b"".join(chunk.read_bytes() for chunk in chunks))
+    record["home"] = home
+    data = json.dumps(record, separators=(",", ":")).encode()
+    for chunk in chunks:
+        chunk.unlink()
+    size = 4 * 1024 * 1024
+    for index, offset in enumerate(range(0, len(data), size)):
+        (parent / f"snapshot-{index}.part").write_bytes(data[offset : offset + size])
+    count = (len(data) + size - 1) // size
+    return hashlib.sha256(data).hexdigest() + ":" + str(count)
+
+
+class LocalAccessor(FakeAccessor):
+    """The workspace as a local directory; processes run as local subprocesses."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__()
         self.root = root
-        self.streams = []
-        self.opened = []
-        self.actions = []
+        self.streams: list[ByteStream] = []
+        self.opened: list[list[str]] = []
+        self.actions: list[str] = []
         self.root.mkdir(parents=True)
 
-    def path(self, path):
+    def path(self, path: str) -> Path:
         return (
             self.root / path.removeprefix("/workspace/")
             if path.startswith("/workspace/")
@@ -161,9 +203,8 @@ class LocalAccessor:
             else Path(path)
         )
 
-    async def read_file(self, path, max_size=None):
-        from apps.harness.access.base import RunnerAccessorError
-
+    @override
+    async def read_file(self, path: str, max_size: int | None = None) -> FileContent:
         try:
             data = self.path(path).read_bytes()
         except FileNotFoundError:
@@ -174,15 +215,28 @@ class LocalAccessor:
             truncated=max_size is not None and len(data) > max_size,
         )
 
-    read_file_no_follow = read_file
+    @override
+    async def read_file_no_follow(
+        self, path: str, max_size: int | None = None
+    ) -> FileContent:
+        return await self.read_file(path, max_size)
 
-    async def write_file(self, path, content, mode=0o644):
+    @override
+    async def write_file(self, path: str, content: bytes, mode: int = 0o644) -> None:
         p = self.path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(content)
         p.chmod(mode)
 
-    async def exec_wait(self, command, workdir="/workspace", env=None, timeout=None):
+    @override
+    async def exec_wait(
+        self,
+        command: list[str] | str,
+        workdir: str = "/workspace",
+        env: dict[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> ExecResult:
+        assert isinstance(command, list)
         # Local fixture emulates guest absolute path, preserving it in snapshots.
         argv = [x.replace("/workspace", str(self.root)) for x in command]
         if command[0] == "python3" and "restore" in command:
@@ -198,51 +252,45 @@ class LocalAccessor:
         )
         out, err = await process.communicate()
         assert process.returncode == 0, err.decode()
-        out = out.replace(str(self.root).encode(), b"/workspace")
+        stdout = out.replace(str(self.root).encode(), b"/workspace").decode()
         if command[0] == "python3" and "snapshot" in command:
-            import hashlib
-
-            parent = self.path(command[-1]).parent
-            chunks = sorted(
-                parent.glob("snapshot-*.part"),
-                key=lambda path: int(path.stem.split("-")[-1]),
-            )
-            data = b"".join(p.read_bytes() for p in chunks)
-            record = json.loads(data)
-            record["home"] = command[-1]
-            data = json.dumps(record, separators=(",", ":")).encode()
-            for p in chunks:
-                p.unlink()
-            for index, offset in enumerate(range(0, len(data), 4 * 1024 * 1024)):
-                (parent / f"snapshot-{index}.part").write_bytes(
-                    data[offset : offset + 4 * 1024 * 1024]
-                )
-            out = (
-                hashlib.sha256(data).hexdigest()
-                + ":"
-                + str((len(data) + 4 * 1024 * 1024 - 1) // (4 * 1024 * 1024))
-            ).encode()
-        return SimpleNamespace(
-            exit_code=process.returncode, stdout=out.decode(), stderr=err.decode()
+            stdout = _snapshot_chunks(self.path(command[-1]).parent, command[-1])
+        return ExecResult(
+            exit_code=process.returncode, stdout=stdout, stderr=err.decode()
         )
 
-    async def ensure_runtime_artifact(self, name, version):
-        assert (name, version) == ("codex-agent", "0.166.0")
-        return str(PINNED)
+    @override
+    async def ensure_runtime_artifact(
+        self, artifact_id: str, version: str
+    ) -> dict[str, Any]:
+        assert (artifact_id, version) == ("codex-agent", "0.166.0")
+        return {"path": str(PINNED)}
 
-    async def open_process(self, argv, cwd, env, **kwargs):
+    @override
+    async def open_process(
+        self,
+        command: list[str],
+        workdir: str = "/workspace",
+        env: dict[str, str] | None = None,
+        timeout: float | None = None,
+        *,
+        owner: dict[str, str] | None = None,
+        process_profile: ProcessProfile | None = None,
+    ) -> ByteStream:
+        env = env or {}
         assert set(env) <= {
             "CODEX_HOME",
             "OPENCURIA_CODEX_API_KEY",
             "DISPLAY",
             "XAUTHORITY",
         }
-        assert kwargs["owner"]["lease_id"]
-        self.opened.append(argv)
+        assert owner is not None
+        assert owner["lease_id"]
+        self.opened.append(command)
         home = self.path(env.get("CODEX_HOME", "/workspace/home/.codex"))
         process = await asyncio.create_subprocess_exec(
-            *argv,
-            cwd=self.path(cwd),
+            *command,
+            cwd=self.path(workdir),
             env={
                 "HOME": str(self.root / "home"),
                 "PATH": "/usr/bin:/bin",
@@ -254,12 +302,21 @@ class LocalAccessor:
             stdin=asyncio.subprocess.PIPE,
             start_new_session=True,
         )
-        stream = ByteStream(process)
-        stream.root = self.root
+        stream = self.new_stream(process)
         self.streams.append(stream)
         return stream
 
-    async def desktop_action(self, action, args):
+    def new_stream(self, process: asyncio.subprocess.Process) -> ByteStream:
+        """Wrap one started process in its stream."""
+        return ByteStream(process, self.root)
+
+    @override
+    async def desktop_action(
+        self,
+        action: str,
+        args: dict[str, Any] | None = None,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
         self.actions.append(action)
         if action == "binding":
             return {
@@ -275,11 +332,15 @@ class LocalAccessor:
 
 
 class MemoryStore:
-    def __init__(self, *, fail_save=False):
-        self.entry = None
+    """An in-memory checkpoint store with the production validation."""
+
+    def __init__(self, *, fail_save: bool = False) -> None:
+        self.entry: dict[str, Any] = {}
         self.fail_save = fail_save
 
-    async def save(self, external_id, generation, snapshot):
+    async def save(
+        self, external_id: str, generation: str, snapshot: dict[str, Any]
+    ) -> None:
         if self.fail_save:
             raise RuntimeError("Checkpoint storage unavailable")
         self.entry = {
@@ -288,235 +349,281 @@ class MemoryStore:
             "snapshot": snapshot,
         }
 
-    async def load(self, external_id, home):
+    async def load(self, external_id: str, home: str) -> dict[str, Any]:
         validate_snapshot(self.entry["snapshot"], home)
         return self.entry
 
 
-async def fixture_run(
-    tmp_path,
-    *,
-    mode="build",
-    agent="build",
-    tool="mcp_test_write",
-    args=None,
-    code: str | None = None,
-    evaluator: PermissionEvaluator | None = None,
-    resume=False,
-    cancel_on_native=False,
-    fail_checkpoint=False,
-    resume_modes=(),
-    fixture_files=None,
-    skills=(),
-    namespace=None,
-    response_item=None,
-    registry=None,
-    code_mode_only=False,
-    prompt: str = "Local test only.",
-    history: list[LLMMessage] | None = None,
-    steering: SteeringChannel | None = None,
-    request_hook: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
-    resume_prompt: str = "Continue the local conversation.",
-    execution_environment: dict[str, str] | None = None,
-):
-    if not PINNED.exists():
-        pytest.skip("Pinned Codex binary unavailable; set OPENCURIA_TEST_CODEX_BINARY")
-    requests = []
-    calls = 0
+class FixtureOptions(TypedDict, total=False):
+    """What one pinned-runtime fixture run does (all optional)."""
 
-    async def responses(request):
-        nonlocal calls
+    mode: str
+    agent: str
+    #: Tool the fake model calls first ("" answers without a tool call).
+    tool: str
+    args: dict[str, Any]
+    #: Code-mode input instead of JSON arguments.
+    code: str
+    namespace: str
+    evaluator: PermissionEvaluator
+    resume: bool
+    resume_modes: Sequence[tuple[str, str]]
+    cancel_on_native: bool
+    fail_checkpoint: bool
+    fixture_files: dict[str, bytes]
+    skills: Sequence[str]
+    registry: ToolRegistry
+    code_mode_only: bool
+    prompt: str
+    history: list[LLMMessage]
+    steering: SteeringChannel
+    request_hook: Callable[[dict[str, Any]], Awaitable[None]]
+
+
+#: result (None when cancelled), events, accessor, model requests, permission
+#: requests and the bound engine state of one fixture run.
+FixtureResult = tuple[
+    RunResult | None,
+    list[dict[str, Any]],
+    LocalAccessor,
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    dict[str, Any],
+]
+
+_CODE_MODE_MODEL = {
+    "slug": "~test/model",
+    "display_name": "Local code-mode-only model",
+    "description": "Local test only",
+    "base_instructions": "Use tools to complete the task.",
+    "default_reasoning_level": "low",
+    "supported_reasoning_levels": [],
+    "shell_type": "shell_command",
+    "tool_mode": "code_mode_only",
+    "visibility": "list",
+    "supported_in_api": True,
+    "priority": 0,
+    "supports_reasoning_summaries": False,
+    "support_verbosity": False,
+    "truncation_policy": {"mode": "tokens", "limit": 10000},
+    "supports_parallel_tool_calls": True,
+    "context_window": 32000,
+    "experimental_supported_tools": [],
+    "input_modalities": ["text", "image"],
+}
+
+
+class _FakeModel:
+    """A loopback Responses API: tool call on odd turns, final answer on even."""
+
+    def __init__(self, options: FixtureOptions) -> None:
+        self.options = options
+        self.requests: list[dict[str, Any]] = []
+        self.calls = 0
+
+    def _tool_call(self) -> dict[str, Any]:
+        options, calls = self.options, self.calls
+        item: dict[str, Any] = {
+            "id": f"fc_{calls}",
+            "type": "function_call",
+            "call_id": f"call_{calls}",
+            "name": options.get("tool", "mcp_test_write"),
+            "arguments": json.dumps(
+                options.get("args")
+                or {"path": "note.txt", "content": "codex local test"}
+            ),
+        }
+        if namespace := options.get("namespace"):
+            item["namespace"] = namespace
+        if (code := options.get("code")) is not None:
+            item.update(type="custom_tool_call", input=code)
+            del item["arguments"]
+        return item
+
+    def _answer(self) -> dict[str, Any]:
+        return {
+            "id": f"msg_{self.calls}",
+            "type": "message",
+            "role": "assistant",
+            "status": "completed",
+            "content": [
+                {"type": "output_text", "text": "Local done.", "annotations": []}
+            ],
+        }
+
+    async def responses(self, request: web.Request) -> web.Response:
         body = await request.json()
-        requests.append(body)
-        if request_hook is not None:
-            await request_hook(body)
+        self.requests.append(body)
+        if (hook := self.options.get("request_hook")) is not None:
+            await hook(body)
         auxiliary = body.get("model") != "~test/model"
         if not auxiliary:
-            calls += 1
-        if not auxiliary and calls % 2 and response_item:
-            item = {"id": f"native_{calls}", **response_item}
-        elif not auxiliary and calls % 2 and tool:
-            item = {
-                "id": f"fc_{calls}",
-                "type": "function_call",
-                "call_id": f"call_{calls}",
-                "name": tool,
-                "arguments": json.dumps(
-                    args or {"path": "note.txt", "content": "codex local test"}
-                ),
-            }
-            if namespace:
-                item["namespace"] = namespace
-            if code is not None:
-                item.update(type="custom_tool_call", input=code)
-                del item["arguments"]
-        else:
-            item = {
-                "id": f"msg_{calls}",
-                "type": "message",
-                "role": "assistant",
-                "status": "completed",
-                "content": [
-                    {"type": "output_text", "text": "Local done.", "annotations": []}
-                ],
-            }
-        rid = f"response_{calls}"
-        return responses_stream(rid, item)
+            self.calls += 1
+        calls_tool = (
+            not auxiliary
+            and self.calls % 2
+            and self.options.get("tool", "mcp_test_write")
+        )
+        item = self._tool_call() if calls_tool else self._answer()
+        return responses_stream(f"response_{self.calls}", item)
 
-    app = web.Application(client_max_size=16 * 1024 * 1024)
-    app.router.add_post("/v1/responses", responses)
-
-    async def models(_):
-        if code is not None or code_mode_only:
+    async def models(self, _request: web.Request) -> web.Response:
+        if "code" in self.options or self.options.get("code_mode_only"):
             # Match models such as GPT-6.1-Sol that require code mode even when
             # the optional feature is disabled in the managed configuration.
-            return web.json_response(
-                {
-                    "models": [
-                        {
-                            "slug": "~test/model",
-                            "display_name": "Local code-mode-only model",
-                            "description": "Local test only",
-                            "base_instructions": "Use tools to complete the task.",
-                            "default_reasoning_level": "low",
-                            "supported_reasoning_levels": [],
-                            "shell_type": "shell_command",
-                            "tool_mode": "code_mode_only",
-                            "visibility": "list",
-                            "supported_in_api": True,
-                            "priority": 0,
-                            "supports_reasoning_summaries": False,
-                            "support_verbosity": False,
-                            "truncation_policy": {"mode": "tokens", "limit": 10000},
-                            "supports_parallel_tool_calls": True,
-                            "context_window": 32000,
-                            "experimental_supported_tools": [],
-                            "input_modalities": ["text", "image"],
-                        }
-                    ]
-                }
-            )
+            return web.json_response({"models": [_CODE_MODE_MODEL]})
         return web.json_response({"data": []})
 
-    app.router.add_get("/v1/models", models)
-    runner = web.AppRunner(app)
-    await runner.setup()
-    site = web.TCPSite(runner, "127.0.0.1", 0)
-    await site.start()
-    port = site._server.sockets[0].getsockname()[1]
-    accessor = local = LocalAccessor(tmp_path / "workspace")
-    if execution_environment is not None:
-        from apps.harness.access.environment import ExecutionEnvironmentAccessor
+    async def serve(self) -> tuple[web.AppRunner, int]:
+        """Start the endpoint on a loopback port."""
+        app = web.Application(client_max_size=16 * 1024 * 1024)
+        app.router.add_post("/v1/responses", self.responses)
+        app.router.add_get("/v1/models", self.models)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        return runner, runner.addresses[0][1]
 
-        accessor = ExecutionEnvironmentAccessor(accessor, execution_environment)
-    for path, content in (fixture_files or {}).items():
-        await accessor.write_file("/workspace/" + path, content)
-    store = MemoryStore(fail_save=fail_checkpoint)
-    state = {}
-    events = []
-    permissions = []
-    external = ""
 
-    async def binding(external_id, metadata):
-        nonlocal external
-        external = external_id
-        state.update(metadata)
+class _FixtureRun:
+    """One engine run (and its resumes) against the pinned runtime."""
 
-    owner = None
+    def __init__(self, accessor: LocalAccessor, port: int, options: FixtureOptions):
+        self.accessor = accessor
+        self.options = options
+        self.store = MemoryStore(fail_save=options.get("fail_checkpoint", False))
+        self.state: dict[str, Any] = {}
+        self.events: list[dict[str, Any]] = []
+        self.permissions: list[dict[str, Any]] = []
+        self.external = ""
+        self.owner: asyncio.Task[RunResult] | None = None
+        self.session = str(uuid.uuid4())
+        self.auth = CodexAuthConfiguration(
+            "openrouter",
+            uuid.uuid4(),
+            {"api_key": "local-fake-only"},
+            base_url=f"http://127.0.0.1:{port}/v1",
+        )
 
-    async def emit(event):
-        events.append(event)
+    async def binding(self, external_id: str, metadata: dict[str, Any]) -> None:
+        self.external = external_id
+        self.state.update(metadata)
+
+    async def emit(self, event: dict[str, Any]) -> None:
+        self.events.append(event)
         if (
-            cancel_on_native
+            self.options.get("cancel_on_native")
             and event.get("type") == "tool_started"
             and event.get("tool") == "bash"
+            and self.owner is not None
         ):
-            owner.cancel()
+            self.owner.cancel()
 
-    async def permission(**kwargs):
-        permissions.append(kwargs)
+    async def permission(self, **kwargs: object) -> str:
+        self.permissions.append(kwargs)
         return "deny"
 
-    session = str(uuid.uuid4())
-    auth = CodexAuthConfiguration(
-        "openrouter",
-        uuid.uuid4(),
-        {"api_key": "local-fake-only"},
-        base_url=f"http://127.0.0.1:{port}/v1",
-    )
-    try:
-        engine = codex_engine(
-            registry or extension_registry(),
-            accessor,
-            session=CodexSession(auth=auth, session_store=store),
-            emit=emit,
-            evaluator=evaluator,
-            on_binding=binding,
+    def engine(self, registry: ToolRegistry, *, resumed: bool = False) -> CodexEngine:
+        return codex_engine(
+            registry,
+            self.accessor,
+            session=CodexSession(
+                auth=self.auth,
+                session_store=self.store,
+                external_session_id=self.external if resumed else "",
+                engine_state=self.state if resumed else None,
+            ),
+            emit=self.emit,
+            evaluator=self.options.get("evaluator"),
+            on_binding=self.binding,
         )
-        owner = asyncio.create_task(
+
+    def run_options(self, history: list[LLMMessage]) -> RunOptions:
+        return RunOptions(
+            session_id=self.session,
+            on_permission=self.permission,
+            skills=list(self.options.get("skills", ())),
+            history=history,
+        )
+
+    async def first(self) -> RunResult | None:
+        options = self.options
+        engine = self.engine(options.get("registry") or extension_registry())
+        run_options = self.run_options(options.get("history", []))
+        run_options.steering = options.get("steering")
+        mode = options.get("mode", "build")
+        self.owner = asyncio.create_task(
             engine.run(
-                prompt,
+                options.get("prompt", DEFAULT_PROMPT),
+                options.get("agent", "build"),
+                "openrouter/test/model",
+                mode,
+                run_options,
+            )
+        )
+        if not options.get("cancel_on_native"):
+            return await asyncio.wait_for(self.owner, 35)
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(self.owner, 35)
+        self._assert_cancelled_checkpoint(engine)
+        return None
+
+    def _assert_cancelled_checkpoint(self, engine: CodexEngine) -> None:
+        # The owner lease was released: every Codex process tree is gone.
+        assert all(s.process.returncode is not None for s in self.accessor.streams)
+        confirmed = engine.terminal.is_set() and engine.status in {
+            "interrupted",
+            "completed",
+        }
+        checkpointed = confirmed and not self.options.get("fail_checkpoint", False)
+        assert self.state["codex_dirty"] is not checkpointed
+        assert bool(self.store.entry) is checkpointed
+        assert engine.engine_state["codex_dirty"] == self.state["codex_dirty"]
+        assert not any(e["type"] == "step_finish" for e in self.events)
+
+    async def resume(self, agent: str, mode: str) -> RunResult:
+        shutil.rmtree(self.accessor.path(home_for(self.session)))
+        engine = self.engine(extension_registry(), resumed=True)
+        history = [
+            *self.options.get("history", []),
+            LLMMessage(role="user", content=self.options.get("prompt", DEFAULT_PROMPT)),
+        ]
+        return await asyncio.wait_for(
+            engine.run(
+                RESUME_PROMPT,
                 agent,
                 "openrouter/test/model",
                 mode,
-                RunOptions(
-                    session_id=session,
-                    on_permission=permission,
-                    skills=list(skills),
-                    history=history or [],
-                    steering=steering,
-                ),
-            )
+                self.run_options(history),
+            ),
+            35,
         )
-        if cancel_on_native:
-            with pytest.raises(asyncio.CancelledError):
-                await asyncio.wait_for(owner, 35)
-            # The owner lease was released: every Codex process tree is gone.
-            assert all(s.process.returncode is not None for s in local.streams)
-            confirmed = engine.terminal.is_set() and engine.status in {
-                "interrupted",
-                "completed",
-            }
-            assert state["codex_dirty"] is not (confirmed and not fail_checkpoint)
-            assert (store.entry is not None) is (confirmed and not fail_checkpoint)
-            assert engine.engine_state["codex_dirty"] == state["codex_dirty"]
-            assert not any(e["type"] == "step_finish" for e in events)
-            return None, events, accessor, requests, permissions, state
-        result = await asyncio.wait_for(owner, 35)
-        for next_agent, next_mode in [(agent, mode)] if resume else resume_modes:
-            shutil.rmtree(accessor.path(home_for(session)))
-            engine = codex_engine(
-                extension_registry(),
-                accessor,
-                session=CodexSession(
-                    auth=auth,
-                    session_store=store,
-                    external_session_id=external,
-                    engine_state=state,
-                ),
-                emit=emit,
-                evaluator=evaluator,
-                on_binding=binding,
-            )
-            result = await asyncio.wait_for(
-                engine.run(
-                    resume_prompt,
-                    next_agent,
-                    "openrouter/test/model",
-                    next_mode,
-                    RunOptions(
-                        session_id=session,
-                        on_permission=permission,
-                        skills=list(skills),
-                        history=[
-                            *(history or []),
-                            LLMMessage(role="user", content=prompt),
-                        ],
-                    ),
-                ),
-                35,
-            )
-        return result, events, accessor, requests, permissions, state
+
+
+DEFAULT_PROMPT = "Local test only."
+RESUME_PROMPT = "Continue the local conversation."
+
+
+async def fixture_run(
+    tmp_path: Path, **options: Unpack[FixtureOptions]
+) -> FixtureResult:
+    """Run the pinned Codex runtime against a local workspace and fake model."""
+    if not await asyncio.to_thread(PINNED.exists):
+        pytest.skip("Pinned Codex binary unavailable; set OPENCURIA_TEST_CODEX_BINARY")
+    model = _FakeModel(options)
+    runner, port = await model.serve()
+    accessor = LocalAccessor(tmp_path / "workspace")
+    for path, content in options.get("fixture_files", {}).items():
+        await accessor.write_file("/workspace/" + path, content)
+    run = _FixtureRun(accessor, port, options)
+    try:
+        result = await run.first()
+        if result is not None:
+            agent, mode = options.get("agent", "build"), options.get("mode", "build")
+            resumes = [(agent, mode)] if options.get("resume") else []
+            for next_agent, next_mode in resumes or options.get("resume_modes", ()):
+                result = await run.resume(next_agent, next_mode)
+        return result, run.events, accessor, model.requests, run.permissions, run.state
     finally:
         for stream in accessor.streams:
             if stream.process.returncode is None:
@@ -525,18 +632,31 @@ async def fixture_run(
 
 
 class QueueStream:
-    def __init__(self):
-        self.input = asyncio.Queue()
-        self.output = asyncio.Queue()
+    """A protocol stream fed and drained through queues (JSON frames out)."""
 
-    async def send(self, data):
+    def __init__(self) -> None:
+        self.input: asyncio.Queue[bytes] = asyncio.Queue()
+        self.output: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+    async def send(self, data: bytes) -> None:
         await self.output.put(json.loads(data))
 
-    async def receive(self):
+    async def receive(self) -> bytes:
         return await self.input.get()
 
-    async def aclose(self):
-        pass
+    async def send_eof(self) -> None:
+        return None
+
+    async def wait_closed(self) -> int | None:
+        return None
+
+    async def aclose(self) -> None:
+        return None
+
+
+async def no_server_requests(method: str, params: dict[str, Any]) -> dict[str, Any]:
+    """Deny every host-executed request (tests that expect none)."""
+    raise RuntimeError(f"Unexpected Codex server request {method}")
 
 
 def auth(provider="chatgpt", connection=None):

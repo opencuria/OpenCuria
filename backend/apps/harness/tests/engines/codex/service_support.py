@@ -4,60 +4,124 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 from aiohttp import web
+from typing_extensions import override
 
+from apps.harness.access.base import ProcessProfile
 from apps.harness.repositories.engine_runs import HarnessRunRepository
 from apps.harness.services import HarnessService
-from apps.harness.tests.engines.codex.support import LocalAccessor, responses_stream
+from apps.harness.tests.engines.codex.support import (
+    ByteStream,
+    LocalAccessor,
+    responses_stream,
+)
 from apps.plugins.services.runtime_snapshot import (
     PreparedPluginRuntime,
     WorkspacePluginSnapshot,
 )
+from apps.runners.services.workspace_plugin_runtime import (
+    WorkspacePluginRuntimeService,
+)
+
+
+class NoPluginRuntime(WorkspacePluginRuntimeService):
+    """An empty, already-resolved plugin snapshot; real McpRuntime still runs."""
+
+    @override
+    def prepare(
+        self, workspace_id: uuid.UUID, organization_id: uuid.UUID
+    ) -> PreparedPluginRuntime:
+        return PreparedPluginRuntime(
+            snapshot=WorkspacePluginSnapshot(
+                workspace_id=workspace_id,
+                organization_id=organization_id,
+                plugins=(),
+            ),
+            plaintexts={},
+        )
+
+
+class ObservedStream(ByteStream):
+    """Records protocol items and terminals; can drop the terminal frame."""
+
+    def __init__(
+        self,
+        process: asyncio.subprocess.Process,
+        root: Path,
+        protocol_items: list[dict[str, Any]],
+    ) -> None:
+        super().__init__(process, root)
+        self.protocol_items = protocol_items
+        self.terminal_statuses: list[str] = []
+        self.drop_terminal = False
+        self._pending = bytearray()
+
+    @override
+    async def receive(self) -> bytes:
+        while b"\n" not in self._pending:
+            chunk = await super().receive()
+            if not chunk:
+                return chunk
+            self._pending.extend(chunk)
+        frames: list[bytes] = []
+        while b"\n" in self._pending:
+            line, _, rest = self._pending.partition(b"\n")
+            self._pending[:] = rest
+            message = json.loads(line)
+            if message.get("method") in {"item/started", "item/completed"}:
+                self.protocol_items.append(message)
+            if message.get("method") == "turn/completed":
+                self.terminal_statuses.append(message["params"]["turn"]["status"])
+                if self.drop_terminal:
+                    # ACK without terminal: simulate a dropped transport.
+                    return b""
+            frames.append(bytes(line) + b"\n")
+        return b"".join(frames)
 
 
 class ServiceAccessor(LocalAccessor):
     """Real local subprocesses, with runner ownership scoped to each lease."""
 
-    def __init__(self, root):
+    def __init__(self, root: Path) -> None:
         super().__init__(root)
-        self.owners = {}
+        self.owners: dict[str, list[ByteStream]] = {}
         self.uncertain_release = False
-        self.protocol_items = []
+        self.protocol_items: list[dict[str, Any]] = []
 
-    async def open_process(self, argv, cwd, env, **kwargs):
-        stream = await super().open_process(argv, cwd, env, **kwargs)
-        self.owners.setdefault(kwargs["owner"]["lease_id"], []).append(stream)
-        receive = stream.receive
-        stream.terminal_statuses = []
-        stream.drop_terminal = False
-        pending = bytearray()
+    @override
+    def new_stream(self, process: asyncio.subprocess.Process) -> ObservedStream:
+        return ObservedStream(process, self.root, self.protocol_items)
 
-        async def observed_receive():
-            while b"\n" not in pending:
-                chunk = await receive()
-                if not chunk:
-                    return chunk
-                pending.extend(chunk)
-            frames = []
-            while b"\n" in pending:
-                line, _, rest = pending.partition(b"\n")
-                pending[:] = rest
-                message = json.loads(line)
-                if message.get("method") in {"item/started", "item/completed"}:
-                    self.protocol_items.append(message)
-                if message.get("method") == "turn/completed":
-                    stream.terminal_statuses.append(message["params"]["turn"]["status"])
-                    if stream.drop_terminal:
-                        # ACK without terminal: simulate a dropped transport.
-                        return b""
-                frames.append(line + b"\n")
-            return b"".join(frames)
-
-        stream.receive = observed_receive
+    @override
+    async def open_process(
+        self,
+        command: list[str],
+        workdir: str = "/workspace",
+        env: dict[str, str] | None = None,
+        timeout: float | None = None,
+        *,
+        owner: dict[str, str] | None = None,
+        process_profile: ProcessProfile | None = None,
+    ) -> ByteStream:
+        stream = await super().open_process(
+            command, workdir, env, timeout, owner=owner, process_profile=process_profile
+        )
+        assert owner is not None
+        self.owners.setdefault(owner["lease_id"], []).append(stream)
         return stream
 
-    async def desktop_action(self, action, args):
+    @override
+    async def desktop_action(
+        self,
+        action: str,
+        args: dict[str, Any] | None = None,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
         self.actions.append(action)
         if action == "binding":
             return {
@@ -67,6 +131,7 @@ class ServiceAccessor(LocalAccessor):
                 "xauthority": "/root/.Xauthority",
             }
         if action == "release":
+            assert args is not None
             assert all(
                 s.process.returncode is not None
                 for s in self.owners.get(args["lease_id"], [])
@@ -87,7 +152,7 @@ class Responses:
         self.chat_requests = []
         self.script = []
         self.respond = None
-        self.observe = dict
+        self.observe: Callable[[], dict[str, Any]] = dict
         self.blocked = asyncio.Event()
         self.release = asyncio.Event()
         self.title_blocked = asyncio.Event()
@@ -229,15 +294,9 @@ def assert_settled(data, session, assistant, status="completed", *, launched=Tru
 def cold_service(data):
     """Replace the service without retaining warm engines or stores."""
     data.service = HarnessService(
-        emit=data.service._emit, accessor_factory=data.service._accessor_factory
-    )
-    data.service.plugin_runtime.prepare = lambda *_: PreparedPluginRuntime(
-        snapshot=WorkspacePluginSnapshot(
-            workspace_id=data.workspace.id,
-            organization_id=data.workspace.runner.organization_id,
-            plugins=(),
-        ),
-        plaintexts={},
+        emit=data.service._emit,
+        accessor_factory=data.service._accessor_factory,
+        plugin_runtime=NoPluginRuntime(),
     )
 
 

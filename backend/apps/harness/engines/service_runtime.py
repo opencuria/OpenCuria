@@ -17,7 +17,7 @@ from apps.harness.tools.base import ToolRegistry
 from .claude.engine import ClaudeEngine, ClaudeSession
 from .codex.auth import AuthRefresh, CodexAuthConfiguration
 from .codex.engine import CodexEngine, CodexSession
-from .codex.session_store import CodexSessionStore
+from .codex.session_store import CheckpointStore
 from .shared.observers import (
     BindingCallback,
     ChildEventCallback,
@@ -69,7 +69,7 @@ class CodexEngineOptions(_ExternalEngineOptions, total=False):
 
     auth: Required[CodexAuthConfiguration]
     refresh_auth: AuthRefresh | None
-    session_store: CodexSessionStore | None
+    session_store: CheckpointStore | None
 
 
 def _observers(options: _ExternalEngineOptions) -> EngineObservers:
