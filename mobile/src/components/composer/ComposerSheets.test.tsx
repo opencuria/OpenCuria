@@ -16,6 +16,7 @@ import { ChatComposer } from "./ChatComposer";
 import { ChatLayout, useChatLayout } from "../ChatLayout";
 import type { ComposerGates } from "./ComposerSheets.types";
 import { ThemeProvider } from "../../ui/theme";
+import { buildScheduledMessage } from "@opencuria/chat-core/harness.fixtures";
 
 jest.mock("lucide-react-native", () => {
   const React = require("react");
@@ -241,31 +242,27 @@ describe("ComposerSheetStack outgoing messages", () => {
         },
       ],
       scheduled: [
-        {
+        buildScheduledMessage({
           id: "later-1",
-          session_id: "session-1",
           content: "Check the deploy",
           send_at: "2099-01-05T09:00:00.000Z",
-          status: "pending" as const,
           created_at: "2099-01-01T00:00:00.000Z",
-        },
-        {
+        }),
+        buildScheduledMessage({
           id: "failed-1",
-          session_id: "session-1",
           content: "Run the migration",
           send_at: "2099-01-04T09:00:00.000Z",
-          status: "failed" as const,
+          status: "failed",
           error: "Workspace is no longer available",
           created_at: "2099-01-01T00:00:00.000Z",
-        },
-        {
+        }),
+        buildScheduledMessage({
           id: "sending-1",
-          session_id: "session-1",
           content: "Summarize",
           send_at: "2099-01-03T09:00:00.000Z",
-          status: "sending" as const,
+          status: "sending",
           created_at: "2099-01-01T00:00:00.000Z",
-        },
+        }),
       ],
       onWithdrawSteer: jest.fn(),
       onSendNow: jest.fn(),

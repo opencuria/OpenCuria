@@ -4,9 +4,7 @@ import type {
   HarnessMessage,
   HarnessPartUpdatedEvent,
   HarnessPermissionRequiredEvent,
-  HarnessPermissionResolvedEvent,
   HarnessQuestionRequiredEvent,
-  HarnessQuestionResolvedEvent,
   HarnessScheduledMessagesEvent,
   HarnessSession,
   HarnessSessionStatusEvent,
@@ -40,9 +38,7 @@ const SNAPSHOT_EVENTS = [
   "harness.subtask_finished",
   "harness.session_status",
   "harness.permission_required",
-  "harness.permission_resolved",
   "harness.question_required",
-  "harness.question_resolved",
   "harness.steer_queue",
   "harness.scheduled_messages",
 ] as const;
@@ -80,14 +76,8 @@ export abstract class ChatEvents extends ChatSync {
       on("harness.permission_required", (event) =>
         this.onPermissionRequired(event),
       ),
-      on("harness.permission_resolved", (event) =>
-        this.onPermissionResolved(event),
-      ),
       on("harness.question_required", (event) =>
         this.onQuestionRequired(event),
-      ),
-      on("harness.question_resolved", (event) =>
-        this.onQuestionResolved(event),
       ),
       on("harness.steer_queue", (event) => this.onSteerQueue(event)),
       on("harness.scheduled_messages", (event) =>
@@ -384,7 +374,7 @@ export abstract class ChatEvents extends ChatSync {
 
   private onPermissionRequired(event: HarnessPermissionRequiredEvent): void {
     if (!this.eventMayBelongToWorkspace(event) || !event.request_id) return;
-    if (event.decision) {
+    if ("decision" in event) {
       this.permissionsById.delete(event.request_id);
       this.publish();
       return;
@@ -404,15 +394,9 @@ export abstract class ChatEvents extends ChatSync {
     this.publish();
   }
 
-  private onPermissionResolved(event: HarnessPermissionResolvedEvent): void {
-    if (!this.eventMayBelongToWorkspace(event)) return;
-    this.permissionsById.delete(event.request_id);
-    this.publish();
-  }
-
   private onQuestionRequired(event: HarnessQuestionRequiredEvent): void {
     if (!this.eventMayBelongToWorkspace(event) || !event.request_id) return;
-    if (event.status && event.status !== "pending") {
+    if (event.status !== "pending") {
       this.questionsById.delete(event.request_id);
       this.publish();
       return;
@@ -427,12 +411,6 @@ export abstract class ChatEvents extends ChatSync {
       status: "pending",
       agent_name: event.agent_name ?? session?.agent_name,
     });
-    this.publish();
-  }
-
-  private onQuestionResolved(event: HarnessQuestionResolvedEvent): void {
-    if (!this.eventMayBelongToWorkspace(event)) return;
-    this.questionsById.delete(event.request_id);
     this.publish();
   }
 }

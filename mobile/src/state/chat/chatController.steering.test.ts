@@ -8,6 +8,7 @@ import {
   makeClient,
   openRoot,
 } from "./chatController.fixtures";
+import { buildScheduledMessage } from "@opencuria/chat-core/harness.fixtures";
 
 describe("ChatController steering and scheduled messages", () => {
   it("queues a steer for the running turn and keeps socket snapshots authoritative", async () => {
@@ -82,14 +83,13 @@ describe("ChatController steering and scheduled messages", () => {
   it("hydrates scheduled messages from the timeline and follows snapshots", async () => {
     const root = session("root");
     const { client, realtime } = makeClient([root]);
-    const later = {
+    const later = buildScheduledMessage({
       id: "s-2",
       session_id: "root",
       content: "Later",
       send_at: "2026-01-03T09:00:00.000Z",
-      status: "pending" as const,
       created_at: "2026-01-01T00:00:00.000Z",
-    };
+    });
     vi.mocked(client.harness.timeline).mockResolvedValueOnce({
       ...timeline(root),
       scheduled_messages: [later],

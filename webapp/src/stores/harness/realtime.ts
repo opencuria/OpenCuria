@@ -110,17 +110,9 @@ export function createRealtime(state: HarnessState, harness: HarnessActions) {
     const routed = resolveLiveMessage(sessionId, event.message_id)
     if (!routed) return
     applySubtaskStarted(routed.message, sessionId, {
+      ...event,
       workspace_id: '',
       session_id: sessionId,
-      message_id: event.message_id,
-      subtask_id: event.subtask_id,
-      agent: event.agent,
-      description: event.description,
-      part_id: event.part_id,
-      part_position: event.part_position,
-      child_session_id: event.child_session_id,
-      model: event.model,
-      reasoning_effort: event.reasoning_effort,
     })
     routed.message.parts = sortHarnessParts(routed.message.parts)
     stampRunModel(sessionId, event.message_id)
@@ -140,21 +132,16 @@ export function createRealtime(state: HarnessState, harness: HarnessActions) {
     const routed = resolveLiveMessage(sessionId, event.message_id)
     if (!routed) return
     applySubtaskFinished(routed.message, {
+      ...event,
       workspace_id: '',
       session_id: sessionId,
-      message_id: event.message_id,
-      subtask_id: event.subtask_id,
-      agent: event.agent,
-      status: event.status,
-      summary: event.summary,
-      child_session_id: event.child_session_id,
     })
   }
 
   function stampRunModel(
     sessionId: string,
     messageId?: string,
-    extras?: { model?: string; reasoning_effort?: string },
+    extras?: { model?: string | undefined; reasoning_effort?: string | undefined },
   ): void {
     const session = sessions.value.find((s) => s.id === sessionId)
     const messages = messagesBySession.value[sessionId]
@@ -186,10 +173,10 @@ export function createRealtime(state: HarnessState, harness: HarnessActions) {
     sessionId: string,
     status: HarnessSession['status'],
     extras?: {
-      model?: string
-      reasoning_effort?: string
-      message_id?: string
-      user_message_id?: string
+      model?: string | undefined
+      reasoning_effort?: string | undefined
+      message_id?: string | undefined
+      user_message_id?: string | undefined
     },
   ): void {
     if (harness.isDiscardedMessage(sessionId, extras?.message_id)) return

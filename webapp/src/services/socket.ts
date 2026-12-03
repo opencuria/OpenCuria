@@ -2,28 +2,12 @@
 import { FileTransferError } from '@opencuria/client/files'
 import { RealtimeClient } from '@opencuria/client/realtime'
 import { RealtimeFileRequests } from '@opencuria/client/realtimeFiles'
-import type {
-  FileListResult,
-  FileFindResult,
-  WorkspaceDiskUsage,
-} from '@opencuria/client/types/workspaces'
+import type { FileListResult, FileFindResult } from '@opencuria/client/types/workspaces'
+import type { ServerEvents } from '@opencuria/chat-core/generated/realtimeFrontend'
 import { ref } from 'vue'
 import { accessToken } from '@/lib/storedSession'
 import { getConfig } from './config'
 import { getApiClient } from './api'
-import type { ProcessRemovedEvent, ProcessStatusChangedEvent } from '@/types'
-import type {
-  HarnessPartUpdatedEvent,
-  HarnessPermissionRequiredEvent,
-  HarnessQuestionRequiredEvent,
-  HarnessScheduledMessagesEvent,
-  HarnessSessionStatusEvent,
-  HarnessSessionSummaryEvent,
-  HarnessSteerQueueEvent,
-  HarnessSubtaskFinishedEvent,
-  HarnessSubtaskStartedEvent,
-  HarnessTodoUpdatedEvent,
-} from '@opencuria/chat-core/harness'
 
 export const isConnected = ref(false)
 let client: RealtimeClient | null = null
@@ -72,125 +56,6 @@ function handleVisibilityChange(): void {
   if (document.visibilityState === 'visible' && client && !client.isConnected) client.connect()
 }
 
-// ---------------------------------------------------------------------------
-// Event callback types
-// ---------------------------------------------------------------------------
-
-/** @internal Exported for its tests. */
-export interface WorkspaceStatusEvent {
-  workspace_id: string
-  status: string
-  task_id?: string
-  credentials_present?: boolean
-}
-
-/** @internal Exported for its tests. */
-export interface WorkspaceDiskUsageEvent {
-  workspace_id: string
-  disk_usage: WorkspaceDiskUsage
-}
-
-/** @internal Exported for its tests. */
-export interface WorkspaceOperationEvent {
-  workspace_id: string
-  active_operation: string | null
-  intervention_required?: boolean
-  lifecycle_diagnostic?: string
-}
-
-/** @internal Exported for its tests. */
-export interface WorkspaceErrorEvent {
-  workspace_id: string
-  task_id: string
-  error: string
-}
-
-/** @internal Exported for its tests. */
-export interface TerminalStartedEvent {
-  workspace_id: string
-  terminal_id: string
-  task_id: string
-}
-
-/** @internal Exported for its tests. */
-export interface TerminalOutputEvent {
-  workspace_id: string
-  terminal_id: string
-  data: string // base64-encoded bytes
-}
-
-/** @internal Exported for its tests. */
-export interface TerminalClosedEvent {
-  workspace_id: string
-  terminal_id: string
-  /** Why the server ended it, e.g. `idle` or `evicted`. */
-  reason?: string
-}
-
-/** @internal Exported for its tests. */
-export interface DesktopStartedEvent {
-  workspace_id: string
-  task_id: string
-  proxy_url: string
-  computer_use_active?: boolean
-}
-
-/** @internal Exported for its tests. */
-export interface DesktopStoppedEvent {
-  workspace_id: string
-  task_id: string
-}
-
-/** @internal Exported for its tests. */
-export interface DesktopViewerReleasedEvent {
-  workspace_id: string
-  task_id: string
-  computer_use_active: boolean
-}
-
-/** @internal Exported for its tests. */
-export interface RunnerOfflineEvent {
-  workspace_id: string
-  runner_id: string
-}
-
-/** @internal Exported for its tests. */
-export interface RunnerOnlineEvent {
-  workspace_id: string
-  runner_id: string
-}
-
-// Event name → payload type mapping
-interface EventMap {
-  'workspace:status_changed': WorkspaceStatusEvent
-  'workspace:operation_changed': WorkspaceOperationEvent
-  'workspace:disk_usage_changed': WorkspaceDiskUsageEvent
-  'workspace:error': WorkspaceErrorEvent
-  'harness.part_updated': HarnessPartUpdatedEvent
-  'harness.permission_required': HarnessPermissionRequiredEvent
-  'harness.question_required': HarnessQuestionRequiredEvent
-  'harness.session_status': HarnessSessionStatusEvent
-  'harness.session_summary': HarnessSessionSummaryEvent
-  'harness.conversations_changed': { workspace_id: string }
-  'harness.todo_updated': HarnessTodoUpdatedEvent
-  'harness.steer_queue': HarnessSteerQueueEvent
-  'harness.scheduled_messages': HarnessScheduledMessagesEvent
-  'harness.subtask_started': HarnessSubtaskStartedEvent
-  'harness.subtask_finished': HarnessSubtaskFinishedEvent
-  'terminal:started': TerminalStartedEvent
-  'terminal:output': TerminalOutputEvent
-  'terminal:closed': TerminalClosedEvent
-  'desktop:started': DesktopStartedEvent
-  'desktop:stopped': DesktopStoppedEvent
-  'desktop:viewer_released': DesktopViewerReleasedEvent
-  'runner:offline': RunnerOfflineEvent
-  'runner:online': RunnerOnlineEvent
-  'process:status_changed': ProcessStatusChangedEvent
-  'process:removed': ProcessRemovedEvent
-}
-
-type EventName = keyof EventMap
-
 /** Connect the shared transport and resume it when the browser tab becomes visible. */
 export function connect(): void {
   document.addEventListener('visibilitychange', handleVisibilityChange)
@@ -216,12 +81,12 @@ export function getConnectionId(): string | null {
   return client?.connectionId ?? null
 }
 
-/** Register a typed frontend event listener. */
-export function onEvent<E extends EventName>(
+/** Register a listener for a server event of the realtime contract. */
+export function onEvent<E extends keyof ServerEvents>(
   event: E,
-  callback: (data: EventMap[E]) => void,
+  callback: (data: ServerEvents[E]) => void,
 ): () => void {
-  return getClient().on(event, callback as (data: unknown) => void)
+  return getClient().on(event, callback)
 }
 
 /** Refresh mounted views after an ordinary transport reconnection. */

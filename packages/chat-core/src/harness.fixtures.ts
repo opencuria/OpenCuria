@@ -2,10 +2,7 @@
  * Complete harness REST values for tests;
  * each test overrides what it checks.
  */
-import type { components } from "./generated/openapi";
-import type { HarnessSession } from "./harness";
-
-type ScheduledMessage = components["schemas"]["HarnessScheduledMessageOut"];
+import type { HarnessScheduledMessage, HarnessSession } from "./harness";
 
 const AT = "2026-01-01T00:00:00Z";
 
@@ -38,10 +35,10 @@ export function buildHarnessSession(
   };
 }
 
-/** @internal Test fixture: a scheduled message as the REST API returns it. */
+/** @internal Test fixture: a scheduled message as REST and realtime carry it. */
 export function buildScheduledMessage(
-  overrides: Partial<ScheduledMessage> = {},
-): ScheduledMessage {
+  overrides: Partial<HarnessScheduledMessage> = {},
+): HarnessScheduledMessage {
   return {
     id: "scheduled-1",
     session_id: "session-1",

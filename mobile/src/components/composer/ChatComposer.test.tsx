@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react-native";
 import { ChatComposer } from "./ChatComposer";
 import { ThemeProvider } from "../../ui/theme";
+import { buildScheduledMessage } from "@opencuria/chat-core/harness.fixtures";
 
 jest.mock("lucide-react-native", () => {
   const React = require("react");
@@ -398,14 +399,12 @@ describe("ChatComposer steering and send later", () => {
   const soon = new Date();
   soon.setDate(soon.getDate() + 3);
   soon.setHours(9, 0, 0, 0);
-  const scheduled = {
+  const scheduled = buildScheduledMessage({
     id: "later-1",
-    session_id: "session-1",
     content: "Check the deploy",
     send_at: soon.toISOString(),
-    status: "pending" as const,
     created_at: new Date().toISOString(),
-  };
+  });
 
   function queue(
     overrides: Partial<

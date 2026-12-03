@@ -13,20 +13,3 @@ export interface FileNode {
   children?: FileNode[]
   isExpanded?: boolean
 }
-
-// --- Background processes ---
-
-export interface ProcessStatusChangedEvent {
-  workspace_id: string
-  process_id: string
-  status: string
-  exit_code: number | null
-  pid: number | null
-  log_path?: string
-  run_count?: number
-}
-
-export interface ProcessRemovedEvent {
-  workspace_id: string
-  process_id: string
-}

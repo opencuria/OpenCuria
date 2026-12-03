@@ -26,6 +26,8 @@
     "lint:fix": "npm run lint:fix --workspaces && npm run format",
     "generate:openapi": "node scripts/contracts/openapi_types.mjs",
     "check:openapi": "node scripts/contracts/openapi_types.mjs --check",
+    "generate:realtime": "node scripts/contracts/realtime_types.mjs",
+    "check:realtime": "node scripts/contracts/realtime_types.mjs --check",
     "postinstall": "patch-package --error-on-fail"
   },
   "devDependencies": {

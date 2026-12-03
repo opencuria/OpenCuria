@@ -1,79 +1,9 @@
 import { io, type Socket } from "socket.io-client";
 import { FileTransferError } from "./files";
 import type {
-  HarnessPartUpdatedEvent,
-  HarnessPermissionRequiredEvent,
-  HarnessPermissionResolvedEvent,
-  HarnessQuestionRequiredEvent,
-  HarnessQuestionResolvedEvent,
-  HarnessScheduledMessagesEvent,
-  HarnessSessionStatusEvent,
-  HarnessSessionSummaryEvent,
-  HarnessSteerQueueEvent,
-  HarnessSubtaskFinishedEvent,
-  HarnessSubtaskStartedEvent,
-  HarnessTodoUpdatedEvent,
-} from "@opencuria/chat-core/harness";
-import type { FileFindResultEvent, FileListResult } from "./types/workspaces";
-
-export interface RealtimeEventMap {
-  "workspace:status_changed": {
-    workspace_id: string;
-    status: string;
-    [key: string]: unknown;
-  };
-  "workspace:operation_changed": {
-    workspace_id: string;
-    active_operation: string | null;
-    [key: string]: unknown;
-  };
-  "workspace:error": { workspace_id: string; task_id: string; error: string };
-  "harness.part_updated": HarnessPartUpdatedEvent;
-  "harness.permission_required": HarnessPermissionRequiredEvent;
-  "harness.permission_resolved": HarnessPermissionResolvedEvent;
-  "harness.question_required": HarnessQuestionRequiredEvent;
-  "harness.question_resolved": HarnessQuestionResolvedEvent;
-  "harness.session_status": HarnessSessionStatusEvent;
-  "harness.session_summary": HarnessSessionSummaryEvent;
-  "harness.conversations_changed": { workspace_id: string };
-  "harness.steer_queue": HarnessSteerQueueEvent;
-  "harness.scheduled_messages": HarnessScheduledMessagesEvent;
-  "harness.todo_updated": HarnessTodoUpdatedEvent;
-  "harness.subtask_started": HarnessSubtaskStartedEvent;
-  "harness.subtask_finished": HarnessSubtaskFinishedEvent;
-  "files:list_result": FileListResult;
-  "files:find_result": FileFindResultEvent;
-  "terminal:started": {
-    workspace_id: string;
-    terminal_id: string;
-    task_id?: string;
-  };
-  /** `data` is base64 encoded PTY output. */
-  "terminal:output": {
-    workspace_id: string;
-    terminal_id: string;
-    data: string;
-  };
-  /** `reason` is `idle`, `evicted`, `detached`, `closed` or `exited`. */
-  "terminal:closed": {
-    workspace_id: string;
-    terminal_id: string;
-    reason?: string;
-  };
-  /** Desktop summaries never convey this client's own viewer lease. */
-  "desktop:started": {
-    workspace_id: string;
-    task_id: string;
-    proxy_url: string;
-    computer_use_active?: boolean;
-  };
-  "desktop:stopped": { workspace_id: string; task_id: string };
-  "desktop:viewer_released": {
-    workspace_id: string;
-    task_id: string;
-    computer_use_active: boolean;
-  };
-}
+  ClientEvents,
+  ServerEvents,
+} from "@opencuria/chat-core/generated/realtimeFrontend";
 
 type SocketAuth = (callback: (data: Record<string, string>) => void) => void;
 
@@ -122,7 +52,7 @@ export interface RealtimeRequestPort {
   connected(): boolean;
   /** Reconnect now if Socket.IO stopped retrying, as after a refused handshake. */
   revive(): void;
-  emit(event: string, payload: unknown): void;
+  emit<E extends keyof ClientEvents>(event: E, payload: ClientEvents[E]): void;
   /** Join a workspace room until released; a release after a context change is a no-op. */
   holdWorkspace(workspaceId: string): () => void;
   /** Server events of the current transport. */
@@ -250,14 +180,15 @@ export class RealtimeClient {
     }
   }
 
-  on<E extends keyof RealtimeEventMap>(
+  /** Server events of the realtime contract, plus Socket.IO's own events. */
+  on<E extends keyof ServerEvents>(
     event: E,
-    callback: (data: RealtimeEventMap[E]) => void,
+    callback: (data: ServerEvents[E]) => void,
   ): () => void;
   on<E extends string>(
     event: E,
     callback: (
-      data: E extends keyof RealtimeEventMap ? RealtimeEventMap[E] : unknown,
+      data: E extends keyof ServerEvents ? ServerEvents[E] : unknown,
     ) => void,
   ): () => void;
   on(event: string, callback: (data: unknown) => void): () => void {
@@ -306,7 +237,10 @@ export class RealtimeClient {
   }
 
   /** Send a frontend command through the current transport, if it exists. */
-  emit(event: string, payload: unknown): boolean {
+  emit<E extends keyof ClientEvents>(
+    event: E,
+    payload: ClientEvents[E],
+  ): boolean {
     this.assertNotDisposed();
     if (!this.socket) return false;
     this.socket.emit(event, payload);
@@ -500,7 +434,10 @@ export class RealtimeClient {
     };
   }
 
-  private emitRoom(event: string, workspaceId: string): void {
+  private emitRoom(
+    event: "frontend:subscribe_workspace" | "frontend:unsubscribe_workspace",
+    workspaceId: string,
+  ): void {
     if (this.socket?.connected)
       this.socket.emit(event, { workspace_id: workspaceId });
   }

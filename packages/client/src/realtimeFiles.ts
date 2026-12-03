@@ -95,8 +95,14 @@ export class RealtimeFileRequests {
       "find",
       workspaceId,
       query,
-      "frontend:files_find",
-      { query, limit },
+      (requestId) => {
+        this.port.emit("frontend:files_find", {
+          workspace_id: workspaceId,
+          request_id: requestId,
+          query,
+          limit,
+        });
+      },
       signal,
     );
     return {
@@ -116,12 +122,17 @@ export class RealtimeFileRequests {
     signal?: AbortSignal,
   ): Promise<FileListResult> {
     const wantedPath = path || "/workspace";
-    return this.request(
+    return this.request<FileListResult>(
       "list",
       workspaceId,
       wantedPath,
-      "frontend:files_list",
-      { path: wantedPath },
+      (requestId) => {
+        this.port.emit("frontend:files_list", {
+          workspace_id: workspaceId,
+          request_id: requestId,
+          path: wantedPath,
+        });
+      },
       signal,
     );
   }
@@ -130,8 +141,7 @@ export class RealtimeFileRequests {
     kind: FileRequestKind,
     workspaceId: string,
     path: string,
-    requestEvent: string,
-    extra: Record<string, unknown>,
+    emitRequest: (requestId: string) => void,
     signal?: AbortSignal,
   ): Promise<T> {
     this.port.ensureContext();
@@ -171,12 +181,9 @@ export class RealtimeFileRequests {
       }
       // Holding the room joined it before this request; while disconnected,
       // the connect handler joins and then sends.
-      const send = () =>
-        this.port.emit(requestEvent, {
-          workspace_id: workspaceId,
-          request_id: requestId,
-          ...extra,
-        });
+      const send = () => {
+        emitRequest(requestId);
+      };
       if (this.port.connected()) {
         send();
       } else {

@@ -152,7 +152,7 @@ export function useHarnessEvents(workspaceId: () => string) {
       onEvent('harness.permission_required', (data) => {
         if (data.workspace_id === workspaceId()) {
           if (!data.request_id) return
-          if (data.decision) {
+          if ('decision' in data) {
             harness.handlePermissionResolved(data.request_id, data.decision)
             return
           }

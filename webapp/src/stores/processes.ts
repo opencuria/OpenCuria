@@ -9,22 +9,14 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
-import type { ProcessRemovedEvent, ProcessStatusChangedEvent } from '@/types'
+import type {
+  ProcessRemoved,
+  ProcessStatusChanged,
+} from '@opencuria/chat-core/generated/realtimeFrontend'
 import type { WorkspaceProcess } from '@opencuria/client/types/workspaces'
 import * as workspacesApi from '@/services/workspaces.api'
 import { useWorkspaceStore } from './workspaces'
 import { useNotificationStore } from './notifications'
-
-const PROCESS_STATUSES: readonly string[] = [
-  'running',
-  'exited',
-  'killed',
-  'failed',
-] satisfies WorkspaceProcess['status'][]
-
-function isProcessStatus(value: string): value is WorkspaceProcess['status'] {
-  return PROCESS_STATUSES.includes(value)
-}
 
 export const useProcessesStore = defineStore('processes', () => {
   // --- State ---
@@ -288,15 +280,14 @@ export const useProcessesStore = defineStore('processes', () => {
    * Updates the matching entry in place; if unknown locally and the event
    * signals a running process, refetch the list to pick it up.
    */
-  async function handleStatusChanged(event: ProcessStatusChangedEvent): Promise<void> {
+  async function handleStatusChanged(event: ProcessStatusChanged): Promise<void> {
     const list = processesByWorkspace.value[event.workspace_id]
     if (!list) return
     const idx = list.findIndex((p) => p.id === event.process_id)
     if (idx >= 0) {
       recordProcessMutation(event.workspace_id, event.process_id)
       const current = list[idx]!
-      // The realtime event names the status as text; keep known states only.
-      const nextStatus = isProcessStatus(event.status) ? event.status : current.status
+      const nextStatus = event.status
       const next = {
         ...current,
         status: nextStatus,
@@ -328,7 +319,7 @@ export const useProcessesStore = defineStore('processes', () => {
   }
 
   /** Apply a `process:removed` push event — drop the entry locally. */
-  function handleRemoved(event: ProcessRemovedEvent): void {
+  function handleRemoved(event: ProcessRemoved): void {
     removeFromList(event.workspace_id, event.process_id)
   }
 
