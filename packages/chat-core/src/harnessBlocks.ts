@@ -31,13 +31,16 @@ const PATCHED_FILE_TOOLS = new Set(["edit", "write"]);
  */
 export function isQuestionToolPart(part: HarnessPart): boolean {
   if (part.type !== "tool") return false;
+  return questionToolName(part).toLowerCase() === "question";
+}
+
+/** The tool name: the input's, the resolved one, else a light row's display. */
+function questionToolName(part: HarnessPart): string {
+  const inputTool = part.input?.["tool"];
+  if (inputTool) return typeof inputTool === "string" ? inputTool : "";
   const projectedTool =
     part.detail_loaded === false ? part.display?.tool : undefined;
-  return (
-    String(
-      part.input?.["tool"] || resolveToolName(part) || projectedTool || "",
-    ).toLowerCase() === "question"
-  );
+  return resolveToolName(part) || (projectedTool ?? "");
 }
 
 /** True while the question is still open (no answers yet). */
@@ -110,7 +113,7 @@ function isStandaloneWork(part: HarnessPart): boolean {
 function patchCallIds(parts: HarnessPart[]): Set<string> {
   const ids = new Set<string>();
   for (const part of parts) {
-    const callId = (part.call_id || "").trim();
+    const callId = (part.call_id ?? "").trim();
     if (part.type === "patch" && callId) ids.add(callId);
   }
   return ids;
@@ -124,7 +127,7 @@ function isPatchedFileTool(
   if (part.type !== "tool" || part.state === "error") return false;
   const tool = resolveToolName(part).toLowerCase();
   if (!PATCHED_FILE_TOOLS.has(tool)) return false;
-  const callId = (part.call_id || "").trim();
+  const callId = (part.call_id ?? "").trim();
   return Boolean(callId) && patchedCalls.has(callId);
 }
 
@@ -156,54 +159,49 @@ export function buildRenderBlocks(parts: HarnessPart[]): RenderBlock[] {
   let run: HarnessPart[] = [];
 
   function flushRun(): void {
-    if (run.length === 0) return;
-    if (run.length >= 2) {
-      blocks.push({ kind: "group", parts: [...run] });
-    } else {
-      blocks.push({ kind: "single", part: run[0]! });
-    }
+    const [only, ...more] = run;
+    if (!only) return;
+    blocks.push(
+      more.length
+        ? { kind: "group", parts: [...run] }
+        : { kind: "single", part: only },
+    );
     run = [];
   }
 
   for (const part of visibleTimelineParts(parts)) {
-    if (isQuestionToolPart(part)) {
-      // Answered/skipped/failed: compact Q/A card on patch level.
-      flushRun();
-      blocks.push({ kind: "card", part });
-      continue;
-    }
-    if (part.type === "text") {
-      flushRun();
-      blocks.push({ kind: "text", part });
-      continue;
-    }
-    if (part.type === "compaction") {
-      flushRun();
-      blocks.push({ kind: "compaction", part });
-      continue;
-    }
-    if (part.type === "steer") {
-      // A user message sent while the agent ran: breaks tool runs so the
-      // work before and after it never merges into one group.
-      flushRun();
-      if (part.output) blocks.push({ kind: "steer", part });
-      continue;
-    }
-    if (isStandaloneWork(part)) {
-      flushRun();
-      blocks.push({ kind: "single", part });
-      continue;
-    }
-    if (isWorkItem(part)) {
+    const kind = blockKindOf(part);
+    if (kind === "work") {
       run.push(part);
       continue;
     }
     flushRun();
-    blocks.push({ kind: "card", part });
+    // A steer without text shows nothing, but still breaks the run.
+    if (kind !== "steer" || part.output) blocks.push({ kind, part });
   }
 
   flushRun();
   return blocks;
+}
+
+/**
+ * How a visible part renders. Answered/skipped/failed questions are compact
+ * Q/A cards on patch level. A steer is a user message sent while the agent
+ * ran: it breaks tool runs so the work before and after it never merges
+ * into one group. Groupable work joins the current run.
+ */
+function blockKindOf(
+  part: HarnessPart,
+): Exclude<RenderBlock["kind"], "group"> | "work" {
+  if (isQuestionToolPart(part)) return "card";
+  if (
+    part.type === "text" ||
+    part.type === "compaction" ||
+    part.type === "steer"
+  )
+    return part.type;
+  if (isStandaloneWork(part)) return "single";
+  return isWorkItem(part) ? "work" : "card";
 }
 
 /** Blocks that always stay visible outside "Worked for" and split its slices. */
@@ -275,23 +273,16 @@ function wrapWorkSlice<Block extends { kind: string }>(
   isWorkBlock: (block: Block) => boolean,
 ): (Block | WorkedForBlock<Block>)[] {
   let lastWork = -1;
-  for (let index = 0; index < blocks.length; index += 1) {
-    if (isWorkBlock(blocks[index]!)) lastWork = index;
-  }
+  blocks.forEach((block, index) => {
+    if (isWorkBlock(block)) lastWork = index;
+  });
   if (lastWork === -1) return blocks;
-  let start = -1;
-  for (let index = 0; index <= lastWork; index += 1) {
-    const block = blocks[index]!;
-    if (block.kind === "text" || isWorkBlock(block)) {
-      start = index;
-      break;
-    }
-  }
-  // Work exists but no text/work response precedes it (only leading
-  // compaction): wrap from the first work block itself.
-  if (start === -1) start = lastWork;
+  // The first text/work response; at the latest the last work block itself
+  // (a leading compaction divider stays outside).
+  const start = blocks.findIndex(
+    (block) => block.kind === "text" || isWorkBlock(block),
+  );
   const inner = blocks.slice(start, lastWork + 1);
-  if (inner.length === 0) return blocks;
   const shell: WorkedForBlock<Block> = { kind: "workedFor", blocks: inner };
   return [...blocks.slice(0, start), shell, ...blocks.slice(lastWork + 1)];
 }
@@ -311,20 +302,30 @@ function reuseBlock(
     return sameParts(previous.parts, next.parts) ? previous : next;
   }
   if (previous?.kind === "workedFor" && next.kind === "workedFor") {
-    const blocks = reuseBlocks(previous.blocks, next.blocks);
-    return blocks === previous.blocks
-      ? previous
-      : { kind: "workedFor", blocks };
+    return reuseWorkedFor(previous, next);
   }
-  if (
-    previous?.kind === next.kind &&
+  return previous && samePart(previous, next) ? previous : next;
+}
+
+function reuseWorkedFor(
+  previous: WorkedForRenderBlock,
+  next: WorkedForRenderBlock,
+): WorkedForRenderBlock {
+  const blocks = reuseBlocks(previous.blocks, next.blocks);
+  return blocks === previous.blocks ? previous : { kind: "workedFor", blocks };
+}
+
+/** Single-part blocks of the same kind showing the same part object. */
+function samePart(
+  previous: MessageRenderBlock,
+  next: MessageRenderBlock,
+): boolean {
+  return (
+    previous.kind === next.kind &&
     "part" in previous &&
     "part" in next &&
     previous.part === next.part
-  ) {
-    return previous;
-  }
-  return next;
+  );
 }
 
 /** Keep each block whose kind and part references match the same position. */

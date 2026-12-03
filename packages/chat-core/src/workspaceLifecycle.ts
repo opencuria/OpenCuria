@@ -12,8 +12,8 @@ export interface WorkspaceLifecycleInput {
   intervention_required?: boolean;
   credentials_present?: boolean;
   has_active_session?: boolean;
-  base_image?: unknown | null;
-  pending_base_image?: unknown | null;
+  base_image?: unknown;
+  pending_base_image?: unknown;
 }
 
 export interface WorkspaceActionAvailability {
@@ -57,38 +57,69 @@ const OPERATION_LABELS: Record<string, string> = {
 export function isWorkspaceLifecycleBusy(
   workspace: WorkspaceLifecycleInput,
 ): boolean {
-  return Boolean(
-    workspace.active_operation ||
-    workspace.intervention_required ||
-    LIFECYCLE_BUSY_STATUSES.has(workspace.status),
+  return (
+    Boolean(workspace.active_operation) ||
+    workspace.intervention_required === true ||
+    LIFECYCLE_BUSY_STATUSES.has(workspace.status)
   );
 }
+
+/** What the action rules know about a workspace. */
+interface ActionContext {
+  workspace: WorkspaceLifecycleInput;
+  /** No transition runs. */
+  idle: boolean;
+  /** Idle and its runner is online. */
+  reachable: boolean;
+  running: boolean;
+  stopped: boolean;
+  /** Running, stopped or failed. */
+  editable: boolean;
+}
+
+const ACTION_RULES: Record<
+  keyof WorkspaceActionAvailability,
+  (context: ActionContext) => boolean
+> = {
+  start: (c) => c.reachable && c.stopped,
+  stop: (c) => c.reachable && c.running,
+  edit: (c) => c.reachable && c.editable,
+  capture: (c) =>
+    c.reachable &&
+    (c.running || (c.stopped && !c.workspace.credentials_present)),
+  reset: (c) =>
+    c.reachable &&
+    c.editable &&
+    (Boolean(c.workspace.base_image) ||
+      Boolean(c.workspace.pending_base_image)),
+  // Removal can be durably queued while the runner is offline.
+  remove: (c) =>
+    c.idle && (c.editable || c.workspace.status === "delete_failed"),
+};
 
 /** Shared list/detail controls; the server remains authoritative for admission. */
 export function getWorkspaceActionAvailability(
   workspace: WorkspaceLifecycleInput,
   transitioning = false,
 ): WorkspaceActionAvailability {
-  const busy = transitioning || isWorkspaceLifecycleBusy(workspace);
-  const online = workspace.runner_online;
+  const idle = !transitioning && !isWorkspaceLifecycleBusy(workspace);
   const running = workspace.status === "running";
   const stopped = workspace.status === "stopped";
-  const editable = running || stopped || workspace.status === "failed";
+  const context: ActionContext = {
+    workspace,
+    idle,
+    reachable: idle && workspace.runner_online,
+    running,
+    stopped,
+    editable: running || stopped || workspace.status === "failed",
+  };
   return {
-    start: !busy && online && stopped,
-    stop: !busy && online && running,
-    edit: !busy && online && editable,
-    capture:
-      !busy &&
-      online &&
-      (running || (stopped && !workspace.credentials_present)),
-    reset:
-      !busy &&
-      online &&
-      editable &&
-      !!(workspace.base_image || workspace.pending_base_image),
-    // Removal can be durably queued while the runner is offline.
-    remove: !busy && (editable || workspace.status === "delete_failed"),
+    start: ACTION_RULES.start(context),
+    stop: ACTION_RULES.stop(context),
+    edit: ACTION_RULES.edit(context),
+    capture: ACTION_RULES.capture(context),
+    reset: ACTION_RULES.reset(context),
+    remove: ACTION_RULES.remove(context),
   };
 }
 
@@ -151,9 +182,9 @@ export function formatMinutesAsDuration(
   minutes: number | null | undefined,
 ): string {
   if (minutes == null) return "Disabled";
-  if (minutes < 60) return `${minutes} min`;
-  if (minutes % 1440 === 0) return `${minutes / 1440}d`;
-  if (minutes % 60 === 0) return `${minutes / 60}h`;
+  if (minutes < 60) return `${String(minutes)} min`;
+  if (minutes % 1440 === 0) return `${String(minutes / 1440)}d`;
+  if (minutes % 60 === 0) return `${String(minutes / 60)}h`;
   const hours = Math.floor(minutes / 60);
-  return `${hours}h ${minutes % 60}m`;
+  return `${String(hours)}h ${String(minutes % 60)}m`;
 }

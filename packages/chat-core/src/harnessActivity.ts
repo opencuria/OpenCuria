@@ -35,7 +35,7 @@ export type ActivityMessageBlock =
 
 /** Lower-case tool id, including the projection of detail-less parts. */
 function toolKey(part: HarnessPart): string {
-  return (resolveToolName(part) || String(part.display?.tool ?? ""))
+  return (resolveToolName(part) || (part.display?.tool ?? ""))
     .trim()
     .toLowerCase();
 }
@@ -111,21 +111,25 @@ export interface TodoAnchor {
  * history) fall back to the end of the latest assistant message.
  */
 export function findTodoAnchor(messages: HarnessMessage[]): TodoAnchor | null {
-  let latestAssistant: string | null = null;
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index]!;
-    if (message.role !== "assistant") continue;
-    latestAssistant ??= message.id;
-    let anchor: HarnessPart | null = null;
-    for (const part of message.parts ?? []) {
-      if (!isTodoToolPart(part) || part.state === "error") continue;
-      if (!anchor || (part.position ?? 0) >= (anchor.position ?? 0)) {
-        anchor = part;
-      }
-    }
+  const answers = messages.filter((message) => message.role === "assistant");
+  for (const message of [...answers].reverse()) {
+    const anchor = latestTodoCall(message);
     if (anchor) return { messageId: message.id, partId: anchor.id };
   }
-  return latestAssistant ? { messageId: latestAssistant, partId: null } : null;
+  const latest = answers[answers.length - 1];
+  return latest ? { messageId: latest.id, partId: null } : null;
+}
+
+/** The message's latest `todowrite` call that did not fail. */
+function latestTodoCall(message: HarnessMessage): HarnessPart | null {
+  let anchor: HarnessPart | null = null;
+  for (const part of message.parts) {
+    if (!isTodoToolPart(part) || part.state === "error") continue;
+    if (!anchor || (part.position ?? 0) >= (anchor.position ?? 0)) {
+      anchor = part;
+    }
+  }
+  return anchor;
 }
 
 type ActivityCategory =
@@ -137,21 +141,24 @@ type ActivityCategory =
   | "todo"
   | "other";
 
-const SEARCH_TOOLS = new Set(["grep", "glob", "list", "websearch"]);
-const EDIT_TOOLS = new Set(["edit", "write"]);
+const TOOL_CATEGORIES = new Map<string, ActivityCategory>([
+  ["read", "read"],
+  ["grep", "search"],
+  ["glob", "search"],
+  ["list", "search"],
+  ["websearch", "search"],
+  ["edit", "edit"],
+  ["write", "edit"],
+  ["bash", "command"],
+  ["todowrite", "todo"],
+]);
 
 function activityCategory(part: HarnessPart): ActivityCategory | null {
   if (part.type === "reasoning" || part.type === "compaction") return null;
   if (part.type === "patch") return "edit";
   if (part.type === "subtask" || isTaskToolPart(part)) return "task";
   if (part.type !== "tool") return "other";
-  const tool = toolKey(part);
-  if (tool === "read") return "read";
-  if (SEARCH_TOOLS.has(tool)) return "search";
-  if (EDIT_TOOLS.has(tool)) return "edit";
-  if (tool === "bash") return "command";
-  if (tool === "todowrite") return "todo";
-  return "other";
+  return TOOL_CATEGORIES.get(toolKey(part)) ?? "other";
 }
 
 /** Past and progressive verb per phrase; the first one titles the summary. */
@@ -165,8 +172,15 @@ const VERBS = {
 } as const;
 
 function count(value: number, singular: string, plural = `${singular}s`) {
-  return `${value} ${value === 1 ? singular : plural}`;
+  return `${String(value)} ${value === 1 ? singular : plural}`;
 }
+
+/** Titles of a run without tool work, past and progressive. */
+const QUIET_TITLES = {
+  thought: ["Thought", "Thinking"],
+  compacted: ["Compacted context", "Compacting context"],
+  worked: ["Worked", "Working"],
+} as const;
 
 export interface ActivitySummary {
   /** Leading verb or label, e.g. "Explored" or "Thought". */
@@ -182,6 +196,23 @@ export function summarizeActivity(parts: HarnessPart[]): ActivitySummary {
   const running = parts.some(
     (part) => part.state === "running" || part.state === "pending",
   );
+  const tense = running ? 1 : 0;
+  const [first, ...rest] = activityPhrases(categoryCounts(parts));
+  if (!first) return { title: quietTitle(parts)[tense], detail: "", running };
+  const failed = parts.filter((part) => part.state === "error").length;
+  const detail = [
+    first[1],
+    ...rest.map(([key, text]) =>
+      key === "other" ? text : `${VERBS[key][0].toLowerCase()} ${text}`,
+    ),
+    ...(failed ? [`${String(failed)} failed`] : []),
+  ].join(", ");
+  return { title: VERBS[first[0]][tense], detail, running };
+}
+
+function categoryCounts(
+  parts: HarnessPart[],
+): Record<ActivityCategory, number> {
   const counts: Record<ActivityCategory, number> = {
     read: 0,
     search: 0,
@@ -191,12 +222,17 @@ export function summarizeActivity(parts: HarnessPart[]): ActivitySummary {
     todo: 0,
     other: 0,
   };
-  let failed = 0;
   for (const part of parts) {
     const category = activityCategory(part);
     if (category) counts[category] += 1;
-    if (part.state === "error") failed += 1;
   }
+  return counts;
+}
+
+/** The phrases of a summary in display order, each with its verb key. */
+function activityPhrases(
+  counts: Record<ActivityCategory, number>,
+): [keyof typeof VERBS, string][] {
   const explored = [
     counts.read ? count(counts.read, "file") : "",
     counts.search ? count(counts.search, "search", "searches") : "",
@@ -216,24 +252,13 @@ export function summarizeActivity(parts: HarnessPart[]): ActivitySummary {
       count(counts.other, phrases.length ? "other tool" : "tool"),
     ]);
   }
-  const tense = running ? 1 : 0;
-  const [first, ...rest] = phrases;
-  if (!first) {
-    const thought = parts.some((part) => part.type === "reasoning");
-    const compacted = parts.some((part) => part.type === "compaction");
-    const title = thought
-      ? ["Thought", "Thinking"][tense]!
-      : compacted
-        ? ["Compacted context", "Compacting context"][tense]!
-        : ["Worked", "Working"][tense]!;
-    return { title, detail: "", running };
-  }
-  const detail = [
-    first[1],
-    ...rest.map(([key, text]) =>
-      key === "other" ? text : `${VERBS[key][0].toLowerCase()} ${text}`,
-    ),
-    ...(failed ? [`${failed} failed`] : []),
-  ].join(", ");
-  return { title: VERBS[first[0]][tense], detail, running };
+  return phrases;
+}
+
+function quietTitle(parts: HarnessPart[]): readonly [string, string] {
+  if (parts.some((part) => part.type === "reasoning"))
+    return QUIET_TITLES.thought;
+  if (parts.some((part) => part.type === "compaction"))
+    return QUIET_TITLES.compacted;
+  return QUIET_TITLES.worked;
 }

@@ -1,4 +1,5 @@
 import type { HarnessConversation } from "./harness";
+import { nonEmpty } from "./text";
 
 /** Fields needed for navigation, independent of either client's full DTO. */
 export interface ConversationWorkspace {
@@ -37,7 +38,7 @@ const HIDDEN_WORKSPACE_STATUSES = new Set<string>([
  * Display title for a conversation row (fallback when the session has no title yet).
  */
 export function conversationTitle(conversation: HarnessConversation): string {
-  return conversation.title?.trim() || "New chat";
+  return conversation.title.trim() || "New chat";
 }
 
 /**
@@ -47,14 +48,14 @@ export function formatTimeAgo(isoString: string, now = Date.now()): string {
   const diff = now - new Date(isoString).getTime();
   const minutes = Math.floor(diff / 60000);
   if (minutes < 1) return "now";
-  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 60) return `${String(minutes)}m`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
+  if (hours < 24) return `${String(hours)}h`;
   const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d`;
+  if (days < 7) return `${String(days)}d`;
   const weeks = Math.floor(days / 7);
-  if (weeks < 52) return `${weeks}w`;
-  return `${Math.floor(days / 365)}y`;
+  if (weeks < 52) return `${String(weeks)}w`;
+  return `${String(Math.floor(days / 365))}y`;
 }
 
 /**
@@ -89,7 +90,7 @@ export function extractActionRequired(
   conversations: HarnessConversation[],
 ): HarnessConversation[] {
   return [...conversations]
-    .filter((conversation) => Boolean(conversation.needs_attention))
+    .filter((conversation) => conversation.needs_attention)
     .sort(
       (a, b) =>
         new Date(b.last_message_at).getTime() -
@@ -113,12 +114,25 @@ export function extractInboxConversations(
     )
     .sort(
       (a, b) =>
-        Number(Boolean(b.needs_attention)) -
-          Number(Boolean(a.needs_attention)) ||
+        Number(b.needs_attention) - Number(a.needs_attention) ||
         new Date(b.last_message_at).getTime() -
           new Date(a.last_message_at).getTime() ||
         a.session_id.localeCompare(b.session_id),
     );
+}
+
+/** The workspace's name, else the one its chats carry, else a short id. */
+function workspaceGroupName(
+  workspace: ConversationWorkspace,
+  conversations: readonly HarnessConversation[],
+): string {
+  const shown = conversations
+    .find((row) => row.workspace_id === workspace.id)
+    ?.workspace_name.trim();
+  return (
+    workspace.name.trim() ||
+    (nonEmpty(shown) ?? `Workspace ${workspace.id.slice(0, 8)}`)
+  );
 }
 
 /**
@@ -136,12 +150,7 @@ export function groupConversationsByWorkspace<W extends ConversationWorkspace>(
       continue;
     groups.set(workspace.id, {
       workspaceId: workspace.id,
-      name:
-        workspace.name.trim() ||
-        conversations
-          .find((row) => row.workspace_id === workspace.id)
-          ?.workspace_name.trim() ||
-        `Workspace ${workspace.id.slice(0, 8)}`,
+      name: workspaceGroupName(workspace, conversations),
       workspace,
       online: isLiveWorkspace(workspace),
       conversations: [],
