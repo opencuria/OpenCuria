@@ -38,9 +38,11 @@ from apps.plugins.services.serialization import (
 )
 from apps.plugins.services.validation import (
     McpServerValues,
+    Payload,
     RequirementLink,
     SkillValues,
     assert_unique_slugs,
+    is_payload,
     normalize_mcp_payload,
     normalize_skill_payload,
     normalize_slug,
@@ -114,7 +116,7 @@ class _Validated:
     skills: list[SkillValues] | None = None
     mcps: list[McpServerValues] | None = None
     requirements: list[PreparedRequirement] | None = None
-    stored_servers: list[PluginMcpServer] = field(default_factory=list)
+    stored_servers: list[PluginMcpServer] = field(default_factory=list[PluginMcpServer])
 
 
 def _description(value: str) -> str:
@@ -124,14 +126,9 @@ def _description(value: str) -> str:
     return description
 
 
-def _mappings(items: Sequence[object] | None) -> list[dict[str, object]]:
+def _mappings(items: Sequence[object] | None) -> list[Payload]:
     """Return the component entries that are JSON objects (others are empty)."""
-    return [
-        {str(key): value for key, value in item.items()}
-        if isinstance(item, dict)
-        else {}
-        for item in items or []
-    ]
+    return [item if is_payload(item) else {} for item in items or []]
 
 
 def _skills(items: Sequence[object]) -> list[SkillValues]:

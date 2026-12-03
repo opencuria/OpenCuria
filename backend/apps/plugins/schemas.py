@@ -63,7 +63,7 @@ class McpToolPolicy(Schema):
     desktop_tools: list[str] | None = None
     execution_tools: list[str] = Field(default_factory=list)
     omit_tools_from: list[Literal["code_mode", "deferred"]] = Field(
-        default_factory=list
+        default_factory=list[Literal["code_mode", "deferred"]]
     )
     on_run_end: str = ""
     desktop_kind: Literal["mcp", "computeruse"] = "mcp"

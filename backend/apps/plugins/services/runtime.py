@@ -200,14 +200,15 @@ def _plugin_credentials(
 
 def _resources(server: PluginMcpServer) -> PluginResourcesSnapshot:
     desktop = server.resources.get("desktop")
+    if desktop is None:
+        return PluginResourcesSnapshot(desktop=None)
+    activation = desktop.get("activation") if isinstance(desktop, dict) else None
+    # Validation stores one of the two policies; anything else starts with
+    # the server, the default.
     return PluginResourcesSnapshot(
-        desktop=(
-            DesktopResourceSnapshot(
-                activation=server.resources["desktop"].get("activation", "server_start")
-            )
-            if desktop is not None
-            else None
-        ),
+        desktop=DesktopResourceSnapshot(
+            activation="first_tool" if activation == "first_tool" else "server_start"
+        )
     )
 
 
@@ -533,7 +534,7 @@ def resolve_runtime_oauth_credentials(
             for requirement in plugin.requirements
             if requirement.credential_type == "mcp_oauth" and requirement.required
         }
-        connected_keys = set()
+        connected_keys: set[str] = set()
         for server in plugin.mcp_servers:
             if server.auth_type != "oauth":
                 continue

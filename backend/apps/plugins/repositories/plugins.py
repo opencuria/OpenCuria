@@ -85,7 +85,7 @@ def _replace_components(
     by_id = {str(row.id): row for row in existing}
     by_slug = {row.slug: row for row in existing}
     used: set[uuid.UUID] = set()
-    matched = []
+    matched: list[tuple[ComponentValues, _Component | None]] = []
     for item in items:
         row = by_id.get(str(item.get("id") or ""))
         if row is None or row.id in used:

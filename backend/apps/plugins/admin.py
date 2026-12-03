@@ -75,11 +75,11 @@ class PluginAdmin(admin.ModelAdmin[Plugin]):
     search_fields = ["name", "slug", "organization__name"]
     prepopulated_fields = {"slug": ("name",)}
     readonly_fields = ["id", "created_at", "updated_at"]
-    inlines = [
+    inlines = (
         PluginSkillInline,
         PluginMcpServerInline,
         PluginCredentialRequirementInline,
-    ]
+    )
 
     @override
     def has_delete_permission(

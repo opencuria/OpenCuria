@@ -19,6 +19,7 @@ from apps.credentials.services.catalog import (
     seed_credential_services,
 )
 from apps.plugins.bundled import computer_use
+from apps.plugins.models import JsonObject
 from apps.plugins.repositories.catalog import (
     McpServerSeed,
     PluginCatalogRepository,
@@ -28,7 +29,7 @@ from apps.plugins.repositories.catalog import (
 )
 
 #: The workspace desktop starts when the agent first calls one of the tools.
-DESKTOP_ON_FIRST_TOOL = {"desktop": {"activation": "first_tool"}}
+DESKTOP_ON_FIRST_TOOL: JsonObject = {"desktop": {"activation": "first_tool"}}
 
 OPENCURIA_PLUGIN_ID = uuid.UUID("128eb61c-0bc6-4c64-8a1b-2c9dc4e440b6")
 

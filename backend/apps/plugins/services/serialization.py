@@ -26,9 +26,11 @@ from apps.plugins.schemas import (
 class LoadedComponents:
     """A plugin's loaded skills, MCP servers and credential requirements."""
 
-    skills: list[PluginSkill] = field(default_factory=list)
-    mcps: list[PluginMcpServer] = field(default_factory=list)
-    reqs: list[PluginCredentialRequirement] = field(default_factory=list)
+    skills: list[PluginSkill] = field(default_factory=list[PluginSkill])
+    mcps: list[PluginMcpServer] = field(default_factory=list[PluginMcpServer])
+    reqs: list[PluginCredentialRequirement] = field(
+        default_factory=list[PluginCredentialRequirement]
+    )
 
 
 def _skill(skill: PluginSkill) -> SkillPayload:

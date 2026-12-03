@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import asdict, dataclass, field
-from typing import Any
 
 from django.db import transaction
 
 from apps.plugins.models import (
+    JsonObject,
     Plugin,
     PluginCredentialRequirement,
     PluginMcpServer,
@@ -35,16 +35,16 @@ class McpServerSeed:
     name: str
     transport: str
     command: str = ""
-    args: list[str] = field(default_factory=list)
+    args: list[str] = field(default_factory=list[str])
     cwd: str = "/workspace"
-    env: dict[str, str] = field(default_factory=dict)
+    env: dict[str, str] = field(default_factory=dict[str, str])
     url: str = ""
-    headers: dict[str, str] = field(default_factory=dict)
+    headers: dict[str, str] = field(default_factory=dict[str, str])
     auth_type: str = "none"
     oauth_requirement_key: str = ""
-    resources: dict[str, Any] = field(default_factory=dict)
-    tool_policy: dict[str, Any] = field(default_factory=dict)
-    runtime_artifact: dict[str, Any] = field(default_factory=dict)
+    resources: JsonObject = field(default_factory=JsonObject)
+    tool_policy: JsonObject = field(default_factory=JsonObject)
+    runtime_artifact: JsonObject = field(default_factory=JsonObject)
     startup_timeout_seconds: int = 60
     request_timeout_seconds: int = 600
 

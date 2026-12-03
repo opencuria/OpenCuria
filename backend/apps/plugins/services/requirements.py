@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TypedDict
 
@@ -13,7 +13,11 @@ from apps.credentials.services.credentials import CredentialSvc
 from apps.credentials.services.service_definitions import CredentialServiceSvc
 from apps.plugins.models import SCOPE_ORGANIZATION, SCOPE_PERSONAL, Plugin
 from apps.plugins.repositories.plugins import PluginCredentialRequirementRepository
-from apps.plugins.services.validation import Payload, normalize_requirement_key
+from apps.plugins.services.validation import (
+    Payload,
+    is_payload,
+    normalize_requirement_key,
+)
 from common.exceptions import ConflictError
 
 #: The longest secret a plugin requirement may store as a credential.
@@ -94,7 +98,7 @@ class PluginRequirementService:
         seen_keys: set[str] = set()
         seen_services: set[uuid.UUID] = set()
         for raw in raw_requirements:
-            item: Payload = raw if isinstance(raw, Mapping) else {}
+            item: Payload = raw if is_payload(raw) else {}
             key = normalize_requirement_key(str(item.get("key") or ""))
             if key in seen_keys:
                 raise ConflictError(f"Duplicate credential requirement key '{key}'")
@@ -153,7 +157,7 @@ class PluginRequirementService:
             return CredentialServiceSvc().get_service(
                 service_id, org_id=owner.org_id, user=owner.user
             )
-        spec: Payload = new_service if isinstance(new_service, Mapping) else {}
+        spec: Payload = new_service if is_payload(new_service) else {}
         return CredentialServiceSvc().create_secret_service(
             name=str(spec.get("name") or key),
             env_var_name=str(spec.get("env_var_name") or key),

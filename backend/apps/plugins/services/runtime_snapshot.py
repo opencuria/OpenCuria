@@ -101,17 +101,19 @@ class PluginMcpServerSnapshot:
     args: tuple[str, ...] = ()
     cwd: str = "/workspace"
     resources: PluginResourcesSnapshot = field(default_factory=PluginResourcesSnapshot)
-    env: dict[str, str] = field(default_factory=dict)
+    env: dict[str, str] = field(default_factory=dict[str, str])
     url: str = ""
-    headers: dict[str, str] = field(default_factory=dict)
+    headers: dict[str, str] = field(default_factory=dict[str, str])
     auth_type: str = "none"
     oauth_requirement_key: str = ""
     oauth_service_id: uuid.UUID | None = None
     startup_timeout_seconds: int = 30
     request_timeout_seconds: int = 60
-    tool_policy: dict[str, object] = field(default_factory=dict)
-    runtime_artifact: dict[str, object] = field(default_factory=dict)
-    guest_overrides: dict[str, McpServerGuestOverride] = field(default_factory=dict)
+    tool_policy: dict[str, object] = field(default_factory=dict[str, object])
+    runtime_artifact: dict[str, object] = field(default_factory=dict[str, object])
+    guest_overrides: dict[str, McpServerGuestOverride] = field(
+        default_factory=dict[str, McpServerGuestOverride]
+    )
     updated_at: str = ""
 
     def runs_on(self, guest_os: str) -> bool:
@@ -236,10 +238,10 @@ class PreparedPluginRuntime:
 
     snapshot: WorkspacePluginSnapshot
     plaintexts: dict[uuid.UUID, dict[str, str]] = field(
-        default_factory=dict, repr=False
+        default_factory=dict[uuid.UUID, dict[str, str]], repr=False
     )
     oauth_credentials: dict[uuid.UUID, uuid.UUID] = field(
-        default_factory=dict, repr=False
+        default_factory=dict[uuid.UUID, uuid.UUID], repr=False
     )
 
     def plaintexts_for(self, plugin_id: uuid.UUID) -> dict[str, str]:

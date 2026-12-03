@@ -6,7 +6,7 @@ import re
 import shlex
 import uuid
 from collections.abc import Mapping, Sequence
-from typing import NotRequired, TypedDict
+from typing import NotRequired, TypedDict, TypeGuard
 
 from django.utils.text import slugify
 from typing_extensions import ReadOnly
@@ -58,6 +58,21 @@ class PayloadTypeError(ValueError):
 Payload = Mapping[str, object]
 #: The id a client sends to keep a stored component (or None for a new one).
 ComponentId = uuid.UUID | str | None
+
+
+def _is_mapping(value: object) -> TypeGuard[Mapping[object, object]]:
+    """Whether *value* is a mapping; its keys and values are read as objects."""
+    return isinstance(value, Mapping)
+
+
+def _is_list(value: object) -> TypeGuard[Sequence[object]]:
+    """Whether *value* is a (JSON) list; its items are read as objects."""
+    return isinstance(value, list)
+
+
+def is_payload(value: object) -> TypeGuard[Payload]:
+    """Whether *value* is a payload: a mapping with text keys (a JSON object)."""
+    return _is_mapping(value) and all(isinstance(key, str) for key in value)
 
 
 class SkillValues(SkillFields):
@@ -162,13 +177,12 @@ def _mapping_entry(raw_key: object, raw_value: object, *, field: str) -> str:
 
 def validate_placeholder_mapping(mapping: object, *, field: str) -> dict[str, str]:
     """Validate env/header mappings (literals or {{credential.KEY}})."""
-    if not isinstance(mapping, Mapping):
+    if not _is_mapping(mapping):
         raise PayloadTypeError(f"{field} must be a mapping")
-    entries: Mapping[object, object] = mapping
-    if len(entries) > _MAX_MAPPING_ENTRIES:
+    if len(mapping) > _MAX_MAPPING_ENTRIES:
         raise ValueError(f"{field} must have at most {_MAX_MAPPING_ENTRIES} entries")
     cleaned: dict[str, str] = {}
-    for raw_key, raw_value in entries.items():
+    for raw_key, raw_value in mapping.items():
         cleaned[_mapping_entry(raw_key, raw_value, field=field)] = str(raw_value)
     return cleaned
 
@@ -261,11 +275,10 @@ def _transport(item: Payload) -> str:
 
 def _string_list(value: object) -> list[str]:
     """Return *value* as a list of strings, or raise."""
-    if not isinstance(value, list):
+    if not _is_list(value):
         raise PayloadTypeError("MCP args must be a list of strings")
-    items: list[object] = list(value)
-    strings = [item for item in items if isinstance(item, str)]
-    if len(strings) != len(items):
+    strings = [item for item in value if isinstance(item, str)]
+    if len(strings) != len(value):
         raise PayloadTypeError("MCP args must be a list of strings")
     return strings
 
@@ -290,9 +303,8 @@ def _command_and_args(item: Payload, transport: str) -> tuple[str, list[str]]:
 
 
 def _header_names(item: Payload) -> set[str]:
-    headers = item.get("headers") or {}
-    names: Mapping[object, object] = headers if isinstance(headers, Mapping) else {}
-    return {str(key).lower() for key in names}
+    headers = item.get("headers")
+    return {str(key).lower() for key in headers} if _is_mapping(headers) else set()
 
 
 def _auth(item: Payload, transport: str) -> tuple[str, str]:
