@@ -49,13 +49,10 @@ const error = ref(''),
   approved = ref(false)
 /** Runner builds are removed from a runner; everything else is deleted. */
 const verb = computed(() => (props.target?.target_type === 'assignment' ? 'Remove' : 'Delete'))
-const subject = computed(() =>
-  props.name
-    ? props.name
-    : props.target
-      ? `this ${DELETION_TARGET_LABELS[props.target.target_type]}`
-      : '',
-)
+const subject = computed(() => {
+  if (props.name) return props.name
+  return props.target ? `this ${DELETION_TARGET_LABELS[props.target.target_type]}` : ''
+})
 const canRequest = computed(
   () => !result.value || REQUESTABLE_DELETION_PHASES.has(result.value.phase),
 )
@@ -91,16 +88,20 @@ watch(
   },
   { immediate: true },
 )
+/** A deferred request, or a forced one bound to the approved graph; null while force is blocked. */
+function requestMode(): { mode: 'force' | 'deferred'; fingerprint: string } | null {
+  if (!force.value) return { mode: 'deferred', fingerprint: '' }
+  const approvedGraph = forceBlocked.value ? null : graph.value
+  return approvedGraph ? { mode: 'force', fingerprint: approvedGraph.fingerprint } : null
+}
 async function request() {
-  if (!props.target || (force.value && forceBlocked.value)) return
+  const target = props.target
+  const mode = requestMode()
+  if (!target || !mode) return
   busy.value = true
   error.value = ''
   try {
-    result.value = await api.requestDeletion(
-      props.target,
-      force.value ? 'force' : 'deferred',
-      force.value ? graph.value!.fingerprint : '',
-    )
+    result.value = await api.requestDeletion(target, mode.mode, mode.fingerprint)
     approved.value = false
     emit('requested', result.value)
     if (result.value.phase === 'reconfirmation_required') await rePreview()

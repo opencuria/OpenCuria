@@ -8,7 +8,7 @@ import { resetWorkspaceFiles, workspaceFiles } from '@/services/workspaceFiles.f
 import { FileTransferError } from '@opencuria/client/files'
 
 vi.mock('@/services/socket', () => ({
-  listWorkspaceFiles: vi.fn(async () => ({ entries: [] })),
+  listWorkspaceFiles: vi.fn(() => Promise.resolve({ entries: [] })),
   findWorkspaceFiles: vi.fn(),
 }))
 vi.mock('@/services/workspaceFiles', () => import('@/services/workspaceFiles.fixtures'))
@@ -28,12 +28,7 @@ const files = workspaceFiles()
 
 /** Build a FileList-like with real File objects (jsdom has File but no DataTransfer). */
 function makeFileList(list: File[]): FileList {
-  const fileList = {
-    length: list.length,
-    item: (index: number) => list[index] ?? null,
-  } as unknown as FileList & Record<number, File>
-  for (let i = 0; i < list.length; i++) fileList[i] = list[i]!
-  return fileList
+  return Object.assign([...list], { item: (index: number) => list[index] ?? null })
 }
 
 /** Dispatch a real DOM drop event carrying our files onto the zone element. */
@@ -64,7 +59,9 @@ describe('FileUploadZone', () => {
     files.upload.mockImplementationOnce(
       (_workspaceId, input) =>
         new Promise((resolve) => {
-          finish = () => resolve({ path: `${input.directory}/${input.filename}`, size: 3 })
+          finish = () => {
+            resolve({ path: `${input.directory}/${input.filename}`, size: 3 })
+          }
         }),
     )
     const wrapper = mountZone()

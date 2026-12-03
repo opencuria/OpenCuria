@@ -187,9 +187,7 @@ onMounted(() => {
                 :models="catalog"
                 variant="field"
                 manual-fallback
-                effort-fallback="model-default"
-                allow-effort-default
-                default-effort-label="Provider default"
+                :effort-defaults="{ label: 'Provider default', fillFromModel: true }"
               />
             </div>
           </div>
@@ -262,15 +260,15 @@ onMounted(() => {
                 :model="state[agent].inherit ? '' : state[agent].model"
                 :effort="state[agent].inherit ? state[agent].strategy : state[agent].effort"
                 :models="catalog"
-                :inherited-effort-options="inheritedEfforts"
-                :default-effort-value="state[agent].strategy"
+                :effort-defaults="{
+                  label: 'Provider default',
+                  value: state[agent].strategy,
+                  inherited: inheritedEfforts,
+                  fillFromModel: true,
+                }"
                 variant="field"
-                allow-default
-                default-model-label="Inherit"
-                default-option-label="Inherit"
-                default-effort-label="Provider default"
+                default-option="Inherit"
                 manual-fallback
-                effort-fallback="model-default"
                 @update:model="setSubagentModel(agent, $event)"
                 @update:effort="setSubagentEffort(agent, $event)"
               />

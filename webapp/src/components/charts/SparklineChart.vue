@@ -18,7 +18,7 @@ const props = withDefaults(
 )
 
 const path = computed(() => {
-  if (!props.data || props.data.length < 2) return ''
+  if (props.data.length < 2) return ''
 
   const effectiveMax = props.max
   const range = effectiveMax - props.min

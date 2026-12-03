@@ -332,12 +332,8 @@ watch(organizationId, () => {
                 :models="catalog"
                 variant="field"
                 manual-fallback
-                allow-default
-                default-model-label="None"
-                default-option-label="None"
-                allow-effort-default
-                default-effort-label="Provider default"
-                effort-fallback="model-default"
+                default-option="None"
+                :effort-defaults="{ label: 'Provider default', fillFromModel: true }"
               />
             </div>
           </div>
@@ -372,9 +368,7 @@ watch(organizationId, () => {
                 :show-effort="false"
                 variant="field"
                 manual-fallback
-                allow-default
-                default-model-label="Automatic"
-                default-option-label="Automatic"
+                default-option="Automatic"
               />
             </div>
           </div>
@@ -396,9 +390,7 @@ watch(organizationId, () => {
                 :show-effort="false"
                 variant="field"
                 manual-fallback
-                allow-default
-                default-model-label="Small Model / Build default"
-                default-option-label="Small Model / Build default"
+                default-option="Small Model / Build default"
               />
             </div>
           </div>

@@ -46,20 +46,20 @@ async function uploadFiles(fileList: FileList): Promise<void> {
 
   isUploading.value = true
   const notify = useNotificationStore()
+  for (const file of files.filter((candidate) => !canTransferFile(candidate.size)))
+    notify.error('Upload failed', `"${file.name}" was skipped. ${fileTransferLimitMessage()}`)
   // Failures are toasted by the store; each upload settles on its own.
   await Promise.all(
-    files.map((file) => {
-      if (!canTransferFile(file.size)) {
-        notify.error('Upload failed', `"${file.name}" was skipped. ${fileTransferLimitMessage()}`)
-        return null
-      }
-      return fileExplorer.uploadFile(props.workspaceId, {
-        directory: props.targetPath,
-        filename: file.name,
-        body: file,
-        conflict: 'replace',
-      })
-    }),
+    files
+      .filter((file) => canTransferFile(file.size))
+      .map((file) =>
+        fileExplorer.uploadFile(props.workspaceId, {
+          directory: props.targetPath,
+          filename: file.name,
+          body: file,
+          conflict: 'replace',
+        }),
+      ),
   )
 
   isUploading.value = false

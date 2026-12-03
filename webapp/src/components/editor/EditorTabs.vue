@@ -28,7 +28,7 @@ watch(
     await nextTick()
     tabList.value
       ?.querySelector<HTMLElement>('[aria-selected="true"]')
-      ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   },
 )
 

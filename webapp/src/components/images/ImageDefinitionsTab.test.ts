@@ -14,6 +14,7 @@ import {
   buildRunnerBuild,
 } from '@opencuria/client/types/images.fixtures'
 import { buildRunner } from '@opencuria/client/types/runners.fixtures'
+import { buttonNamed } from '@/components/queries.fixtures'
 
 const auth = vi.hoisted(() => ({ isAdmin: true }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
@@ -117,10 +118,6 @@ async function expand(wrapper: Awaited<ReturnType<typeof mountTab>>) {
   await flushPromises()
 }
 
-function buttonsNamed(wrapper: Awaited<ReturnType<typeof mountTab>>, label: string) {
-  return wrapper.findAll('button').filter((button) => button.text() === label)
-}
-
 describe('ImageDefinitionsTab', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -159,7 +156,7 @@ describe('ImageDefinitionsTab', () => {
     await wrapper.get('[data-testid="image-runner-build"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toBe('Runner is offline')
-    expect(buttonsNamed(wrapper, 'Build')[0]!.attributes('disabled')).toBeUndefined()
+    expect(buttonNamed(wrapper, 'Build').attributes('disabled')).toBeUndefined()
   })
 
   it('keeps the editor open with the error when a built image would change its OS', async () => {

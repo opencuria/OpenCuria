@@ -51,12 +51,19 @@ watch(
   { immediate: true },
 )
 
+/** The fields the form changed: a new name, a replacement value. */
+function changes(credential: Credential): { name?: string; value?: string } {
+  const data: { name?: string; value?: string } = {}
+  const trimmedName = name.value.trim()
+  if (trimmedName !== credential.name) data.name = trimmedName
+  if (value.value) data.value = value.value
+  return data
+}
+
 async function handleSubmit(): Promise<void> {
   const credential = props.credential
   if (!credential || submitting.value || !name.value.trim()) return
-  const data: { name?: string; value?: string } = {}
-  if (name.value.trim() !== credential.name) data.name = name.value.trim()
-  if (value.value) data.value = value.value
+  const data = changes(credential)
   if (!Object.keys(data).length) {
     handleClose()
     return

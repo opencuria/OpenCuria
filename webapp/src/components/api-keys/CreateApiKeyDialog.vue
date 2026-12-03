@@ -6,7 +6,6 @@ import type { ApiKeyCreated } from '@opencuria/client/types/credentials'
 import { AlertTriangle, KeyRound, Shield } from '@lucide/vue'
 import CopyButton from '@/components/common/CopyButton.vue'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
@@ -20,6 +19,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
+import ApiKeyPermissionList from './ApiKeyPermissionList.vue'
 
 const apiKeyStore = useApiKeyStore()
 const authStore = useAuthStore()
@@ -33,29 +33,10 @@ const submitting = ref(false)
 const createdKey = ref<ApiKeyCreated | null>(null)
 
 onMounted(() => {
-  apiKeyStore.fetchAvailablePermissions()
+  void apiKeyStore.fetchAvailablePermissions()
 })
 
 const isValid = computed(() => name.value.trim().length > 0)
-
-const permissionGroups = computed(() => {
-  const groups: Record<string, typeof apiKeyStore.availablePermissions> = {}
-  for (const p of apiKeyStore.availablePermissions) {
-    const groupPermissions = groups[p.group] ?? (groups[p.group] = [])
-    groupPermissions.push(p)
-  }
-  return groups
-})
-
-function setPermission(value: string, checked: boolean | 'indeterminate'): void {
-  if (checked === true) {
-    if (!selectedPermissions.value.includes(value)) {
-      selectedPermissions.value = [...selectedPermissions.value, value]
-    }
-    return
-  }
-  selectedPermissions.value = selectedPermissions.value.filter((p) => p !== value)
-}
 
 function setFullAccess(checked: boolean | 'indeterminate'): void {
   fullAccess.value = checked === true
@@ -153,41 +134,13 @@ function handleClose(): void {
               This key will have access to all operations. Toggle to restrict permissions.
             </div>
 
-            <div v-else class="max-h-64 space-y-3 overflow-y-auto pr-1">
-              <template v-for="(perms, group) in permissionGroups" :key="group">
-                <div>
-                  <p
-                    class="mb-1.5 text-xs font-medium tracking-wide text-muted-foreground uppercase"
-                  >
-                    {{ group }}
-                  </p>
-                  <div class="space-y-1">
-                    <label
-                      v-for="perm in perms"
-                      :key="perm.value"
-                      class="flex cursor-pointer items-start gap-2.5 rounded-md border p-2 transition-colors"
-                      :class="
-                        selectedPermissions.includes(perm.value)
-                          ? 'border-primary/40 bg-primary/5'
-                          : 'border-border bg-background hover:border-border'
-                      "
-                    >
-                      <Checkbox
-                        class="mt-0.5"
-                        :model-value="selectedPermissions.includes(perm.value)"
-                        @update:model-value="setPermission(perm.value, $event)"
-                      />
-                      <div class="min-w-0">
-                        <p class="font-mono text-xs font-medium text-foreground">
-                          {{ perm.value }}
-                        </p>
-                        <p class="mt-0.5 text-xs text-muted-foreground">{{ perm.description }}</p>
-                      </div>
-                    </label>
-                  </div>
-                </div>
-              </template>
-            </div>
+            <ApiKeyPermissionList
+              v-else
+              v-model:selected="selectedPermissions"
+              class="max-h-64 overflow-y-auto pr-1"
+              :permissions="apiKeyStore.availablePermissions"
+              detailed
+            />
           </div>
         </form>
 

@@ -619,12 +619,13 @@ function onComposerKeydown(e: KeyboardEvent): void {
                 :model="localModel"
                 :effort="localEffort"
                 :models="catalog"
-                :recent-models="recentModels"
-                :recent-efforts="localHarnessId !== 'claude' ? recentEntries : []"
+                :recent="{
+                  models: recentModels,
+                  efforts: localHarnessId !== 'claude' ? recentEntries : [],
+                }"
                 :loading="modelLoading"
                 :disabled="pickersLocked"
-                :default-model-label="isScheduledTask ? 'Agent default' : 'Select model…'"
-                :allow-default="isScheduledTask"
+                :default-option="isScheduledTask ? 'Agent default' : undefined"
                 @update:model="setModel"
                 @update:effort="setEffort"
               />

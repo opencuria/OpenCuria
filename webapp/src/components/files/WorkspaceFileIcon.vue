@@ -45,7 +45,7 @@ const iconKey = computed(() =>
 
 const src = computed(() => workspaceIconUrl(iconKey.value, props.directory, props.expanded))
 
-const dimension = computed(() => `${props.size}px`)
+const dimension = computed(() => `${String(props.size)}px`)
 </script>
 
 <template>

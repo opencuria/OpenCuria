@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
@@ -43,12 +43,15 @@ describe('PublicKeyDialog copy controls', () => {
     const copies = wrapper.findAllComponents({ name: 'CopyButton' })
     expect(copies).toHaveLength(2)
     expect(copies.map((copy) => copy.props('label'))).toEqual(['public key', 'public key'])
-    await copies[0]!.trigger('click')
+    const [first, second] = copies
+    assert.exists(first)
+    assert.exists(second)
+    await first.trigger('click')
     await flushPromises()
 
     expect(writeText).toHaveBeenCalledWith('ssh-ed25519 AAAA public-key')
-    expect(copies[0]!.attributes('aria-label')).toBe('Copied')
-    expect(copies[1]!.attributes('aria-label')).toBe('Copy public key')
+    expect(first.attributes('aria-label')).toBe('Copied')
+    expect(second.attributes('aria-label')).toBe('Copy public key')
     expect(notificationInfo).not.toHaveBeenCalled()
   })
 })

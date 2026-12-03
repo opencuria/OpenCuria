@@ -25,7 +25,7 @@ const props = withDefaults(
     modelValue: string
     original?: string
     path: string
-    modelKey?: string
+    modelKey?: string | undefined
     readOnly?: boolean
     diff?: boolean
     staged?: boolean
@@ -64,11 +64,10 @@ const error = ref<string | null>(null)
 const changes = ref<MonacoChangeRange[]>([])
 const selection = ref<MonacoLineSelection | null>(null)
 const actionPositions = ref<{ index: number; top: number; left: number }[]>([])
-const selectedChanges = computed(() =>
-  selection.value
-    ? changes.value.filter((change) => monacoSelectionOverlaps(change, selection.value!))
-    : [],
-)
+const selectedChanges = computed(() => {
+  const current = selection.value
+  return current ? changes.value.filter((change) => monacoSelectionOverlaps(change, current)) : []
+})
 
 let monaco: MonacoRuntime | undefined
 let textEditor: editor.IStandaloneCodeEditor | undefined
@@ -155,12 +154,110 @@ function action(kind: 'stage' | 'discard', change: MonacoChangeRange): void {
 }
 
 function selectedAction(kind: 'stage' | 'discard'): void {
-  if (!selection.value || !selectedChanges.value.length) return
-  const selected = selectedChanges.value.map((change) => ({
+  const current = selection.value
+  if (!current) return
+  const [first, ...rest] = selectedChanges.value.map((change) => ({
     ...change,
-    selection: selection.value!,
+    selection: current,
   }))
-  action(kind, { ...selected[0]!, additionalChanges: selected.slice(1) })
+  if (first) action(kind, { ...first, additionalChanges: rest })
+}
+
+type EditorOptions = editor.IStandaloneEditorConstructionOptions
+
+/** Create the diff editor; returns its modified (editable) side. */
+function createDiffEditor(
+  runtime: MonacoRuntime,
+  container: HTMLDivElement,
+  model: editor.ITextModel,
+  options: EditorOptions,
+): editor.IStandaloneCodeEditor {
+  const created = runtime.editor.createDiffEditor(container, {
+    ...options,
+    originalEditable: false,
+    renderSideBySide: true,
+    useInlineViewWhenSpaceIsLimited: true,
+    renderIndicators: true,
+    renderGutterMenu: false,
+    renderMarginRevertIcon: false,
+    enableSplitViewResizing: true,
+    ignoreTrimWhitespace: false,
+    diffAlgorithm: 'advanced',
+  })
+  diffEditor = created
+  created.setModel({
+    original: getMonacoModel(runtime, `${currentKey}:original`, props.path, props.original),
+    modified: model,
+  })
+  const saved = getMonacoViewState(`${currentKey}:diff`)
+  if (saved && 'original' in saved) created.restoreViewState(saved)
+  subscriptions.push(
+    created.onDidUpdateDiff(() => {
+      changes.value = (created.getLineChanges() ?? []).map(monacoChangeRange)
+      refreshPositions()
+    }),
+  )
+  const modified = created.getModifiedEditor()
+  trackSelection(created.getOriginalEditor(), 'original')
+  trackSelection(modified, 'modified')
+  subscriptions.push(modified.onDidScrollChange(refreshPositions))
+  subscriptions.push(modified.onDidLayoutChange(refreshPositions))
+  return modified
+}
+
+function createTextEditor(
+  runtime: MonacoRuntime,
+  container: HTMLDivElement,
+  model: editor.ITextModel,
+  options: EditorOptions,
+): editor.IStandaloneCodeEditor {
+  const created = runtime.editor.create(container, { ...options, model })
+  textEditor = created
+  const saved = getMonacoViewState(`${currentKey}:text`)
+  if (saved && 'viewState' in saved) created.restoreViewState(saved)
+  trackSelection(created, 'modified')
+  return created
+}
+
+/** Content sync, Save and (in a diff) the stage/revert selection actions. */
+function bindActions(runtime: MonacoRuntime, editable: editor.IStandaloneCodeEditor): void {
+  subscriptions.push(
+    editable.onDidChangeModelContent(() => {
+      const value = editable.getModel()?.getValue(undefined, true)
+      if (!synchronizing && value !== undefined) emit('update:modelValue', value)
+    }),
+  )
+  subscriptions.push(
+    editable.addAction({
+      id: 'opencuria.save',
+      label: 'Save File',
+      keybindings: [runtime.KeyMod.CtrlCmd | runtime.KeyCode.KeyS],
+      contextMenuGroupId: 'file',
+      run: () => {
+        if (!props.readOnly) emit('save')
+      },
+    }),
+  )
+  if (!diffEditor) return
+  for (const [id, label, kind] of [
+    [
+      'opencuria.stage-selection',
+      props.staged ? 'Unstage Selected Lines' : 'Stage Selected Lines',
+      'stage',
+    ],
+    ['opencuria.discard-selection', 'Revert Selected Lines', 'discard'],
+  ] as const) {
+    subscriptions.push(
+      editable.addAction({
+        id,
+        label,
+        contextMenuGroupId: 'git',
+        run: () => {
+          selectedAction(kind)
+        },
+      }),
+    )
+  }
 }
 
 function configureEditor(): void {
@@ -170,85 +267,16 @@ function configureEditor(): void {
   currentDiff = props.diff
   synchronizing = true
   const model = getMonacoModel(monaco, currentKey, props.path, props.modelValue)
-  const options = {
+  const options: EditorOptions = {
     ...monacoEditorOptions,
     ...gutterOptions.value,
     readOnly: props.readOnly,
     ariaLabel: props.path,
   }
-  if (props.diff) {
-    diffEditor = monaco.editor.createDiffEditor(surface.value, {
-      ...options,
-      originalEditable: false,
-      renderSideBySide: true,
-      useInlineViewWhenSpaceIsLimited: true,
-      renderIndicators: true,
-      renderGutterMenu: false,
-      renderMarginRevertIcon: false,
-      enableSplitViewResizing: true,
-      ignoreTrimWhitespace: false,
-      diffAlgorithm: 'advanced',
-    })
-    diffEditor.setModel({
-      original: getMonacoModel(monaco, `${currentKey}:original`, props.path, props.original),
-      modified: model,
-    })
-    const saved = getMonacoViewState(`${currentKey}:diff`)
-    if (saved && 'original' in saved) diffEditor.restoreViewState(saved)
-    subscriptions.push(
-      diffEditor.onDidUpdateDiff(() => {
-        changes.value = (diffEditor?.getLineChanges() ?? []).map(monacoChangeRange)
-        refreshPositions()
-      }),
-    )
-    const original = diffEditor.getOriginalEditor()
-    const modified = diffEditor.getModifiedEditor()
-    trackSelection(original, 'original')
-    trackSelection(modified, 'modified')
-    subscriptions.push(modified.onDidScrollChange(refreshPositions))
-    subscriptions.push(modified.onDidLayoutChange(refreshPositions))
-  } else {
-    textEditor = monaco.editor.create(surface.value, { ...options, model })
-    const saved = getMonacoViewState(`${currentKey}:text`)
-    if (saved && 'viewState' in saved) textEditor.restoreViewState(saved)
-    trackSelection(textEditor, 'modified')
-  }
-  const editable = modifiedEditor()!
-  subscriptions.push(
-    editable.onDidChangeModelContent(() => {
-      if (!synchronizing) emit('update:modelValue', editable.getModel()!.getValue(undefined, true))
-    }),
-  )
-  subscriptions.push(
-    editable.addAction({
-      id: 'opencuria.save',
-      label: 'Save File',
-      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS],
-      contextMenuGroupId: 'file',
-      run: () => {
-        if (!props.readOnly) emit('save')
-      },
-    }),
-  )
-  if (diffEditor) {
-    for (const [id, label, kind] of [
-      [
-        'opencuria.stage-selection',
-        props.staged ? 'Unstage Selected Lines' : 'Stage Selected Lines',
-        'stage',
-      ],
-      ['opencuria.discard-selection', 'Revert Selected Lines', 'discard'],
-    ] as const) {
-      subscriptions.push(
-        editable.addAction({
-          id,
-          label,
-          contextMenuGroupId: 'git',
-          run: () => selectedAction(kind),
-        }),
-      )
-    }
-  }
+  const editable = props.diff
+    ? createDiffEditor(monaco, surface.value, model, options)
+    : createTextEditor(monaco, surface.value, model, options)
+  bindActions(monaco, editable)
   synchronizing = false
   loading.value = false
   editable.focus()
@@ -268,7 +296,9 @@ onMounted(async () => {
 
 watch(
   () => [props.modelKey, props.path, props.diff],
-  () => configureEditor(),
+  () => {
+    configureEditor()
+  },
 )
 watch(
   () => props.modelValue,

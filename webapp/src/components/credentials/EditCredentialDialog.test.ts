@@ -1,5 +1,5 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import EditCredentialDialog from './EditCredentialDialog.vue'
 import type { Credential } from '@opencuria/client/types/credentials'
@@ -64,14 +64,13 @@ describe('EditCredentialDialog', () => {
   })
   it('discards edited names and secrets on Cancel without any automatic writes', async () => {
     const wrapper = await mountDialog({ credential_type: 'env', env_var_name: 'TOKEN' })
-    await wrapper.findAll('input')[0]!.setValue('Draft name')
+    await wrapper.get('input').setValue('Draft name')
     await wrapper.get('input[type="password"]').setValue('draft-secret')
     await vi.advanceTimersByTimeAsync(1000)
     expect(credentialStore.updateCredential).not.toHaveBeenCalled()
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Cancel')!
-      .trigger('click')
+    const cancel = wrapper.findAll('button').find((button) => button.text() === 'Cancel')
+    assert.exists(cancel)
+    await cancel.trigger('click')
     expect(wrapper.emitted('close')).toHaveLength(1)
     wrapper.unmount()
     expect(credentialStore.updateCredential).not.toHaveBeenCalled()

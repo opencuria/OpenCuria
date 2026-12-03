@@ -6,6 +6,7 @@ import { toast } from 'vue-sonner'
 import FileContextMenu from './FileContextMenu.vue'
 import { useClipboardStore } from '@/stores/clipboard'
 import type { FileNode } from '@/types'
+import { documentElement } from '@/components/queries.fixtures'
 
 vi.mock('vue-sonner', () => ({
   toast: {
@@ -30,6 +31,10 @@ function mountMenu() {
   })
 }
 
+function clickCopyPath(): void {
+  documentElement('[data-testid="file-context-copy-path"]').click()
+}
+
 describe('FileContextMenu copy path', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -52,7 +57,7 @@ describe('FileContextMenu copy path', () => {
     Object.assign(navigator, { clipboard: { writeText } })
     const wrapper = mountMenu()
 
-    document.querySelector<HTMLButtonElement>('[data-testid="file-context-copy-path"]')!.click()
+    clickCopyPath()
     await flushPromises()
 
     expect(writeText).toHaveBeenCalledWith(node.path)
@@ -76,8 +81,10 @@ describe('FileContextMenu copy path', () => {
     const wrapper = mountMenu()
     const clipboard = useClipboardStore()
 
-    document.querySelector<HTMLButtonElement>('[data-testid="file-context-copy-path"]')!.click()
-    await vi.waitFor(() => expect(clipboard.request?.text).toBe(node.path))
+    clickCopyPath()
+    await vi.waitFor(() => {
+      expect(clipboard.request?.text).toBe(node.path)
+    })
     expect(clipboard.request?.label).toBe('file path')
 
     const dialog = document.createElement('div')

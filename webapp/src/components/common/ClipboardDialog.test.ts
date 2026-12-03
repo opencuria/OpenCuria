@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
@@ -24,7 +24,7 @@ function mountDialog(): VueWrapper {
 
 function dialogButton(label: string): HTMLButtonElement {
   const found = Array.from(document.body.querySelectorAll('button')).find(
-    (candidate) => candidate.textContent?.trim() === label,
+    (candidate) => candidate.textContent.trim() === label,
   )
   if (!found) throw new Error(`Missing ${label} button`)
   return found
@@ -37,7 +37,7 @@ describe('ClipboardDialog', () => {
   })
 
   afterEach(() => {
-    wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+    for (const wrapper of wrappers.splice(0)) wrapper.unmount()
     vi.restoreAllMocks()
     stubClipboard(originalClipboard)
     document.body.innerHTML = ''
@@ -49,7 +49,7 @@ describe('ClipboardDialog', () => {
       resolve = resolvePromise
     })
     const store = useClipboardStore()
-    store.requestCopy(content, 'artifact')
+    void store.requestCopy(content, 'artifact')
     mountDialog()
     await nextTick()
 
@@ -61,7 +61,7 @@ describe('ClipboardDialog', () => {
     await flushPromises()
     await nextTick()
     expect(dialogButton('Copy now').disabled).toBe(false)
-    expect(document.body.querySelector('textarea')!.value).toBe('ready text')
+    expect(document.body.querySelector('textarea')?.value).toBe('ready text')
   })
 
   it('keeps the manual fallback open when Copy now is blocked', async () => {
@@ -94,15 +94,13 @@ describe('ClipboardDialog', () => {
     mountDialog()
     await flushPromises()
 
-    const close = document.body.querySelector(
-      '[data-slot="dialog-close"]',
-    ) as HTMLButtonElement | null
-    expect(close).not.toBeNull()
-    close!.click()
+    const close = document.body.querySelector<HTMLButtonElement>('[data-slot="dialog-close"]')
+    assert.exists(close)
+    close.click()
     await flushPromises()
 
     expect(finish).toHaveBeenCalled()
-    expect(finish.mock.calls.every((args) => args.length === 0)).toBe(true)
+    for (const args of finish.mock.calls) expect(args).toEqual([])
     expect(store.request).toBeNull()
     await expect(result).resolves.toBe(false)
   })

@@ -27,8 +27,8 @@ import { useCredentialStore } from '@/stores/credentials'
 import { useAuthStore } from '@/stores/auth'
 
 const props = withDefaults(
-  defineProps<{ preselectedServiceId?: string; showTrigger?: boolean }>(),
-  { showTrigger: true },
+  defineProps<{ preselectedServiceId?: string | undefined; showTrigger?: boolean }>(),
+  { preselectedServiceId: undefined, showTrigger: true },
 )
 const emit = defineEmits<{ close: [] }>()
 const open = defineModel<boolean>('open', { default: false })

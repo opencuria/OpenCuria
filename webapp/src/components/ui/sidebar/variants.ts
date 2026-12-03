@@ -25,7 +25,7 @@ export const sidebarMenuButtonVariants = cva(
   },
 )
 
-export type SidebarMenuButtonVariants = VariantProps<typeof sidebarMenuButtonVariants>
+type SidebarMenuButtonVariants = VariantProps<typeof sidebarMenuButtonVariants>
 
 export interface SidebarProps {
   side?: 'left' | 'right'

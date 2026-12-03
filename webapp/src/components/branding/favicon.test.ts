@@ -23,7 +23,7 @@ describe('favicon assets', () => {
     expect(svgIcon).toBe('/src/assets/brand/favicon.svg')
     expect(touchIcon).toBe('/src/assets/brand/apple-touch-icon.png')
     for (const href of [svgIcon, touchIcon]) {
-      expect(existsSync(resolve(webappRoot, `.${href}`))).toBe(true)
+      expect(existsSync(resolve(webappRoot, `.${href ?? ''}`))).toBe(true)
     }
   })
 })

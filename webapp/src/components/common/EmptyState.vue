@@ -8,6 +8,7 @@ const props = defineProps<{
   description?: string
   class?: HTMLAttributes['class']
 }>()
+const slots = defineSlots<{ action?(): unknown }>()
 </script>
 
 <template>
@@ -22,7 +23,7 @@ const props = defineProps<{
     <p v-if="description" class="mt-1 max-w-sm text-sm text-pretty text-muted-foreground">
       {{ description }}
     </p>
-    <div v-if="$slots.action" class="mt-5 flex flex-wrap items-center justify-center gap-2">
+    <div v-if="slots.action" class="mt-5 flex flex-wrap items-center justify-center gap-2">
       <slot name="action" />
     </div>
   </div>

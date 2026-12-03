@@ -3,7 +3,6 @@ import { ref, computed, onMounted, watch } from 'vue'
 import type { ApiKey } from '@opencuria/client/types/credentials'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Switch } from '@/components/ui/switch'
 import SettingsRow from '@/components/settings/SettingsRow.vue'
 import {
@@ -20,6 +19,7 @@ import { formatDate, formatRelativeTime } from '@/lib/utils'
 import { useApiKeyStore } from '@/stores/apiKeys'
 import { useAutosave } from '@/composables/useAutosave'
 import AutosaveStatus from '@/components/settings/AutosaveStatus.vue'
+import ApiKeyPermissionList from './ApiKeyPermissionList.vue'
 
 const props = defineProps<{
   apiKey: ApiKey
@@ -37,7 +37,7 @@ const savedPermissions = ref([...props.apiKey.permissions])
 
 onMounted(() => {
   if (apiKeyStore.availablePermissions.length === 0) {
-    apiKeyStore.fetchAvailablePermissions()
+    void apiKeyStore.fetchAvailablePermissions()
   }
 })
 
@@ -52,27 +52,6 @@ watch(
 )
 
 const fullAccess = computed(() => localPermissions.value.length === 0)
-
-const permissionGroups = computed(() => {
-  const groups: Record<string, typeof apiKeyStore.availablePermissions> = {}
-  for (const p of apiKeyStore.availablePermissions) {
-    const groupPermissions = groups[p.group] ?? (groups[p.group] = [])
-    groupPermissions.push(p)
-  }
-  return groups
-})
-
-function setPermission(value: string, checked: boolean | 'indeterminate'): void {
-  if (checked === true) {
-    if (!localPermissions.value.includes(value)) {
-      localPermissions.value = [...localPermissions.value, value]
-    }
-    return
-  }
-  // An empty list grants full access. Require the explicit switch for that change.
-  if (localPermissions.value.length === 1 && localPermissions.value[0] === value) return
-  localPermissions.value = localPermissions.value.filter((p) => p !== value)
-}
 
 function toggleFullAccess(checked: boolean | 'indeterminate'): void {
   if (checked === true) {
@@ -200,34 +179,13 @@ async function toggleEditor(): Promise<void> {
           No restrictions — this key can access all operations.
         </div>
 
-        <div v-else class="max-h-56 space-y-2 overflow-y-auto pr-1">
-          <template v-for="(perms, group) in permissionGroups" :key="group">
-            <div>
-              <p class="mb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                {{ group }}
-              </p>
-              <div class="space-y-0.5">
-                <label
-                  v-for="perm in perms"
-                  :key="perm.value"
-                  class="flex cursor-pointer items-center gap-2 rounded-md border px-2 py-1.5 transition-colors"
-                  :class="
-                    localPermissions.includes(perm.value)
-                      ? 'border-primary/40 bg-primary/5'
-                      : 'border-border bg-background hover:border-border'
-                  "
-                >
-                  <Checkbox
-                    :model-value="localPermissions.includes(perm.value)"
-                    :disabled="localPermissions.length === 1 && localPermissions[0] === perm.value"
-                    @update:model-value="setPermission(perm.value, $event)"
-                  />
-                  <span class="min-w-0 font-mono text-xs text-foreground">{{ perm.value }}</span>
-                </label>
-              </div>
-            </div>
-          </template>
-        </div>
+        <ApiKeyPermissionList
+          v-else
+          v-model:selected="localPermissions"
+          class="max-h-56 overflow-y-auto pr-1"
+          :permissions="apiKeyStore.availablePermissions"
+          keep-one
+        />
 
         <AutosaveStatus :state="autosave" />
       </div>

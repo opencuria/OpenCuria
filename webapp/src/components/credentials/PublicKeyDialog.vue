@@ -31,7 +31,7 @@ const loading = ref(false)
 watch(
   () => props.credential,
   async (cred) => {
-    if (cred && cred.has_public_key) {
+    if (cred?.has_public_key) {
       open.value = true
       loading.value = true
       const key = await credentialStore.getPublicKey(cred.id)

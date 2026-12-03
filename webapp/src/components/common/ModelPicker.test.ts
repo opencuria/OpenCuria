@@ -6,17 +6,19 @@ import ModelPicker from './ModelPicker.vue'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
+const thinkModel: ProviderModel = {
+  id: 'openrouter/think',
+  name: 'Think',
+  provider: 'openrouter',
+  reasoning_efforts: ['low', 'high'],
+  default_effort: 'high',
+  supports_tools: true,
+  context_length: 128_000,
+  max_output_tokens: 8_192,
+}
+
 const models: ProviderModel[] = [
-  {
-    id: 'openrouter/think',
-    name: 'Think',
-    provider: 'openrouter',
-    reasoning_efforts: ['low', 'high'],
-    default_effort: 'high',
-    supports_tools: true,
-    context_length: 128_000,
-    max_output_tokens: 8_192,
-  },
+  thinkModel,
   {
     id: 'chatgpt/plain',
     name: 'Plain',
@@ -104,7 +106,7 @@ describe('ModelPicker', () => {
     expect(regular.find('[data-testid="composer-effort-default"]').exists()).toBe(false)
 
     const scheduled = mount(ModelPicker, {
-      props: { model: 'openrouter/think', effort: 'high', models, allowDefault: true },
+      props: { model: 'openrouter/think', effort: 'high', models, defaultOption: 'Agent default' },
       global: { stubs },
     })
     await scheduled.find('[data-testid="composer-model-default"]').trigger('click')
@@ -156,8 +158,10 @@ describe('ModelPicker recent/all', () => {
         model: '',
         effort: 'low',
         models,
-        recentModels: [models[0]!],
-        recentEfforts: [{ id: 'openrouter/think', effort: 'high' }],
+        recent: {
+          models: [thinkModel],
+          efforts: [{ id: 'openrouter/think', effort: 'high' }],
+        },
       },
       global: { stubs },
     })
@@ -173,9 +177,11 @@ describe('ModelPicker settings', () => {
       props: {
         model: '',
         effort: 'medium',
-        models: [{ ...models[0]!, reasoning_efforts: ['low', 'medium', 'high'] }],
-        inheritedEffortOptions: [{ value: 'medium', label: 'Medium' }],
-        effortFallback: 'model-default',
+        models: [{ ...thinkModel, reasoning_efforts: ['low', 'medium', 'high'] }],
+        effortDefaults: {
+          inherited: [{ value: 'medium', label: 'Medium' }],
+          fillFromModel: true,
+        },
       },
       global: { stubs },
     })

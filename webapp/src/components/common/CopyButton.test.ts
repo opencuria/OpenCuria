@@ -4,7 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import CopyButton from './CopyButton.vue'
 
 const clipboardMocks = vi.hoisted(() => ({
-  copyToClipboard: vi.fn(),
+  copyToClipboard: vi.fn<typeof import('@/stores/clipboard').copyToClipboard>(),
 }))
 vi.mock('@/stores/clipboard', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/stores/clipboard')>()),
@@ -79,12 +79,10 @@ describe('CopyButton', () => {
     })
 
     await wrapper.get('button').trigger('click')
-    const options = clipboardMocks.copyToClipboard.mock.calls[0]![2] as {
-      signal: AbortSignal
-    }
+    const signal = clipboardMocks.copyToClipboard.mock.calls[0]?.[2]?.signal
     wrapper.unmount()
 
-    expect(options.signal.aborted).toBe(true)
+    expect(signal?.aborted).toBe(true)
     pending.resolve(true)
     await flushPromises()
   })

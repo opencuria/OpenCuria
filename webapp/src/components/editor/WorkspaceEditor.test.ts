@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, ref } from 'vue'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
@@ -90,28 +90,34 @@ const frame = defineComponent({
 })
 
 function buttons(wrapper: ReturnType<typeof mount>, label: string) {
-  return wrapper.findAll('button').find((button) => button.text() === label)!
+  const found = wrapper.findAll('button').find((button) => button.text() === label)
+  assert.exists(found, `Missing ${label} button`)
+  return found
+}
+
+function activeTab(store: ReturnType<typeof useEditorStore>) {
+  const tab = store.activeTab
+  assert.exists(tab)
+  return tab
 }
 
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.clearAllMocks()
-  vi.mocked(readEditorFile).mockImplementation(async (_workspace, path) => ({
-    path,
-    content: 'before\n',
-    revision: 'revision-1',
-  }))
-  vi.mocked(saveEditorFile).mockImplementation(async (_workspace, path, content) => ({
-    path,
-    content,
-    revision: 'revision-2',
-  }))
-  vi.mocked(readGitFileContent).mockImplementation(async (_workspace, _repo, _path, revision) => ({
-    ok: true,
-    content: revision === 'worktree' ? 'after\n' : 'before\n',
-    revision: `${revision}-revision`,
-    exists: true,
-  }))
+  vi.mocked(readEditorFile).mockImplementation((_workspace, path) =>
+    Promise.resolve({ path, content: 'before\n', revision: 'revision-1' }),
+  )
+  vi.mocked(saveEditorFile).mockImplementation((_workspace, path, content) =>
+    Promise.resolve({ path, content, revision: 'revision-2' }),
+  )
+  vi.mocked(readGitFileContent).mockImplementation((_workspace, _repo, _path, revision) =>
+    Promise.resolve({
+      ok: true,
+      content: revision === 'worktree' ? 'after\n' : 'before\n',
+      revision: `${revision}-revision`,
+      exists: true,
+    }),
+  )
   resetWorkspaceFiles()
 })
 
@@ -119,7 +125,7 @@ describe('editor tabs and unsaved-close dialog', () => {
   it('saves a dirty file before closing it and refreshes Git', async () => {
     const store = useEditorStore()
     await store.openFile(WS, FILE)
-    store.updateContent(store.activeTab!.id, 'saved draft\n')
+    store.updateContent(activeTab(store).id, 'saved draft\n')
     const wrapper = mount(frame)
     await flushPromises()
     await wrapper.find('[data-testid="editor-tab-close"]').trigger('click')
@@ -137,12 +143,12 @@ describe('editor tabs and unsaved-close dialog', () => {
   it('discards only after choosing Don’t save, and Cancel retains the draft', async () => {
     const store = useEditorStore()
     await store.openFile(WS, FILE)
-    store.updateContent(store.activeTab!.id, 'draft\n')
+    store.updateContent(activeTab(store).id, 'draft\n')
     const wrapper = mount(frame)
     await flushPromises()
     await wrapper.find('[data-testid="editor-tab-close"]').trigger('click')
     await buttons(wrapper, 'Cancel').trigger('click')
-    expect(store.activeTab!.content).toBe('draft\n')
+    expect(activeTab(store).content).toBe('draft\n')
     expect(store.pendingCloseId).toBeNull()
     await wrapper.find('[data-testid="editor-tab-close"]').trigger('click')
     await buttons(wrapper, "Don't save").trigger('click')
@@ -154,13 +160,13 @@ describe('editor tabs and unsaved-close dialog', () => {
     vi.mocked(saveEditorFile).mockRejectedValueOnce(new Error('Disk full'))
     const store = useEditorStore()
     await store.openFile(WS, FILE)
-    store.updateContent(store.activeTab!.id, 'draft\n')
+    store.updateContent(activeTab(store).id, 'draft\n')
     const wrapper = mount(frame)
     await flushPromises()
     await wrapper.find('[data-testid="editor-tab-close"]').trigger('click')
     await buttons(wrapper, 'Save').trigger('click')
     await flushPromises()
-    expect(store.activeTab!.content).toBe('draft\n')
+    expect(activeTab(store).content).toBe('draft\n')
     expect(wrapper.find('[data-testid="editor-unsaved-dialog"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="editor-save-error"]').text()).toContain('Disk full')
   })
@@ -185,8 +191,8 @@ describe('workspace editor content states and commands', () => {
       const status = wrapper.get('[data-testid="editor-status-bar"]')
       expect(status.find('[aria-label="Markdown view"]').exists()).toBe(true)
       const [preview, source] = status.findAll('button')
-      expect(preview!.attributes('aria-pressed')).toBe('true')
-      expect(source!.attributes('aria-pressed')).toBe('false')
+      expect(preview?.attributes('aria-pressed')).toBe('true')
+      expect(source?.attributes('aria-pressed')).toBe('false')
     },
   )
 
@@ -213,7 +219,7 @@ describe('workspace editor content states and commands', () => {
   it('requires confirmation before reloading a dirty draft', async () => {
     const store = useEditorStore()
     await store.openFile(WS, FILE)
-    store.updateContent(store.activeTab!.id, 'draft\n')
+    store.updateContent(activeTab(store).id, 'draft\n')
     const wrapper = mount(frame)
     await flushPromises()
     await wrapper.find('[aria-label="Reload from disk"]').trigger('click')

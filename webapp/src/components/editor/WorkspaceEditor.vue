@@ -96,19 +96,31 @@ async function applyChange(action: 'stage' | 'revert', range: MonacoChangeRange)
     void git.refresh({ silent: true, force: true })
 }
 
-function handleKeydown(event: KeyboardEvent): void {
-  if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || !store.isOpen) return
-  if (event.key.toLowerCase() === 's' && !event.shiftKey && !event.altKey) {
-    event.preventDefault()
+/** Ctrl/Cmd shortcuts while the editor is open; each returns whether it applied. */
+const shortcuts: Partial<Record<string, () => boolean>> = {
+  s: () => {
     void save()
-  } else if (event.key.toLowerCase() === 'w' && !event.shiftKey && !event.altKey && tab.value) {
-    event.preventDefault()
+    return true
+  },
+  w: () => {
+    if (!tab.value) return false
     store.closeTab(tab.value.id)
-  }
+    return true
+  },
 }
 
-onMounted(() => document.addEventListener('keydown', handleKeydown))
-onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
+function handleKeydown(event: KeyboardEvent): void {
+  if (event.defaultPrevented || !store.isOpen) return
+  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
+  if (shortcuts[event.key.toLowerCase()]?.()) event.preventDefault()
+}
+
+onMounted(() => {
+  document.addEventListener('keydown', handleKeydown)
+})
+onUnmounted(() => {
+  document.removeEventListener('keydown', handleKeydown)
+})
 </script>
 
 <template>

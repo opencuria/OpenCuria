@@ -22,46 +22,54 @@ import {
 } from '@opencuria/chat-core/harnessModels'
 import { MAX_RECENT_MODELS, type RecentModelEntry } from '@/services/recentModels'
 
+interface EffortOption {
+  value: string
+  label: string
+}
+
+/** How the effort menu offers and fills the default effort. */
+interface EffortDefaults {
+  /** Label of the default effort option; setting it offers that option. */
+  label?: string
+  /** Effort sent together with the default model (empty: inherit). */
+  value?: string
+  /** Efforts offered while no model is chosen (the inherited strategies). */
+  inherited?: EffortOption[]
+  /** Fill the model's default effort on a model change instead of keeping it empty. */
+  fillFromModel?: boolean
+}
+
 const props = withDefaults(
   defineProps<{
     model: string
     effort: string
     models: ProviderModel[]
-    /** Catalog-known recents, newest first (max. 6); defaults to catalog head. */
-    recentModels?: ProviderModel[]
-    /** Last-used effort per model id (restored on selection). */
-    recentEfforts?: Pick<RecentModelEntry, 'id' | 'effort'>[]
+    /** Catalog-known recents, newest first (max. 6; default: catalog head) and the last-used effort per model id. */
+    recent?: {
+      models: ProviderModel[]
+      efforts: Pick<RecentModelEntry, 'id' | 'effort'>[]
+    }
     loading?: boolean
     disabled?: boolean
-    defaultModelLabel?: string
-    allowDefault?: boolean
-    defaultOptionLabel?: string
-    defaultEffortValue?: string
-    allowEffortDefault?: boolean
-    defaultEffortLabel?: string
-    inheritedEffortOptions?: { value: string; label: string }[]
+    /** Label of the "no model" option, also shown while no model is chosen; setting it offers that option. */
+    defaultOption?: string | undefined
+    effortDefaults?: EffortDefaults
     showEffort?: boolean
+    /** Offer a model id input when the catalog is empty. */
     manualFallback?: boolean
-    effortFallback?: 'preserve' | 'model-default'
     variant?: 'composer' | 'field'
-    inputId?: string
+    inputId?: string | undefined
   }>(),
   {
-    recentModels: () => [],
-    recentEfforts: () => [],
+    recent: () => ({ models: [], efforts: [] }),
     loading: false,
     disabled: false,
-    defaultModelLabel: 'Select model…',
-    allowDefault: false,
-    defaultOptionLabel: 'Agent default',
-    defaultEffortValue: '',
-    defaultEffortLabel: 'Agent default',
-    allowEffortDefault: undefined,
-    inheritedEffortOptions: () => [],
+    defaultOption: undefined,
+    effortDefaults: () => ({}),
     showEffort: true,
     manualFallback: false,
-    effortFallback: 'preserve',
     variant: 'composer',
+    inputId: undefined,
   },
 )
 
@@ -82,11 +90,14 @@ watch(
 const showAll = ref(false)
 
 const catalogModel = computed(() => resolveCatalogModel(props.models, props.model))
+const inheritedEfforts = computed(() => props.effortDefaults.inherited ?? [])
+/** No model chosen and the efforts come from the inherited strategies. */
+const inheriting = computed(() => !props.model.trim() && inheritedEfforts.value.length > 0)
+const defaultEffortLabel = computed(() => props.effortDefaults.label ?? 'Agent default')
 
-const effortOptions = computed(() => {
+const effortOptions = computed<EffortOption[]>(() => {
   if (!props.showEffort) return []
-  if (!props.model.trim() && props.inheritedEffortOptions.length > 0)
-    return props.inheritedEffortOptions
+  if (inheriting.value) return inheritedEfforts.value
   return (catalogModel.value?.reasoning_efforts ?? []).map((value) => ({
     value,
     label: formatEffort(value),
@@ -94,25 +105,25 @@ const effortOptions = computed(() => {
 })
 const effortLabel = computed(
   () =>
-    effortOptions.value.find((option) => option.value === props.effort)?.label ||
-    formatEffort(props.effort) ||
-    props.defaultEffortLabel,
+    (effortOptions.value.find((option) => option.value === props.effort)?.label ??
+      formatEffort(props.effort)) ||
+    defaultEffortLabel.value,
 )
 const hasEffortDefault = computed(
   () =>
-    (props.allowEffortDefault ?? props.allowDefault) &&
-    (props.model.trim() || props.inheritedEffortOptions.length === 0),
+    (props.effortDefaults.label !== undefined || props.defaultOption !== undefined) &&
+    !inheriting.value,
 )
 
 const triggerModelName = computed(() => {
-  if (!props.model.trim()) return props.defaultModelLabel
+  if (!props.model.trim()) return props.defaultOption ?? 'Select model…'
   return catalogModel.value?.name ?? props.model
 })
 
 /** Last-used effort lookup (lowercased tokens). */
 const recentEffortById = computed(() => {
   const map = new Map<string, string>()
-  for (const entry of props.recentEfforts) {
+  for (const entry of props.recent.efforts) {
     if (entry.id && !map.has(entry.id)) map.set(entry.id, entry.effort)
   }
   return map
@@ -120,11 +131,10 @@ const recentEffortById = computed(() => {
 
 function matchesQuery(item: ProviderModel, q: string): boolean {
   const providerLabel = providerDisplayName(item.provider).toLowerCase()
-  const providerId = (item.provider ?? '').toLowerCase()
   return (
     item.name.toLowerCase().includes(q) ||
     item.id.toLowerCase().includes(q) ||
-    providerId.includes(q) ||
+    item.provider.toLowerCase().includes(q) ||
     providerLabel.includes(q)
   )
 }
@@ -137,12 +147,10 @@ const isSearching = computed(() => trimmedQuery.value.length > 0)
  * Without history, fall back to the catalog head so the menu never opens
  * empty — the All Models button stays the path to the full catalog.
  */
-const defaultRecents = computed<ProviderModel[]>(() => {
-  if (props.recentModels.length > 0) return props.recentModels.slice(0, MAX_RECENT_MODELS)
-  return props.models.slice(0, MAX_RECENT_MODELS)
-})
-
-const hasHistory = computed(() => props.recentModels.length > 0)
+const hasHistory = computed(() => props.recent.models.length > 0)
+const defaultRecents = computed<ProviderModel[]>(() =>
+  (hasHistory.value ? props.recent.models : props.models).slice(0, MAX_RECENT_MODELS),
+)
 
 /**
  * Visible rows: a search always scans the full catalog (fast filter over
@@ -163,28 +171,31 @@ const listTitle = computed(() => {
   return showAll.value ? 'All models' : 'Recent'
 })
 
-function rememberedEffort(id: string): string {
-  return recentEffortById.value.get(id) ?? ''
+function canSelect(id: string): boolean {
+  if (props.disabled) return false
+  if (id !== '' && id.trim() === props.model.trim()) return false
+  return id !== '' || props.model !== '' || inheritedEfforts.value.length === 0
 }
 
-function selectModel(id: string): void {
-  if (props.disabled) return
-  if (id && id.trim() === props.model.trim()) return
-  if (!id && !props.model && props.inheritedEffortOptions.length > 0) return
-  emit('update:model', id)
-  if (!id) {
-    emit('update:effort', props.defaultEffortValue)
-    return
-  }
+/** The effort to send with a newly chosen model, or null to keep the current one. */
+function effortForModel(id: string): string | null {
   const selected = resolveCatalogModel(props.models, id)
+  const snap = (value: string): string => (selected ? snapEffort(selected, value) : value)
+  const remembered = recentEffortById.value.get(id)
+  if (remembered) return snap(remembered)
   // Empty effort means inherit the mode's current agent default; don't fill
   // it with a model default behind the user's back. A remembered explicit
   // effort can still be restored when selecting this model again.
-  const current = !props.model.trim() && props.inheritedEffortOptions.length > 0 ? '' : props.effort
-  const remembered = rememberedEffort(id)
-  if (remembered) emit('update:effort', selected ? snapEffort(selected, remembered) : remembered)
-  else if (current || props.effortFallback === 'model-default')
-    emit('update:effort', selected ? snapEffort(selected, current) : current)
+  const current = inheriting.value ? '' : props.effort
+  if (current || props.effortDefaults.fillFromModel) return snap(current)
+  return null
+}
+
+function selectModel(id: string): void {
+  if (!canSelect(id)) return
+  emit('update:model', id)
+  const effort = id ? effortForModel(id) : (props.effortDefaults.value ?? '')
+  if (effort !== null) emit('update:effort', effort)
 }
 
 function selectEffort(value: string): void {
@@ -296,13 +307,13 @@ function onOpenChange(open: boolean): void {
           </div>
           <div class="max-h-64 overflow-y-auto overflow-x-hidden p-1.5">
             <DropdownMenuItem
-              v-if="allowDefault"
+              v-if="defaultOption !== undefined"
               :disabled="disabled"
               class="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[13px] outline-hidden transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent"
               data-testid="composer-model-default"
               @click="selectModel('')"
             >
-              <span class="min-w-0 flex-1 font-medium">{{ defaultOptionLabel }}</span>
+              <span class="min-w-0 flex-1 font-medium">{{ defaultOption }}</span>
               <Check v-if="!model" class="size-4 shrink-0 text-primary" />
             </DropdownMenuItem>
             <div v-if="models.length === 0 && manualFallback" class="p-2.5">
