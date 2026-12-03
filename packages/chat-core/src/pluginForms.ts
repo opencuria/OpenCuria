@@ -112,7 +112,7 @@ let uidCounter = 0;
 /** Unique row key for list rendering (never sent to the backend). */
 export function newUid(prefix = "row"): string {
   uidCounter += 1;
-  return `${prefix}-${Date.now().toString(36)}-${uidCounter}`;
+  return `${prefix}-${Date.now().toString(36)}-${String(uidCounter)}`;
 }
 
 /** URL-safe slug derivation (mirrors backend `slugify` behavior loosely). */
@@ -230,46 +230,72 @@ export function toServiceType(value: string): PluginServiceTypeOption {
  * @throws Error on an unterminated quote.
  */
 export function splitCommandLine(text: string): string[] {
-  const words: string[] = [];
-  let current = "";
-  let inWord = false;
-  let quote: "'" | '"' | null = null;
-  for (let index = 0; index < text.length; index += 1) {
-    const char = text[index]!;
-    if (quote === "'") {
-      if (char === "'") quote = null;
-      else current += char;
-      continue;
-    }
-    if (quote === '"') {
-      if (char === '"') quote = null;
-      else if (char === "\\" && /["\\$`]/.test(text[index + 1] ?? "")) {
-        current += text[index + 1];
-        index += 1;
-      } else current += char;
-      continue;
-    }
+  return new CommandLineSplitter(text).split();
+}
+
+/** The shell word splitter behind `splitCommandLine`, one character at a time. */
+class CommandLineSplitter {
+  private readonly words: string[] = [];
+  private current = "";
+  private inWord = false;
+  private quote: "'" | '"' | null = null;
+  private index = 0;
+
+  constructor(private readonly text: string) {}
+
+  split(): string[] {
+    for (; this.index < this.text.length; this.index += 1)
+      this.step(this.text.charAt(this.index));
+    if (this.quote) throw new Error("Unterminated quote in the command line.");
+    if (this.inWord) this.words.push(this.current);
+    return this.words;
+  }
+
+  private step(char: string): void {
+    if (this.quote === "'") this.singleQuoted(char);
+    else if (this.quote === '"') this.doubleQuoted(char);
+    else this.unquoted(char);
+  }
+
+  /** The character after the current one ("" at the end). */
+  private next(): string {
+    return this.text.charAt(this.index + 1);
+  }
+
+  /** Take the next character literally and skip it. */
+  private takeNext(): void {
+    this.current += this.next();
+    this.index += 1;
+  }
+
+  private singleQuoted(char: string): void {
+    if (char === "'") this.quote = null;
+    else this.current += char;
+  }
+
+  /** Inside double quotes a backslash escapes only `"`, `\`, `$` and a backtick. */
+  private doubleQuoted(char: string): void {
+    if (char === '"') this.quote = null;
+    else if (char === "\\" && /["\\$`]/.test(this.next())) this.takeNext();
+    else this.current += char;
+  }
+
+  private unquoted(char: string): void {
     if (char === "'" || char === '"') {
-      quote = char;
-      inWord = true;
+      this.quote = char;
+      this.inWord = true;
     } else if (char === "\\") {
-      if (index + 1 < text.length) {
-        current += text[index + 1];
-        index += 1;
-      }
-      inWord = true;
+      if (this.index + 1 < this.text.length) this.takeNext();
+      this.inWord = true;
     } else if (/\s/.test(char)) {
-      if (inWord) words.push(current);
-      current = "";
-      inWord = false;
+      if (this.inWord) this.words.push(this.current);
+      this.current = "";
+      this.inWord = false;
     } else {
-      current += char;
-      inWord = true;
+      this.current += char;
+      this.inWord = true;
     }
   }
-  if (quote) throw new Error("Unterminated quote in the command line.");
-  if (inWord) words.push(current);
-  return words;
 }
 
 /** Join executable and arguments into a copyable command line. */

@@ -8,6 +8,7 @@ import {
   writeStored,
 } from '@/lib/browserStorage'
 import { createSecureUuid } from './secureUuid'
+import { isRecord } from '@opencuria/chat-core/records'
 
 /** @internal Exported for its tests. */
 export const WORKSPACE_DRAFT_TTL_MS = 60 * 60 * 1000
@@ -74,10 +75,6 @@ const NUMBER_FIELDS = [
   'desktopWidth',
   'desktopHeight',
 ] as const
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value)
-}
 
 function isStringArray(value: unknown): value is string[] {
   return (

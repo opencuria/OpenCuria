@@ -16,15 +16,21 @@ import {
 
 let fallbackSequence = 0;
 
+/** Web Crypto as far as every runtime has it (Hermes may lack randomUUID). */
+interface OptionalCrypto {
+  randomUUID?: () => string;
+}
+
 function localSuffix(): string {
+  const cryptoApi = (globalThis as { crypto?: OptionalCrypto }).crypto;
   try {
-    const uuid = globalThis.crypto?.randomUUID?.();
-    if (typeof uuid === "string" && uuid) return uuid;
+    const uuid = cryptoApi?.randomUUID?.();
+    if (uuid) return uuid;
   } catch {
     // Fall through to the counter below.
   }
   fallbackSequence += 1;
-  return `${Date.now().toString(36)}-${fallbackSequence}`;
+  return `${Date.now().toString(36)}-${String(fallbackSequence)}`;
 }
 
 /** The transcript row for a prompt that is on its way to the server. */
@@ -98,8 +104,7 @@ export function withEditedPrompt(
   const ordered = sortHarnessMessages(messages);
   const index = ordered.findIndex((message) => message.id === messageId);
   const original = ordered[index];
-  if (!original || original.role !== "user" || isLocalId(original.id))
-    return null;
+  if (original?.role !== "user" || isLocalId(original.id)) return null;
   const prompt: HarnessMessage = {
     ...createOptimisticPrompt({
       sessionId: original.session_id,

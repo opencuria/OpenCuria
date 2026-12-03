@@ -111,7 +111,7 @@ export function providerAccountsSummary(
   if (!accounts.length) return provider.description;
   const active = accounts.find((account) => account.is_active);
   if (!active)
-    return `${accounts.length} ${accounts.length === 1 ? "account" : "accounts"} · None selected`;
+    return `${String(accounts.length)} ${accounts.length === 1 ? "account" : "accounts"} · None selected`;
   return `${active.label} · ${active.scope === "organization" ? "Shared" : "Personal"}`;
 }
 
@@ -158,40 +158,54 @@ export interface ProviderAccountForm {
   claudeToken: string;
 }
 
+/** The non-secret account fields a form starts from. */
+type ProviderAccountFormSource = Pick<
+  ProviderAccount,
+  | "label"
+  | "scope"
+  | "base_url"
+  | "models"
+  | "auth_method"
+  | "region"
+  | "auth_type"
+>;
+
 /** A blank form for a new account, or an existing account's non-secret fields. */
 export function providerAccountForm(
   provider: ProviderAccountProvider,
-  account: Pick<
-    ProviderAccount,
-    | "label"
-    | "scope"
-    | "base_url"
-    | "models"
-    | "auth_method"
-    | "region"
-    | "auth_type"
-  > | null = null,
+  account: ProviderAccountFormSource | null = null,
 ): ProviderAccountForm {
-  return {
-    label: account?.label ?? "",
-    shared: account?.scope === "organization",
+  const defaultBaseUrl =
+    provider === "openrouter" ? DEFAULT_OPENROUTER_BASE_URL : "";
+  const blank: ProviderAccountForm = {
+    label: "",
+    shared: false,
     apiKey: "",
-    baseUrl:
-      account?.base_url ||
-      (provider === "openrouter" ? DEFAULT_OPENROUTER_BASE_URL : ""),
-    modelsText: (account?.models ?? []).join("\n"),
-    bedrockAuthMethod:
-      account?.auth_method === "bearer" ? "bearer" : "access_keys",
-    region: account?.region || DEFAULT_BEDROCK_REGION,
+    baseUrl: defaultBaseUrl,
+    modelsText: "",
+    bedrockAuthMethod: "access_keys",
+    region: DEFAULT_BEDROCK_REGION,
     accessKeyId: "",
     secretAccessKey: "",
     sessionToken: "",
     bearerToken: "",
+    claudeAuthType: "api_token",
+    claudeToken: "",
+  };
+  if (!account) return blank;
+  return {
+    ...blank,
+    label: account.label,
+    shared: account.scope === "organization",
+    baseUrl: account.base_url || defaultBaseUrl,
+    modelsText: account.models.join("\n"),
+    bedrockAuthMethod:
+      account.auth_method === "bearer" ? "bearer" : "access_keys",
+    region: account.region || DEFAULT_BEDROCK_REGION,
     claudeAuthType:
-      account?.auth_type === "subscription_token"
+      account.auth_type === "subscription_token"
         ? "subscription_token"
         : "api_token",
-    claudeToken: "",
   };
 }
 
@@ -246,63 +260,76 @@ export function providerAccountPayload(
     return {
       error: "Enter the API key again to use it with the new base URL.",
     };
-  switch (provider) {
-    case "openrouter":
-      return {
-        payload: {
-          ...base,
-          api_key: form.apiKey,
-          base_url: form.baseUrl.trim() || DEFAULT_OPENROUTER_BASE_URL,
-        },
+  return PROVIDER_PAYLOADS[provider](base, form, options.account);
+}
+
+type PayloadResult = { payload: ProviderAccountInput } | { error: string };
+
+/** The edited account as far as the payload rules read it. */
+type EditedAccount =
+  | Pick<
+      ProviderAccount,
+      "connected" | "auth_type" | "base_url" | "api_key_hint"
+    >
+  | null
+  | undefined;
+
+type ProviderPayload = (
+  base: ProviderAccountInput,
+  form: ProviderAccountForm,
+  account: EditedAccount,
+) => PayloadResult;
+
+const PROVIDER_PAYLOADS: Record<ProviderAccountProvider, ProviderPayload> = {
+  openrouter: (base, form) => ({
+    payload: {
+      ...base,
+      api_key: form.apiKey,
+      base_url: form.baseUrl.trim() || DEFAULT_OPENROUTER_BASE_URL,
+    },
+  }),
+  "openai-compatible": (base, form) => ({
+    payload: {
+      ...base,
+      api_key: form.apiKey,
+      base_url: form.baseUrl.trim(),
+      models: parseModelList(form.modelsText),
+    },
+  }),
+  "amazon-bedrock": (base, form) => ({ payload: bedrockPayload(base, form) }),
+  "claude-agent": claudePayload,
+  chatgpt: (base) => ({ payload: base }),
+};
+
+function bedrockPayload(
+  base: ProviderAccountInput,
+  form: ProviderAccountForm,
+): ProviderAccountInput {
+  const region = form.region.trim() || DEFAULT_BEDROCK_REGION;
+  return form.bedrockAuthMethod === "bearer"
+    ? { ...base, auth_method: "bearer", region, bearer_token: form.bearerToken }
+    : {
+        ...base,
+        auth_method: "access_keys",
+        region,
+        access_key_id: form.accessKeyId,
+        secret_access_key: form.secretAccessKey,
+        session_token: form.sessionToken,
       };
-    case "openai-compatible":
-      return {
-        payload: {
-          ...base,
-          api_key: form.apiKey,
-          base_url: form.baseUrl.trim(),
-          models: parseModelList(form.modelsText),
-        },
-      };
-    case "amazon-bedrock": {
-      const region = form.region.trim() || DEFAULT_BEDROCK_REGION;
-      return {
-        payload:
-          form.bedrockAuthMethod === "bearer"
-            ? {
-                ...base,
-                auth_method: "bearer",
-                region,
-                bearer_token: form.bearerToken,
-              }
-            : {
-                ...base,
-                auth_method: "access_keys",
-                region,
-                access_key_id: form.accessKeyId,
-                secret_access_key: form.secretAccessKey,
-                session_token: form.sessionToken,
-              },
-      };
-    }
-    case "claude-agent": {
-      const token = form.claudeToken.trim();
-      const account = options.account;
-      if (!account?.connected && !token)
-        return { error: "Enter an Anthropic token to connect this account." };
-      if (
-        account?.connected &&
-        account.auth_type !== form.claudeAuthType &&
-        !token
-      )
-        return {
-          error: "Enter a token when changing the authentication type.",
-        };
-      return { payload: { ...base, auth_type: form.claudeAuthType, token } };
-    }
-    case "chatgpt":
-      return { payload: base };
-  }
+}
+
+/** A token connects the account; changing the authentication type needs one. */
+function claudePayload(
+  base: ProviderAccountInput,
+  form: ProviderAccountForm,
+  account: EditedAccount,
+): PayloadResult {
+  const token = form.claudeToken.trim();
+  if (!account?.connected && !token)
+    return { error: "Enter an Anthropic token to connect this account." };
+  if (account?.connected && account.auth_type !== form.claudeAuthType && !token)
+    return { error: "Enter a token when changing the authentication type." };
+  return { payload: { ...base, auth_type: form.claudeAuthType, token } };
 }
 
 /**

@@ -4,6 +4,7 @@
  */
 
 import type { HarnessMessage, HarnessPart, HarnessSession } from "./harness";
+import { nonEmpty } from "./text";
 
 const SUBAGENT_TYPE_LABELS: Record<string, string> = {
   explore: "Explorer",
@@ -27,7 +28,7 @@ export function formatSubagentType(
 export function gateSourceLabel(
   agentName: string | null | undefined,
 ): string | null {
-  const key = (agentName || "").trim().toLowerCase();
+  const key = (agentName ?? "").trim().toLowerCase();
   if (key === "explore" || key === "general" || key === "computeruse") {
     return formatSubagentType(key);
   }
@@ -95,20 +96,25 @@ export function hasRunningStep(parts: HarnessPart[]): boolean {
   const active = new Set<number>();
   const finished = new Set<number>();
   for (const part of parts) {
-    const step = part.meta?.["step"] ?? part.display?.step;
-    if (typeof step !== "number" || !Number.isFinite(step)) continue;
+    const step = stepOf(part);
+    if (step === null) continue;
     if (part.type === "step-finish") finished.add(step);
-    else if (
-      part.type === "step-start" ||
-      (part.type === "reasoning" && part.state === "running")
-    ) {
-      active.add(step);
-    }
+    else if (opensStep(part)) active.add(step);
   }
-  for (const step of active) {
-    if (!finished.has(step)) return true;
-  }
-  return false;
+  return [...active].some((step) => !finished.has(step));
+}
+
+/** The model step a part belongs to (live meta or timeline display). */
+function stepOf(part: HarnessPart): number | null {
+  const step = part.meta?.["step"] ?? part.display?.step;
+  return typeof step === "number" && Number.isFinite(step) ? step : null;
+}
+
+function opensStep(part: HarnessPart): boolean {
+  return (
+    part.type === "step-start" ||
+    (part.type === "reasoning" && part.state === "running")
+  );
 }
 
 /**
@@ -117,7 +123,7 @@ export function hasRunningStep(parts: HarnessPart[]): boolean {
  */
 export function isTaskToolPart(part: HarnessPart): boolean {
   if (part.type !== "tool") return false;
-  const named = (part.tool || "").trim().toLowerCase();
+  const named = (part.tool ?? "").trim().toLowerCase();
   if (named === "task") return true;
   const fromInput = part.input?.["tool"];
   if (
@@ -126,7 +132,7 @@ export function isTaskToolPart(part: HarnessPart): boolean {
   ) {
     return true;
   }
-  return (part.title || "").startsWith("Subagent:");
+  return part.title.startsWith("Subagent:");
 }
 
 /**
@@ -189,7 +195,7 @@ export function subtaskActivityLabel(
   if (part.state === "error") return "Failed";
   if (part.state !== "running") return null;
   const tool = latestRunningChildTool(childMessages);
-  const label = (tool?.title || tool?.tool || "").trim();
+  const label = (nonEmpty(tool?.title) ?? tool?.tool ?? "").trim();
   return label || null;
 }
 

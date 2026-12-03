@@ -1,28 +1,24 @@
 /** Pure tool labels, argument parsing and computer-use summaries. */
 
 import type { HarnessPart } from "./harness";
+import { isRecord } from "./records";
 
 /** Parse `input.arguments` whether it is a JSON string or an object. */
 export function parseToolArguments(part: HarnessPart): Record<string, unknown> {
   const raw = part.input?.["arguments"];
-  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-    return raw as Record<string, unknown>;
-  }
+  if (isRecord(raw)) return raw;
   if (typeof raw !== "string" || !raw.trim()) return {};
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
+    return isRecord(parsed) ? parsed : {};
   } catch {
     return {};
   }
-  return {};
 }
 
 /** Tool id from `part.tool` or persisted `input.tool`. */
 export function resolveToolName(part: HarnessPart): string {
-  const named = (part.tool || "").trim();
+  const named = (part.tool ?? "").trim();
   if (named) return named;
   const fromInput = part.input?.["tool"];
   if (typeof fromInput === "string" && fromInput.trim())
@@ -50,7 +46,7 @@ export function stringArg(args: Record<string, unknown>, key: string): string {
 
 export function truncatePreview(text: string, max = 2000): string {
   if (text.length <= max) return text;
-  return `${text.slice(0, max)}\n…[truncated ${text.length} chars total]`;
+  return `${text.slice(0, max)}\n…[truncated ${String(text.length)} chars total]`;
 }
 
 function basename(path: string): string {
@@ -76,71 +72,75 @@ export function computerUseSummary(part: HarnessPart): string {
   );
 }
 
+type ToolLabel = (args: Record<string, unknown>) => string;
+
+/** `format(value)` of one string argument, else the fallback label. */
+function argumentLabel(
+  key: string,
+  format: (value: string) => string,
+  fallback: string,
+): ToolLabel {
+  return (args) => {
+    const value = stringArg(args, key);
+    return value ? format(value) : fallback;
+  };
+}
+
+/** The command's first line. */
+function bashLabel(args: Record<string, unknown>): string {
+  const command = stringArg(args, "command").split("\n")[0] ?? "";
+  return command ? `$ ${command}` : "bash";
+}
+
+function webSearchLabel(args: Record<string, unknown>): string {
+  const query = stringArg(args, "query");
+  const action = stringArg(args, "action");
+  if (!query) return action ? `Web search · ${action}` : "Web search";
+  return `Search ${query}${action ? ` · ${action}` : ""}`;
+}
+
+/** Fallback labels of the built-in tools, from their arguments. */
+const TOOL_LABELS = new Map<string, ToolLabel>([
+  ["bash", bashLabel],
+  ["read", argumentLabel("path", (path) => `Read ${basename(path)}`, "read")],
+  [
+    "write",
+    argumentLabel("path", (path) => `Write ${basename(path)}`, "write"),
+  ],
+  ["edit", argumentLabel("path", (path) => `Edit ${basename(path)}`, "edit")],
+  ["glob", argumentLabel("pattern", (pattern) => `Glob ${pattern}`, "glob")],
+  ["grep", argumentLabel("pattern", (pattern) => `Grep ${pattern}`, "grep")],
+  ["list", argumentLabel("path", (path) => `List ${path}`, "list")],
+  ["webfetch", argumentLabel("url", (url) => `Fetch ${url}`, "webfetch")],
+  ["websearch", webSearchLabel],
+  [
+    "memory",
+    argumentLabel(
+      "operation",
+      (operation) => `Memory · ${operation}`,
+      "Memory",
+    ),
+  ],
+  [
+    "image_generation",
+    argumentLabel(
+      "prompt",
+      (prompt) => `Generate image: ${prompt}`,
+      "Generate image",
+    ),
+  ],
+  ["tool_call", argumentLabel("name", (name) => `Call ${name}`, "Tool call")],
+  ["todowrite", () => "Update todos"],
+  ["question", () => "Question"],
+  ["task", () => "Subagent"],
+]);
+
 /** Row label: persisted title, then a tool-specific fallback from arguments. */
 export function toolDisplayLabel(part: HarnessPart): string {
   if (part.type === "reasoning") return "Thought";
   if (isComputerUseTool(part)) return part.title || computerUseSummary(part);
-  if ((part.title || "").trim()) return part.title;
+  if (part.title.trim()) return part.title;
   const tool = resolveToolName(part);
-  const args = parseToolArguments(part);
-  switch (tool) {
-    case "bash": {
-      const command = stringArg(args, "command").split("\n")[0] ?? "";
-      return command ? `$ ${command}` : "bash";
-    }
-    case "read": {
-      const path = stringArg(args, "path");
-      return path ? `Read ${basename(path)}` : "read";
-    }
-    case "write": {
-      const path = stringArg(args, "path");
-      return path ? `Write ${basename(path)}` : "write";
-    }
-    case "edit": {
-      const path = stringArg(args, "path");
-      return path ? `Edit ${basename(path)}` : "edit";
-    }
-    case "glob":
-      return stringArg(args, "pattern")
-        ? `Glob ${stringArg(args, "pattern")}`
-        : "glob";
-    case "grep":
-      return stringArg(args, "pattern")
-        ? `Grep ${stringArg(args, "pattern")}`
-        : "grep";
-    case "list": {
-      const path = stringArg(args, "path");
-      return path ? `List ${path}` : "list";
-    }
-    case "webfetch":
-      return stringArg(args, "url")
-        ? `Fetch ${stringArg(args, "url")}`
-        : "webfetch";
-    case "websearch": {
-      const query = stringArg(args, "query");
-      const action = stringArg(args, "action");
-      if (!query) return action ? `Web search · ${action}` : "Web search";
-      return `Search ${query}${action ? ` · ${action}` : ""}`;
-    }
-    case "memory": {
-      const operation = stringArg(args, "operation");
-      return operation ? `Memory · ${operation}` : "Memory";
-    }
-    case "image_generation": {
-      const prompt = stringArg(args, "prompt");
-      return prompt ? `Generate image: ${prompt}` : "Generate image";
-    }
-    case "tool_call": {
-      const name = stringArg(args, "name");
-      return name ? `Call ${name}` : "Tool call";
-    }
-    case "todowrite":
-      return "Update todos";
-    case "question":
-      return "Question";
-    case "task":
-      return "Subagent";
-    default:
-      return tool || "tool";
-  }
+  const label = TOOL_LABELS.get(tool);
+  return label ? label(parseToolArguments(part)) : tool || "tool";
 }

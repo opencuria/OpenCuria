@@ -9,6 +9,7 @@ import {
   resolveCatalogModel,
   type ProviderModel,
 } from "./harnessModels";
+import { isRecord } from "./records";
 
 export interface MessageUsage {
   cost: number;
@@ -36,9 +37,7 @@ function tokensFromRecord(record: Record<string, unknown> | undefined): {
 function usageFromStepFinish(part: HarnessPart): MessageUsage {
   const meta = { ...part.display, ...part.meta };
   const tokens = tokensFromRecord(
-    meta["tokens"] && typeof meta["tokens"] === "object"
-      ? (meta["tokens"] as Record<string, unknown>)
-      : undefined,
+    isRecord(meta["tokens"]) ? meta["tokens"] : undefined,
   );
   return {
     cost: asFiniteNumber(meta["cost"]),
@@ -78,53 +77,52 @@ function tokensFromStepFinish(part: HarnessPart): {
 } {
   // Live/full parts carry meta; compact timeline snapshots carry display.
   const tokens = part.meta?.["tokens"] ?? part.display?.["tokens"];
-  return tokensFromRecord(
-    tokens && typeof tokens === "object"
-      ? (tokens as Record<string, unknown>)
-      : undefined,
-  );
+  return tokensFromRecord(isRecord(tokens) ? tokens : undefined);
 }
 
 /**
  * Current runtime context, falling back to the last completed model step.
  * @internal Exported for its tests.
  */
-export function resolveMessageContextTokens(message: HarnessMessage): {
-  prompt: number;
-  completion: number;
-  used: number;
-  limit?: number;
-} {
-  for (let index = message.parts.length - 1; index >= 0; index -= 1) {
-    const part = message.parts[index]!;
-    if (part.type !== "step-start" && part.type !== "step-finish") continue;
-    const context = part.meta?.["context"] ?? part.display?.["context"];
-    if (!context || typeof context !== "object") continue;
-    const record = context as Record<string, unknown>;
-    const tokens = tokensFromRecord(record);
-    const used =
-      asFiniteNumber(record["total_tokens"]) ||
-      tokens.prompt + tokens.completion;
-    if (used <= 0) continue;
-    const limit = asFiniteNumber(record["context_length"]);
-    return {
-      ...tokens,
-      used,
-      ...(limit > 0 ? { limit } : {}),
-    };
+export function resolveMessageContextTokens(
+  message: HarnessMessage,
+): ContextTokens {
+  for (const part of [...message.parts].reverse()) {
+    const context = stepContextTokens(part);
+    if (context) return context;
   }
-  const stepFinishes = message.parts.filter(
-    (part) => part.type === "step-finish",
-  );
-  const tokens =
-    stepFinishes.length > 0
-      ? tokensFromStepFinish(stepFinishes[stepFinishes.length - 1]!)
-      : tokensFromRecord(message.tokens);
+  const lastFinish = message.parts
+    .filter((part) => part.type === "step-finish")
+    .at(-1);
+  const tokens = lastFinish
+    ? tokensFromStepFinish(lastFinish)
+    : tokensFromRecord(message.tokens);
   return {
     prompt: tokens.prompt,
     completion: tokens.completion,
     used: tokens.prompt + tokens.completion,
   };
+}
+
+interface ContextTokens {
+  prompt: number;
+  completion: number;
+  used: number;
+  limit?: number;
+}
+
+/** The context a step marker reports; null without positive usage. */
+function stepContextTokens(part: HarnessPart): ContextTokens | null {
+  if (part.type !== "step-start" && part.type !== "step-finish") return null;
+  const context = part.meta?.["context"] ?? part.display?.["context"];
+  if (!isRecord(context)) return null;
+  const tokens = tokensFromRecord(context);
+  const used =
+    asFiniteNumber(context["total_tokens"]) ||
+    tokens.prompt + tokens.completion;
+  if (used <= 0) return null;
+  const limit = asFiniteNumber(context["context_length"]);
+  return { ...tokens, used, ...(limit > 0 ? { limit } : {}) };
 }
 
 /** Used tokens from the last assistant message that reports usage. */
@@ -136,7 +134,7 @@ export function resolveSessionUsedTokens(messages: HarnessMessage[]): {
 } {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
-    if (!message || message.role !== "assistant") continue;
+    if (message?.role !== "assistant") continue;
     const tokens = resolveMessageContextTokens(message);
     if (tokens.used > 0) {
       return {
