@@ -2,7 +2,9 @@
  * Git wire contracts and domain models shared by the web and mobile clients.
  *
  * Raw (snake_case) shapes mirror the backend git integration
- * (`backend/apps/runners/api/git.py`, `runner/src/services/git/`). Domain models are
+ * (`backend/apps/runners/api/git.py`, `runner/src/services/git/`); fields a
+ * snapshot may lack (status-only snapshots in conflict replies carry no history)
+ * are optional and the normalizers default them. Domain models are
  * the camelCase projections both clients render. `headHash` is null for an
  * unborn repository; `currentBranch` is null while HEAD is detached.
  */
@@ -15,13 +17,13 @@ export interface RawGitCommitFile {
   old_path: string;
   new_path: string;
   status: string;
-  additions: number;
-  deletions: number;
+  additions?: number;
+  deletions?: number;
 }
 
 export interface RawGitChange {
   path: string;
-  old_path: string | null;
+  old_path?: string | null;
   status: string;
   staged: boolean;
   staged_kind: string | null;
@@ -31,38 +33,38 @@ export interface RawGitChange {
 
 export interface RawGitCommit {
   hash: string;
-  message: string;
-  body: string;
-  author: string;
-  author_email: string;
-  timestamp: string;
-  author_date: string;
-  committer: string;
-  committer_email: string;
-  committer_date: string;
-  parents: string[];
+  message?: string;
+  body?: string;
+  author?: string;
+  author_email?: string;
+  timestamp?: string;
+  author_date?: string;
+  committer?: string;
+  committer_email?: string;
+  committer_date?: string;
+  parents?: string[];
 }
 
 export interface RawGitStash {
   selector: string;
   hash: string;
-  base_hash: string | null;
-  message: string;
-  author: string;
-  author_email: string;
-  timestamp: string;
-  author_date: string;
+  base_hash?: string | null;
+  message?: string;
+  author?: string;
+  author_email?: string;
+  timestamp?: string;
+  author_date?: string;
   committer: string;
   committer_email: string;
   committer_date: string;
 }
 
-interface RawGitBranch {
+export interface RawGitBranch {
   name: string;
   tip_hash: string;
-  upstream: string | null;
-  ahead: number;
-  behind: number;
+  upstream?: string | null;
+  ahead?: number;
+  behind?: number;
 }
 
 interface RawGitRemoteRef {
@@ -80,22 +82,22 @@ export interface RawGitRepoSnapshot {
   id: string;
   name: string;
   path: string;
-  current_branch: string | null;
-  head_hash: string | null;
-  branches: RawGitBranch[];
-  remote_refs: RawGitRemoteRef[];
-  remotes: string[];
-  default_remote: string | null;
-  upstream: string | null;
-  ahead: number;
-  behind: number;
-  merge_state: RawGitMergeState;
-  commits: RawGitCommit[];
-  stashes: RawGitStash[];
+  current_branch?: string | null;
+  head_hash?: string | null;
+  branches?: RawGitBranch[];
+  remote_refs?: RawGitRemoteRef[];
+  remotes?: string[];
+  default_remote?: string | null;
+  upstream?: string | null;
+  ahead?: number;
+  behind?: number;
+  merge_state?: RawGitMergeState;
+  commits?: RawGitCommit[];
+  stashes?: RawGitStash[];
   has_more: boolean;
-  history_skip: number;
-  history_limit: number;
-  changes: RawGitChange[];
+  history_skip?: number;
+  history_limit?: number;
+  changes?: RawGitChange[];
 }
 
 /** Light per-repo summary from GET /git/repos/ (no branches/commits/changes). */
@@ -103,8 +105,8 @@ export interface RawGitRepoSummary {
   id: string;
   name: string;
   path: string;
-  current_branch: string | null;
-  head_hash: string | null;
+  current_branch?: string | null;
+  head_hash?: string | null;
 }
 
 export interface RawGitReposResponse {
@@ -120,26 +122,26 @@ export interface RawGitRepoResponse {
 export interface RawGitHistoryResponse {
   ok: boolean;
   repo_path: string;
-  commits: RawGitCommit[];
+  commits?: RawGitCommit[];
   /** Present on the first page only; later pages carry `[]`. */
   stashes?: RawGitStash[];
   has_more: boolean;
-  history_skip: number;
-  history_limit: number;
+  history_skip?: number;
+  history_limit?: number;
 }
 
 export interface RawGitCommitDetails {
   hash: string;
-  message: string;
-  body: string;
-  parents: string[];
-  author: string;
-  author_email: string;
-  author_date: string;
-  committer: string;
-  committer_email: string;
-  committer_date: string;
-  file_changes: RawGitCommitFile[];
+  message?: string;
+  body?: string;
+  parents?: string[];
+  author?: string;
+  author_email?: string;
+  author_date?: string;
+  committer?: string;
+  committer_email?: string;
+  committer_date?: string;
+  file_changes?: RawGitCommitFile[];
 }
 
 export interface RawGitCommitDetailsResponse {

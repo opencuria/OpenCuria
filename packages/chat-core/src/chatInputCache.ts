@@ -66,7 +66,7 @@ export function createChatInputCache(
       else store.removeItem(key);
     });
   const clear = (scope: ChatInputScope): void =>
-    attempt(undefined, (store) => store.removeItem(chatInputCacheKey(scope)));
+    attempt(undefined, (store) => { store.removeItem(chatInputCacheKey(scope)); });
   return {
     load: (scope) =>
       attempt("", (store) => store.getItem(chatInputCacheKey(scope)) ?? ""),

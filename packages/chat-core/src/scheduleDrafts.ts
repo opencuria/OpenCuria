@@ -341,7 +341,7 @@ export function validateScheduleDraft(
     else if (draft.times.length > MAX_SCHEDULE_TIMES)
       errors.times = `Use at most ${MAX_SCHEDULE_TIMES} times.`;
   } else if (draft.window_enabled && draft.window_end <= draft.window_start) {
-    errors["window"] = "End must be after start.";
+    errors.window = "End must be after start.";
   }
   return errors;
 }

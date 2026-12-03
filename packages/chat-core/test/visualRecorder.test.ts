@@ -217,7 +217,7 @@ describe("VisualRecorder", () => {
     });
     at(350);
     app.pointer({ event: "up", point: { x: 540, y: 1200 }, mode: "use" });
-    await vi.waitFor(() => expect(capture).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => { expect(capture).toHaveBeenCalledTimes(2); });
     await settle();
     // The tap opened another screen; it shows after the press's result time.
     state.screen = "details";
@@ -227,7 +227,7 @@ describe("VisualRecorder", () => {
     at(350 + VISUAL_PRESS_RESULT_MS);
     state.now = 350 + VISUAL_PRESS_RESULT_MS;
     visual.tick();
-    await vi.waitFor(() => expect(capture).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => { expect(capture).toHaveBeenCalledTimes(3); });
     await settle();
     // The chat covers the app: no frames meanwhile.
     const image = visual.show({
@@ -242,7 +242,7 @@ describe("VisualRecorder", () => {
     expect(capture).toHaveBeenCalledTimes(3);
     image.hide();
     // Back on the app: captured at once; unchanged pixels add no frame.
-    await vi.waitFor(() => expect(capture).toHaveBeenCalledTimes(4));
+    await vi.waitFor(() => { expect(capture).toHaveBeenCalledTimes(4); });
     visual.event({ t_ms: -2_500, kind: "log", level: "warn", message: "Slow" });
     visual.event({
       t_ms: 61_000,

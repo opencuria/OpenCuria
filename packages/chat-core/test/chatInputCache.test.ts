@@ -89,8 +89,8 @@ describe("createChatInputCache", () => {
         throw new Error("denied");
       },
     }));
-    expect(() => failing.save(chat, "text")).not.toThrow();
-    expect(() => failing.move(chat, newChat, "text")).not.toThrow();
+    expect(() => { failing.save(chat, "text"); }).not.toThrow();
+    expect(() => { failing.move(chat, newChat, "text"); }).not.toThrow();
     expect(failing.load(chat)).toBe("");
   });
 });

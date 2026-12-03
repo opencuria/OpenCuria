@@ -7,6 +7,7 @@
  * vertices/branches to SVG pixels via `vertexPixel` / `branchPath`.
  */
 
+import { GraphLayoutEngine, type GraphSegment } from "./gitGraphEngine";
 import type { GitCommit } from "./gitTypes";
 
 // --- Constants (defaults from vscode-git-graph `src/config.ts`) ---
@@ -31,20 +32,6 @@ export const GIT_GRAPH_CURVE_FACTOR_ROUNDED = 0.8;
 const GIT_GRAPH_CURVE_D = GIT_GRAPH_GRID_Y * GIT_GRAPH_CURVE_FACTOR_ROUNDED;
 
 // --- Public types ---
-
-/** Logical graph coordinate (column / row). */
-interface GraphPoint {
-  x: number;
-  y: number;
-}
-
-/** A single logical line on a branch. */
-interface GraphSegment {
-  p1: GraphPoint;
-  p2: GraphPoint;
-  /** True => transition locked to p1, false => locked to p2. */
-  lockedFirst: boolean;
-}
 
 /** A rendered branch: colour index plus its logical segments. */
 export interface GraphBranch {
@@ -82,140 +69,19 @@ export interface ComputeGitGraphLayoutOptions {
   expandY?: number;
 }
 
-// --- Internal engine classes (port of `Vertex` / `Branch`) ---
+// --- Layout computation (port of `Graph.loadCommits`) ---
 
-const NULL_VERTEX_ID = -1;
-
-type VertexOrNull = EngineVertex | null;
-
-interface UnavailablePoint {
-  connectsTo: VertexOrNull;
-  onBranch: EngineBranch | null;
+/** Index of the earliest listed parent of a commit, or -1. */
+function earliestParentIndex(
+  commit: GitCommit,
+  position: ReadonlyMap<string, number>,
+): number {
+  const indexes = commit.parents.flatMap((parent) => {
+    const index = position.get(parent);
+    return index === undefined ? [] : [index];
+  });
+  return indexes.length ? Math.min(...indexes) : -1;
 }
-
-class EngineBranch {
-  private readonly colour: number;
-  private lines: GraphSegment[] = [];
-
-  constructor(colour: number) {
-    this.colour = colour;
-  }
-
-  public addLine(p1: GraphPoint, p2: GraphPoint, lockedFirst: boolean): void {
-    this.lines.push({ p1, p2, lockedFirst });
-  }
-
-  public getColour(): number {
-    return this.colour;
-  }
-
-  public getLines(): readonly GraphSegment[] {
-    return this.lines;
-  }
-}
-
-class EngineVertex {
-  public readonly id: number;
-
-  private x = 0;
-  private parents: EngineVertex[] = [];
-  private nextParent = 0;
-  private onBranch: EngineBranch | null = null;
-  private isCurrent = false;
-  private nextX = 0;
-  private connections: UnavailablePoint[] = [];
-
-  constructor(id: number) {
-    this.id = id;
-  }
-
-  public addParent(vertex: EngineVertex): void {
-    this.parents.push(vertex);
-  }
-
-  public getNextParent(): VertexOrNull {
-    if (this.nextParent < this.parents.length)
-      return this.parents[this.nextParent] as EngineVertex;
-    return null;
-  }
-
-  public registerParentProcessed(): void {
-    this.nextParent++;
-  }
-
-  public isMerge(): boolean {
-    return this.parents.length > 1;
-  }
-
-  public addToBranch(branch: EngineBranch, x: number): void {
-    if (this.onBranch === null) {
-      this.onBranch = branch;
-      this.x = x;
-    }
-  }
-
-  public isNotOnBranch(): boolean {
-    return this.onBranch === null;
-  }
-
-  public isOnThisBranch(branch: EngineBranch): boolean {
-    return this.onBranch === branch;
-  }
-
-  public getBranch(): EngineBranch | null {
-    return this.onBranch;
-  }
-
-  public getPoint(): GraphPoint {
-    return { x: this.x, y: this.id };
-  }
-
-  public getNextPoint(): GraphPoint {
-    return { x: this.nextX, y: this.id };
-  }
-
-  public getNextX(): number {
-    return this.nextX;
-  }
-
-  public getPointConnectingTo(
-    vertex: VertexOrNull,
-    onBranch: EngineBranch,
-  ): GraphPoint | null {
-    for (let i = 0; i < this.connections.length; i++) {
-      const conn = this.connections[i] as UnavailablePoint;
-      if (conn.connectsTo === vertex && conn.onBranch === onBranch) {
-        return { x: i, y: this.id };
-      }
-    }
-    return null;
-  }
-
-  public registerUnavailablePoint(
-    x: number,
-    connectsToVertex: VertexOrNull,
-    onBranch: EngineBranch,
-  ): void {
-    if (x === this.nextX) {
-      this.nextX = x + 1;
-      this.connections[x] = { connectsTo: connectsToVertex, onBranch };
-    }
-  }
-
-  public getColour(): number {
-    return this.onBranch !== null ? this.onBranch.getColour() : 0;
-  }
-
-  public setCurrent(): void {
-    this.isCurrent = true;
-  }
-
-  public getIsCurrent(): boolean {
-    return this.isCurrent;
-  }
-}
-
-// --- Layout computation (port of `Graph.loadCommits` + `determinePath`) ---
 
 /**
  * Stable reorder that guarantees child-before-parent order without
@@ -228,35 +94,23 @@ function enforceChildBeforeParent(commits: GitCommit[]): GitCommit[] {
   const position = new Map<string, number>();
   const reindex = (): void => {
     position.clear();
-    for (let i = 0; i < ordered.length; i++) {
-      position.set((ordered[i] as GitCommit).hash, i);
-    }
+    ordered.forEach((commit, index) => position.set(commit.hash, index));
   };
-  reindex();
-  let moved = true;
-  let guard = ordered.length * ordered.length + 1;
-  while (moved && guard-- > 0) {
-    moved = false;
-    for (let i = 0; i < ordered.length; i++) {
-      const commit = ordered[i] as GitCommit;
-      let earliestParent = -1;
-      for (const parent of commit.parents) {
-        const parentIndex = position.get(parent);
-        if (
-          parentIndex !== undefined &&
-          (earliestParent === -1 || parentIndex < earliestParent)
-        ) {
-          earliestParent = parentIndex;
-        }
-      }
+  /** Move the first commit listed after its parent; false when none is. */
+  const moveOne = (): boolean => {
+    for (const [i, commit] of ordered.entries()) {
+      const earliestParent = earliestParentIndex(commit, position);
       if (earliestParent !== -1 && earliestParent < i) {
         ordered.splice(earliestParent, 0, ...ordered.splice(i, 1));
         reindex();
-        moved = true;
-        break;
+        return true;
       }
     }
-  }
+    return false;
+  };
+  reindex();
+  let guard = ordered.length * ordered.length + 1;
+  while (guard-- > 0 && moveOne());
   return ordered;
 }
 
@@ -286,15 +140,6 @@ export function computeGitGraphLayout(
   // reference) expects every parent to sit later in the list. Bubble any
   // commit directly before its earliest parent when violated.
   const commits = enforceChildBeforeParent(inputCommits);
-
-  const vertices: EngineVertex[] = [];
-  const branches: EngineBranch[] = [];
-  const availableColours: number[] = [];
-  const commitLookup: Record<string, number> = {};
-  for (let i = 0; i < commits.length; i++) {
-    commitLookup[commits[i]!.hash] = i;
-  }
-
   if (commits.length === 0) {
     return {
       vertices: [],
@@ -304,156 +149,23 @@ export function computeGitGraphLayout(
       height: getGraphHeight(0, false, expandY),
     };
   }
+  const engine = new GraphLayoutEngine(commits, headHash);
+  engine.run();
 
-  const nullVertex = new EngineVertex(NULL_VERTEX_ID);
-  for (let i = 0; i < commits.length; i++) {
-    vertices.push(new EngineVertex(i));
-  }
-  for (let i = 0; i < commits.length; i++) {
-    const commit = commits[i] as GitCommit;
-    for (let j = 0; j < commit.parents.length; j++) {
-      const parentHash = commit.parents[j] as string;
-      const parentIndex = commitLookup[parentHash];
-      const vertex = vertices[i] as EngineVertex;
-      if (typeof parentIndex === "number") {
-        vertex.addParent(vertices[parentIndex] as EngineVertex);
-      } else {
-        // Parent is not part of the graph (shallow boundary).
-        vertex.addParent(nullVertex);
-      }
-    }
-  }
-
-  if (headHash !== null && typeof commitLookup[headHash] === "number") {
-    (vertices[commitLookup[headHash]] as EngineVertex).setCurrent();
-  }
-
-  function getAvailableColour(startAt: number): number {
-    for (let i = 0; i < availableColours.length; i++) {
-      if (startAt > (availableColours[i] as number)) {
-        return i;
-      }
-    }
-    availableColours.push(0);
-    return availableColours.length - 1;
-  }
-
-  function determinePath(startAt: number): void {
-    let i = startAt;
-    let vertex = vertices[i] as EngineVertex;
-    let parentVertex = (vertices[i] as EngineVertex).getNextParent();
-    let curVertex: EngineVertex;
-    const lastPointRef: { point: GraphPoint } = {
-      point: vertex.isNotOnBranch() ? vertex.getNextPoint() : vertex.getPoint(),
+  const exportedVertices: GraphVertex[] = commits.map((commit, index) => {
+    const v = engine.vertex(index);
+    return {
+      id: v.id,
+      hash: commit.hash,
+      x: v.getPoint().x,
+      nextX: v.getNextX(),
+      colour: v.getColour(),
+      isCurrent: v.getIsCurrent(),
+      isMerge: v.isMerge(),
     };
-    let curPoint: GraphPoint;
+  });
 
-    if (
-      parentVertex !== null &&
-      parentVertex.id !== NULL_VERTEX_ID &&
-      vertex.isMerge() &&
-      !vertex.isNotOnBranch() &&
-      !parentVertex.isNotOnBranch()
-    ) {
-      // Branch is a merge between two vertices already on branches
-      let foundPointToParent = false;
-      const parentBranch = parentVertex.getBranch()!;
-      for (i = startAt + 1; i < vertices.length; i++) {
-        curVertex = vertices[i] as EngineVertex;
-        const existing = curVertex.getPointConnectingTo(
-          parentVertex,
-          parentBranch,
-        );
-        if (existing !== null) {
-          curPoint = existing;
-          foundPointToParent = true;
-        } else {
-          curPoint = curVertex.getNextPoint();
-        }
-        parentBranch.addLine(
-          lastPointRef.point,
-          curPoint,
-          !foundPointToParent && curVertex !== parentVertex
-            ? lastPointRef.point.x < curPoint.x
-            : true,
-        );
-        curVertex.registerUnavailablePoint(
-          curPoint.x,
-          parentVertex,
-          parentBranch,
-        );
-        lastPointRef.point = curPoint;
-        if (foundPointToParent) {
-          vertex.registerParentProcessed();
-          break;
-        }
-      }
-    } else {
-      // Branch is normal
-      const branch = new EngineBranch(getAvailableColour(startAt));
-      vertex.addToBranch(branch, lastPointRef.point.x);
-      vertex.registerUnavailablePoint(lastPointRef.point.x, vertex, branch);
-      for (i = startAt + 1; i < vertices.length; i++) {
-        curVertex = vertices[i] as EngineVertex;
-        curPoint =
-          parentVertex === curVertex && !parentVertex.isNotOnBranch()
-            ? curVertex.getPoint()
-            : curVertex.getNextPoint();
-        branch.addLine(
-          lastPointRef.point,
-          curPoint,
-          lastPointRef.point.x < curPoint.x,
-        );
-        curVertex.registerUnavailablePoint(curPoint.x, parentVertex, branch);
-        lastPointRef.point = curPoint;
-        if (parentVertex === curVertex) {
-          // The parent of <vertex> has been reached, progress <vertex> and
-          // <parentVertex> to continue building the branch
-          vertex.registerParentProcessed();
-          const parentVertexOnBranch = !parentVertex.isNotOnBranch();
-          parentVertex.addToBranch(branch, curPoint.x);
-          vertex = parentVertex;
-          parentVertex = vertex.getNextParent();
-          if (parentVertex === null || parentVertexOnBranch) {
-            // There are no more parent vertices, or the parent was already on a branch
-            break;
-          }
-        }
-      }
-      if (
-        i === vertices.length &&
-        parentVertex !== null &&
-        parentVertex.id === NULL_VERTEX_ID
-      ) {
-        // Vertex is the last in the graph, so no more branch can be formed to the parent
-        vertex.registerParentProcessed();
-      }
-      branches.push(branch);
-      availableColours[branch.getColour()] = i;
-    }
-  }
-
-  let i = 0;
-  while (i < vertices.length) {
-    const current = vertices[i] as EngineVertex;
-    if (current.getNextParent() !== null || current.isNotOnBranch()) {
-      determinePath(i);
-    } else {
-      i++;
-    }
-  }
-
-  const exportedVertices: GraphVertex[] = vertices.map((v, index) => ({
-    id: v.id,
-    hash: (commits[index] as GitCommit).hash,
-    x: v.getPoint().x,
-    nextX: v.getNextX(),
-    colour: v.getColour(),
-    isCurrent: v.getIsCurrent(),
-    isMerge: v.isMerge(),
-  }));
-
-  const exportedBranches: GraphBranch[] = branches.map((b) => ({
+  const exportedBranches: GraphBranch[] = engine.branches.map((b) => ({
     colour: b.getColour(),
     segments: b.getLines().map((line) => ({
       p1: { ...line.p1 },
@@ -496,6 +208,92 @@ interface PlacedPixelLine {
   p2: { x: number; y: number };
 }
 
+/** Pixel coordinates of one logical point. */
+function pixelPoint(point: { x: number; y: number }): { x: number; y: number } {
+  return {
+    x: point.x * GIT_GRAPH_GRID_X + GIT_GRAPH_OFFSET_X,
+    y: point.y * GIT_GRAPH_GRID_Y + GIT_GRAPH_OFFSET_Y,
+  };
+}
+
+/**
+ * The pixel lines of one segment. If a commit is expanded, the graph
+ * stretches for the commit details view height.
+ */
+function placeSegment(
+  line: GraphSegment,
+  expandAt: number,
+  expandY: number,
+): PlacedPixelLine[] {
+  const p1 = pixelPoint(line.p1);
+  const p2 = pixelPoint(line.p2);
+  const expanded = expandAt > -1;
+  if (!expanded) return [{ p1, p2 }];
+  if (line.p1.y > expandAt) {
+    // The line starts after the expansion, move the whole line lower
+    return [
+      {
+        p1: { x: p1.x, y: p1.y + expandY },
+        p2: { x: p2.x, y: p2.y + expandY },
+      },
+    ];
+  }
+  if (line.p2.y <= expandAt) return [{ p1, p2 }];
+  // The line crosses the expansion
+  if (p1.x === p2.x) {
+    // The line is vertical, extend the endpoint past the expansion
+    return [{ p1, p2: { x: p2.x, y: p2.y + expandY } }];
+  }
+  if (line.lockedFirst) {
+    // Locked to the first point, the transition stays in its normal position
+    return [
+      { p1, p2 },
+      {
+        p1: { x: p2.x, y: p1.y + GIT_GRAPH_GRID_Y },
+        p2: { x: p2.x, y: p2.y + expandY },
+      },
+    ];
+  }
+  // Locked to the second point, the transition moves to after the expansion
+  return [
+    { p1, p2: { x: p1.x, y: p2.y - GIT_GRAPH_GRID_Y + expandY } },
+    { p1: { x: p1.x, y: p1.y + expandY }, p2: { x: p2.x, y: p2.y + expandY } },
+  ];
+}
+
+function isVertical(line: PlacedPixelLine): boolean {
+  return line.p1.x === line.p2.x;
+}
+
+/** Join consecutive straight vertical lines by removing the 'middle' point. */
+function joinStraightRuns(lines: PlacedPixelLine[]): PlacedPixelLine[] {
+  const joined: PlacedPixelLine[] = [];
+  for (const line of lines) {
+    const previous = joined.at(-1);
+    if (
+      previous &&
+      isVertical(previous) &&
+      isVertical(line) &&
+      previous.p2.x === line.p1.x &&
+      previous.p2.y === line.p1.y
+    ) {
+      previous.p2.y = line.p2.y;
+    } else {
+      joined.push(line);
+    }
+  }
+  return joined;
+}
+
+/** One line of the SVG path: straight when vertical, else a bezier curve. */
+function pathStep(line: PlacedPixelLine): string {
+  const { x: x1, y: y1 } = line.p1;
+  const { x: x2, y: y2 } = line.p2;
+  if (x1 === x2) return `L${x2.toFixed(0)},${y2.toFixed(1)}`;
+  const d = GIT_GRAPH_CURVE_D;
+  return `C${x1.toFixed(0)},${(y1 + d).toFixed(1)} ${x2.toFixed(0)},${(y2 - d).toFixed(1)} ${x2.toFixed(0)},${y2.toFixed(1)}`;
+}
+
 /**
  * Convert a commit branch into its rounded SVG path (port of `Branch.draw`).
  * Disconnected segments start a new subpath within the same SVG path.
@@ -505,109 +303,25 @@ export function branchPath(
   expandedIndex = -1,
   expandY: number = GIT_GRAPH_EXPAND_Y,
 ): string {
-  const d = GIT_GRAPH_CURVE_D;
-  const expandAt = expandedIndex;
-
-  // Convert branch lines into pixel coordinates, respecting expanded commit extensions
-  const lines: PlacedPixelLine[] = [];
-  for (let idx = 0; idx < branch.segments.length; idx++) {
-    const line = branch.segments[idx] as GraphSegment;
-    const x1 = line.p1.x * GIT_GRAPH_GRID_X + GIT_GRAPH_OFFSET_X;
-    let y1 = line.p1.y * GIT_GRAPH_GRID_Y + GIT_GRAPH_OFFSET_Y;
-    const x2 = line.p2.x * GIT_GRAPH_GRID_X + GIT_GRAPH_OFFSET_X;
-    let y2 = line.p2.y * GIT_GRAPH_GRID_Y + GIT_GRAPH_OFFSET_Y;
-
-    // If a commit is expanded, stretch the graph for the commit details view height
-    if (expandAt > -1) {
-      if (line.p1.y > expandAt) {
-        // The line starts after the expansion, move the whole line lower
-        y1 += expandY;
-        y2 += expandY;
-      } else if (line.p2.y > expandAt) {
-        // The line crosses the expansion
-        if (x1 === x2) {
-          // The line is vertical, extend the endpoint past the expansion
-          y2 += expandY;
-        } else if (line.lockedFirst) {
-          // Locked to the first point, the transition stays in its normal position
-          lines.push({ p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
-          lines.push({
-            p1: { x: x2, y: y1 + GIT_GRAPH_GRID_Y },
-            p2: { x: x2, y: y2 + expandY },
-          });
-          continue;
-        } else {
-          // Locked to the second point, the transition moves to after the expansion
-          lines.push({
-            p1: { x: x1, y: y1 },
-            p2: { x: x1, y: y2 - GIT_GRAPH_GRID_Y + expandY },
-          });
-          y1 += expandY;
-          y2 += expandY;
-        }
-      }
-    }
-    lines.push({ p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
-  }
-
-  // Simplify consecutive lines that are straight by removing the 'middle' point
-  let s = 0;
-  while (s < lines.length - 1) {
-    const line = lines[s] as PlacedPixelLine;
-    const nextLine = lines[s + 1] as PlacedPixelLine;
-    if (
-      line.p1.x === line.p2.x &&
-      line.p2.x === nextLine.p1.x &&
-      nextLine.p1.x === nextLine.p2.x &&
-      line.p2.y === nextLine.p1.y
-    ) {
-      line.p2.y = nextLine.p2.y;
-      lines.splice(s + 1, 1);
-    } else {
-      s++;
-    }
-  }
-
-  // Iterate through all lines, producing the SVG path.
-  let curPath = "";
-  for (let k = 0; k < lines.length; k++) {
-    const line = lines[k] as PlacedPixelLine;
-    const prev = k > 0 ? (lines[k - 1] as PlacedPixelLine) : null;
-    const x1 = line.p1.x;
-    const y1 = line.p1.y;
-    const x2 = line.p2.x;
-    const y2 = line.p2.y;
-
+  const lines = joinStraightRuns(
+    branch.segments.flatMap((line) =>
+      placeSegment(line, expandedIndex, expandY),
+    ),
+  );
+  let path = "";
+  let previous: PlacedPixelLine | null = null;
+  for (const line of lines) {
+    const { x, y } = line.p1;
     // If the path hasn't been started or the new point belongs to a different path, move to p1
     if (
-      curPath === "" ||
-      (prev !== null && (x1 !== prev.p2.x || y1 !== prev.p2.y))
-    ) {
-      curPath += "M" + x1.toFixed(0) + "," + y1.toFixed(1);
-    }
-
-    if (x1 === x2) {
-      // Vertical path, draw a straight line
-      curPath += "L" + x2.toFixed(0) + "," + y2.toFixed(1);
-    } else {
-      // Rounded transition with a bezier curve
-      curPath +=
-        "C" +
-        x1.toFixed(0) +
-        "," +
-        (y1 + d).toFixed(1) +
-        " " +
-        x2.toFixed(0) +
-        "," +
-        (y2 - d).toFixed(1) +
-        " " +
-        x2.toFixed(0) +
-        "," +
-        y2.toFixed(1);
-    }
+      path === "" ||
+      (previous && (x !== previous.p2.x || y !== previous.p2.y))
+    )
+      path += `M${x.toFixed(0)},${y.toFixed(1)}`;
+    path += pathStep(line);
+    previous = line;
   }
-
-  return curPath;
+  return path;
 }
 
 /** Total graph height in px (port of `Graph.getHeight`). */
@@ -644,8 +358,7 @@ export function filterReachableCommits(
   const byHash = new Map(commits.map((c) => [c.hash, c]));
   const reachable = new Set<string>();
   const stack = [tipHash];
-  while (stack.length > 0) {
-    const hash = stack.pop()!;
+  for (let hash = stack.pop(); hash !== undefined; hash = stack.pop()) {
     if (reachable.has(hash)) continue;
     const commit = byHash.get(hash);
     if (!commit) continue;

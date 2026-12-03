@@ -20,7 +20,7 @@ export function shouldMarkViewedSessionRead(
 ): boolean {
   return (
     session?.status === "idle" &&
-    session.unread === true &&
+    session.unread &&
     !session.manual_unread
   );
 }

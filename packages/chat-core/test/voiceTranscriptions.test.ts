@@ -104,8 +104,7 @@ describe("runVoiceTranscription", () => {
       (signal: AbortSignal) =>
         new Promise((_, reject) => {
           attempt = signal;
-          signal.addEventListener("abort", () =>
-            reject(new DOMException("Aborted", "AbortError")),
+          signal.addEventListener("abort", () => { reject(new DOMException("Aborted", "AbortError")); },
           );
         }),
     );

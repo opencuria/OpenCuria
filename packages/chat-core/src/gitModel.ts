@@ -20,6 +20,7 @@ import type {
   GitStashInfo,
   GitUnstagedKind,
   RawGitChange,
+  RawGitBranch,
   RawGitCommit,
   RawGitCommitDetails,
   RawGitCommitFile,
@@ -95,8 +96,23 @@ function asUnstagedKind(value: unknown): GitUnstagedKind {
     : null;
 }
 
+/** The first non-empty text, else an empty string. */
+function firstText(...values: (string | undefined)[]): string {
+  return values.find((value) => value) ?? "";
+}
+
 function repoName(name: string | undefined, path: string): string {
-  return name || path.split("/").filter(Boolean).pop() || path;
+  return firstText(name, path.split("/").filter(Boolean).pop(), path);
+}
+
+/** Wire text the runner may omit, as an empty string. */
+function text(value: string | null | undefined): string {
+  return value ?? "";
+}
+
+/** A wire list the runner may omit, as a fresh array. */
+function list<T>(value: readonly T[] | null | undefined): T[] {
+  return [...(value ?? [])];
 }
 
 export function normalizeRepoSummary(raw: RawGitRepoSummary): GitRepoSummary {
@@ -125,7 +141,7 @@ function normalizeChange(raw: RawGitChange): GitFileChange {
     path: raw.path,
     oldPath: raw.old_path ?? null,
     status: asFileStatus(raw.status),
-    staged: raw.staged === true,
+    staged: raw.staged,
     stagedKind: asStagedKind(raw.staged_kind),
     unstaged: asUnstagedKind(raw.unstaged),
     conflict:
@@ -133,20 +149,25 @@ function normalizeChange(raw: RawGitChange): GitFileChange {
   };
 }
 
+/** The author time a commit or stash shows: its timestamp, else the author date. */
+function shownTime(raw: { timestamp?: string; author_date?: string }): string {
+  return firstText(raw.timestamp, raw.author_date);
+}
+
 function normalizeCommit(raw: RawGitCommit): GitCommit {
   return {
     hash: raw.hash,
-    message: raw.message ?? "",
-    body: raw.body ?? "",
-    author: raw.author ?? "",
-    email: raw.author_email ?? "",
-    authorEmail: raw.author_email ?? "",
-    timestamp: raw.timestamp || raw.author_date || "",
-    authorDate: raw.author_date ?? "",
-    committer: raw.committer ?? "",
-    committerEmail: raw.committer_email ?? "",
-    committerDate: raw.committer_date ?? "",
-    parents: [...(raw.parents ?? [])],
+    message: text(raw.message),
+    body: text(raw.body),
+    author: text(raw.author),
+    email: text(raw.author_email),
+    authorEmail: text(raw.author_email),
+    timestamp: shownTime(raw),
+    authorDate: text(raw.author_date),
+    committer: text(raw.committer),
+    committerEmail: text(raw.committer_email),
+    committerDate: text(raw.committer_date),
+    parents: list(raw.parents),
   };
 }
 
@@ -155,10 +176,10 @@ function normalizeStash(raw: RawGitStash): GitStashInfo {
     selector: raw.selector,
     hash: raw.hash,
     baseHash: raw.base_hash ?? null,
-    message: raw.message ?? "",
-    author: raw.author ?? "",
-    authorEmail: raw.author_email ?? "",
-    timestamp: raw.timestamp || raw.author_date || "",
+    message: text(raw.message),
+    author: text(raw.author),
+    authorEmail: text(raw.author_email),
+    timestamp: shownTime(raw),
   };
 }
 
@@ -167,69 +188,81 @@ export function normalizeCommitDetails(
 ): GitCommitDetails {
   return {
     hash: raw.hash,
-    message: raw.message ?? "",
-    parents: [...(raw.parents ?? [])],
-    author: raw.author ?? "",
-    authorEmail: raw.author_email ?? "",
-    authorDate: raw.author_date ?? "",
-    committer: raw.committer ?? "",
-    committerEmail: raw.committer_email ?? "",
-    committerDate: raw.committer_date ?? "",
-    body: raw.body ?? "",
-    fileChanges: (raw.file_changes ?? []).map(normalizeCommitFile),
+    message: text(raw.message),
+    parents: list(raw.parents),
+    author: text(raw.author),
+    authorEmail: text(raw.author_email),
+    authorDate: text(raw.author_date),
+    committer: text(raw.committer),
+    committerEmail: text(raw.committer_email),
+    committerDate: text(raw.committer_date),
+    body: text(raw.body),
+    fileChanges: list(raw.file_changes).map(normalizeCommitFile),
+  };
+}
+
+function normalizeBranch(raw: RawGitBranch): GitBranch {
+  return {
+    name: raw.name,
+    tipHash: raw.tip_hash,
+    upstream: raw.upstream ?? null,
+    ahead: raw.ahead ?? 0,
+    behind: raw.behind ?? 0,
+  };
+}
+
+/** Branch, remote and tracking fields of a snapshot. */
+function normalizeRefs(raw: RawGitRepoSnapshot) {
+  return {
+    currentBranch: raw.current_branch ?? null,
+    headHash: raw.head_hash ?? null,
+    branches: list(raw.branches).map(normalizeBranch),
+    remoteRefs: list(raw.remote_refs).map(
+      (ref): GitRemoteRef => ({ name: ref.name, tipHash: ref.tip_hash }),
+    ),
+    remotes: list(raw.remotes),
+    defaultRemote: raw.default_remote ?? null,
+    upstream: raw.upstream ?? null,
+    ahead: raw.ahead ?? 0,
+    behind: raw.behind ?? 0,
   };
 }
 
 export function normalizeRepoSnapshot(raw: RawGitRepoSnapshot): GitRepo {
   const mergeState: GitMergeState = {
-    merging: raw.merge_state?.merging === true,
-    rebasing: raw.merge_state?.rebasing === true,
-    cherryPicking: raw.merge_state?.cherry_picking === true,
+    merging: raw.merge_state?.merging ?? false,
+    rebasing: raw.merge_state?.rebasing ?? false,
+    cherryPicking: raw.merge_state?.cherry_picking ?? false,
   };
-  const branches: GitBranch[] = (raw.branches ?? []).map((b) => ({
-    name: b.name,
-    tipHash: b.tip_hash,
-    upstream: b.upstream ?? null,
-    ahead: b.ahead ?? 0,
-    behind: b.behind ?? 0,
-  }));
-  const remoteRefs: GitRemoteRef[] = (raw.remote_refs ?? []).map((r) => ({
-    name: r.name,
-    tipHash: r.tip_hash,
-  }));
   return {
     id: raw.id || raw.path,
     name: repoName(raw.name, raw.path),
     path: raw.path,
-    currentBranch: raw.current_branch ?? null,
-    headHash: raw.head_hash ?? null,
-    branches,
-    remoteRefs,
-    remotes: [...(raw.remotes ?? [])],
-    defaultRemote: raw.default_remote ?? null,
-    upstream: raw.upstream ?? null,
-    ahead: raw.ahead ?? 0,
-    behind: raw.behind ?? 0,
+    ...normalizeRefs(raw),
     mergeState,
-    commits: (raw.commits ?? []).map(normalizeCommit),
-    stashes: (raw.stashes ?? []).map(normalizeStash),
-    hasMore: raw.has_more === true,
+    commits: list(raw.commits).map(normalizeCommit),
+    stashes: list(raw.stashes).map(normalizeStash),
+    hasMore: raw.has_more,
     historySkip: raw.history_skip ?? 0,
     historyLimit: raw.history_limit ?? GIT_HISTORY_LIMIT,
-    changes: (raw.changes ?? []).map(normalizeChange),
+    changes: list(raw.changes).map(normalizeChange),
   };
 }
 
 /** Extract a single-repo snapshot from a 409 conflict payload, if present. */
 export function conflictSnapshotOf(data: unknown): RawGitRepoSnapshot | null {
-  if (typeof data !== "object" || data === null) return null;
-  const snapshot = (data as { snapshot?: unknown }).snapshot;
-  if (typeof snapshot !== "object" || snapshot === null) return null;
-  const candidate = snapshot as Record<string, unknown>;
+  const snapshot = isRecord(data) ? data["snapshot"] : undefined;
   // Single-repo snapshots carry `path` (+ `id`/`changes`); anything else
   // (e.g. `{repos: [...]}` aggregates) is not a single repo.
-  if (typeof candidate.path !== "string") return null;
-  return snapshot as RawGitRepoSnapshot;
+  return isRawRepoSnapshot(snapshot) ? snapshot : null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isRawRepoSnapshot(value: unknown): value is RawGitRepoSnapshot {
+  return isRecord(value) && typeof value["path"] === "string";
 }
 
 /** Cache key for per-repo commit details. */
@@ -268,7 +301,7 @@ export function shallowGitRepo(summary: GitRepoSummary): GitRepo {
 
 /** The checked-out branch, or null while HEAD is detached / unknown. */
 export function currentGitBranch(repo: GitRepo | null): GitBranch | null {
-  if (!repo || repo.currentBranch === null) return null;
+  if (repo?.currentBranch == null) return null;
   return repo.branches.find((b) => b.name === repo.currentBranch) ?? null;
 }
 
@@ -308,17 +341,11 @@ export function suggestRemoteAction(
   repo: GitRepo | null,
   busy: boolean,
 ): SuggestedRemoteAction {
-  if (busy) return "none";
-  if (!repo || repo.currentBranch === null) return "none";
-  const branch = currentGitBranch(repo);
+  const branch = busy ? null : currentGitBranch(repo);
   if (!branch) return "none";
   if (branch.upstream == null) return "publish";
-  const ahead = branch.ahead ?? 0;
-  const behind = branch.behind ?? 0;
-  if (ahead > 0 && behind > 0) return "sync";
-  if (ahead > 0) return "push";
-  if (behind > 0) return "pull";
-  return "none";
+  if (branch.ahead > 0) return branch.behind > 0 ? "sync" : "push";
+  return branch.behind > 0 ? "pull" : "none";
 }
 
 /**
@@ -412,7 +439,7 @@ export function mergeGitHistoryPage(
     ...current,
     commits,
     stashes,
-    hasMore: page.has_more === true,
+    hasMore: page.has_more,
     historySkip: page.history_skip ?? skip,
     historyLimit: page.history_limit ?? pageSize,
   };

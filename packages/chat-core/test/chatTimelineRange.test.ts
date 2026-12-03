@@ -159,7 +159,7 @@ describe("ChatTimelineController ranges", () => {
       return server(12).answer(range);
     });
     const running = h.controller.backfill(SESSION);
-    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    await vi.waitFor(() => { expect(release).toBeTypeOf("function"); });
     h.controller.forget(SESSION);
     h.store.delete(SESSION);
     release();
@@ -180,7 +180,7 @@ describe("ChatTimelineController ranges", () => {
         return backend.answer(range);
       });
     const running = h.controller.backfill(SESSION);
-    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    await vi.waitFor(() => { expect(release).toBeTypeOf("function"); });
     expect(h.positions()).toEqual([5, 6, 7, 8, 9, 10, 11]);
     // Evicted and opened again while the page before 5 is on its way.
     h.controller.forget(SESSION);
