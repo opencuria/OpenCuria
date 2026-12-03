@@ -7,7 +7,7 @@ import contextlib
 import uuid
 from collections.abc import Callable
 from datetime import timedelta
-from typing import Any
+from typing import Any, NotRequired, Protocol, TypedDict, Unpack
 
 import structlog
 from asgiref.sync import sync_to_async
@@ -15,11 +15,37 @@ from django.utils import timezone
 
 from apps.harness.models.engine_runs import HarnessRun, HarnessRunStatus
 from apps.harness.repositories.engine_runs import HarnessRunRepository
+from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
 from common.exceptions import ConflictError
 
 RUN_HEARTBEAT_SECONDS = 30
 RUN_HEARTBEAT_GRACE_SECONDS = 240
 log = structlog.get_logger(__name__)
+
+
+class TurnOutcome(TypedDict):
+    """How an owned attempt ends: run status, assistant turn and session totals."""
+
+    status: str
+    finish: str
+    error: NotRequired[str]
+    assistant_content: NotRequired[str | None]
+    engine_meta: NotRequired[dict[str, Any] | None]
+    session_usage: NotRequired[dict[str, int] | None]
+    session_cost: NotRequired[float]
+    tail_remainder: NotRequired[str]
+    engine_state_updates: NotRequired[dict[str, Any] | None]
+
+
+class LeaseReleaser(Protocol):
+    """The runner call that releases a dead worker's agent lease."""
+
+    async def desktop_action(self, action: str, args: dict[str, Any]) -> dict[str, Any]:
+        """Run one runner desktop lease action."""
+        ...
+
+
+_CLEANUP_PENDING = "Previous engine process cleanup is pending"
 
 
 class RunOwnership:
@@ -54,11 +80,9 @@ class RunOwnership:
         finish: str,
         error: str,
         assistant_content: str | None = None,
-        engine_meta: dict | None = None,
+        engine_meta: dict[str, Any] | None = None,
     ) -> bool:
         """Persist a fenced terminal-looking shell without releasing admission."""
-        from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
-
         return await sync_to_async(
             HarnessEngineRepository.settle_owned_shell,
             thread_sensitive=True,
@@ -71,38 +95,12 @@ class RunOwnership:
             engine_meta=engine_meta,
         )
 
-    async def finalize_turn(
-        self,
-        *,
-        status: str,
-        finish: str,
-        error: str = "",
-        assistant_content: str | None = None,
-        engine_meta: dict | None = None,
-        session_usage: dict | None = None,
-        session_cost: float = 0.0,
-        tail_remainder: str = "",
-        engine_state_updates: dict | None = None,
-    ) -> bool:
+    async def finalize_turn(self, **outcome: Unpack[TurnOutcome]) -> bool:
         """Atomically commit this attempt and its assistant/session state."""
-        from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
-
         return await sync_to_async(
             HarnessEngineRepository.finalize_owned_turn,
             thread_sensitive=True,
-        )(
-            self.run_id,
-            self.owner_token,
-            status=status,
-            finish=finish,
-            error=error,
-            assistant_content=assistant_content,
-            engine_meta=engine_meta,
-            session_usage=session_usage,
-            session_cost=session_cost,
-            tail_remainder=tail_remainder,
-            engine_state_updates=engine_state_updates,
-        )
+        )(self.run_id, self.owner_token, **outcome)
 
     async def touch(self) -> bool:
         """Refresh ownership only while this attempt remains writable."""
@@ -151,18 +149,15 @@ class RunOwnership:
     async def _heartbeat_loop(
         self, *, on_lost: Callable[[], Any] | None, interval: float
     ) -> None:
-        try:
-            while True:
-                await asyncio.sleep(interval)
-                if await self.touch():
-                    continue
-                if on_lost is not None:
-                    result = on_lost()
-                    if asyncio.iscoroutine(result):
-                        await result
-                return
-        except asyncio.CancelledError:
-            raise
+        while True:
+            await asyncio.sleep(interval)
+            if await self.touch():
+                continue
+            if on_lost is not None:
+                result = on_lost()
+                if asyncio.iscoroutine(result):
+                    await result
+            return
 
     async def stop_heartbeat(self) -> None:
         """Stop and join this attempt's heartbeat task."""
@@ -204,7 +199,7 @@ class HarnessRunService:
         return RunOwnership(row, repository=self.repository)
 
     async def prepare_session(
-        self, session_id: uuid.UUID, accessor: Any = None
+        self, session_id: uuid.UUID, accessor: LeaseReleaser | None = None
     ) -> bool:
         """Recover a stale attempt or raise while a process may still be live.
 
@@ -217,7 +212,22 @@ class HarnessRunService:
         )(session_id)
         if row is None:
             return True
+        row = await self._fence_stale(row)
+        if row.lease_id is not None:
+            await self._release_lease(row, session_id, accessor)
+        # No lease identity means the owner died before the pre-spawn binding
+        # callback; grace exceeds the runner's lease TTL, so no engine child can
+        # still be authorized. Do not invent a local task-death signal.
 
+        finalized = await sync_to_async(
+            self.repository.finish_interrupted_after_cleanup, thread_sensitive=True
+        )(row.id, owner_token=row.owner_token)
+        if not finalized:
+            raise ConflictError("Harness session run ownership changed")
+        return True
+
+    async def _fence_stale(self, row: HarnessRun) -> HarnessRun:
+        """Move a stale attempt to closing and return it with its recovery token."""
         cutoff = timezone.now() - self.heartbeat_grace
         stale = row.status == HarnessRunStatus.CLOSING or row.heartbeat_at <= cutoff
         if not stale:
@@ -235,47 +245,40 @@ class HarnessRunService:
             )
         # Stale recovery rotates the token; use it only for the recovery
         # transaction, never for the original worker.
-        row = await sync_to_async(self.repository.get_by_id, thread_sensitive=True)(
+        current = await sync_to_async(self.repository.get_by_id, thread_sensitive=True)(
             row.id
         )
-        if row is None or row.status != HarnessRunStatus.CLOSING:
+        if current is None or current.status != HarnessRunStatus.CLOSING:
             raise ConflictError("Harness session run ownership changed")
+        return current
 
-        if row.lease_id is not None:
-            if accessor is None:
-                raise ConflictError("Previous engine process cleanup is pending")
-            try:
-                result = await accessor.desktop_action(
-                    "release",
-                    {
-                        "lease_id": str(row.lease_id),
-                        "epoch": row.lease_epoch,
-                        "kind": "agent",
-                        "owner_id": str(session_id),
-                        "revision": 1,
-                    },
-                )
-            except Exception:
-                # Keep the durable closing row so a later admission retries.
-                raise ConflictError(
-                    "Previous engine process cleanup is pending"
-                ) from None
-            if (
-                not isinstance(result, dict)
-                or not result.get("ok")
-                or result.get("lease_state") not in {"released", "expired"}
-            ):
-                raise ConflictError("Previous engine process cleanup is pending")
-        # No lease identity means the owner died before the pre-spawn binding
-        # callback; grace exceeds the runner's lease TTL, so no engine child can
-        # still be authorized. Do not invent a local task-death signal.
-
-        finalized = await sync_to_async(
-            self.repository.finish_interrupted_after_cleanup, thread_sensitive=True
-        )(row.id, owner_token=row.owner_token)
-        if not finalized:
-            raise ConflictError("Harness session run ownership changed")
-        return True
+    @staticmethod
+    async def _release_lease(
+        row: HarnessRun, session_id: uuid.UUID, accessor: LeaseReleaser | None
+    ) -> None:
+        """Release the dead worker's runner lease and require confirmation."""
+        if accessor is None:
+            raise ConflictError(_CLEANUP_PENDING)
+        try:
+            result = await accessor.desktop_action(
+                "release",
+                {
+                    "lease_id": str(row.lease_id),
+                    "epoch": row.lease_epoch,
+                    "kind": "agent",
+                    "owner_id": str(session_id),
+                    "revision": 1,
+                },
+            )
+        except Exception:
+            # Keep the durable closing row so a later admission retries.
+            log.warning("harness_run_lease_release_failed", exc_info=True)
+            raise ConflictError(_CLEANUP_PENDING) from None
+        if not result.get("ok") or result.get("lease_state") not in {
+            "released",
+            "expired",
+        }:
+            raise ConflictError(_CLEANUP_PENDING)
 
     async def sweep_stale(
         self,

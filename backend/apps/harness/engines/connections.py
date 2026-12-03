@@ -9,6 +9,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 
+from apps.harness.models.provider_accounts import ProviderConnection
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.organizations.services import OrganizationService
 from common.exceptions import NotFoundError
@@ -48,9 +49,11 @@ class EngineConnectionService:
 
     @staticmethod
     def _ids(organization_id: uuid.UUID, user_id: object) -> tuple[uuid.UUID, int]:
-        return getattr(organization_id, "id", organization_id), int(
-            getattr(user_id, "id", user_id)
-        )
+        """Accept model instances or ids; the user id must be an integer id."""
+        user = getattr(user_id, "id", user_id)
+        if not isinstance(user, (int, str)):
+            raise TypeError("A user id is required for Claude authorization")
+        return getattr(organization_id, "id", organization_id), int(user)
 
     @staticmethod
     def _normalize_auth_type(auth_type: str) -> str:
@@ -60,12 +63,14 @@ class EngineConnectionService:
             raise ValueError("auth_type must be api_token or subscription_token")
         return value
 
-    def _assert_member(self, organization_id: uuid.UUID, user_id: object) -> None:
+    def _assert_member(self, organization_id: uuid.UUID, user_id: int) -> None:
         """Require active organization membership."""
         if self.organizations.get_active_membership(user_id, organization_id) is None:
             raise NotFoundError("Organization", str(organization_id))
 
-    def _active_account(self, organization_id: uuid.UUID, user_id: int):
+    def _active_account(
+        self, organization_id: uuid.UUID, user_id: int
+    ) -> ProviderConnection | None:
         """Return the selected Claude account, or None when explicitly empty."""
         return self.accounts.selected_accounts(organization_id, user_id).get(
             self.PROVIDER

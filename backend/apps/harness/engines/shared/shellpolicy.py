@@ -8,6 +8,7 @@ from __future__ import annotations
 import posixpath
 import re
 import shlex
+from collections.abc import Callable
 
 _SHELL_META = frozenset({"<", ">", "|", ";", "&", "`", "$", "\\", "\n"})
 _READ_ONLY_COMMANDS = frozenset(
@@ -234,43 +235,51 @@ def _safe_package_query(name: str, tokens: list[str]) -> bool:
     return False
 
 
-def shell_command_is_explore_safe(command: str) -> bool:
-    """Allow simple read research only; deny tests, lint and preprocessors."""
-    if not command.strip():
-        return False
-    if any(char in command for char in _SHELL_META):
-        return False
+_PIP = re.compile(r"pip(?:3(?:\.\d+)?)?")
+_VERSION_FLAGS = frozenset({"--version", "-v"})
+
+#: Commands that are safe only with some arguments: (tokens, base names) -> safe.
+_ARGUMENT_CHECKS: dict[str, Callable[[list[str], list[str]], bool]] = {
+    "find": lambda tokens, _names: not _find_may_mutate(tokens[1:]),
+    "git": lambda _tokens, names: not _git_may_mutate(names[1:]),
+    "sed": lambda tokens, _names: _sed_is_print_only(tokens),
+    "pip": lambda _tokens, names: _safe_package_query(names[0], names),
+    "npm": lambda _tokens, names: _safe_package_query(names[0], names),
+    "pnpm": lambda _tokens, names: _safe_package_query(names[0], names),
+    "yarn": lambda _tokens, names: _safe_package_query(names[0], names),
+    "ruff": lambda _tokens, names: len(names) > 1 and names[1] in _VERSION_FLAGS,
+    "command": lambda tokens, _names: len(tokens) > 1 and tokens[1] in {"-v", "-V"},
+}
+
+
+def _simple_command(command: str) -> list[str] | None:
+    """Return the tokens of a metacharacter-free command of a trusted program."""
+    if not command.strip() or any(char in command for char in _SHELL_META):
+        return None
     try:
         tokens = shlex.split(command, posix=True)
     except ValueError:
-        return False
-    if not tokens:
-        return False
-    if not _trusted_executable(tokens[0]):
+        return None
+    if not tokens or not _trusted_executable(tokens[0]):
+        return None
+    return tokens
+
+
+def shell_command_is_explore_safe(command: str) -> bool:
+    """Allow simple read research only; deny tests, lint and preprocessors."""
+    tokens = _simple_command(command)
+    if tokens is None:
         return False
     names = [_base(token) for token in tokens]
     name = names[0]
     if name == "rg" and any(
-        token == "--pre" or token.startswith("--pre=") for token in names[1:]
+        arg == "--pre" or arg.startswith("--pre=") for arg in names[1:]
     ):
         return False
     if name in _READ_ONLY_COMMANDS:
         return True
-    if name == "find":
-        return not _find_may_mutate(tokens[1:])
-    if name == "git":
-        return not _git_may_mutate(names[1:])
-    if name == "sed":
-        return _sed_is_print_only(tokens)
-    if name == "pip" or re.fullmatch(r"pip3(?:\.\d+)?", name):
-        return _safe_package_query(name, names)
-    if name in {"npm", "pnpm", "yarn"}:
-        return _safe_package_query(name, names)
-    if name == "ruff":
-        return len(names) > 1 and names[1] in {"--version", "-v"}
-    if name == "command":
-        return len(tokens) > 1 and tokens[1] in {"-v", "-V"}
-    return False
+    check = _ARGUMENT_CHECKS.get("pip" if _PIP.fullmatch(name) else name)
+    return check is not None and check(tokens, names)
 
 
 __all__ = ["shell_command_is_explore_safe"]

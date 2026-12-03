@@ -9,6 +9,8 @@ from claude_agent_sdk.types import EffortLevel
 
 from apps.harness.providers.models_catalog import ProviderModel
 
+from .codex.catalog import DEFAULT_CODEX_EFFORT, DEFAULT_CODEX_MODEL
+
 ENGINE_IDS = ("native", "claude", "codex")
 CLAUDE_AGENT_SDK_VERSION = "0.2.180"
 CLAUDE_CODE_CLI_VERSION = "2.1.321"
@@ -71,8 +73,6 @@ def list_engines(
     *, claude_connected: bool, codex_connected: bool = False
 ) -> list[dict[str, object]]:
     """Return the selectable harness engines with their connection state."""
-    from .codex.catalog import DEFAULT_CODEX_EFFORT, DEFAULT_CODEX_MODEL
-
     rows: list[dict[str, object]] = [
         {
             "id": "native",
