@@ -5,13 +5,14 @@ from __future__ import annotations
 from unittest.mock import AsyncMock
 
 import pytest
+from typing_extensions import override
 
 from apps.harness.access.file_types import FileContent
 from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex.engine import CodexSession
 from apps.harness.tests.engines.codex.support import auth, codex_engine
-from apps.harness.tests.fakes import TINY_PNG
+from apps.harness.tests.fakes import TINY_PNG, FakeAccessor
 from apps.harness.tools.base import ToolRegistry
 
 
@@ -121,8 +122,12 @@ async def test_projection_omits_failed_image_previews(failure: str) -> None:
             content=content, size=len(content), truncated=failure == "truncated"
         )
 
-    class Accessor:
-        read_file_no_follow = reader
+    class Accessor(FakeAccessor):
+        @override
+        async def read_file_no_follow(
+            self, path: str, max_size: int | None = None
+        ) -> FileContent:
+            return await reader(path, max_size=max_size)
 
     engine = codex_engine(
         ToolRegistry(), Accessor(), session=CodexSession(auth=auth()), emit=root

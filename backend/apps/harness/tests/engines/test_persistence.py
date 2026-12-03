@@ -47,7 +47,7 @@ def test_claude_catalog_is_separate_and_constrained() -> None:
         for model in models
     )
     for bad in ("", "openrouter/anthropic/claude", "some-random-model"):
-        with pytest.raises(ValueError, match="Claude model must not be empty|Invalid"):
+        with pytest.raises(ValueError, match=r"Claude model must not be empty|Invalid"):
             normalize_claude_model(bad)
     for bad in ("", "ultra"):
         with pytest.raises(ValueError, match="Invalid Claude reasoning effort"):

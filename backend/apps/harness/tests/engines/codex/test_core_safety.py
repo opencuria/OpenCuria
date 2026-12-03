@@ -254,7 +254,7 @@ async def test_snapshot_authoritative_text_ignores_stale_and_duplicate_completio
     "path",
     [
         "../auth.json",
-        "/tmp/state_5.sqlite",
+        "/root/state_5.sqlite",
         "sessions/../../auth.json",
         "config.toml",
         "logs_2.sqlite",
@@ -313,6 +313,7 @@ def test_encrypted_checkpoint_replacement_and_ownership_fence(harness_workspace)
         session_id=session.id, run_id=run.id, owner_token=run.owner_token
     )
     record = snapshot(session.id)
+    generation = ""
     for _ in range(3):
         generation = str(uuid.uuid4())
         async_to_sync(store.save)(external, generation, record)

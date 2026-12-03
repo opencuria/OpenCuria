@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import uuid
+from typing import Any
 
 import pytest
 from asgiref.sync import async_to_sync
@@ -24,7 +25,7 @@ IMAGE_URL = "data:image/png;base64," + "QUJD" * 512
 ROLLOUT = "sessions/2026/11/02/rollout-2026-11-02T10-00-00-example.jsonl"
 
 
-def _lines() -> list[dict]:
+def _lines() -> list[dict[str, Any]]:
     """Return the three rollout line shapes that carry tool and user images."""
     image = {"type": "input_image", "image_url": IMAGE_URL, "detail": "high"}
     return [
@@ -51,7 +52,7 @@ def _lines() -> list[dict]:
     ]
 
 
-def _file(path: str, data: bytes) -> dict:
+def _file(path: str, data: bytes) -> dict[str, Any]:
     return {
         "path": path,
         "data": base64.b64encode(data).decode(),
@@ -59,7 +60,7 @@ def _file(path: str, data: bytes) -> dict:
     }
 
 
-def _record(session_id: uuid.UUID) -> dict:
+def _record(session_id: uuid.UUID) -> dict[str, Any]:
     rollout = "\n".join(json.dumps(line) for line in _lines()).encode() + b"\n"
     return {
         "version": 1,
@@ -68,7 +69,7 @@ def _record(session_id: uuid.UUID) -> dict:
     }
 
 
-def _rollout(record: dict) -> list[dict]:
+def _rollout(record: dict[str, Any]) -> list[dict[str, Any]]:
     data = base64.b64decode(record["files"][0]["data"])
     return [json.loads(line) for line in data.splitlines() if line]
 

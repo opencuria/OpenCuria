@@ -22,7 +22,7 @@ from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.scopes import permission_scope_matches
 from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
-from apps.harness.tests.engines.codex.support import snapshot
+from apps.harness.tests.engines.codex.support import drop_event, snapshot
 from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.invocation import AuthorizedToolDispatcher
@@ -67,10 +67,6 @@ def file_part(payload: bytes) -> dict[str, Any]:
         "filename": "local.pdf",
         "url": "data:application/pdf;base64," + base64.b64encode(payload).decode(),
     }
-
-
-async def drop_event(event: dict[str, Any]) -> None:
-    """Ignore lifecycle events in dispatch-only tests."""
 
 
 async def test_pdf_text_and_dynamic_tool_conversion() -> None:

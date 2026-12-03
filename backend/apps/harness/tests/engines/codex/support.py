@@ -693,6 +693,10 @@ class QueueStream:
         return None
 
 
+async def drop_event(event: dict[str, Any]) -> None:
+    """Ignore lifecycle events in dispatch-only tests."""
+
+
 async def no_server_requests(method: str, params: dict[str, Any]) -> dict[str, Any]:
     """Deny every host-executed request (tests that expect none)."""
     raise RuntimeError(f"Unexpected Codex server request {method}")
@@ -710,7 +714,7 @@ def auth(provider="chatgpt", connection=None):
     )
 
 
-def snapshot(session):
+def snapshot(session: object) -> dict[str, Any]:
     data = b'{"type":"session_meta"}\n'
     return {
         "version": 1,

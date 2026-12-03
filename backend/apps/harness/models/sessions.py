@@ -38,6 +38,9 @@ class HarnessSession(models.Model):
     so the harness app never imports the runners models at module level.
     """
 
+    workspace_id: uuid.UUID
+    parent_id: uuid.UUID | None
+    created_by_id: int | None
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     workspace = models.ForeignKey(
         "runners.Workspace",

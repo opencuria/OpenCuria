@@ -6,15 +6,18 @@ import asyncio
 import base64
 import json
 import uuid
+from functools import partial
 from typing import Any
 
 import pytest
+from typing_extensions import override
 
-from apps.harness.access.guest import LINUX_GUEST, WINDOWS_GUEST
+from apps.harness.access.base import ProcessProfile, WorkspaceByteStream
+from apps.harness.access.guest import LINUX_GUEST, WINDOWS_GUEST, GuestPlatform
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex import app_server, session_store
 from apps.harness.engines.codex import engine as codex_engine_module
-from apps.harness.engines.codex.configuration import runtime_settings
+from apps.harness.engines.codex.configuration import CodexSettings, runtime_settings
 from apps.harness.engines.codex.engine import CodexSession
 from apps.harness.engines.codex.events import CodexEventProjector
 from apps.harness.engines.codex.mcp_bridge import ManagedMcpBridge
@@ -30,21 +33,69 @@ class _StopError(Exception):
     """Ends the fake launch once the turn would start."""
 
 
-class _LaunchAccessor:
+class _NullStream(WorkspaceByteStream):
+    """A process stream nothing reads (the protocol is replaced)."""
+
+    def __init__(self) -> None:
+        super().__init__("guest", "null")
+
+    @override
+    async def receive(self) -> bytes:
+        return b""
+
+    @override
+    async def send(self, data: bytes) -> None:
+        return None
+
+    @override
+    async def send_eof(self) -> None:
+        return None
+
+    @override
+    async def aclose(self) -> None:
+        return None
+
+    @override
+    async def wait_closed(self) -> int | None:
+        return 0
+
+
+class _GuestAccessor(FakeAccessor):
+    """An in-memory workspace on *guest*."""
+
+    def __init__(self, guest: GuestPlatform) -> None:
+        super().__init__()
+        self.guest = guest
+
+
+class _LaunchAccessor(_GuestAccessor):
     """Runner seam of one Codex launch; records what reaches the guest."""
 
-    def __init__(self, guest: Any, binary: str) -> None:
+    def __init__(self, guest: GuestPlatform, binary: str) -> None:
+        super().__init__(guest)
         self.workspace_id = str(uuid.uuid4())
-        self.guest = guest
         self.binary = binary
         self.opened: list[dict[str, Any]] = []
 
-    async def ensure_runtime_artifact(self, artifact_id: str, version: str) -> dict:
+    @override
+    async def ensure_runtime_artifact(
+        self, artifact_id: str, version: str
+    ) -> dict[str, Any]:
         return {"ok": True, "path": self.binary, "version": version}
 
-    async def open_process(self, argv, workdir, env, **kwargs):
-        self.opened.append({"argv": argv, "workdir": workdir, "env": env})
-        return object()
+    @override
+    async def open_process(
+        self,
+        command: list[str],
+        workdir: str = "/workspace",
+        env: dict[str, str] | None = None,
+        timeout: float | None = None,
+        *,
+        owner: dict[str, str] | None = None,
+        process_profile: ProcessProfile | None = None,
+    ) -> WorkspaceByteStream:
+        self.opened.append({"argv": command, "workdir": workdir, "env": env})
+        return _NullStream()
 
 
 class _Lease:
@@ -60,38 +111,53 @@ class _Lease:
         return None
 
 
-def _patch_launch(monkeypatch) -> tuple[list[tuple[str, dict]], list[str]]:
-    requests: list[tuple[str, dict]] = []
-    configs: list[str] = []
+class _ScriptedProtocol:
+    """Stands in for CodexProtocol: records requests and stops at turn/start."""
 
-    class Protocol:
-        def __init__(self, stream: Any, handler: Any) -> None:
-            self.failure = None
+    def __init__(
+        self,
+        stream: object,
+        handler: object,
+        *,
+        requests: list[tuple[str, dict[str, Any]]],
+    ) -> None:
+        self.failure = None
+        self.requests = requests
 
-        async def request(self, method: str, params: dict, timeout=None):
-            requests.append((method, params))
-            if method == "account/login/start":
-                return {"type": "chatgptAuthTokens"}
-            if method == "thread/start":
-                return {"thread": {"id": str(uuid.uuid4())}}
-            if method == "turn/start":
-                raise _StopError
-            return {}
+    async def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        self.requests.append((method, params))
+        if method == "turn/start":
+            raise _StopError
+        replies: dict[str, dict[str, Any]] = {
+            "account/login/start": {"type": "chatgptAuthTokens"},
+            "thread/start": {"thread": {"id": str(uuid.uuid4())}},
+        }
+        return replies.get(method, {})
 
-        async def send(self, message: dict) -> None:
-            return None
-
-        async def close(self) -> None:
-            return None
-
-    async def state_action(accessor, action, home, *args):
-        if action == "config":
-            configs.append(base64.b64decode(args[0]).decode())
-
-    async def materialize_skills(*_args: Any) -> None:
+    async def send(self, message: dict[str, Any]) -> None:
         return None
 
-    monkeypatch.setattr(app_server, "CodexProtocol", Protocol)
+    async def close(self) -> None:
+        return None
+
+
+def _patch_launch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[list[tuple[str, dict[str, Any]]], list[str]]:
+    requests: list[tuple[str, dict[str, Any]]] = []
+    configs: list[str] = []
+
+    async def state_action(accessor: object, action: str, home: str, *args: str) -> str:
+        if action == "config":
+            configs.append(base64.b64decode(args[0]).decode())
+        return ""
+
+    async def materialize_skills(*_args: object) -> None:
+        return None
+
+    monkeypatch.setattr(
+        app_server, "CodexProtocol", partial(_ScriptedProtocol, requests=requests)
+    )
     monkeypatch.setattr(codex_engine_module, "DesktopLease", _Lease)
     monkeypatch.setattr(codex_engine_module, "state_action", state_action)
     monkeypatch.setattr(session_store, "state_action", state_action)
@@ -144,6 +210,15 @@ async def test_windows_launch_requires_the_exe_entrypoint(monkeypatch, binary) -
     assert accessor.opened == []
 
 
+def _openrouter_auth(settings: CodexSettings) -> dict[str, Any]:
+    """Return the OpenRouter provider's auth command settings."""
+    provider = settings["model_providers.openrouter"]
+    assert isinstance(provider, dict)
+    command = provider["auth"]
+    assert isinstance(command, dict)
+    return command
+
+
 def test_openrouter_auth_command_uses_the_guest_shell() -> None:
     linux, _, _ = runtime_settings(
         auth("openrouter"), "openrouter/openai/gpt-5", readonly=False
@@ -154,35 +229,64 @@ def test_openrouter_auth_command_uses_the_guest_shell() -> None:
         readonly=False,
         native_shell=WINDOWS_GUEST.native_shell,
     )
-    linux_auth = linux["model_providers.openrouter"]["auth"]
-    windows_auth = windows["model_providers.openrouter"]["auth"]
+    linux_auth = _openrouter_auth(linux)
+    windows_auth = _openrouter_auth(windows)
     assert linux_auth["command"] == "/bin/sh"
     assert windows_auth["command"] == "C:\\msys64\\usr\\bin\\sh.exe"
     assert windows_auth["args"] == linux_auth["args"]
 
 
-class _RelayStream:
+_RELAY_READY = b'{"ready": "/tmp/opencuria-mcp-1/rpc"}\n'
+
+
+class _RelayStream(_NullStream):
+    """A relay that reports its socket, then stays open until closed."""
+
     def __init__(self) -> None:
-        self.ready = [b'{"ready": "/tmp/opencuria-mcp-1/rpc"}\n']
+        super().__init__()
+        self.ready = [_RELAY_READY]
         self.closed = asyncio.Event()
 
+    @override
     async def receive(self) -> bytes:
         if self.ready:
             return self.ready.pop()
         await self.closed.wait()
         return b""
 
-    async def send(self, data: bytes) -> None:
-        return None
-
+    @override
     async def send_eof(self) -> None:
         self.closed.set()
 
-    async def wait_closed(self) -> int:
-        return 0
-
+    @override
     async def aclose(self) -> None:
         self.closed.set()
+
+
+class _RelayAccessor(_GuestAccessor):
+    """Starts relay processes on *guest* and records their argv."""
+
+    def __init__(self, guest: GuestPlatform) -> None:
+        super().__init__(guest)
+        self.opened: list[list[str]] = []
+
+    @override
+    async def open_process(
+        self,
+        command: list[str],
+        workdir: str = "/workspace",
+        env: dict[str, str] | None = None,
+        timeout: float | None = None,
+        *,
+        owner: dict[str, str] | None = None,
+        process_profile: ProcessProfile | None = None,
+    ) -> WorkspaceByteStream:
+        self.opened.append(command)
+        return _RelayStream()
+
+
+async def _no_calls(params: dict[str, Any]) -> dict[str, Any]:
+    raise AssertionError(f"Unexpected managed call {params}")
 
 
 @pytest.mark.parametrize(
@@ -193,23 +297,14 @@ class _RelayStream:
     ],
 )
 async def test_managed_mcp_relay_client_uses_the_guest_python(guest, client) -> None:
-    opened: list[list[str]] = []
-
-    class Accessor:
-        def __init__(self) -> None:
-            self.guest = guest
-
-        async def open_process(self, argv, cwd, env, **kwargs):
-            opened.append(argv)
-            return _RelayStream()
-
-    bridge = ManagedMcpBridge([{"name": "js", "inputSchema": {}}], lambda _: None)
-    config = await bridge.start(Accessor(), "/workspace", {"lease_id": "x"})
+    accessor = _RelayAccessor(guest)
+    bridge = ManagedMcpBridge([{"name": "js", "inputSchema": {}}], _no_calls)
+    config = await bridge.start(accessor, "/workspace", {"lease_id": "x"})
     try:
         assert config["command"] == client
-        assert config["args"][-1] == "/tmp/opencuria-mcp-1/rpc"
+        assert config["args"][-1] == json.loads(_RELAY_READY)["ready"]
         # The relay server itself always runs under the guest's POSIX bash.
-        assert opened[0][0] == "/usr/bin/python3"
+        assert accessor.opened[0][0] == "/usr/bin/python3"
     finally:
         await bridge.close()
 
@@ -259,8 +354,8 @@ async def test_projector_reports_workspace_paths_for_windows_items() -> None:
 
 
 async def test_image_attachments_read_windows_paths_inside_the_workspace() -> None:
-    accessor = FakeAccessor(files={"/workspace/shot.png": TINY_PNG})
-    accessor.guest = WINDOWS_GUEST
+    accessor = _GuestAccessor(WINDOWS_GUEST)
+    accessor.files["/workspace/shot.png"] = TINY_PNG
     authorized: list[str] = []
 
     async def authorize(path: str) -> bool:

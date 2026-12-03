@@ -11,7 +11,9 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from typing_extensions import override
 
+from apps.harness.access.file_types import FileContent
 from apps.harness.access.guest import LINUX_GUEST
 from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import RunOptions
@@ -32,6 +34,7 @@ from apps.harness.tests.engines.codex.support import (
     LocalAccessor,
     auth,
     codex_engine,
+    drop_event,
     fixture_run,
 )
 from apps.harness.tests.fakes import TINY_PNG, FakeAccessor
@@ -55,9 +58,7 @@ def test_codex_keeps_native_capabilities_and_small_stable_extension_surface() ->
         "features.skip_host_skill_discovery",
     ):
         assert key not in settings
-    invoker = ManagedToolInvoker(
-        default_tool_registry(), FakeAccessor(), lambda _: None
-    )
+    invoker = ManagedToolInvoker(default_tool_registry(), FakeAccessor(), drop_event)
     names = {x["name"] for x in invoker.schemas()}
     assert names == {"question", "todowrite"} | {
         x.name for x in default_tool_registry().list() if x.name.startswith("process_")
@@ -184,10 +185,11 @@ async def test_native_items_keep_payloads_errors_and_unknown_tools(tmp_path):
 async def test_image_generation_enriches_prompt_and_uses_authorized_no_follow_media():
     events, reads = [], []
 
-    class Accessor:
-        async def read_file_no_follow(self, path, max_size):
-            from apps.harness.access.file_types import FileContent
-
+    class Accessor(FakeAccessor):
+        @override
+        async def read_file_no_follow(
+            self, path: str, max_size: int | None = None
+        ) -> FileContent:
             reads.append(path)
             return FileContent(content=TINY_PNG, size=len(TINY_PNG))
 

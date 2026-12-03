@@ -4,18 +4,37 @@ import base64
 import json
 import struct
 import zlib
-from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 from mcp.types import CallToolResult, ImageContent, TextContent
 
+from apps.harness.computer_use.desktop import AgentDesktop
 from apps.harness.mcp_client.discovery import McpTool
 from apps.harness.mcp_client.results import normalize_call_result
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tests.engines.codex.support import extension_registry, fixture_run
-from apps.harness.tools.base import ToolError
+from apps.harness.tests.fakes import FakeAccessor
+from apps.harness.tools.base import ToolError, ToolResult
 from apps.plugins.bundled.computer_use import TOOL_POLICY
+
+
+class _Connection:
+    """The bundled Computer Use server connection with a mocked tool call."""
+
+    tool_policy = TOOL_POLICY
+    plugin_slug = "computer-use"
+    server_slug = "cua_repl"
+
+    def __init__(self, result: ToolResult) -> None:
+        self.calls = AsyncMock(return_value=result)
+
+    async def approval_reason(self, tool: str, arguments: dict[str, Any]) -> str | None:
+        return None
+
+    async def call_tool(self, original_name: str, args: dict[str, Any]) -> ToolResult:
+        return await self.calls(original_name, args)
 
 
 @pytest.mark.parametrize(
@@ -56,15 +75,9 @@ async def test_native_mcp_stays_direct_and_preserves_media_and_permissions(
             _meta={"codex/nodeReplExecutionDurationMs": 1},
         )
     )
-    connection = SimpleNamespace(
-        tool_policy=TOOL_POLICY,
-        plugin_slug="computer-use",
-        server_slug="cua_repl",
-        approval_reason=AsyncMock(return_value=None),
-        call_tool=AsyncMock(return_value=result),
-    )
+    connection = _Connection(result)
     if fails:
-        connection.call_tool.side_effect = ToolError(
+        connection.calls.side_effect = ToolError(
             "example", content=[{"type": "text", "text": "example"}]
         )
     registry = extension_registry()
@@ -93,7 +106,7 @@ async def test_native_mcp_stays_direct_and_preserves_media_and_permissions(
         evaluator=PermissionEvaluator(global_rules={"*": "deny"}) if deny else None,
     )
     (tmp_path / "requests.json").write_text(json.dumps(requests, indent=2))
-    assert connection.call_tool.await_count == expected, {
+    assert connection.calls.await_count == expected, {
         "tools": requests[0].get("tools"),
         "input": requests[-1].get("input"),
         "events": [
@@ -153,7 +166,7 @@ async def test_native_mcp_child_identity_and_replay_are_fenced(monkeypatch):
             return ToolResult(output=ctx.agent_scope)
 
     registry = extension_registry()
-    tool = Probe(None)
+    tool = Probe(AgentDesktop(FakeAccessor(), "probe"))
     registry.register(tool)
     engine = codex_engine(registry, session=CodexSession(auth=auth()))
     engine.thread_id, engine.turn_id = "root-thread", "root-turn"

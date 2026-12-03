@@ -10,6 +10,8 @@ import asyncio
 import contextlib
 import json
 import shutil
+import uuid
+from dataclasses import dataclass
 from types import SimpleNamespace
 
 import pytest
@@ -20,6 +22,7 @@ from apps.harness.models.engine_runs import HarnessTranscriptBatch
 from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.repositories.engine_runs import HarnessRunRepository
+from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
 from apps.harness.tests.engines.codex.service_support import (
     Responses,
     assert_settled,
@@ -29,6 +32,7 @@ from apps.harness.tests.engines.codex.service_support import (
     new_session,
     start,
 )
+from apps.harness.tests.helpers import wait_for_part
 from common.exceptions import ConflictError
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.asyncio]
@@ -118,6 +122,14 @@ async def test_managed_write_usage_encrypted_checkpoint_and_cold_followup(runtim
     assert "local-secret-key" not in json.dumps(data.events)
 
 
+@dataclass(frozen=True)
+class _NoRun:
+    """No durable run owns this preflight (checkpoint writes are refused)."""
+
+    run_id: uuid.UUID | None = None
+    owner_token: uuid.UUID | None = None
+
+
 @pytest.mark.parametrize(
     "failure",
     [None, "no-terminal", "save", "binding", "release", "owner"],
@@ -141,47 +153,10 @@ async def test_user_stop_checkpoint_and_cold_same_thread_followup(
     ]
     session = new_session(data)
     assistant, task = await start(data, session)
-    async with asyncio.timeout(20):
-        while not HarnessPart.objects.filter(
-            message=assistant, type="tool", state="running"
-        ).exists():
-            if task.done():
-                await task
-                assistant.refresh_from_db()
-                pytest.fail(assistant.error)
-            await asyncio.sleep(0.02)
+    await _wait_for_running_tool(assistant, task)
     stream = data.accessor.streams[0]
     stream.drop_terminal = failure == "no-terminal"
-    if failure == "save":
-
-        def fail_encrypt(value):
-            raise RuntimeError("Checkpoint encryption unavailable")
-
-        monkeypatch.setattr(
-            "apps.harness.repositories.engine_transcripts.encrypt_value", fail_encrypt
-        )
-    if failure == "binding":
-        # Fail binding after the real encrypted owner-fenced checkpoint save.
-        from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
-
-        bind = HarnessEngineRepository.bind_external_session_if_owner
-
-        def reject_clean(*args, **kwargs):
-            if args[3].engine_state.get("codex_dirty") is False:
-                return False
-            return bind(*args, **kwargs)
-
-        monkeypatch.setattr(
-            HarnessEngineRepository, "bind_external_session_if_owner", reject_clean
-        )
-    if failure == "release":
-        data.accessor.uncertain_release = True
-    if failure == "owner":
-        import uuid
-
-        HarnessRunRepository.model.objects.filter(assistant_message=assistant).update(
-            owner_token=uuid.uuid4()
-        )
+    _inject_stop_failure(failure, data, assistant, monkeypatch)
     if failure in {"release", "owner"}:
         with pytest.raises(ConflictError, match="cleanup is pending"):
             await asyncio.wait_for(data.service.abort_run(session.id), 30)
@@ -205,6 +180,72 @@ async def test_user_stop_checkpoint_and_cold_same_thread_followup(
             1 if failure == "binding" else 0
         )
         return
+    await _assert_cold_followup_resumes(data, session, assistant)
+
+
+async def _wait_for_running_tool(assistant, task) -> None:
+    """Wait until the turn's native tool runs (fail early if the run ended)."""
+    async with asyncio.timeout(20):
+        while not HarnessPart.objects.filter(
+            message=assistant, type="tool", state="running"
+        ).exists():
+            if task.done():
+                await task
+                assistant.refresh_from_db()
+                pytest.fail(assistant.error)
+            await asyncio.sleep(0.02)
+
+
+def _fail_checkpoint_encryption(_data, _assistant, monkeypatch) -> None:
+    def fail_encrypt(value):
+        raise RuntimeError("Checkpoint encryption unavailable")
+
+    monkeypatch.setattr(
+        "apps.harness.repositories.engine_transcripts.encrypt_value", fail_encrypt
+    )
+
+
+def _fail_clean_binding(_data, _assistant, monkeypatch) -> None:
+    # Fail binding after the real encrypted owner-fenced checkpoint save.
+    bind = HarnessEngineRepository.bind_external_session_if_owner
+
+    def reject_clean(*args, **kwargs):
+        if args[3].engine_state.get("codex_dirty") is False:
+            return False
+        return bind(*args, **kwargs)
+
+    monkeypatch.setattr(
+        HarnessEngineRepository, "bind_external_session_if_owner", reject_clean
+    )
+
+
+def _leave_release_unconfirmed(data, _assistant, _monkeypatch) -> None:
+    data.accessor.uncertain_release = True
+
+
+def _supersede_owner(_data, assistant, _monkeypatch) -> None:
+    HarnessRunRepository.model.objects.filter(assistant_message=assistant).update(
+        owner_token=uuid.uuid4()
+    )
+
+
+_STOP_FAILURES = {
+    "save": _fail_checkpoint_encryption,
+    "binding": _fail_clean_binding,
+    "release": _leave_release_unconfirmed,
+    "owner": _supersede_owner,
+}
+
+
+def _inject_stop_failure(failure, data, assistant, monkeypatch) -> None:
+    """Break the named step of the Stop fence (None and no-terminal need none)."""
+    inject = _STOP_FAILURES.get(failure)
+    if inject is not None:
+        inject(data, assistant, monkeypatch)
+
+
+async def _assert_cold_followup_resumes(data, session, assistant) -> None:
+    """A cold service resumes the stopped thread from its checkpoint."""
     old_thread = session.external_session_id
     old_generation = session.engine_state["codex_generation"]
     checkpoint = await CodexSessionStore(
@@ -238,7 +279,9 @@ async def test_unconfirmed_runner_release_stays_closing_and_busy(runtime):
     assert assistant.finish == "error"
     assert session.engine_state["codex_dirty"]
     assert HarnessTranscriptBatch.objects.filter(session=session).count() == 0
-    assert HarnessRunRepository.get_open_for_session(session.id).id == run.id
+    open_run = HarnessRunRepository.get_open_for_session(session.id)
+    assert open_run is not None
+    assert open_run.id == run.id
     with pytest.raises(ConflictError):
         await start(data, session, "Must not overlap")
     assert len(data.accessor.opened) == 1
@@ -481,11 +524,7 @@ async def test_inflight_steering_is_reserved_and_unknown_delivery_never_replays(
     assert not HarnessPart.objects.filter(message=assistant, type="steer").exists()
     release.set()
     if not unknown:
-        async with asyncio.timeout(5):
-            while not HarnessPart.objects.filter(
-                message=assistant, type="steer"
-            ).exists():
-                await asyncio.sleep(0.02)
+        await wait_for_part(assistant.session_id, part_type="steer", timeout=5)
     data.provider.release.set()
     await asyncio.wait_for(task, 35)
     assert_settled(data, session, assistant, "error" if unknown else "completed")
@@ -558,7 +597,7 @@ async def test_chatgpt_runtime_preflight_refresh_exact_account_and_protocol_priv
             "initiated_by_id": session.created_by_id,
             "provider_turn_id": "captured-turn",
         },
-        ownership=SimpleNamespace(run_id=None, owner_token=None),
+        ownership=_NoRun(),
         ensure_current=current,
     )
     # Selection changes after capture cannot redirect the callback.
@@ -626,8 +665,6 @@ async def test_chatgpt_runtime_preflight_refresh_exact_account_and_protocol_priv
 
 
 async def test_superseded_owner_cannot_emit_bind_checkpoint_or_finalize(runtime):
-    import uuid
-
     data = runtime
     data.provider.script = ["block"]
     session = new_session(data)
