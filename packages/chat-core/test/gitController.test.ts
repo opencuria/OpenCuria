@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GitController } from "../src/gitController";
-import { selectedGitRepo, type GitSelectionStore } from "../src/gitSnapshot";
+import {
+  selectedGitRepo,
+  type GitSelectionStore,
+  type GitTransport,
+} from "../src/gitSnapshot";
 import type { RawGitRepoSnapshot } from "../src/gitTypes";
 
 function snapshot(patch: Partial<RawGitRepoSnapshot> = {}): RawGitRepoSnapshot {
@@ -71,11 +75,12 @@ function apiError(
 function memorySelection(): GitSelectionStore & { saved: string | null } {
   return {
     saved: null,
-    async load() {
-      return this.saved;
+    load() {
+      return Promise.resolve(this.saved);
     },
-    async save(path) {
+    save(path) {
       this.saved = path;
+      return Promise.resolve();
     },
   };
 }
@@ -85,15 +90,20 @@ function setup(
   selection: GitSelectionStore = memorySelection(),
 ) {
   const git = {
-    repos: vi.fn(async () => summaries("app")),
-    repo: vi.fn(async (_workspace: string, path: string) => ({
-      ok: true,
-      snapshot: { ...repo, id: path, path },
-    })),
+    repos: vi.fn<GitTransport["repos"]>(() =>
+      Promise.resolve(summaries("app")),
+    ),
+    repo: vi.fn<GitTransport["repo"]>((_workspace, path) =>
+      Promise.resolve({ ok: true, snapshot: { ...repo, id: path, path } }),
+    ),
     history: vi.fn(),
     commitDetails: vi.fn(),
-    operation: vi.fn(async () => ({ ok: true, snapshot: repo })),
-    commitMessage: vi.fn(async () => ({ message: " Subject " })),
+    operation: vi.fn<GitTransport["operation"]>(() =>
+      Promise.resolve({ ok: true, snapshot: repo }),
+    ),
+    commitMessage: vi.fn<GitTransport["commitMessage"]>(() =>
+      Promise.resolve({ message: " Subject " }),
+    ),
     fileContent: vi.fn(),
     fileLink: vi.fn(),
   };
@@ -266,13 +276,11 @@ describe("GitController mutations", () => {
     const { controller, git } = setup();
     await controller.refresh();
     const order: string[] = [];
-    git.operation.mockImplementation(
-      async (_ws: string, payload: { operation: string }) => {
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        order.push(payload.operation);
-        return { ok: true, snapshot: snapshot() };
-      },
-    );
+    git.operation.mockImplementation(async (_ws, payload) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      order.push(payload.operation);
+      return { ok: true, snapshot: snapshot() };
+    });
     await Promise.all([
       controller.stage("a.ts"),
       controller.unstage("b.ts"),
@@ -284,7 +292,7 @@ describe("GitController mutations", () => {
 
   it("batches bulk path operations and stops at the first failed batch", async () => {
     const changes = Array.from({ length: 300 }, (_, i) => ({
-      path: `f${i}.ts`,
+      path: `f${String(i)}.ts`,
       old_path: null,
       status: "M" as const,
       staged: false,
