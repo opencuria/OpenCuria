@@ -6,12 +6,14 @@ import asyncio
 import contextlib
 import time
 from functools import partial
+from typing import Any
 
 import aiohttp
 import socketio
 import structlog
 
 from src.config import RunnerSettings
+from src.generated import realtime_runner as protocol
 from src.operations.executor import COMMANDS, OperationExecutor
 from src.service import WorkspaceService
 
@@ -78,7 +80,7 @@ class WebSocketInterface(
         )
         self._last_inventory_at = time.monotonic()
         if self._sio.connected:
-            await self._sio.emit("runner:inventory", snapshot)
+            await self._emit_checked(protocol.RUNNER_INVENTORY, snapshot)
 
     # -- heartbeat -------------------------------------------------------------
 
@@ -91,8 +93,8 @@ class WebSocketInterface(
         while True:
             try:
                 if self._sio.connected:
-                    await self._sio.emit(
-                        "runner:heartbeat",
+                    await self._emit_checked(
+                        protocol.RUNNER_HEARTBEAT,
                         {
                             "workspaces": self._cached_heartbeat_workspaces,
                             "workspace_states_observed": False,
@@ -161,8 +163,8 @@ class WebSocketInterface(
                 workspaces = await registry.get_workspace_heartbeat_statuses()
                 self._cached_heartbeat_workspaces = workspaces
                 if self._sio.connected:
-                    await self._sio.emit(
-                        "runner:heartbeat",
+                    await self._emit_checked(
+                        protocol.RUNNER_HEARTBEAT,
                         {
                             "workspaces": workspaces,
                             "workspace_states_observed": True,
@@ -173,8 +175,8 @@ class WebSocketInterface(
                     for workspace in workspaces:
                         desktop = workspace.get("desktop")
                         if desktop:
-                            await self._sio.emit(
-                                "desktop:process",
+                            await self._emit_checked(
+                                protocol.DESKTOP_PROCESS,
                                 {
                                     "workspace_id": workspace["workspace_id"],
                                     **desktop,
@@ -207,7 +209,7 @@ class WebSocketInterface(
                 payload = await self._system_metrics.collect(
                     self._service.registry.get_vm_metrics
                 )
-                await self._sio.emit("runner:system_metrics", payload)
+                await self._emit_checked(protocol.RUNNER_SYSTEM_METRICS, payload)
                 logger.debug(
                     "system_metrics_sent",
                     cpu=payload["cpu_usage_percent"],
@@ -224,19 +226,19 @@ class WebSocketInterface(
     def _setup_handlers(self) -> None:
         sio = self._sio
 
-        async def dispatch(event: str, data: dict) -> dict | None:
+        async def dispatch(event: str, data: object) -> dict[str, Any] | None:
             return await self._operations.execute(event, data)
 
         # Register command entry points once, before delivery. The executor owns
         # admission/effects/results; Socket.IO owns only inbound/outbound delivery.
         for event in COMMANDS:
-            sio.on(event, partial(dispatch, event))
-        sio.on("operation:ack", self._operations.acknowledge)
-        sio.on("operation:inspect", self._operations.inspect)
-        sio.on("operation:seal", self._operations.seal)
-        sio.on("operation:inspect_request", self._operations.inspect_request)
+            self._on(event)(partial(dispatch, event))
+        self._on(protocol.OPERATION_ACK)(self._operations.acknowledge)
+        self._on(protocol.OPERATION_INSPECT)(self._operations.inspect)
+        self._on(protocol.OPERATION_SEAL)(self._operations.seal)
+        self._on(protocol.OPERATION_INSPECT_REQUEST)(self._operations.inspect_request)
 
-        @sio.on("inventory:refresh")
+        @self._on(protocol.INVENTORY_REFRESH)
         async def refresh_inventory(data=None) -> None:
             await self._send_inventory()
 
@@ -244,8 +246,8 @@ class WebSocketInterface(
         async def connect() -> None:
             logger.info("websocket_connected", url=self._settings.backend_url)
             # Register immediately on reconnect; cached state is not fresh evidence.
-            await sio.emit(
-                "runner:register",
+            await self._emit(
+                protocol.RUNNER_REGISTER,
                 {
                     "status": "ready",
                     "inventory_epoch": self._inventory_epoch,

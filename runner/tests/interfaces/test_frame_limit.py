@@ -10,7 +10,7 @@ from socketio import packet
 
 from src.application import RunnerApplication
 from src.config import RunnerSettings
-from src.interfaces.file_transfers import CHUNK_B64_SIZE, emit_chunked_result
+from src.interfaces.file_transfers import CHUNK_B64_SIZE, emit_chunked_read
 from src.interfaces.websocket.connection import (
     MAX_RAW_BYTES_PER_FRAME,
     SOCKETIO_MAX_FRAME_BYTES,
@@ -21,8 +21,9 @@ from src.services.files import FILE_READ_ABSOLUTE_MAX_SIZE
 from src.services.harness_exec import HARNESS_STREAM_LIMIT
 
 
-def _frame_bytes(data: dict, event: str = "event") -> int:
+def _frame_bytes(data: object, event: str = "event") -> int:
     encoded = BoundedPacket(packet.EVENT, data=[event, data]).encode()
+    assert isinstance(encoded, str)
     return len(encoded.encode()) + 1
 
 
@@ -58,16 +59,14 @@ async def test_largest_file_read_reply_is_chunked_below_the_limit() -> None:
     sizes: list[int] = []
     events: list[str] = []
 
-    async def emit(event: str, data: dict) -> None:
+    async def emit(event: str, data: object) -> None:
         events.append(event)
         sizes.append(_frame_bytes(data, event))
 
-    await emit_chunked_result(
+    await emit_chunked_read(
         emit,
-        chunk_event="harness:read_file_chunk",
-        result_event="harness:read_file_result",
-        base={"workspace_id": "w", "request_id": "r", "path": "/x", "size": raw},
-        content=content,
+        {"workspace_id": "w", "request_id": "r", "path": "/x", "size": raw},
+        content,
     )
 
     assert events[-1] == "harness:read_file_result"

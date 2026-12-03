@@ -3,25 +3,38 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
+from typing import Any, TypeVar
 
 import aiohttp
 import socketio
+import structlog
+from typing_extensions import override
 
 from src.config import RunnerSettings
+from src.generated import realtime_runner as protocol
 from src.interfaces.base import Interface
 from src.interfaces.desktop_proxy import DesktopProxy
 from src.interfaces.file_transfers import UploadTransfers
 from src.operations.executor import OperationExecutor
+from src.realtime import PayloadContractError, conform
 from src.runtime.display_stream import novnc_file
 from src.service import WorkspaceService
 from src.services.system_metrics import SystemMetricsCollector
 
+logger = structlog.get_logger(__name__)
+
+P = TypeVar("P")
+#: A handler of a backend event; Socket.IO passes the payload (and answers
+#: calls with the return value).
+Handler = Callable[..., Awaitable[object]]
+H = TypeVar("H", bound=Handler)
+
 #: Largest Socket.IO message (one WebSocket frame) between runner and backend
-#: in either direction. Must match ``SOCKETIO_MAX_FRAME_BYTES`` in
-#: ``backend/common/realtime.py`` (Engine.IO buffer, Uvicorn ``--ws-max-size``);
-#: larger payloads travel as chunk events. Inbound it is aiohttp's
-#: ``max_msg_size`` (Engine.IO clients have no ``max_http_buffer_size``).
-SOCKETIO_MAX_FRAME_BYTES = 16 * 1024 * 1024
+#: in either direction, from the realtime contract; larger payloads travel as
+#: chunk events. Inbound it is aiohttp's ``max_msg_size`` (Engine.IO clients
+#: have no ``max_http_buffer_size``).
+SOCKETIO_MAX_FRAME_BYTES = protocol.SOCKETIO_MAX_FRAME_BYTES
 #: Raw bytes one message carries as base64 beside its event envelope.
 MAX_RAW_BYTES_PER_FRAME = (SOCKETIO_MAX_FRAME_BYTES - 64 * 1024) // 4 * 3
 
@@ -34,10 +47,11 @@ class BoundedPacket(socketio.packet.Packet):
     only the emitting request fails and its handler reports the error.
     """
 
-    def encode(self):  # type: ignore[no-untyped-def]
+    def encode(self) -> str | bytes | list[str | bytes]:
         """Encode like python-socketio, then enforce the frame limit."""
-        encoded = super().encode()
-        for frame in encoded if isinstance(encoded, list) else [encoded]:
+        encoded: str | bytes | list[str | bytes] = super().encode()
+        frames = encoded if isinstance(encoded, list) else [encoded]
+        for frame in frames:
             size = len(frame)
             if isinstance(frame, str) and 4 * size >= SOCKETIO_MAX_FRAME_BYTES:
                 size = len(frame.encode())  # only large frames need exact bytes
@@ -58,10 +72,32 @@ class ReconnectingAsyncClient(socketio.AsyncClient):
     task and with it the runner. Normalise them so reconnects keep going.
     """
 
-    async def connect(self, *args, **kwargs):  # type: ignore[override]
+    @override
+    async def connect(
+        self,
+        url: str,
+        headers: dict[str, str] | None = None,
+        auth: dict[str, str] | Callable[..., object] | None = None,
+        transports: list[str] | None = None,
+        namespaces: list[str] | str | None = None,
+        socketio_path: str = "socket.io",
+        wait: bool = True,
+        wait_timeout: float = 1,
+        retry: bool = False,
+    ) -> None:
         """Connect, reporting transport failures as ``ConnectionError``."""
         try:
-            return await super().connect(*args, **kwargs)
+            await super().connect(
+                url,
+                headers=headers or {},
+                auth=auth,
+                transports=transports,
+                namespaces=namespaces,
+                socketio_path=socketio_path,
+                wait=wait,
+                wait_timeout=wait_timeout,
+                retry=retry,
+            )
         except (asyncio.TimeoutError, aiohttp.ClientError, OSError) as exc:
             raise socketio.exceptions.ConnectionError(
                 f"Connection error: {type(exc).__name__}"
@@ -89,15 +125,15 @@ class Connection(Interface):
         self._inventory_sequence = 0
         self._stopping = asyncio.Event()
         self._last_inventory_at = 0.0
-        self._running_tasks: dict[str, asyncio.Task] = {}  # type: ignore[type-arg]
-        self._desktop_lease_task: asyncio.Task | None = None
-        self._terminal_sweep_task: asyncio.Task | None = None
-        self._observation_task: asyncio.Task | None = None
+        self._running_tasks: dict[str, asyncio.Task[None]] = {}
+        self._desktop_lease_task: asyncio.Task[None] | None = None
+        self._terminal_sweep_task: asyncio.Task[None] | None = None
+        self._observation_task: asyncio.Task[None] | None = None
         self._inventory_lock = asyncio.Lock()
         self._cached_heartbeat_workspaces: list[dict] = []
-        self._heartbeat_task: asyncio.Task | None = None  # type: ignore[type-arg]
-        self._delivery_task: asyncio.Task | None = None
-        self._metrics_task: asyncio.Task | None = None  # type: ignore[type-arg]
+        self._heartbeat_task: asyncio.Task[None] | None = None
+        self._delivery_task: asyncio.Task[None] | None = None
+        self._metrics_task: asyncio.Task[None] | None = None
         self._system_metrics = SystemMetricsCollector(settings)
         self._desktop_proxy = DesktopProxy(
             get_guest_ip=lambda workspace_id: service.desktop.get_desktop_guest_ip(
@@ -119,3 +155,53 @@ class Connection(Interface):
             max_frame_bytes=MAX_RAW_BYTES_PER_FRAME,
         )
         self._uploads = UploadTransfers()
+
+    async def _emit(
+        self,
+        event: protocol.RunnerToBackendEvent[P] | protocol.RunnerToBackendCall[P, Any],
+        payload: P,
+    ) -> None:
+        """Send a catalogue event (or a call without awaiting its ack)."""
+        await self._sio.emit(event, payload)
+
+    async def _emit_checked(
+        self,
+        event: protocol.RunnerToBackendEvent[Any],
+        data: object,
+    ) -> bool:
+        """Send a payload built from service results once it conforms.
+
+        An off-contract payload is logged and not sent (the backend would drop
+        it), so periodic reports never stop the loop that sends them.
+        """
+        try:
+            payload = conform(event, data)
+        except PayloadContractError:
+            logger.exception("realtime_payload_off_contract", event_name=str(event))
+            return False
+        await self._emit(event, payload)
+        return True
+
+    async def _call_backend(
+        self,
+        event: protocol.RunnerToBackendCall[P, Any],
+        payload: P,
+        *,
+        ack_timeout: float,
+    ) -> object:
+        """Send a catalogue call and return the backend's raw acknowledgement."""
+        ack: object = await self._sio.call(event, payload, timeout=ack_timeout)
+        return ack
+
+    def _on(
+        self,
+        event: protocol.BackendToRunnerEvent[Any]
+        | protocol.BackendToRunnerCall[Any, Any],
+    ) -> Callable[[H], H]:
+        """Register the decorated function as the handler of a catalogue event."""
+
+        def register(handler: H) -> H:
+            self._sio.on(event, handler)
+            return handler
+
+        return register

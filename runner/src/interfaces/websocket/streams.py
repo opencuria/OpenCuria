@@ -6,9 +6,14 @@ import asyncio
 import base64
 import contextlib
 import uuid
+from typing import Any, Literal
 
 import structlog
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
+from typing_extensions import NotRequired, TypedDict
+
+from src.generated import realtime_runner as protocol
+from src.realtime import json_object
 
 from .connection import Connection
 
@@ -24,6 +29,15 @@ STREAM_READ_CHUNK = 256 * 1024
 STREAM_SENDER_BYTES = 4 * 1024 * 1024
 #: ACK timeout for one workspace:stream_output event.
 STREAM_OUTPUT_ACK_TIMEOUT = 15.0
+#: The output stream a ``workspace:stream_output`` chunk belongs to.
+StreamName = Literal["stdout", "stderr"]
+
+
+class CloseEvidence(TypedDict):
+    """Whether ``stream_close`` verified termination (``workspace:stream_closed``)."""
+
+    closed: bool
+    error: NotRequired[str]
 
 
 class StreamOutputRejectedError(RuntimeError):
@@ -34,7 +48,7 @@ def _stream_echo(
     data: object,
 ) -> tuple[str, str]:
     """Return best-effort ``(workspace_id, connection_id)`` echo."""
-    raw = data if isinstance(data, dict) else {}
+    raw = json_object(data) or {}
     ws = raw.get("workspace_id", "")
     conn = raw.get("connection_id", "")
     return (
@@ -64,7 +78,7 @@ class StreamHandlers(Connection):
         *,
         connection_id: str,
         workspace_id: str,
-        stream: str,
+        stream: StreamName,
         payload_b64: str,
     ) -> None:
         """Emit one stream output chunk via ACK/backpressure.
@@ -74,15 +88,15 @@ class StreamHandlers(Connection):
         unbounded fire-and-forget output.
         """
         try:
-            ack = await self._sio.call(
-                "workspace:stream_output",
+            ack = await self._call_backend(
+                protocol.WORKSPACE_STREAM_OUTPUT,
                 {
                     "connection_id": connection_id,
                     "workspace_id": workspace_id,
                     "stream": stream,
                     "data": payload_b64,
                 },
-                timeout=STREAM_OUTPUT_ACK_TIMEOUT,
+                ack_timeout=STREAM_OUTPUT_ACK_TIMEOUT,
             )
         except SocketIOTimeoutError as exc:
             raise TimeoutError("workspace:stream_output ACK timed out") from exc
@@ -95,7 +109,7 @@ class StreamHandlers(Connection):
                 f"{ack.get('error', 'not accepted')}"
             )
 
-    async def _close_stream_evidence(self, connection_id: str) -> dict:
+    async def _close_stream_evidence(self, connection_id: str) -> CloseEvidence:
         """Report termination only when stream_close verifies it."""
         try:
             result = await self._service.streams.stream_close(connection_id)
@@ -124,14 +138,14 @@ class StreamHandlers(Connection):
         first, guarded by ``done()`` checks).
         """
         task_key = f"stream:{connection_id}"
-        sender_queue: asyncio.Queue[tuple[str, bytes] | None] = asyncio.Queue(
+        sender_queue: asyncio.Queue[tuple[StreamName, bytes] | None] = asyncio.Queue(
             maxsize=1024
         )
         buffered = 0
         has_room = asyncio.Event()
         has_room.set()
 
-        async def _read_loop(stream_name: str) -> None:
+        async def _read_loop(stream_name: StreamName) -> None:
             """Pump one runtime stream into the sender queue."""
             nonlocal buffered
             try:
@@ -182,7 +196,7 @@ class StreamHandlers(Connection):
             """
             nonlocal buffered
             eofs = 0
-            held: tuple[str, bytes] | None = None
+            held: tuple[StreamName, bytes] | None = None
             while held is not None or eofs < 2:
                 item = held if held is not None else await sender_queue.get()
                 held = None
@@ -241,15 +255,14 @@ class StreamHandlers(Connection):
             # so a concurrent full close cannot double-cancel.
             self._running_tasks.pop(task_key, None)
             close_evidence = await self._close_stream_evidence(connection_id)
-            await self._sio.emit(
-                "workspace:stream_closed",
-                {
-                    "connection_id": connection_id,
-                    "workspace_id": workspace_id,
-                    **close_evidence,
-                    **({"exit_code": int(exit_code)} if exit_code is not None else {}),
-                },
-            )
+            closed: protocol.StreamClosed = {
+                "connection_id": connection_id,
+                "workspace_id": workspace_id,
+                **close_evidence,
+            }
+            if exit_code is not None:
+                closed["exit_code"] = int(exit_code)
+            await self._emit(protocol.WORKSPACE_STREAM_CLOSED, closed)
         except asyncio.CancelledError:
             # Our own teardown (full close / disconnect / shutdown):
             # report only verified cleanup evidence, then re-raise
@@ -266,8 +279,8 @@ class StreamHandlers(Connection):
                     await sender
             close_evidence = await self._close_stream_evidence(connection_id)
             with contextlib.suppress(Exception):
-                await self._sio.emit(
-                    "workspace:stream_closed",
+                await self._emit(
+                    protocol.WORKSPACE_STREAM_CLOSED,
                     {
                         "connection_id": connection_id,
                         "workspace_id": workspace_id,
@@ -291,8 +304,8 @@ class StreamHandlers(Connection):
                     await sender
             close_evidence = await self._close_stream_evidence(connection_id)
             with contextlib.suppress(Exception):
-                await self._sio.emit(
-                    "workspace:stream_closed",
+                await self._emit(
+                    protocol.WORKSPACE_STREAM_CLOSED,
                     {
                         "connection_id": connection_id,
                         "workspace_id": workspace_id,
@@ -314,8 +327,8 @@ class StreamHandlers(Connection):
                     await sender
             close_evidence = await self._close_stream_evidence(connection_id)
             with contextlib.suppress(Exception):
-                await self._sio.emit(
-                    "workspace:stream_closed",
+                await self._emit(
+                    protocol.WORKSPACE_STREAM_CLOSED,
                     {
                         "connection_id": connection_id,
                         "workspace_id": workspace_id,
@@ -334,12 +347,11 @@ class StreamHandlers(Connection):
 
     def _register_stream_handlers(self) -> None:
         """Register process and TCP stream events."""
-        sio = self._sio
 
-        @sio.on("workspace:stream_start")
-        async def on_workspace_stream_start(data: dict) -> dict:
+        @self._on(protocol.WORKSPACE_STREAM_START)
+        async def on_workspace_stream_start(data: object) -> dict[str, Any]:
             ws_echo, conn_echo = _stream_echo(data)
-            raw = data if isinstance(data, dict) else {}
+            raw = json_object(data) or {}
             kind = raw.get("kind", "")
             try:
                 workspace_id = uuid.UUID(ws_echo)
@@ -405,10 +417,10 @@ class StreamHandlers(Connection):
                     "error": str(exc),
                 }
 
-        @sio.on("workspace:stream_input")
-        async def on_workspace_stream_input(data: dict) -> dict:
+        @self._on(protocol.WORKSPACE_STREAM_INPUT)
+        async def on_workspace_stream_input(data: object) -> dict[str, Any]:
             ws_echo, conn_echo = _stream_echo(data)
-            raw = data if isinstance(data, dict) else {}
+            raw = json_object(data) or {}
             try:
                 workspace_id = uuid.UUID(ws_echo)
                 session = self._service.streams.get_stream(conn_echo)
@@ -434,10 +446,10 @@ class StreamHandlers(Connection):
                     "error": str(exc),
                 }
 
-        @sio.on("workspace:stream_close")
-        async def on_workspace_stream_close(data: dict) -> dict:
+        @self._on(protocol.WORKSPACE_STREAM_CLOSE)
+        async def on_workspace_stream_close(data: object) -> dict[str, Any]:
             ws_echo, conn_echo = _stream_echo(data)
-            raw = data if isinstance(data, dict) else {}
+            raw = json_object(data) or {}
 
             try:
                 workspace_id = uuid.UUID(ws_echo)

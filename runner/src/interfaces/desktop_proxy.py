@@ -18,15 +18,18 @@ import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
 
 import aiohttp
 import structlog
 
+from src.generated import realtime_runner as protocol
 from src.models import DesktopSession
 from src.services.capture_fence import CaptureFence
 
 logger = structlog.get_logger(__name__)
+
+P = TypeVar("P")
 
 #: Guest port of KasmVNC's web client and WebSocket listener.
 DESKTOP_UPSTREAM_PORT = 6901
@@ -114,7 +117,7 @@ class DesktopProxyEvents(Protocol):
         """Whether tunnel closure can be reported to the backend."""
         ...
 
-    async def emit(self, event: str, data: dict) -> None:
+    async def emit(self, event: protocol.RunnerToBackendEvent[P], data: P, /) -> None:
         """Forward a frame or closure to the backend."""
         ...
 
@@ -270,7 +273,7 @@ class DesktopProxy:
             async for msg in websocket:
                 if msg.type == aiohttp.WSMsgType.BINARY:
                     await self._events.emit(
-                        "desktop:proxy_ws_frame",
+                        protocol.DESKTOP_PROXY_WS_FRAME,
                         {
                             "tunnel_id": tunnel_id,
                             "data": base64.b64encode(msg.data).decode("ascii"),
@@ -279,11 +282,8 @@ class DesktopProxy:
                     )
                 elif msg.type == aiohttp.WSMsgType.TEXT:
                     await self._events.emit(
-                        "desktop:proxy_ws_frame",
-                        {
-                            "tunnel_id": tunnel_id,
-                            "text": msg.data,
-                        },
+                        protocol.DESKTOP_PROXY_WS_FRAME,
+                        {"tunnel_id": tunnel_id, "text": msg.data},
                     )
                 elif msg.type in (
                     aiohttp.WSMsgType.CLOSE,
@@ -483,11 +483,8 @@ class DesktopProxy:
 
         if self._events.connected:
             await self._events.emit(
-                "desktop:proxy_ws_closed",
-                {
-                    "tunnel_id": tunnel_id,
-                    "code": close_code,
-                },
+                protocol.DESKTOP_PROXY_WS_CLOSED,
+                {"tunnel_id": tunnel_id, "code": close_code},
             )
 
     async def close_all(self) -> None:

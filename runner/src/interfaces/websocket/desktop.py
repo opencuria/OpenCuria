@@ -5,9 +5,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import uuid
+from typing import Any
 
 import aiohttp
 import structlog
+
+from src.generated import realtime_runner as protocol
+from src.realtime import conform, json_object
 
 from .connection import Connection
 
@@ -17,20 +21,24 @@ logger = structlog.get_logger(__name__)
 class DesktopHandlers(Connection):
     """Bridge desktop leases and the noVNC proxy to the desktop manager."""
 
-    def _desktop_lifecycle_payload(self, workspace_id: uuid.UUID) -> dict | None:
+    def _desktop_lifecycle_payload(
+        self, workspace_id: uuid.UUID
+    ) -> protocol.DesktopProcess | None:
         """Return a desktop:process payload for *workspace_id*, if any."""
         try:
             state = self._service.desktop.get_desktop_state_payload(workspace_id)
+            if state is None:
+                return None
+            return conform(protocol.DESKTOP_PROCESS, state)
         except Exception:
             logger.exception(
                 "desktop_lifecycle_payload_failed",
                 workspace_id=str(workspace_id),
             )
             return None
-        return state
 
     @staticmethod
-    def _viewer_lease_payload(data: dict) -> dict:
+    def _viewer_lease_payload(data: dict[str, Any]) -> dict:
         """Forward the backend-derived viewer identity without replacing it."""
         required = ("lease_id", "kind", "owner_id", "revision", "epoch")
         missing = [
@@ -91,31 +99,32 @@ class DesktopHandlers(Connection):
         if current is not None:
             state = self._desktop_lifecycle_payload(workspace_id)
             if state is not None:
-                await self._sio.emit("desktop:process", state)
+                await self._emit(protocol.DESKTOP_PROCESS, state)
         elif ending:
-            await self._sio.emit(
-                "desktop:stopped",
-                {
-                    "workspace_id": str(workspace_id),
-                    **result,
-                    "generation": generation,
-                    "epoch": epoch,
-                },
+            ended: dict[str, object] = {
+                "workspace_id": str(workspace_id),
+                **result,
+                "generation": generation,
+                "epoch": epoch,
+            }
+            await self._emit(
+                protocol.DESKTOP_STOPPED, conform(protocol.DESKTOP_STOPPED, ended)
             )
         elif result.get("process_alive") and result.get("generation") is not None:
-            await self._sio.emit(
-                "desktop:viewer_released",
-                {
-                    **result,
-                    "workspace_id": str(workspace_id),
-                    "generation": generation,
-                    "epoch": epoch,
-                },
+            released: dict[str, object] = {
+                **result,
+                "workspace_id": str(workspace_id),
+                "generation": generation,
+                "epoch": epoch,
+            }
+            await self._emit(
+                protocol.DESKTOP_VIEWER_RELEASED,
+                conform(protocol.DESKTOP_VIEWER_RELEASED, released),
             )
         elif result.get("process_alive"):
             state = self._desktop_lifecycle_payload(workspace_id)
             if state is not None:
-                await self._sio.emit("desktop:process", state)
+                await self._emit(protocol.DESKTOP_PROCESS, state)
 
     async def _desktop_lease_tick(self) -> None:
         """Maintain workspaces concurrently without an unbounded task backlog."""
@@ -164,10 +173,9 @@ class DesktopHandlers(Connection):
 
     def _register_desktop_handlers(self) -> None:
         """Register desktop task, clipboard, proxy and action events."""
-        sio = self._sio
 
-        @sio.on("task:start_desktop")
-        async def on_start_desktop(data: dict) -> None:
+        @self._on(protocol.TASK_START_DESKTOP)
+        async def on_start_desktop(data: dict[str, Any]) -> None:
             task_id = data["task_id"]
             workspace_id = uuid.UUID(data["workspace_id"])
             log = logger.bind(task_id=task_id, workspace_id=str(workspace_id))
@@ -186,27 +194,28 @@ class DesktopHandlers(Connection):
                 current = self._service.desktop.get_desktop_session(workspace_id)
                 if current is None:
                     return
-                await sio.emit(
-                    "desktop:started",
-                    {
-                        **result,
-                        **state,
-                        "task_id": task_id,
-                        "workspace_id": str(workspace_id),
-                        "generation": current.generation,
-                        "epoch": self._desktop_epoch,
-                    },
+                started: dict[str, object] = {
+                    **result,
+                    **state,
+                    "task_id": task_id,
+                    "workspace_id": str(workspace_id),
+                    "generation": current.generation,
+                    "epoch": self._desktop_epoch,
+                }
+                await self._emit(
+                    protocol.DESKTOP_STARTED,
+                    conform(protocol.DESKTOP_STARTED, started),
                 )
                 log.info("desktop_started", port=current.port)
             except Exception as exc:
-                await sio.emit(
-                    "workspace:error",
+                await self._emit(
+                    protocol.WORKSPACE_ERROR,
                     {"task_id": task_id, "error": str(exc)},
                 )
                 log.exception("start_desktop_failed")
 
-        @sio.on("task:stop_desktop")
-        async def on_stop_desktop(data: dict) -> None:
+        @self._on(protocol.TASK_STOP_DESKTOP)
+        async def on_stop_desktop(data: dict[str, Any]) -> None:
             task_id = data["task_id"]
             workspace_id = uuid.UUID(data["workspace_id"])
             log = logger.bind(task_id=task_id, workspace_id=str(workspace_id))
@@ -221,25 +230,26 @@ class DesktopHandlers(Connection):
                 if not result.get("ok"):
                     raise RuntimeError("Viewer lease cleanup could not be confirmed")
                 await self._announce_desktop_change(workspace_id, before, result)
-                await sio.emit(
-                    "desktop:viewer_released",
-                    {
-                        **result,
-                        "task_id": task_id,
-                        "workspace_id": str(workspace_id),
-                        "generation": result["generation"],
-                        "epoch": result["epoch"],
-                    },
+                released: dict[str, object] = {
+                    **result,
+                    "task_id": task_id,
+                    "workspace_id": str(workspace_id),
+                    "generation": result["generation"],
+                    "epoch": result["epoch"],
+                }
+                await self._emit(
+                    protocol.DESKTOP_VIEWER_RELEASED,
+                    conform(protocol.DESKTOP_VIEWER_RELEASED, released),
                 )
             except Exception as exc:
-                await sio.emit(
-                    "workspace:error",
+                await self._emit(
+                    protocol.WORKSPACE_ERROR,
                     {"task_id": task_id, "error": str(exc)},
                 )
                 log.exception("stop_desktop_failed")
 
-        @sio.on("desktop:clipboard_write")
-        async def on_desktop_clipboard_write(data: dict) -> dict:
+        @self._on(protocol.DESKTOP_CLIPBOARD_WRITE)
+        async def on_desktop_clipboard_write(data: dict[str, Any]) -> dict:
             workspace_id = uuid.UUID(data["workspace_id"])
             log = logger.bind(workspace_id=str(workspace_id))
             try:
@@ -252,11 +262,12 @@ class DesktopHandlers(Connection):
                 log.exception("desktop_clipboard_write_failed")
                 return {"ok": False, "error": str(exc)}
 
-        @sio.on("desktop:clipboard_read")
-        async def on_desktop_clipboard_read(data: dict) -> dict:
+        @self._on(protocol.DESKTOP_CLIPBOARD_READ)
+        async def on_desktop_clipboard_read(payload: object) -> dict[str, Any]:
             workspace_id: uuid.UUID | None = None
             try:
-                if not isinstance(data, dict):
+                data = json_object(payload)
+                if data is None:
                     raise TypeError("Invalid clipboard read request")
                 workspace_id = uuid.UUID(data["workspace_id"])
                 options: dict[str, bool] = {}
@@ -285,14 +296,14 @@ class DesktopHandlers(Connection):
                 )
                 return {"ok": False, "error": str(exc)}
 
-        @sio.on("desktop:proxy_http_request")
-        async def on_desktop_proxy_http_request(data: dict) -> dict:
+        @self._on(protocol.DESKTOP_PROXY_HTTP_REQUEST)
+        async def on_desktop_proxy_http_request(data: dict[str, Any]) -> dict:
             workspace_id = uuid.UUID(data["workspace_id"])
             rest_path = str(data.get("path", "/"))
             return await self._desktop_proxy.fetch_http(workspace_id, rest_path)
 
-        @sio.on("desktop:proxy_ws_open")
-        async def on_desktop_proxy_ws_open(data: dict) -> dict:
+        @self._on(protocol.DESKTOP_PROXY_WS_OPEN)
+        async def on_desktop_proxy_ws_open(data: dict[str, Any]) -> dict:
             workspace_id = uuid.UUID(data["workspace_id"])
             tunnel_id = data["tunnel_id"]
             try:
@@ -311,8 +322,8 @@ class DesktopHandlers(Connection):
                 )
                 return {"ok": False, "error": "Desktop connection unavailable"}
 
-        @sio.on("desktop:proxy_ws_send")
-        async def on_desktop_proxy_ws_send(data: dict) -> None:
+        @self._on(protocol.DESKTOP_PROXY_WS_SEND)
+        async def on_desktop_proxy_ws_send(data: dict[str, Any]) -> None:
             await self._desktop_proxy.send(
                 data["tunnel_id"],
                 text=data.get("text"),
@@ -320,12 +331,12 @@ class DesktopHandlers(Connection):
                 encoding=data.get("encoding"),
             )
 
-        @sio.on("desktop:proxy_ws_close")
-        async def on_desktop_proxy_ws_close(data: dict) -> None:
+        @self._on(protocol.DESKTOP_PROXY_WS_CLOSE)
+        async def on_desktop_proxy_ws_close(data: dict[str, Any]) -> None:
             await self._desktop_proxy.close_tunnel(data["tunnel_id"])
 
-        @sio.on("harness:desktop_action")
-        async def on_harness_desktop_action(data: dict) -> None:
+        @self._on(protocol.HARNESS_DESKTOP_ACTION)
+        async def on_harness_desktop_action(data: dict[str, Any]) -> None:
             workspace_id = uuid.UUID(data["workspace_id"])
             request_id = data.get("request_id", "")
             action = data.get("action", "")
@@ -342,21 +353,22 @@ class DesktopHandlers(Connection):
                         await self._announce_desktop_change(
                             workspace_id, before, result
                         )
-                    await sio.emit(
-                        "harness:desktop_action_result",
-                        {
-                            "workspace_id": str(workspace_id),
-                            "request_id": request_id,
-                            **result,
-                        },
+                    reply: dict[str, object] = {
+                        "workspace_id": str(workspace_id),
+                        "request_id": request_id,
+                        **result,
+                    }
+                    await self._emit(
+                        protocol.HARNESS_DESKTOP_ACTION_RESULT,
+                        conform(protocol.HARNESS_DESKTOP_ACTION_RESULT, reply),
                     )
                 except asyncio.CancelledError:
                     # Cancelled via harness:cancel: no result is emitted;
                     # the backend waiter cleans up via its cancel path.
                     raise
                 except Exception as exc:
-                    await sio.emit(
-                        "harness:desktop_action_result",
+                    await self._emit(
+                        protocol.HARNESS_DESKTOP_ACTION_RESULT,
                         {
                             "workspace_id": str(workspace_id),
                             "request_id": request_id,

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 import structlog
 
-from src.interfaces.file_transfers import UploadTarget, emit_chunked_result
+from src.generated import realtime_runner as protocol
+from src.interfaces.file_transfers import UploadTarget, emit_chunked_read
+from src.realtime import conform, json_object
 from src.services.files import FILE_UPLOAD_MAX_SIZE, FileManager
 
 from .connection import Connection
@@ -26,7 +29,7 @@ def _file_request_echo(
     workspace echo is always the raw string, never ``str()`` of an
     unparsed UUID object.
     """
-    raw = data if isinstance(data, dict) else {}
+    raw = json_object(data) or {}
     ws = raw.get("workspace_id", "")
     req = raw.get("request_id", "")
     path = raw.get("path", default_path)
@@ -42,10 +45,9 @@ class FileHandlers(Connection):
 
     def _register_file_handlers(self) -> None:
         """Register harness file transfers and file explorer events."""
-        sio = self._sio
 
-        @sio.on("harness:read_file")
-        async def on_harness_read_file(data: dict) -> None:
+        @self._on(protocol.HARNESS_READ_FILE)
+        async def on_harness_read_file(data: dict[str, Any]) -> None:
             ws_echo, request_id, path = _file_request_echo(data)
             try:
                 workspace_id = uuid.UUID(ws_echo)
@@ -55,11 +57,9 @@ class FileHandlers(Connection):
                     max_size=data.get("max_size"),
                     allow_external=True,
                 )
-                await emit_chunked_result(
-                    sio.emit,
-                    chunk_event="harness:read_file_chunk",
-                    result_event="harness:read_file_result",
-                    base={
+                await emit_chunked_read(
+                    self._emit,
+                    {
                         "workspace_id": str(workspace_id),
                         "request_id": request_id,
                         "path": path,
@@ -67,11 +67,11 @@ class FileHandlers(Connection):
                         "truncated": result.get("truncated", False),
                         "mime_type": result.get("mime_type", ""),
                     },
-                    content=str(result.get("content", "")),
+                    str(result.get("content", "")),
                 )
             except Exception as exc:
-                await sio.emit(
-                    "harness:read_file_result",
+                await self._emit(
+                    protocol.HARNESS_READ_FILE_RESULT,
                     {
                         "workspace_id": ws_echo,
                         "request_id": request_id,
@@ -85,8 +85,8 @@ class FileHandlers(Connection):
                 else:
                     logger.exception("harness_read_file_failed")
 
-        @sio.on("harness:write_file_start")
-        async def on_harness_write_file_start(data: dict) -> None:
+        @self._on(protocol.HARNESS_WRITE_FILE_START)
+        async def on_harness_write_file_start(data: dict[str, Any]) -> None:
             ws_echo, request_id, path = _file_request_echo(data)
             try:
                 workspace_id = uuid.UUID(ws_echo)
@@ -113,8 +113,8 @@ class FileHandlers(Connection):
                     max_size=FILE_UPLOAD_MAX_SIZE,
                 )
             except Exception as exc:
-                await sio.emit(
-                    "harness:write_file_result",
+                await self._emit(
+                    protocol.HARNESS_WRITE_FILE_RESULT,
                     {
                         "workspace_id": ws_echo,
                         "request_id": request_id,
@@ -124,8 +124,8 @@ class FileHandlers(Connection):
                 )
                 logger.exception("harness_write_file_start_failed")
 
-        @sio.on("harness:write_file_chunk")
-        async def on_harness_write_file_chunk(data: dict) -> None:
+        @self._on(protocol.HARNESS_WRITE_FILE_CHUNK)
+        async def on_harness_write_file_chunk(data: dict[str, Any]) -> None:
             ws_echo, request_id, path = _file_request_echo(data)
             if not isinstance(request_id, str) or not request_id:
                 logger.warning("harness_write_file_chunk_missing_request_id")
@@ -144,8 +144,8 @@ class FileHandlers(Connection):
                 )
             except Exception as exc:
                 self._uploads.discard("harness-write", request_id)
-                await sio.emit(
-                    "harness:write_file_result",
+                await self._emit(
+                    protocol.HARNESS_WRITE_FILE_RESULT,
                     {
                         "workspace_id": ws_echo,
                         "request_id": request_id,
@@ -155,8 +155,8 @@ class FileHandlers(Connection):
                 )
                 logger.exception("harness_write_file_chunk_failed")
 
-        @sio.on("harness:write_file_finish")
-        async def on_harness_write_file_finish(data: dict) -> None:
+        @self._on(protocol.HARNESS_WRITE_FILE_FINISH)
+        async def on_harness_write_file_finish(data: dict[str, Any]) -> None:
             ws_echo, request_id, path = _file_request_echo(data)
             if not isinstance(request_id, str) or not request_id:
                 logger.warning("harness_write_file_finish_missing_request_id")
@@ -177,8 +177,8 @@ class FileHandlers(Connection):
                     mode=target.mode,
                     allow_external=True,
                 )
-                await sio.emit(
-                    "harness:write_file_result",
+                await self._emit(
+                    protocol.HARNESS_WRITE_FILE_RESULT,
                     {
                         "workspace_id": str(workspace_id),
                         "request_id": request_id,
@@ -188,8 +188,8 @@ class FileHandlers(Connection):
                 )
             except Exception as exc:
                 self._uploads.discard("harness-write", request_id)
-                await sio.emit(
-                    "harness:write_file_result",
+                await self._emit(
+                    protocol.HARNESS_WRITE_FILE_RESULT,
                     {
                         "workspace_id": ws_echo,
                         "request_id": request_id,
@@ -199,15 +199,15 @@ class FileHandlers(Connection):
                 )
                 logger.exception("harness_write_file_finish_failed")
 
-        @sio.on("harness:list")
-        async def on_harness_list(data: dict) -> None:
+        @self._on(protocol.HARNESS_LIST)
+        async def on_harness_list(data: dict[str, Any]) -> None:
             ws_echo, request_id, path = _file_request_echo(data)
             try:
                 workspace_id = uuid.UUID(ws_echo)
                 raw_entries = await self._service.files.list_files(
                     workspace_id, path, allow_external=True
                 )
-                entries = [
+                entries: list[protocol.HarnessListEntry] = [
                     {
                         "name": entry.get("name", ""),
                         "path": entry.get("path", ""),
@@ -216,8 +216,8 @@ class FileHandlers(Connection):
                     }
                     for entry in raw_entries
                 ]
-                await sio.emit(
-                    "harness:list_result",
+                await self._emit(
+                    protocol.HARNESS_LIST_RESULT,
                     {
                         "workspace_id": str(workspace_id),
                         "request_id": request_id,
@@ -226,8 +226,8 @@ class FileHandlers(Connection):
                     },
                 )
             except Exception as exc:
-                await sio.emit(
-                    "harness:list_result",
+                await self._emit(
+                    protocol.HARNESS_LIST_RESULT,
                     {
                         "workspace_id": ws_echo,
                         "request_id": request_id,
@@ -238,24 +238,25 @@ class FileHandlers(Connection):
                 )
                 logger.exception("harness_list_failed")
 
-        @sio.on("files:list")
-        async def on_files_list(data: dict) -> None:
+        @self._on(protocol.FILES_LIST)
+        async def on_files_list(data: dict[str, Any]) -> None:
             ws_echo, request_id, path = _file_request_echo(data)
             try:
                 workspace_id = uuid.UUID(ws_echo)
                 entries = await self._service.files.list_files(workspace_id, path)
-                await sio.emit(
-                    "files:list_result",
-                    {
-                        "workspace_id": str(workspace_id),
-                        "request_id": request_id,
-                        "path": path,
-                        "entries": entries,
-                    },
+                listing: dict[str, object] = {
+                    "workspace_id": str(workspace_id),
+                    "request_id": request_id,
+                    "path": path,
+                    "entries": entries,
+                }
+                await self._emit(
+                    protocol.FILES_LIST_RESULT,
+                    conform(protocol.FILES_LIST_RESULT, listing),
                 )
             except Exception as exc:
-                await sio.emit(
-                    "files:list_result",
+                await self._emit(
+                    protocol.FILES_LIST_RESULT,
                     {
                         "workspace_id": ws_echo,
                         "request_id": request_id,
@@ -266,18 +267,19 @@ class FileHandlers(Connection):
                 )
                 logger.exception("files_list_failed")
 
-        @sio.on("files:find")
-        async def on_files_find(data: dict) -> None:
+        @self._on(protocol.FILES_FIND)
+        async def on_files_find(data: object) -> None:
             ws_echo, request_id, _path = _file_request_echo(data)
-            query = data.get("query", "") if isinstance(data, dict) else ""
-            limit = data.get("limit", 50) if isinstance(data, dict) else 50
+            raw = json_object(data) or {}
+            query = raw.get("query", "")
+            limit = raw.get("limit", 50)
             try:
                 workspace_id = uuid.UUID(ws_echo)
                 result = await self._service.files.find_files(
                     workspace_id, query=query, limit=limit
                 )
-                await sio.emit(
-                    "files:find_result",
+                await self._emit(
+                    protocol.FILES_FIND_RESULT,
                     {
                         "workspace_id": str(workspace_id),
                         "request_id": request_id,
@@ -287,8 +289,8 @@ class FileHandlers(Connection):
                     },
                 )
             except Exception as exc:
-                await sio.emit(
-                    "files:find_result",
+                await self._emit(
+                    protocol.FILES_FIND_RESULT,
                     {
                         "workspace_id": ws_echo,
                         "request_id": request_id,
@@ -300,8 +302,8 @@ class FileHandlers(Connection):
                 )
                 logger.exception("files_find_failed")
 
-        @sio.on("files:editor_read")
-        async def on_editor_read(data: dict) -> dict:
+        @self._on(protocol.FILES_EDITOR_READ)
+        async def on_editor_read(data: dict[str, Any]) -> dict:
             try:
                 return await self._service.files.read_editor_file(
                     uuid.UUID(data["workspace_id"]), data["path"]
@@ -309,8 +311,8 @@ class FileHandlers(Connection):
             except Exception as exc:
                 return {"ok": False, "code": "file_read_failed", "message": str(exc)}
 
-        @sio.on("files:editor_write")
-        async def on_editor_write(data: dict) -> dict:
+        @self._on(protocol.FILES_EDITOR_WRITE)
+        async def on_editor_write(data: dict[str, Any]) -> dict:
             try:
                 return await self._service.files.save_editor_file(
                     uuid.UUID(data["workspace_id"]),

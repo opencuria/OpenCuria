@@ -8,6 +8,8 @@ import uuid
 
 import structlog
 
+from src.generated import realtime_runner as protocol
+from src.realtime import conform, json_object
 from src.services.git.protocol import GIT_OPERATIONS, git_timeout_for
 
 from .connection import Connection
@@ -20,11 +22,11 @@ class GitHandlers(Connection):
 
     def _register_git_handlers(self) -> None:
         """Register the git operation event."""
-        sio = self._sio
 
-        @sio.on("git:operation")
-        async def on_git_operation(data: dict) -> None:
-            if not isinstance(data, dict):
+        @self._on(protocol.GIT_OPERATION)
+        async def on_git_operation(payload: object) -> None:
+            data = json_object(payload)
+            if data is None:
                 # No request_id to correlate with: log only, as the
                 # hardened backend would drop such a reply as well.
                 logger.warning("git_operation_invalid_payload")
@@ -56,8 +58,8 @@ class GitHandlers(Connection):
                         uuid.UUID(workspace_echo)
                     except (ValueError, AttributeError, TypeError):
                         workspace_echo = str(raw_workspace_id or "")
-                    await sio.emit(
-                        "git:operation_result",
+                    await self._emit(
+                        protocol.GIT_OPERATION_RESULT,
                         {
                             "workspace_id": workspace_echo,
                             "request_id": request_id,
@@ -85,8 +87,8 @@ class GitHandlers(Connection):
             elif isinstance(raw_args, dict):
                 op_args = raw_args
             else:
-                await sio.emit(
-                    "git:operation_result",
+                await self._emit(
+                    protocol.GIT_OPERATION_RESULT,
                     {
                         "workspace_id": str(raw_workspace_id or ""),
                         "request_id": request_id,
@@ -105,8 +107,8 @@ class GitHandlers(Connection):
             # Trust boundary: repo_path, when present, must be a string.
             # The service normalizer validates content fail-closed.
             if repo_path is not None and not isinstance(repo_path, str):
-                await sio.emit(
-                    "git:operation_result",
+                await self._emit(
+                    protocol.GIT_OPERATION_RESULT,
                     {
                         "workspace_id": str(raw_workspace_id or ""),
                         "request_id": request_id,
@@ -127,8 +129,8 @@ class GitHandlers(Connection):
             # fail-closed so the first waiter keeps its correlation.
             existing = self._running_tasks.get(task_key)
             if existing is not None and not existing.done():
-                await sio.emit(
-                    "git:operation_result",
+                await self._emit(
+                    protocol.GIT_OPERATION_RESULT,
                     {
                         "workspace_id": str(raw_workspace_id or ""),
                         "request_id": request_id,
@@ -145,8 +147,8 @@ class GitHandlers(Connection):
             # unknown_operation) without spawning a task, instead of
             # round-tripping through execute_git_operation.
             if operation not in GIT_OPERATIONS:
-                await sio.emit(
-                    "git:operation_result",
+                await self._emit(
+                    protocol.GIT_OPERATION_RESULT,
                     {
                         "workspace_id": str(raw_workspace_id or ""),
                         "request_id": request_id,
@@ -162,8 +164,8 @@ class GitHandlers(Connection):
             try:
                 workspace_id = uuid.UUID(str(raw_workspace_id))
             except (ValueError, AttributeError, TypeError):
-                await sio.emit(
-                    "git:operation_result",
+                await self._emit(
+                    protocol.GIT_OPERATION_RESULT,
                     {
                         "workspace_id": str(raw_workspace_id or ""),
                         "request_id": request_id,
@@ -201,18 +203,19 @@ class GitHandlers(Connection):
                         for k, v in result.items()
                         if k not in ("workspace_id", "request_id", "operation")
                     }
-                    await sio.emit(
-                        "git:operation_result",
-                        {
-                            **safe_result,
-                            "workspace_id": str(workspace_id),
-                            "request_id": request_id,
-                            "operation": operation,
-                        },
+                    reply = {
+                        **safe_result,
+                        "workspace_id": str(workspace_id),
+                        "request_id": request_id,
+                        "operation": operation,
+                    }
+                    await self._emit(
+                        protocol.GIT_OPERATION_RESULT,
+                        conform(protocol.GIT_OPERATION_RESULT, reply),
                     )
                 except asyncio.TimeoutError:
-                    await sio.emit(
-                        "git:operation_result",
+                    await self._emit(
+                        protocol.GIT_OPERATION_RESULT,
                         {
                             "workspace_id": str(workspace_id),
                             "request_id": request_id,
@@ -226,8 +229,8 @@ class GitHandlers(Connection):
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
-                    await sio.emit(
-                        "git:operation_result",
+                    await self._emit(
+                        protocol.GIT_OPERATION_RESULT,
                         {
                             "workspace_id": str(workspace_id),
                             "request_id": request_id,
@@ -260,9 +263,9 @@ class GitHandlers(Connection):
                 # check: never pop a replacement task registered under a
                 # reused request_id after cancel/finish).
                 def _consume_git_task_result(
-                    done: asyncio.Task,  # type: ignore[type-arg]
+                    done: asyncio.Task[None],
                     _key: str = task_key,
-                    _task: asyncio.Task = task,  # type: ignore[assignment]
+                    _task: asyncio.Task[None] = task,
                 ) -> None:
                     if self._running_tasks.get(_key) is _task:
                         self._running_tasks.pop(_key, None)

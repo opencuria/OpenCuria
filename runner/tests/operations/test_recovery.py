@@ -33,7 +33,7 @@ def no_foreign_helpers(monkeypatch):
 async def test_inspect_request_seals_quiescent_missing_identity(tmp_path):
     executor, socket, _ = executor_for(tmp_path)
     await executor.inspect_request(command())
-    event, evidence = executor.emit.call_args.args
+    event, evidence = socket.emit.call_args.args
     assert event == "operation:inspection"
     assert evidence["status"] == "terminal"
     assert evidence["execution_finished"]
@@ -53,19 +53,19 @@ async def test_inspect_request_does_not_seal_unverified_missing_identity(
     observed = snapshot(complete=failure != "incomplete")
     if failure == "build":
         observed = snapshot("running", workspace_id="image-build-orphan")
-    executor, _, _ = executor_for(tmp_path, observed)
+    executor, socket, _ = executor_for(tmp_path, observed)
     monkeypatch.setattr(
         "src.operations.executor.disk_helpers_active", lambda: failure == "helper"
     )
     await executor.inspect_request(command())
     assert executor.journal.lookup(OPERATION) is None
-    assert executor.emit.call_args.args[1]["quiescent"] is False
+    assert socket.emit.call_args.args[1]["quiescent"] is False
     executor.journal.close()
 
 
 @pytest.mark.asyncio
 async def test_inspect_request_seal_rechecks_admission_epoch(tmp_path, monkeypatch):
-    executor, _, _ = executor_for(tmp_path)
+    executor, socket, _ = executor_for(tmp_path)
     inspect = executor.inspect
     count = 0
 
@@ -80,7 +80,7 @@ async def test_inspect_request_seal_rechecks_admission_epoch(tmp_path, monkeypat
     monkeypatch.setattr(executor, "inspect", raced_inspection)
     await executor.inspect_request(command())
     assert executor.journal.lookup(OPERATION) is None
-    assert executor.emit.call_args.args[1]["quiescent"] is False
+    assert socket.emit.call_args.args[1]["quiescent"] is False
     executor.journal.close()
 
 

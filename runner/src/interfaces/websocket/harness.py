@@ -5,9 +5,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import uuid
+from typing import Any
 
 import structlog
 
+from src.generated import realtime_runner as protocol
+from src.realtime import conform, json_object
 from src.runtime.artifacts.spec import ArtifactRequestError
 from src.services.harness_exec import HARNESS_EXEC_MAX_TIMEOUT
 
@@ -21,12 +24,13 @@ class HarnessHandlers(Connection):
 
     def _register_harness_handlers(self) -> None:
         """Register harness artifact, exec, process and cancel events."""
-        sio = self._sio
 
-        @sio.on("workspace:artifact_ensure")
-        async def on_workspace_artifact_ensure(data: dict) -> dict:
+        @self._on(protocol.WORKSPACE_ARTIFACT_ENSURE)
+        async def on_workspace_artifact_ensure(
+            data: object,
+        ) -> protocol.ArtifactEnsureResult:
             """Ensure the one approved native artifact and emit its correlated reply."""
-            raw = data if isinstance(data, dict) else {}
+            raw = json_object(data) or {}
             workspace_echo = raw.get("workspace_id", "")
             request_id = raw.get("request_id", "")
             result: dict = {
@@ -84,11 +88,12 @@ class HarnessHandlers(Connection):
                     if isinstance(raw.get("artifact_id"), str)
                     else "",
                 )
-            await sio.emit("workspace:artifact_ensure_result", result)
-            return result
+            reply = conform(protocol.WORKSPACE_ARTIFACT_ENSURE_RESULT, result)
+            await self._emit(protocol.WORKSPACE_ARTIFACT_ENSURE_RESULT, reply)
+            return reply
 
-        @sio.on("harness:exec_wait")
-        async def on_harness_exec_wait(data: dict) -> None:
+        @self._on(protocol.HARNESS_EXEC_WAIT)
+        async def on_harness_exec_wait(data: dict[str, Any]) -> None:
             workspace_id = uuid.UUID(data["workspace_id"])
             request_id = data.get("request_id", "")
             timeout = data.get("timeout")
@@ -111,8 +116,8 @@ class HarnessHandlers(Connection):
                         ),
                         timeout_s,
                     )
-                    await sio.emit(
-                        "harness:exec_wait_result",
+                    await self._emit(
+                        protocol.HARNESS_EXEC_WAIT_RESULT,
                         {
                             "workspace_id": str(workspace_id),
                             "request_id": request_id,
@@ -122,8 +127,8 @@ class HarnessHandlers(Connection):
                         },
                     )
                 except asyncio.TimeoutError:
-                    await sio.emit(
-                        "harness:exec_wait_result",
+                    await self._emit(
+                        protocol.HARNESS_EXEC_WAIT_RESULT,
                         {
                             "workspace_id": str(workspace_id),
                             "request_id": request_id,
@@ -134,8 +139,8 @@ class HarnessHandlers(Connection):
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
-                    await sio.emit(
-                        "harness:exec_wait_result",
+                    await self._emit(
+                        protocol.HARNESS_EXEC_WAIT_RESULT,
                         {
                             "workspace_id": str(workspace_id),
                             "request_id": request_id,
@@ -151,8 +156,8 @@ class HarnessHandlers(Connection):
             with contextlib.suppress(asyncio.CancelledError):
                 await task
 
-        @sio.on("harness:process_start")
-        async def on_harness_process_start(data: dict) -> None:
+        @self._on(protocol.HARNESS_PROCESS_START)
+        async def on_harness_process_start(data: dict[str, Any]) -> None:
             workspace_id = uuid.UUID(data["workspace_id"])
             request_id = data.get("request_id", "")
             process_id = str(data.get("process_id", ""))
@@ -180,13 +185,13 @@ class HarnessHandlers(Connection):
                 }
                 if data.get("run_count") is not None:
                     payload["run_count"] = data.get("run_count")
-                await sio.emit(
-                    "harness:process_start_result",
-                    payload,
+                await self._emit(
+                    protocol.HARNESS_PROCESS_START_RESULT,
+                    conform(protocol.HARNESS_PROCESS_START_RESULT, payload),
                 )
             except Exception as exc:
-                await sio.emit(
-                    "harness:process_start_result",
+                await self._emit(
+                    protocol.HARNESS_PROCESS_START_RESULT,
                     {
                         "workspace_id": str(workspace_id),
                         "request_id": request_id,
@@ -196,25 +201,26 @@ class HarnessHandlers(Connection):
                 )
                 log.exception("harness_process_start_failed")
 
-        @sio.on("harness:process_list")
-        async def on_harness_process_list(data: dict) -> None:
+        @self._on(protocol.HARNESS_PROCESS_LIST)
+        async def on_harness_process_list(data: dict[str, Any]) -> None:
             workspace_id = uuid.UUID(data["workspace_id"])
             request_id = data.get("request_id", "")
             try:
                 processes = await self._service.background.list_background_processes(
                     workspace_id
                 )
-                await sio.emit(
-                    "harness:process_list_result",
-                    {
-                        "workspace_id": str(workspace_id),
-                        "request_id": request_id,
-                        "processes": processes,
-                    },
+                listed = {
+                    "workspace_id": str(workspace_id),
+                    "request_id": request_id,
+                    "processes": processes,
+                }
+                await self._emit(
+                    protocol.HARNESS_PROCESS_LIST_RESULT,
+                    conform(protocol.HARNESS_PROCESS_LIST_RESULT, listed),
                 )
             except Exception as exc:
-                await sio.emit(
-                    "harness:process_list_result",
+                await self._emit(
+                    protocol.HARNESS_PROCESS_LIST_RESULT,
                     {
                         "workspace_id": str(workspace_id),
                         "request_id": request_id,
@@ -224,8 +230,8 @@ class HarnessHandlers(Connection):
                 )
                 logger.exception("harness_process_list_failed")
 
-        @sio.on("harness:process_get")
-        async def on_harness_process_get(data: dict) -> None:
+        @self._on(protocol.HARNESS_PROCESS_GET)
+        async def on_harness_process_get(data: dict[str, Any]) -> None:
             workspace_id = uuid.UUID(data["workspace_id"])
             request_id = data.get("request_id", "")
             process_id = str(data.get("process_id", ""))
@@ -233,17 +239,18 @@ class HarnessHandlers(Connection):
                 process = await self._service.background.get_background_status(
                     workspace_id, process_id
                 )
-                await sio.emit(
-                    "harness:process_get_result",
-                    {
-                        "workspace_id": str(workspace_id),
-                        "request_id": request_id,
-                        "process": process,
-                    },
+                found = {
+                    "workspace_id": str(workspace_id),
+                    "request_id": request_id,
+                    "process": process,
+                }
+                await self._emit(
+                    protocol.HARNESS_PROCESS_GET_RESULT,
+                    conform(protocol.HARNESS_PROCESS_GET_RESULT, found),
                 )
             except Exception as exc:
-                await sio.emit(
-                    "harness:process_get_result",
+                await self._emit(
+                    protocol.HARNESS_PROCESS_GET_RESULT,
                     {
                         "workspace_id": str(workspace_id),
                         "request_id": request_id,
@@ -253,8 +260,8 @@ class HarnessHandlers(Connection):
                 )
                 logger.exception("harness_process_get_failed")
 
-        @sio.on("harness:process_stop")
-        async def on_harness_process_stop(data: dict) -> None:
+        @self._on(protocol.HARNESS_PROCESS_STOP)
+        async def on_harness_process_stop(data: dict[str, Any]) -> None:
             workspace_id = uuid.UUID(data["workspace_id"])
             request_id = data.get("request_id", "")
             process_id = str(data.get("process_id", ""))
@@ -262,17 +269,18 @@ class HarnessHandlers(Connection):
                 result = await self._service.background.stop_background_process(
                     workspace_id, process_id
                 )
-                await sio.emit(
-                    "harness:process_stop_result",
-                    {
-                        "workspace_id": str(workspace_id),
-                        "request_id": request_id,
-                        **result,
-                    },
+                stopped = {
+                    "workspace_id": str(workspace_id),
+                    "request_id": request_id,
+                    **result,
+                }
+                await self._emit(
+                    protocol.HARNESS_PROCESS_STOP_RESULT,
+                    conform(protocol.HARNESS_PROCESS_STOP_RESULT, stopped),
                 )
             except Exception as exc:
-                await sio.emit(
-                    "harness:process_stop_result",
+                await self._emit(
+                    protocol.HARNESS_PROCESS_STOP_RESULT,
                     {
                         "workspace_id": str(workspace_id),
                         "request_id": request_id,
@@ -283,15 +291,15 @@ class HarnessHandlers(Connection):
                 )
                 logger.exception("harness_process_stop_failed")
 
-        @sio.on("harness:process_verify")
-        async def on_harness_process_verify(data: dict) -> None:
-            raw = data if isinstance(data, dict) else {}
+        @self._on(protocol.HARNESS_PROCESS_VERIFY)
+        async def on_harness_process_verify(data: object) -> None:
+            raw = json_object(data) or {}
             request_id = raw.get("request_id", "")
             try:
                 workspace_id = uuid.UUID(raw["workspace_id"])
             except (KeyError, ValueError, TypeError, AttributeError) as exc:
-                await sio.emit(
-                    "harness:process_verify_result",
+                await self._emit(
+                    protocol.HARNESS_PROCESS_VERIFY_RESULT,
                     {
                         "workspace_id": str(raw.get("workspace_id", "")),
                         "request_id": request_id if isinstance(request_id, str) else "",
@@ -309,17 +317,18 @@ class HarnessHandlers(Connection):
                 processes = await background.verify_and_reattach_background_processes(
                     workspace_id, raw_expected
                 )
-                await sio.emit(
-                    "harness:process_verify_result",
-                    {
-                        "workspace_id": str(workspace_id),
-                        "request_id": request_id,
-                        "processes": processes,
-                    },
+                verified = {
+                    "workspace_id": str(workspace_id),
+                    "request_id": request_id,
+                    "processes": processes,
+                }
+                await self._emit(
+                    protocol.HARNESS_PROCESS_VERIFY_RESULT,
+                    conform(protocol.HARNESS_PROCESS_VERIFY_RESULT, verified),
                 )
             except Exception as exc:
-                await sio.emit(
-                    "harness:process_verify_result",
+                await self._emit(
+                    protocol.HARNESS_PROCESS_VERIFY_RESULT,
                     {
                         "workspace_id": str(workspace_id),
                         "request_id": request_id,
@@ -329,9 +338,10 @@ class HarnessHandlers(Connection):
                 )
                 logger.exception("harness_process_verify_failed")
 
-        @sio.on("harness:cancel")
-        async def on_harness_cancel(data: dict) -> None:
-            if not isinstance(data, dict):
+        @self._on(protocol.HARNESS_CANCEL)
+        async def on_harness_cancel(payload: object) -> None:
+            data = json_object(payload)
+            if data is None:
                 logger.warning("harness_cancel_invalid_payload")
                 return
             request_id = data.get("request_id", "")

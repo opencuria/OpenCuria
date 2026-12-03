@@ -4,264 +4,25 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import os
-import tempfile
 import unittest
 import uuid
-from unittest.mock import AsyncMock
 
-from src.config import RunnerSettings
-from src.interfaces.websocket.interface import WebSocketInterface
-from tests.support.interface import make_interface
-
-
-class _FakeService:
-    """Minimal fake WorkspaceService for harness handler tests."""
-
-    def __init__(self) -> None:
-        self.exec_calls: list[dict] = []
-        self.list_calls: list[tuple[str, str]] = []
-        self.find_calls: list[tuple[object, str, object]] = []
-        self.read_calls: list[tuple[str, str, object]] = []
-        self.write_calls: list[tuple[str, str, str, int]] = []
-        self.file_access_calls: list[tuple[str, str, bool]] = []
-        self.desktop_action_calls: list[tuple[object, str, object]] = []
-        self.wait_result = (0, "out", "err")
-        # Mirror the manager surfaces used by the real WebSocket handlers.
-        self.harness = self._FakeHarness(self)
-        self.files = self._FakeFiles(self)
-        self.desktop = self._FakeDesktop(self)
-
-    class _FakeHarness:
-        def __init__(self, outer: _FakeService) -> None:
-            self._outer = outer
-
-        async def exec_harness_command(
-            self, workspace_id, command, workdir="/workspace", env=None
-        ):
-            return await self._outer._exec_harness_command_impl(
-                workspace_id, command, workdir=workdir, env=env
-            )
-
-    class _FakeFiles:
-        def __init__(self, outer: _FakeService) -> None:
-            self._outer = outer
-
-        async def read_file(
-            self, workspace_id, path, max_size=None, *, allow_external=False
-        ):
-            return await self._outer._read_file_impl(
-                workspace_id, path, max_size=max_size, allow_external=allow_external
-            )
-
-        async def write_file_content(
-            self, workspace_id, path, content_b64, mode=0o644, *, allow_external=False
-        ):
-            return await self._outer._write_file_content_impl(
-                workspace_id,
-                path,
-                content_b64,
-                mode=mode,
-                allow_external=allow_external,
-            )
-
-        async def list_files(self, workspace_id, path, *, allow_external=False):
-            return await self._outer._list_files_impl(
-                workspace_id, path, allow_external=allow_external
-            )
-
-        async def find_files(self, workspace_id, query="", limit=50):
-            return await self._outer._find_files_impl(
-                workspace_id, query=query, limit=limit
-            )
-
-    class _FakeDesktop:
-        def __init__(self, outer: _FakeService) -> None:
-            self._outer = outer
-            self._desktop_sessions: dict = {}
-            self.epoch = "fake-desktop-epoch"
-
-        async def desktop_action(self, workspace_id, action, args=None):
-            return await self._outer._desktop_action_impl(workspace_id, action, args)
-
-        def get_desktop_state_payload(self, workspace_id):
-            return self._outer._get_desktop_state_payload_impl(workspace_id)
-
-        def get_desktop_session(self, workspace_id):
-            # Sessions as plain sentinels: identity comparison detects restarts.
-            return self._desktop_sessions.get(workspace_id)
-
-        def get_desktop_guest_ip(self, workspace_id):
-            return "172.22.0.2"
-
-        def get_desktop_network_name(self, workspace_id):
-            return f"opencuria-ws-{workspace_id}"
-
-    async def _desktop_action_impl(self, workspace_id, action, args=None):
-        self.desktop_action_calls.append((workspace_id, action, args))
-        if action == "binding":
-            return {"ok": True, "display": ":1", "port": 6901}
-        if action == "hold":
-            # Hold installs a *new* session object (fresh Xvnc incarnation).
-            # Tests asserting the idempotent hold path pre-seed the sentinel
-            # and override desktop_action to skip this replacement.
-            from unittest.mock import MagicMock
-
-            fresh = MagicMock()
-            fresh.port = 6901
-            fresh.viewer_held = args.get("kind") == "viewer"
-            fresh.computeruse_run_ids = (
-                {args.get("run_id", "run-1")}
-                if args.get("kind") == "computeruse"
-                else set()
-            )
-            fresh.generation = (
-                getattr(
-                    self.desktop._desktop_sessions.get(workspace_id), "generation", 0
-                )
-                + 1
-            )
-            self.desktop._desktop_sessions[workspace_id] = fresh
-            return {
-                "ok": True,
-                "display": ":1",
-                "port": 6901,
-                "viewer": fresh.viewer_held,
-                "computer_use": bool(fresh.computeruse_run_ids),
-                "generation": fresh.generation,
-                "epoch": "fake-desktop-epoch",
-            }
-        if action == "release":
-            session = self.desktop._desktop_sessions.get(workspace_id)
-            generation = getattr(session, "generation", 1)
-            if session is not None:
-                if args.get("kind") == "viewer":
-                    session.viewer_held = False
-                elif args.get("kind") == "computeruse":
-                    session.computeruse_run_ids.discard(args.get("run_id", "run-1"))
-                process_alive = bool(session.viewer_held or session.computeruse_run_ids)
-                if not process_alive:
-                    self.desktop._desktop_sessions.pop(workspace_id, None)
-                    session = None
-            else:
-                process_alive = False
-            return {
-                "ok": True,
-                "stopped": not process_alive,
-                "process_alive": process_alive,
-                "viewer_held": bool(session and session.viewer_held),
-                "computer_use_active": bool(session and session.computeruse_run_ids),
-                "generation": generation,
-                "epoch": "fake-desktop-epoch",
-            }
-        if action == "record_start" and args and args.get("fail"):
-            raise RuntimeError("Desktop session is not active")
-        if action == "record_start" and args and args.get("path") == "/etc/passwd":
-            raise ValueError("Path must be under /workspace")
-        return {"ok": True, "action": action}
-
-    def _get_desktop_state_payload_impl(self, workspace_id):
-        session = self.desktop._desktop_sessions.get(workspace_id)
-        if session is None:
-            return None
-        return {
-            "workspace_id": str(workspace_id),
-            "port": 6901,
-            "guest_ip": "172.22.0.2",
-            "viewer": session.viewer_held,
-            "computer_use": bool(session.computeruse_run_ids),
-            "generation": session.generation,
-            "epoch": "fake-desktop-epoch",
-        }
-
-    async def _exec_harness_command_impl(
-        self, workspace_id, command, workdir="/workspace", env=None
-    ):
-        self.exec_calls.append(
-            {
-                "workspace_id": workspace_id,
-                "command": command,
-                "workdir": workdir,
-                "env": env,
-            }
-        )
-        if workdir != "/workspace" and "evil" in str(workdir):
-            raise ValueError("Path must be under /workspace")
-        return self.wait_result
-
-    @staticmethod
-    def _is_external_path(path) -> bool:
-        normalized = os.path.normpath(str(path))
-        return normalized != "/workspace" and not normalized.startswith("/workspace/")
-
-    async def _read_file_impl(
-        self, workspace_id, path, max_size=None, *, allow_external=False
-    ):
-        self.read_calls.append((workspace_id, path, max_size))
-        self.file_access_calls.append(("read", path, allow_external))
-        if self._is_external_path(path) and not allow_external:
-            raise ValueError("Path must be under /workspace")
-        return {
-            "content": base64.b64encode(b"hi").decode(),
-            "size": 2,
-            "truncated": False,
-            "mime_type": "text/plain",
-        }
-
-    async def _write_file_content_impl(
-        self, workspace_id, path, content_b64, mode=0o644, *, allow_external=False
-    ):
-        self.write_calls.append((workspace_id, path, content_b64, mode))
-        self.file_access_calls.append(("write", path, allow_external))
-        if self._is_external_path(path) and not allow_external:
-            raise ValueError("Path must be under /workspace")
-
-    async def _list_files_impl(self, workspace_id, path, *, allow_external=False):
-        self.list_calls.append((workspace_id, path))
-        self.file_access_calls.append(("list", path, allow_external))
-        if self._is_external_path(path) and not allow_external:
-            raise ValueError("Path must be under /workspace")
-        return [
-            {
-                "name": "a.txt",
-                "path": "/workspace/a.txt",
-                "type": "file",
-                "size": 2,
-            }
-        ]
-
-    async def _find_files_impl(self, workspace_id, query="", limit=50):
-        self.find_calls.append((workspace_id, query, limit))
-        if ".." in str(query):
-            raise ValueError("Invalid find query")
-        return {
-            "paths": [{"name": "a.txt", "path": "/workspace/a.txt"}],
-            "truncated": False,
-        }
-
-
-def _interface(service: _FakeService) -> WebSocketInterface:
-    interface = make_interface(service, RunnerSettings(state_dir=tempfile.mkdtemp()))
-    interface._sio.emit = AsyncMock()
-    return interface
-
-
-def _payload(workspace_id: uuid.UUID, request_id: str, **extra) -> dict:
-    return {
-        "workspace_id": str(workspace_id),
-        "request_id": request_id,
-        **extra,
-    }
+from tests.support.harness import (
+    FakeHarnessService,
+    harness_interface,
+    harness_payload,
+    replace_attribute,
+)
 
 
 class HarnessExecWaitTests(unittest.IsolatedAsyncioTestCase):
     async def test_exec_wait_returns_separated_stdout_stderr(self) -> None:
-        service = _FakeService()
-        interface = _interface(service)
+        service = FakeHarnessService()
+        interface = harness_interface(service)
         workspace_id = uuid.uuid4()
         handler = interface._sio.handlers["/"]["harness:exec_wait"]
         await handler(
-            _payload(
+            harness_payload(
                 workspace_id,
                 "req-1",
                 command=["echo", "hi"],
@@ -282,18 +43,18 @@ class HarnessExecWaitTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_exec_wait_timeout_reports_error(self) -> None:
-        service = _FakeService()
+        service = FakeHarnessService()
 
         async def _slow(*args, **kwargs):
             await asyncio.sleep(5)
-            return (0, "", "")  # pragma: no cover
+            return (0, "", "")  # pragma: no cover -- cancelled while sleeping
 
-        service.harness.exec_harness_command = _slow  # type: ignore[assignment]
-        interface = _interface(service)
+        replace_attribute(self, service.harness, "exec_harness_command", _slow)
+        interface = harness_interface(service)
         workspace_id = uuid.uuid4()
         handler = interface._sio.handlers["/"]["harness:exec_wait"]
         await handler(
-            _payload(
+            harness_payload(
                 workspace_id,
                 "req-t",
                 command=["sleep", "5"],
@@ -309,15 +70,15 @@ class HarnessExecWaitTests(unittest.IsolatedAsyncioTestCase):
 
 class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
     async def test_read_list_ok(self) -> None:
-        service = _FakeService()
-        interface = _interface(service)
+        service = FakeHarnessService()
+        interface = harness_interface(service)
         workspace_id = uuid.uuid4()
 
         await interface._sio.handlers["/"]["harness:read_file"](
-            _payload(workspace_id, "r1", path="/workspace/a.txt")
+            harness_payload(workspace_id, "r1", path="/workspace/a.txt")
         )
         await interface._sio.handlers["/"]["harness:list"](
-            _payload(workspace_id, "l1", path="/workspace")
+            harness_payload(workspace_id, "l1", path="/workspace")
         )
 
         emitted = {
@@ -327,17 +88,17 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
         assert emitted["harness:list_result"]["entries"][0]["name"] == "a.txt"
 
     async def test_harness_file_rpcs_allow_external_paths(self) -> None:
-        service = _FakeService()
-        interface = _interface(service)
+        service = FakeHarnessService()
+        interface = harness_interface(service)
         workspace_id = uuid.uuid4()
         handlers = interface._sio.handlers["/"]
         path = "/etc/runner-test.txt"
 
         await handlers["harness:read_file"](
-            _payload(workspace_id, "r-external", path=path)
+            harness_payload(workspace_id, "r-external", path=path)
         )
         await handlers["harness:list"](
-            _payload(workspace_id, "l-external", path="/etc")
+            harness_payload(workspace_id, "l-external", path="/etc")
         )
 
         emitted = {
@@ -354,8 +115,8 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
         ]
 
     async def test_harness_chunked_write_allows_external_path(self) -> None:
-        service = _FakeService()
-        interface = _interface(service)
+        service = FakeHarnessService()
+        interface = harness_interface(service)
         workspace_id = uuid.uuid4()
         handlers = interface._sio.handlers["/"]
         path = "/etc/chunked.txt"
@@ -363,7 +124,7 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
         chunks = [encoded_content[:8], encoded_content[8:]]
 
         await handlers["harness:write_file_start"](
-            _payload(
+            harness_payload(
                 workspace_id,
                 "w-chunked-external",
                 path=path,
@@ -374,7 +135,7 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
         # Send out of order to verify the transfer reassembles by chunk index.
         for index in reversed(range(len(chunks))):
             await handlers["harness:write_file_chunk"](
-                _payload(
+                harness_payload(
                     workspace_id,
                     "w-chunked-external",
                     path=path,
@@ -384,7 +145,7 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
                 )
             )
         await handlers["harness:write_file_finish"](
-            _payload(
+            harness_payload(
                 workspace_id,
                 "w-chunked-external",
                 path=path,
@@ -400,19 +161,21 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
         ]
         assert service.file_access_calls == [("write", path, True)]
         await handlers["harness:write_file_finish"](
-            _payload(workspace_id, "w-chunked-external", path=path)
+            harness_payload(workspace_id, "w-chunked-external", path=path)
         )
         assert (
             interface._sio.emit.await_args.args[1]["error"] == "unknown write transfer"
         )
 
     async def test_file_explorer_rejects_external_paths_by_default(self) -> None:
-        service = _FakeService()
-        interface = _interface(service)
+        service = FakeHarnessService()
+        interface = harness_interface(service)
         workspace_id = uuid.uuid4()
         handlers = interface._sio.handlers["/"]
 
-        await handlers["files:list"](_payload(workspace_id, "l-external", path="/etc"))
+        await handlers["files:list"](
+            harness_payload(workspace_id, "l-external", path="/etc")
+        )
 
         emitted = {
             call.args[0]: call.args[1] for call in interface._sio.emit.await_args_list
@@ -422,11 +185,11 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
         assert service.file_access_calls == [("list", "/etc", False)]
 
     async def test_files_find_emits_capped_paths(self) -> None:
-        service = _FakeService()
-        interface = _interface(service)
+        service = FakeHarnessService()
+        interface = harness_interface(service)
         workspace_id = uuid.uuid4()
         await interface._sio.handlers["/"]["files:find"](
-            _payload(workspace_id, "f1", query="a.txt", limit=50)
+            harness_payload(workspace_id, "f1", query="a.txt", limit=50)
         )
         event, payload = interface._sio.emit.await_args.args
         assert event == "files:find_result"
@@ -435,11 +198,11 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
         assert service.find_calls[0][1] == "a.txt"
 
     async def test_files_find_invalid_query_reports_error(self) -> None:
-        service = _FakeService()
-        interface = _interface(service)
+        service = FakeHarnessService()
+        interface = harness_interface(service)
         workspace_id = uuid.uuid4()
         await interface._sio.handlers["/"]["files:find"](
-            _payload(workspace_id, "f-evil", query="..")
+            harness_payload(workspace_id, "f-evil", query="..")
         )
         event, payload = interface._sio.emit.await_args.args
         assert event == "files:find_result"
@@ -447,324 +210,21 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
         assert "Invalid find query" in payload["error"]
 
 
-class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
-    @staticmethod
-    def _viewer_lease(workspace_id: uuid.UUID, *, revision: int = 1) -> dict:
-        return {
-            "lease_id": f"viewer-{workspace_id}",
-            "kind": "viewer",
-            "owner_id": "viewer-owner",
-            "revision": revision,
-            "epoch": "fake-desktop-epoch",
-        }
-
-    async def test_desktop_action_emits_result(self) -> None:
-        service = _FakeService()
-        interface = _interface(service)
-        workspace_id = uuid.uuid4()
-        handler = interface._sio.handlers["/"]["harness:desktop_action"]
-        await handler(
-            _payload(
-                workspace_id,
-                "d1",
-                action="binding",
-                args={},
-            )
-        )
-        interface._sio.emit.assert_any_await(
-            "harness:desktop_action_result",
-            {
-                "workspace_id": str(workspace_id),
-                "request_id": "d1",
-                "ok": True,
-                "display": ":1",
-                "port": 6901,
-            },
-        )
-        assert service.desktop_action_calls == [(workspace_id, "binding", {})]
-
-    async def test_hold_emits_process_before_action_result(self) -> None:
-        """Backend must cache proxy state before the child shows a viewer."""
-        service = _FakeService()
-        interface = _interface(service)
-        workspace_id = uuid.uuid4()
-        handler = interface._sio.handlers["/"]["harness:desktop_action"]
-        await handler(
-            _payload(
-                workspace_id,
-                "d-hold",
-                action="hold",
-                args={"kind": "computeruse", "run_id": "run-1"},
-            )
-        )
-        events = [call.args[0] for call in interface._sio.emit.await_args_list]
-        assert "desktop:process" in events
-        assert "harness:desktop_action_result" in events
-        assert events.index("desktop:process") < events.index(
-            "harness:desktop_action_result"
-        )
-        process_payload = next(
-            call.args[1]
-            for call in interface._sio.emit.await_args_list
-            if call.args[0] == "desktop:process"
-        )
-        assert process_payload["guest_ip"] == "172.22.0.2"
-
-    async def test_release_kept_emits_process_release_stopped_closes_tunnels(
-        self,
-    ) -> None:
-        """Kept releases announce process; final releases stop + close tunnels."""
-        service = _FakeService()
-        interface = _interface(service)
-        workspace_id = uuid.uuid4()
-        from unittest.mock import MagicMock
-
-        kept = MagicMock()
-        kept.generation = 1
-        service.desktop._desktop_sessions[workspace_id] = kept
-        handler = interface._sio.handlers["/"]["harness:desktop_action"]
-        await handler(
-            _payload(
-                workspace_id,
-                "d-kept",
-                action="release",
-                args={"kind": "computeruse", "run_id": "run-1"},
-            )
-        )
-        events = [call.args[0] for call in interface._sio.emit.await_args_list]
-        assert "desktop:process" in events
-        assert "desktop:stopped" not in events
-
-        class StoppingService(_FakeService):
-            async def _desktop_action_impl(self, workspace_id, action, args=None):
-                self.desktop_action_calls.append((workspace_id, action, args))
-                return {
-                    "ok": True,
-                    "stopped": True,
-                    "process_alive": False,
-                    "viewer_held": False,
-                    "computer_use_active": False,
-                    "generation": 0,
-                    "epoch": "fake-desktop-epoch",
-                }
-
-        service2 = StoppingService()
-        interface2 = _interface(service2)
-        interface2._desktop_proxy._tunnels["t1"] = object()
-        closed: list = []
-
-        async def _fake_close(ws_id, **_kwargs):
-            closed.append(ws_id)
-
-        interface2._desktop_proxy.close_workspace = _fake_close  # type: ignore[assignment]
-        await interface2._sio.handlers["/"]["harness:desktop_action"](
-            _payload(
-                workspace_id,
-                "d-stop",
-                action="release",
-                args={"kind": "computeruse", "run_id": "run-1"},
-            )
-        )
-        events2 = [call.args[0] for call in interface2._sio.emit.await_args_list]
-        assert "desktop:stopped" in events2
-        # Lifecycle stop is announced before the action result so the
-        # backend clears proxy routing before the child tears down its
-        # mini viewer.
-        assert events2.index("desktop:stopped") < events2.index(
-            "harness:desktop_action_result"
-        )
-        assert closed == [workspace_id]
-
-    async def test_viewer_hold_does_not_close_healthy_tunnels(self) -> None:
-        """An idempotent viewer hold keeps concurrent viewers attached."""
-        from unittest.mock import MagicMock
-
-        service = _FakeService()
-        interface = _interface(service)
-        interface._desktop_proxy._tunnels["t1"] = object()
-        closed: list = []
-
-        async def _fake_close(ws_id, **_kwargs):
-            closed.append(ws_id)
-
-        interface._desktop_proxy.close_workspace = _fake_close  # type: ignore[assignment]
-        workspace_id = uuid.uuid4()
-        session = MagicMock()
-        session.port = 6901
-        session.viewer_held = True
-        session.computeruse_run_ids = set()
-        session.generation = 1
-        service.desktop._desktop_sessions[workspace_id] = session
-
-        async def _idempotent_viewer_hold(ws_id, action, args=None):
-            service.desktop_action_calls.append((ws_id, action, args))
-            return {
-                "ok": True,
-                "port": 6901,
-                "viewer": True,
-                "computer_use": False,
-                "generation": 1,
-                "epoch": "fake-desktop-epoch",
-            }
-
-        service.desktop.desktop_action = _idempotent_viewer_hold  # type: ignore[method-assign]
-        # Idempotent hold keeps the same session and does not close tunnels.
-        await interface._sio.handlers["/"]["task:start_desktop"](
-            {
-                "task_id": "task-1",
-                "workspace_id": str(workspace_id),
-                **self._viewer_lease(workspace_id),
-                "desktop_width": 1280,
-                "desktop_height": 720,
-            }
-        )
-        assert closed == []
-        events = [call.args[0] for call in interface._sio.emit.await_args_list]
-        assert "desktop:started" in events
-        assert service.desktop_action_calls == [
-            (
-                workspace_id,
-                "hold",
-                {
-                    **self._viewer_lease(workspace_id),
-                    "desktop_width": 1280,
-                    "desktop_height": 720,
-                },
-            )
-        ]
-
-    async def test_viewer_hold_restart_closes_only_target_workspace(
-        self,
-    ) -> None:
-        """Stale restart closes target tunnels before desktop:started."""
-        service = _FakeService()
-        interface = _interface(service)
-        workspace_id = uuid.uuid4()
-        other_id = uuid.uuid4()
-        sentinel = object()
-        service.desktop._desktop_sessions[workspace_id] = sentinel
-        service.desktop._desktop_sessions[other_id] = object()
-        close_order: list = []
-        closed: list = []
-        orig_emit = interface._sio.emit
-
-        async def _fake_close(ws_id, **_kwargs):
-            closed.append(ws_id)
-            close_order.append("close")
-
-        interface._desktop_proxy.close_workspace = _fake_close  # type: ignore[assignment]
-
-        async def _spy_emit(event, payload=None, *args, **kwargs):
-            if event == "desktop:started":
-                close_order.append("started")
-            return await orig_emit(event, payload, *args, **kwargs)
-
-        interface._sio.emit = _spy_emit  # type: ignore[method-assign]
-
-        await interface._sio.handlers["/"]["task:start_desktop"](
-            {
-                "task_id": "task-2",
-                "workspace_id": str(workspace_id),
-                **self._viewer_lease(workspace_id),
-            }
-        )
-        assert closed == [workspace_id]
-        assert close_order.index("close") < close_order.index("started")
-        assert service.desktop._desktop_sessions[workspace_id] is not sentinel
-
-    async def test_stop_desktop_releases_viewer_lease_and_keeps_computer_use(
-        self,
-    ) -> None:
-        """Viewer release with computer-use hold keeps the process cached."""
-        from unittest.mock import MagicMock
-
-        service = _FakeService()
-        interface = _interface(service)
-        workspace_id = uuid.uuid4()
-        session = MagicMock()
-        session.generation = 2
-        session.viewer_held = True
-        session.computeruse_run_ids = {"run-1"}
-        service.desktop._desktop_sessions[workspace_id] = session
-        lease = self._viewer_lease(workspace_id, revision=3)
-        await interface._sio.handlers["/"]["task:stop_desktop"](
-            {"task_id": "task-2", "workspace_id": str(workspace_id), **lease}
-        )
-        events = [call.args[0] for call in interface._sio.emit.await_args_list]
-        assert "desktop:viewer_released" in events
-        assert "desktop:stopped" not in events
-        assert service.desktop_action_calls == [(workspace_id, "release", lease)]
-
-    async def test_task_desktop_rejects_invalid_lease_identity(self) -> None:
-        service = _FakeService()
-        interface = _interface(service)
-        workspace_id = uuid.uuid4()
-        valid = self._viewer_lease(workspace_id)
-        invalid = [{}, {**valid, "kind": "computeruse"}, {**valid, "revision": 0}]
-        for task in ("start_desktop", "stop_desktop"):
-            for lease in invalid:
-                with self.subTest(task=task, lease=lease):
-                    interface._sio.emit.reset_mock()
-                    await interface._sio.handlers["/"][f"task:{task}"](
-                        {
-                            "task_id": "invalid",
-                            "workspace_id": str(workspace_id),
-                            **lease,
-                        }
-                    )
-                    assert service.desktop_action_calls == []
-                    event, error = interface._sio.emit.await_args.args
-                    assert event == "workspace:error"
-                    assert error["error"]
-
-    async def test_desktop_record_start_cancelled_by_harness_cancel(self) -> None:
-        started = asyncio.Event()
-
-        class BlockingService(_FakeService):
-            async def _desktop_action_impl(self, workspace_id, action, args=None):
-                self.desktop_action_calls.append((workspace_id, action, args))
-                started.set()
-                await asyncio.sleep(30)
-                return {"ok": True}  # pragma: no cover
-
-        service = BlockingService()
-        interface = _interface(service)
-        workspace_id = uuid.uuid4()
-        handler_task = asyncio.create_task(
-            interface._sio.handlers["/"]["harness:desktop_action"](
-                _payload(
-                    workspace_id,
-                    "d-record",
-                    action="record_start",
-                    args={"run_id": "run-1", "lease_id": "computeruse-lease"},
-                )
-            )
-        )
-        await asyncio.wait_for(started.wait(), timeout=5)
-        assert "harness:d-record" in interface._running_tasks
-        cancel = interface._sio.handlers["/"]["harness:cancel"]
-        await cancel({"request_id": "d-record"})
-        assert "harness:d-record" not in interface._running_tasks
-        await handler_task
-        emitted_events = [call.args[0] for call in interface._sio.emit.await_args_list]
-        assert "harness:desktop_action_result" not in emitted_events
-
-
 class HarnessExecWaitTrackedTests(unittest.IsolatedAsyncioTestCase):
     async def test_exec_wait_tracked_and_cancellable(self) -> None:
-        service = _FakeService()
+        service = FakeHarnessService()
 
         async def _slow(*args, **kwargs):
             await asyncio.sleep(5)
-            return (0, "", "")  # pragma: no cover
+            return (0, "", "")  # pragma: no cover -- cancelled while sleeping
 
-        service.harness.exec_harness_command = _slow  # type: ignore[assignment]
-        interface = _interface(service)
+        replace_attribute(self, service.harness, "exec_harness_command", _slow)
+        interface = harness_interface(service)
         workspace_id = uuid.uuid4()
         handler = interface._sio.handlers["/"]["harness:exec_wait"]
         task = asyncio.create_task(
             handler(
-                _payload(
+                harness_payload(
                     workspace_id,
                     "req-w",
                     command=["sleep", "5"],

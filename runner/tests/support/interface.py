@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from functools import partial
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 from src.application import RunnerApplication
@@ -45,7 +46,9 @@ class Socket:
     """Socket.IO stand-in that records handlers and emits."""
 
     def __init__(self, handler=None) -> None:
-        self.handlers = {"/": {event: handler or AsyncMock() for event in COMMANDS}}
+        self.handlers: dict[str, dict[str, Any]] = {
+            "/": {event: handler or AsyncMock() for event in COMMANDS}
+        }
         self.emit = AsyncMock()
 
     def on(self, event, handler) -> None:
@@ -140,6 +143,8 @@ class FakeWorkspaceService:
                     "port": session.port,
                     "viewer": session.viewer_held,
                     "computer_use": False,
+                    "mcp": False,
+                    "holder_count": int(session.viewer_held),
                     "generation": generation,
                     "epoch": self.epoch,
                 }
@@ -151,14 +156,18 @@ class FakeWorkspaceService:
                 )
                 if not process_alive:
                     self.sessions.pop(workspace_id, None)
+                viewer = bool(session and session.viewer_held)
+                computer_use = bool(session and session.computeruse_run_ids)
                 return {
                     "ok": True,
                     "stopped": not process_alive,
                     "process_alive": process_alive,
-                    "viewer_held": bool(session and session.viewer_held),
-                    "computer_use_active": bool(
-                        session and session.computeruse_run_ids
-                    ),
+                    "viewer": viewer,
+                    "viewer_held": viewer,
+                    "computer_use": computer_use,
+                    "computer_use_active": computer_use,
+                    "mcp": False,
+                    "holder_count": int(viewer) + int(computer_use),
                     "generation": generation,
                     "epoch": self.epoch,
                 }
@@ -186,6 +195,9 @@ class FakeWorkspaceService:
                 "guest_ip": self.get_desktop_guest_ip(workspace_id),
                 "viewer": session.viewer_held,
                 "computer_use": bool(session.computeruse_run_ids),
+                "mcp": False,
+                "holder_count": int(session.viewer_held)
+                + len(session.computeruse_run_ids),
                 "generation": session.generation,
                 "epoch": self.epoch,
             }

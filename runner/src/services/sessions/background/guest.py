@@ -13,6 +13,7 @@ from typing import Any
 
 import structlog
 
+from src.generated import realtime_runner as protocol
 from src.models import WorkspaceInfo
 from src.runtime.base import PROBE_OUTPUT_LIMIT, RuntimeBackend
 from src.runtime.stream_wrapper import validated_env
@@ -31,11 +32,12 @@ _BACKGROUND_PROCESS_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 _BACKGROUND_STOP_GRACE_S = 2.0
 _BACKGROUND_STOP_POLL_S = 0.2
-#: Max candidate entries accepted by a single process_verify request.
+#: Max candidate entries accepted by a single process_verify request (realtime
+#: contract).
 #: Bounds per-request exec probes (one kill -0 + at most one cat per
 #: candidate) so a hostile/misbehaving backend cannot fan out
 #: unbounded workspace execs.
-_BACKGROUND_VERIFY_MAX_ENTRIES = 100
+_BACKGROUND_VERIFY_MAX_ENTRIES = protocol.PROCESS_VERIFY_MAX_ENTRIES
 #: Processes per status probe: bounds argv and output without opening
 #: concurrent SSH channels.
 _BACKGROUND_STATUS_BATCH_SIZE = 100

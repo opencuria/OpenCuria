@@ -6,10 +6,11 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import Any, Protocol
 
 import structlog
 
+from src.generated import realtime_runner as protocol
 from src.runtime.diagnostics import (
     INVALID_RESOURCES,
     OperationRejectedError,
@@ -73,7 +74,7 @@ def required_resources(data: dict) -> dict[str, int]:
 class CommandHandler(Protocol):
     """Application port used by persistent execution, independent of Socket.IO."""
 
-    async def execute(self, event: str, data: dict) -> CommandResult:
+    async def execute(self, event: str, data: dict[str, Any]) -> CommandResult:
         """Perform the requested effect and return its terminal outcome."""
         ...
 
@@ -85,32 +86,35 @@ class LifecycleCommands:
         self,
         service: WorkspaceService,
         evidence: WorkspaceEvidence,
-        progress: Callable[[str, dict], Awaitable[None]],
+        progress: protocol.RunnerToBackendEventEmitter,
     ) -> None:
         self._service = service
         self._evidence = evidence
         self._publish_progress = progress
-        self._handlers = {
-            "task:create_workspace": self.on_create_workspace,
-            "task:build_image": self.on_build_image,
-            "task:stop_workspace": self.on_stop_workspace,
-            "task:resume_workspace": self.on_resume_workspace,
-            "task:update_workspace": self.on_update_workspace,
-            "task:inject_credentials": self.on_inject_credentials,
-            "task:remove_workspace": self.on_remove_workspace,
-            "task:create_image_instance": self.on_create_image_instance,
-            "task:delete_image_instance": self.on_delete_image_instance,
-            "task:create_workspace_from_image_instance": (
+        self._handlers: dict[
+            str, Callable[[dict[str, Any]], Awaitable[CommandResult]]
+        ] = {
+            protocol.TASK_CREATE_WORKSPACE: self.on_create_workspace,
+            protocol.TASK_BUILD_IMAGE: self.on_build_image,
+            protocol.TASK_STOP_WORKSPACE: self.on_stop_workspace,
+            protocol.TASK_RESUME_WORKSPACE: self.on_resume_workspace,
+            protocol.TASK_UPDATE_WORKSPACE: self.on_update_workspace,
+            protocol.TASK_INJECT_CREDENTIALS: self.on_inject_credentials,
+            protocol.TASK_REMOVE_WORKSPACE: self.on_remove_workspace,
+            protocol.TASK_CREATE_IMAGE_INSTANCE: self.on_create_image_instance,
+            protocol.TASK_DELETE_IMAGE_INSTANCE: self.on_delete_image_instance,
+            protocol.TASK_CREATE_WORKSPACE_FROM_IMAGE_INSTANCE: (
                 self.on_create_workspace_from_image_instance
             ),
         }
 
-    async def execute(self, event: str, data: dict) -> CommandResult:
+    async def execute(self, event: str, data: dict[str, Any]) -> CommandResult:
         """Execute one supported command without depending on a transport adapter."""
         return await self._handlers[event](data)
 
-    async def _progress(self, event: str, data: dict) -> None:
+    async def _progress(self, data: protocol.ImageBuildProgress) -> None:
         """Progress delivery is best effort; transport loss cannot cancel effects."""
+        event = protocol.IMAGE_BUILD_PROGRESS
         try:
             await self._publish_progress(event, data)
         except Exception:  # noqa: BLE001 -- inspection/transport is not proof
@@ -210,8 +214,7 @@ class LifecycleCommands:
 
             async def _progress(line: str) -> None:
                 await self._progress(
-                    "image:build_progress",
-                    {"task_id": task_id, "build_job_id": build_job_id, "line": line},
+                    {"task_id": task_id, "build_job_id": build_job_id, "line": line}
                 )
 
             result = await self._service.images.build_image(

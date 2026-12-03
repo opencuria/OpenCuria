@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
 import structlog
 
+from src.generated import realtime_runner as protocol
+from src.realtime import conform, json_object
 from src.runtime.base import TEMPORARY_GUEST_PREFIXES
 from src.runtime.recovery import RecoveryConflictError, disk_helpers_active
 from src.services.operation_journal import Journal
@@ -33,18 +35,19 @@ TERMINAL = {
     "image_instance:deleted",
     "image_instance:delete_failed",
 }
-COMMANDS = {
-    "task:create_workspace",
-    "task:create_workspace_from_image_instance",
-    "task:stop_workspace",
-    "task:resume_workspace",
-    "task:update_workspace",
-    "task:remove_workspace",
-    "task:inject_credentials",
-    "task:build_image",
-    "task:create_image_instance",
-    "task:delete_image_instance",
-}
+#: Durable lifecycle commands of the realtime contract (calls answered with an ack).
+COMMANDS = (
+    protocol.TASK_CREATE_WORKSPACE,
+    protocol.TASK_CREATE_WORKSPACE_FROM_IMAGE_INSTANCE,
+    protocol.TASK_STOP_WORKSPACE,
+    protocol.TASK_RESUME_WORKSPACE,
+    protocol.TASK_UPDATE_WORKSPACE,
+    protocol.TASK_REMOVE_WORKSPACE,
+    protocol.TASK_INJECT_CREDENTIALS,
+    protocol.TASK_BUILD_IMAGE,
+    protocol.TASK_CREATE_IMAGE_INSTANCE,
+    protocol.TASK_DELETE_IMAGE_INSTANCE,
+)
 
 
 class OperationExecutor:
@@ -54,7 +57,7 @@ class OperationExecutor:
         self,
         journal: Journal,
         commands: CommandHandler,
-        emit: Callable[[str, dict], Awaitable[None]],
+        emit: protocol.RunnerToBackendEventEmitter,
         *,
         reconciler: Callable | None = None,
         observer: Any = None,
@@ -68,7 +71,7 @@ class OperationExecutor:
         self.emit = emit
         self.is_connected = is_connected
         self.running: dict[str, asyncio.Task] = {}
-        self._bindings: dict[str, dict] = {}
+        self._bindings: dict[str, dict[str, Any]] = {}
         self._unresolved = dict(journal.unfinished())
         self._admissions: set[asyncio.Task] = set()
         self._admission_lock = asyncio.Lock()
@@ -110,7 +113,7 @@ class OperationExecutor:
             snapshot, inspected_operation=operation_id
         )
 
-    async def acknowledge(self, data: dict) -> None:
+    async def acknowledge(self, data: dict[str, Any]) -> None:
         """Commit backend receipt without blocking transport health on fsync."""
         await self.journal.call(self.journal.acknowledge, data)
 
@@ -129,7 +132,7 @@ class OperationExecutor:
             for operation_id, binding in self._bindings.items()
         )
 
-    async def seal(self, data: dict) -> dict:
+    async def seal(self, data: dict[str, Any]) -> dict[str, Any]:
         """Fence a never-delivered identity before releasing its backend fence."""
         evidence = await self.inspect(data)
         if evidence.get(
@@ -150,7 +153,7 @@ class OperationExecutor:
             await self.journal.call(self.journal.seal, identity)
         return await self.inspect(data)
 
-    async def inspect_request(self, data: dict) -> None:
+    async def inspect_request(self, data: dict[str, Any]) -> None:
         """Reply-event variant for the independent backend recovery worker."""
         evidence = await self.inspect(data)
         if (
@@ -160,14 +163,17 @@ class OperationExecutor:
             # A delayed delivery must never execute after recovery releases the
             # backend fence. seal() repeats inspection and admission-epoch checks.
             evidence = await self.seal(data)
-        await self.emit("operation:inspection", evidence)
+        await self.emit(
+            protocol.OPERATION_INSPECTION,
+            conform(protocol.OPERATION_INSPECTION, evidence),
+        )
 
-    async def inspect(self, data: dict) -> dict:
+    async def inspect(self, data: dict[str, Any]) -> dict[str, Any]:
         """Inspect exact identity on this exclusive journal instance without secrets."""
         row = await self.journal.call(self.journal.lookup, data.get("operation_id"))
         if not self.is_connected():
             return {"status": "unknown", "execution_finished": False}
-        response = {
+        response: dict[str, Any] = {
             "instance_id": self.journal.instance_id,
             "status": "unknown",
             "execution_finished": False,
@@ -361,7 +367,9 @@ class OperationExecutor:
             await self.heartbeat()
         for event, data in await self.journal.call(self.journal.pending, op_id):
             try:
-                await self.emit("operation:result", {"event": event, "data": data})
+                await self.emit(
+                    protocol.OPERATION_RESULT, {"event": event, "data": data}
+                )
             except Exception:  # noqa: BLE001 -- isolate transport/runtime failures
                 return
 
@@ -369,7 +377,10 @@ class OperationExecutor:
         """Renew executing operations from memory even when journal IO is delayed."""
         for identity in list(self._bindings.values()):
             try:
-                await self.emit("operation:heartbeat", identity)
+                await self.emit(
+                    protocol.OPERATION_HEARTBEAT,
+                    conform(protocol.OPERATION_HEARTBEAT, identity),
+                )
             except Exception:  # noqa: BLE001 -- isolate transport/runtime failures
                 return
 
@@ -475,11 +486,12 @@ class OperationExecutor:
             return observed[1] == "running"
         return observed[1] in {"running", "exited", "stopped"}
 
-    async def execute(self, event: str, data: dict) -> dict | None:
+    async def execute(self, event: str, payload: object) -> dict[str, Any] | None:
         """Shield durable admission and execution from transport cancellation."""
         if event not in COMMANDS:
             raise ValueError(f"Unsupported lifecycle command: {event}")
-        if not isinstance(data, dict) or not all(
+        data = json_object(payload)
+        if data is None or not all(
             key in data for key in ("operation_id", "attempt", "target", "runner_id")
         ):
             return None

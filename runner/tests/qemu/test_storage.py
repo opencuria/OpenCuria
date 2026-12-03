@@ -7,6 +7,7 @@ import subprocess
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -191,7 +192,9 @@ async def test_journal_recovers_exact_publication_without_rerun(tmp_path):
         def __init__(self):
             from unittest.mock import AsyncMock
 
-            self.handlers = {"/": {event: AsyncMock() for event in COMMANDS}}
+            self.handlers: dict[str, dict[str, Any]] = {
+                "/": {event: AsyncMock() for event in COMMANDS}
+            }
             self.emit = AsyncMock()
 
         def on(self, event, handler):
@@ -274,7 +277,9 @@ async def test_truncated_conversion_failure_retains_safe_source_evidence(tmp_pat
 
     class Socket:
         def __init__(self):
-            self.handlers = {"/": dict.fromkeys(COMMANDS, handler)}
+            self.handlers: dict[str, dict[str, Any]] = {
+                "/": dict.fromkeys(COMMANDS, handler)
+            }
             self.emit = AsyncMock()
 
         def on(self, event, handler):

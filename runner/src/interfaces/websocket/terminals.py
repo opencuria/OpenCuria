@@ -6,10 +6,12 @@ import asyncio
 import base64
 import contextlib
 import uuid
+from typing import Any
 
 import socketio
 import structlog
 
+from src.generated import realtime_runner as protocol
 from src.services.sessions.terminals import CLOSED, EXITED
 
 from .connection import Connection
@@ -30,8 +32,8 @@ class TerminalHandlers(Connection):
         if not self._sio.connected:
             # Undelivered closes are reconciled by the next lease renewal.
             return
-        await self._sio.emit(
-            "terminal:closed",
+        await self._emit(
+            protocol.TERMINAL_CLOSED,
             {
                 "workspace_id": str(workspace_id or ""),
                 "terminal_id": terminal_id,
@@ -52,10 +54,9 @@ class TerminalHandlers(Connection):
 
     def _register_terminal_handlers(self) -> None:
         """Register terminal task and stream events."""
-        sio = self._sio
 
-        @sio.on("task:start_terminal")
-        async def on_start_terminal(data: dict) -> None:
+        @self._on(protocol.TASK_START_TERMINAL)
+        async def on_start_terminal(data: dict[str, Any]) -> None:
             task_id = data.get("task_id", str(uuid.uuid4()))
             workspace_id = uuid.UUID(data["workspace_id"])
             cols = data.get("cols", 80)
@@ -69,8 +70,8 @@ class TerminalHandlers(Connection):
                     cols=cols,
                     rows=rows,
                 )
-                await sio.emit(
-                    "terminal:started",
+                await self._emit(
+                    protocol.TERMINAL_STARTED,
                     {
                         "task_id": task_id,
                         "workspace_id": str(workspace_id),
@@ -88,8 +89,8 @@ class TerminalHandlers(Connection):
                             # Output during a backend outage is dropped; the
                             # lease decides whether the terminal survives it.
                             with contextlib.suppress(socketio.exceptions.SocketIOError):
-                                await sio.emit(
-                                    "terminal:output",
+                                await self._emit(
+                                    protocol.TERMINAL_OUTPUT,
                                     {
                                         "workspace_id": str(workspace_id),
                                         "terminal_id": terminal_id,
@@ -119,13 +120,13 @@ class TerminalHandlers(Connection):
 
                 log.info("terminal_started", terminal_id=terminal_id)
             except Exception as exc:
-                await sio.emit(
-                    "workspace:error",
+                await self._emit(
+                    protocol.WORKSPACE_ERROR,
                     {"task_id": task_id, "error": str(exc)},
                 )
                 log.exception("start_terminal_failed")
 
-        async def _open_terminal(data: dict) -> str | None:
+        async def _open_terminal(data: dict[str, Any]) -> str | None:
             """Return the addressed terminal, or report it closed to the backend."""
             terminal_id = str(data.get("terminal_id") or "")
             workspace_id = str(data.get("workspace_id") or "")
@@ -140,8 +141,8 @@ class TerminalHandlers(Connection):
             await self._emit_terminal_closed(terminal_id, workspace_id, EXITED)
             return None
 
-        @sio.on("terminal:input")
-        async def on_terminal_input(data: dict) -> None:
+        @self._on(protocol.TERMINAL_INPUT)
+        async def on_terminal_input(data: dict[str, Any]) -> None:
             terminal_id = await _open_terminal(data)
             if terminal_id is None:
                 return
@@ -151,8 +152,8 @@ class TerminalHandlers(Connection):
             except Exception:
                 logger.exception("terminal_write_failed", terminal_id=terminal_id)
 
-        @sio.on("terminal:resize")
-        async def on_terminal_resize(data: dict) -> None:
+        @self._on(protocol.TERMINAL_RESIZE)
+        async def on_terminal_resize(data: dict[str, Any]) -> None:
             terminal_id = await _open_terminal(data)
             if terminal_id is None:
                 return
@@ -165,8 +166,8 @@ class TerminalHandlers(Connection):
             except Exception:
                 logger.exception("terminal_resize_failed", terminal_id=terminal_id)
 
-        @sio.on("terminal:close")
-        async def on_terminal_close(data: dict) -> None:
+        @self._on(protocol.TERMINAL_CLOSE)
+        async def on_terminal_close(data: dict[str, Any]) -> None:
             terminal_id = await _open_terminal(data)
             if terminal_id is None:
                 return
@@ -175,8 +176,8 @@ class TerminalHandlers(Connection):
             except Exception:
                 logger.exception("terminal_close_failed", terminal_id=terminal_id)
 
-        @sio.on("terminal:renew")
-        async def on_terminal_renew(data: dict) -> None:
+        @self._on(protocol.TERMINAL_RENEW)
+        async def on_terminal_renew(data: dict[str, Any]) -> None:
             """Extend leases of attached terminals; report unknown ones closed."""
             leases: list[tuple[str, uuid.UUID]] = []
             for lease in (data or {}).get("terminals", []):

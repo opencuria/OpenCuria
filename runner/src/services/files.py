@@ -20,6 +20,7 @@ from collections.abc import Callable
 
 import structlog
 
+from src.generated import realtime_runner as protocol
 from src.models import WorkspaceInfo
 from src.runtime.base import (
     COMMAND_OUTPUT_LIMIT,
@@ -48,11 +49,13 @@ FIND_FILES_PRUNE_NAMES = (
 _FIND_FILES_QUERY_RE = re.compile(r"^[A-Za-z0-9_/:.+-]*$")
 _FIND_FILES_SUCCESS_EXIT_CODES = {0, 1, 141}
 
-FILE_READ_DEFAULT_MAX_SIZE = 5 * 1024 * 1024  # 5 MB
+#: Read limits of harness file transfers (realtime contract).
+FILE_READ_DEFAULT_MAX_SIZE = protocol.FILE_READ_DEFAULT_BYTES
 #: Guest exit code of a read whose path is not a regular file.
 _MISSING_FILE_EXIT = 3
-FILE_READ_ABSOLUTE_MAX_SIZE = 100 * 1024 * 1024  # 100 MB
-FILE_UPLOAD_MAX_SIZE = 10 * 1024 * 1024  # 10 MB, chunked harness writes
+FILE_READ_ABSOLUTE_MAX_SIZE = protocol.FILE_READ_MAX_BYTES
+#: Largest chunked harness write in raw bytes (realtime contract).
+FILE_UPLOAD_MAX_SIZE = protocol.FILE_WRITE_MAX_BYTES
 
 #: Guest output accepted per operation; guest tools are untrusted. Editor
 #: documents arrive as JSON, whose escapes need at most six bytes per byte.

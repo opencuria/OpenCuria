@@ -2,6 +2,7 @@
 
 import asyncio
 import uuid
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -86,7 +87,7 @@ async def test_duplicate_and_outage_dont_abort_work(tmp_path):
             "workspace:created", {"task_id": "task", "workspace_id": "workspace"}
         )
 
-    sio.handlers["/"] = dict.fromkeys(COMMANDS, handler)
+    sio.handlers["/"].update(dict.fromkeys(COMMANDS, handler))
     executor = make_executor(sio, Journal(str(tmp_path)))
     wrapped = sio.handlers["/"]["task:create_workspace"]
     first = asyncio.create_task(wrapped(command()))
@@ -154,7 +155,7 @@ async def test_inspect_running_and_interrupted_are_distinct(tmp_path):
         await gate.wait()
         return CommandResult("workspace:error", {"error": "SECRET", "task_id": "task"})
 
-    sio.handlers["/"] = dict.fromkeys(COMMANDS, handler)
+    sio.handlers["/"].update(dict.fromkeys(COMMANDS, handler))
     executor = make_executor(sio, Journal(str(tmp_path)))
     work = asyncio.create_task(sio.handlers["/"]["task:stop_workspace"](command()))
     await asyncio.wait_for(entered.wait(), 2)
@@ -163,7 +164,7 @@ async def test_inspect_running_and_interrupted_are_distinct(tmp_path):
     await executor.replay(recover=False)
     executor.reconciler.assert_not_awaited()
     assert any(
-        call.args[0] == "operation:heartbeat" for call in executor.emit.await_args_list
+        call.args[0] == "operation:heartbeat" for call in sio.emit.await_args_list
     )
     live = await executor.inspect(command())
     assert live["status"] == "running"
@@ -196,7 +197,7 @@ async def test_unrecorded_identity_can_inspect_fresh_quiescence_without_executio
 
     sio = Socket()
     handler = AsyncMock()
-    sio.handlers["/"] = dict.fromkeys(COMMANDS, handler)
+    sio.handlers["/"].update(dict.fromkeys(COMMANDS, handler))
     observer = type(
         "Observer",
         (),
@@ -239,7 +240,7 @@ async def test_safe_transient_start_retry_is_bounded_and_terminal_only_after_fin
         assert not executor.journal.pending()  # effect not finished yet
         return result
 
-    sio.handlers["/"] = dict.fromkeys(COMMANDS, handler)
+    sio.handlers["/"].update(dict.fromkeys(COMMANDS, handler))
     observer = type(
         "Observer",
         (),
@@ -282,7 +283,7 @@ async def test_finished_capture_enospc_with_exact_scrub_checkpoint_stays_known(
             "image_instance:failed", {"error": "No space left on device /secret"}
         )
 
-    sio.handlers["/"] = dict.fromkeys(COMMANDS, handler)
+    sio.handlers["/"].update(dict.fromkeys(COMMANDS, handler))
     incarnation = {"resource_id": "same-disk"}
     observer = type(
         "Observer",
@@ -320,7 +321,7 @@ async def test_sealed_unrecorded_identity_cannot_execute_delayed_recipe(tmp_path
 
     sio = Socket()
     handler = AsyncMock()
-    sio.handlers["/"] = dict.fromkeys(COMMANDS, handler)
+    sio.handlers["/"].update(dict.fromkeys(COMMANDS, handler))
     observer = type(
         "Observer",
         (),
@@ -346,7 +347,9 @@ async def test_effect_then_generic_exception_is_unknown(tmp_path):
 
     class Socket:
         def __init__(self):
-            self.handlers = {"/": dict.fromkeys(COMMANDS, handler)}
+            self.handlers: dict[str, dict[str, Any]] = {
+                "/": dict.fromkeys(COMMANDS, handler)
+            }
             self.emit = AsyncMock()
 
         def on(self, event, handler):
@@ -421,7 +424,7 @@ async def test_resume_result_checkpoint_matches_terminal_envelope(
             },
         )
 
-    sio.handlers["/"] = dict.fromkeys(COMMANDS, handler)
+    sio.handlers["/"].update(dict.fromkeys(COMMANDS, handler))
     incarnation = {"resource_id": "disk"}
     observer = type(
         "Observer",
@@ -429,7 +432,7 @@ async def test_resume_result_checkpoint_matches_terminal_envelope(
         {"workspace_incarnation": AsyncMock(return_value=(incarnation, "running"))},
     )()
     journal = Journal(str(tmp_path))
-    executor = make_executor(sio, journal, observer=observer)
+    make_executor(sio, journal, observer=observer)
     await sio.handlers["/"]["task:resume_workspace"](command())
     event, result = journal.pending()[0]
     assert event == "workspace:resumed"
@@ -440,9 +443,7 @@ async def test_resume_result_checkpoint_matches_terminal_envelope(
     assert proof["operation_id"] == result["operation_id"]
     assert proof["state"] == "running"
     emitted = [
-        c.args[1]
-        for c in executor.emit.call_args_list
-        if c.args[0] == "operation:result"
+        c.args[1] for c in sio.emit.call_args_list if c.args[0] == "operation:result"
     ]
     assert emitted[-1]["data"]["credentials_present"] is credentials_present
     journal.close()
