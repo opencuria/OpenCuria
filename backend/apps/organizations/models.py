@@ -8,20 +8,18 @@ organizations, users are members of organizations with a role.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
 
 from django.conf import settings
 from django.db import models
 
 from apps.accounts.models import User
+from common.model_fields import creation_timestamp, update_timestamp, uuid_primary_key
 
 
 class Organization(models.Model):
     """A tenant organization that owns runners and provides workspace access."""
 
-    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        primary_key=True, default=uuid.uuid4, editable=False
-    )
+    id = uuid_primary_key()
     name: models.CharField[str, str] = models.CharField(max_length=255)
     slug: models.SlugField[str, str] = models.SlugField(max_length=255, unique=True)
     workspace_auto_stop_timeout_minutes: models.PositiveIntegerField[
@@ -44,12 +42,8 @@ class Organization(models.Model):
             ),
         )
     )
-    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now_add=True
-    )
-    updated_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now=True
-    )
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "organizations_organization"
@@ -92,9 +86,7 @@ class Membership(models.Model):
     defines the user's role within that organization.
     """
 
-    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        primary_key=True, default=uuid.uuid4, editable=False
-    )
+    id = uuid_primary_key()
     user: models.ForeignKey[User] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -112,9 +104,7 @@ class Membership(models.Model):
         choices=MembershipRole.choices,
         default=MembershipRole.MEMBER,
     )
-    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now_add=True
-    )
+    created_at = creation_timestamp()
 
     class Meta:
         db_table = "organizations_membership"

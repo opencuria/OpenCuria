@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass, field
 from django.db import transaction
 
 from apps.plugins.models import (
+    ConfigMap,
     JsonObject,
     Plugin,
     PluginCredentialRequirement,
@@ -37,9 +38,9 @@ class McpServerSeed:
     command: str = ""
     args: list[str] = field(default_factory=list[str])
     cwd: str = "/workspace"
-    env: dict[str, str] = field(default_factory=dict[str, str])
+    env: ConfigMap = field(default_factory=ConfigMap)
     url: str = ""
-    headers: dict[str, str] = field(default_factory=dict[str, str])
+    headers: ConfigMap = field(default_factory=ConfigMap)
     auth_type: str = "none"
     oauth_requirement_key: str = ""
     resources: JsonObject = field(default_factory=JsonObject)

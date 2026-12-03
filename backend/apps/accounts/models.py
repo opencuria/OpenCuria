@@ -8,12 +8,13 @@ without migration headaches.
 from __future__ import annotations
 
 import enum
-import uuid
 from datetime import datetime
 from typing import ClassVar
 
 from django.contrib.auth import models as auth_models
 from django.db import models
+
+from common.model_fields import creation_timestamp, uuid_primary_key
 
 
 class APIKeyPermission(str, enum.Enum):
@@ -168,9 +169,7 @@ class SsoIdentity(models.Model):
     user_id: int
     issuer: models.CharField[str, str] = models.CharField(max_length=255)
     subject: models.CharField[str, str] = models.CharField(max_length=255)
-    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now_add=True
-    )
+    created_at = creation_timestamp()
 
     class Meta:
         db_table = "accounts_ssoidentity"
@@ -194,9 +193,7 @@ class APIKey(models.Model):
     returned exactly once at creation time and cannot be retrieved again.
     """
 
-    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        primary_key=True, default=uuid.uuid4, editable=False
-    )
+    id = uuid_primary_key()
     user: models.ForeignKey[User] = models.ForeignKey(
         User, on_delete=models.CASCADE, related_name="api_keys"
     )
@@ -205,9 +202,7 @@ class APIKey(models.Model):
     key_hash: models.CharField[str, str] = models.CharField(max_length=64, unique=True)
     key_prefix: models.CharField[str, str] = models.CharField(max_length=12)
     is_active: models.BooleanField[bool, bool] = models.BooleanField(default=True)
-    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now_add=True
-    )
+    created_at = creation_timestamp()
     last_used_at: models.DateTimeField[datetime | None, datetime | None] = (
         models.DateTimeField(null=True, blank=True)
     )

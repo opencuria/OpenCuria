@@ -21,6 +21,7 @@ from django.conf import settings
 from django.db import models
 
 from apps.accounts.models import User
+from common.model_fields import creation_timestamp, update_timestamp, uuid_primary_key
 
 if TYPE_CHECKING:
     from apps.organizations.models import Organization
@@ -33,6 +34,17 @@ class LicensedWorkspace(Protocol):
     def created_by(self) -> User | None:
         """The member who owns the workspace."""
         ...
+
+
+def _creator() -> models.ForeignKey[User | None]:
+    """Return the key of the admin who created a row; the row outlives them."""
+    return models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
 
 
 class WindowsLicenseMode(models.TextChoices):
@@ -63,9 +75,7 @@ class WindowsActivationStatus(models.TextChoices):
 class WindowsLicensePolicy(models.Model):
     """Organization-wide Windows license settings (admin only)."""
 
-    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        primary_key=True, default=uuid.uuid4, editable=False
-    )
+    id = uuid_primary_key()
     organization: models.OneToOneField[Organization] = models.OneToOneField(
         "organizations.Organization",
         on_delete=models.CASCADE,
@@ -93,12 +103,8 @@ class WindowsLicensePolicy(models.Model):
             help_text="Running Windows workspaces allowed at once; empty = unlimited.",
         )
     )
-    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now_add=True
-    )
-    updated_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now=True
-    )
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "licensing_windows_policy"
@@ -110,9 +116,7 @@ class WindowsLicensePolicy(models.Model):
 class WindowsProductKey(models.Model):
     """A Windows product key with a number of device seats."""
 
-    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        primary_key=True, default=uuid.uuid4, editable=False
-    )
+    id = uuid_primary_key()
     organization: models.ForeignKey[Organization] = models.ForeignKey(
         "organizations.Organization",
         on_delete=models.CASCADE,
@@ -128,17 +132,9 @@ class WindowsProductKey(models.Model):
     seats: models.PositiveIntegerField[int, int] = models.PositiveIntegerField(
         default=1
     )
-    created_by: models.ForeignKey[User | None] = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="+",
-    )
+    created_by = _creator()
     created_by_id: int | None
-    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now_add=True
-    )
+    created_at = creation_timestamp()
 
     class Meta:
         db_table = "licensing_windows_product_key"
@@ -161,9 +157,7 @@ class WindowsProductKey(models.Model):
 class WindowsUserLicense(models.Model):
     """An organization member licensed for Windows (per-user model)."""
 
-    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        primary_key=True, default=uuid.uuid4, editable=False
-    )
+    id = uuid_primary_key()
     organization: models.ForeignKey[Organization] = models.ForeignKey(
         "organizations.Organization",
         on_delete=models.CASCADE,
@@ -176,17 +170,9 @@ class WindowsUserLicense(models.Model):
         related_name="windows_user_licenses",
     )
     user_id: int
-    created_by: models.ForeignKey[User | None] = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="+",
-    )
+    created_by = _creator()
     created_by_id: int | None
-    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now_add=True
-    )
+    created_at = creation_timestamp()
 
     class Meta:
         db_table = "licensing_windows_user_license"
@@ -235,12 +221,8 @@ class WindowsWorkspaceLicense(models.Model):
     checked_at: models.DateTimeField[datetime | None, datetime | None] = (
         models.DateTimeField(null=True, blank=True)
     )
-    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now_add=True
-    )
-    updated_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now=True
-    )
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "licensing_windows_workspace_license"

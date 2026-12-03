@@ -17,6 +17,7 @@ import uuid
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
+from apps.plugins.models import ConfigMap
 from apps.plugins.services.skill_documents import (
     render_skill_markdown,
     skill_identifier,
@@ -101,9 +102,9 @@ class PluginMcpServerSnapshot:
     args: tuple[str, ...] = ()
     cwd: str = "/workspace"
     resources: PluginResourcesSnapshot = field(default_factory=PluginResourcesSnapshot)
-    env: dict[str, str] = field(default_factory=dict[str, str])
+    env: ConfigMap = field(default_factory=ConfigMap)
     url: str = ""
-    headers: dict[str, str] = field(default_factory=dict[str, str])
+    headers: ConfigMap = field(default_factory=ConfigMap)
     auth_type: str = "none"
     oauth_requirement_key: str = ""
     oauth_service_id: uuid.UUID | None = None

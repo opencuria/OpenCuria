@@ -33,7 +33,6 @@ Activations:
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
 from typing import TYPE_CHECKING, Final, Literal
 
 from django.conf import settings
@@ -41,6 +40,7 @@ from django.db import models
 from pydantic import JsonValue
 
 from apps.organizations.models import optional_organization
+from common.model_fields import creation_timestamp, update_timestamp, uuid_primary_key
 
 if TYPE_CHECKING:
     from django.db.models.fields.related_descriptors import RelatedManager
@@ -56,6 +56,9 @@ SCOPE_BUILTIN: Final = "builtin"
 PluginScope = Literal["personal", "organization", "builtin"]
 #: A JSON object column (MCP resources, tool policy, runtime artifact).
 JsonObject = dict[str, JsonValue]
+#: MCP server environment variables or HTTP headers; values may hold
+#: ``{{credential.KEY}}`` placeholders.
+ConfigMap = dict[str, str]
 
 
 class PluginTransport(models.TextChoices):
@@ -74,9 +77,7 @@ class PluginTransport(models.TextChoices):
 class Plugin(models.Model):
     """A plugin definition (built-in, organization or personal)."""
 
-    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        primary_key=True, default=uuid.uuid4, editable=False
-    )
+    id = uuid_primary_key()
     organization = optional_organization(
         related_name="plugins",
         help_text="Null for built-in and personal plugins; set for org plugins.",
@@ -110,12 +111,8 @@ class Plugin(models.Model):
         default=True,
         help_text="Whether the plugin is visible for org/workspace activation.",
     )
-    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now_add=True
-    )
-    updated_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now=True
-    )
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "plugins_plugin"
@@ -161,9 +158,7 @@ class Plugin(models.Model):
 class PluginSkill(models.Model):
     """Markdown instructions belonging to a plugin (an Agent Skill)."""
 
-    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        primary_key=True, default=uuid.uuid4, editable=False
-    )
+    id = uuid_primary_key()
     plugin: models.ForeignKey[Plugin] = models.ForeignKey(
         Plugin,
         on_delete=models.CASCADE,
@@ -184,12 +179,8 @@ class PluginSkill(models.Model):
     position: models.PositiveIntegerField[int, int] = models.PositiveIntegerField(
         default=0
     )
-    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now_add=True
-    )
-    updated_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now=True
-    )
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "plugins_skill"
@@ -208,9 +199,7 @@ class PluginSkill(models.Model):
 class PluginMcpServer(models.Model):
     """An MCP server definition belonging to a plugin."""
 
-    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        primary_key=True, default=uuid.uuid4, editable=False
-    )
+    id = uuid_primary_key()
     plugin: models.ForeignKey[Plugin] = models.ForeignKey(
         Plugin,
         on_delete=models.CASCADE,
@@ -238,7 +227,7 @@ class PluginMcpServer(models.Model):
     cwd: models.CharField[str, str] = models.CharField(
         max_length=1024, blank=True, default="/workspace"
     )
-    env: models.JSONField[dict[str, str], dict[str, str]] = models.JSONField(
+    env: models.JSONField[ConfigMap, ConfigMap] = models.JSONField(
         default=dict,
         blank=True,
         help_text="Env mapping; values may use {{credential.KEY}} placeholders.",
@@ -255,7 +244,7 @@ class PluginMcpServer(models.Model):
     url: models.CharField[str, str] = models.CharField(
         max_length=2048, blank=True, default=""
     )
-    headers: models.JSONField[dict[str, str], dict[str, str]] = models.JSONField(
+    headers: models.JSONField[ConfigMap, ConfigMap] = models.JSONField(
         default=dict,
         blank=True,
         help_text="Header mapping; values may use {{credential.KEY}} placeholders.",
@@ -275,12 +264,8 @@ class PluginMcpServer(models.Model):
     request_timeout_seconds: models.PositiveIntegerField[int, int] = (
         models.PositiveIntegerField(default=600)
     )
-    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now_add=True
-    )
-    updated_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now=True
-    )
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "plugins_mcp_server"
@@ -299,9 +284,7 @@ class PluginMcpServer(models.Model):
 class PluginCredentialRequirement(models.Model):
     """A credential service a plugin needs, optionally with its credential."""
 
-    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        primary_key=True, default=uuid.uuid4, editable=False
-    )
+    id = uuid_primary_key()
     plugin: models.ForeignKey[Plugin] = models.ForeignKey(
         Plugin,
         on_delete=models.CASCADE,
@@ -330,12 +313,8 @@ class PluginCredentialRequirement(models.Model):
     credential_id: uuid.UUID | None
     required: models.BooleanField[bool, bool] = models.BooleanField(default=True)
     description: models.TextField[str, str] = models.TextField(blank=True, default="")
-    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now_add=True
-    )
-    updated_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now=True
-    )
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "plugins_credential_requirement"
@@ -358,9 +337,7 @@ class PluginCredentialRequirement(models.Model):
 class OrgPluginActivation(models.Model):
     """Org-wide release of a plugin (row existence = enabled)."""
 
-    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        primary_key=True, default=uuid.uuid4, editable=False
-    )
+    id = uuid_primary_key()
     organization: models.ForeignKey[Organization] = models.ForeignKey(
         "organizations.Organization",
         on_delete=models.CASCADE,
@@ -381,12 +358,8 @@ class OrgPluginActivation(models.Model):
         related_name="org_plugin_activations",
     )
     enabled_by_id: int | None
-    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now_add=True
-    )
-    updated_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now=True
-    )
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "plugins_org_activation"
@@ -411,9 +384,7 @@ class WorkspacePluginActivation(models.Model):
     ineffective until the org activation is restored.
     """
 
-    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        primary_key=True, default=uuid.uuid4, editable=False
-    )
+    id = uuid_primary_key()
     # The runners app owns the workspace model, which plugins may not import.
     workspace: models.ForeignKey[models.Model] = models.ForeignKey(
         "runners.Workspace",
@@ -435,12 +406,8 @@ class WorkspacePluginActivation(models.Model):
         related_name="workspace_plugin_activations",
     )
     enabled_by_id: int | None
-    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now_add=True
-    )
-    updated_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now=True
-    )
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "plugins_workspace_activation"

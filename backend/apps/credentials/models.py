@@ -26,6 +26,7 @@ from pydantic import JsonValue
 
 from apps.credentials.enums import CredentialType
 from apps.organizations.models import optional_organization
+from common.model_fields import creation_timestamp, update_timestamp, uuid_primary_key
 
 if TYPE_CHECKING:
     from apps.accounts.models import User
@@ -42,9 +43,7 @@ class CredentialService(models.Model):
     and are only visible inside their organization.
     """
 
-    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        primary_key=True, default=uuid.uuid4, editable=False
-    )
+    id = uuid_primary_key()
     organization = optional_organization(
         related_name="credential_services",
         help_text="Null for global services; set for organization-owned services.",
@@ -102,12 +101,8 @@ class CredentialService(models.Model):
         default="",
         help_text="Short label shown to users (e.g. 'Personal Access Token').",
     )
-    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now_add=True
-    )
-    updated_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now=True
-    )
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
     oauth_server_url: models.CharField[str, str] = models.CharField(
         max_length=2048,
         blank=True,
@@ -162,9 +157,7 @@ class Credential(models.Model):
     key and ``public_key`` stores the public key in OpenSSH format.
     """
 
-    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        primary_key=True, default=uuid.uuid4, editable=False
-    )
+    id = uuid_primary_key()
     user: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -227,12 +220,8 @@ class Credential(models.Model):
         related_name="credentials",
     )
     created_by_id: int | None
-    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now_add=True
-    )
-    updated_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now=True
-    )
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "credentials_credential"
@@ -254,9 +243,7 @@ class Credential(models.Model):
 class McpOAuthClientRegistration(models.Model):
     """Durable dynamic-client registration per endpoint and callback."""
 
-    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        primary_key=True, default=uuid.uuid4, editable=False
-    )
+    id = uuid_primary_key()
     server_url: models.CharField[str, str] = models.CharField(max_length=2048)
     callback_url: models.CharField[str, str] = models.CharField(max_length=2048)
     issuer: models.CharField[str, str] = models.CharField(max_length=2048)
@@ -277,12 +264,8 @@ class McpOAuthClientRegistration(models.Model):
     scopes_supported: models.JSONField[list[str], JsonValue] = models.JSONField(
         default=list, blank=True
     )
-    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now_add=True
-    )
-    updated_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now=True
-    )
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "credentials_mcp_oauth_registration"
@@ -300,9 +283,7 @@ class McpOAuthClientRegistration(models.Model):
 class McpOAuthAuthorizationState(models.Model):
     """One-use short-lived OAuth transaction; state and verifier stay private."""
 
-    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        primary_key=True, default=uuid.uuid4, editable=False
-    )
+    id = uuid_primary_key()
     state_hash: models.CharField[str, str] = models.CharField(
         max_length=64, unique=True
     )
@@ -358,9 +339,7 @@ class McpOAuthAuthorizationState(models.Model):
     consumed_at: models.DateTimeField[datetime | None, datetime | None] = (
         models.DateTimeField(null=True, blank=True)
     )
-    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now_add=True
-    )
+    created_at = creation_timestamp()
 
     class Meta:
         db_table = "credentials_mcp_oauth_state"
@@ -384,9 +363,7 @@ class OrgCredentialServiceActivation(models.Model):
     existing credential services are activated by default.
     """
 
-    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        primary_key=True, default=uuid.uuid4, editable=False
-    )
+    id = uuid_primary_key()
     organization: models.ForeignKey[Organization] = models.ForeignKey(
         "organizations.Organization",
         on_delete=models.CASCADE,
@@ -399,9 +376,7 @@ class OrgCredentialServiceActivation(models.Model):
         related_name="org_activations",
     )
     credential_service_id: uuid.UUID
-    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now_add=True
-    )
+    created_at = creation_timestamp()
 
     class Meta:
         db_table = "credentials_org_service_activation"
