@@ -67,7 +67,7 @@ export function ensureBusyAssistant(
   userMessageId?: string,
 ): HarnessMessage {
   const existing = messages.find((m) => m.id === messageId);
-  if (existing && existing.role === "assistant") return existing;
+  if (existing?.role === "assistant") return existing;
   const created: HarnessMessage = {
     id: messageId,
     session_id: sessionId,
@@ -121,30 +121,6 @@ export function hasDeliveredSteer(
   );
 }
 
-function ensureStreamPart(
-  message: HarnessMessage,
-  sessionId: string,
-  partId: string,
-  type: "text" | "reasoning",
-  step?: number,
-): HarnessPart {
-  let part = findPart(message, partId);
-  if (!part) {
-    part = {
-      id: partId,
-      message_id: message.id,
-      session_id: sessionId,
-      type,
-      state: "running",
-      title: "",
-      output: "",
-    };
-    message.parts.push(part);
-  }
-  if (step !== undefined) part.meta = { ...part.meta, step };
-  return part;
-}
-
 /** Complete running text/reasoning streams so nothing merges across a boundary. */
 function closeRunningStreams(
   message: HarnessMessage,
@@ -157,9 +133,6 @@ function closeRunningStreams(
       part.state = "completed";
   }
 }
-
-/** Usage meta keys forwarded on step-finish parts. */
-const STEP_FINISH_META_KEYS = ["cost", "tokens", "step", "context"] as const;
 
 export interface HarnessPartDeltaOptions {
   step?: number;
@@ -224,235 +197,20 @@ export function applyPartDelta(
   // Completed turns are frozen: late/stale duplicates for an older
   // message_id must not resurrect them nor leak into the latest turn.
   if (message.completed_at != null || !opts.partId) return message;
-  const partId = opts.partId;
-
+  const target: DeltaTarget = {
+    message,
+    sessionId,
+    partId: opts.partId,
+    delta,
+    step: opts.step,
+  };
   const initialPartCount = message.parts.length;
-  let partPositionChanged = false;
-
-  if (delta.text) {
-    closeRunningStreams(message, "text");
-    const part = ensureStreamPart(message, sessionId, partId, "text");
-    part.state = "running";
-    part.output += delta.text;
-    message.content += delta.text;
-  }
-
-  if (delta.reasoning) {
-    closeRunningStreams(message, "reasoning");
-    const part = ensureStreamPart(
-      message,
-      sessionId,
-      partId,
-      "reasoning",
-      opts.step,
-    );
-    part.state = "running";
-    part.output += delta.reasoning;
-  }
-
-  if (
-    delta.tool_started &&
-    (delta.state === "pending" || delta.state === "running")
-  ) {
-    closeRunningStreams(message);
-    const existing = findPart(message, partId);
-    if (existing) {
-      existing.tool = delta.tool_started;
-      existing.title = delta.title ?? existing.title;
-      existing.call_id = delta.call_id ?? existing.call_id;
-      existing.input = { ...existing.input, tool: delta.tool_started };
-      if (opts.step !== undefined)
-        existing.meta = { ...existing.meta, step: opts.step };
-      existing.state = delta.state;
-    } else {
-      message.parts.push({
-        id: partId,
-        message_id: message.id,
-        session_id: sessionId,
-        type: "tool",
-        state: delta.state,
-        ...(delta.call_id === undefined ? {} : { call_id: delta.call_id }),
-        tool: delta.tool_started,
-        title: delta.title ?? delta.tool_started,
-        input: { tool: delta.tool_started },
-        output: "",
-        meta: opts.step !== undefined ? { step: opts.step } : {},
-        detail_loaded: false,
-      });
-    }
-  }
-
-  if (delta.tool_completed || delta.tool_error) {
-    closeRunningStreams(message);
-    let part = findPart(message, partId);
-    if (!part) {
-      part = {
-        id: partId,
-        message_id: message.id,
-        session_id: sessionId,
-        type: "tool",
-        state: "pending",
-        title: "",
-        output: "",
-        meta: opts.step !== undefined ? { step: opts.step } : {},
-        detail_loaded: false,
-      };
-      message.parts.push(part);
-    }
-    part.state = delta.tool_error ? "error" : "completed";
-    part.tool = delta.tool_completed || delta.display?.tool || part.tool;
-    part.title = delta.title ?? delta.display?.summary ?? part.title;
-    part.call_id = delta.call_id ?? part.call_id;
-    part.input = { ...part.input, ...(part.tool ? { tool: part.tool } : {}) };
-    if (delta.display) part.display = delta.display;
-    if (delta.tool_error && !part.detail_loaded) part.output = delta.tool_error;
-  }
-
-  if (delta.step_start !== undefined) {
-    closeRunningStreams(message);
-    const existing = findPart(message, partId);
-    if (existing) {
-      existing.type = "step-start";
-      existing.state = "running";
-      existing.title = `Step ${delta.step_start}`;
-      existing.meta = { ...existing.meta, step: delta.step_start };
-    } else {
-      message.parts.push({
-        id: partId,
-        message_id: message.id,
-        session_id: sessionId,
-        type: "step-start",
-        state: "running",
-        title: `Step ${delta.step_start}`,
-        output: "",
-        meta: { step: delta.step_start },
-      });
-    }
-  }
-
-  if (delta.context && delta.step_finish === undefined) {
-    let part = findPart(message, partId);
-    if (!part) {
-      part = {
-        id: partId,
-        message_id: message.id,
-        session_id: sessionId,
-        type: "step-start",
-        state: "running",
-        title: `Step ${opts.step ?? 1}`,
-        output: "",
-        meta: { step: opts.step },
-      };
-      message.parts.push(part);
-    }
-    part.meta = { ...part.meta, context: delta.context };
-  }
-
-  if (delta.step_finish !== undefined) {
-    closeRunningStreams(message);
-    const meta: Record<string, unknown> = { step: delta.step_finish };
-    for (const key of STEP_FINISH_META_KEYS) {
-      const value = (delta as Record<string, unknown>)[key];
-      if (value !== undefined) meta[key] = value;
-    }
-    message.parts.push({
-      id: partId,
-      message_id: message.id,
-      session_id: sessionId,
-      type: "step-finish",
-      state: "completed",
-      title: `Step ${delta.step_finish} finished`,
-      output: "",
-      meta,
-    });
-  }
-
-  if (delta.patch !== undefined) {
-    closeRunningStreams(message);
-    const existing = findPart(message, partId);
-    if (existing) {
-      existing.type = "patch";
-      existing.state = "completed";
-      if (delta.patch) existing.title = delta.patch;
-      existing.display = delta.display;
-      existing.detail_loaded = false;
-    } else {
-      message.parts.push({
-        id: partId,
-        message_id: message.id,
-        session_id: sessionId,
-        type: "patch",
-        state: "completed",
-        title: delta.patch || "Patch",
-        output: "",
-        // The bounded preview renders the card; the full diff loads on expand.
-        display: delta.display,
-        detail_loaded: false,
-        meta: opts.step !== undefined ? { step: opts.step } : {},
-      });
-    }
-  }
-
-  if (delta.compaction !== undefined) {
-    closeRunningStreams(message);
-    const existing = findPart(message, partId);
-    if (existing) {
-      existing.type = "compaction";
-      existing.state = "completed";
-    } else {
-      message.parts.push({
-        id: partId,
-        message_id: message.id,
-        session_id: sessionId,
-        type: "compaction",
-        state: "completed",
-        title: "Session compacted",
-        output: "",
-        meta: {},
-      });
-    }
-  }
-
-  if (delta.steer !== undefined) {
-    // A user message injected into the running turn. The stream continues in
-    // a NEW text part afterwards, so open text/reasoning streams close first.
-    // Idempotent: a replayed event or a REST snapshot may already hold it.
-    closeRunningStreams(message);
-    const steerId = delta.steer_id ?? "";
-    const existing = findPart(message, partId);
-    if (existing) {
-      existing.type = "steer";
-      existing.state = "completed";
-      if (!existing.output) existing.output = delta.steer;
-      if (steerId) existing.meta = { ...existing.meta, steer_id: steerId };
-    } else {
-      message.parts.push({
-        id: partId,
-        message_id: message.id,
-        session_id: sessionId,
-        type: "steer",
-        state: "completed",
-        title: "",
-        output: delta.steer,
-        meta: steerId ? { steer_id: steerId } : {},
-      });
-    }
-  }
-
-  // The server assigns a position when the part is created. REST fetches
-  // may race later socket events; applying that position to the live row
-  // keeps newly merged snapshots in the same chronological order.
-  if (opts.partPosition !== undefined) {
-    const positioned = findPart(message, partId);
-    if (positioned && positioned.position !== opts.partPosition) {
-      positioned.position = opts.partPosition;
-      partPositionChanged = true;
-    }
-  }
+  for (const apply of DELTA_APPLIERS) apply(target);
+  const positionChanged = applyPartPosition(target, opts.partPosition);
   // Text deltas mutate their existing part in place. Sorting/replacing the
   // array on every chunk needlessly invalidates consumers that derive maps
   // from part membership and IDs.
-  if (message.parts.length !== initialPartCount || partPositionChanged) {
+  if (message.parts.length !== initialPartCount || positionChanged) {
     const sortedParts = sortHarnessParts(message.parts);
     if (sortedParts.some((part, index) => part !== message.parts[index])) {
       message.parts = sortedParts;
@@ -461,9 +219,287 @@ export function applyPartDelta(
   return message;
 }
 
+/** The turn and part a delta applies to. */
+interface DeltaTarget {
+  message: HarnessMessage;
+  sessionId: string;
+  partId: string;
+  delta: HarnessPartDelta;
+  step: number | undefined;
+}
+
+/** The fields every part of a delta's target has. */
+type PartFields = Omit<HarnessPart, "id" | "message_id" | "session_id">;
+
+/** A new part of the target turn. */
+function addPart(target: DeltaTarget, fields: PartFields): HarnessPart {
+  const part: HarnessPart = {
+    id: target.partId,
+    message_id: target.message.id,
+    session_id: target.sessionId,
+    ...fields,
+  };
+  target.message.parts.push(part);
+  return part;
+}
+
+/** The target part, created from `fields` when the turn lacks it. */
+function targetPart(target: DeltaTarget, fields: PartFields): HarnessPart {
+  return findPart(target.message, target.partId) ?? addPart(target, fields);
+}
+
+/** `{ step }` when the delta belongs to a numbered step. */
+function stepMeta(step: number | undefined): Record<string, unknown> {
+  return step !== undefined ? { step } : {};
+}
+
+/** A text or reasoning chunk extends its running stream part. */
+function appendStream(
+  target: DeltaTarget,
+  type: "text" | "reasoning",
+  chunk: string,
+): HarnessPart {
+  closeRunningStreams(target.message, type);
+  const part = targetPart(target, {
+    type,
+    state: "running",
+    title: "",
+    output: "",
+  });
+  part.state = "running";
+  part.output += chunk;
+  return part;
+}
+
+function applyText(target: DeltaTarget): void {
+  const { text } = target.delta;
+  if (!text) return;
+  appendStream(target, "text", text);
+  target.message.content += text;
+}
+
+function applyReasoning(target: DeltaTarget): void {
+  const { reasoning } = target.delta;
+  if (!reasoning) return;
+  const part = appendStream(target, "reasoning", reasoning);
+  if (target.step !== undefined)
+    part.meta = { ...part.meta, step: target.step };
+}
+
+function applyToolStarted(target: DeltaTarget): void {
+  const { delta, step } = target;
+  const tool = delta.tool_started;
+  if (!tool || (delta.state !== "pending" && delta.state !== "running")) return;
+  closeRunningStreams(target.message);
+  const existing = findPart(target.message, target.partId);
+  if (!existing) {
+    addPart(target, {
+      type: "tool",
+      state: delta.state,
+      ...(delta.call_id === undefined ? {} : { call_id: delta.call_id }),
+      tool,
+      title: delta.title ?? tool,
+      input: { tool },
+      output: "",
+      meta: stepMeta(step),
+      detail_loaded: false,
+    });
+    return;
+  }
+  existing.tool = tool;
+  existing.title = delta.title ?? existing.title;
+  if (delta.call_id !== undefined) existing.call_id = delta.call_id;
+  existing.input = { ...existing.input, tool };
+  if (step !== undefined) existing.meta = { ...existing.meta, step };
+  existing.state = delta.state;
+}
+
+function applyToolFinished(target: DeltaTarget): void {
+  const { delta } = target;
+  if (!delta.tool_completed && !delta.tool_error) return;
+  closeRunningStreams(target.message);
+  const part = targetPart(target, {
+    type: "tool",
+    state: "pending",
+    title: "",
+    output: "",
+    meta: stepMeta(target.step),
+    detail_loaded: false,
+  });
+  finishToolPart(part, delta);
+}
+
+/** A tool's outcome: final state, names from the display, error output. */
+function finishToolPart(part: HarnessPart, delta: HarnessPartDelta): void {
+  part.state = delta.tool_error ? "error" : "completed";
+  nameToolPart(part, delta);
+  if (delta.call_id !== undefined) part.call_id = delta.call_id;
+  if (delta.display) part.display = delta.display;
+  if (delta.tool_error && !part.detail_loaded) part.output = delta.tool_error;
+}
+
+/** Tool name and title from the delta or its display, kept when absent. */
+function nameToolPart(part: HarnessPart, delta: HarnessPartDelta): void {
+  if (delta.tool_completed) part.tool = delta.tool_completed;
+  else if (delta.display?.tool) part.tool = delta.display.tool;
+  part.title = delta.title ?? delta.display?.summary ?? part.title;
+  part.input = { ...part.input, ...(part.tool ? { tool: part.tool } : {}) };
+}
+
+function applyStepStart(target: DeltaTarget): void {
+  const step = target.delta.step_start;
+  if (step === undefined) return;
+  closeRunningStreams(target.message);
+  const part = targetPart(target, {
+    type: "step-start",
+    state: "running",
+    title: "",
+    output: "",
+  });
+  part.type = "step-start";
+  part.state = "running";
+  part.title = `Step ${String(step)}`;
+  part.meta = { ...part.meta, step };
+}
+
+/** Context usage reported before the step finishes lands on its marker. */
+function applyContext(target: DeltaTarget): void {
+  const { context, step_finish } = target.delta;
+  if (!context || step_finish !== undefined) return;
+  const part = targetPart(target, {
+    type: "step-start",
+    state: "running",
+    title: `Step ${String(target.step ?? 1)}`,
+    output: "",
+    meta: { step: target.step },
+  });
+  part.meta = { ...part.meta, context };
+}
+
+function applyStepFinish(target: DeltaTarget): void {
+  const { delta } = target;
+  const step = delta.step_finish;
+  if (step === undefined) return;
+  closeRunningStreams(target.message);
+  // Usage meta forwarded on step-finish parts.
+  const usage = {
+    cost: delta.cost,
+    tokens: delta.tokens,
+    context: delta.context,
+  };
+  addPart(target, {
+    type: "step-finish",
+    state: "completed",
+    title: `Step ${String(step)} finished`,
+    output: "",
+    meta: {
+      step,
+      ...Object.fromEntries(
+        Object.entries(usage).filter(([, value]) => value !== undefined),
+      ),
+    },
+  });
+}
+
+function applyPatch(target: DeltaTarget): void {
+  const { patch, display } = target.delta;
+  if (patch === undefined) return;
+  closeRunningStreams(target.message);
+  const existing = findPart(target.message, target.partId);
+  if (!existing) {
+    addPart(target, {
+      type: "patch",
+      state: "completed",
+      title: patch || "Patch",
+      output: "",
+      // The bounded preview renders the card; the full diff loads on expand.
+      ...(display === undefined ? {} : { display }),
+      detail_loaded: false,
+      meta: stepMeta(target.step),
+    });
+    return;
+  }
+  existing.type = "patch";
+  existing.state = "completed";
+  if (patch) existing.title = patch;
+  if (display === undefined) delete existing.display;
+  else existing.display = display;
+  existing.detail_loaded = false;
+}
+
+function applyCompaction(target: DeltaTarget): void {
+  if (target.delta.compaction === undefined) return;
+  closeRunningStreams(target.message);
+  const part = targetPart(target, {
+    type: "compaction",
+    state: "completed",
+    title: "Session compacted",
+    output: "",
+    meta: {},
+  });
+  part.type = "compaction";
+  part.state = "completed";
+}
+
+/**
+ * A user message injected into the running turn. The stream continues in a
+ * NEW text part afterwards, so open text/reasoning streams close first.
+ * Idempotent: a replayed event or a REST snapshot may already hold it.
+ */
+function applySteer(target: DeltaTarget): void {
+  const { steer } = target.delta;
+  if (steer === undefined) return;
+  closeRunningStreams(target.message);
+  const steerId = target.delta.steer_id ?? "";
+  const existing = findPart(target.message, target.partId);
+  if (!existing) {
+    addPart(target, {
+      type: "steer",
+      state: "completed",
+      title: "",
+      output: steer,
+      meta: steerId ? { steer_id: steerId } : {},
+    });
+    return;
+  }
+  existing.type = "steer";
+  existing.state = "completed";
+  if (!existing.output) existing.output = steer;
+  if (steerId) existing.meta = { ...existing.meta, steer_id: steerId };
+}
+
+/** Delta kinds in the order one delta applies them. */
+const DELTA_APPLIERS: readonly ((target: DeltaTarget) => void)[] = [
+  applyText,
+  applyReasoning,
+  applyToolStarted,
+  applyToolFinished,
+  applyStepStart,
+  applyContext,
+  applyStepFinish,
+  applyPatch,
+  applyCompaction,
+  applySteer,
+];
+
+/**
+ * The server assigns a position when the part is created. REST fetches may
+ * race later socket events; applying that position to the live row keeps
+ * newly merged snapshots in the same chronological order.
+ */
+function applyPartPosition(
+  target: DeltaTarget,
+  position: number | undefined,
+): boolean {
+  if (position === undefined) return false;
+  const part = findPart(target.message, target.partId);
+  if (!part || part.position === position) return false;
+  part.position = position;
+  return true;
+}
+
 /** Replace the todo list for a session (`harness.todo_updated`). */
 export function applyTodoUpdate(
-  current: HarnessTodo[],
   event: Pick<HarnessTodoUpdatedEvent, "todos">,
 ): HarnessTodo[] {
   return [...event.todos];
@@ -487,7 +523,9 @@ export function applySubtaskStarted(
     id: event.part_id,
     message_id: message.id,
     session_id: sessionId,
-    position: event.part_position,
+    ...(event.part_position === undefined
+      ? {}
+      : { position: event.part_position }),
     type: "subtask",
     state: "running",
     title: event.description || `Subagent ${event.agent}`,

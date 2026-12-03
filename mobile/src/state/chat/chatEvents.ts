@@ -175,10 +175,9 @@ export abstract class ChatEvents extends ChatSync {
 
   private onTodoUpdated(event: HarnessTodoUpdatedEvent): void {
     if (!this.ownsEvent(event)) return;
-    const current = this.todosBySession.get(event.session_id) ?? [];
     this.todosBySession.set(
       event.session_id,
-      applyTodoUpdate(current, { todos: event.todos }).map(cloneTodo),
+      applyTodoUpdate({ todos: event.todos }).map(cloneTodo),
     );
     this.publish();
   }

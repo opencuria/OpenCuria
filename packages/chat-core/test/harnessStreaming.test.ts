@@ -9,6 +9,7 @@ import {
   ensureBusyAssistant,
   routeAssistantMessage,
 } from "../src/harnessReducer";
+import { itemAt } from "../src/lists";
 
 function stream(
   messages: HarnessMessage[],
@@ -39,7 +40,7 @@ describe("current harness streaming contract", () => {
     expect(assistant.parts[0]?.meta).toEqual({ step: 1, context });
     expect(assistant.parts[1]?.state).toBe("running");
     stream(messages, "finish", { step_finish: 1, context });
-    expect(assistant.parts[2]?.meta?.context).toEqual(context);
+    expect(assistant.parts[2]?.meta?.["context"]).toEqual(context);
   });
 
   it("keeps text chunks in their persisted part and preserves the parts array", () => {
@@ -138,7 +139,7 @@ describe("current harness streaming contract", () => {
       tool_started: "read",
       state: "running",
     });
-    Object.assign(assistant.parts[0]!, {
+    Object.assign(itemAt(assistant.parts, 0), {
       input: { tool: "read", arguments: { path: "/workspace/cat.png" } },
       output: "Image read successfully",
       detail_loaded: true,
@@ -319,10 +320,13 @@ describe("current harness streaming contract", () => {
         id: "todo-1",
         content: "Inspect",
         status: "pending" as const,
-        priority: "high" as const,
+        priority: "high",
+        order: 0,
       },
     ];
-    expect(applyTodoUpdate(todos, { todos: [] })).toEqual([]);
-    expect(todos).toHaveLength(1);
+    const next = applyTodoUpdate({ todos });
+    expect(next).toEqual(todos);
+    expect(next).not.toBe(todos);
+    expect(applyTodoUpdate({ todos: [] })).toEqual([]);
   });
 });

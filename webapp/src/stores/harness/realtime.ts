@@ -68,9 +68,7 @@ export function createRealtime(state: HarnessState, harness: HarnessActions) {
   }
 
   function handleTodoUpdated(sessionId: string, todos: HarnessTodo[]): void {
-    todosBySession.value[sessionId] = applyTodoUpdate(todosBySession.value[sessionId] ?? [], {
-      todos,
-    })
+    todosBySession.value[sessionId] = applyTodoUpdate({ todos })
     harness.trimInactiveTranscripts()
   }
 
