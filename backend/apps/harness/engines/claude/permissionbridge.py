@@ -7,7 +7,7 @@ import json
 from collections import defaultdict, deque
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from claude_agent_sdk import (
     PermissionResult,
@@ -15,7 +15,7 @@ from claude_agent_sdk import (
     PermissionResultDeny,
     ToolPermissionContext,
 )
-from claude_agent_sdk.types import SyncHookJSONOutput
+from claude_agent_sdk.types import PreToolUseHookSpecificOutput, SyncHookJSONOutput
 
 from apps.harness.access.guest import guest_of
 from apps.harness.agents.definitions import (
@@ -388,9 +388,11 @@ class PermissionBridge:
         return parent, child, depth
 
     @staticmethod
-    def hook_decision(decision: str, reason: str = "") -> SyncHookJSONOutput:
+    def hook_decision(
+        decision: Literal["allow", "deny", "ask"], reason: str = ""
+    ) -> SyncHookJSONOutput:
         """Build SDK-compatible PreToolUse output."""
-        output: dict[str, Any] = {
+        output: PreToolUseHookSpecificOutput = {
             "hookEventName": "PreToolUse",
             "permissionDecision": decision,
         }

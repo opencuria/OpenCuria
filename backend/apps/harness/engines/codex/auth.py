@@ -49,6 +49,10 @@ class CodexAuthConfiguration:
         }
 
 
+#: Re-resolves the auth of a run once the provider rejected its tokens.
+AuthRefresh = Callable[[], Awaitable[CodexAuthConfiguration]]
+
+
 async def refresh_codex_auth(
     auth: CodexAuthConfiguration,
     callback: Callable[[], Awaitable[CodexAuthConfiguration]] | None,

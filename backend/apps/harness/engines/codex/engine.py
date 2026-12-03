@@ -27,7 +27,7 @@ from apps.harness.redaction import redact_text, redact_value
 from apps.harness.tools.base import ToolRegistry
 
 from .app_server import CodexAppServer
-from .auth import CodexAuthConfiguration, refresh_codex_auth
+from .auth import AuthRefresh, CodexAuthConfiguration, refresh_codex_auth
 from .catalog import CODEX_VERSION, codex_provider
 from .configuration import _toml, runtime_argv, runtime_settings
 from .errors import CodexRecoveryError
@@ -91,7 +91,7 @@ class CodexEngine:
         on_owner: Callable[[dict[str, Any], str], Awaitable[None]] | None = None,
         evaluator: PermissionEvaluator | None = None,
         effort: str = "low",
-        refresh_auth: Callable[[], Awaitable[CodexAuthConfiguration]] | None = None,
+        refresh_auth: AuthRefresh | None = None,
     ) -> None:
         """Configure authorized tools, checkpoint storage and ownership callbacks."""
         if auth is None:

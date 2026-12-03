@@ -2,72 +2,129 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Mapping
+from typing import Required, TypedDict, Unpack
 
+from claude_agent_sdk.types import SessionStore
+
+from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.contracts.engine import HarnessEngine
+from apps.harness.native.runner import HarnessRunner, ModelResolver
+from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.providers.base import ChatOptions
+from apps.harness.tools.base import ToolRegistry
 
-from .shared.observers import EngineObservers
+from .claude.engine import ClaudeEngine, ClaudeSession
+from .codex.auth import AuthRefresh, CodexAuthConfiguration
+from .codex.engine import CodexEngine
+from .codex.session_store import CodexSessionStore
+from .shared.observers import (
+    BindingCallback,
+    ChildEventCallback,
+    EmitCallback,
+    EngineObservers,
+    OwnerCallback,
+)
 
 EngineFactory = Callable[..., HarnessEngine]
 
 
-def _create_native_engine(**kwargs: Any) -> HarnessEngine:
-    """Lazily construct the built-in harness loop with its existing ports."""
-    from apps.harness.native.runner import HarnessRunner
+class _EngineOptions(TypedDict, total=False):
+    """Ports every engine accepts."""
 
+    tools: Required[ToolRegistry]
+    accessor: WorkspaceAccessor
+    emit: EmitCallback | None
+
+
+class NativeEngineOptions(_EngineOptions, total=False):
+    """Options of the built-in harness loop."""
+
+    model_resolver: Required[ModelResolver]
+    chat_options: ChatOptions | None
+
+
+class _ExternalEngineOptions(_EngineOptions, total=False):
+    """Options of the CLI engines that continue an external transcript."""
+
+    external_session_id: str
+    engine_state: Mapping[str, object] | None
+    on_binding: BindingCallback | None
+    on_child_event: ChildEventCallback | None
+    on_owner: OwnerCallback | None
+    evaluator: PermissionEvaluator | None
+    effort: str
+
+
+class ClaudeEngineOptions(_ExternalEngineOptions, total=False):
+    """Options of the Claude Code engine."""
+
+    auth_env: Mapping[str, str] | None
+    session_store: SessionStore | None
+
+
+class CodexEngineOptions(_ExternalEngineOptions, total=False):
+    """Options of the Codex engine."""
+
+    auth: Required[CodexAuthConfiguration]
+    refresh_auth: AuthRefresh | None
+    session_store: CodexSessionStore | None
+
+
+def _observers(options: _ExternalEngineOptions) -> EngineObservers:
+    """Return the harness callbacks of an external engine's options."""
+    return EngineObservers(
+        emit=options.get("emit"),
+        on_binding=options.get("on_binding"),
+        on_child_event=options.get("on_child_event"),
+        on_owner=options.get("on_owner"),
+    )
+
+
+def _create_native_engine(**options: Unpack[NativeEngineOptions]) -> HarnessEngine:
+    """Construct the built-in harness loop with its existing ports."""
     return HarnessRunner(
-        model_resolver=kwargs["model_resolver"],
-        tools=kwargs["tools"],
-        accessor=kwargs.get("accessor"),
-        emit=kwargs.get("emit"),
-        chat_options=kwargs.get("chat_options") or ChatOptions(),
+        model_resolver=options["model_resolver"],
+        tools=options["tools"],
+        accessor=options.get("accessor"),
+        emit=options.get("emit"),
+        chat_options=options.get("chat_options") or ChatOptions(),
     )
 
 
-def _create_claude_engine(**kwargs: Any) -> HarnessEngine:
-    """Lazily construct Claude with only the ports its adapter supports."""
-    from .claude.engine import ClaudeEngine, ClaudeSession
-
+def _create_claude_engine(**options: Unpack[ClaudeEngineOptions]) -> HarnessEngine:
+    """Construct Claude with only the ports its adapter supports."""
     return ClaudeEngine(
-        tools=kwargs["tools"],
-        accessor=kwargs["accessor"],
+        tools=options["tools"],
+        accessor=options["accessor"],
         session=ClaudeSession(
-            auth_env=kwargs.get("auth_env") or {},
-            external_session_id=kwargs.get("external_session_id", ""),
-            session_store=kwargs.get("session_store"),
-            engine_state=kwargs.get("engine_state"),
-            effort=kwargs.get("effort", "high"),
+            auth_env=options.get("auth_env") or {},
+            external_session_id=options.get("external_session_id", ""),
+            session_store=options.get("session_store"),
+            engine_state=options.get("engine_state"),
+            effort=options.get("effort", "high"),
         ),
-        observers=EngineObservers(
-            emit=kwargs.get("emit"),
-            on_binding=kwargs.get("on_binding"),
-            on_child_event=kwargs.get("on_child_event"),
-            on_owner=kwargs.get("on_owner"),
-        ),
-        evaluator=kwargs.get("evaluator"),
+        observers=_observers(options),
+        evaluator=options.get("evaluator"),
     )
 
 
-def _create_codex_engine(**kwargs: Any) -> HarnessEngine:
-    """Load Codex only when requested; credentials remain server-side."""
-    from .codex.engine import CodexEngine
-
+def _create_codex_engine(**options: Unpack[CodexEngineOptions]) -> HarnessEngine:
+    """Construct Codex; credentials remain server-side."""
     return CodexEngine(
-        tools=kwargs["tools"],
-        accessor=kwargs["accessor"],
-        emit=kwargs.get("emit"),
-        auth=kwargs.get("auth"),
-        refresh_auth=kwargs.get("refresh_auth"),
-        external_session_id=kwargs.get("external_session_id", ""),
-        engine_state=kwargs.get("engine_state"),
-        session_store=kwargs.get("session_store"),
-        on_binding=kwargs.get("on_binding"),
-        on_child_event=kwargs.get("on_child_event"),
-        on_owner=kwargs.get("on_owner"),
-        evaluator=kwargs.get("evaluator"),
-        effort=kwargs.get("effort", "low"),
+        tools=options["tools"],
+        accessor=options["accessor"],
+        emit=options.get("emit"),
+        auth=options["auth"],
+        refresh_auth=options.get("refresh_auth"),
+        external_session_id=options.get("external_session_id", ""),
+        engine_state=dict(options.get("engine_state") or {}),
+        session_store=options.get("session_store"),
+        on_binding=options.get("on_binding"),
+        on_child_event=options.get("on_child_event"),
+        on_owner=options.get("on_owner"),
+        evaluator=options.get("evaluator"),
+        effort=options.get("effort", "low"),
     )
 
 
@@ -83,8 +140,6 @@ class DefaultEngineRegistry:
     @staticmethod
     def _normalize_name(name: str) -> str:
         """Normalize and validate an engine registration name."""
-        if not isinstance(name, str):
-            raise ValueError("Engine name must be a non-empty string")
         normalized = name.strip().lower()
         if not normalized or any(character.isspace() for character in normalized):
             raise ValueError("Engine name must be a non-empty token")
@@ -99,7 +154,7 @@ class DefaultEngineRegistry:
             raise ValueError(f"Harness engine {normalized!r} is already registered")
         self._factories[normalized] = factory
 
-    def create(self, harness_id: str, **kwargs: Any) -> HarnessEngine:
+    def create(self, harness_id: str, **kwargs: object) -> HarnessEngine:
         """Create a registered engine, passing its factory-specific options."""
         engine_id = self._normalize_name(harness_id or "native")
         try:
@@ -110,7 +165,7 @@ class DefaultEngineRegistry:
 
 
 def default_engine_registry() -> DefaultEngineRegistry:
-    """Return the default registry (kept lazy to avoid engine import cycles)."""
+    """Return a registry of the built-in engines."""
     return DefaultEngineRegistry()
 
 

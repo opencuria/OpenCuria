@@ -86,6 +86,11 @@ class HarnessEngine(Protocol):
         model: str,
         mode: str,
         opts: RunOptions,
+        /,
     ) -> RunResult:
-        """Run one agent turn and return its aggregated result."""
+        """Run one agent turn and return its aggregated result.
+
+        Engines name their parameters freely; the harness passes them in
+        this order.
+        """
         ...

@@ -6,9 +6,9 @@ import base64
 import binascii
 import hashlib
 import re
-from collections.abc import Awaitable, Callable
-from typing import Any
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 
+from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.media.limits import MAX_MEDIA_INGEST_BYTES
 
 MAX_STAGED_ATTACHMENT_COUNT = 8
@@ -16,33 +16,44 @@ MAX_STAGED_ATTACHMENT_TOTAL_BYTES = 24 * 1024 * 1024
 _DATA_URL = re.compile(r"^data:([^;,]+);base64,([A-Za-z0-9+/]*={0,2})$")
 
 
-def decode_pdf_attachment(attachment: dict[str, Any]) -> bytes | None:
-    """Decode one strictly validated PDF data-URL attachment."""
-    if str(attachment.get("mime") or "").strip().lower() != "application/pdf":
-        return None
-    url = attachment.get("url")
+def decode_data_url(url: object, mime: str, raw_limit: int) -> tuple[bytes, str] | None:
+    """Return the payload and base64 text of a data URL of *mime*, else None.
+
+    The URL must be exactly ``data:<mime>;base64,<data>`` (MIME compared
+    case-insensitively) and decode to at most *raw_limit* bytes.
+    """
     if not isinstance(url, str):
         return None
     match = _DATA_URL.fullmatch(url)
-    if match is None or match.group(1).lower() != "application/pdf":
+    if match is None or match.group(1).lower() != mime:
         return None
     encoded = match.group(2)
-    if len(encoded) > MAX_MEDIA_INGEST_BYTES * 4 // 3 + 4:
+    if len(encoded) > raw_limit * 4 // 3 + 4:
         return None
     try:
         payload = base64.b64decode(encoded, validate=True)
     except (binascii.Error, ValueError):
         return None
-    if not payload.startswith(b"%PDF-") or len(payload) > MAX_MEDIA_INGEST_BYTES:
+    return (payload, encoded) if len(payload) <= raw_limit else None
+
+
+def decode_pdf_attachment(attachment: Mapping[str, object]) -> bytes | None:
+    """Decode one strictly validated PDF data-URL attachment."""
+    if str(attachment.get("mime") or "").strip().lower() != "application/pdf":
         return None
-    return payload
+    decoded = decode_data_url(
+        attachment.get("url"), "application/pdf", MAX_MEDIA_INGEST_BYTES
+    )
+    if decoded is None or not decoded[0].startswith(b"%PDF-"):
+        return None
+    return decoded[0]
 
 
 async def stage_pdf_attachments(
     *,
-    accessor: Any,
+    accessor: WorkspaceAccessor,
     root: str,
-    attachments: list[dict[str, Any]],
+    attachments: Sequence[Mapping[str, object]],
     ensure_directory: Callable[[str], Awaitable[None]],
 ) -> list[str]:
     """Write validated PDFs below one private run root using opaque names."""
@@ -68,6 +79,7 @@ async def stage_pdf_attachments(
 __all__ = [
     "MAX_STAGED_ATTACHMENT_COUNT",
     "MAX_STAGED_ATTACHMENT_TOTAL_BYTES",
+    "decode_data_url",
     "decode_pdf_attachment",
     "stage_pdf_attachments",
 ]

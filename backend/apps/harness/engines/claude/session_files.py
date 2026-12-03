@@ -7,6 +7,7 @@ import json
 import re
 import unicodedata
 import uuid
+from collections.abc import Sequence
 
 from claude_agent_sdk import __version__ as sdk_version
 from claude_agent_sdk import project_key_for_directory
@@ -122,13 +123,10 @@ class ClaudeSessionFiles(ClaudeEngineBase):
         if not re.fullmatch(r"[A-Za-z0-9-]{1,255}", project_key):
             raise ValueError("Claude SDK produced an unsafe project key")
         key: SessionKey = {"project_key": project_key, "session_id": external_id}
-        # Session stores are pluggable SDK adapters: validate what they return.
-        entries: object = await store.load(key)
+        entries = await store.load(key)
         if entries is None or entries == []:
             raise ClaudeTranscriptError("is missing")
-        if not isinstance(entries, list):
-            raise TypeError("Claude session store returned invalid transcript entries")
-        transcript = self._jsonl_bytes(entries)
+        transcript = self._jsonl_bytes(_store_list(entries, "transcript entries"))
         project_dir = f"{config_dir}/projects/{project_key}"
         await self._runtime_state.ensure_managed_dir(project_dir)
         await self._runtime_state.write_managed_file(
@@ -136,13 +134,11 @@ class ClaudeSessionFiles(ClaudeEngineBase):
         )
         if not _implements(store, "list_subkeys"):
             return
-        subpaths: object = await store.list_subkeys(
+        subpaths = await store.list_subkeys(
             {"project_key": project_key, "session_id": external_id}
         )
-        if not isinstance(subpaths, list):
-            raise TypeError("Claude session store returned invalid subpaths")
         total = len(transcript)
-        for subpath in subpaths:
+        for subpath in _store_list(subpaths, "subpaths"):
             if isinstance(subpath, str) and is_safe_subpath(subpath):
                 total = await self._restore_subagent(
                     store,
@@ -186,7 +182,7 @@ class ClaudeSessionFiles(ClaudeEngineBase):
         return total
 
     @staticmethod
-    def _jsonl_bytes(entries: list[object]) -> bytes:
+    def _jsonl_bytes(entries: Sequence[object]) -> bytes:
         """Serialize transcript entries as bounded JSON lines."""
         rows: list[bytes] = []
         total = 0
@@ -202,6 +198,16 @@ class ClaudeSessionFiles(ClaudeEngineBase):
                 raise ClaudeTranscriptError("exceeds the restore limit")
             rows.append(row)
         return b"".join(rows)
+
+
+def _store_list(value: object, what: str) -> list[object]:
+    """Return a session store result checked to be a list.
+
+    Session stores are pluggable SDK adapters, so their results are checked.
+    """
+    if not isinstance(value, list):
+        raise TypeError(f"Claude session store returned invalid {what}")
+    return list(value)
 
 
 def _is_agent_metadata(item: object) -> bool:

@@ -18,20 +18,25 @@ def _is_media_block(value: dict[str, Any]) -> bool:
     return kind == "image" and isinstance(value.get("data"), str)
 
 
-def strip_transcript_media(entry: Any) -> Any:
+def _strip(value: object) -> object:
+    """Strip inline media from any JSON value (objects and lists recursively)."""
+    if isinstance(value, list):
+        return [_strip(item) for item in value]
+    if isinstance(value, dict):
+        return strip_transcript_media(value)
+    return value
+
+
+def strip_transcript_media(entry: dict[str, Any]) -> dict[str, Any]:
     """Return a copy of *entry* without inline base64 media.
 
     Model-visible media blocks become one short text notice. Native Read
     results keep their metadata with ``file.base64`` emptied, the same form
     Claude Code uses when it slims transcript rows itself.
     """
-    if isinstance(entry, list):
-        return [strip_transcript_media(item) for item in entry]
-    if not isinstance(entry, dict):
-        return entry
     if _is_media_block(entry):
         return {"type": "text", "text": OMITTED_MEDIA_NOTICE}
-    stripped = {key: strip_transcript_media(value) for key, value in entry.items()}
+    stripped = {key: _strip(value) for key, value in entry.items()}
     file = stripped.get("file")
     if (
         stripped.get("type") in ("image", "pdf")

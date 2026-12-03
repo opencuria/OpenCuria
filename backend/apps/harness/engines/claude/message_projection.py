@@ -9,6 +9,7 @@ from typing import Any
 from apps.harness.access.base import (
     HARNESS_WORKSPACE_ROOT,
     RunnerAccessorError,
+    WorkspaceAccessor,
     sanitize_harness_path,
 )
 from apps.harness.access.guest import LINUX_GUEST, GuestPlatform, guest_of
@@ -25,18 +26,40 @@ class FileSnapshot:
     text: str
 
 
+def _reports_missing(exc: RunnerAccessorError) -> bool:
+    """Return whether a runner read error says the file does not exist."""
+    detail = str(exc).lower()
+    return any(
+        marker in detail for marker in ("no such file", "not found", "does not exist")
+    )
+
+
+def _text_snapshot(
+    path: str, content: bytes, *, truncated: bool
+) -> FileSnapshot | None:
+    """Return a snapshot of bounded UTF-8 text; None for binary or large files."""
+    if truncated or len(content) > MAX_NATIVE_FILE_SNAPSHOT_BYTES:
+        return None
+    if b"\x00" in content[:4096]:
+        return None
+    try:
+        return FileSnapshot(path, content.decode("utf-8"))
+    except UnicodeDecodeError:
+        return None
+
+
 class NativeFileChangeTracker:
     """Capture bounded pre/post text for native Claude Write/Edit tools."""
 
-    def __init__(self, accessor: Any) -> None:
+    def __init__(self, accessor: WorkspaceAccessor) -> None:
         """Bind the workspace accessor used for both sides of an edit."""
         self.accessor = accessor
 
     @staticmethod
     def safe_workspace_path(
-        raw_path: Any, guest: GuestPlatform = LINUX_GUEST
+        raw_path: object, guest: GuestPlatform = LINUX_GUEST
     ) -> str | None:
-        """Normalize a path, declining anything outside the workspace root.
+        r"""Normalize a path, declining anything outside the workspace root.
 
         Guest-native spellings (``C:\\workspace\\a``) map to ``/workspace``.
         """
@@ -61,24 +84,10 @@ class NativeFileChangeTracker:
         except FileNotFoundError:
             return FileSnapshot(path, "")
         except RunnerAccessorError as exc:
-            detail = str(exc).lower()
-            if any(
-                marker in detail
-                for marker in ("no such file", "not found", "does not exist")
-            ):
-                return FileSnapshot(path, "")
-            return None
+            return FileSnapshot(path, "") if _reports_missing(exc) else None
         except (OSError, ValueError):
             return None
-        content = stored.content
-        if stored.truncated or len(content) > MAX_NATIVE_FILE_SNAPSHOT_BYTES:
-            return None
-        if b"\x00" in content[:4096]:
-            return None
-        try:
-            return FileSnapshot(path, content.decode("utf-8"))
-        except UnicodeDecodeError:
-            return None
+        return _text_snapshot(path, stored.content, truncated=stored.truncated)
 
     async def capture_before(
         self, source_tool: str, arguments: dict[str, Any]

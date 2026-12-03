@@ -5,11 +5,32 @@ from __future__ import annotations
 import io
 import json
 import resource
+import struct
 import sys
+import zlib
+
+from pypdf import PdfReader
+from pypdf.errors import PyPdfError
 
 MAX_INPUT = 20 * 1024 * 1024
 MAX_TEXT = 512 * 1024
 MAX_PAGES = 100
+MAX_ADDRESS_SPACE = 256 * 1024 * 1024
+#: How parsing untrusted bytes fails. Anything else ends the worker; the
+#: harness then reports a generic failure and discards the worker's stderr.
+_PARSE_FAILURES = (
+    PyPdfError,
+    ValueError,
+    KeyError,
+    IndexError,
+    TypeError,
+    AttributeError,
+    RecursionError,
+    MemoryError,
+    OSError,
+    zlib.error,
+    struct.error,
+)
 
 
 class PDFExtractionError(ValueError):
@@ -18,8 +39,6 @@ class PDFExtractionError(ValueError):
 
 def extract(payload: bytes) -> str:
     """Extract bounded text without opening embedded links, files or attachments."""
-    from pypdf import PdfReader
-
     if not payload.startswith(b"%PDF-") or len(payload) > MAX_INPUT:
         raise PDFExtractionError("PDF is invalid or exceeds the input limit")
     reader = PdfReader(io.BytesIO(payload), strict=True)
@@ -46,8 +65,8 @@ def extract(payload: bytes) -> str:
 
 
 def main() -> None:
-    """Apply hard process limits before importing or parsing untrusted PDF data."""
-    resource.setrlimit(resource.RLIMIT_AS, (256 * 1024 * 1024,) * 2)
+    """Apply hard process limits before reading or parsing untrusted PDF data."""
+    resource.setrlimit(resource.RLIMIT_AS, (MAX_ADDRESS_SPACE, MAX_ADDRESS_SPACE))
     resource.setrlimit(resource.RLIMIT_CPU, (5, 6))
     resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
     resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))
@@ -55,7 +74,7 @@ def main() -> None:
         text = extract(sys.stdin.buffer.read(MAX_INPUT + 1))
     except PDFExtractionError as exc:
         result = {"error": str(exc)}
-    except Exception:
+    except _PARSE_FAILURES:
         # Parser internals and document content must not leak into errors.
         result = {"error": "PDF is malformed or exceeds extraction resource limits"}
     else:

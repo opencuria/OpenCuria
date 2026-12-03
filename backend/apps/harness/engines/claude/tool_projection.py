@@ -170,8 +170,9 @@ class ClaudeToolProjection(ClaudeEngineBase):
                 }
                 for x in stored.items
             ]
-        except Exception as exc:
-            log.warning("claude_todos_snapshot_failed", error=type(exc).__name__)
+        except Exception:
+            # The todo snapshot is informational; a failed read sends none.
+            log.warning("claude_todos_snapshot_failed", exc_info=True)
             todos = []
         await self.publish(
             {"type": "todo_updated", "todos": todos},

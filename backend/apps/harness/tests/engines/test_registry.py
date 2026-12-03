@@ -53,7 +53,7 @@ def test_unknown_engine_is_rejected() -> None:
 def test_native_factory_preserves_runner_injection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from apps.harness.native import runner as runner_module
+    from apps.harness.engines import service_runtime
 
     runner_args: dict[str, Any] = {}
     expected = StubEngine()
@@ -62,7 +62,7 @@ def test_native_factory_preserves_runner_injection(
         runner_args.update(kwargs)
         return expected
 
-    monkeypatch.setattr(runner_module, "HarnessRunner", fake_runner)
+    monkeypatch.setattr(service_runtime, "HarnessRunner", fake_runner)
     model_resolver = object()
     tools = object()
     accessor = object()

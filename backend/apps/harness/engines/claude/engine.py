@@ -144,7 +144,6 @@ def _expected_max_turns_error(terminal: ResultMessage | None, exc: ResultError) 
     return (
         terminal is not None
         and terminal.subtype == "error_max_turns"
-        and isinstance(exc.data, dict)
         and exc.data.get("subtype") == "error_max_turns"
     )
 
