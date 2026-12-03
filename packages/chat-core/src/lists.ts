@@ -13,6 +13,11 @@ export function itemAt<T>(items: readonly T[], index: number): T {
   return item;
 }
 
+/** The last item, or undefined for an empty list (no `Array#at` in ES2021). */
+export function lastItem<T>(items: readonly T[]): T | undefined {
+  return items[items.length - 1];
+}
+
 /** The first and the last item of a non-empty list. */
 export function firstAndLast<T>(items: readonly T[]): [first: T, last: T] {
   return [itemAt(items, 0), itemAt(items, items.length - 1)];

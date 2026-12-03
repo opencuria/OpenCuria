@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { consecutivePairs, firstAndLast, itemAt } from "../src/lists";
+import { consecutivePairs, firstAndLast, itemAt, lastItem } from "../src/lists";
 
 describe("checked list access", () => {
+  it("reads the last item of a list, if any", () => {
+    expect(lastItem([3, 4])).toBe(4);
+    expect(lastItem<number>([])).toBeUndefined();
+  });
+
   it("returns present items and throws for missing ones", () => {
     expect(itemAt([3, 4], 1)).toBe(4);
     expect(() => itemAt([3, 4], 2)).toThrow(RangeError);

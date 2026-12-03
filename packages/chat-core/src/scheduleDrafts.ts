@@ -3,7 +3,7 @@
  * set times, intervals, cron) stored as the backend's once, daily/weekly or
  * cron recurrences, with previews and descriptions.
  */
-import { firstAndLast } from "./lists";
+import { firstAndLast, lastItem } from "./lists";
 import {
   cronWallTimes,
   describeCron,
@@ -121,8 +121,8 @@ export function cronWeekdayField(weekdays: number[]): string {
 function consecutiveRuns(values: readonly number[]): number[][] {
   const runs: number[][] = [];
   for (const value of values) {
-    const run = runs.at(-1);
-    if (run?.at(-1) === value - 1) run.push(value);
+    const run = lastItem(runs);
+    if (run && lastItem(run) === value - 1) run.push(value);
     else runs.push([value]);
   }
   return runs;

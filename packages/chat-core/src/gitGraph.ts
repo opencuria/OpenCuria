@@ -9,6 +9,7 @@
 
 import { GraphLayoutEngine, type GraphSegment } from "./gitGraphEngine";
 import type { GitCommit } from "./gitTypes";
+import { lastItem } from "./lists";
 
 // --- Constants (defaults from vscode-git-graph `src/config.ts`) ---
 
@@ -269,7 +270,7 @@ function isVertical(line: PlacedPixelLine): boolean {
 function joinStraightRuns(lines: PlacedPixelLine[]): PlacedPixelLine[] {
   const joined: PlacedPixelLine[] = [];
   for (const line of lines) {
-    const previous = joined.at(-1);
+    const previous = lastItem(joined);
     if (
       previous &&
       isVertical(previous) &&

@@ -10,6 +10,7 @@ import {
   type ProviderModel,
 } from "./harnessModels";
 import { isRecord } from "./records";
+import { lastItem } from "./lists";
 
 export interface MessageUsage {
   cost: number;
@@ -91,9 +92,9 @@ export function resolveMessageContextTokens(
     const context = stepContextTokens(part);
     if (context) return context;
   }
-  const lastFinish = message.parts
-    .filter((part) => part.type === "step-finish")
-    .at(-1);
+  const lastFinish = lastItem(
+    message.parts.filter((part) => part.type === "step-finish"),
+  );
   const tokens = lastFinish
     ? tokensFromStepFinish(lastFinish)
     : tokensFromRecord(message.tokens);
