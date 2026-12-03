@@ -8,6 +8,7 @@ organizations, users are members of organizations with a role.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
 from django.conf import settings
 from django.db import models
@@ -18,10 +19,14 @@ from apps.accounts.models import User
 class Organization(models.Model):
     """A tenant organization that owns runners and provides workspace access."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    name = models.CharField(max_length=255)
-    slug = models.SlugField(max_length=255, unique=True)
-    workspace_auto_stop_timeout_minutes = models.PositiveIntegerField(
+    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
+        primary_key=True, default=uuid.uuid4, editable=False
+    )
+    name: models.CharField[str, str] = models.CharField(max_length=255)
+    slug: models.SlugField[str, str] = models.SlugField(max_length=255, unique=True)
+    workspace_auto_stop_timeout_minutes: models.PositiveIntegerField[
+        int | None, int | None
+    ] = models.PositiveIntegerField(
         null=True,
         blank=True,
         help_text=(
@@ -29,16 +34,22 @@ class Organization(models.Model):
             "inactivity. Null disables the policy."
         ),
     )
-    image_versions_to_keep = models.PositiveSmallIntegerField(
-        default=2,
-        db_default=2,
-        help_text=(
-            "Number of newest ready versions kept per image. Older versions are "
-            "deleted automatically once no workspace is based on them."
-        ),
+    image_versions_to_keep: models.PositiveSmallIntegerField[int, int] = (
+        models.PositiveSmallIntegerField(
+            default=2,
+            db_default=2,
+            help_text=(
+                "Number of newest ready versions kept per image. Older versions are "
+                "deleted automatically once no workspace is based on them."
+            ),
+        )
     )
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
+        auto_now_add=True
+    )
+    updated_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
+        auto_now=True
+    )
 
     class Meta:
         db_table = "organizations_organization"
@@ -81,7 +92,9 @@ class Membership(models.Model):
     defines the user's role within that organization.
     """
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
+        primary_key=True, default=uuid.uuid4, editable=False
+    )
     user: models.ForeignKey[User] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -94,12 +107,14 @@ class Membership(models.Model):
         related_name="memberships",
     )
     organization_id: uuid.UUID
-    role = models.CharField(
+    role: models.CharField[str, str] = models.CharField(
         max_length=20,
         choices=MembershipRole.choices,
         default=MembershipRole.MEMBER,
     )
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
+        auto_now_add=True
+    )
 
     class Meta:
         db_table = "organizations_membership"
