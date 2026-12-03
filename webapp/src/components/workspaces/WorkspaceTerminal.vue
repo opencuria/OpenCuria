@@ -66,7 +66,10 @@ interface TerminalRequest {
 }
 
 /** Start a shell and follow only the events of this start request. */
-function requestTerminal(workspaceId: string, cols: number, rows: number): TerminalRequest {
+function requestTerminal(
+  workspaceId: string,
+  { cols, rows }: { cols: number; rows: number },
+): TerminalRequest {
   // Events can arrive before the start request resolves; keep them by task.
   const early = new Map<string, { terminalId?: string; error?: string }>()
   let taskId: string | null = null
@@ -91,7 +94,7 @@ function requestTerminal(workspaceId: string, cols: number, rows: number): Termi
     } else if (result.terminalId) {
       resolveStarted(result.terminalId)
     } else {
-      rejectStarted(new Error(result.error || 'Failed to start terminal'))
+      rejectStarted(new Error((result.error ?? '') || 'Failed to start terminal'))
     }
   }
 
@@ -263,6 +266,11 @@ function initTerminal(): void {
   resizeObserver.observe(terminalRef.value)
 }
 
+/** The terminal's grid, or the classic 80×24 before it is measured. */
+function terminalSize(): { cols: number; rows: number } {
+  return { cols: terminal?.cols ?? 80, rows: terminal?.rows ?? 24 }
+}
+
 async function connectTerminal(): Promise<void> {
   const current = ++attempt
   request?.abandon()
@@ -275,7 +283,7 @@ async function connectTerminal(): Promise<void> {
     await whenSocketConnected()
     await fitTerminal(true)
     if (current !== attempt) return
-    const own = requestTerminal(props.workspaceId, terminal?.cols ?? 80, terminal?.rows ?? 24)
+    const own = requestTerminal(props.workspaceId, terminalSize())
     request = own
     const id = await own.started
     if (current !== attempt) return
@@ -369,7 +377,7 @@ function cleanup(): void {
 onMounted(() => {
   initTerminal()
   setupSocketListeners()
-  connectTerminal()
+  void connectTerminal()
 })
 
 onBeforeUnmount(() => {
