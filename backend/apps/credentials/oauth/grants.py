@@ -4,11 +4,49 @@ from __future__ import annotations
 
 import uuid
 
-from apps.credentials.models import Credential, McpOAuthAuthorizationState
+from apps.credentials.models import (
+    Credential,
+    CredentialService,
+    McpOAuthAuthorizationState,
+    McpOAuthClientRegistration,
+)
+from apps.organizations.models import Membership
 from apps.organizations.services import OrganizationService
 
 from .metadata import registration_fingerprint, registration_metadata_safe
-from .repositories import McpOAuthRepository
+from .repositories import McpOAuthRepository, NewGrantValues
+
+
+def membership_permits(
+    state: McpOAuthAuthorizationState, membership: Membership | None
+) -> bool:
+    """Whether the member may still finish the authorization *state* started."""
+    if membership is None:
+        return False
+    return not state.organization_credential or membership.role == "admin"
+
+
+def registration_unchanged(
+    state: McpOAuthAuthorizationState,
+    service: CredentialService | None,
+    registration: McpOAuthClientRegistration | None,
+) -> bool:
+    """Whether the service endpoint and client registration are unchanged.
+
+    Both must still be the ones the authorization *state* started with.
+    """
+    if service is None or registration is None:
+        return False
+    if service.credential_type != "mcp_oauth":
+        return False
+    if service.oauth_server_url != state.server_url:
+        return False
+    return registration_metadata_safe(
+        registration,
+        expected_url=state.server_url,
+        expected_issuer=state.issuer,
+        expected_callback=state.redirect_uri,
+    ) and (registration_fingerprint(registration) == state.registration_fingerprint)
 
 
 class OAuthGrantService:
@@ -38,6 +76,20 @@ class OAuthGrantService:
             credential.user_id == state.user_id and credential.organization_id is None
         )
 
+    def reconnect_target_valid(
+        self, state: McpOAuthAuthorizationState, target: Credential | None
+    ) -> bool:
+        """Whether *target* is still the credential the reconnect started for."""
+        if target is None or target.service_id != state.service_id:
+            return False
+        if target.oauth_server_url != state.credential_server_url_snapshot:
+            return False
+        return self.owner_matches_state(
+            state, target
+        ) and self.repository.service_visible_to_org(
+            target.service_id, state.organization_id
+        )
+
     def persist(
         self, *, state: McpOAuthAuthorizationState, encrypted_value: str
     ) -> uuid.UUID:
@@ -50,67 +102,59 @@ class OAuthGrantService:
             membership = self.organizations.get_active_membership(
                 state.user_id, state.organization_id, lock=True
             )
-
             if (
                 service is None
                 or registration is None
-                or membership is None
-                or (state.organization_credential and membership.role != "admin")
-                or service.credential_type != "mcp_oauth"
-                or service.oauth_server_url != state.server_url
+                or not membership_permits(state, membership)
+                or not registration_unchanged(state, service, registration)
                 or not self.repository.service_visible_to_org(
                     state.service_id, state.organization_id
                 )
-                or not registration_metadata_safe(
-                    registration,
-                    expected_url=state.server_url,
-                    expected_issuer=state.issuer,
-                    expected_callback=state.redirect_uri,
-                )
-                or registration_fingerprint(registration)
-                != state.registration_fingerprint
             ):
                 raise ValueError("OAuth service, registration, or membership changed")
             if state.reconnect_existing:
-                target = (
-                    self.repository.get_reconnect_target(state.credential_id, lock=True)
-                    if state.credential_id
-                    else None
-                )
-                if (
-                    target is None
-                    or target.service_id != state.service_id
-                    or target.oauth_server_url != state.credential_server_url_snapshot
-                    or not self.owner_matches_state(state, target)
-                    or not self.repository.service_visible_to_org(
-                        target.service_id, state.organization_id
-                    )
-                ):
-                    raise ValueError("OAuth reconnect target was deleted or changed")
-                self.repository.update_locked_grant(
-                    target,
-                    name=state.credential_name or target.name,
-                    oauth_server_url=state.server_url,
-                    oauth_resource=state.resource,
-                    oauth_registration=registration,
-                    oauth_status="connected",
-                    encrypted_value=encrypted_value,
-                )
-                return target.id
+                return self._reconnect(state, registration, encrypted_value)
             if not self.repository.service_active_for_org(
                 state.service_id, state.organization_id, lock=True
             ):
                 raise ValueError("OAuth service is inactive")
             return self.repository.create_grant(
-                user_id=None if state.organization_credential else state.user_id,
-                organization_id=state.organization_id
-                if state.organization_credential
-                else None,
-                service=service,
-                name=state.credential_name or f"{service.name} OAuth",
-                server_url=state.server_url,
-                resource=state.resource,
-                registration=registration,
-                encrypted_value=encrypted_value,
-                created_by_id=state.user_id,
+                NewGrantValues(
+                    user_id=None if state.organization_credential else state.user_id,
+                    organization_id=(
+                        state.organization_id if state.organization_credential else None
+                    ),
+                    service=service,
+                    name=state.credential_name or f"{service.name} OAuth",
+                    oauth_server_url=state.server_url,
+                    oauth_resource=state.resource,
+                    oauth_registration=registration,
+                    encrypted_value=encrypted_value,
+                    created_by_id=state.user_id,
+                )
             ).id
+
+    def _reconnect(
+        self,
+        state: McpOAuthAuthorizationState,
+        registration: McpOAuthClientRegistration,
+        encrypted_value: str,
+    ) -> uuid.UUID:
+        """Replace the grant of the locked reconnect target."""
+        target = (
+            self.repository.get_reconnect_target(state.credential_id, lock=True)
+            if state.credential_id
+            else None
+        )
+        if target is None or not self.reconnect_target_valid(state, target):
+            raise ValueError("OAuth reconnect target was deleted or changed")
+        self.repository.update_locked_grant(
+            target,
+            name=state.credential_name or target.name,
+            oauth_server_url=state.server_url,
+            oauth_resource=state.resource,
+            oauth_registration=registration,
+            oauth_status="connected",
+            encrypted_value=encrypted_value,
+        )
+        return target.id

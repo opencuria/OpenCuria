@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import asdict, dataclass
 
 from django.db import IntegrityError, transaction
 from django.db.models import F, Q, QuerySet, Value
 from django.db.models.functions import Concat
 from django.utils import timezone
 
+from apps.accounts.models import User
+from apps.credentials.domain import (
+    ProviderSecretBinding,
+    ProviderSecretScope,
+    ServiceDefinition,
+)
 from apps.credentials.enums import SERVER_SIDE_CREDENTIAL_TYPES
 from apps.credentials.models import (
     Credential,
@@ -18,11 +25,45 @@ from apps.credentials.models import (
 from common.exceptions import ConflictError
 
 
+@dataclass(frozen=True)
+class CredentialMaterial:
+    """What a new credential stores: its service, name and encrypted value.
+
+    ``public_key`` is the OpenSSH public key of an ``ssh_key`` credential.
+    """
+
+    service: CredentialService
+    name: str
+    encrypted_value: str
+    public_key: str = ""
+
+
+def _provider_slug(provider: str) -> str:
+    return f"provider-account-{provider}"
+
+
+def _live_binding(binding: ProviderSecretBinding) -> Q:
+    """Match an internal secret bound to the live account of *binding*."""
+    return Q(
+        service__credential_type="provider_secret",
+        service__slug=_provider_slug(binding.provider),
+        service__organization_id=binding.organization_id,
+        organization_id=binding.organization_id if binding.user_id is None else None,
+        user_id=binding.user_id,
+        provider_accounts__id=binding.account_id,
+        provider_accounts__organization_id=binding.organization_id,
+        provider_accounts__user_id=binding.user_id,
+        provider_accounts__provider=binding.provider,
+        provider_accounts__deleted_at__isnull=True,
+    )
+
+
 class CredentialServiceRepository:
     """Data access for global and organization-owned service definitions."""
 
     @staticmethod
     def list_all() -> QuerySet[CredentialService]:
+        """Return every attachable service (internal provider services excluded)."""
         return CredentialService.objects.exclude(credential_type="provider_secret")
 
     @staticmethod
@@ -42,6 +83,7 @@ class CredentialServiceRepository:
 
     @staticmethod
     def get_by_id(service_id: uuid.UUID) -> CredentialService | None:
+        """Return an attachable service by id, or None."""
         return (
             CredentialService.objects.filter(id=service_id)
             .exclude(credential_type="provider_secret")
@@ -52,6 +94,7 @@ class CredentialServiceRepository:
     def get_visible_by_id(
         service_id: uuid.UUID, org_id: uuid.UUID, user_id: int | None = None
     ) -> CredentialService | None:
+        """Return the service if it is visible in the org (and to *user_id*)."""
         return (
             CredentialServiceRepository.list_visible_to_org(org_id, user_id)
             .filter(id=service_id)
@@ -60,10 +103,12 @@ class CredentialServiceRepository:
 
     @staticmethod
     def get_personal_by_slug(slug: str, owner_id: int) -> CredentialService | None:
+        """Return *owner_id*'s personal service with *slug*, or None."""
         return CredentialService.objects.filter(slug=slug, owner_id=owner_id).first()
 
     @staticmethod
     def get_global_by_slug(slug: str) -> CredentialService | None:
+        """Return the global service with *slug*, or None."""
         return (
             CredentialService.objects.exclude(credential_type="provider_secret")
             .filter(slug=slug, organization__isnull=True, owner__isnull=True)
@@ -72,6 +117,7 @@ class CredentialServiceRepository:
 
     @staticmethod
     def get_org_by_slug(slug: str, org_id: uuid.UUID) -> CredentialService | None:
+        """Return the organization's service with *slug*, or None."""
         return (
             CredentialService.objects.exclude(credential_type="provider_secret")
             .filter(slug=slug, organization_id=org_id)
@@ -83,7 +129,7 @@ class CredentialServiceRepository:
         *, organization_id: uuid.UUID, provider: str
     ) -> CredentialService:
         """Create/get the internal provider service without adopting a collision."""
-        slug = f"provider-account-{provider}"
+        slug = _provider_slug(provider)
         try:
             with transaction.atomic():
                 service, _created = CredentialService.objects.get_or_create(
@@ -108,29 +154,14 @@ class CredentialServiceRepository:
 
     @staticmethod
     def create(
+        definition: ServiceDefinition,
         *,
-        name: str,
-        slug: str,
-        description: str,
-        credential_type: str,
-        env_var_name: str,
-        target_path: str,
-        label: str,
         organization_id: uuid.UUID | None = None,
-        oauth_server_url: str = "",
-        owner=None,
+        owner: User | None = None,
     ) -> CredentialService:
+        """Create a global, organization (*organization_id*) or personal service."""
         return CredentialService.objects.create(
-            name=name,
-            slug=slug,
-            description=description,
-            credential_type=credential_type,
-            env_var_name=env_var_name,
-            target_path=target_path,
-            label=label,
-            organization_id=organization_id,
-            oauth_server_url=oauth_server_url,
-            owner=owner,
+            **asdict(definition), organization_id=organization_id, owner=owner
         )
 
 
@@ -139,6 +170,7 @@ class CredentialRepository:
 
     @staticmethod
     def list_for_user_in_org(user_id: int, org_id: uuid.UUID) -> QuerySet[Credential]:
+        """Return the user's personal and the org's credentials of visible services."""
         return (
             Credential.objects.filter(Q(user_id=user_id) | Q(organization_id=org_id))
             .filter(
@@ -195,6 +227,7 @@ class CredentialRepository:
 
     @staticmethod
     def get_by_id(credential_id: uuid.UUID) -> Credential | None:
+        """Return an ordinary credential with its relations, or None."""
         return (
             Credential.objects.filter(id=credential_id)
             .exclude(service__credential_type="provider_secret")
@@ -204,6 +237,7 @@ class CredentialRepository:
 
     @staticmethod
     def list_by_ids(credential_ids: list[uuid.UUID]) -> list[Credential]:
+        """Return the ordinary credentials among *credential_ids*."""
         return list(
             Credential.objects.filter(id__in=credential_ids)
             .exclude(service__credential_type="provider_secret")
@@ -212,18 +246,17 @@ class CredentialRepository:
 
     @staticmethod
     def create_internal_provider_secret(
+        scope: ProviderSecretScope,
         *,
-        organization_id: uuid.UUID,
-        user_id: int | None,
         service: CredentialService,
         name: str,
         encrypted_value: str,
-        created_by,
+        created_by: User | None,
     ) -> Credential:
         """Create a hidden, scope-matched provider secret."""
         return Credential.objects.create(
-            organization_id=organization_id if user_id is None else None,
-            user_id=user_id,
+            organization_id=scope.organization_id if scope.user_id is None else None,
+            user_id=scope.user_id,
             service=service,
             name=name,
             encrypted_value=encrypted_value,
@@ -267,22 +300,17 @@ class CredentialRepository:
 
     @staticmethod
     def get_internal_provider_secret(
-        credential_id: uuid.UUID,
-        *,
-        organization_id: uuid.UUID,
-        user_id: int | None,
-        provider: str,
-        account_id: uuid.UUID,
+        credential_id: uuid.UUID, binding: ProviderSecretBinding
     ) -> Credential | None:
         """Fetch only a secret bound to the exact provider account and scope."""
         return (
             CredentialRepository._bound_provider_secrets()
             .filter(
                 id=credential_id,
-                bound_account_id=account_id,
-                bound_org_id=organization_id,
-                bound_user_id=user_id,
-                bound_provider=provider,
+                bound_account_id=binding.account_id,
+                bound_org_id=binding.organization_id,
+                bound_user_id=binding.user_id,
+                bound_provider=binding.provider,
             )
             .select_related("service")
             .first()
@@ -305,86 +333,39 @@ class CredentialRepository:
 
     @staticmethod
     def reassign_internal_provider_secret(
-        credential_id: uuid.UUID,
-        *,
-        organization_id: uuid.UUID,
-        previous_user_id: int | None,
-        user_id: int | None,
-        provider: str,
-        account_id: uuid.UUID,
+        credential_id: uuid.UUID, binding: ProviderSecretBinding, *, user_id: int | None
     ) -> bool:
-        """Move a bound provider secret to match an account's new scope."""
+        """Move a secret bound to *binding* (the old scope) to *user_id*'s scope."""
         credential = Credential.objects.filter(
-            id=credential_id,
-            service__credential_type="provider_secret",
-            service__slug=f"provider-account-{provider}",
-            service__organization_id=organization_id,
-            organization_id=organization_id if previous_user_id is None else None,
-            user_id=previous_user_id,
-            provider_accounts__id=account_id,
-            provider_accounts__organization_id=organization_id,
-            provider_accounts__user_id=previous_user_id,
-            provider_accounts__provider=provider,
-            provider_accounts__deleted_at__isnull=True,
+            _live_binding(binding), id=credential_id
         ).first()
         if credential is None:
             return False
-        credential.organization_id = organization_id if user_id is None else None
+        credential.organization_id = (
+            binding.organization_id if user_id is None else None
+        )
         credential.user_id = user_id
         credential.save(update_fields=["organization_id", "user_id", "updated_at"])
         return True
 
     @staticmethod
     def update_internal_provider_secret(
-        credential_id: uuid.UUID,
-        encrypted_value: str,
-        *,
-        organization_id: uuid.UUID,
-        user_id: int | None,
-        provider: str,
-        account_id: uuid.UUID,
+        credential_id: uuid.UUID, encrypted_value: str, binding: ProviderSecretBinding
     ) -> bool:
         """Replace encrypted JSON only for a correctly bound provider secret."""
         return (
-            Credential.objects.filter(
-                id=credential_id,
-                service__credential_type="provider_secret",
-                service__slug=f"provider-account-{provider}",
-                service__organization_id=organization_id,
-                organization_id=organization_id if user_id is None else None,
-                user_id=user_id,
-                provider_accounts__id=account_id,
-                provider_accounts__organization_id=organization_id,
-                provider_accounts__user_id=user_id,
-                provider_accounts__provider=provider,
-                provider_accounts__deleted_at__isnull=True,
-            ).update(encrypted_value=encrypted_value, updated_at=timezone.now())
+            Credential.objects.filter(_live_binding(binding), id=credential_id).update(
+                encrypted_value=encrypted_value, updated_at=timezone.now()
+            )
             == 1
         )
 
     @staticmethod
     def delete_internal_provider_secret(
-        credential_id: uuid.UUID,
-        *,
-        organization_id: uuid.UUID,
-        user_id: int | None,
-        provider: str,
-        account_id: uuid.UUID,
+        credential_id: uuid.UUID, binding: ProviderSecretBinding
     ) -> None:
         """Delete one internal secret only through its live owning account."""
-        Credential.objects.filter(
-            id=credential_id,
-            service__credential_type="provider_secret",
-            service__slug=f"provider-account-{provider}",
-            service__organization_id=organization_id,
-            organization_id=organization_id if user_id is None else None,
-            user_id=user_id,
-            provider_accounts__id=account_id,
-            provider_accounts__organization_id=organization_id,
-            provider_accounts__user_id=user_id,
-            provider_accounts__provider=provider,
-            provider_accounts__deleted_at__isnull=True,
-        ).delete()
+        Credential.objects.filter(_live_binding(binding), id=credential_id).delete()
 
     @staticmethod
     def get_many_internal_provider_secrets(
@@ -399,40 +380,17 @@ class CredentialRepository:
         )
 
     @staticmethod
-    def create_personal(
-        *,
-        user,
-        service: CredentialService,
-        name: str,
-        encrypted_value: str,
-        public_key: str = "",
-    ) -> Credential:
-        return Credential.objects.create(
-            user=user,
-            service=service,
-            name=name,
-            encrypted_value=encrypted_value,
-            public_key=public_key,
-            created_by=user,
-        )
+    def create_personal(user: User, material: CredentialMaterial) -> Credential:
+        """Create a personal credential owned (and created) by *user*."""
+        return Credential.objects.create(**asdict(material), user=user, created_by=user)
 
     @staticmethod
     def create_org(
-        *,
-        organization_id: uuid.UUID,
-        service: CredentialService,
-        name: str,
-        encrypted_value: str,
-        public_key: str = "",
-        created_by,
+        organization_id: uuid.UUID, material: CredentialMaterial, *, created_by: User
     ) -> Credential:
+        """Create an organization credential that *created_by* added."""
         return Credential.objects.create(
-            organization_id=organization_id,
-            service=service,
-            name=name,
-            encrypted_value=encrypted_value,
-            public_key=public_key,
-            created_by=created_by,
+            **asdict(material), organization_id=organization_id, created_by=created_by
         )
 
     @staticmethod
@@ -442,6 +400,7 @@ class CredentialRepository:
         name: str | None = None,
         encrypted_value: str | None = None,
     ) -> Credential:
+        """Change the name and/or encrypted value; None keeps a field."""
         fields = ["updated_at"]
         if name is not None:
             credential.name = name
@@ -466,6 +425,7 @@ class CredentialRepository:
     def get_many_by_ids(
         credential_ids: list[uuid.UUID], *, org_id: uuid.UUID, user_id: int
     ) -> list[Credential]:
+        """Return the org's and *user_id*'s ordinary credentials among the ids."""
         return list(
             Credential.objects.filter(id__in=credential_ids)
             .filter(Q(organization_id=org_id) | Q(user_id=user_id))
@@ -479,6 +439,7 @@ class OrgCredentialServiceActivationRepository:
 
     @staticmethod
     def activated_service_ids(org_id: uuid.UUID) -> set[uuid.UUID]:
+        """Return the ids of the services the organization activated."""
         return set(
             OrgCredentialServiceActivation.objects.filter(
                 organization_id=org_id
@@ -487,6 +448,7 @@ class OrgCredentialServiceActivationRepository:
 
     @staticmethod
     def ensure_activated(org_id: uuid.UUID, service_ids: list[uuid.UUID]) -> None:
+        """Activate the services for the organization (idempotent)."""
         if service_ids:
             OrgCredentialServiceActivation.objects.bulk_create(
                 [
@@ -512,6 +474,7 @@ class OrgCredentialServiceActivationRepository:
 
     @staticmethod
     def deactivate(org_id: uuid.UUID, service_id: uuid.UUID) -> None:
+        """Deactivate the service for the organization."""
         OrgCredentialServiceActivation.objects.filter(
             organization_id=org_id, credential_service_id=service_id
         ).delete()

@@ -16,28 +16,14 @@ from apps.credentials.models import (
     CredentialService,
     McpOAuthAuthorizationState,
 )
+from apps.credentials.tests.mcp_oauth_support import use_local_callback
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins.models import Plugin, PluginCredentialRequirement, PluginMcpServer
 from common.utils import decrypt_value
 
 
-@pytest.mark.django_db
-def test_connect_sets_binding_cookie_then_callback_redirects_only_to_frontend_result(
-    settings, monkeypatch
-):
-    frontend = "http://127.0.0.1:8080/?settings=credentials"
-    callback_url = "http://127.0.0.1:8000/api/v1/mcp-oauth/callback/"
-    settings.DEBUG = True
-    settings.MCP_OAUTH_CALLBACK_URL = callback_url
-    settings.MCP_OAUTH_FRONTEND_RETURN_URL = frontend
-
-    user = create_user(email="oauth-callback@test.local", password="secret")
-    organization = Organization.objects.create(
-        name="OAuth callback org", slug="oauth-callback-org"
-    )
-    Membership.objects.create(
-        user=user, organization=organization, role=MembershipRole.ADMIN
-    )
+def _oauth_plugin_service(organization: Organization) -> CredentialService:
+    """An activated MCP OAuth service an organization plugin requires."""
     plugin = Plugin.objects.create(
         name="OAuth callback plugin",
         slug="oauth-callback-plugin",
@@ -70,7 +56,11 @@ def test_connect_sets_binding_cookie_then_callback_redirects_only_to_frontend_re
         credential_service=service,
         required=True,
     )
+    return service
 
+
+def _fake_provider_registering_clients(monkeypatch) -> None:
+    """Skip discovery and DNS; the flow registers a real client row."""
     monkeypatch.setattr(
         "apps.credentials.oauth.flow.discover",
         lambda _url: (
@@ -84,7 +74,7 @@ def test_connect_sets_binding_cookie_then_callback_redirects_only_to_frontend_re
         ),
     )
 
-    def registration(_server_url, callback, _protected, metadata):
+    def registration(_server_url, callback, metadata):
         from apps.credentials.models import McpOAuthClientRegistration
 
         return McpOAuthClientRegistration.objects.create(
@@ -102,6 +92,49 @@ def test_connect_sets_binding_cookie_then_callback_redirects_only_to_frontend_re
         "apps.credentials.oauth.transport.validate_endpoint",
         lambda url, **_kwargs: (url, ("93.184.216.34",)),
     )
+
+
+def _connect(client, user, organization, service) -> tuple[str, str, str]:
+    """Start the flow; return the binding cookie's name and value and the state."""
+    token = DjangoJWTBackend().generate_tokens(user).access_token
+    response = client.post(
+        f"/api/v1/credential-services/{service.id}/oauth/connect/",
+        data=json.dumps({"name": "OAuth"}),
+        content_type="application/json",
+        HTTP_AUTHORIZATION=f"Bearer {token}",
+        HTTP_X_ORGANIZATION_ID=str(organization.id),
+        HTTP_HOST="127.0.0.1:8000",
+    )
+    assert response.status_code == 200, response.content
+    oauth_cookies = [name for name in response.cookies if name.startswith("mcp_oauth_")]
+    assert len(oauth_cookies) == 1
+    cookie = response.cookies[oauth_cookies[0]]
+    assert cookie["httponly"] is True
+    assert cookie["samesite"] == "Lax"
+    assert cookie["path"] == "/api/v1/mcp-oauth/callback/"
+    raw_state = parse_qs(urlparse(response.json()["authorization_url"]).query)["state"][
+        0
+    ]
+    assert raw_state not in McpOAuthAuthorizationState.objects.get().state_hash
+    return oauth_cookies[0], cookie.value, raw_state
+
+
+@pytest.mark.django_db
+def test_connect_sets_binding_cookie_then_callback_redirects_only_to_frontend_result(
+    settings, monkeypatch
+):
+    frontend = "http://127.0.0.1:8080/?settings=credentials"
+    use_local_callback(settings)
+    user = create_user(email="oauth-callback@test.local", password="secret")
+    organization = Organization.objects.create(
+        name="OAuth callback org", slug="oauth-callback-org"
+    )
+    Membership.objects.create(
+        user=user, organization=organization, role=MembershipRole.ADMIN
+    )
+    service = _oauth_plugin_service(organization)
+
+    _fake_provider_registering_clients(monkeypatch)
     token_exchange_calls = []
 
     def exchange_token(*_args, **_kwargs):
@@ -115,34 +148,10 @@ def test_connect_sets_binding_cookie_then_callback_redirects_only_to_frontend_re
     monkeypatch.setattr("apps.credentials.oauth.tokens.post_token", exchange_token)
 
     client = Client()
-    token = DjangoJWTBackend().generate_tokens(user).access_token
-    response = client.post(
-        f"/api/v1/credential-services/{service.id}/oauth/connect/",
-        data=json.dumps({"name": "OAuth"}),
-        content_type="application/json",
-        HTTP_AUTHORIZATION=f"Bearer {token}",
-        HTTP_X_ORGANIZATION_ID=str(organization.id),
-        HTTP_HOST="127.0.0.1:8000",
-    )
-    assert response.status_code == 200, response.content
-    oauth_cookies = [name for name in response.cookies if name.startswith("mcp_oauth_")]
-    assert len(oauth_cookies) == 1
-    cookie_name = oauth_cookies[0]
-    cookie = response.cookies[cookie_name]
-    assert cookie["httponly"] is True
-    assert cookie["samesite"] == "Lax"
-    assert cookie["path"] == "/api/v1/mcp-oauth/callback/"
-
-    authorization_params = parse_qs(
-        urlparse(response.json()["authorization_url"]).query
-    )
-    raw_state = authorization_params["state"][0]
-    state_row = McpOAuthAuthorizationState.objects.get()
-    assert raw_state not in state_row.state_hash
-
+    cookie_name, binding, raw_state = _connect(client, user, organization, service)
     callback_response = client.get(
         f"/api/v1/mcp-oauth/callback/?code=provider-secret-code&state={raw_state}",
-        HTTP_COOKIE=f"{cookie_name}={cookie.value}",
+        HTTP_COOKIE=f"{cookie_name}={binding}",
         HTTP_HOST="127.0.0.1:8000",
     )
     assert callback_response.status_code == 302

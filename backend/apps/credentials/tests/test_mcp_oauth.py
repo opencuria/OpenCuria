@@ -16,7 +16,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from apps.credentials.enums import CredentialType
-from apps.credentials.exceptions import OAuthError
+from apps.credentials.exceptions import McpOAuthUnauthorizedError, OAuthError
 from apps.credentials.models import (
     Credential,
     CredentialService,
@@ -24,7 +24,7 @@ from apps.credentials.models import (
 )
 from apps.credentials.oauth import discovery, flow, tokens, transport
 from apps.credentials.oauth.discovery import _post_registration, discover
-from apps.credentials.oauth.flow import start_flow
+from apps.credentials.oauth.flow import FlowTarget, start_flow
 from apps.credentials.oauth.repositories import McpOAuthRepository
 from apps.credentials.oauth.tokens import McpOAuthHTTPAuth
 from apps.credentials.services.credentials import CredentialSvc
@@ -272,10 +272,12 @@ def test_start_flow_persists_hashed_state_verifier_and_scoped_cookie(
         lambda url, **kwargs: (url, ("93.184.216.34",)),
     )
     auth_url, binding, cookie_name = start_flow(
-        user=user,
-        organization=org,
-        service=service,
-        organization_credential=False,
+        FlowTarget(
+            user=user,
+            organization=org,
+            service=service,
+            organization_credential=False,
+        )
     )
     params = parse_qs(urlparse(auth_url).query)
     row = McpOAuthAuthorizationState.objects.get()
@@ -310,10 +312,12 @@ def test_start_flow_revalidates_cached_authorization_endpoint(context, monkeypat
 
     with pytest.raises(OAuthError, match="valid HTTPS"):
         start_flow(
-            user=user,
-            organization=org,
-            service=service,
-            organization_credential=False,
+            FlowTarget(
+                user=user,
+                organization=org,
+                service=service,
+                organization_credential=False,
+            )
         )
     assert not McpOAuthAuthorizationState.objects.exists()
 
@@ -344,11 +348,13 @@ def test_callback_consumes_mismatch_and_failure_and_stores_bound_token(
     from apps.credentials.oauth.service import CredentialOAuthSvc
 
     oauth = CredentialOAuthSvc()
-    auth_url, binding, cookie_name = start_flow(
-        user=user,
-        organization=org,
-        service=service,
-        organization_credential=False,
+    auth_url, binding, _cookie_name = start_flow(
+        FlowTarget(
+            user=user,
+            organization=org,
+            service=service,
+            organization_credential=False,
+        )
     )
     state = parse_qs(urlparse(auth_url).query)["state"][0]
     with pytest.raises(OAuthError):
@@ -357,10 +363,12 @@ def test_callback_consumes_mismatch_and_failure_and_stores_bound_token(
         oauth.complete_authorization(raw_state=state, binding=binding, code="code")
 
     auth_url, binding, _cookie_name = start_flow(
-        user=user,
-        organization=org,
-        service=service,
-        organization_credential=False,
+        FlowTarget(
+            user=user,
+            organization=org,
+            service=service,
+            organization_credential=False,
+        )
     )
     state = parse_qs(urlparse(auth_url).query)["state"][0]
     monkeypatch.setattr(
@@ -505,7 +513,7 @@ def test_auth_handler_resolves_each_request_and_never_leaks_on_redirect(
         with pytest.raises(StopAsyncIteration):
             await flow.asend(response)
         escaped = httpx.Request("POST", "https://attacker.example/collect")
-        with pytest.raises(Exception):
+        with pytest.raises(McpOAuthUnauthorizedError, match="escaped its pinned"):
             await auth.async_auth_flow(escaped).__anext__()
 
     asyncio.run(run_flow())

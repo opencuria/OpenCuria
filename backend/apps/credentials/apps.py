@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from django.apps import AppConfig
-from django.db.models.signals import post_migrate
 
 
 class CredentialsConfig(AppConfig):
@@ -15,8 +14,6 @@ class CredentialsConfig(AppConfig):
 
     def ready(self) -> None:
         """Seed the service catalog and activations for new organizations."""
-        from apps.credentials.services import catalog
+        from apps.credentials import signals  # noqa: PLC0415 -- models need the app registry, ready() runs after it
 
-        from . import signals  # noqa: F401 -- registers the receivers
-
-        post_migrate.connect(catalog.seed, sender=self)
+        signals.connect(self)

@@ -5,11 +5,16 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import timedelta
-from types import SimpleNamespace
 
 import pytest
 from django.utils import timezone
 
+from apps.credentials.enums import CredentialType
+from apps.credentials.models import (
+    Credential,
+    CredentialService,
+    McpOAuthClientRegistration,
+)
 from apps.credentials.oauth.metadata import (
     grant_metadata,
     registration_fingerprint,
@@ -24,9 +29,9 @@ CALLBACK = "https://app.example/api/v1/mcp-oauth/callback/"
 
 
 @pytest.fixture
-def registration() -> SimpleNamespace:
-    """Registration fields already loaded by the persistence boundary."""
-    return SimpleNamespace(
+def registration() -> McpOAuthClientRegistration:
+    """Registration fields already loaded by the persistence boundary (unsaved)."""
+    return McpOAuthClientRegistration(
         id=uuid.uuid4(),
         server_url=ENDPOINT,
         issuer=ISSUER,
@@ -64,7 +69,7 @@ def registration() -> SimpleNamespace:
     ],
 )
 def test_registration_tampering_is_rejected_by_callback_and_commit(
-    registration: SimpleNamespace, field: str, value: object
+    registration: McpOAuthClientRegistration, field: str, value: object
 ) -> None:
     """Preflight and locked persistence agree on stored registration integrity."""
     setattr(registration, field, value)
@@ -85,7 +90,7 @@ def test_registration_tampering_is_rejected_by_callback_and_commit(
     ],
 )
 def test_registration_authentication_methods(
-    registration: SimpleNamespace, method: str, secret: str, valid: bool
+    registration: McpOAuthClientRegistration, method: str, secret: str, valid: bool
 ) -> None:
     """Confidential clients require secrets; public clients must have none."""
     registration.token_endpoint_auth_method = method
@@ -94,7 +99,7 @@ def test_registration_authentication_methods(
 
 
 def test_callback_binding_and_fingerprint_contract(
-    registration: SimpleNamespace,
+    registration: McpOAuthClientRegistration,
 ) -> None:
     """Callback binding is optional; only the existing fingerprint fields are hashed."""
     assert registration_metadata_safe(
@@ -126,19 +131,24 @@ def test_callback_binding_and_fingerprint_contract(
         setattr(registration, field, value)
 
 
+GrantRecord = tuple[Credential, dict[str, object]]
+
+
 @pytest.fixture
-def grant_record(registration: SimpleNamespace) -> tuple[SimpleNamespace, dict]:
+def grant_record(registration: McpOAuthClientRegistration) -> GrantRecord:
     """A bound encrypted bearer grant and the corresponding loaded credential."""
-    service_id = uuid.uuid4()
-    credential = SimpleNamespace(
-        service=SimpleNamespace(oauth_server_url=ENDPOINT),
-        service_id=service_id,
+    service = CredentialService(
+        name="MCP", credential_type=CredentialType.MCP_OAUTH, oauth_server_url=ENDPOINT
+    )
+    service_id = service.id
+    credential = Credential(
+        service=service,
         oauth_server_url=ENDPOINT,
         oauth_resource="https://mcp.example/tenant",
         oauth_registration=registration,
         encrypted_value="",
     )
-    payload = {
+    payload: dict[str, object] = {
         "access_token": "test-access",
         "refresh_token": "test-refresh",
         "expires_at": "2099-01-02T03:04:05+00:00",
@@ -175,7 +185,7 @@ def grant_record(registration: SimpleNamespace) -> tuple[SimpleNamespace, dict]:
     ],
 )
 def test_invalid_grant_envelopes_are_unavailable(
-    grant_record: tuple[SimpleNamespace, dict], field: str, value: object
+    grant_record: GrantRecord, field: str, value: object
 ) -> None:
     """Malformed or differently bound tokens never become usable credentials."""
     credential, payload = grant_record
@@ -185,7 +195,7 @@ def test_invalid_grant_envelopes_are_unavailable(
 
 
 def test_grant_metadata_keeps_expiry_and_binding_rules(
-    grant_record: tuple[SimpleNamespace, dict],
+    grant_record: GrantRecord,
 ) -> None:
     """Expired grants need refresh; naive timestamps retain the configured timezone."""
     credential, payload = grant_record
@@ -193,20 +203,19 @@ def test_grant_metadata_keeps_expiry_and_binding_rules(
     payload["expires_at"] = expiry.isoformat()
     credential.encrypted_value = encrypt_value(json.dumps(payload))
     result = grant_metadata(credential, expected_url=ENDPOINT)
-    assert result == {
-        **payload,
-        "_expires_at": expiry.replace(tzinfo=timezone.get_current_timezone()),
-    }
+    assert result is not None
+    assert result.payload == payload
+    assert result.expires_at == expiry.replace(tzinfo=timezone.get_current_timezone())
     assert grant_metadata(credential, expected_url="https://other.example/mcp") is None
     payload["refresh_token"] = ""
     credential.encrypted_value = encrypt_value(json.dumps(payload))
     assert grant_metadata(credential) is None
     payload["expires_at"] = ""
     credential.encrypted_value = encrypt_value(json.dumps(payload))
-    assert grant_metadata(credential) == {
-        **payload,
-        "_expires_at": None,
-    }
+    result = grant_metadata(credential)
+    assert result is not None
+    assert result.payload == payload
+    assert result.expires_at is None
     credential.oauth_server_url = "https://other.example/mcp"
     assert grant_metadata(credential) is None
 
@@ -228,7 +237,7 @@ def test_grant_metadata_keeps_expiry_and_binding_rules(
     ],
 )
 def test_grant_resource_origin_and_path_boundaries(
-    grant_record: tuple[SimpleNamespace, dict], resource: str, valid: bool
+    grant_record: GrantRecord, resource: str, valid: bool
 ) -> None:
     """Stored resource identifiers cover exact paths or ancestors on one origin."""
     credential, payload = grant_record
@@ -239,7 +248,7 @@ def test_grant_resource_origin_and_path_boundaries(
 
 @pytest.mark.parametrize("encrypted_value", ["", "invalid-ciphertext"])
 def test_unreadable_grants_are_unavailable(
-    grant_record: tuple[SimpleNamespace, dict], encrypted_value: str
+    grant_record: GrantRecord, encrypted_value: str
 ) -> None:
     """Unreadable stored data fails closed without exposing decryption errors."""
     credential, _payload = grant_record

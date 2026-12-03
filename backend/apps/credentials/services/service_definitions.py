@@ -4,17 +4,24 @@ from __future__ import annotations
 
 import re
 import uuid
+from dataclasses import replace
 from pathlib import PurePosixPath
 
+from django.db.models import QuerySet
 from django.utils.text import slugify
 
+from apps.accounts.models import User
+from apps.credentials.domain import ServiceDefinition
 from apps.credentials.enums import CredentialType
+from apps.credentials.models import CredentialService
 from apps.credentials.oauth.metadata import validate_oauth_server_url
 from apps.credentials.repositories.credentials import (
     CredentialServiceRepository,
     OrgCredentialServiceActivationRepository,
 )
 from common.exceptions import NotFoundError
+
+_ENV_VAR = re.compile(r"[A-Z_][A-Z0-9_]*")
 
 
 class CredentialServiceSvc:
@@ -23,24 +30,30 @@ class CredentialServiceSvc:
     def __init__(self) -> None:
         self.services = CredentialServiceRepository
 
-    def list_services(self, *, org_id: uuid.UUID | None = None, user=None):
+    def list_services(
+        self, *, org_id: uuid.UUID | None = None, user: User | None = None
+    ) -> QuerySet[CredentialService]:
         """Return visible credential service definitions, including OAuth.
 
         With *user*, their personal services are included.
         """
-        return (
-            self.services.list_all()
-            if org_id is None
-            else self.services.list_visible_to_org(org_id, getattr(user, "id", None))
+        if org_id is None:
+            return self.services.list_all()
+        return self.services.list_visible_to_org(
+            org_id, None if user is None else user.id
         )
 
     def get_service(
-        self, service_id: uuid.UUID, *, org_id: uuid.UUID | None = None, user=None
-    ):
+        self,
+        service_id: uuid.UUID,
+        *,
+        org_id: uuid.UUID | None = None,
+        user: User | None = None,
+    ) -> CredentialService:
         """Return a single credential service or raise."""
         if org_id is not None:
             svc = self.services.get_visible_by_id(
-                service_id, org_id, getattr(user, "id", None)
+                service_id, org_id, None if user is None else user.id
             )
         else:
             svc = self.services.get_by_id(service_id)
@@ -53,10 +66,10 @@ class CredentialServiceSvc:
         *,
         name: str,
         env_var_name: str,
-        owner=None,
+        owner: User | None = None,
         organization_id: uuid.UUID | None = None,
         description: str = "",
-    ):
+    ) -> CredentialService:
         """Create a plain secret (``env``) service for a plugin.
 
         Personal (*owner*) or organization services; organization services
@@ -68,20 +81,16 @@ class CredentialServiceSvc:
             env = f"SECRET_{env}".rstrip("_")
         base = slugify(name) or slugify(env) or "secret"
         slug, index = base[:240], 2
-        while (
-            self.services.get_personal_by_slug(slug, owner.id)
-            if owner is not None
-            else self.services.get_org_by_slug(slug, organization_id)
-        ):
+        while self._slug_taken(slug, owner=owner, organization_id=organization_id):
             slug, index = f"{base[:236]}-{index}", index + 1
         service = self.services.create(
-            name=name.strip()[:255] or env,
-            slug=slug,
-            description=description.strip(),
-            credential_type=CredentialType.ENV,
-            env_var_name=env,
-            target_path="",
-            label="",
+            ServiceDefinition(
+                name=name.strip()[:255] or env,
+                slug=slug,
+                description=description.strip(),
+                credential_type=CredentialType.ENV,
+                env_var_name=env,
+            ),
             organization_id=None if owner is not None else organization_id,
             owner=owner,
         )
@@ -91,94 +100,84 @@ class CredentialServiceSvc:
             )
         return service
 
+    def _slug_taken(
+        self, slug: str, *, owner: User | None, organization_id: uuid.UUID | None
+    ) -> bool:
+        """Whether the scope of a new service already uses *slug*.
+
+        The scope is personal (*owner*), the organization, or else global.
+        """
+        if owner is not None:
+            return self.services.get_personal_by_slug(slug, owner.id) is not None
+        if organization_id is None:
+            return self.services.get_global_by_slug(slug) is not None
+        return self.services.get_org_by_slug(slug, organization_id) is not None
+
     def create_service(
-        self,
-        *,
-        name: str,
-        slug: str,
-        description: str,
-        credential_type: str,
-        env_var_name: str,
-        target_path: str,
-        label: str,
-        organization_id: uuid.UUID | None = None,
-        oauth_server_url: str = "",
-    ):
+        self, definition: ServiceDefinition, *, organization_id: uuid.UUID | None = None
+    ) -> CredentialService:
         """Create a credential service with validation.
 
         Global services (organization_id None) enforce a globally unique
         slug; org-owned services enforce uniqueness per org + slug.
         """
-        name = name.strip()
+        name = definition.name.strip()
         if not name:
             raise ValueError("Name is required")
-
-        normalized_slug = slugify(slug.strip() if slug.strip() else name)
-        if not normalized_slug:
+        slug = slugify(definition.slug.strip() or name)
+        if not slug:
             raise ValueError("Slug cannot be empty")
-        if organization_id is None:
-            if self.services.get_global_by_slug(normalized_slug):
-                raise ValueError(
-                    f"Credential service slug '{normalized_slug}' already exists"
-                )
-        elif self.services.get_org_by_slug(normalized_slug, organization_id):
-            raise ValueError(
-                f"Credential service slug '{normalized_slug}' already exists "
-                "in this organization"
-            )
+        if self._slug_taken(slug, owner=None, organization_id=organization_id):
+            suffix = "" if organization_id is None else " in this organization"
+            raise ValueError(f"Credential service slug '{slug}' already exists{suffix}")
+        injection = self._validated_injection(definition)
+        return self.services.create(
+            replace(
+                injection,
+                name=name,
+                slug=slug,
+                description=definition.description.strip(),
+                label=definition.label.strip(),
+            ),
+            organization_id=organization_id,
+        )
 
+    def _validated_injection(self, definition: ServiceDefinition) -> ServiceDefinition:
+        """Return *definition* with only the injection field its type uses.
+
+        Raises:
+            ValueError: The type is unknown or its injection field is invalid.
+        """
+        credential_type = definition.credential_type
         if (
             credential_type not in CredentialType.values
             or credential_type == CredentialType.PROVIDER_SECRET
         ):
             raise ValueError("Invalid credential type")
+        bare = replace(definition, env_var_name="", target_path="", oauth_server_url="")
         if credential_type == CredentialType.MCP_OAUTH:
-            cleaned_server_url = validate_oauth_server_url(oauth_server_url)
-            cleaned_env = ""
-            cleaned_target_path = ""
-            return self.services.create(
-                name=name,
-                slug=normalized_slug,
-                description=description.strip(),
-                credential_type=credential_type,
-                env_var_name=cleaned_env,
-                target_path=cleaned_target_path,
-                label=label.strip(),
-                organization_id=organization_id,
-                oauth_server_url=cleaned_server_url,
+            return replace(
+                bare,
+                oauth_server_url=validate_oauth_server_url(definition.oauth_server_url),
             )
-
-        if oauth_server_url.strip():
+        if definition.oauth_server_url.strip():
             raise ValueError("oauth_server_url is only valid for MCP OAuth services")
-        cleaned_env = env_var_name.strip().upper()
-        cleaned_target_path = target_path.strip()
         if credential_type == CredentialType.ENV:
-            if not cleaned_env:
+            env = definition.env_var_name.strip().upper()
+            if not env:
                 raise ValueError("env_var_name is required for env credentials")
-            if not re.fullmatch(r"[A-Z_][A-Z0-9_]*", cleaned_env):
+            if not _ENV_VAR.fullmatch(env):
                 raise ValueError(
                     "env_var_name must be a valid environment variable name"
                 )
-            cleaned_target_path = ""
-        elif credential_type == CredentialType.FILE:
-            cleaned_env = ""
-            if not cleaned_target_path:
+            return replace(bare, env_var_name=env)
+        if credential_type == CredentialType.FILE:
+            target_path = definition.target_path.strip()
+            if not target_path:
                 raise ValueError("target_path is required for file credentials")
-            self._validate_target_path(cleaned_target_path)
-        else:
-            cleaned_env = ""
-            cleaned_target_path = ""
-
-        return self.services.create(
-            name=name,
-            slug=normalized_slug,
-            description=description.strip(),
-            credential_type=credential_type,
-            env_var_name=cleaned_env,
-            target_path=cleaned_target_path,
-            label=label.strip(),
-            organization_id=organization_id,
-        )
+            self._validate_target_path(target_path)
+            return replace(bare, target_path=target_path)
+        return bare
 
     def _validate_target_path(self, target_path: str) -> None:
         """Validate a workspace file target path."""
@@ -219,7 +218,9 @@ class OrgCredentialServiceActivationSvc:
         """Activate all global services, including OAuth services (idempotent)."""
         self.activations.activate_all_global(org_id)
 
-    def set_activation(self, *, org_id: uuid.UUID, service, active: bool) -> bool:
+    def set_activation(
+        self, *, org_id: uuid.UUID, service: CredentialService, active: bool
+    ) -> bool:
         """Activate or deactivate a service for the org and return the new state.
 
         Activation gates new credentials of the service; existing credentials

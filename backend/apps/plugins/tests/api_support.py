@@ -9,6 +9,8 @@ from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.accounts.tests.factories import create_user
+from apps.credentials.domain import ServiceDefinition
+from apps.credentials.enums import CredentialType
 from apps.credentials.services.credentials import CredentialSvc
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.models.runners import Runner
@@ -84,15 +86,17 @@ def prepare_plugin_dependencies(body: dict, headers: dict) -> dict:
                 servers[item["key"]]["url"] if credential_type == "mcp_oauth" else ""
             )
             service = CredentialServiceSvc().create_service(
-                name=nested.get("name") or item["key"],
-                slug=nested.get("slug") or nested.get("name") or item["key"],
-                description=nested.get("description", ""),
-                credential_type=credential_type,
-                env_var_name=nested.get("env_var_name", ""),
-                target_path=nested.get("target_path", ""),
-                label=nested.get("label", ""),
+                ServiceDefinition(
+                    name=nested.get("name") or item["key"],
+                    slug=nested.get("slug") or nested.get("name") or item["key"],
+                    description=nested.get("description", ""),
+                    credential_type=CredentialType(credential_type),
+                    env_var_name=nested.get("env_var_name", ""),
+                    target_path=nested.get("target_path", ""),
+                    label=nested.get("label", ""),
+                    oauth_server_url=endpoint,
+                ),
                 organization_id=org_id,
-                oauth_server_url=endpoint,
             )
             OrgCredentialServiceActivationSvc().set_activation(
                 org_id=org_id, service=service, active=True

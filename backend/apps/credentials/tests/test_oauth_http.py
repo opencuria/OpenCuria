@@ -7,10 +7,12 @@ import threading
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock
 
 import httpx
 import pytest
+from typing_extensions import override
 
 from apps.credentials.exceptions import OAuthError
 from apps.credentials.oauth import transport
@@ -26,7 +28,7 @@ def http_boundary(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     handler = MagicMock()
     client_class = httpx.Client
 
-    def make_client(**kwargs: object) -> httpx.Client:
+    def make_client(**kwargs: Any) -> httpx.Client:
         handler.client = client_class(**kwargs)
         return handler.client
 
@@ -103,7 +105,7 @@ def test_network_errors_are_sanitized_and_client_is_closed(
     http_boundary: MagicMock,
 ) -> None:
     http_boundary.side_effect = RuntimeError("secret transport detail")
-    with pytest.raises(OAuthError, match="^OAuth endpoint request failed$") as error:
+    with pytest.raises(OAuthError, match=r"^OAuth endpoint request failed$") as error:
         transport.request("GET", "https://auth.example/metadata")
     assert error.value.__suppress_context__
     assert http_boundary.client.is_closed
@@ -167,7 +169,8 @@ def test_pinned_request_uses_checked_ip_and_disables_redirects(
             self.send_header("Location", "https://127.0.0.1/collect")
             self.end_headers()
 
-        def log_message(self, *_args: object) -> None:
+        @override
+        def log_message(self, format: str, *args: object) -> None:
             return
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

@@ -21,3 +21,33 @@ def create_registration(server, **kwargs):
         defaults=defaults,
     )
     return registration
+
+
+def use_local_callback(settings):
+    """Serve the OAuth callback and frontend over loopback HTTP (DEBUG)."""
+    settings.DEBUG = True
+    settings.MCP_OAUTH_CALLBACK_URL = "http://127.0.0.1:8000/api/v1/mcp-oauth/callback/"
+    settings.MCP_OAUTH_FRONTEND_RETURN_URL = (
+        "http://127.0.0.1:8080/?settings=credentials"
+    )
+
+
+def fake_provider(
+    monkeypatch, registration, *, resource="https://mcp.example", challenge_scope=""
+):
+    """Skip discovery, client registration and DNS; flows use *registration*."""
+    monkeypatch.setattr(
+        "apps.credentials.oauth.flow.discover",
+        lambda url: (
+            {"_challenge_scope": challenge_scope},
+            {"issuer": registration.issuer},
+            resource,
+        ),
+    )
+    monkeypatch.setattr(
+        "apps.credentials.oauth.flow.register_client", lambda *args: registration
+    )
+    monkeypatch.setattr(
+        "apps.credentials.oauth.transport.validate_endpoint",
+        lambda url, **kwargs: (url, ("93.184.216.34",)),
+    )

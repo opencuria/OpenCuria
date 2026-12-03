@@ -14,6 +14,7 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.accounts.tests.factories import create_user
+from apps.credentials.domain import ProviderSecretBinding, ProviderSecretScope
 from apps.credentials.models import CredentialService
 from apps.credentials.services.provider_secrets import ProviderSecretService
 from apps.harness.models.provider_accounts import ProviderConnection, ProviderSelection
@@ -37,9 +38,7 @@ def _account(
 ) -> ProviderConnection:
     """Create a correctly scoped synthetic account with an encrypted secret."""
     secret = ProviderSecretService().create_provider_secret(
-        organization_id=org.id,
-        user_id=None if shared else user.id,
-        provider=provider,
+        ProviderSecretScope(org.id, None if shared else user.id, provider),
         name="Synthetic account",
         value={"api_key": "sk-private-do-not-disclose"},
         created_by=user,
@@ -164,10 +163,9 @@ def test_single_and_batch_secrets_reject_malformed_bindings(
     with pytest.raises(NotFoundError):
         ProviderSecretService().get_provider_secret(
             account.credential_id,
-            organization_id=account.organization_id,
-            user_id=account.user_id,
-            provider=account.provider,
-            account_id=account.id,
+            ProviderSecretBinding(
+                account.organization_id, account.user_id, account.provider, account.id
+            ),
         )
     assert (
         ProviderSecretService().get_provider_secrets(

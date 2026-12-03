@@ -133,7 +133,7 @@ class WorkspacePluginService:
                     requirement.credential_service.oauth_server_url == server.url
                     and any(
                         candidate.oauth_server_url == server.url
-                        and oauth_credential_status(candidate)["connected"]
+                        and oauth_credential_status(candidate).connected
                         for candidate in candidates
                     )
                     for server in servers

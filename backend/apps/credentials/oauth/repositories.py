@@ -5,11 +5,15 @@ from __future__ import annotations
 import hmac
 import uuid
 from contextlib import AbstractContextManager
+from datetime import datetime
+from typing import TypedDict, TypeVar, Unpack
 
-from django.db import connection, transaction
+from django.db import connection, models, transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
+from pydantic import JsonValue
 
+from apps.accounts.models import User
 from apps.credentials.models import (
     Credential,
     CredentialService,
@@ -18,9 +22,76 @@ from apps.credentials.models import (
     OrgCredentialServiceActivation,
 )
 from apps.credentials.repositories.credentials import CredentialServiceRepository
+from apps.organizations.models import Organization
+
+_M = TypeVar("_M", bound=models.Model)
 
 
-def _lock_queryset_self(query: QuerySet) -> QuerySet:
+class RegistrationValues(TypedDict):
+    """A dynamic client registration of one MCP endpoint, callback and issuer."""
+
+    server_url: str
+    callback_url: str
+    issuer: str
+    client_id: str
+    encrypted_client_secret: str
+    authorization_endpoint: str
+    token_endpoint: str
+    registration_endpoint: str
+    token_endpoint_auth_method: str
+    scopes_supported: JsonValue
+
+
+class AuthorizationStateValues(TypedDict):
+    """A pending browser authorization; state and verifier stay hashed/encrypted."""
+
+    state_hash: str
+    browser_binding_hash: str
+    encrypted_code_verifier: str
+    user: User
+    organization: Organization
+    service: CredentialService
+    credential: Credential | None
+    credential_name: str
+    credential_server_url_snapshot: str
+    reconnect_existing: bool
+    registration_fingerprint: str
+    server_url: str
+    resource: str
+    issuer: str
+    registration: McpOAuthClientRegistration
+    organization_credential: bool
+    redirect_uri: str
+    scope: str
+    expires_at: datetime
+
+
+class NewGrantValues(TypedDict):
+    """A new service-bound grant; exactly one of the owner ids is set."""
+
+    user_id: int | None
+    organization_id: uuid.UUID | None
+    service: CredentialService
+    name: str
+    oauth_server_url: str
+    oauth_resource: str
+    oauth_registration: McpOAuthClientRegistration
+    encrypted_value: str
+    created_by_id: int
+
+
+class GrantFields(TypedDict, total=False):
+    """Credential columns a grant write may change."""
+
+    name: str
+    oauth_server_url: str
+    oauth_resource: str
+    oauth_registration: McpOAuthClientRegistration
+    oauth_status: str
+    encrypted_value: str
+
+
+def _lock_queryset_self(query: QuerySet[_M]) -> QuerySet[_M]:
     """Lock only the queried row when joined nullable relations are present."""
     if connection.features.has_select_for_update_of:
         return query.select_for_update(of=("self",))
@@ -36,47 +107,61 @@ class McpOAuthRepository:
         return transaction.atomic()
 
     @staticmethod
-    def get_service(service_id: uuid.UUID, *, lock: bool = False):
+    def get_service(
+        service_id: uuid.UUID, *, lock: bool = False
+    ) -> CredentialService | None:
+        """Return a credential service, optionally locked for update."""
         query = CredentialService.objects.all()
         if lock:
             query = query.select_for_update()
         return query.filter(pk=service_id).first()
 
     @staticmethod
-    def get_registration(registration_id: uuid.UUID, *, lock: bool = False):
+    def get_registration(
+        registration_id: uuid.UUID, *, lock: bool = False
+    ) -> McpOAuthClientRegistration | None:
+        """Return a client registration, optionally locked for update."""
         query = McpOAuthClientRegistration.objects.all()
         if lock:
             query = query.select_for_update()
         return query.filter(pk=registration_id).first()
 
     @staticmethod
-    def registration(server_url: str, callback_url: str, issuer: str):
+    def registration(
+        server_url: str, callback_url: str, issuer: str
+    ) -> McpOAuthClientRegistration | None:
+        """Return the registration of one endpoint, callback and issuer."""
         return McpOAuthClientRegistration.objects.filter(
             server_url=server_url, callback_url=callback_url, issuer=issuer
         ).first()
 
     @staticmethod
-    def save_registration(**values):
+    def save_registration(values: RegistrationValues) -> McpOAuthClientRegistration:
+        """Store a registration unless one for its endpoint and issuer exists."""
         return McpOAuthClientRegistration.objects.get_or_create(
             server_url=values["server_url"],
             callback_url=values["callback_url"],
             issuer=values["issuer"],
-            defaults=values,
+            defaults=dict(values),
         )[0]
 
     @staticmethod
-    def create_state(**values):
+    def create_state(values: AuthorizationStateValues) -> McpOAuthAuthorizationState:
+        """Store a pending authorization state."""
         return McpOAuthAuthorizationState.objects.create(**values)
 
     @staticmethod
-    def purge_finished_states(*, now) -> int:
+    def purge_finished_states(*, now: datetime) -> int:
         """Delete consumed and expired authorization states; return the count."""
         return McpOAuthAuthorizationState.objects.filter(
             Q(consumed_at__isnull=False) | Q(expires_at__lte=now)
         ).delete()[0]
 
     @staticmethod
-    def consume_state(*, state_hash: str, now):
+    def consume_state(
+        *, state_hash: str, now: datetime
+    ) -> McpOAuthAuthorizationState | None:
+        """Lock a pending, unexpired state with its relations, if any."""
         return (
             _lock_queryset_self(McpOAuthAuthorizationState.objects.all())
             .select_related(
@@ -87,15 +172,18 @@ class McpOAuthRepository:
         )
 
     @staticmethod
-    def mark_state_consumed(state: McpOAuthAuthorizationState, consumed_at) -> None:
+    def mark_state_consumed(
+        state: McpOAuthAuthorizationState, consumed_at: datetime
+    ) -> None:
+        """Record that *state* was used, so it never authorizes again."""
         state.consumed_at = consumed_at
         state.save(update_fields=["consumed_at"])
 
     @staticmethod
-    def consume_state_and_match_binding(*, state_hash: str, binding_hash: str, now):
+    def consume_state_and_match_binding(
+        *, state_hash: str, binding_hash: str, now: datetime
+    ) -> tuple[McpOAuthAuthorizationState | None, bool]:
         """Consume once and compare only the supplied browser cookie hash."""
-        state = None
-        matched = False
         with transaction.atomic():
             state = McpOAuthRepository.consume_state(state_hash=state_hash, now=now)
             if state is None:
@@ -106,6 +194,7 @@ class McpOAuthRepository:
 
     @staticmethod
     def service_visible_to_org(service_id: uuid.UUID, org_id: uuid.UUID) -> bool:
+        """Whether the service is global or belongs to the organization."""
         return (
             CredentialServiceRepository.list_visible_to_org(org_id)
             .filter(id=service_id)
@@ -116,6 +205,7 @@ class McpOAuthRepository:
     def service_active_for_org(
         service_id: uuid.UUID, org_id: uuid.UUID, *, lock: bool = False
     ) -> bool:
+        """Whether the organization activated the service (optionally locked)."""
         query = OrgCredentialServiceActivation.objects.filter(
             credential_service_id=service_id, organization_id=org_id
         )
@@ -124,7 +214,10 @@ class McpOAuthRepository:
         return query.exists()
 
     @staticmethod
-    def get_credential(credential_id: uuid.UUID, *, lock: bool = False):
+    def get_credential(
+        credential_id: uuid.UUID, *, lock: bool = False
+    ) -> Credential | None:
+        """Return an MCP OAuth credential with its relations, optionally locked."""
         query = Credential.objects.select_related(
             "service", "oauth_registration", "user", "organization"
         )
@@ -135,7 +228,10 @@ class McpOAuthRepository:
         ).first()
 
     @staticmethod
-    def get_reconnect_target(credential_id: uuid.UUID, *, lock: bool = False):
+    def get_reconnect_target(
+        credential_id: uuid.UUID, *, lock: bool = False
+    ) -> Credential | None:
+        """Return any credential with its relations; callers check the type."""
         query = Credential.objects.select_related(
             "service", "oauth_registration", "user", "organization"
         )
@@ -144,40 +240,23 @@ class McpOAuthRepository:
         return query.filter(pk=credential_id).first()
 
     @staticmethod
-    def create_grant(
-        *,
-        user_id: int | None,
-        organization_id: uuid.UUID | None,
-        service: CredentialService,
-        name: str,
-        server_url: str,
-        resource: str,
-        registration: McpOAuthClientRegistration,
-        encrypted_value: str,
-        created_by_id: int,
-    ) -> Credential:
+    def create_grant(values: NewGrantValues) -> Credential:
         """Insert a service-bound grant without resolving owner relationships."""
-        return Credential.objects.create(
-            user_id=user_id,
-            organization_id=organization_id,
-            service=service,
-            name=name,
-            encrypted_value=encrypted_value,
-            created_by_id=created_by_id,
-            oauth_server_url=server_url,
-            oauth_resource=resource,
-            oauth_registration=registration,
-            oauth_status="connected",
-        )
+        return Credential.objects.create(**values, oauth_status="connected")
 
     @staticmethod
-    def update_locked_grant(credential: Credential, **values) -> None:
+    def update_locked_grant(
+        credential: Credential, **values: Unpack[GrantFields]
+    ) -> None:
+        """Write grant columns of a credential the caller holds locked."""
         for key, value in values.items():
             setattr(credential, key, value)
         credential.save(update_fields=[*values, "updated_at"])
 
     @staticmethod
-    def replace_grant(credential_id: uuid.UUID, *, expected: str, **values) -> bool:
+    def replace_grant(
+        credential_id: uuid.UUID, *, expected: str, **values: Unpack[GrantFields]
+    ) -> bool:
         """Compare-and-swap a connected grant; False if it changed meanwhile."""
         return bool(
             Credential.objects.filter(
@@ -189,7 +268,8 @@ class McpOAuthRepository:
         )
 
     @staticmethod
-    def update_oauth(credential_id: uuid.UUID, **values) -> int:
+    def update_oauth(credential_id: uuid.UUID, **values: Unpack[GrantFields]) -> int:
+        """Write grant columns of an MCP OAuth credential; return the row count."""
         return Credential.objects.filter(
             pk=credential_id, service__credential_type="mcp_oauth"
         ).update(**values)

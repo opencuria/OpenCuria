@@ -489,7 +489,7 @@ def resolve_runtime_oauth_credentials(
                 if (
                     credential.oauth_server_url == server.url
                     and credential.service.oauth_server_url == server.url
-                    and oauth_credential_status(credential)["connected"]
+                    and oauth_credential_status(credential).connected
                 ):
                     resolved[server.id] = credential.id
                     connected_keys.add(server.oauth_requirement_key)

@@ -15,13 +15,14 @@ from __future__ import annotations
 import json
 import ssl
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import ParseResult, urlparse
 
 import httpx
+import structlog
+from pydantic import JsonValue
 
 from apps.credentials.exceptions import OAuthError
 from common.public_egress import (
@@ -30,6 +31,8 @@ from common.public_egress import (
     pinned_transport,
     resolve_public_addresses,
 )
+
+log = structlog.get_logger(__name__)
 
 HTTP_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 MAX_RESPONSE = 256 * 1024
@@ -44,7 +47,7 @@ _flow_deadline: ContextVar[float | None] = ContextVar(
 
 
 @contextmanager
-def flow_deadline(seconds: float = FLOW_SECONDS) -> Iterator[None]:
+def flow_deadline(seconds: float = FLOW_SECONDS) -> Generator[None]:
     """Bound all requests made inside the block by one shared deadline."""
     deadline = time.monotonic() + seconds
     outer = _flow_deadline.get()
@@ -79,22 +82,28 @@ def _public_addresses(host: str, port: int) -> tuple[str, ...]:
         raise OAuthError("OAuth endpoint host could not be resolved") from None
 
 
+def _is_https_endpoint(
+    url: str, parsed: ParseResult, *, oauth_server_url: bool
+) -> bool:
+    """Whether *url* is HTTPS with a host and neither userinfo nor fragment.
+
+    An MCP server URL (*oauth_server_url*) must carry no query either.
+    """
+    if parsed.scheme != "https" or not parsed.hostname:
+        return False
+    if parsed.username or parsed.password or "@" in parsed.netloc or parsed.fragment:
+        return False
+    return not (oauth_server_url and (parsed.query or "?" in url or "#" in url))
+
+
 def validate_endpoint(
     url: str, *, oauth_server_url: bool = False
 ) -> tuple[str, tuple[str, ...]]:
     """Validate HTTPS syntax and resolve only public addresses before connecting."""
-    if not isinstance(url, str) or not url or any(ord(char) < 0x21 for char in url):
+    if not url or any(ord(char) < 0x21 for char in url):
         raise OAuthError("OAuth endpoint URL is invalid")
     parsed = urlparse(url)
-    if (
-        parsed.scheme != "https"
-        or not parsed.hostname
-        or parsed.username
-        or parsed.password
-        or "@" in parsed.netloc
-        or parsed.fragment
-        or (oauth_server_url and (parsed.query or "?" in url or "#" in url))
-    ):
+    if not _is_https_endpoint(url, parsed, oauth_server_url=oauth_server_url):
         raise OAuthError("OAuth endpoints must be valid HTTPS URLs")
     try:
         port = parsed.port or 443
@@ -102,7 +111,7 @@ def validate_endpoint(
         raise OAuthError("OAuth endpoint URL is invalid") from None
     if not 1 <= port <= 65535:
         raise OAuthError("OAuth endpoint URL is invalid")
-    addresses = _public_addresses(parsed.hostname, port)
+    addresses = _public_addresses(parsed.hostname or "", port)
     return url, addresses
 
 
@@ -111,9 +120,9 @@ def request(
     url: str,
     *,
     data: dict[str, str] | None = None,
-    json_body: Any = None,
+    json_body: JsonValue = None,
     headers: dict[str, str] | None = None,
-) -> tuple[int, dict[str, str], Any]:
+) -> tuple[int, dict[str, str], JsonValue]:
     """Bounded pinned HTTP; no redirects/proxies and sanitized transport errors.
 
     Raises:
@@ -123,7 +132,7 @@ def request(
     _, addresses = validate_endpoint(url)
     parsed = urlparse(url)
     transport = pinned_transport(
-        parsed.hostname,
+        parsed.hostname or "",
         addresses,
         ssl_context=ssl.create_default_context(),
         deadline=deadline,
@@ -149,14 +158,22 @@ def request(
                 raw.extend(chunk)
                 if len(raw) > MAX_RESPONSE:
                     raise OAuthError("OAuth endpoint response is too large")
-            body = None
-            if raw:
-                try:
-                    body = json.loads(raw)
-                except (UnicodeDecodeError, json.JSONDecodeError):
-                    body = None
-            return response.status_code, dict(response.headers), body
+            return response.status_code, dict(response.headers), _json_or_none(raw)
     except OAuthError:
         raise
     except Exception:
+        # Sanitizing boundary: callers see one generic error whatever failed;
+        # the cause stays in the server log.
+        log.warning("mcp_oauth_request_failed", host=parsed.hostname, exc_info=True)
         raise OAuthError("OAuth endpoint request failed") from None
+
+
+def _json_or_none(raw: bytearray) -> JsonValue:
+    """Decode a JSON body; an empty or malformed body is None."""
+    if not raw:
+        return None
+    try:
+        body: JsonValue = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return body

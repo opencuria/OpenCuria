@@ -7,7 +7,7 @@ import uuid
 import pytest
 
 from apps.accounts.tests.factories import create_user
-from apps.credentials.services.credentials import CredentialSvc
+from apps.credentials.services.credentials import CredentialChange, CredentialSvc
 from apps.harness.models.provider_accounts import ProviderConnection, ProviderSelection
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.provider_accounts.validation import validate_credentials
@@ -281,11 +281,11 @@ def test_secret_binding_rejects_wrong_account_scope_and_generic_credential_mutat
         CredentialSvc().get_public_key(secret.id, org_id=org.id, user=owner)
     with pytest.raises(NotFoundError):
         CredentialSvc().update_credential(
-            credential_id=secret.id,
+            secret.id,
+            CredentialChange(name="attempted generic mutation"),
             org_id=org.id,
             user=owner,
             is_admin=False,
-            name="attempted generic mutation",
         )
     with pytest.raises(NotFoundError):
         CredentialSvc().resolve_credentials([secret.id], org_id=org.id, user=owner)

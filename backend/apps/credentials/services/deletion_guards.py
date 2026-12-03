@@ -9,26 +9,46 @@ a deletion would break, so dependencies point one way.
 from __future__ import annotations
 
 import uuid
+from typing import TypedDict
 
 from django.dispatch import Signal
+from pydantic import TypeAdapter
 
 from apps.credentials.models import Credential
+
+
+class CredentialDeletionBlocker(TypedDict):
+    """A workspace plugin requirement that still needs a credential.
+
+    Guards may report more metadata; the deletion refusal names these fields.
+    """
+
+    workspace_id: str
+    plugin_id: str
+    key: str
+
 
 credential_deletion_requested = Signal()
 """Sent with ``credential`` and ``org_id`` before a credential is deleted.
 
-Receivers return a list of blocking gaps, each a dict with at least
-``workspace_id``, ``plugin_id`` and ``key`` (metadata only, never secret
-data). Any gap vetoes the deletion. Receiver errors propagate, so a failing
-guard blocks the deletion instead of silently allowing it.
+Receivers return a list of :class:`CredentialDeletionBlocker` (never secret
+data). Any blocker vetoes the deletion. Receiver errors propagate, so a
+failing guard blocks the deletion instead of silently allowing it.
 """
+
+_BLOCKERS = TypeAdapter(list[CredentialDeletionBlocker])
+
+
+def _blockers(gaps: object) -> list[CredentialDeletionBlocker]:
+    """Validate what one guard returned; a malformed answer blocks too."""
+    return _BLOCKERS.validate_python(gaps)
 
 
 def collect_deletion_blockers(
     credential: Credential, *, org_id: uuid.UUID
-) -> list[dict]:
-    """Return every gap the subscribed guards report for *credential*."""
+) -> list[CredentialDeletionBlocker]:
+    """Return every blocker the subscribed guards report for *credential*."""
     responses = credential_deletion_requested.send(
         sender=Credential, credential=credential, org_id=org_id
     )
-    return [gap for _receiver, gaps in responses for gap in gaps]
+    return [gap for _receiver, gaps in responses for gap in _blockers(gaps)]

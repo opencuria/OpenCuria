@@ -15,7 +15,11 @@ from apps.accounts.models import APIKeyPermission
 from apps.accounts.tests.factories import create_user
 from apps.credentials.models import Credential
 from apps.credentials.services.credentials import CredentialSvc
-from apps.credentials.tests.mcp_oauth_support import create_registration
+from apps.credentials.tests.mcp_oauth_support import (
+    create_registration,
+    fake_provider,
+    use_local_callback,
+)
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins.services.plugins import PluginService
 from apps.plugins.services.workspace_selection import WorkspacePluginService
@@ -38,46 +42,52 @@ def _jwt_client(client, user):
     return token
 
 
-@pytest.mark.django_db
-def test_api_requires_real_jwt_and_status_disconnect_permissions(
-    context, monkeypatch, settings
-):
-    user, org, service, plugin, server, _workspace = context
-    settings.DEBUG = True
-    settings.MCP_OAUTH_CALLBACK_URL = "http://127.0.0.1:8000/api/v1/mcp-oauth/callback/"
-    settings.MCP_OAUTH_FRONTEND_RETURN_URL = (
-        "http://127.0.0.1:8080/?settings=credentials"
+def _member_client(org):
+    """A JWT client of a new plain member of *org*, with its user and token."""
+    member = create_user(email="member@test.local", password="secret")
+    Membership.objects.create(user=member, organization=org, role=MembershipRole.MEMBER)
+    client = Client()
+    return client, _jwt_client(client, member), member
+
+
+def _post_connect(client, url, token, org_id, body, **headers):
+    return client.post(
+        url,
+        data=json.dumps(body),
+        content_type="application/json",
+        HTTP_AUTHORIZATION=f"Bearer {token}",
+        HTTP_X_ORGANIZATION_ID=str(org_id),
+        **headers,
     )
+
+
+@pytest.mark.django_db
+def test_credentials_api_requires_a_real_jwt(context):
+    user, org, *_ = context
     client = Client()
     response = client.get("/api/v1/credentials/", HTTP_X_ORGANIZATION_ID=str(org.id))
     assert response.status_code == 401
-    access_token = _jwt_client(client, user)
+    _jwt_client(client, user)
     response = client.get("/api/v1/credentials/", HTTP_X_ORGANIZATION_ID=str(org.id))
     assert response.status_code == 200
     assert response.json() == []
-    registration = create_registration(server)
-    monkeypatch.setattr(
-        "apps.credentials.oauth.flow.discover",
-        lambda url: (
-            {"_challenge_scope": ""},
-            {"issuer": registration.issuer},
-            "https://mcp.example",
-        ),
-    )
-    monkeypatch.setattr(
-        "apps.credentials.oauth.flow.register_client",
-        lambda *args: registration,
-    )
-    monkeypatch.setattr(
-        "apps.credentials.oauth.transport.validate_endpoint",
-        lambda url, **kwargs: (url, ("93.184.216.34",)),
-    )
-    response = client.post(
+
+
+@pytest.mark.django_db
+def test_connect_binds_the_browser_and_failed_callbacks_hide_the_code(
+    context, monkeypatch, settings
+):
+    user, org, service, plugin, server, _workspace = context
+    use_local_callback(settings)
+    fake_provider(monkeypatch, create_registration(server))
+    client = Client()
+    access_token = _jwt_client(client, user)
+    response = _post_connect(
+        client,
         _connect_url(plugin, server),
-        data=json.dumps({"name": "OAuth"}),
-        content_type="application/json",
-        HTTP_AUTHORIZATION=f"Bearer {access_token}",
-        HTTP_X_ORGANIZATION_ID=str(org.id),
+        access_token,
+        org.id,
+        {"name": "OAuth"},
         HTTP_HOST="127.0.0.1:8000",
     )
     assert response.status_code == 200, response.content
@@ -106,36 +116,44 @@ def test_api_requires_real_jwt_and_status_disconnect_permissions(
     assert not Credential.objects.filter(user=user, service=service).exists()
     assert callback.cookies[cookie_name].value == ""
     assert callback.cookies[cookie_name]["max-age"] == 0
-    org_user = create_user(email="member@test.local", password="secret")
-    Membership.objects.create(
-        user=org_user, organization=org, role=MembershipRole.MEMBER
-    )
-    other_client = Client()
-    member_token = _jwt_client(other_client, org_user)
-    response = other_client.post(
+
+
+@pytest.mark.django_db
+def test_members_cannot_connect_organization_or_foreign_credentials(
+    context, monkeypatch, settings
+):
+    _user, org, _service, plugin, server, _workspace = context
+    use_local_callback(settings)
+    fake_provider(monkeypatch, create_registration(server))
+    member_client, member_token, member = _member_client(org)
+    response = _post_connect(
+        member_client,
         _connect_url(plugin, server),
-        data=json.dumps({"name": "Shared OAuth", "organization_credential": True}),
-        content_type="application/json",
-        HTTP_AUTHORIZATION=f"Bearer {member_token}",
-        HTTP_X_ORGANIZATION_ID=str(org.id),
+        member_token,
+        org.id,
+        {"name": "Shared OAuth", "organization_credential": True},
     )
     assert response.status_code == 403
     cross_org = Organization.objects.create(
         name="Other", slug=f"cross-{uuid.uuid4().hex[:8]}"
     )
     Membership.objects.create(
-        user=org_user, organization=cross_org, role=MembershipRole.ADMIN
+        user=member, organization=cross_org, role=MembershipRole.ADMIN
     )
-    response = other_client.post(
+    response = _post_connect(
+        member_client,
         _connect_url(plugin, server),
-        data=json.dumps({"name": "Cross org"}),
-        content_type="application/json",
-        HTTP_AUTHORIZATION=f"Bearer {member_token}",
-        HTTP_X_ORGANIZATION_ID=str(cross_org.id),
+        member_token,
+        cross_org.id,
+        {"name": "Cross org"},
         HTTP_HOST="127.0.0.1:8000",
     )
     assert response.status_code == 404
 
+
+@pytest.mark.django_db
+def test_members_see_organization_oauth_status_without_the_secret(context):
+    user, org, service, _plugin, server, _workspace = context
     registration = create_registration(server)
     shared_token = {
         "access_token": "shared-secret",
@@ -158,24 +176,20 @@ def test_api_requires_real_jwt_and_status_disconnect_permissions(
         oauth_registration=registration,
         oauth_status="connected",
     )
-    member_status = other_client.get(
-        "/api/v1/credentials/",
-        HTTP_AUTHORIZATION=f"Bearer {member_token}",
-        HTTP_X_ORGANIZATION_ID=str(org.id),
-    )
-    assert member_status.status_code == 200
-    assert str(organization_credential.id) in {
-        item["id"] for item in member_status.json()
-    }
-    assert "shared-secret" not in member_status.content.decode()
-    admin_status = client.get(
-        "/api/v1/credentials/",
-        HTTP_AUTHORIZATION=f"Bearer {access_token}",
-        HTTP_X_ORGANIZATION_ID=str(org.id),
-    )
-    assert str(organization_credential.id) in {
-        item["id"] for item in admin_status.json()
-    }
+    member_client, member_token, _member = _member_client(org)
+    admin_client = Client()
+    for client, token in (
+        (member_client, member_token),
+        (admin_client, _jwt_client(admin_client, user)),
+    ):
+        status = client.get(
+            "/api/v1/credentials/",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+            HTTP_X_ORGANIZATION_ID=str(org.id),
+        )
+        assert status.status_code == 200
+        assert str(organization_credential.id) in {item["id"] for item in status.json()}
+        assert "shared-secret" not in status.content.decode()
 
 
 @pytest.mark.django_db

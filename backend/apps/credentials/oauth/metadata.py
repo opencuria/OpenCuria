@@ -9,23 +9,42 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
-from urllib.parse import urlparse, urlsplit
+from urllib.parse import SplitResult, urlparse, urlsplit
 
+from cryptography.fernet import InvalidToken
 from django.utils import timezone
+from pydantic import JsonValue
 
 from common.utils import decrypt_value
 
 if TYPE_CHECKING:
     from apps.credentials.models import Credential, McpOAuthClientRegistration
 
+#: RFC 6749 scope-token characters.
+_SCOPE_TOKEN = re.compile(r"[\x21\x23-\x5B\x5D-\x7E]+")
 
-def validate_oauth_server_url(value: str) -> str:
-    """Validate a fixed public HTTPS MCP URL without plugin dependencies."""
-    if not isinstance(value, str):
-        raise ValueError("OAuth MCP endpoint must be an HTTPS URL")
-    url = value.strip()
+
+def _is_clean_https(url: str, parsed: SplitResult) -> bool:
+    """Whether *url* is printable HTTPS with a host, no userinfo, query or fragment."""
+    if any(ord(char) < 0x21 for char in url) or parsed.scheme.lower() != "https":
+        return False
+    if not parsed.hostname or not parsed.netloc:
+        return False
+    if parsed.username or parsed.password or "@" in parsed.netloc:
+        return False
+    return not (parsed.query or parsed.fragment or "?" in url or "#" in url)
+
+
+def validate_oauth_server_url(value: object) -> str:
+    """Validate a fixed public HTTPS MCP URL without plugin dependencies.
+
+    *value* is untrusted configuration; anything but such a URL raises
+    ``ValueError``.
+    """
+    url = value.strip() if isinstance(value, str) else ""
     parsed = urlsplit(url)
     try:
         port = parsed.port
@@ -33,17 +52,7 @@ def validate_oauth_server_url(value: str) -> str:
         raise ValueError("OAuth MCP endpoint has an invalid port") from None
     if (
         not url
-        or any(ord(char) < 0x21 for char in url)
-        or parsed.scheme.lower() != "https"
-        or not parsed.hostname
-        or not parsed.netloc
-        or parsed.username
-        or parsed.password
-        or "@" in parsed.netloc
-        or parsed.query
-        or parsed.fragment
-        or "?" in url
-        or "#" in url
+        or not _is_clean_https(url, parsed)
         or (port is not None and not 1 <= port <= 65535)
     ):
         raise ValueError(
@@ -132,9 +141,9 @@ def _grant_resource_matches(endpoint: str, resource: str) -> bool:
     if not is_safe_registration_url(endpoint) or not is_safe_registration_url(resource):
         return False
     root, candidate = urlsplit(endpoint), urlsplit(resource)
-    if root.hostname.lower() != candidate.hostname.lower() or (root.port or 443) != (
-        candidate.port or 443
-    ):
+    if (root.hostname or "").lower() != (candidate.hostname or "").lower() or (
+        root.port or 443
+    ) != (candidate.port or 443):
         return False
     root_path = (root.path or "/").rstrip("/") or "/"
     resource_path = (candidate.path or "/").rstrip("/") or "/"
@@ -143,61 +152,116 @@ def _grant_resource_matches(endpoint: str, resource: str) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class GrantMetadata:
+    """A validated grant: the stored JSON payload and the fields callers use.
+
+    ``expires_at`` is timezone-aware, or None when the provider named no expiry.
+    """
+
+    payload: dict[str, JsonValue]
+    access_token: str
+    refresh_token: str
+    scope: str
+    identity: dict[str, str]
+    expires_at: datetime | None
+
+
+def _bound_endpoint(credential: Credential, expected_url: str | None) -> str | None:
+    """Return the credential's MCP endpoint if its registration is intact."""
+    endpoint = credential.service.oauth_server_url
+    registration = credential.oauth_registration
+    if not isinstance(endpoint, str) or not endpoint or registration is None:
+        return None
+    if credential.oauth_server_url != endpoint or expected_url not in (None, endpoint):
+        return None
+    if not registration_metadata_safe(registration, expected_url=endpoint):
+        return None
+    return endpoint
+
+
+def _decrypted_grant(credential: Credential) -> dict[str, JsonValue] | None:
+    """Return the decrypted grant object, or None when it is unreadable."""
+    try:
+        grant: JsonValue = json.loads(decrypt_value(credential.encrypted_value))
+    except (InvalidToken, TypeError, ValueError):
+        return None
+    return grant if isinstance(grant, dict) else None
+
+
+def _identity(value: JsonValue) -> dict[str, str] | None:
+    """Return a grant's identity claims when every claim is a string."""
+    if not isinstance(value, dict):
+        return None
+    claims = {key: item for key, item in value.items() if isinstance(item, str)}
+    return claims if len(claims) == len(value) else None
+
+
+def _valid_scope(value: JsonValue) -> str | None:
+    """Return a bounded scope of RFC 6749 scope tokens, else None."""
+    if not isinstance(value, str) or len(value) > 2048:
+        return None
+    if any(not _SCOPE_TOKEN.fullmatch(part) for part in value.split()):
+        return None
+    return value
+
+
+def _is_bound(
+    grant: dict[str, JsonValue], credential: Credential, endpoint: str
+) -> bool:
+    """Whether the grant names this credential's endpoint, service and client."""
+    resource = grant.get("resource")
+    registration = credential.oauth_registration
+    if not isinstance(resource, str) or registration is None:
+        return False
+    if grant.get("server_url") != endpoint or resource != credential.oauth_resource:
+        return False
+    return (
+        _grant_resource_matches(endpoint, resource)
+        and grant.get("service_id") == str(credential.service_id)
+        and grant.get("registration_id") == str(registration.id)
+    )
+
+
+def _expiry(value: str) -> datetime | None:
+    """Parse a stored expiry; naive timestamps use the configured timezone."""
+    expiry = datetime.fromisoformat(value) if value else None
+    if expiry is not None and expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=timezone.get_current_timezone())
+    return expiry
+
+
+def _parsed_grant(grant: dict[str, JsonValue]) -> GrantMetadata | None:
+    """Validate the bearer fields of a grant envelope."""
+    access, refresh = grant.get("access_token"), grant.get("refresh_token", "")
+    expiry_text = grant.get("expires_at", "")
+    token_type = grant.get("token_type", "Bearer")
+    identity = _identity(grant.get("identity", {}))
+    scope = _valid_scope(grant.get("scope", ""))
+    if not isinstance(access, str) or not access or not isinstance(refresh, str):
+        return None
+    if not isinstance(token_type, str) or token_type.lower() != "bearer":
+        return None
+    if not isinstance(expiry_text, str) or identity is None or scope is None:
+        return None
+    try:
+        expiry = _expiry(expiry_text)
+    except ValueError:
+        return None
+    if expiry is not None and expiry <= timezone.now() and not refresh:
+        return None
+    return GrantMetadata(grant, access, refresh, scope, identity, expiry)
+
+
 def grant_metadata(
     credential: Credential, *, expected_url: str | None = None
-) -> dict | None:
-    """Validate registration and grant envelope; keep grant material internal."""
-    try:
-        endpoint = credential.service.oauth_server_url
-        registration = credential.oauth_registration
-        if (
-            not isinstance(endpoint, str)
-            or not endpoint
-            or credential.oauth_server_url != endpoint
-            or (expected_url is not None and endpoint != expected_url)
-            or registration is None
-            or not registration_metadata_safe(registration, expected_url=endpoint)
-        ):
-            return None
-        grant = json.loads(decrypt_value(credential.encrypted_value))
-        if not isinstance(grant, dict):
-            return None
-        access, refresh = grant.get("access_token"), grant.get("refresh_token", "")
-        resource, server_url = grant.get("resource"), grant.get("server_url")
-        expiry_text, identity = (
-            grant.get("expires_at", ""),
-            grant.get("identity", {}),
-        )
-        token_type = grant.get("token_type", "Bearer")
-        scope = grant.get("scope", "")
-        if (
-            not isinstance(access, str)
-            or not access
-            or not isinstance(refresh, str)
-            or not isinstance(expiry_text, str)
-            or not isinstance(identity, dict)
-            or any(not isinstance(value, str) for value in identity.values())
-            or token_type.lower() != "bearer"
-            or not isinstance(scope, str)
-            or not isinstance(resource, str)
-            or server_url != endpoint
-            or resource != credential.oauth_resource
-            or not _grant_resource_matches(endpoint, resource)
-            or grant.get("service_id") != str(credential.service_id)
-            or grant.get("registration_id") != str(registration.id)
-        ):
-            return None
-        if len(scope) > 2048 or any(
-            not re.fullmatch(r"[\x21\x23-\x5B\x5D-\x7E]+", part)
-            for part in scope.split()
-        ):
-            return None
-        expiry = datetime.fromisoformat(expiry_text) if expiry_text else None
-        if expiry is not None and expiry.tzinfo is None:
-            expiry = expiry.replace(tzinfo=timezone.get_current_timezone())
-        if expiry is not None and expiry <= timezone.now() and not refresh:
-            return None
-        grant["_expires_at"] = expiry
-        return grant
-    except Exception:
+) -> GrantMetadata | None:
+    """Validate registration and grant envelope; keep grant material internal.
+
+    Unreadable or differently bound grants fail closed (None).
+    """
+    endpoint = _bound_endpoint(credential, expected_url)
+    grant = None if endpoint is None else _decrypted_grant(credential)
+    if endpoint is None or grant is None or not _is_bound(grant, credential, endpoint):
         return None
+    return _parsed_grant(grant)

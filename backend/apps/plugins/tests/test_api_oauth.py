@@ -5,6 +5,8 @@ from __future__ import annotations
 import pytest
 from django.test import Client
 
+from apps.credentials.domain import ServiceDefinition
+from apps.credentials.enums import CredentialType
 from apps.credentials.models import OrgCredentialServiceActivation
 from apps.plugins.tests.api_support import api_context, patch_json, post_json
 
@@ -15,15 +17,14 @@ def test_oauth_plugin_references_existing_service_endpoint(client: Client):
     from apps.credentials.services.service_definitions import CredentialServiceSvc
 
     service = CredentialServiceSvc().create_service(
-        name="Reusable MCP",
-        slug="reusable-mcp",
-        description="",
-        credential_type="mcp_oauth",
-        env_var_name="",
-        target_path="",
-        label="Connect",
+        ServiceDefinition(
+            name="Reusable MCP",
+            slug="reusable-mcp",
+            credential_type=CredentialType.MCP_OAUTH,
+            label="Connect",
+            oauth_server_url="https://mcp.example/mcp",
+        ),
         organization_id=ctx["org"].id,
-        oauth_server_url="https://mcp.example/mcp",
     )
     OrgCredentialServiceActivation.objects.create(
         organization=ctx["org"], credential_service=service
@@ -66,15 +67,14 @@ def test_plugin_rejects_oauth_endpoint_change(client: Client):
     from apps.credentials.services.service_definitions import CredentialServiceSvc
 
     service = CredentialServiceSvc().create_service(
-        name="Connect One",
-        slug="connect-one",
-        description="",
-        credential_type="mcp_oauth",
-        env_var_name="",
-        target_path="",
-        label="Connect",
+        ServiceDefinition(
+            name="Connect One",
+            slug="connect-one",
+            credential_type=CredentialType.MCP_OAUTH,
+            label="Connect",
+            oauth_server_url="https://one.example/mcp",
+        ),
         organization_id=ctx["org"].id,
-        oauth_server_url="https://one.example/mcp",
     )
     OrgCredentialServiceActivation.objects.create(
         organization=ctx["org"], credential_service=service

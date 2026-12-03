@@ -141,7 +141,7 @@ def test_create_preserves_grant_ownership_and_fields(
 def test_create_rechecks_live_authorization_before_writing(
     grant_state: McpOAuthAuthorizationState,
     row: str,
-    changes: dict | None,
+    changes: dict[str, object] | None,
     message: str,
 ) -> None:
     """A callback snapshot never authorizes changed, deleted or inactive rows."""
@@ -247,7 +247,7 @@ def test_reconnect_rejects_changed_targets_without_replacing_secrets(
         target.update(oauth_server_url="https://other.example/mcp")
 
     with pytest.raises(
-        ValueError, match="^OAuth reconnect target was deleted or changed$"
+        ValueError, match=r"^OAuth reconnect target was deleted or changed$"
     ):
         OAuthGrantService().persist(state=state, encrypted_value="replacement-secret")
     assert not Credential.objects.filter(encrypted_value="replacement-secret").exists()

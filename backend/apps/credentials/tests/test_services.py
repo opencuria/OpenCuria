@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import re
 import uuid
 
 import pytest
 
 from apps.accounts.tests.factories import create_user
+from apps.credentials.domain import ServiceDefinition
+from apps.credentials.enums import CredentialType
 from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
 from apps.credentials.services.credentials import CredentialSvc
 from apps.credentials.services.service_definitions import CredentialServiceSvc
@@ -15,13 +18,14 @@ from common.exceptions import ConflictError
 @pytest.mark.django_db
 def test_create_service_accepts_file_target_path() -> None:
     service = CredentialServiceSvc().create_service(
-        name="OpenAI Codex Auth",
-        slug="openai-codex-auth-custom",
-        description="Codex auth file",
-        credential_type="file",
-        env_var_name="",
-        target_path="~/.codex/auth.json",
-        label="auth.json",
+        ServiceDefinition(
+            name="OpenAI Codex Auth",
+            slug="openai-codex-auth-custom",
+            description="Codex auth file",
+            credential_type=CredentialType.FILE,
+            target_path="~/.codex/auth.json",
+            label="auth.json",
+        )
     )
 
     assert service.credential_type == "file"
@@ -32,16 +36,17 @@ def test_create_service_accepts_file_target_path() -> None:
 @pytest.mark.django_db
 def test_create_service_rejects_invalid_file_target_path() -> None:
     with pytest.raises(
-        ValueError, match="target_path must not contain empty, '.' or '..' segments"
+        ValueError,
+        match=re.escape("target_path must not contain empty, '.' or '..' segments"),
     ):
         CredentialServiceSvc().create_service(
-            name="Broken File Credential",
-            slug="broken-file-credential",
-            description="",
-            credential_type="file",
-            env_var_name="",
-            target_path="../secrets/auth.json",
-            label="auth.json",
+            ServiceDefinition(
+                name="Broken File Credential",
+                slug="broken-file-credential",
+                credential_type=CredentialType.FILE,
+                target_path="../secrets/auth.json",
+                label="auth.json",
+            )
         )
 
 

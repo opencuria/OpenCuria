@@ -9,7 +9,7 @@ import pytest
 from apps.accounts.tests.factories import create_user
 from apps.credentials.models import Credential, CredentialService
 from apps.credentials.oauth.service import CredentialOAuthSvc
-from apps.credentials.services.credentials import CredentialSvc
+from apps.credentials.services.credentials import CredentialChange, CredentialSvc
 from apps.organizations.models import Organization
 
 
@@ -86,11 +86,11 @@ def test_foreign_service_credentials_cannot_be_updated_deleted_or_disconnected()
 
     with pytest.raises(NotFoundError):
         service.update_credential(
-            credential_id=credential.id,
+            credential.id,
+            CredentialChange(name="stolen metadata"),
             org_id=current_org.id,
             user=user,
             is_admin=False,
-            name="stolen metadata",
         )
     with pytest.raises(NotFoundError):
         service.delete_credential(

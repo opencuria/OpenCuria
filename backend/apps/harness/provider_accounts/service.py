@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from apps.accounts.models import User
+from apps.credentials.domain import ProviderSecretBinding, ProviderSecretScope
 from apps.credentials.models import Credential
 from apps.credentials.services.provider_secrets import ProviderSecretService
 from apps.harness.models.provider_accounts import ProviderConnection
@@ -394,9 +395,7 @@ class ProviderAccountService:
 
     def _create_secret(self, write: _AccountWrite) -> Credential:
         return self.secret_service.create_provider_secret(
-            organization_id=write.organization_id,
-            user_id=write.owner_id,
-            provider=write.provider,
+            ProviderSecretScope(write.organization_id, write.owner_id, write.provider),
             name=write.label,
             value=write.secrets,
             created_by=write.user,
@@ -440,11 +439,10 @@ class ProviderAccountService:
             # The account and secret changes commit together under the
             # admission fence, so no reader observes the intermediate state.
             credential_id,
-            organization_id=write.organization_id,
-            previous_user_id=old_user_id,
+            ProviderSecretBinding(
+                write.organization_id, old_user_id, write.provider, existing.id
+            ),
             user_id=write.owner_id,
-            provider=write.provider,
-            account_id=existing.id,
         ):
             raise NotFoundError("ProviderAccount", str(existing.id))
         account = self.repository.update(
@@ -460,10 +458,9 @@ class ProviderAccountService:
             and not self.secret_service.update_provider_secret(
                 credential_id,
                 write.secrets,
-                organization_id=write.organization_id,
-                user_id=write.owner_id,
-                provider=write.provider,
-                account_id=account.id,
+                ProviderSecretBinding(
+                    write.organization_id, write.owner_id, write.provider, account.id
+                ),
             )
         ):
             raise NotFoundError("ProviderAccount", str(account.id))
@@ -494,10 +491,9 @@ class ProviderAccountService:
             if account.credential_id:
                 self.secret_service.delete_provider_secret(
                     account.credential_id,
-                    organization_id=organization_id,
-                    user_id=account.user_id,
-                    provider=account.provider,
-                    account_id=account.id,
+                    ProviderSecretBinding(
+                        organization_id, account.user_id, account.provider, account.id
+                    ),
                 )
             self.repository.clear_selections(account.id)
             self.repository.soft_delete(account)
@@ -619,11 +615,7 @@ class ProviderAccountService:
             return {}
         self._assert_secret_binding(account)
         return self.secret_service.get_provider_secret(
-            account.credential_id,
-            organization_id=account.organization_id,
-            user_id=account.user_id,
-            provider=account.provider,
-            account_id=account.id,
+            account.credential_id, _secret_binding(account)
         )
 
     def update_credentials(
@@ -644,10 +636,9 @@ class ProviderAccountService:
             if not self.secret_service.update_provider_secret(
                 account.credential_id,
                 current,
-                organization_id=account.organization_id,
-                user_id=account.user_id,
-                provider=provider,
-                account_id=account.id,
+                ProviderSecretBinding(
+                    account.organization_id, account.user_id, provider, account.id
+                ),
             ):
                 raise NotFoundError("ProviderAccount", str(account_id))
 
@@ -670,3 +661,10 @@ class ProviderAccountService:
         ProviderTurnRepository.revoke_account(
             account_id, allowed_user_id=allowed_user_id
         )
+
+
+def _secret_binding(account: ProviderConnection) -> ProviderSecretBinding:
+    """Return the live binding of the account's internal secret."""
+    return ProviderSecretBinding(
+        account.organization_id, account.user_id, account.provider, account.id
+    )

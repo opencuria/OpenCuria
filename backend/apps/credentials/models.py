@@ -17,11 +17,16 @@ Provides two models:
 from __future__ import annotations
 
 import uuid
+from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.db import models
 
-from .enums import CredentialType
+from apps.credentials.enums import CredentialType
+
+if TYPE_CHECKING:
+    from apps.accounts.models import User
+    from apps.organizations.models import Organization
 
 
 class CredentialService(models.Model):
@@ -35,7 +40,7 @@ class CredentialService(models.Model):
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(
+    organization: models.ForeignKey[Organization | None] = models.ForeignKey(
         "organizations.Organization",
         on_delete=models.CASCADE,
         null=True,
@@ -43,7 +48,8 @@ class CredentialService(models.Model):
         related_name="credential_services",
         help_text=("Null for global services; set for organization-owned services."),
     )
-    owner = models.ForeignKey(
+    organization_id: uuid.UUID | None
+    owner: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         null=True,
@@ -52,6 +58,7 @@ class CredentialService(models.Model):
         help_text="Set for personal services, e.g. created for a personal plugin "
         "(mutually exclusive with organization).",
     )
+    owner_id: int | None
     name = models.CharField(
         max_length=255,
         help_text="Human-readable service name (e.g. 'GitHub').",
@@ -151,7 +158,7 @@ class Credential(models.Model):
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    user = models.ForeignKey(
+    user: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         null=True,
@@ -161,7 +168,8 @@ class Credential(models.Model):
             "Set for personal credentials (mutually exclusive with organization)."
         ),
     )
-    organization = models.ForeignKey(
+    user_id: int | None
+    organization: models.ForeignKey[Organization | None] = models.ForeignKey(
         "organizations.Organization",
         on_delete=models.CASCADE,
         null=True,
@@ -169,41 +177,47 @@ class Credential(models.Model):
         related_name="credentials",
         help_text="Set for org credentials (mutually exclusive with user).",
     )
-    service = models.ForeignKey(
+    organization_id: uuid.UUID | None
+    service: models.ForeignKey[CredentialService] = models.ForeignKey(
         CredentialService,
         on_delete=models.CASCADE,
         related_name="credentials",
     )
+    service_id: uuid.UUID
     name = models.CharField(
         max_length=255,
         help_text="User-chosen display name (e.g. 'My GitHub PAT').",
     )
-    encrypted_value = models.TextField(
+    encrypted_value: models.TextField[str, str] = models.TextField(
         help_text="Fernet-encrypted credential value.",
     )
     # OAuth credentials are server-side only; URL is a mutation-detection snapshot.
     oauth_server_url = models.CharField(max_length=2048, blank=True, default="")
     oauth_resource = models.CharField(max_length=2048, blank=True, default="")
     oauth_status = models.CharField(max_length=32, blank=True, default="disconnected")
-    oauth_registration = models.ForeignKey(
-        "credentials.McpOAuthClientRegistration",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="credentials",
+    oauth_registration: models.ForeignKey[McpOAuthClientRegistration | None] = (
+        models.ForeignKey(
+            "credentials.McpOAuthClientRegistration",
+            on_delete=models.SET_NULL,
+            null=True,
+            blank=True,
+            related_name="credentials",
+        )
     )
+    oauth_registration_id: uuid.UUID | None
     public_key = models.TextField(
         blank=True,
         default="",
         help_text="Public key in OpenSSH format (only for ssh_key type).",
     )
-    created_by = models.ForeignKey(
+    created_by: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="credentials",
     )
+    created_by_id: int | None
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -250,6 +264,9 @@ class McpOAuthClientRegistration(models.Model):
             )
         ]
 
+    def __str__(self) -> str:
+        return f"{self.issuer} for {self.server_url}"
+
 
 class McpOAuthAuthorizationState(models.Model):
     """One-use short-lived OAuth transaction; state and verifier stay private."""
@@ -258,18 +275,26 @@ class McpOAuthAuthorizationState(models.Model):
     state_hash = models.CharField(max_length=64, unique=True)
     browser_binding_hash = models.CharField(max_length=64)
     encrypted_code_verifier = models.TextField()
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
-    organization = models.ForeignKey(
+    user: models.ForeignKey[User] = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE
+    )
+    user_id: int
+    organization: models.ForeignKey[Organization] = models.ForeignKey(
         "organizations.Organization", on_delete=models.CASCADE
     )
-    service = models.ForeignKey(CredentialService, on_delete=models.CASCADE)
-    credential = models.ForeignKey(
+    organization_id: uuid.UUID
+    service: models.ForeignKey[CredentialService] = models.ForeignKey(
+        CredentialService, on_delete=models.CASCADE
+    )
+    service_id: uuid.UUID
+    credential: models.ForeignKey[Credential | None] = models.ForeignKey(
         "credentials.Credential",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="oauth_authorization_states",
     )
+    credential_id: uuid.UUID | None
     credential_name = models.CharField(max_length=255, blank=True, default="")
     credential_server_url_snapshot = models.CharField(
         max_length=2048, blank=True, default=""
@@ -280,9 +305,10 @@ class McpOAuthAuthorizationState(models.Model):
     server_url = models.CharField(max_length=2048)
     resource = models.CharField(max_length=2048)
     issuer = models.CharField(max_length=2048)
-    registration = models.ForeignKey(
+    registration: models.ForeignKey[McpOAuthClientRegistration] = models.ForeignKey(
         McpOAuthClientRegistration, on_delete=models.CASCADE
     )
+    registration_id: uuid.UUID
     redirect_uri = models.CharField(max_length=2048)
     scope = models.CharField(max_length=2048, blank=True, default="")
     expires_at = models.DateTimeField()
@@ -298,6 +324,9 @@ class McpOAuthAuthorizationState(models.Model):
             )
         ]
 
+    def __str__(self) -> str:
+        return f"OAuth authorization for {self.server_url}"
+
 
 class OrgCredentialServiceActivation(models.Model):
     """
@@ -309,16 +338,18 @@ class OrgCredentialServiceActivation(models.Model):
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(
+    organization: models.ForeignKey[Organization] = models.ForeignKey(
         "organizations.Organization",
         on_delete=models.CASCADE,
         related_name="credential_service_activations",
     )
-    credential_service = models.ForeignKey(
+    organization_id: uuid.UUID
+    credential_service: models.ForeignKey[CredentialService] = models.ForeignKey(
         CredentialService,
         on_delete=models.CASCADE,
         related_name="org_activations",
     )
+    credential_service_id: uuid.UUID
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

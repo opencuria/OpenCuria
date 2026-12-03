@@ -105,7 +105,7 @@ layers = [
 
 [[tool.importlinter.contracts]]
 # oauth: the MCP OAuth workflows (own contract below) the credential services
-# build on.
+# build on; domain: value objects services, persistence and callers share.
 name = "credentials layers"
 type = "layers"
 containers = ["apps.credentials"]
@@ -118,6 +118,7 @@ layers = [
   "oauth | schemas",
   "repositories",
   "models",
+  "domain",
   "enums | exceptions",
 ]
 

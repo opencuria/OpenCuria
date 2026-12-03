@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import pytest
 
+from apps.credentials.domain import ServiceDefinition
+from apps.credentials.enums import CredentialType
 from apps.runners.tests.factories import create_workspace
 
 # -- snapshot fail-closed -------------------------------------------------------
@@ -89,13 +91,12 @@ def test_foreign_credential_attach_ignored(db, caplog):
                 "service_id": str(
                     CredentialServiceSvc()
                     .create_service(
-                        name="S",
-                        slug=f"s-{_uuid.uuid4().hex[:8]}",
-                        description="",
-                        credential_type="env",
-                        env_var_name="S_TOKEN",
-                        target_path="",
-                        label="",
+                        ServiceDefinition(
+                            name="S",
+                            slug=f"s-{_uuid.uuid4().hex[:8]}",
+                            credential_type=CredentialType.ENV,
+                            env_var_name="S_TOKEN",
+                        ),
                         organization_id=org.id,
                     )
                     .id
@@ -112,13 +113,12 @@ def test_foreign_credential_attach_ignored(db, caplog):
     from apps.credentials.services.service_definitions import CredentialServiceSvc
 
     foreign_svc = CredentialServiceSvc().create_service(
-        name="S",
-        slug="s",
-        description="",
-        credential_type="env",
-        env_var_name="S_TOKEN",
-        target_path="",
-        label="",
+        ServiceDefinition(
+            name="S",
+            slug="s",
+            credential_type=CredentialType.ENV,
+            env_var_name="S_TOKEN",
+        ),
         organization_id=other.id,
     )
     from apps.credentials.models import OrgCredentialServiceActivation

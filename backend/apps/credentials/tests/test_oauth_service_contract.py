@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -18,6 +19,7 @@ from apps.credentials.models import (
     OrgCredentialServiceActivation,
 )
 from apps.credentials.oauth.service import CredentialOAuthSvc
+from apps.credentials.tests.mcp_oauth_support import fake_provider, use_local_callback
 from apps.organizations.models import Membership, MembershipRole, Organization
 from common.exceptions import AuthenticationError, ConflictError
 
@@ -26,11 +28,7 @@ from common.exceptions import AuthenticationError, ConflictError
 def test_callback_commit_rechecks_registration_membership_service_and_activation(
     settings, monkeypatch
 ):
-    settings.DEBUG = True
-    settings.MCP_OAUTH_CALLBACK_URL = "http://127.0.0.1:8000/api/v1/mcp-oauth/callback/"
-    settings.MCP_OAUTH_FRONTEND_RETURN_URL = (
-        "http://127.0.0.1:8080/?settings=credentials"
-    )
+    use_local_callback(settings)
     user = create_user(email="oauth-revalidation@test.local", password="x")
     org = Organization.objects.create(name="Recheck org", slug="oauth-recheck-org")
     Membership.objects.create(user=user, organization=org, role=MembershipRole.ADMIN)
@@ -53,21 +51,7 @@ def test_callback_commit_rechecks_registration_membership_service_and_activation
         authorization_endpoint="https://auth.recheck.test/authorize",
         token_endpoint="https://auth.recheck.test/token",
     )
-    monkeypatch.setattr(
-        "apps.credentials.oauth.flow.discover",
-        lambda _url: (
-            {"_challenge_scope": ""},
-            {"issuer": registration.issuer},
-            endpoint,
-        ),
-    )
-    monkeypatch.setattr(
-        "apps.credentials.oauth.flow.register_client", lambda *_args: registration
-    )
-    monkeypatch.setattr(
-        "apps.credentials.oauth.transport.validate_endpoint",
-        lambda url, **_kwargs: (url, ("93.184.216.34",)),
-    )
+    fake_provider(monkeypatch, registration, resource=endpoint)
     token_calls = []
     monkeypatch.setattr(
         "apps.credentials.oauth.tokens.post_token",
@@ -160,7 +144,7 @@ def test_connect_resolves_the_header_organization_before_membership():
     token = DjangoJWTBackend().generate_tokens(user).access_token
     unknown_org_id = uuid.uuid4()
 
-    def connect(org_id) -> tuple[int, dict]:
+    def connect(org_id) -> tuple[int, dict[str, Any]]:
         response = Client().post(
             f"/api/v1/credential-services/{service.id}/oauth/connect/",
             data=json.dumps({"name": "Account"}),

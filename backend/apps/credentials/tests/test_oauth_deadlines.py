@@ -9,6 +9,7 @@ import threading
 import time
 import uuid
 from datetime import timedelta
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -68,16 +69,18 @@ def test_pinned_deadline_bounds_a_dripping_response(drip_server: int) -> None:
     transport = pinned_transport(
         "drip.test", ("127.0.0.1",), deadline=time.monotonic() + 0.5
     )
-    with httpx.Client(transport=transport, timeout=10.0) as client:
-        with pytest.raises(httpx.TimeoutException):
-            client.get(f"http://drip.test:{drip_server}/")
+    with (
+        httpx.Client(transport=transport, timeout=10.0) as client,
+        pytest.raises(httpx.TimeoutException),
+    ):
+        client.get(f"http://drip.test:{drip_server}/")
     assert time.monotonic() - started < 3
 
 
 def test_requests_carry_a_deadline_and_the_flow_budget_ends_them(monkeypatch):
     deadlines: list[float] = []
 
-    def capture(host, addresses, *, ssl_context=None, deadline=None):
+    def capture(host, addresses, *, ssl_context=None, deadline: float):
         deadlines.append(deadline)
         return httpx.MockTransport(lambda request: httpx.Response(200, json={}))
 
@@ -121,12 +124,14 @@ def _start(context, monkeypatch):
         lambda url, **kwargs: (url, ("93.184.216.34",)),
     )
     auth_url, binding, _ = flow.start_flow(
-        user=user, organization=org, service=service, organization_credential=False
+        flow.FlowTarget(
+            user=user, organization=org, service=service, organization_credential=False
+        )
     )
     return parse_qs(urlparse(auth_url).query)["state"][0], binding
 
 
-def _token() -> dict:
+def _token() -> dict[str, object]:
     return {"access_token": "a1", "refresh_token": "r1", "expires_in": 3600}
 
 
@@ -243,7 +248,7 @@ def _connected(context, *, expires_at: str, **grant) -> Credential:
 _resolve = async_to_sync(tokens.resolve_access_token)
 
 
-def _grant(credential: Credential) -> dict:
+def _grant(credential: Credential) -> dict[str, Any]:
     credential.refresh_from_db()
     return json.loads(decrypt_value(credential.encrypted_value))
 

@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
+from typing import Protocol
 
 import structlog
 
+from apps.accounts.models import User
 from apps.credentials.enums import SERVER_SIDE_CREDENTIAL_TYPES, CredentialType
-from apps.credentials.models import Credential
+from apps.credentials.models import Credential, CredentialService
 from apps.credentials.oauth.tokens import oauth_credential_status
 from apps.credentials.repositories.credentials import (
+    CredentialMaterial,
     CredentialRepository,
     CredentialServiceRepository,
     OrgCredentialServiceActivationRepository,
@@ -22,6 +25,34 @@ from common.utils import decrypt_value, encrypt_value, generate_ssh_keypair
 logger = structlog.get_logger(__name__)
 
 
+class WorkspaceRunner(Protocol):
+    """The runner field credential resolution reads: its organization."""
+
+    @property
+    def organization_id(self) -> uuid.UUID | None:
+        """The organization the runner (and so the workspace) belongs to."""
+        ...
+
+
+class CredentialWorkspace(Protocol):
+    """The workspace fields credential resolution reads."""
+
+    @property
+    def id(self) -> uuid.UUID:
+        """The workspace id its attachments are stored under."""
+        ...
+
+    @property
+    def created_by(self) -> User | None:
+        """The owner whose personal credentials the workspace may use."""
+        ...
+
+    @property
+    def runner(self) -> WorkspaceRunner:
+        """The runner whose organization owns the workspace."""
+        ...
+
+
 @dataclass
 class ResolvedCredentials:
     """Result of resolving a set of credential IDs."""
@@ -29,7 +60,7 @@ class ResolvedCredentials:
     env_vars: dict[str, str] = field(default_factory=dict)
     files: list[ResolvedCredentialFile] = field(default_factory=list)
     ssh_keys: list[str] = field(default_factory=list)
-    credentials: list = field(default_factory=list)
+    credentials: list[Credential] = field(default_factory=list)
     oauth_credentials: list[uuid.UUID] = field(default_factory=list, repr=False)
 
     @property
@@ -45,6 +76,14 @@ class ResolvedCredentials:
             for credential in self.credentials
             if credential.service.credential_type not in SERVER_SIDE_CREDENTIAL_TYPES
         }
+
+
+@dataclass(frozen=True)
+class CredentialChange:
+    """A credential edit: a new name and/or a new plaintext value (None keeps)."""
+
+    name: str | None = None
+    value: str | None = None
 
 
 @dataclass(frozen=True)
@@ -71,7 +110,7 @@ class CredentialSvc:
 
     # -- Queries ------------------------------------------------------------
 
-    def list_credentials(self, user, org_id: uuid.UUID):
+    def list_credentials(self, user: User, org_id: uuid.UUID) -> list[Credential]:
         """Return all credentials visible to the user in the given org.
 
         Includes personal credentials owned by the user and org credentials
@@ -115,9 +154,9 @@ class CredentialSvc:
         service_id: uuid.UUID,
         name: str | None,
         value: str | None,
-        user,
+        user: User,
         org_id: uuid.UUID | None = None,
-    ):
+    ) -> Credential:
         """Create a personal credential owned by the user.
 
         When ``org_id`` is given, the service must be visible in that org
@@ -128,17 +167,8 @@ class CredentialSvc:
         if service.credential_type == CredentialType.MCP_OAUTH:
             raise ValueError("MCP OAuth credentials must be created via OAuth connect")
 
-        if not name:
-            name = f"{service.name} Credential"
-
-        encrypted, public_key = self._encrypt_for_service(service, value)
-
         credential = self.credentials.create_personal(
-            user=user,
-            service=service,
-            name=name,
-            encrypted_value=encrypted,
-            public_key=public_key,
+            user, self._material(service, name, value)
         )
         logger.info(
             "Personal credential created: %s (service=%s, user=%s)",
@@ -155,8 +185,8 @@ class CredentialSvc:
         service_id: uuid.UUID,
         name: str | None,
         value: str | None,
-        user,
-    ):
+        user: User,
+    ) -> Credential:
         """Create an org-scoped credential. Caller must verify admin role."""
         service = self._get_service_or_raise(service_id, org_id=organization_id)
         if service.owner_id is not None:
@@ -165,18 +195,8 @@ class CredentialSvc:
         if service.credential_type == CredentialType.MCP_OAUTH:
             raise ValueError("MCP OAuth credentials must be created via OAuth connect")
 
-        if not name:
-            name = f"{service.name} Credential"
-
-        encrypted, public_key = self._encrypt_for_service(service, value)
-
         credential = self.credentials.create_org(
-            organization_id=organization_id,
-            service=service,
-            name=name,
-            encrypted_value=encrypted,
-            public_key=public_key,
-            created_by=user,
+            organization_id, self._material(service, name, value), created_by=user
         )
         logger.info(
             "Org credential created: %s (service=%s, org=%s)",
@@ -193,7 +213,7 @@ class CredentialSvc:
         credential_id: uuid.UUID,
         *,
         org_id: uuid.UUID,
-        user,
+        user: User,
     ) -> str:
         """Return the public key for an SSH credential.
 
@@ -208,7 +228,7 @@ class CredentialSvc:
         return cred.public_key
 
     def get_visible_credential(
-        self, credential_id: uuid.UUID, *, user, org_id: uuid.UUID
+        self, credential_id: uuid.UUID, *, user: User, org_id: uuid.UUID
     ) -> Credential:
         """Return a credential the user may use in this org, or raise."""
         cred = self.credentials.get_by_id(credential_id)
@@ -220,11 +240,21 @@ class CredentialSvc:
             raise NotFoundError("Credential", str(credential_id))
         return cred
 
+    def _editable_credential(
+        self, credential_id: uuid.UUID, *, user: User, org_id: uuid.UUID, is_admin: bool
+    ) -> Credential:
+        """Return a visible credential the user may change, or raise."""
+        cred = self.get_visible_credential(credential_id, user=user, org_id=org_id)
+        self._assert_can_edit(cred, user=user, org_id=org_id, is_admin=is_admin)
+        return cred
+
     def list_by_ids(self, credential_ids: list[uuid.UUID]) -> list[Credential]:
         """Load credentials (with service) for server-side resolution only."""
         return self.credentials.list_by_ids(credential_ids)
 
-    def can_edit(self, credential, *, user, org_id: uuid.UUID, is_admin: bool) -> bool:
+    def can_edit(
+        self, credential: Credential, *, user: User, org_id: uuid.UUID, is_admin: bool
+    ) -> bool:
         """Whether the user may change the credential's value."""
         try:
             self._assert_can_edit(
@@ -238,42 +268,32 @@ class CredentialSvc:
 
     def update_credential(
         self,
-        *,
         credential_id: uuid.UUID,
+        change: CredentialChange,
+        *,
         org_id: uuid.UUID,
-        user,
+        user: User,
         is_admin: bool,
-        name: str | None = None,
-        value: str | None = None,
-    ):
+    ) -> Credential:
         """Update a credential's name and/or value.
 
         Ownership rules:
         - Personal credential: only the owner may edit.
         - Org credential: only org admins may edit.
         """
-        cred = self.credentials.get_by_id(credential_id)
-        if (
-            cred is None
-            or cred.service.credential_type == CredentialType.PROVIDER_SECRET
-            or not self._is_visible(cred, user=user, org_id=org_id)
-        ):
-            raise NotFoundError("Credential", str(credential_id))
-
-        self._assert_can_edit(cred, user=user, org_id=org_id, is_admin=is_admin)
+        cred = self._editable_credential(
+            credential_id, user=user, org_id=org_id, is_admin=is_admin
+        )
 
         if (
             cred.service.credential_type == CredentialType.MCP_OAUTH
-            and value is not None
+            and change.value is not None
         ):
             raise ValueError("MCP OAuth tokens can only be updated via OAuth connect")
-        encrypted = encrypt_value(value) if value else None
-        if (
-            encrypted is not None
-            and cred.service.credential_type == CredentialType.PROVIDER_SECRET
-        ):
-            raise NotFoundError("Credential", str(credential_id))
-        return self.credentials.update(cred, name=name, encrypted_value=encrypted)
+        encrypted = encrypt_value(change.value) if change.value else None
+        return self.credentials.update(
+            cred, name=change.name, encrypted_value=encrypted
+        )
 
     # -- Delete -------------------------------------------------------------
 
@@ -282,7 +302,7 @@ class CredentialSvc:
         credential_id: uuid.UUID,
         *,
         org_id: uuid.UUID,
-        user,
+        user: User,
         is_admin: bool,
     ) -> None:
         """Delete a credential.
@@ -298,15 +318,9 @@ class CredentialSvc:
         credentials and unused credentials delete normally. Updating the
         value (PATCH) never blocks: the attachment stays intact.
         """
-        cred = self.credentials.get_by_id(credential_id)
-        if (
-            cred is None
-            or cred.service.credential_type == CredentialType.PROVIDER_SECRET
-            or not self._is_visible(cred, user=user, org_id=org_id)
-        ):
-            raise NotFoundError("Credential", str(credential_id))
-
-        self._assert_can_edit(cred, user=user, org_id=org_id, is_admin=is_admin)
+        cred = self._editable_credential(
+            credential_id, user=user, org_id=org_id, is_admin=is_admin
+        )
         gaps = collect_deletion_blockers(cred, org_id=org_id)
         if gaps:
             raise ConflictError(
@@ -327,7 +341,7 @@ class CredentialSvc:
         credential_ids: list[uuid.UUID],
         *,
         org_id: uuid.UUID,
-        user,
+        user: User,
     ) -> ResolvedCredentials:
         """Resolve a list of credential IDs into env vars and SSH keys.
 
@@ -365,7 +379,9 @@ class CredentialSvc:
 
         return self._resolve(credentials, user=user, org_id=org_id)
 
-    def resolve_workspace_credentials(self, workspace) -> ResolvedCredentials:
+    def resolve_workspace_credentials(
+        self, workspace: CredentialWorkspace
+    ) -> ResolvedCredentials:
         """Resolve ordinary credentials; reject any internal account attachment."""
         credentials = self.list_workspace_credentials(
             workspace.id, include_internal=True
@@ -385,17 +401,26 @@ class CredentialSvc:
             org_id=workspace.runner.organization_id,
         )
 
-    def _resolve(self, credentials: list, *, user, org_id) -> ResolvedCredentials:
+    def _resolve(
+        self,
+        credentials: list[Credential],
+        *,
+        user: User | None,
+        org_id: uuid.UUID | None,
+    ) -> ResolvedCredentials:
         """Check owners, OAuth bindings and uniqueness, then decrypt the values."""
+        if org_id is None or user is None:
+            raise ConflictError("Workspace owner and organization are required")
         self._validate_credential_ownership(credentials, user=user, org_id=org_id)
         self._validate_oauth_bindings(credentials, user=user, org_id=org_id)
         self.assert_unique_workspace_credentials(credentials)
         return self._build_resolved_credentials(credentials)
 
-    def _validate_credential_ownership(self, credentials, *, user, org_id) -> None:
+    @staticmethod
+    def _validate_credential_ownership(
+        credentials: list[Credential], *, user: User, org_id: uuid.UUID
+    ) -> None:
         """Fail closed on every credential owner and organization boundary."""
-        if org_id is None or user is None:
-            raise ConflictError("Workspace owner and organization are required")
         for credential in credentials:
             if credential.service.organization_id not in {None, org_id}:
                 raise NotFoundError("Credential", str(credential.id))
@@ -410,10 +435,11 @@ class CredentialSvc:
             elif credential.organization_id != org_id:
                 raise NotFoundError("Credential", str(credential.id))
 
-    def _validate_oauth_bindings(self, credentials, *, user, org_id) -> None:
+    @staticmethod
+    def _validate_oauth_bindings(
+        credentials: list[Credential], *, user: User, org_id: uuid.UUID
+    ) -> None:
         """Validate OAuth ownership and grant integrity without plugin lookups."""
-        if org_id is None or user is None:
-            raise ConflictError("Workspace owner and organization are required")
         for credential in credentials:
             if credential.service.credential_type != CredentialType.MCP_OAUTH:
                 continue
@@ -440,10 +466,13 @@ class CredentialSvc:
             ):
                 raise NotFoundError("Credential", str(credential.id))
             status = oauth_credential_status(credential)
-            if credential.oauth_status == "connected" and not status["connected"]:
+            if credential.oauth_status == "connected" and not status.connected:
                 raise ConflictError("MCP OAuth credential requires reconnect")
 
-    def _build_resolved_credentials(self, credentials: list) -> ResolvedCredentials:
+    @staticmethod
+    def _build_resolved_credentials(
+        credentials: list[Credential],
+    ) -> ResolvedCredentials:
         """Convert credential model instances into decrypted workspace values."""
         result = ResolvedCredentials(credentials=list(credentials))
 
@@ -469,7 +498,8 @@ class CredentialSvc:
 
     # -- Internal helpers ---------------------------------------------------
 
-    def assert_unique_workspace_credentials(self, credentials: list) -> None:
+    @staticmethod
+    def assert_unique_workspace_credentials(credentials: list[Credential]) -> None:
         """Reject attaching multiple credentials from the same service."""
         seen_service_ids: set[uuid.UUID] = set()
 
@@ -482,7 +512,9 @@ class CredentialSvc:
             seen_service_ids.add(credential.service_id)
 
     @staticmethod
-    def _assert_service_active(service, org_id: uuid.UUID | None) -> None:
+    def _assert_service_active(
+        service: CredentialService, org_id: uuid.UUID | None
+    ) -> None:
         """Require visible org services to be activated before new credentials.
 
         Personal services are always active for their owner.
@@ -495,10 +527,16 @@ class CredentialSvc:
         if service.id not in active_ids:
             raise ValueError("Credential service is inactive for this organization")
 
-    def _get_service_or_raise(self, service_id: uuid.UUID, *, org_id=None, user=None):
+    def _get_service_or_raise(
+        self,
+        service_id: uuid.UUID,
+        *,
+        org_id: uuid.UUID | None = None,
+        user: User | None = None,
+    ) -> CredentialService:
         if org_id is not None:
             service = self.service_repo.get_visible_by_id(
-                service_id, org_id, getattr(user, "id", None)
+                service_id, org_id, None if user is None else user.id
             )
         else:
             service = self.service_repo.get_by_id(service_id)
@@ -506,16 +544,23 @@ class CredentialSvc:
             raise NotFoundError("CredentialService", str(service_id))
         return service
 
-    def _encrypt_for_service(self, service, value: str | None) -> tuple[str, str]:
-        """Return (encrypted_value, public_key) for the given service type."""
+    @staticmethod
+    def _material(
+        service: CredentialService, name: str | None, value: str | None
+    ) -> CredentialMaterial:
+        """Encrypt *value* (or a new SSH key pair) for a credential of *service*."""
+        name = name or f"{service.name} Credential"
         if service.credential_type == CredentialType.SSH_KEY:
             private_pem, public_openssh = generate_ssh_keypair()
-            return encrypt_value(private_pem), public_openssh
+            return CredentialMaterial(
+                service, name, encrypt_value(private_pem), public_openssh
+            )
         if not value:
             raise ValueError("A value is required for non-SSH credentials.")
-        return encrypt_value(value), ""
+        return CredentialMaterial(service, name, encrypt_value(value))
 
-    def _is_visible(self, credential, *, user, org_id: uuid.UUID) -> bool:
+    @staticmethod
+    def _is_visible(credential: Credential, *, user: User, org_id: uuid.UUID) -> bool:
         """Return True if the credential is visible to the user in this org."""
         if credential.service.organization_id not in {None, org_id}:
             return False
@@ -525,8 +570,9 @@ class CredentialSvc:
             return credential.user_id == user.id and credential.organization_id is None
         return credential.organization_id == org_id
 
+    @staticmethod
     def _assert_can_edit(
-        self, credential, *, user, org_id: uuid.UUID, is_admin: bool
+        credential: Credential, *, user: User, org_id: uuid.UUID, is_admin: bool
     ) -> None:
         """Raise AuthenticationError if the user cannot edit this credential."""
         if credential.user_id is not None:
