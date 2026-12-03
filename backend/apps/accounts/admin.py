@@ -7,7 +7,10 @@ from django.contrib.auth.admin import UserAdmin
 
 from .models import APIKey, SsoIdentity, User
 
-admin.site.register(User, UserAdmin)
+
+@admin.register(User)
+class AccountAdmin(UserAdmin[User]):
+    """Accounts, administered with Django's user admin."""
 
 
 @admin.register(SsoIdentity)

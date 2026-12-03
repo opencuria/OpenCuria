@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any
 
 import jwt
 import structlog
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from pydantic import JsonValue
 
 from apps.accounts.models import User
 from apps.accounts.repositories import SsoIdentityRepository, UserRepository
@@ -17,6 +17,15 @@ from apps.accounts.services import sso_transport
 from common.exceptions import AuthenticationError
 
 logger = structlog.get_logger(__name__)
+
+#: The claims of a verified ID token.
+Claims = dict[str, JsonValue]
+
+
+def _claim_text(claims: Claims, key: str) -> str:
+    """Return a text claim, or "" when it is missing or not text."""
+    value = claims.get(key)
+    return value if isinstance(value, str) else ""
 
 
 @dataclass(frozen=True)
@@ -110,7 +119,7 @@ class KeycloakSsoService:
             )
             raise AuthenticationError("SSO code exchange failed")
 
-        token_payload = json.loads(response.body.decode("utf-8"))
+        token_payload: JsonValue = json.loads(response.body.decode("utf-8"))
         id_token = (
             token_payload.get("id_token") if isinstance(token_payload, dict) else None
         )
@@ -118,11 +127,11 @@ class KeycloakSsoService:
             raise AuthenticationError("SSO response did not include an ID token")
         return str(id_token)
 
-    def _validate_id_token(self, id_token: str) -> dict[str, Any]:
+    def _validate_id_token(self, id_token: str) -> Claims:
         try:
             jwk_client = jwt.PyJWKClient(self.config.jwks_uri)
             signing_key = jwk_client.get_signing_key_from_jwt(id_token)
-            payload = jwt.decode(
+            payload: Claims = jwt.decode(
                 id_token,
                 signing_key.key,
                 algorithms=["RS256"],
@@ -135,15 +144,15 @@ class KeycloakSsoService:
 
         return payload
 
-    def _get_or_create_user(self, claims: dict[str, Any]) -> User:
+    def _get_or_create_user(self, claims: Claims) -> User:
         """Resolve the account bound to ``(iss, sub)``, linking it on first use.
 
         The ``email`` claim is user-editable at many IdPs, so it only selects
         an account for the first binding, and only when the IdP verified it.
         """
-        issuer = claims.get("iss") or self.config.issuer
-        subject = claims.get("sub")
-        if not isinstance(subject, str) or not subject:
+        issuer = _claim_text(claims, "iss") or self.config.issuer
+        subject = _claim_text(claims, "sub")
+        if not subject:
             raise AuthenticationError("SSO token did not include a subject claim")
 
         user = SsoIdentityRepository.get_user(issuer, subject)
@@ -153,8 +162,8 @@ class KeycloakSsoService:
             raise AuthenticationError("Account is disabled")
 
         updates: dict[str, str] = {}
-        first_name = claims.get("given_name", "")
-        last_name = claims.get("family_name", "")
+        first_name = _claim_text(claims, "given_name")
+        last_name = _claim_text(claims, "family_name")
         if first_name and user.first_name != first_name:
             updates["first_name"] = first_name
         if last_name and user.last_name != last_name:
@@ -164,9 +173,9 @@ class KeycloakSsoService:
         return user
 
     @staticmethod
-    def _bind_identity(issuer: str, subject: str, claims: dict[str, Any]) -> User:
+    def _bind_identity(issuer: str, subject: str, claims: Claims) -> User:
         """Bind a new identity to a new or SSO-only account with its email."""
-        email = claims.get("email")
+        email = _claim_text(claims, "email")
         if not email:
             raise AuthenticationError("SSO token did not include an email claim")
         if claims.get("email_verified") is not True:
@@ -178,8 +187,8 @@ class KeycloakSsoService:
                 if user is None:
                     user = UserRepository.create_without_password(
                         email,
-                        first_name=claims.get("given_name", ""),
-                        last_name=claims.get("family_name", ""),
+                        first_name=_claim_text(claims, "given_name"),
+                        last_name=_claim_text(claims, "family_name"),
                     )
                 elif not _may_link_by_email(user) or (
                     SsoIdentityRepository.exists_for_user(user)
