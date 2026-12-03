@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ref } from 'vue'
+import { createApp, h, ref } from 'vue'
 import { elementRef } from './elementRef'
 
 describe('elementRef', () => {
@@ -14,5 +14,14 @@ describe('elementRef', () => {
     setInput(element)
     setInput(null)
     expect(input.value).toBeNull()
+  })
+
+  it('takes the root element of a component', () => {
+    const input = ref<HTMLInputElement | null>(null)
+    const container = document.createElement('div')
+    const instance = createApp({ render: () => h('input') }).mount(container)
+    elementRef(input, HTMLInputElement)(instance)
+    expect(input.value).toBe(container.querySelector('input'))
+    expect(input.value).not.toBeNull()
   })
 })

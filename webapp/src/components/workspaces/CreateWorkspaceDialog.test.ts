@@ -6,6 +6,26 @@ import CreateWorkspaceDialog from './CreateWorkspaceDialog.vue'
 import { OPEN_SETTINGS_EVENT } from '@/lib/settingsTabs'
 import { saveWorkspaceDraft } from '@/lib/workspaceDraft'
 import { nth } from '@/components/queries.fixtures'
+import type { ComponentPublicInstance } from 'vue'
+import type { VueWrapper } from '@vue/test-utils'
+
+/** The dialog's setup state these white-box tests drive. */
+type DialogState = ComponentPublicInstance & {
+  open: boolean
+  name: string
+  selectedCredentialIds: string[]
+  selectedPluginIds: string[]
+  repos: string[]
+  runnerId: string
+  qemuMemoryMb: number
+  selectedImageValue: string
+  pluginSelectionValid: boolean
+  handleSubmit: () => Promise<void>
+}
+
+function dialogState(wrapper: VueWrapper): DialogState {
+  return wrapper.vm as DialogState
+}
 
 const routerPush = vi.fn()
 const fetchCredentials = vi.fn()
@@ -166,16 +186,7 @@ describe('CreateWorkspaceDialog', () => {
     )
     const wrapper = shallowMount(CreateWorkspaceDialog, { props: { resumeDraftId: saved.id } })
     await nextTick()
-    const vm = wrapper.vm as typeof wrapper.vm & {
-      open: boolean
-      name: string
-      selectedCredentialIds: string[]
-      selectedPluginIds: string[]
-      repos: string[]
-      runnerId: string
-      qemuMemoryMb: number
-      selectedImageValue: string
-    }
+    const vm = dialogState(wrapper)
     expect(vm.open).toBe(true)
     expect(vm.name).toBe('Restored configuration')
     expect(vm.selectedCredentialIds).toEqual(['cred-1'])
@@ -213,12 +224,7 @@ describe('CreateWorkspaceDialog', () => {
     }
     try {
       const wrapper = shallowMount(CreateWorkspaceDialog)
-      const vm = wrapper.vm as typeof wrapper.vm & {
-        open: boolean
-        name: string
-        pluginSelectionValid: boolean
-        handleSubmit: () => Promise<void>
-      }
+      const vm = dialogState(wrapper)
       vm.open = true
       vm.name = 'Small runner'
       vm.pluginSelectionValid = true
@@ -304,12 +310,7 @@ describe('CreateWorkspaceDialog with a Windows image', () => {
         global: { stubs },
       })
       await flushPromises()
-      const vm = wrapper.vm as typeof wrapper.vm & {
-        open: boolean
-        name: string
-        pluginSelectionValid: boolean
-        handleSubmit: () => Promise<void>
-      }
+      const vm = dialogState(wrapper)
       vm.open = true
       vm.name = 'Windows box'
       vm.pluginSelectionValid = true
@@ -363,7 +364,7 @@ describe('CreateWorkspaceDialog without a workspace image', () => {
       global: { stubs },
     })
     await flushPromises()
-    ;(wrapper.vm as typeof wrapper.vm & { open: boolean }).open = true
+    dialogState(wrapper).open = true
     await flushPromises()
     return wrapper
   }
@@ -407,7 +408,7 @@ describe('CreateWorkspaceDialog without a workspace image', () => {
     expect(action.text()).toBe(label)
     await action.trigger('click')
     expect((nth(listener.mock.calls, 0)[0] as CustomEvent).detail).toEqual({ tab })
-    expect((wrapper.vm as typeof wrapper.vm & { open: boolean }).open).toBe(false)
+    expect(dialogState(wrapper).open).toBe(false)
     window.removeEventListener(OPEN_SETTINGS_EVENT, listener)
   })
 })

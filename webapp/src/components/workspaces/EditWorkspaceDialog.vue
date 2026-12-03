@@ -6,7 +6,7 @@
 -->
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { AlertCircle, ChevronLeft, ChevronRight, Pencil, Puzzle, RotateCw } from '@lucide/vue'
+import { ChevronLeft, Pencil, RotateCw } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -18,7 +18,10 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { elementRef } from '@/components/elementRef'
+import WorkspaceAccessRow from './WorkspaceAccessRow.vue'
 import WorkspacePluginCredentialSelection from './WorkspacePluginCredentialSelection.vue'
+import WorkspaceResourcesSection from './WorkspaceResourcesSection.vue'
 import { useCredentialStore } from '@/stores/credentials'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { useRunnerStore } from '@/stores/runners'
@@ -26,7 +29,6 @@ import type { Workspace, WorkspaceUpdateInput } from '@opencuria/client/types/wo
 import {
   DEFAULT_DESKTOP_HEIGHT,
   DEFAULT_DESKTOP_WIDTH,
-  DESKTOP_SIZE_LIMITS,
   UNLISTED_RUNNER_QEMU_LIMITS,
   areQemuResourcesValid,
   isDesktopSizeValid,
@@ -46,12 +48,12 @@ const props = withDefaults(
     workspace: Workspace
     size?: 'default' | 'sm'
     disabled?: boolean
-    resumeDraftId?: string
+    resumeDraftId?: string | undefined
     hideTrigger?: boolean
     /** Open with the storage size focused, e.g. from a full-disk hint. */
     focusDisk?: boolean
   }>(),
-  { hideTrigger: false },
+  { size: 'default', resumeDraftId: undefined, hideTrigger: false, focusDisk: false },
 )
 const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{ draftError: [message: string] }>()
@@ -77,17 +79,19 @@ const submitting = ref(false)
 /** The visible page: settings, or the pushed "Plugins & Credentials". */
 const page = ref<'main' | 'access'>('main')
 const selectionSummary = ref<WorkspaceSelectionSummary | null>(null)
-const accessRow = ref<HTMLButtonElement | null>(null)
-const backButton = ref<InstanceType<typeof Button> | null>(null)
+const accessRow = ref<HTMLElement | null>(null)
+const setAccessRow = elementRef(accessRow, HTMLElement)
+const backButton = ref<HTMLElement | null>(null)
+const setBackButton = elementRef(backButton, HTMLElement)
 const accessScroller = ref<HTMLElement | null>(null)
-const diskSizeField = ref<InstanceType<typeof Input> | null>(null)
+const resourcesSection = ref<{ diskInput: () => HTMLInputElement | null } | null>(null)
 /** Push or pop the sub page and move focus to where the eye goes. */
 async function showPage(next: 'main' | 'access'): Promise<void> {
   if (page.value === next) return
   page.value = next
   if (next === 'access' && accessScroller.value) accessScroller.value.scrollTop = 0
   await nextTick()
-  if (next === 'access') (backButton.value?.$el as HTMLElement | undefined)?.focus()
+  if (next === 'access') backButton.value?.focus()
   else accessRow.value?.focus()
 }
 /** Escape on the sub page goes back instead of closing the dialog. */
@@ -98,7 +102,7 @@ function handleEscapeKeyDown(event: KeyboardEvent): void {
 }
 /** Focus the storage size and keep it in view while plugins and credentials load in. */
 function handleOpenAutoFocus(event: Event): void {
-  const input = diskSizeField.value?.$el as HTMLInputElement | undefined
+  const input = resourcesSection.value?.diskInput()
   if (!props.focusDisk || !input) return
   event.preventDefault()
   input.focus({ preventScroll: true })
@@ -257,26 +261,6 @@ const canSave = computed(
     pluginSelectionValid.value &&
     resourceSelectionValid.value,
 )
-/** Memory is stored in MiB and edited in GiB. */
-const memoryGb = computed({
-  get: () => Math.round((qemuMemoryMb.value / 1024) * 100) / 100,
-  set: (value: number) => {
-    qemuMemoryMb.value = Math.round(Number(value) * 1024)
-  },
-})
-const qemuValid = computed(() =>
-  areQemuResourcesValid(
-    { vcpus: qemuVcpus.value, memoryMb: qemuMemoryMb.value, diskSizeGb: qemuDiskSizeGb.value },
-    qemuLimits.value,
-  ),
-)
-const desktopValid = computed(() => isDesktopSizeValid(desktopWidth.value, desktopHeight.value))
-const limitsHint = computed(() => {
-  const limits = qemuLimits.value
-  return `Allowed: ${String(limits.minVcpus)}–${String(limits.maxVcpus)} vCPUs, ${String(limits.minMemoryMb / 1024)}–${String(
-    limits.maxMemoryMb / 1024,
-  )} GiB memory, ${String(limits.minDiskSizeGb)}–${String(limits.maxDiskSizeGb)} GiB storage.`
-})
 /** Resource changes restart a running workspace; say so before saving. */
 const restartsOnSave = computed(() => {
   if (props.workspace.status !== 'running') return false
@@ -319,7 +303,7 @@ defineExpose({ show: handleOpen })
         >
           <Button
             v-if="page === 'access'"
-            ref="backButton"
+            :ref="setBackButton"
             variant="ghost"
             size="icon-sm"
             type="button"
@@ -373,182 +357,23 @@ defineExpose({ show: handleOpen })
               />
             </div>
 
-            <button
-              ref="accessRow"
-              type="button"
-              class="group flex w-full items-center gap-3 rounded-xl border border-border px-3.5 py-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
-              :class="selectionSummary?.issue ? 'border-destructive/40 bg-destructive/5' : ''"
+            <WorkspaceAccessRow
+              :ref="setAccessRow"
+              :summary="selectionSummary"
               :disabled="props.disabled"
-              data-testid="edit-workspace-access"
-              @click="showPage('access')"
-            >
-              <span
-                class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
-                aria-hidden="true"
-                ><Puzzle :size="17"
-              /></span>
-              <span class="min-w-0 flex-1">
-                <span class="block text-sm font-medium text-foreground">Plugins & Credentials</span>
-                <span
-                  v-if="selectionSummary?.issue"
-                  class="flex items-center gap-1 text-xs text-destructive"
-                  ><AlertCircle :size="12" class="shrink-0" aria-hidden="true" />{{
-                    selectionSummary.issue
-                  }}</span
-                >
-                <span v-else class="block truncate text-xs text-muted-foreground">{{
-                  selectionSummary?.text ?? 'Loading…'
-                }}</span>
-              </span>
-              <ChevronRight
-                :size="16"
-                class="shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
-                aria-hidden="true"
-              />
-            </button>
+              @open="showPage('access')"
+            />
 
-            <section class="space-y-2" aria-labelledby="edit-workspace-resources">
-              <h3 id="edit-workspace-resources" class="text-sm font-medium">Resources</h3>
-              <div class="divide-y divide-border rounded-xl border border-border">
-                <div class="grid grid-cols-[4.5rem_1fr_6.5rem] items-center gap-3 px-3.5 py-2.5">
-                  <label for="edit-workspace-vcpus" class="text-sm">CPU</label>
-                  <input
-                    v-model.number="qemuVcpus"
-                    :disabled="submitting || props.disabled"
-                    type="range"
-                    class="w-full accent-primary"
-                    :min="qemuLimits.minVcpus"
-                    :max="qemuLimits.maxVcpus"
-                    step="1"
-                    aria-label="CPU"
-                  />
-                  <div class="relative">
-                    <Input
-                      id="edit-workspace-vcpus"
-                      v-model.number="qemuVcpus"
-                      :disabled="submitting || props.disabled"
-                      type="number"
-                      class="h-8 pr-12 no-spinner text-right tabular-nums"
-                      :min="qemuLimits.minVcpus"
-                      :max="qemuLimits.maxVcpus"
-                      step="1"
-                      :aria-invalid="!qemuValid || undefined"
-                    />
-                    <span
-                      class="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted-foreground"
-                      >vCPU</span
-                    >
-                  </div>
-                </div>
-                <div class="grid grid-cols-[4.5rem_1fr_6.5rem] items-center gap-3 px-3.5 py-2.5">
-                  <label for="edit-workspace-memory" class="text-sm">Memory</label>
-                  <input
-                    v-model.number="qemuMemoryMb"
-                    :disabled="submitting || props.disabled"
-                    type="range"
-                    class="w-full accent-primary"
-                    :min="qemuLimits.minMemoryMb"
-                    :max="qemuLimits.maxMemoryMb"
-                    step="256"
-                    aria-label="Memory"
-                  />
-                  <div class="relative">
-                    <Input
-                      id="edit-workspace-memory"
-                      v-model.number="memoryGb"
-                      :disabled="submitting || props.disabled"
-                      type="number"
-                      class="h-8 pr-11 no-spinner text-right tabular-nums"
-                      :min="qemuLimits.minMemoryMb / 1024"
-                      :max="qemuLimits.maxMemoryMb / 1024"
-                      step="0.25"
-                      :aria-invalid="!qemuValid || undefined"
-                    />
-                    <span
-                      class="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted-foreground"
-                      >GiB</span
-                    >
-                  </div>
-                </div>
-                <div class="grid grid-cols-[4.5rem_1fr_6.5rem] items-center gap-3 px-3.5 py-2.5">
-                  <label for="edit-workspace-disk" class="text-sm">Storage</label>
-                  <input
-                    v-model.number="qemuDiskSizeGb"
-                    :disabled="submitting || props.disabled"
-                    type="range"
-                    class="w-full accent-primary"
-                    :min="qemuLimits.minDiskSizeGb"
-                    :max="qemuLimits.maxDiskSizeGb"
-                    step="1"
-                    aria-label="Storage"
-                  />
-                  <div class="relative">
-                    <Input
-                      id="edit-workspace-disk"
-                      ref="diskSizeField"
-                      v-model.number="qemuDiskSizeGb"
-                      :disabled="submitting || props.disabled"
-                      type="number"
-                      class="h-8 pr-11 no-spinner text-right tabular-nums"
-                      :min="qemuLimits.minDiskSizeGb"
-                      :max="qemuLimits.maxDiskSizeGb"
-                      step="1"
-                      :aria-invalid="!qemuValid || undefined"
-                    />
-                    <span
-                      class="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted-foreground"
-                      >GiB</span
-                    >
-                  </div>
-                </div>
-                <div class="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-3 px-3.5 py-2.5">
-                  <span id="edit-workspace-desktop" class="text-sm">Desktop</span>
-                  <div
-                    class="flex items-center justify-end gap-2"
-                    role="group"
-                    aria-labelledby="edit-workspace-desktop"
-                  >
-                    <Input
-                      v-model.number="desktopWidth"
-                      :disabled="submitting || props.disabled"
-                      type="number"
-                      class="no-spinner h-8 min-w-0 flex-1 text-right tabular-nums sm:w-24 sm:flex-none"
-                      :min="DESKTOP_SIZE_LIMITS.minWidth"
-                      :max="DESKTOP_SIZE_LIMITS.maxWidth"
-                      step="2"
-                      aria-label="Desktop width"
-                      :aria-invalid="!desktopValid || undefined"
-                    />
-                    <span class="text-xs text-muted-foreground" aria-hidden="true">×</span>
-                    <Input
-                      v-model.number="desktopHeight"
-                      :disabled="submitting || props.disabled"
-                      type="number"
-                      class="no-spinner h-8 min-w-0 flex-1 text-right tabular-nums sm:w-24 sm:flex-none"
-                      :min="DESKTOP_SIZE_LIMITS.minHeight"
-                      :max="DESKTOP_SIZE_LIMITS.maxHeight"
-                      step="2"
-                      aria-label="Desktop height"
-                      :aria-invalid="!desktopValid || undefined"
-                    />
-                    <span class="text-xs text-muted-foreground">px</span>
-                  </div>
-                </div>
-              </div>
-              <p v-if="!qemuValid" class="text-xs text-destructive" role="alert">
-                {{ limitsHint }}
-              </p>
-              <p v-if="!desktopValid" class="text-xs text-destructive" role="alert">
-                Desktop size: even values, {{ DESKTOP_SIZE_LIMITS.minWidth }}–{{
-                  DESKTOP_SIZE_LIMITS.maxWidth
-                }}
-                × {{ DESKTOP_SIZE_LIMITS.minHeight }}–{{ DESKTOP_SIZE_LIMITS.maxHeight }}.
-              </p>
-              <p class="text-xs text-muted-foreground">
-                Changing CPU, memory or storage restarts a running workspace. The desktop size
-                applies the next time the desktop starts.
-              </p>
-            </section>
+            <WorkspaceResourcesSection
+              ref="resourcesSection"
+              v-model:vcpus="qemuVcpus"
+              v-model:memory-mb="qemuMemoryMb"
+              v-model:disk-size-gb="qemuDiskSizeGb"
+              v-model:desktop-width="desktopWidth"
+              v-model:desktop-height="desktopHeight"
+              :limits="qemuLimits"
+              :disabled="submitting || props.disabled"
+            />
           </form>
         </div>
 
@@ -599,15 +424,3 @@ defineExpose({ show: handleOpen })
     </DialogContent>
   </Dialog>
 </template>
-
-<style scoped>
-/* The unit sits where the browser's stepper would; sliders and arrow keys step instead. */
-.no-spinner {
-  appearance: textfield;
-}
-.no-spinner::-webkit-inner-spin-button,
-.no-spinner::-webkit-outer-spin-button {
-  appearance: none;
-  margin: 0;
-}
-</style>

@@ -20,14 +20,6 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { useRunnerStore } from '@/stores/runners'
 import { useImageStore } from '@/stores/images'
@@ -38,16 +30,17 @@ import {
   definitionImageInstanceForRunner,
   fitQemuResources,
   qemuResourceLimits,
-  type WorkspaceImageOption,
+  type QemuResourceLimits,
 } from '@opencuria/chat-core/workspaceCreation'
-import { imageOsBadge } from '@opencuria/chat-core/imageDefinitionLifecycle'
-import { CloudAlert, Layers, Plus, X } from '@lucide/vue'
-import EmptyState from '@/components/common/EmptyState.vue'
+import { Plus } from '@lucide/vue'
 import { OPEN_SETTINGS_EVENT, type SettingsTabId } from '@/lib/settingsTabs'
 import { useWorkspaceImageReadiness } from '@/composables/useWorkspaceImageReadiness'
-import type { ImageInstance, RunnerImageBuild } from '@opencuria/client/types/images'
-
-type SelectableImageOption = WorkspaceImageOption<RunnerImageBuild, ImageInstance>
+import CreateWorkspaceAdvanced from './CreateWorkspaceAdvanced.vue'
+import WorkspaceImageSelect from './WorkspaceImageSelect.vue'
+import WorkspaceImageUnavailable from './WorkspaceImageUnavailable.vue'
+import WorkspaceRepoInput from './WorkspaceRepoInput.vue'
+import { withRepository } from './repositoryList'
+import { imageSelectEntries, type SelectableImageOption } from './workspaceImageEntries'
 
 const workspaceStore = useWorkspaceStore()
 const runnerStore = useRunnerStore()
@@ -55,9 +48,13 @@ const imageStore = useImageStore()
 const route = useRoute()
 const authStore = useAuthStore()
 
-const props = withDefaults(defineProps<{ resumeDraftId?: string; hideTrigger?: boolean }>(), {
-  hideTrigger: false,
-})
+const props = withDefaults(
+  defineProps<{ resumeDraftId?: string | undefined; hideTrigger?: boolean }>(),
+  {
+    resumeDraftId: undefined,
+    hideTrigger: false,
+  },
+)
 const emit = defineEmits<{
   created: [workspaceId: string | null]
   draftError: [message: string]
@@ -142,56 +139,20 @@ function openImageSetup(): void {
   window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab } }))
 }
 
-const imageOptions = computed(() => {
-  const definitionOptions = groupedImageOptions.value.definitions.map((option) => ({
-    ...option,
-    label: `● ${option.label}`,
-    osBadge: imageOsBadge(option.guestOs),
-  }))
-  const capturedOptions = groupedImageOptions.value.captured.map((option) => ({
-    ...option,
-    label: `○ ${option.label}`,
-    osBadge: imageOsBadge(option.guestOs),
-  }))
+const imageEntries = computed(() => imageSelectEntries(groupedImageOptions.value))
 
-  const options = [
-    ...(definitionOptions.length
-      ? [
-          {
-            value: '__group_definitions__',
-            label: '── Organization Images ──────────────',
-            osBadge: null,
-          },
-        ]
-      : []),
-    ...definitionOptions,
-    ...(capturedOptions.length
-      ? [
-          {
-            value: '__group_captured__',
-            label: '── Captured Images ──────────────────',
-            osBadge: null,
-          },
-        ]
-      : []),
-    ...capturedOptions,
-  ]
-
-  return options
-})
-
-const selectableOptionsByValue = computed<Record<string, SelectableImageOption>>(() => {
-  const map: Record<string, SelectableImageOption> = {}
-  for (const option of imageOptions.value) {
-    if (option.value.startsWith('__group_')) continue
-    map[option.value] = option as SelectableImageOption
-  }
-  return map
-})
+const selectableOptionsByValue = computed(
+  () =>
+    new Map(
+      imageEntries.value.flatMap((entry) =>
+        entry.type === 'image' ? [[entry.value, entry.option] as const] : [],
+      ),
+    ),
+)
 
 const selectedImageOption = computed<SelectableImageOption | null>(() => {
   if (!selectedImageValue.value) return null
-  return selectableOptionsByValue.value[selectedImageValue.value] ?? null
+  return selectableOptionsByValue.value.get(selectedImageValue.value) ?? null
 })
 
 const isFromImage = computed(() => !!selectedImageOption.value)
@@ -227,14 +188,14 @@ watch(
       return
     } else if (!compatibleRunnerIds.includes(runnerId.value)) {
       if (restorationPending.value) return
-      runnerId.value = compatibleRunnerIds[0] || ''
+      runnerId.value = compatibleRunnerIds[0] ?? ''
     }
   },
   { immediate: true },
 )
 
 watch(
-  [() => open.value, imageOptions],
+  [() => open.value, imageEntries],
   () => {
     if (!open.value) return
     const nextDefault = defaultWorkspaceImageOption(groupedImageOptions.value)
@@ -280,14 +241,17 @@ const qemuLimits = computed(() =>
   qemuResourceLimits(effectiveQemuRunner.value, undefined, selectedImageOption.value?.minimums),
 )
 
+/** The limits of the previous run of the fitting watcher below. */
+let lastLimits: QemuResourceLimits | null = null
 watch(
   [() => open.value, qemuLimits, selectedImageValue],
-  ([, limits], previous) => {
+  ([, limits]) => {
+    const previousLimits = lastLimits ?? limits
+    lastLimits = limits
     if (!open.value || isCapturedClone.value) return
 
     // A value still at the previous defaults was never customized, so it
     // follows the effective runner's defaults instead of a stale fallback.
-    const previousLimits = previous?.[1] ?? limits
     if (restorationPending.value) return
     const fitted = fitQemuResources(
       {
@@ -305,81 +269,64 @@ watch(
   { immediate: true },
 )
 
+/** Add the repository URL still in the field, as pressing Add would. */
 function addRepo(): void {
-  const trimmed = repoInput.value.trim()
-  if (trimmed && !repos.value.includes(trimmed)) {
-    repos.value.push(trimmed)
-    repoInput.value = ''
-  }
+  const next = withRepository(repos.value, repoInput.value)
+  if (!next) return
+  repos.value = next
+  repoInput.value = ''
 }
 
-function removeRepo(index: number): void {
-  repos.value.splice(index, 1)
+/** Clone a captured image; the new workspace id, or null when refused. */
+function createFromCaptured(capturedImageId: string): Promise<string | null> {
+  return imageStore.createWorkspaceFromCapturedImage(capturedImageId, {
+    name: name.value.trim(),
+    credential_ids: selectedCredentialIds.value,
+    plugin_ids: selectedPluginIds.value,
+  })
 }
 
-function handleRepoKeydown(e: KeyboardEvent): void {
-  if (e.key === 'Enter') {
-    e.preventDefault()
-    addRepo()
+/** Create from a definition's image on the chosen runner; false when refused. */
+async function createFromDefinition(imageId: string): Promise<{ id: string | null } | false> {
+  const beforeIds = new Set(workspaceStore.workspaces.map((entry) => entry.id))
+  const success = await workspaceStore.createWorkspace({
+    name: name.value.trim(),
+    repos: repos.value,
+    credential_ids: selectedCredentialIds.value,
+    plugin_ids: selectedPluginIds.value,
+    runner_id: runnerId.value || null,
+    image_id: imageId,
+    qemu_vcpus: qemuVcpus.value,
+    qemu_memory_mb: qemuMemoryMb.value,
+    qemu_disk_size_gb: qemuDiskSizeGb.value,
+  })
+  if (!success) return false
+  const created = workspaceStore.workspaces.find((entry) => !beforeIds.has(entry.id))
+  return { id: created?.id ?? null }
+}
+
+/** Create or clone; `{ id }` of the new workspace, or false when nothing was created. */
+async function createWorkspace(
+  option: SelectableImageOption,
+): Promise<{ id: string | null } | false> {
+  if (option.kind === 'captured') {
+    const workspaceId = await createFromCaptured(option.capturedImageId)
+    return workspaceId ? { id: workspaceId } : false
   }
+  addRepo()
+  const imageId = selectedDefinitionImageInstanceId.value
+  return imageId ? createFromDefinition(imageId) : false
 }
 
 async function handleSubmit(): Promise<void> {
-  if (!name.value.trim() || !pluginSelectionValid.value) return
   const selectedOption = selectedImageOption.value
-  if (!selectedOption) return
-
+  if (!name.value.trim() || !pluginSelectionValid.value || !selectedOption) return
   submitting.value = true
-
-  let success: boolean
-  let createdWorkspaceId: string | null = null
-  if (selectedOption.kind === 'captured') {
-    const data = {
-      name: name.value.trim(),
-      credential_ids: selectedCredentialIds.value,
-      plugin_ids: selectedPluginIds.value,
-    }
-    const workspaceId = await imageStore.createWorkspaceFromCapturedImage(
-      selectedOption.capturedImageId,
-      data,
-    )
-    success = !!workspaceId
-    createdWorkspaceId = workspaceId
-  } else {
-    addRepo()
-
-    const resolvedImageId = selectedDefinitionImageInstanceId.value
-
-    if (!resolvedImageId) {
-      submitting.value = false
-      return
-    }
-
-    const beforeIds = new Set(workspaceStore.workspaces.map((entry) => entry.id))
-    success = await workspaceStore.createWorkspace({
-      name: name.value.trim(),
-      repos: repos.value,
-      credential_ids: selectedCredentialIds.value,
-      plugin_ids: selectedPluginIds.value,
-      runner_id: runnerId.value || null,
-      image_id: resolvedImageId,
-
-      qemu_vcpus: qemuVcpus.value,
-      qemu_memory_mb: qemuMemoryMb.value,
-      qemu_disk_size_gb: qemuDiskSizeGb.value,
-    })
-    if (success) {
-      const created = workspaceStore.workspaces.find((entry) => !beforeIds.has(entry.id))
-      createdWorkspaceId = created?.id ?? null
-    }
-  }
-
+  const created = await createWorkspace(selectedOption)
   submitting.value = false
-
-  if (success) {
-    handleClose()
-    emit('created', createdWorkspaceId)
-  }
+  if (!created) return
+  handleClose()
+  emit('created', created.id)
 }
 
 watch(open, (isOpen) => {
@@ -442,36 +389,15 @@ const isValid = computed(
       </DialogHeader>
 
       <DialogBody>
-        <EmptyState
-          v-if="imageUnavailable === 'error'"
-          :icon="CloudAlert"
-          title="Couldn’t check available images"
-          :description="imageReadiness.error.value ?? undefined"
-          data-testid="create-workspace-image-error"
-        >
-          <template #action>
-            <Button variant="outline" size="sm" @click="imageReadiness.check()">Try again</Button>
-          </template>
-        </EmptyState>
-        <EmptyState
-          v-else-if="imageUnavailable === 'empty'"
-          :icon="Layers"
-          title="No workspace image yet"
-          :description="
-            authStore.isAdmin
-              ? imageSetupTab === 'runners'
-                ? 'Workspaces start from an image, built on a runner. Connect a runner first.'
-                : 'Workspaces start from an image. Build one on your runner first.'
-              : 'Workspaces start from an image. You can create one as soon as an image is ready.'
-          "
-          data-testid="create-workspace-no-image"
-        >
-          <template v-if="authStore.isAdmin" #action>
-            <Button size="sm" data-testid="create-workspace-image-setup" @click="openImageSetup">
-              {{ imageSetupTab === 'runners' ? 'Open runners' : 'Open image definitions' }}
-            </Button>
-          </template>
-        </EmptyState>
+        <WorkspaceImageUnavailable
+          v-if="imageUnavailable"
+          :reason="imageUnavailable"
+          :error="imageReadiness.error.value"
+          :admin="authStore.isAdmin"
+          :setup-tab="imageSetupTab"
+          @retry="imageReadiness.check()"
+          @setup="openImageSetup"
+        />
         <form
           v-else
           id="create-workspace-form"
@@ -509,35 +435,11 @@ const isValid = computed(
             <Input v-model="name" placeholder="My workspace" />
           </div>
 
-          <!-- Image selection -->
-          <div>
-            <label class="text-sm font-medium text-foreground mb-1.5 block">
-              Select image
-              <span class="text-muted-foreground font-normal">(required)</span>
-            </label>
-            <Select v-model="selectedImageValue">
-              <SelectTrigger data-testid="create-image-select">
-                <SelectValue placeholder="Select image" />
-              </SelectTrigger>
-              <SelectContent>
-                <template v-for="opt in imageOptions" :key="opt.value">
-                  <SelectLabel v-if="opt.value.startsWith('__group_')">{{ opt.label }}</SelectLabel>
-                  <SelectItem v-else :value="opt.value">
-                    {{ opt.label }}
-                    <span v-if="opt.osBadge" class="text-xs text-muted-foreground">{{
-                      opt.osBadge
-                    }}</span>
-                  </SelectItem>
-                </template>
-              </SelectContent>
-            </Select>
-            <p
-              v-if="imageReadiness.checked.value && !selectedImageOption"
-              class="text-xs text-destructive mt-1"
-            >
-              No active organization or captured images are available.
-            </p>
-          </div>
+          <WorkspaceImageSelect
+            v-model="selectedImageValue"
+            :entries="imageEntries"
+            :missing="imageReadiness.checked.value && !selectedImageOption"
+          />
 
           <WorkspacePluginCredentialSelection
             v-model:plugin-ids="selectedPluginIds"
@@ -553,153 +455,23 @@ const isValid = computed(
             saving.
           </p>
 
-          <div v-if="!isCapturedClone">
-            <label class="text-sm font-medium text-foreground mb-1.5 block"
-              >Repositories <span class="text-muted-foreground font-normal">(optional)</span></label
-            >
-            <div class="flex gap-2">
-              <Input
-                v-model="repoInput"
-                placeholder="https://github.com/owner/repo"
-                class="flex-1"
-                @keydown="handleRepoKeydown"
-              />
-              <Button type="button" variant="outline" @click="addRepo">Add</Button>
-            </div>
-            <div v-if="repos.length" class="flex flex-wrap gap-2 mt-2">
-              <span
-                v-for="(repo, i) in repos"
-                :key="repo"
-                class="inline-flex items-center gap-1 px-2 py-1 text-xs rounded-sm bg-muted text-foreground"
-              >
-                {{ repo.split('/').slice(-1)[0] || repo }}
-                <button
-                  type="button"
-                  class="text-muted-foreground hover:text-foreground cursor-pointer"
-                  @click="removeRepo(i)"
-                >
-                  <X :size="12" />
-                </button>
-              </span>
-            </div>
-          </div>
+          <WorkspaceRepoInput
+            v-if="!isCapturedClone"
+            v-model:repos="repos"
+            v-model:pending="repoInput"
+          />
 
-          <div v-if="activeTab === 'advanced'">
-            <div
-              v-if="isCapturedClone"
-              class="rounded-md border border-border bg-muted/50 p-3 text-sm text-muted-foreground"
-            >
-              Captured image clones keep runner and resources from the image. Advanced options are
-              disabled.
-            </div>
-
-            <div v-else class="space-y-4">
-              <div class="rounded-md border border-border bg-muted/50 p-3">
-                <label class="text-sm font-medium text-foreground mb-1.5 block">Runner</label>
-                <Select v-model="runnerId" :disabled="advancedRunnerOptions.length <= 1">
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select runner" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem
-                      v-for="opt in advancedRunnerOptions"
-                      :key="opt.value"
-                      :value="opt.value"
-                    >
-                      {{ opt.label }}
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-                <p class="text-xs text-muted-foreground mt-1">
-                  {{
-                    isFromImage
-                      ? 'Only online runners with the selected image are available.'
-                      : 'Only online runners are available.'
-                  }}
-                </p>
-              </div>
-
-              <div class="space-y-3 rounded-md border border-border bg-muted/50 p-3">
-                <p class="text-sm font-medium text-foreground">QEMU resources</p>
-
-                <div>
-                  <label class="text-sm font-medium text-muted-foreground mb-1 block">vCPU</label>
-                  <input
-                    v-model.number="qemuVcpus"
-                    type="range"
-                    class="w-full accent-primary"
-                    :min="qemuLimits.minVcpus"
-                    :max="qemuLimits.maxVcpus"
-                    step="1"
-                  />
-                  <input
-                    v-model.number="qemuVcpus"
-                    type="number"
-                    class="mt-1 w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
-                    :min="qemuLimits.minVcpus"
-                    :max="qemuLimits.maxVcpus"
-                    step="1"
-                  />
-                  <div class="flex justify-between text-xs text-muted-foreground mt-1">
-                    <span>{{ qemuLimits.minVcpus }}</span>
-                    <span>{{ qemuLimits.maxVcpus }}</span>
-                  </div>
-                </div>
-
-                <div>
-                  <label class="text-sm font-medium text-muted-foreground mb-1 block"
-                    >RAM (MiB)</label
-                  >
-                  <input
-                    v-model.number="qemuMemoryMb"
-                    type="range"
-                    class="w-full accent-primary"
-                    :min="qemuLimits.minMemoryMb"
-                    :max="qemuLimits.maxMemoryMb"
-                    step="256"
-                  />
-                  <input
-                    v-model.number="qemuMemoryMb"
-                    type="number"
-                    class="mt-1 w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
-                    :min="qemuLimits.minMemoryMb"
-                    :max="qemuLimits.maxMemoryMb"
-                    step="256"
-                  />
-                  <div class="flex justify-between text-xs text-muted-foreground mt-1">
-                    <span>{{ qemuLimits.minMemoryMb }}</span>
-                    <span>{{ qemuLimits.maxMemoryMb }}</span>
-                  </div>
-                </div>
-
-                <div>
-                  <label class="text-sm font-medium text-muted-foreground mb-1 block"
-                    >Storage (GiB)</label
-                  >
-                  <input
-                    v-model.number="qemuDiskSizeGb"
-                    type="range"
-                    class="w-full accent-primary"
-                    :min="qemuLimits.minDiskSizeGb"
-                    :max="qemuLimits.maxDiskSizeGb"
-                    step="1"
-                  />
-                  <input
-                    v-model.number="qemuDiskSizeGb"
-                    type="number"
-                    class="mt-1 w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
-                    :min="qemuLimits.minDiskSizeGb"
-                    :max="qemuLimits.maxDiskSizeGb"
-                    step="1"
-                  />
-                  <div class="flex justify-between text-xs text-muted-foreground mt-1">
-                    <span>{{ qemuLimits.minDiskSizeGb }}</span>
-                    <span>{{ qemuLimits.maxDiskSizeGb }}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
+          <CreateWorkspaceAdvanced
+            v-if="activeTab === 'advanced'"
+            v-model:runner-id="runnerId"
+            v-model:vcpus="qemuVcpus"
+            v-model:memory-mb="qemuMemoryMb"
+            v-model:disk-size-gb="qemuDiskSizeGb"
+            :captured="isCapturedClone"
+            :runner-options="advancedRunnerOptions"
+            :from-image="isFromImage"
+            :limits="qemuLimits"
+          />
         </form>
       </DialogBody>
 
