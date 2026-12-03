@@ -211,7 +211,7 @@ async def test_image_request_reaches_provider_and_run_completes(
             request for request in requests if request.get("model") == "~test/model"
         ]
     else:
-        require_pinned_cli()
+        await require_pinned_cli()
         result, _, _, requests, _, _, accessor = await run_local_cli_fixture(
             tmp_path,
             tool_name="",
@@ -267,7 +267,7 @@ async def test_real_codex_image_checkpoint_cold_resume(
 async def test_real_claude_resume_keeps_total_image_count_bounded(
     tmp_path: Path,
 ) -> None:
-    require_pinned_cli()
+    await require_pinned_cli()
     initial = _case("16_images")
     result, _, _, _, _, store, _ = await run_local_cli_fixture(
         tmp_path,
@@ -347,7 +347,7 @@ async def test_real_codex_steering_image_fallback_does_not_end_run(
 async def test_real_claude_steering_images_complete_running_turn(
     tmp_path: Path, name: str, prior_images: bool
 ) -> None:
-    require_pinned_cli()
+    await require_pinned_cli()
     case = _case(name)
     delivered = asyncio.Event()
 

@@ -203,7 +203,7 @@ async def test_local_sse_real_cli_receives_workspace_image_without_provider_netw
         run_local_cli_fixture,
     )
 
-    require_pinned_cli()
+    await require_pinned_cli()
     payload = TINY_PNG
     (
         result,

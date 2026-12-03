@@ -5,25 +5,43 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import subprocess
 import sys
 import uuid
-from collections.abc import Callable
-from functools import cache
+from collections.abc import Awaitable, Callable, Generator
+from contextlib import contextmanager
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
+from typing import Any, TypedDict, Unpack
 
+import anyio
 import claude_agent_sdk
 from aiohttp import web
-from claude_agent_sdk.types import SyncHookJSONOutput
-from mcp.server.lowlevel.server import RequestContext, request_ctx
-from mcp.types import CallToolRequest, CallToolRequestParams, RequestParams
+from claude_agent_sdk import project_key_for_directory
+from claude_agent_sdk.types import (
+    SessionKey,
+    SessionListSubkeysKey,
+    SessionStore,
+    SessionStoreEntry,
+    SyncHookJSONOutput,
+)
+from mcp.server.lowlevel.server import request_ctx
+from mcp.server.models import InitializationOptions
+from mcp.server.session import ServerSession
+from mcp.shared.context import RequestContext
+from mcp.shared.message import SessionMessage
+from mcp.types import (
+    CallToolRequest,
+    CallToolRequestParams,
+    RequestParams,
+    ServerCapabilities,
+)
 from pydantic import BaseModel
+from typing_extensions import override
 
+from apps.harness.access.base import ExecResult, ProcessProfile, WorkspaceByteStream
 from apps.harness.access.file_types import FileContent
 from apps.harness.agents.definitions import get_agent
-from apps.harness.contracts.engine import RunOptions
+from apps.harness.contracts.engine import RunOptions, RunResult
+from apps.harness.contracts.steering import SteeringChannel
 from apps.harness.engines.catalog import (
     CLAUDE_AGENT_SDK_VERSION,
     CLAUDE_CODE_CLI_VERSION,
@@ -34,24 +52,34 @@ from apps.harness.engines.claude.permissionbridge import PermissionBridge, ToolP
 from apps.harness.engines.shared.observers import EngineObservers
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.providers.base import LLMMessage
+from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
 
 BUNDLED_CLAUDE = Path(claude_agent_sdk.__file__).parent / "_bundled" / "claude"
 
 
-@cache
-def require_pinned_cli() -> None:
+_VERIFIED_CLI: list[str] = []
+
+
+async def require_pinned_cli() -> None:
     """Fail, rather than silently skip contracts, if SDK and runner pins drift."""
+    if _VERIFIED_CLI:
+        return
     assert claude_agent_sdk.__version__ == CLAUDE_AGENT_SDK_VERSION
-    assert BUNDLED_CLAUDE.is_file(), "Pinned SDK CLI is unavailable"
-    version = subprocess.check_output(
-        [str(BUNDLED_CLAUDE), "--version"], text=True, timeout=15
+    assert await asyncio.to_thread(BUNDLED_CLAUDE.is_file), (
+        "Pinned SDK CLI is unavailable"
     )
+    process = await asyncio.create_subprocess_exec(
+        str(BUNDLED_CLAUDE), "--version", stdout=asyncio.subprocess.PIPE
+    )
+    output, _ = await asyncio.wait_for(process.communicate(), 15)
+    version = output.decode()
     assert version.split()[0] == CLAUDE_CODE_CLI_VERSION
+    _VERIFIED_CLI.append(version)
 
 
-class FakeProcessStream:
+class FakeProcessStream(WorkspaceByteStream):
     """Workspace-byte-stream adapter for a local bundled Claude CLI process."""
 
     def __init__(
@@ -62,6 +90,7 @@ class FakeProcessStream:
         remote_config_dir: str,
         local_config_dir: str,
     ) -> None:
+        super().__init__("local", uuid.uuid4().hex)
         self.process = process
         self.guest_workspace = str(guest_root / "workspace").encode()
         self.guest_config = local_config_dir.encode()
@@ -74,6 +103,7 @@ class FakeProcessStream:
         if self.process.stderr is not None:
             self.stderr = await self.process.stderr.read()
 
+    @override
     async def receive(self) -> bytes:
         assert self.process.stdout is not None
         line = await self.process.stdout.readline()
@@ -88,19 +118,23 @@ class FakeProcessStream:
                 frame["filePath"] = self.remote_config.decode() + path[len(local) :]
         return json.dumps(frame, ensure_ascii=False).encode() + b"\n"
 
+    @override
     async def send(self, data: bytes) -> None:
         assert self.process.stdin is not None
         self.process.stdin.write(data)
         await self.process.stdin.drain()
 
+    @override
     async def send_eof(self) -> None:
         if self.process.stdin is not None and not self.process.stdin.is_closing():
             self.process.stdin.close()
             await self.process.stdin.wait_closed()
 
+    @override
     async def wait_closed(self) -> int | None:
         return await self.process.wait()
 
+    @override
     async def aclose(self) -> None:
         if self.process.returncode is None:
             self.process.kill()
@@ -108,39 +142,47 @@ class FakeProcessStream:
         await self._stderr
 
 
-class FixtureSessionStore:
+class FixtureSessionStore(SessionStore):
     """In-memory transcript mirror used by real CLI fresh/resume tests."""
 
+    # Optional operations stay absent: the SDK detects the Protocol defaults.
+    list_sessions = SessionStore.list_sessions
+    list_session_summaries = SessionStore.list_session_summaries
+    delete = SessionStore.delete
+
     def __init__(self) -> None:
-        self.entries: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+        self.entries: dict[tuple[str, str, str], list[SessionStoreEntry]] = {}
         self.load_calls: list[tuple[str, str, str]] = []
 
     @staticmethod
-    def _key(key: dict[str, Any]) -> tuple[str, str, str]:
+    def _key(key: SessionKey) -> tuple[str, str, str]:
         return (
             str(key.get("project_key") or ""),
             str(key.get("session_id") or ""),
             str(key.get("subpath") or ""),
         )
 
-    async def append(self, key: dict[str, Any], entries: list[dict[str, Any]]) -> None:
+    @override
+    async def append(self, key: SessionKey, entries: list[SessionStoreEntry]) -> None:
         self.entries.setdefault(self._key(key), []).extend(entries)
 
-    async def load(self, key: dict[str, Any]) -> list[dict[str, Any]] | None:
+    @override
+    async def load(self, key: SessionKey) -> list[SessionStoreEntry] | None:
         normalized = self._key(key)
         self.load_calls.append(normalized)
         entries = self.entries.get(normalized)
         return list(entries) if entries is not None else None
 
-    async def list_subkeys(self, _key: dict[str, Any]) -> list[str]:
+    @override
+    async def list_subkeys(self, key: SessionListSubkeysKey) -> list[str]:
         return []
 
 
-class LocalSseWorkspaceAccessor:
+class LocalSseWorkspaceAccessor(FakeAccessor):
     """Only fake runner boundary; the actual pinned SDK/CLI are used."""
 
     def __init__(self, root: Path, base_env: dict[str, str]) -> None:
-        self.workspace_id = str(uuid.uuid4())
+        super().__init__(str(uuid.uuid4()))
         self.root = root
         self.base_env = dict(base_env)
         self.commands: list[list[str]] = []
@@ -163,34 +205,46 @@ class LocalSseWorkspaceAccessor:
             return workspace_root / path.removeprefix(str(self.root / "guest") + "/")
         return Path(path)
 
+    @override
     async def exec_wait(
         self,
-        command: list[str],
+        command: list[str] | str,
         workdir: str = "/workspace",
         env: dict[str, str] | None = None,
         timeout: float | None = None,
-    ) -> Any:
+    ) -> ExecResult:
+        assert isinstance(command, list)
         argv = [str(item) for item in command]
         self.commands.append(argv)
         if argv[:2] == ["mkdir", "-p"]:
             self.guest_path(argv[2]).mkdir(parents=True, exist_ok=True)
-            return SimpleNamespace(exit_code=0, stdout="", stderr="")
+            return ExecResult(exit_code=0)
         if len(argv) >= 5 and argv[:2] == ["python3", "-c"]:
-            base, target = self.guest_path(argv[-2]), self.guest_path(argv[-1])
-            if target != base and base not in target.parents:
-                return SimpleNamespace(exit_code=2, stdout="", stderr="")
-            for component in target.relative_to(base).parts:
-                base = base / component
-                if base.is_symlink():
-                    return SimpleNamespace(exit_code=3, stdout="", stderr="")
-                base.mkdir(mode=0o700, parents=True, exist_ok=True)
-                base.chmod(0o700)
-            return SimpleNamespace(exit_code=0, stdout="", stderr="")
+            return ExecResult(exit_code=self._safe_mkdir(argv[-2], argv[-1]))
         raise AssertionError(f"Unexpected fixture command: {argv!r}")
+
+    def _safe_mkdir(self, root: str, path: str) -> int:
+        """Emulate the managed mkdir program: 2 outside root, 3 on a symlink."""
+        base, target = self.guest_path(root), self.guest_path(path)
+        if target != base and base not in target.parents:
+            return 2
+        for component in target.relative_to(base).parts:
+            base = base / component
+            if base.is_symlink():
+                return 3
+            base.mkdir(mode=0o700, parents=True, exist_ok=True)
+            base.chmod(0o700)
+        return 0
 
     def real_path(self, path: str) -> Path:
         return self.guest_path(path)
 
+    def seed_file(self, path: str, content: bytes) -> None:
+        """Make *path* readable as a workspace file before the run starts."""
+        self._files[path] = bytes(content)
+        self._remote_files[path] = bytes(content)
+
+    @override
     async def read_file_no_follow(
         self, path: str, max_size: int | None = None
     ) -> FileContent:
@@ -200,6 +254,7 @@ class LocalSseWorkspaceAccessor:
             self, path, max_size=max_size, root="/workspace"
         )
 
+    @override
     async def write_file(self, path: str, content: bytes, mode: int = 0o644) -> None:
         target = self.real_path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -212,6 +267,7 @@ class LocalSseWorkspaceAccessor:
             relative = path.removeprefix("/workspace/")
             self._remote_files[f"/workspace/{relative}"] = bytes(content)
 
+    @override
     async def read_file(self, path: str, max_size: int | None = None) -> FileContent:
         if path in self._files:
             return FileContent(content=self._files[path], size=len(self._files[path]))
@@ -244,6 +300,7 @@ class LocalSseWorkspaceAccessor:
             content=content, size=full_size, truncated=len(content) < full_size
         )
 
+    @override
     async def desktop_action(
         self,
         action: str,
@@ -265,6 +322,7 @@ class LocalSseWorkspaceAccessor:
             return {"ok": True, "lease_state": "reserved"}
         raise AssertionError(f"Unexpected lease action {action!r}")
 
+    @override
     async def open_process(
         self,
         command: list[str],
@@ -273,48 +331,45 @@ class LocalSseWorkspaceAccessor:
         timeout: float | None = None,
         *,
         owner: dict[str, str] | None = None,
+        process_profile: ProcessProfile | None = None,
     ) -> FakeProcessStream:
         argv = list(command)
         if argv[:2] == ["python3", "-c"] or argv[:3] == ["python3", "-u", "-c"]:
-            assert env in (None, {})
-            assert len(argv) >= 5
-            original = list(argv)
-            argv[0] = sys.executable
-            path_index = argv.index("-c") + 2
-            argv[path_index] = str(self.guest_path(argv[path_index]))
-            argv[path_index + 1] = str(self.guest_path(argv[path_index + 1]))
-            cwd = self.guest_path(workdir)
-            cwd.mkdir(parents=True, exist_ok=True)
-            self.managed_processes.append(
-                {
-                    "argv": original,
-                    "workdir": workdir,
-                    "env": dict(env or {}),
-                }
-            )
-            process = await asyncio.create_subprocess_exec(
-                *argv,
-                cwd=cwd,
-                env={},
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                limit=16 * 1024 * 1024,
-            )
-            return FakeProcessStream(
-                process,
-                guest_root=self.root,
-                remote_config_dir="",
-                local_config_dir="",
-            )
+            return await self._open_helper(argv, workdir, env)
         assert argv[0] == "/opt/opencuria/runtimes/claude-agent/2.1.321/claude"
-        argv[0] = str(BUNDLED_CLAUDE)
-        argv = [
-            str(self.guest_path(item))
-            if item.startswith("/workspace/.opencuria/")
-            else item
-            for item in argv
-        ]
+        return await self._open_cli(argv, workdir, env, owner)
+
+    async def _open_helper(
+        self, argv: list[str], workdir: str, env: dict[str, str] | None
+    ) -> FakeProcessStream:
+        """Run a managed-state helper program locally with an empty environment."""
+        assert env in (None, {})
+        assert len(argv) >= 5
+        original = list(argv)
+        argv[0] = sys.executable
+        path_index = argv.index("-c") + 2
+        argv[path_index] = str(self.guest_path(argv[path_index]))
+        argv[path_index + 1] = str(self.guest_path(argv[path_index + 1]))
+        cwd = self.guest_path(workdir)
+        cwd.mkdir(parents=True, exist_ok=True)
+        self.managed_processes.append(
+            {"argv": original, "workdir": workdir, "env": dict(env or {})}
+        )
+        process = await asyncio.create_subprocess_exec(
+            *argv,
+            cwd=cwd,
+            env={},
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            limit=16 * 1024 * 1024,
+        )
+        return FakeProcessStream(
+            process, guest_root=self.root, remote_config_dir="", local_config_dir=""
+        )
+
+    def _cli_env(self, env: dict[str, str] | None, workdir: str) -> dict[str, str]:
+        """Return the local CLI environment for a guest launch environment."""
         remote_env = {**self.base_env, **(env or {})}
         remote_env["TMPDIR"] = str(self.root / "tmp")
         # Mirror and restore retain the guest project key despite the local cwd.
@@ -323,26 +378,40 @@ class LocalSseWorkspaceAccessor:
         guest_cwd = str(self.guest_path(workdir))
         if guest_cwd.startswith(str(self.root / "workspace")):
             remote_env["PWD"] = guest_cwd
-        guest_config = str(remote_env.get("CLAUDE_CONFIG_DIR") or "")
-        remote_config = guest_config
-        if "CLAUDE_CONFIG_DIR" in remote_env and remote_env[
-            "CLAUDE_CONFIG_DIR"
-        ].startswith("/workspace/"):
+        if remote_env.get("CLAUDE_CONFIG_DIR", "").startswith("/workspace/"):
             remote_env["CLAUDE_CONFIG_DIR"] = str(
                 self.guest_path(remote_env["CLAUDE_CONFIG_DIR"])
             )
-        guest_cwd = self.guest_path(workdir)
-        guest_cwd.mkdir(parents=True, exist_ok=True)
-        if not self.project_key:
-            from claude_agent_sdk import project_key_for_directory
+        return remote_env
 
-            self.project_key = project_key_for_directory(str(guest_cwd))
-        cwd = guest_cwd
+    async def _open_cli(
+        self,
+        argv: list[str],
+        workdir: str,
+        env: dict[str, str] | None,
+        owner: dict[str, str] | None,
+    ) -> FakeProcessStream:
+        """Run the bundled CLI locally in place of the runner's artifact."""
+        argv[0] = str(BUNDLED_CLAUDE)
+        argv = [
+            str(self.guest_path(item))
+            if item.startswith("/workspace/.opencuria/")
+            else item
+            for item in argv
+        ]
+        guest_config = str(
+            {**self.base_env, **(env or {})}.get("CLAUDE_CONFIG_DIR") or ""
+        )
+        remote_env = self._cli_env(env, workdir)
+        cwd = self.guest_path(workdir)
+        cwd.mkdir(parents=True, exist_ok=True)
+        if not self.project_key:
+            self.project_key = project_key_for_directory(str(cwd))
         self.opened.append(
             {
                 "argv": argv,
                 "cwd": str(cwd),
-                "guest_cwd": str(guest_cwd),
+                "guest_cwd": str(cwd),
                 "env": dict(remote_env),
                 "owner": owner,
             }
@@ -359,7 +428,7 @@ class LocalSseWorkspaceAccessor:
         stream = FakeProcessStream(
             process,
             guest_root=self.root,
-            remote_config_dir=remote_config,
+            remote_config_dir=guest_config,
             local_config_dir=str(self.guest_path(guest_config)),
         )
         self.opened[-1]["stream"] = stream
@@ -466,165 +535,218 @@ def api_final_message(message_id: str = "final") -> bytes:
     )
 
 
+class CliFixtureOptions(TypedDict, total=False):
+    """Optional settings of one real-CLI fixture run."""
+
+    evaluator: PermissionEvaluator | None
+    mode: str
+    prompt: str
+    store: FixtureSessionStore
+    session_id: str
+    external_session_id: str
+    cwd: str
+    fixture_files: dict[str, bytes]
+    permission_response: str
+    steering: SteeringChannel
+    question_hook: Callable[[], Awaitable[None]]
+    effort: str
+    #: Builds the model's answer to request number n (1-based).
+    responder: Callable[[dict[str, Any], int], bytes]
+    child_events: list[tuple[str, dict[str, Any]]]
+    #: Seconds each emitted event takes to persist (production fan-out).
+    emit_delay: float
+    history: list[LLMMessage]
+    refresh_plugins: Callable[[], Awaitable[object]]
+
+
+#: result, events, question call ids, model requests, permission requests,
+#: transcript store and workspace of one real-CLI fixture run.
+CliFixtureResult = tuple[
+    RunResult,
+    list[dict[str, Any]],
+    list[str],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    FixtureSessionStore,
+    "LocalSseWorkspaceAccessor",
+]
+
+
+class _FakeAnthropic:
+    """A loopback Messages API: one tool call (if offered), then an answer."""
+
+    def __init__(
+        self, tool_name: str, tool_arguments: dict[str, Any], options: CliFixtureOptions
+    ) -> None:
+        self.tool_name = tool_name
+        self.tool_arguments = tool_arguments
+        self.responder = options.get("responder")
+        self.requests: list[dict[str, Any]] = []
+        self.sent_tool = False
+
+    def _offers_tool(self, payload: dict[str, Any]) -> bool:
+        available = {str(item.get("name") or "") for item in payload.get("tools") or []}
+        fixture = self.tool_name.removeprefix("mcp__opencuria__")
+        return self.tool_name in available or any(
+            name == fixture or name.endswith("__" + fixture) for name in available
+        )
+
+    def _body(self, payload: dict[str, Any]) -> bytes:
+        if self.responder is not None:
+            return self.responder(payload, len(self.requests))
+        if self.tool_name and not self.sent_tool and self._offers_tool(payload):
+            self.sent_tool = True
+            return api_tool_message(
+                self.tool_name, f"call-{len(self.requests)}", self.tool_arguments
+            )
+        return api_final_message()
+
+    async def messages(self, request: web.Request) -> web.StreamResponse:
+        payload = await request.json()
+        self.requests.append(payload)
+        response = web.StreamResponse(
+            status=200,
+            headers={"content-type": "text/event-stream", "cache-control": "no-cache"},
+        )
+        await response.prepare(request)
+        await response.write(self._body(payload))
+        await response.write_eof()
+        return response
+
+    async def serve(self) -> tuple[web.AppRunner, int]:
+        """Start the endpoint on a loopback port."""
+        app = web.Application(client_max_size=16 * 1024 * 1024)
+        app.router.add_post("/v1/messages", self.messages)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        return runner, runner.addresses[0][1]
+
+
+class _CliObservers:
+    """Records what the engine reports and answers its callbacks."""
+
+    def __init__(self, options: CliFixtureOptions) -> None:
+        self.options = options
+        self.emitted: list[dict[str, Any]] = []
+        self.questions: list[str] = []
+        self.permissions: list[dict[str, Any]] = []
+
+    async def emit(self, event: dict[str, Any]) -> None:
+        self.emitted.append(event)
+        if delay := self.options.get("emit_delay", 0.0):
+            # Persisting and fanning out each event takes time in production.
+            await asyncio.sleep(delay)
+
+    async def on_question(self, **kwargs: object) -> list[str]:
+        self.questions.append(str(kwargs.get("call_id") or ""))
+        if (hook := self.options.get("question_hook")) is not None:
+            await hook()
+        return ["fixture answer"]
+
+    async def on_permission(self, **kwargs: object) -> str:
+        self.permissions.append(dict(kwargs))
+        return self.options.get("permission_response", "once")
+
+    async def on_child_event(
+        self, parent_tool_use_id: str, event: dict[str, Any]
+    ) -> None:
+        if (child_events := self.options.get("child_events")) is not None:
+            child_events.append((parent_tool_use_id, event))
+
+
+async def _pinned_cli_artifact(*_args: object) -> dict[str, Any]:
+    return {"ok": True, "path": "/opt/opencuria/runtimes/claude-agent/2.1.321/claude"}
+
+
+def _cli_workspace(
+    tmp_path: Path, port: int, files: dict[str, bytes]
+) -> LocalSseWorkspaceAccessor:
+    """Return the fixture workspace with its CLI environment and files."""
+    (tmp_path / "workspace").mkdir(parents=True, exist_ok=True)
+    accessor = LocalSseWorkspaceAccessor(
+        tmp_path,
+        {
+            "HOME": str(tmp_path),
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "CLAUDE_CONFIG_DIR": f"/workspace/.opencuria/harness/claude/{uuid.uuid4()}/config",
+            "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port}",
+            "MCP_TIMEOUT": "20000",
+        },
+    )
+    for relative, content in files.items():
+        target = accessor.guest_path(f"/workspace/{relative}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        accessor.seed_file(f"/workspace/{relative}", content)
+    return accessor
+
+
 async def run_local_cli_fixture(
     tmp_path: Path,
     *,
     tool_name: str,
     tool_arguments: dict[str, Any],
     tools: ToolRegistry,
-    evaluator: PermissionEvaluator | None = None,
-    mode: str = "build",
-    prompt: str = "Use the available test tool, then answer fixture.",
-    store: FixtureSessionStore | None = None,
-    session_id: str | None = None,
-    external_session_id: str = "",
-    cwd: str | None = None,
-    sdk_config_dir: str | None = None,
-    history: list[LLMMessage] | None = None,
-    fixture_files: dict[str, bytes] | None = None,
-    permission_response: str = "once",
-    steering: Any | None = None,
-    question_hook: Any | None = None,
-    execution_environment: dict[str, str] | None = None,
-    effort: str = "high",
-    responder: Callable[[dict[str, Any], int], bytes] | None = None,
-    child_events: list[tuple[str, dict[str, Any]]] | None = None,
-    emit_delay: float = 0.0,
-    refresh_plugins: Callable[[], Any] | None = None,
-) -> tuple[
-    Any,
-    list[dict[str, Any]],
-    list[str],
-    list[dict[str, Any]],
-    list[dict[str, Any]],
-    FixtureSessionStore,
-    LocalSseWorkspaceAccessor,
-]:
+    **options: Unpack[CliFixtureOptions],
+) -> CliFixtureResult:
     """Run the actual pinned SDK CLI against an in-process local SSE endpoint."""
-    requests: list[dict[str, Any]] = []
-    sent_tool = False
-
-    async def messages(request: web.Request) -> web.StreamResponse:
-        nonlocal sent_tool
-        payload = await request.json()
-        requests.append(payload)
-        response = web.StreamResponse(
-            status=200,
-            headers={"content-type": "text/event-stream", "cache-control": "no-cache"},
-        )
-        await response.prepare(request)
-        available = {str(item.get("name") or "") for item in payload.get("tools") or []}
-        fixture = tool_name.removeprefix("mcp__opencuria__")
-        can_call = tool_name in available or any(
-            name == fixture or name.endswith("__" + fixture) for name in available
-        )
-        if responder is not None:
-            body = responder(payload, len(requests))
-        elif tool_name and not sent_tool and can_call:
-            sent_tool = True
-            body = api_tool_message(tool_name, f"call-{len(requests)}", tool_arguments)
-        else:
-            body = api_final_message()
-        await response.write(body)
-        await response.write_eof()
-        return response
-
-    app = web.Application(client_max_size=16 * 1024 * 1024)
-    app.router.add_post("/v1/messages", messages)
-    server = web.AppRunner(app)
-    await server.setup()
-    site = web.TCPSite(server, "127.0.0.1", 0)
-    await site.start()
-    port = site._server.sockets[0].getsockname()[1]
-    workspace = tmp_path / "workspace"
-    workspace.mkdir(parents=True, exist_ok=True)
-    accessor = LocalSseWorkspaceAccessor(
-        tmp_path,
-        {
-            "HOME": str(tmp_path),
-            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-            "CLAUDE_CONFIG_DIR": sdk_config_dir
-            or f"/workspace/.opencuria/harness/claude/{uuid.uuid4()}/config",
-            "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port}",
-            "MCP_TIMEOUT": "20000",
-        },
-    )
-    for relative, content in (fixture_files or {}).items():
-        target = accessor.guest_path(f"/workspace/{relative}")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(content)
-        accessor._files[f"/workspace/{relative}"] = bytes(content)
-        accessor._remote_files[f"/workspace/{relative}"] = bytes(content)
-    emitted: list[dict[str, Any]] = []
-    questions: list[str] = []
-    permissions: list[dict[str, Any]] = []
-
-    async def emit(event: dict[str, Any]) -> None:
-        emitted.append(event)
-        if emit_delay:
-            # Persisting and fanning out each event takes time in production.
-            await asyncio.sleep(emit_delay)
-
-    async def on_question(**kwargs: Any) -> list[str]:
-        questions.append(str(kwargs.get("call_id") or ""))
-        if question_hook is not None:
-            await question_hook()
-        return ["fixture answer"]
-
-    async def on_permission(**kwargs: Any) -> str:
-        permissions.append(dict(kwargs))
-        return permission_response
-
-    async def on_child_event(parent_tool_use_id: str, event: dict[str, Any]) -> None:
-        if child_events is not None:
-            child_events.append((parent_tool_use_id, event))
-
-    fixture_store = store or FixtureSessionStore()
-    if execution_environment is not None:
-        from apps.harness.access.environment import ExecutionEnvironmentAccessor
-
-        accessor = ExecutionEnvironmentAccessor(accessor, execution_environment)
+    model = _FakeAnthropic(tool_name, tool_arguments, options)
+    server, port = await model.serve()
+    accessor = _cli_workspace(tmp_path, port, options.get("fixture_files", {}))
+    observers = _CliObservers(options)
+    store = options.get("store") or FixtureSessionStore()
     engine = ClaudeEngine(
         tools=tools,
         accessor=accessor,
-        observers=EngineObservers(emit=emit, on_child_event=on_child_event),
-        evaluator=evaluator,
+        observers=EngineObservers(
+            emit=observers.emit, on_child_event=observers.on_child_event
+        ),
+        evaluator=options.get("evaluator"),
         session=ClaudeSession(
             auth_env={"ANTHROPIC_API_KEY": "sk-ant-test-fixture-only"},
-            external_session_id=external_session_id,
-            session_store=fixture_store,
-            effort=effort,
-            artifact_ensurer=lambda *_args: asyncio.sleep(
-                0,
-                result={
-                    "ok": True,
-                    "path": "/opt/opencuria/runtimes/claude-agent/2.1.321/claude",
-                },
-            ),
+            external_session_id=options.get("external_session_id", ""),
+            session_store=store,
+            effort=options.get("effort", "high"),
+            artifact_ensurer=_pinned_cli_artifact,
         ),
     )
-    from apps.harness.contracts.engine import RunOptions
-
-    options = RunOptions(
-        session_id=session_id or str(uuid.uuid4()),
+    run_options = RunOptions(
+        session_id=options.get("session_id") or str(uuid.uuid4()),
         workspace_id=accessor.workspace_id,
-        cwd=cwd or "/workspace",
-        history=history or [],
-        on_question=on_question,
-        on_permission=on_permission,
-        steering=steering,
-        refresh_plugins=refresh_plugins,
+        cwd=options.get("cwd") or "/workspace",
+        history=options.get("history", []),
+        on_question=observers.on_question,
+        on_permission=observers.on_permission,
+        steering=options.get("steering"),
+        refresh_plugins=options.get("refresh_plugins"),
     )
+    mode = options.get("mode", "build")
     try:
         result = await asyncio.wait_for(
             engine.run(
-                prompt, "plan" if mode == "plan" else "build", "sonnet", mode, options
+                options.get("prompt", DEFAULT_CLI_PROMPT),
+                "plan" if mode == "plan" else "build",
+                "sonnet",
+                mode,
+                run_options,
             ),
             timeout=60,
         )
     finally:
         await server.cleanup()
-    return result, emitted, questions, requests, permissions, fixture_store, accessor
+    return (
+        result,
+        observers.emitted,
+        observers.questions,
+        model.requests,
+        observers.permissions,
+        store,
+        accessor,
+    )
+
+
+DEFAULT_CLI_PROMPT = "Use the available test tool, then answer fixture."
 
 
 class PersistNoteArgs(BaseModel):
@@ -726,8 +848,10 @@ def post_hook(bridge: PermissionBridge, engine: ClaudeEngine):
 
 def request_meta(tool_use_id: str, *, nested: bool = False) -> RequestParams.Meta:
     if nested:
-        return RequestParams.Meta(claudecode={"toolUseId": tool_use_id})
-    return RequestParams.Meta(**{"claudecode/toolUseId": tool_use_id})
+        return RequestParams.Meta.model_validate(
+            {"claudecode": {"toolUseId": tool_use_id}}
+        )
+    return RequestParams.Meta.model_validate({"claudecode/toolUseId": tool_use_id})
 
 
 async def call_sdk_handler(
@@ -746,15 +870,38 @@ async def call_sdk_handler(
             _meta=request_meta(tool_use_id, nested=nested_meta),
         )
     )
-    context = RequestContext(
-        request_id=tool_use_id,
-        meta=request.params.meta,
-        session=None,
-        lifespan_context=None,
-        request=request,
+    with _idle_server_session() as session:
+        context: RequestContext[ServerSession, Any, Any] = RequestContext(
+            request_id=tool_use_id,
+            meta=request.params.meta,
+            session=session,
+            lifespan_context=None,
+            request=request,
+        )
+        token = request_ctx.set(context)
+        try:
+            return await handler(arguments)
+        finally:
+            request_ctx.reset(token)
+
+
+@contextmanager
+def _idle_server_session() -> Generator[ServerSession]:
+    """A real, never-started MCP server session (handlers read only metadata)."""
+    send_in, receive_in = anyio.create_memory_object_stream[SessionMessage | Exception](
+        0
     )
-    token = request_ctx.set(context)
+    send_out, receive_out = anyio.create_memory_object_stream[SessionMessage](0)
     try:
-        return await handler(arguments)
+        yield ServerSession(
+            receive_in,
+            send_out,
+            InitializationOptions(
+                server_name="fixture",
+                server_version="1",
+                capabilities=ServerCapabilities(),
+            ),
+        )
     finally:
-        request_ctx.reset(token)
+        for stream in (send_in, receive_in, send_out, receive_out):
+            stream.close()

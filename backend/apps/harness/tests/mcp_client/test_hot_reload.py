@@ -410,7 +410,7 @@ async def test_real_claude_cli_sees_tools_of_a_plugin_enabled_mid_turn(
     from apps.harness.tools import default_tool_registry
     from apps.harness.tools.base import Tool, ToolResult
 
-    require_pinned_cli()
+    await require_pinned_cli()
 
     class NoArgs(BaseModel):
         pass

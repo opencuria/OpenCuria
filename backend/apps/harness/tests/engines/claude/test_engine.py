@@ -33,21 +33,23 @@ from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
 
 
-def test_bundled_cli_matches_runner_artifact_and_sdk_pin() -> None:
+async def test_bundled_cli_matches_runner_artifact_and_sdk_pin() -> None:
     """Real-CLI contracts must exercise exactly the production runner artifact."""
     import hashlib
 
-    require_pinned_cli()
-    manifest = json.loads(
-        (
-            Path(__file__).resolve().parents[6]
-            / "runner/src/runtime/artifact_manifest.json"
-        ).read_text()
-    )["artifacts"]["claude-agent"]
+    await require_pinned_cli()
+    manifest_path = (
+        Path(__file__).resolve().parents[6]
+        / "runner/src/runtime/artifact_manifest.json"
+    )
+    manifest = json.loads(await asyncio.to_thread(manifest_path.read_text))[
+        "artifacts"
+    ]["claude-agent"]
     assert manifest["version"] == CLAUDE_CODE_CLI_VERSION
-    digest = hashlib.sha256(BUNDLED_CLAUDE.read_bytes()).hexdigest()
+    binary = await asyncio.to_thread(BUNDLED_CLAUDE.read_bytes)
+    digest = hashlib.sha256(binary).hexdigest()
     assert any(
-        pin["sha256"] == digest and pin["size"] == BUNDLED_CLAUDE.stat().st_size
+        pin["sha256"] == digest and pin["size"] == len(binary)
         for pin in manifest["platforms"].values()
     )
 
@@ -186,7 +188,7 @@ def test_unknown_native_and_mcp_tools_fail_closed() -> None:
 
 
 async def test_real_sdk_cli_mcp_hook_question_and_followup_sse(tmp_path: Path) -> None:
-    require_pinned_cli()
+    await require_pinned_cli()
     (
         result,
         events,
@@ -235,7 +237,7 @@ async def test_real_sdk_cli_mcp_hook_question_and_followup_sse(tmp_path: Path) -
 async def test_real_cli_fresh_session_mirror_is_resumable_without_network(
     tmp_path: Path,
 ) -> None:
-    require_pinned_cli()
+    await require_pinned_cli()
     (
         result,
         _events,
@@ -298,7 +300,7 @@ async def test_real_sdk_cli_local_bash_task_does_not_emit_subtask_events(
     tmp_path: Path,
 ) -> None:
     """A foreground Bash task has CLI task frames but is not an Agent subtask."""
-    require_pinned_cli()
+    await require_pinned_cli()
 
     (
         result,
@@ -412,7 +414,7 @@ async def test_real_sdk_cli_slow_sink_keeps_thinking_whole_before_tool(
     tmp_path: Path,
 ) -> None:
     """Hook callbacks must not overtake thinking deltas still in the SDK buffer."""
-    require_pinned_cli()
+    await require_pinned_cli()
     chunks = [f"thought {index} " for index in range(60)]
     sent = False
 
@@ -458,7 +460,7 @@ async def test_real_sdk_cli_slow_sink_keeps_thinking_whole_before_tool(
 async def test_real_sdk_cli_plan_native_write_uses_open_curia_approval(
     tmp_path: Path,
 ) -> None:
-    require_pinned_cli()
+    await require_pinned_cli()
     target = tmp_path / "workspace" / "approved-note.txt"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.unlink(missing_ok=True)
@@ -490,7 +492,7 @@ async def test_real_sdk_cli_plan_native_write_uses_open_curia_approval(
 async def test_real_sdk_cli_mcp_ask_is_approved_once_before_dispatch(
     tmp_path: Path,
 ) -> None:
-    require_pinned_cli()
+    await require_pinned_cli()
     registry = ToolRegistry()
     note = WriteNoteTool()
     registry.register(note)
@@ -530,7 +532,7 @@ async def test_real_sdk_cli_mcp_ask_is_approved_once_before_dispatch(
 
 async def test_real_sdk_cli_folds_steer_into_the_running_turn(tmp_path: Path) -> None:
     """A message queued while a tool runs reaches the model with the tool result."""
-    require_pinned_cli()
+    await require_pinned_cli()
     from apps.harness.contracts.steering import SteeringChannel
 
     delivered: list[str] = []

@@ -35,7 +35,7 @@ async def test_real_cli_exposes_no_unmanaged_upgrade_tools_and_disables_forks(
     tmp_path: Path,
 ) -> None:
     """The pinned CLI schema/environment cannot enable unmanaged workflows."""
-    require_pinned_cli()
+    await require_pinned_cli()
     (
         result,
         _events,
@@ -90,7 +90,7 @@ async def test_real_cli_cancellation_cleans_up_pending_question_and_process(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Cancelling a waiting real CLI run closes the pending MCP call and child."""
-    require_pinned_cli()
+    await require_pinned_cli()
     question_started = asyncio.Event()
     question_stopped = asyncio.Event()
     cli_streams: list[Any] = []
@@ -191,7 +191,7 @@ async def test_real_cli_ignores_repository_settings_and_hooks(
     tmp_path: Path,
 ) -> None:
     """Excluded project/local sources cannot alter managed tools or execute hooks."""
-    require_pinned_cli()
+    await require_pinned_cli()
     marker = tmp_path / "workspace" / "unmanaged-hook-ran"
     unmanaged_settings = json.dumps(
         {
@@ -243,7 +243,7 @@ async def test_real_cli_blocks_auto_allowed_tool_when_permission_gate_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A raising PreToolUse gate blocks Read instead of counting as no decision."""
-    require_pinned_cli()
+    await require_pinned_cli()
     secret = "GATE_FAILURE_FILE_SENTINEL"
 
     def failing_decide(*_args: Any, **_kwargs: Any) -> Any:
@@ -285,7 +285,7 @@ async def test_real_cli_preserves_every_turn_across_consecutive_resumes(
     tmp_path: Path,
 ) -> None:
     """Eager transcript mirroring keeps earlier prompts/results on repeated resume."""
-    require_pinned_cli()
+    await require_pinned_cli()
     store = FixtureSessionStore()
     session_id = "claude-upgrade-repeated-resume"
     external_id = ""

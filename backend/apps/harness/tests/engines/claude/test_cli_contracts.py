@@ -112,7 +112,7 @@ async def test_real_cli_reuses_binding_with_minimal_extension_in_plan(
     tmp_path: Path,
 ) -> None:
     """Native history resumes without adding OpenCuria-composed project context."""
-    _require_pinned_cli()
+    await _require_pinned_cli()
     session_id = "c391aac1-8040-46ce-bcac-ff26a7f66324"
     store = FixtureSessionStore()
     context_path = tmp_path / "workspace" / "AGENTS.md"
@@ -221,7 +221,7 @@ async def test_real_cli_explicit_bash_deny_blocks_without_approval_or_execution(
     tmp_path: Path,
 ) -> None:
     """An explicit Bash deny blocks dispatch without asking for approval."""
-    _require_pinned_cli()
+    await _require_pinned_cli()
     target = "explicit-deny-must-not-write.txt"
     command = _bash_write_command(Path(target), "must not exist", "denied output")
     (
@@ -260,7 +260,7 @@ async def test_real_cli_explicit_bash_ask_calls_back_and_honors_response(
     tmp_path: Path, mode: str, permission_response: str
 ) -> None:
     """Explicit scoped Bash ask invokes approval and honors approve or reject."""
-    _require_pinned_cli()
+    await _require_pinned_cli()
     target = "explicit-ask-must-not-write.txt"
     command = _bash_write_command(Path(target), "must not exist", "denied output")
     (
@@ -323,7 +323,7 @@ async def test_real_cli_root_plan_write_still_requires_explicit_approval(
     tmp_path: Path,
 ) -> None:
     """Plan-mode native Write keeps its approval gate absent global overrides."""
-    _require_pinned_cli()
+    await _require_pinned_cli()
     target = tmp_path / "workspace" / "root-plan-write.txt"
     (
         result,
@@ -362,7 +362,7 @@ async def test_real_cli_hydrates_png_and_pdf_file_references_once(
     tmp_path: Path,
 ) -> None:
     """File references arrive as native Anthropic media blocks without tools."""
-    _require_pinned_cli()
+    await _require_pinned_cli()
     pdf = _minimal_pdf()
     prompt = (
         "Inspect @file:/workspace/screenshot.png and "
@@ -436,7 +436,7 @@ async def test_real_cli_task_child_gets_shared_context_and_scoped_tools(
     mode: str,
 ) -> None:
     """Native Task/Agent children receive product context within their tool scope."""
-    _require_pinned_cli()
+    await _require_pinned_cli()
     task_args = {
         "description": f"Inspect the {subagent_type} fixture scope.",
         "prompt": "CHILD_TASK_MARKER: Read the fixture context and summarize it.",
@@ -553,7 +553,7 @@ async def test_real_cli_ultracode_projects_each_workflow_agent_as_scoped_child(
     tmp_path: Path,
 ) -> None:
     """Ultracode offers Workflow and admits its agents with general scope."""
-    _require_pinned_cli()
+    await _require_pinned_cli()
     child_events: list[tuple[str, dict[str, Any]]] = []
     (
         result,
