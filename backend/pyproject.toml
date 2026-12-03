@@ -899,6 +899,13 @@ strict = [
   "apps/harness/providers/egress.py",
   "apps/notifications/encryption.py",
   "apps/notifications/vapid.py",
+  "apps/workspace_files/*.py",
+  "apps/workspace_files/realtime",
+  "apps/workspace_files/services/__init__.py",
+  "apps/workspace_files/services/guest_scripts.py",
+  "apps/workspace_files/services/thumbnails.py",
+  "apps/workspace_files/services/tokens.py",
+  "apps/workspace_files/services/transfers.py",
 ]
 typeCheckingMode = "standard"
 enableTypeIgnoreComments = false

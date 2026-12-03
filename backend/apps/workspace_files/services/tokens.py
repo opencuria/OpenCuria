@@ -19,6 +19,7 @@ from dataclasses import dataclass, replace
 from typing import Literal
 
 from django.core import signing
+from pydantic import JsonValue
 
 #: Read links stay valid for one to two hours (expiry rounds to the hour).
 READ_LINK_MIN_LIFETIME_SECONDS = 3600
@@ -136,15 +137,17 @@ def issue_upload_token(
     return _sign(payload), expires_at
 
 
-def _text(payload: dict[object, object], key: str) -> str | None:
+#: The decoded JSON object of a signed link.
+SignedPayload = dict[str, JsonValue]
+
+
+def _text(payload: SignedPayload, key: str) -> str | None:
     """Return a non-empty string field of a token payload, else None."""
     value = payload.get(key)
     return value if isinstance(value, str) and value else None
 
 
-def _blob_claims(
-    base: FileLinkClaims, payload: dict[object, object]
-) -> FileLinkClaims | None:
+def _blob_claims(base: FileLinkClaims, payload: SignedPayload) -> FileLinkClaims | None:
     repo, object_id = _text(payload, "r"), payload.get("b")
     if repo is None or not isinstance(object_id, str) or not is_object_id(object_id):
         return None
@@ -152,7 +155,7 @@ def _blob_claims(
 
 
 def _upload_claims(
-    base: FileLinkClaims, payload: dict[object, object]
+    base: FileLinkClaims, payload: SignedPayload
 ) -> FileLinkClaims | None:
     filename, size, conflict = _text(payload, "f"), payload.get("s"), payload.get("c")
     if filename is None or not isinstance(size, int) or size < 0:
@@ -162,9 +165,7 @@ def _upload_claims(
     return replace(base, filename=filename, size=size, conflict=conflict)
 
 
-def _read_claims(
-    base: FileLinkClaims, payload: dict[object, object]
-) -> FileLinkClaims | None:
+def _read_claims(base: FileLinkClaims, payload: SignedPayload) -> FileLinkClaims | None:
     del payload  # A read link carries nothing beyond the common fields.
     return base
 
@@ -173,7 +174,7 @@ _CLAIMS = {"read": _read_claims, "blob": _blob_claims, "upload": _upload_claims}
 
 
 def _base_claims(
-    payload: dict[object, object], operation: FileOperation, now: float | None
+    payload: SignedPayload, operation: FileOperation, now: float | None
 ) -> FileLinkClaims | None:
     """Return the claims every operation shares, or None when they do not hold."""
     if payload.get("o") != _CODES[operation]:
@@ -198,7 +199,7 @@ def verify_token(
 ) -> FileLinkClaims | None:
     """Return the claims of a valid, unexpired token for *operation*."""
     try:
-        payload = signing.Signer(salt=_SALT).unsign_object(token)
+        payload: JsonValue = signing.Signer(salt=_SALT).unsign_object(token)
     except (signing.BadSignature, ValueError, TypeError):
         return None
     if not isinstance(payload, dict):
