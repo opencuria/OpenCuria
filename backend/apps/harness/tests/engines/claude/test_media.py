@@ -405,7 +405,7 @@ async def test_mcp_image_result_uses_sdk_image_block_and_pdf_stages_privately(
 
     engine._bridge = _Bridge()
     engine.wire_to_registry = {pdf_tool.name: pdf_tool.name}
-    handler = engine._mcp_handler(pdf_tool.name, pdf_tool.name)
+    handler = engine._mcp_handler(pdf_tool.name)
 
     class _ReadyAccessor(MediaAccessor):
         async def exec_wait(self, *_args: Any, **_kwargs: Any) -> SimpleNamespace:

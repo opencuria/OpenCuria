@@ -6,7 +6,10 @@ import contextlib
 import json
 import os
 import uuid
+from dataclasses import dataclass
 from typing import Any
+
+from claude_agent_sdk.types import SystemPromptPreset
 
 from apps.harness.access.base import (
     HARNESS_WORKSPACE_ROOT,
@@ -203,22 +206,46 @@ os.close(fd)
 """
 
 
-def validate_claude_skills(skills: list[str]) -> list[str]:
-    """Validate all selected Claude skill bodies before managed writes begin."""
+def validate_claude_skills(skills: object) -> list[str]:
+    """Validate all selected Claude skill bodies before managed writes begin.
+
+    Skills are run options from stored session settings, so their shape is
+    checked here, not assumed.
+    """
     if not isinstance(skills, list):
-        raise ValueError("Claude skills must be a list")
+        raise TypeError("Claude skills must be a list")
+    bodies: list[str] = []
     if len(skills) > MAX_SKILL_COUNT:
         raise ValueError("Claude skill count exceeds the managed limit")
     for body in skills:
         if not isinstance(body, str):
-            raise ValueError("Claude skill bodies must be text")
+            raise TypeError("Claude skill bodies must be text")
+        bodies.append(body)
         try:
             body_bytes = body.encode("utf-8")
         except UnicodeEncodeError:
             raise ValueError("Claude skill body is not valid UTF-8 text") from None
         if len(body_bytes) > MAX_SKILL_BODY_BYTES:
             raise ValueError("Claude skill body exceeds the managed size limit")
-    return list(skills)
+    return bodies
+
+
+@dataclass(frozen=True)
+class CliLaunch:
+    """What one Claude CLI process runs: binary, prompt, model and session."""
+
+    binary: str
+    prompt_path: str
+    model: str
+    effort: str
+    permission_mode: str
+    native_tools: list[str]
+    #: Transcript to resume ("" starts *fresh_session_id* instead).
+    external_session_id: str
+    fresh_session_id: str
+    has_session_store: bool
+    plugin_dir: str | None = None
+    settings_path: str | None = None
 
 
 class ClaudeRuntimeState:
@@ -239,7 +266,7 @@ class ClaudeRuntimeState:
 
     def _validate_managed_path(self, path: str, *, allow_root: bool = False) -> str:
         """Require an absolute, normalized path below the managed state root."""
-        if not isinstance(path, str) or not path.startswith("/") or "\x00" in path:
+        if not path.startswith("/") or "\x00" in path:
             raise ValueError("Claude engine path is invalid")
         normalized = os.path.normpath(path)
         try:
@@ -287,8 +314,6 @@ class ClaudeRuntimeState:
     async def write_managed_file(self, path: str, payload: bytes) -> None:
         """Atomically write a private managed file without following symlinks."""
         path = self._validate_managed_path(path)
-        if not isinstance(payload, (bytes, bytearray)):
-            raise ValueError("Claude managed file content must be bytes")
         raw = bytes(payload)
         if len(raw) > MAX_MANAGED_FILE_BYTES:
             raise ValueError("Claude managed file exceeds the size limit")
@@ -396,7 +421,7 @@ class ClaudeRuntimeState:
             raise ValueError("Claude external session id must be a UUID") from None
 
     @staticmethod
-    def sdk_system_prompt() -> dict[str, Any]:
+    def sdk_system_prompt() -> SystemPromptPreset:
         """Retain Claude Code's native preset while SDK applies its options."""
         return {"type": "preset", "preset": "claude_code", "snapshot": False}
 
@@ -410,29 +435,16 @@ class ClaudeRuntimeState:
             "env": {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"},
         }
 
-    def build_command(
-        self,
-        *,
-        binary: str,
-        prompt_path: str,
-        model: str,
-        effort: str,
-        permission_mode: str,
-        native_tools: list[str],
-        external_session_id: str,
-        fresh_session_id: str,
-        has_session_store: bool,
-        plugin_dir: str | None = None,
-        settings_path: str | None = None,
-    ) -> list[str]:
+    def build_command(self, launch: CliLaunch) -> list[str]:
         """Build bounded CLI arguments while preserving the SDK's session mode."""
+        external_session_id = launch.external_session_id
         session_id = (
             self.valid_external_session_id(external_session_id)
             if external_session_id
             else ""
         )
         argv = [
-            binary,
+            launch.binary,
             "--output-format",
             "stream-json",
             "--verbose",
@@ -450,26 +462,26 @@ class ClaudeRuntimeState:
             "stdio",
             "--no-chrome",
             "--permission-mode",
-            permission_mode,
+            launch.permission_mode,
             "--append-system-prompt-file",
-            prompt_path,
+            launch.prompt_path,
             "--model",
-            model,
+            launch.model,
         ]
-        argv.extend(["--tools", ",".join(native_tools)])
-        if effort:
-            argv.extend(["--effort", effort])
+        argv.extend(["--tools", ",".join(launch.native_tools)])
+        if launch.effort:
+            argv.extend(["--effort", launch.effort])
         if external_session_id:
             argv.append(f"--resume={session_id}")
         else:
-            fresh_id = self.valid_external_session_id(fresh_session_id)
+            fresh_id = self.valid_external_session_id(launch.fresh_session_id)
             argv.append(f"--session-id={fresh_id}")
-        if has_session_store:
+        if launch.has_session_store:
             argv.append("--session-mirror")
-        if plugin_dir:
-            argv.extend(["--plugin-dir", plugin_dir])
-        if settings_path:
-            argv.extend(["--settings", settings_path])
+        if launch.plugin_dir:
+            argv.extend(["--plugin-dir", launch.plugin_dir])
+        if launch.settings_path:
+            argv.extend(["--settings", launch.settings_path])
         argv.extend(["--disallowedTools", "AskUserQuestion,ExitPlanMode,TodoWrite"])
         if len(argv) > 64 or any(len(item) > 4096 for item in argv):
             raise ValueError("Claude CLI argv exceeds the bounded command limit")
@@ -483,5 +495,6 @@ __all__ = [
     "MAX_SKILL_BODY_BYTES",
     "MAX_SKILL_COUNT",
     "ClaudeRuntimeState",
+    "CliLaunch",
     "validate_claude_skills",
 ]

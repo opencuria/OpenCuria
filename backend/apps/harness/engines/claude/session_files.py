@@ -7,7 +7,10 @@ import json
 import re
 import unicodedata
 import uuid
-from typing import Any
+
+from claude_agent_sdk import __version__ as sdk_version
+from claude_agent_sdk import project_key_for_directory
+from claude_agent_sdk.types import SessionKey, SessionStore
 
 from apps.harness.access.guest import GuestPlatform, guest_of
 from apps.harness.engines.catalog import (
@@ -20,6 +23,7 @@ from .errors import ClaudeTranscriptError
 from .runtime_state import (
     MAX_MANAGED_FILE_BYTES,
 )
+from .sdk_internals import sanitize_project_path
 from .session_store import is_safe_subpath
 
 # A bounded total keeps every restored transcript file within the managed bound.
@@ -27,22 +31,27 @@ MAX_RESTORED_TRANSCRIPT_BYTES = MAX_MANAGED_FILE_BYTES
 
 
 def claude_project_key(cwd: str, guest: GuestPlatform) -> str:
-    """Return the project key the guest's Claude CLI derives from its cwd.
+    r"""Return the project key the guest's Claude CLI derives from its cwd.
 
     The CLI keys transcripts by its own realpath cwd. On Linux that is the
     POSIX cwd, resolved like the SDK does. A native Windows CLI runs in
-    ``C:\\workspace`` (``C--workspace``); the host cannot resolve that path,
+    ``C:\workspace`` (``C--workspace``); the host cannot resolve that path,
     so the SDK's sanitizer is applied to the NFC-normalized native spelling.
     """
-    try:
-        from claude_agent_sdk import project_key_for_directory
-        from claude_agent_sdk._internal.sessions import _sanitize_path
-    except ImportError as exc:
-        raise RuntimeError("claude-agent-sdk is not installed") from exc
     native = guest.to_native_path(cwd)
     if native == cwd:
         return project_key_for_directory(cwd)
-    return _sanitize_path(unicodedata.normalize("NFC", native))
+    return sanitize_project_path(unicodedata.normalize("NFC", native))
+
+
+def _implements(store: SessionStore, method: str) -> bool:
+    """Return whether *store* overrides *method* of the SDK protocol.
+
+    The protocol's own optional methods raise ``NotImplementedError``.
+    """
+    if getattr(store, method, None) is None:
+        return False
+    return getattr(type(store), method, None) is not getattr(SessionStore, method, None)
 
 
 class ClaudeSessionFiles(ClaudeEngineBase):
@@ -64,35 +73,22 @@ class ClaudeSessionFiles(ClaudeEngineBase):
     @staticmethod
     def _sdk_version() -> str:
         """Return the installed SDK version, rejecting a mismatched runtime."""
-        try:
-            from claude_agent_sdk import __version__
-        except ImportError as exc:  # pragma: no cover -- deployment dependency
-            raise RuntimeError("claude-agent-sdk is not installed") from exc
-        if __version__ != CLAUDE_AGENT_SDK_VERSION:
+        if sdk_version != CLAUDE_AGENT_SDK_VERSION:
             raise RuntimeError(
                 "Claude SDK version mismatch: "
-                f"expected {CLAUDE_AGENT_SDK_VERSION}, got {__version__}"
+                f"expected {CLAUDE_AGENT_SDK_VERSION}, got {sdk_version}"
             )
-        return __version__
+        return sdk_version
 
     async def _ensure_cli(self) -> str:
         """Provision the pinned Claude executable through the runner boundary."""
-        ensure = self._artifact_ensurer or getattr(
-            self.accessor, "ensure_runtime_artifact", None
-        )
-        if not callable(ensure):
-            raise RuntimeError("Workspace accessor cannot provision Claude Code")
         try:
             workspace_id = uuid.UUID(str(self.accessor.workspace_id))
         except (ValueError, AttributeError):
             raise RuntimeError(
                 "Claude runtime provisioning requires a workspace UUID"
             ) from None
-        result = (
-            await ensure(workspace_id, "claude-agent", CLAUDE_CODE_CLI_VERSION)
-            if self._artifact_ensurer is not None
-            else await ensure("claude-agent", CLAUDE_CODE_CLI_VERSION)
-        )
+        result = await self._provision_cli(workspace_id)
         if not isinstance(result, dict) or result.get("ok") is not True:
             raise RuntimeError("Claude Code runtime provisioning failed")
         path = str(result.get("path") or "")
@@ -103,90 +99,100 @@ class ClaudeSessionFiles(ClaudeEngineBase):
             raise RuntimeError("Runner returned an invalid Claude Code runtime path")
         return path
 
-    async def _restore_transcript(
-        self, *, external_id: str, cwd: str, config_dir: str
-    ) -> None:
+    async def _provision_cli(self, workspace_id: uuid.UUID) -> object:
+        """Ask the injected ensurer, else the accessor, for the CLI artifact."""
+        if self._artifact_ensurer is not None:
+            return await self._artifact_ensurer(
+                workspace_id, "claude-agent", CLAUDE_CODE_CLI_VERSION
+            )
+        ensure = getattr(self.accessor, "ensure_runtime_artifact", None)
+        if ensure is None:
+            raise RuntimeError("Workspace accessor cannot provision Claude Code")
+        provisioned: object = await ensure("claude-agent", CLAUDE_CODE_CLI_VERSION)
+        return provisioned
+
+    async def _restore_transcript(self, *, external_id: str, config_dir: str) -> None:
         """Restore the authoritative mirror; never reuse missing local state."""
         if not external_id:
             return
-        if self.session_store is None:
+        store = self.session_store
+        if store is None:
             raise ClaudeTranscriptError("is missing")
-        from claude_agent_sdk._internal.session_store_validation import (
-            _store_implements,
-        )
-
         project_key = self._project_key
         if not re.fullmatch(r"[A-Za-z0-9-]{1,255}", project_key):
             raise ValueError("Claude SDK produced an unsafe project key")
-        key = {"project_key": project_key, "session_id": external_id}
-        entries = await self.session_store.load(key)
+        key: SessionKey = {"project_key": project_key, "session_id": external_id}
+        # Session stores are pluggable SDK adapters: validate what they return.
+        entries: object = await store.load(key)
         if entries is None or entries == []:
             raise ClaudeTranscriptError("is missing")
         if not isinstance(entries, list):
-            raise ValueError("Claude session store returned invalid transcript entries")
+            raise TypeError("Claude session store returned invalid transcript entries")
         transcript = self._jsonl_bytes(entries)
         project_dir = f"{config_dir}/projects/{project_key}"
         await self._runtime_state.ensure_managed_dir(project_dir)
         await self._runtime_state.write_managed_file(
             f"{project_dir}/{external_id}.jsonl", transcript
         )
-        if not _store_implements(self.session_store, "list_subkeys"):
+        if not _implements(store, "list_subkeys"):
             return
-        subpaths = await self.session_store.list_subkeys(key)
+        subpaths: object = await store.list_subkeys(
+            {"project_key": project_key, "session_id": external_id}
+        )
         if not isinstance(subpaths, list):
-            raise ValueError("Claude session store returned invalid subpaths")
-        session_dir = f"{project_dir}/{external_id}"
+            raise TypeError("Claude session store returned invalid subpaths")
         total = len(transcript)
         for subpath in subpaths:
-            if not isinstance(subpath, str) or not is_safe_subpath(subpath):
-                continue
-            entries = await self.session_store.load({**key, "subpath": subpath})
-            if not isinstance(entries, list):
-                continue
-            metadata = [
-                item
-                for item in entries
-                if isinstance(item, dict) and item.get("type") == "agent_metadata"
-            ]
-            transcript_entries = [
-                item
-                for item in entries
-                if not (isinstance(item, dict) and item.get("type") == "agent_metadata")
-            ]
-            sub_transcript = self._jsonl_bytes(transcript_entries)
-            total += len(sub_transcript)
-            if total > MAX_RESTORED_TRANSCRIPT_BYTES:
-                raise ClaudeTranscriptError("exceeds the restore limit")
-            relative_dir, basename = subpath.rsplit("/", 1)
-            remote_dir = f"{session_dir}/{relative_dir}"
-            await self._runtime_state.ensure_managed_dir(remote_dir)
-            if transcript_entries:
-                await self._runtime_state.write_managed_file(
-                    f"{remote_dir}/{basename}.jsonl", sub_transcript
-                )
-            if metadata:
-                clean = {
-                    name: value
-                    for name, value in metadata[-1].items()
-                    if name != "type"
-                }
-                raw = json.dumps(clean, ensure_ascii=False).encode()
-                total += len(raw)
-                if total > MAX_RESTORED_TRANSCRIPT_BYTES:
-                    raise ClaudeTranscriptError("exceeds the restore limit")
-                await self._runtime_state.write_managed_file(
-                    f"{remote_dir}/{basename}.meta.json", raw
+            if isinstance(subpath, str) and is_safe_subpath(subpath):
+                total = await self._restore_subagent(
+                    store,
+                    {**key, "subpath": subpath},
+                    f"{project_dir}/{external_id}",
+                    total,
                 )
 
-    @staticmethod
-    def _jsonl_bytes(entries: list[Any]) -> bytes:
+    async def _restore_subagent(
+        self, store: SessionStore, key: SessionKey, session_dir: str, total: int
+    ) -> int:
+        """Restore one subagent transcript and its metadata; return the new total."""
+        entries: object = await store.load(key)
         if not isinstance(entries, list):
-            raise ValueError("Claude session store entries must be a list")
+            return total
+        rows: list[object] = list(entries)
+        metadata = [item for item in rows if _is_agent_metadata(item)]
+        transcript_entries = [item for item in rows if not _is_agent_metadata(item)]
+        sub_transcript = self._jsonl_bytes(transcript_entries)
+        total += len(sub_transcript)
+        if total > MAX_RESTORED_TRANSCRIPT_BYTES:
+            raise ClaudeTranscriptError("exceeds the restore limit")
+        relative_dir, basename = key.get("subpath", "").rsplit("/", 1)
+        remote_dir = f"{session_dir}/{relative_dir}"
+        await self._runtime_state.ensure_managed_dir(remote_dir)
+        if transcript_entries:
+            await self._runtime_state.write_managed_file(
+                f"{remote_dir}/{basename}.jsonl", sub_transcript
+            )
+        last = metadata[-1] if metadata else None
+        if not isinstance(last, dict):
+            return total
+        clean = {name: value for name, value in last.items() if name != "type"}
+        raw = json.dumps(clean, ensure_ascii=False).encode()
+        total += len(raw)
+        if total > MAX_RESTORED_TRANSCRIPT_BYTES:
+            raise ClaudeTranscriptError("exceeds the restore limit")
+        await self._runtime_state.write_managed_file(
+            f"{remote_dir}/{basename}.meta.json", raw
+        )
+        return total
+
+    @staticmethod
+    def _jsonl_bytes(entries: list[object]) -> bytes:
+        """Serialize transcript entries as bounded JSON lines."""
         rows: list[bytes] = []
         total = 0
         for entry in entries:
             if not isinstance(entry, dict):
-                raise ValueError("Claude session store entry must be an object")
+                raise TypeError("Claude session store entry must be an object")
             row = (
                 json.dumps(entry, ensure_ascii=False, separators=(",", ":")).encode()
                 + b"\n"
@@ -196,3 +202,8 @@ class ClaudeSessionFiles(ClaudeEngineBase):
                 raise ClaudeTranscriptError("exceeds the restore limit")
             rows.append(row)
         return b"".join(rows)
+
+
+def _is_agent_metadata(item: object) -> bool:
+    """Return whether a stored subagent entry is its metadata record."""
+    return isinstance(item, dict) and item.get("type") == "agent_metadata"

@@ -44,57 +44,67 @@ class ClaudeMessageProjection(ClaudeEngineBase):
     async def handle_message(
         self, message: Message
     ) -> tuple[ResultMessage, str, Usage] | None:
-        """Dispatch SDK messages to stream, task, and session projections."""
+        """Dispatch SDK messages to stream, task, and session projections.
+
+        Returns the terminal result, its output text and usage once the run's
+        result message arrives.
+        """
+        if isinstance(message, ResultMessage):
+            return await self._handle_result(message)
         if isinstance(message, StreamEvent):
             await self._emit_partial(message)
-            return None
-        if isinstance(message, AssistantMessage):
+        elif isinstance(message, AssistantMessage):
             await self._emit_assistant(message)
-            return None
-        if isinstance(message, UserMessage):
+        elif isinstance(message, UserMessage):
             await self.handle_user_tool_results(message)
-            return None
-        if isinstance(message, TaskStartedMessage):
-            data = message.data if isinstance(message.data, dict) else {}
-            run = self._workflow_runs.get(str(message.tool_use_id or ""))
-            if run is not None:
-                # Remember the run's task id; later task updates may omit
-                # the Workflow call id.
-                run.task_id = str(message.task_id or "")
-                return None
-            await self.start_subtask(
-                str(message.task_id or ""),
-                str(message.tool_use_id or ""),
-                str(message.description or ""),
-                task_type=str(message.task_type or data.get("task_type") or ""),
+        elif isinstance(message, SystemMessage):
+            await self._handle_system(message)
+        return None
+
+    async def _handle_result(
+        self, message: ResultMessage
+    ) -> tuple[ResultMessage, str, Usage]:
+        """Bind the final transcript id; raise a failed run's redacted error."""
+        if message.session_id:
+            await self.bind_external_session(str(message.session_id))
+        usage = ClaudeEventNormalizer.result_usage(message)
+        if message.is_error and message.subtype != "error_max_turns":
+            errors = list(message.errors or [])
+            detail = "; ".join(map(str, errors)) or str(
+                message.result or message.subtype or "Claude run failed"
             )
-            return None
-        if isinstance(message, TaskProgressMessage):
+            raise RuntimeError(self._safe_error_text(detail))
+        return message, str(message.result or ""), usage
+
+    async def _handle_system(self, message: SystemMessage) -> None:
+        """Route task lifecycle and session frames."""
+        if isinstance(message, TaskStartedMessage):
+            await self._handle_task_started(message)
+        elif isinstance(message, TaskProgressMessage):
             await self.handle_task_progress(message)
-            return None
-        if isinstance(message, TaskNotificationMessage):
+        elif isinstance(message, TaskNotificationMessage):
             await self.handle_task_notification(message)
-            return None
-        if isinstance(message, SystemMessage):
+        else:
             if message.subtype in {"init", "session_start", "session_started"}:
-                data = message.data if isinstance(message.data, dict) else {}
-                session_id = str(data.get("session_id") or "")
+                session_id = str(message.data.get("session_id") or "")
                 if session_id:
                     await self.bind_external_session(session_id)
             await self.handle_task_updated(message)
-            return None
-        if isinstance(message, ResultMessage):
-            if message.session_id:
-                await self.bind_external_session(str(message.session_id))
-            usage = ClaudeEventNormalizer.result_usage(message)
-            if message.is_error and message.subtype != "error_max_turns":
-                errors = list(message.errors or [])
-                detail = "; ".join(map(str, errors)) or str(
-                    message.result or message.subtype or "Claude run failed"
-                )
-                raise RuntimeError(self._safe_error_text(detail))
-            return message, str(message.result or ""), usage
-        return None
+
+    async def _handle_task_started(self, message: TaskStartedMessage) -> None:
+        """Remember a Workflow run's task id, else admit the task as a subtask."""
+        run = self._workflow_runs.get(str(message.tool_use_id or ""))
+        if run is not None:
+            # Remember the run's task id; later task updates may omit
+            # the Workflow call id.
+            run.task_id = str(message.task_id or "")
+            return
+        await self.start_subtask(
+            str(message.task_id or ""),
+            str(message.tool_use_id or ""),
+            str(message.description or ""),
+            task_type=str(message.task_type or message.data.get("task_type") or ""),
+        )
 
     def _subtask_tool(self, task: str, tool: str = "") -> str:
         """Resolve only admitted task identities, including late terminal updates."""
@@ -131,44 +141,74 @@ class ClaudeMessageProjection(ClaudeEngineBase):
             canonical_task_type = ""
         if task_type and not canonical_task_type and task_type != "local_agent":
             return
-        known_tool = self._subtask_tool(task)
+        tool = self._delegating_call(
+            task, tool, untyped=not task_type and agent_type is None
+        )
         if not tool:
-            tool = known_tool
-            # A completely untyped frame cannot identify a pending delegation.
-            if not tool and not task_type and agent_type is None:
-                return
-            if not tool and len(self.pending_task_tool_ids) == 1:
-                tool = next(iter(self.pending_task_tool_ids))
-        if not tool or (known_tool and known_tool != tool):
             return
         parent = self.tool_events.get(tool, {})
-        # The permission key "task" also covers TaskStop/TaskUpdate/etc.; only
-        # the original native invocation proves an actual agent delegation.
-        if not known_tool and parent.get("source_tool") not in {"Agent", "Task"}:
-            return
-        arguments = parent.get("event_arguments", {})
-        requested_type = (
-            arguments.get("subagent_type") if isinstance(arguments, dict) else ""
+        canonical_type = self._subagent_type(
+            task, parent, canonical_task_type or None, agent_type
         )
-        if agent_type is not None:
-            raw_type = agent_type
-        elif task in self.agent_type_raw:
-            raw_type = self.agent_type_raw[task]
-        else:
-            raw_type = canonical_task_type or requested_type or ""
-        try:
-            canonical_type = canonical_subagent_type(str(raw_type))
-        except ValueError:
-            if agent_type is not None:
-                self.agent_type_raw[task] = agent_type
+        if canonical_type is None:
             return
         self.pending_task_tool_ids.discard(tool)
         self._subtask_by_tool[tool] = task
         self.agent_parent_tool[task] = tool
         self._agent_kind[task] = canonical_type
         self.agent_type_raw[task] = canonical_type
-        if task in self.started_subtasks:
-            return
+        if task not in self.started_subtasks:
+            await self._announce_subtask(task, tool, parent, description)
+
+    def _delegating_call(self, task: str, tool: str, *, untyped: bool) -> str:
+        """Return the Agent/Task call that delegated *task* ("" if none)."""
+        known_tool = self._subtask_tool(task)
+        if not tool:
+            tool = known_tool
+            # A completely untyped frame cannot identify a pending delegation.
+            if not tool and untyped:
+                return ""
+            if not tool and len(self.pending_task_tool_ids) == 1:
+                tool = next(iter(self.pending_task_tool_ids))
+        if not tool or (known_tool and known_tool != tool):
+            return ""
+        # The permission key "task" also covers TaskStop/TaskUpdate/etc.; only
+        # the original native invocation proves an actual agent delegation.
+        source_tool = self.tool_events.get(tool, {}).get("source_tool")
+        if not known_tool and source_tool not in {"Agent", "Task"}:
+            return ""
+        return tool
+
+    def _subagent_type(
+        self,
+        task: str,
+        parent: dict[str, Any],
+        task_type: str | None,
+        agent_type: str | None,
+    ) -> str | None:
+        """Return the canonical subagent type of a delegation, None if unknown."""
+        if agent_type is not None:
+            raw_type: object = agent_type
+        elif task in self.agent_type_raw:
+            raw_type = self.agent_type_raw[task]
+        else:
+            arguments = parent.get("event_arguments", {})
+            requested_type = (
+                arguments.get("subagent_type") if isinstance(arguments, dict) else ""
+            )
+            raw_type = task_type or requested_type or ""
+        try:
+            return canonical_subagent_type(str(raw_type))
+        except ValueError:
+            if agent_type is not None:
+                self.agent_type_raw[task] = agent_type
+            return None
+
+    async def _announce_subtask(
+        self, task: str, tool: str, parent: dict[str, Any], description: str
+    ) -> None:
+        """Open the subtask's scope under its parent step and announce it."""
+        canonical_type = self._agent_kind[task]
         self.agent_depth[task] = int(parent.get("depth", 0)) + 1
         state = self.step_states.setdefault(tool, StepState())
         if parent:
@@ -221,17 +261,16 @@ class ClaudeMessageProjection(ClaudeEngineBase):
             if state.get("tool") == "todowrite":
                 await self.send_todos(state.get("parent_tool_use_id"))
 
-    async def handle_task_progress(self, message: Any) -> None:
+    async def handle_task_progress(self, message: TaskProgressMessage) -> None:
         """Project SDK task progress while its parent task remains active."""
         task = str(message.task_id or "")
         workflow = self._workflow_call(task, str(message.tool_use_id or ""))
         if workflow:
-            data = message.data if isinstance(message.data, dict) else {}
-            await self.handle_workflow_progress(workflow, data.get("workflow_progress"))
+            await self.handle_workflow_progress(
+                workflow, message.data.get("workflow_progress")
+            )
             return
-        parent_tool = self._subtask_tool(
-            task, str(getattr(message, "tool_use_id", None) or "")
-        )
+        parent_tool = self._subtask_tool(task, str(message.tool_use_id or ""))
         if not parent_tool or task in self.finished_subtasks:
             return
         await self._send(
@@ -250,7 +289,7 @@ class ClaudeMessageProjection(ClaudeEngineBase):
             }
         )
 
-    async def handle_task_notification(self, message: Any) -> None:
+    async def handle_task_notification(self, message: TaskNotificationMessage) -> None:
         """Map task notifications to one terminal subtask status."""
         task = str(message.task_id or "")
         status = self._terminal_status(str(message.status or ""))
@@ -263,7 +302,7 @@ class ClaudeMessageProjection(ClaudeEngineBase):
             return
         await self.finish_sdk_subtask(task, tool, status, str(message.summary or ""))
 
-    async def handle_task_updated(self, message: Any) -> None:
+    async def handle_task_updated(self, message: SystemMessage) -> None:
         """Project authoritative task updates and mirrored-session failures."""
         if message.subtype == "mirror_error":
             log.error(
@@ -275,8 +314,9 @@ class ClaudeMessageProjection(ClaudeEngineBase):
             raise RuntimeError("Claude session transcript mirror failed")
         if message.subtype != "task_updated":
             return
-        data = message.data if isinstance(message.data, dict) else {}
-        patch = data.get("patch") if isinstance(data.get("patch"), dict) else {}
+        data = message.data
+        raw_patch = data.get("patch")
+        patch: dict[str, Any] = raw_patch if isinstance(raw_patch, dict) else {}
         status = str(patch.get("status") or "")
         if status not in {"completed", "failed", "killed", "stopped"}:
             return
@@ -364,7 +404,7 @@ class ClaudeMessageProjection(ClaudeEngineBase):
             }
         )
 
-    async def handle_workflow_progress(self, workflow: str, entries: Any) -> None:
+    async def handle_workflow_progress(self, workflow: str, entries: object) -> None:
         """Finish workflow agents the run reports as done or failed."""
         run = self._workflow_runs.get(workflow)
         if run is None or not isinstance(entries, list):

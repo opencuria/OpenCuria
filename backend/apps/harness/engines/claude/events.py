@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -19,7 +20,7 @@ from claude_agent_sdk.types import ContentBlock
 from apps.harness.providers.base import Usage
 
 
-def _native_media(value: Any) -> list[tuple[str, str]]:
+def _native_media(value: object) -> list[tuple[str, str]]:
     """Return ``(mime, base64)`` media of a native tool result.
 
     Covers Read's ``tool_response`` (``{"type": "image"|"pdf", "file": ...}``)
@@ -27,11 +28,13 @@ def _native_media(value: Any) -> list[tuple[str, str]]:
     """
     if isinstance(value, dict):
         file = value.get("file")
-        data = file.get("base64") if isinstance(file, dict) else None
-        if value.get("type") not in {"image", "pdf"} or not isinstance(data, str):
+        if not isinstance(file, dict) or value.get("type") not in {"image", "pdf"}:
+            return []
+        data = file.get("base64")
+        if not isinstance(data, str) or not data:
             return []
         mime = "application/pdf" if value["type"] == "pdf" else file.get("type")
-        return [(str(mime or ""), data)] if data else []
+        return [(str(mime or ""), data)]
     media: list[tuple[str, str]] = []
     for block in value if isinstance(value, list) else []:
         if not isinstance(block, dict):
@@ -94,6 +97,84 @@ class WorkflowRun:
     agents: list[str] = field(default_factory=list)
 
 
+_BLOCK_TYPES: dict[type[object], str] = {
+    TextBlock: "text",
+    ThinkingBlock: "thinking",
+    ToolUseBlock: "tool_use",
+    ToolResultBlock: "tool_result",
+}
+#: Fields of a native tool result that carry its output, by priority.
+_OUTPUT_FIELDS = ("content", "stdout", "output", "result", "message")
+
+
+def _json_text(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _item_texts(items: list[object], *, text_only: bool = False) -> str:
+    """Join the ``text`` of dict items (only ``type: text`` ones if asked)."""
+    return "\n".join(
+        str(item.get("text", ""))
+        for item in items
+        if isinstance(item, dict) and (not text_only or item.get("type") == "text")
+    )
+
+
+def _mapping_output(value: dict[Any, Any]) -> str:
+    """Return the text of a dict tool result (media summary, output field, JSON)."""
+    media = _native_media(value)
+    if media:
+        return _media_output(media)
+    key = next((key for key in _OUTPUT_FIELDS if key in value), None)
+    if key is None:
+        return _json_text(value)
+    nested = value[key]
+    if isinstance(nested, list):
+        return _item_texts(nested)
+    if isinstance(nested, dict):
+        return _json_text(nested)
+    return str(nested or "")
+
+
+def _list_output(value: list[object]) -> str:
+    """Return the text blocks of a list tool result, else its media summary."""
+    text = _item_texts(value, text_only=True)
+    if text:
+        return text
+    media = _native_media(value)
+    return _media_output(media) if media else ""
+
+
+def _block_texts(content: list[object]) -> str:
+    """Join the text of SDK content blocks (dicts or block objects)."""
+    texts: list[str] = []
+    for item in content:
+        if isinstance(item, dict):
+            if item.get("text") is not None:
+                texts.append(str(item.get("text", "")))
+        elif getattr(item, "text", None) is not None:
+            texts.append(str(getattr(item, "text", "")))
+    return "\n".join(texts)
+
+
+def _model_usage_tokens(model_usage: object) -> tuple[int, int]:
+    """Sum input (incl. cache) and output tokens over ``modelUsage`` entries.
+
+    The SDK does not validate the CLI's JSON, so entries are checked here.
+    """
+    if not isinstance(model_usage, dict):
+        return 0, 0
+    entries = [value for value in model_usage.values() if isinstance(value, dict)]
+    input_tokens = sum(
+        int(value.get("inputTokens", 0) or 0)
+        + int(value.get("cacheReadInputTokens", 0) or 0)
+        + int(value.get("cacheCreationInputTokens", 0) or 0)
+        for value in entries
+    )
+    output_tokens = sum(int(value.get("outputTokens", 0) or 0) for value in entries)
+    return input_tokens, output_tokens
+
+
 class ClaudeEventNormalizer:
     """Stateless conversion from Claude SDK payloads to harness primitives."""
 
@@ -118,7 +199,7 @@ class ClaudeEventNormalizer:
         return (message_id, mapped) if mapped is not None else None
 
     @staticmethod
-    def message_usage(raw: Any) -> Usage | None:
+    def message_usage(raw: object) -> Usage | None:
         """Map one API message's token usage, including cache token fields."""
         if not isinstance(raw, dict):
             return None
@@ -221,12 +302,7 @@ class ClaudeEventNormalizer:
     @staticmethod
     def block_type(block: ContentBlock) -> str:
         """Return a content-block discriminator for a parsed SDK block."""
-        return {
-            TextBlock: "text",
-            ThinkingBlock: "thinking",
-            ToolUseBlock: "tool_use",
-            ToolResultBlock: "tool_result",
-        }.get(type(block), "")
+        return _BLOCK_TYPES.get(type(block), "")
 
     @staticmethod
     def content_text(block: ContentBlock) -> str:
@@ -236,7 +312,7 @@ class ClaudeEventNormalizer:
         return block.thinking if isinstance(block, ThinkingBlock) else ""
 
     @staticmethod
-    def tool_attachments(value: Any) -> list[dict[str, Any]]:
+    def tool_attachments(value: object) -> list[dict[str, Any]]:
         """Map native image/PDF tool results to data-URL attachments."""
         return [
             {"type": "file", "mime": mime, "url": f"data:{mime};base64,{data}"}
@@ -244,51 +320,19 @@ class ClaudeEventNormalizer:
         ]
 
     @staticmethod
-    def tool_output(value: Any) -> str:
+    def tool_output(value: object) -> str:
         """Normalize SDK-native tool results into bounded readable text."""
         if value is None:
             return ""
         if isinstance(value, str):
             return value
-        media = _native_media(value)
-        if isinstance(value, dict) and media:
-            return _media_output(media)
         if isinstance(value, dict):
-            for key in ("content", "stdout", "output", "result", "message"):
-                if key not in value:
-                    continue
-                nested = value[key]
-                if isinstance(nested, list):
-                    return "\n".join(
-                        str(item.get("text", ""))
-                        for item in nested
-                        if isinstance(item, dict)
-                    )
-                if isinstance(nested, (dict, list)):
-                    import json
-
-                    return json.dumps(nested, ensure_ascii=False, default=str)
-                return str(nested or "")
-            import json
-
-            return json.dumps(value, ensure_ascii=False, default=str)
+            return _mapping_output(value)
         if isinstance(value, list):
-            text = "\n".join(
-                str(item.get("text", ""))
-                for item in value
-                if isinstance(item, dict) and item.get("type") == "text"
-            )
-            return text or (_media_output(media) if media else "")
+            return _list_output(value)
         content = getattr(value, "content", None)
         if isinstance(content, list):
-            return "\n".join(
-                str(item.get("text", ""))
-                if isinstance(item, dict)
-                else str(getattr(item, "text", ""))
-                for item in content
-                if (isinstance(item, dict) and item.get("text") is not None)
-                or getattr(item, "text", None) is not None
-            )
+            return _block_texts(content)
         return str(value)
 
     @staticmethod
@@ -307,21 +351,7 @@ class ClaudeEventNormalizer:
                 total_tokens=per_run.total_tokens,
                 cost=float(cost or 0.0),
             )
-        if isinstance(model_usage, dict) and model_usage:
-            input_tokens = sum(
-                int(value.get("inputTokens", 0) or 0)
-                + int(value.get("cacheReadInputTokens", 0) or 0)
-                + int(value.get("cacheCreationInputTokens", 0) or 0)
-                for value in model_usage.values()
-                if isinstance(value, dict)
-            )
-            output_tokens = sum(
-                int(value.get("outputTokens", 0) or 0)
-                for value in model_usage.values()
-                if isinstance(value, dict)
-            )
-        else:
-            input_tokens = output_tokens = 0
+        input_tokens, output_tokens = _model_usage_tokens(model_usage)
         return Usage(
             prompt_tokens=input_tokens,
             completion_tokens=output_tokens,

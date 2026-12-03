@@ -50,6 +50,7 @@ from .runtime_state import (
     MANAGED_STATE_PREFIX,
     MAX_MANAGED_PROMPT_BYTES,
     ClaudeRuntimeState,
+    CliLaunch,
     validate_claude_skills,
 )
 from .sdk_server import DynamicSdkServer
@@ -299,7 +300,7 @@ class ClaudeEngine(
         self._sdk_version()
         binary = await self._ensure_cli()
         await self._restore_transcript(
-            external_id=self.external_session_id, cwd=self.cwd, config_dir=config
+            external_id=self.external_session_id, config_dir=config
         )
         schemas = self._schemas(agent, mode, depth, max_depth)
         sdk_schemas = self._bridge_schemas_for_sdk(schemas)
@@ -333,28 +334,30 @@ class ClaudeEngine(
         if not transcript:
             transcript = str(uuid.uuid4())
         argv = self._runtime_state.build_command(
-            binary=binary,
-            prompt_path=prompt_file,
-            model=self._model,
-            effort=effort,
-            permission_mode="plan" if mode == "plan" else "default",
-            native_tools=native_tools_for_claude(
-                tools=self.tools,
-                agent=agent,
-                evaluator=self.evaluator,
-                mode=mode,
-                depth=depth,
-                max_depth=max_depth,
-                selected_skills=list(self.managed_skill_names),
-                ultracode=self.ultracode,
-            ),
-            external_session_id=self.external_session_id,
-            fresh_session_id=transcript,
-            has_session_store=self.session_store is not None,
-            plugin_dir=(
-                f"{root}/opencuria-skills" if self.managed_skill_names else None
-            ),
-            settings_path=settings_path,
+            CliLaunch(
+                binary=binary,
+                prompt_path=prompt_file,
+                model=self._model,
+                effort=effort,
+                permission_mode="plan" if mode == "plan" else "default",
+                native_tools=native_tools_for_claude(
+                    tools=self.tools,
+                    agent=agent,
+                    evaluator=self.evaluator,
+                    mode=mode,
+                    depth=depth,
+                    max_depth=max_depth,
+                    selected_skills=list(self.managed_skill_names),
+                    ultracode=self.ultracode,
+                ),
+                external_session_id=self.external_session_id,
+                fresh_session_id=transcript,
+                has_session_store=self.session_store is not None,
+                plugin_dir=(
+                    f"{root}/opencuria-skills" if self.managed_skill_names else None
+                ),
+                settings_path=settings_path,
+            )
         )
         try:
             from claude_agent_sdk import (

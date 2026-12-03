@@ -342,8 +342,10 @@ def test_skill_validation_is_shared_and_rejects_entire_batch_before_writes() -> 
         validate_claude_skills(["x"] * (MAX_SKILL_COUNT + 1))
     with pytest.raises(ValueError, match="size"):
         validate_claude_skills(["x" * (MAX_SKILL_BODY_BYTES + 1)])
-    with pytest.raises(ValueError, match="text"):
+    with pytest.raises(TypeError, match="text"):
         validate_claude_skills(["ok", Any])
+    with pytest.raises(TypeError, match="list"):
+        validate_claude_skills("ok")
 
 
 def test_cli_environment_limits_credentials_and_disables_unscoped_forks(

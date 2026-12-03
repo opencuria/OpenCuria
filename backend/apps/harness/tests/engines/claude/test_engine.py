@@ -18,6 +18,7 @@ from apps.harness.engines.catalog import (
 )
 from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.policy import decide_tool
+from apps.harness.engines.claude.runtime_state import CliLaunch
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tests.engines.claude.support import (
     BUNDLED_CLAUDE,
@@ -99,9 +100,7 @@ async def test_missing_resume_transcript_fails_without_fresh_or_local_fallback()
     )
     engine._project_key = "workspace"
     with pytest.raises(ClaudeTranscriptError, match="Fork this conversation"):
-        await engine._restore_transcript(
-            external_id=external_id, cwd="/workspace", config_dir="/unused"
-        )
+        await engine._restore_transcript(external_id=external_id, config_dir="/unused")
     assert engine.external_session_id == external_id
     assert store.load_calls == [("workspace", external_id, "")]
 
@@ -110,15 +109,17 @@ def test_cli_argv_is_explicit_bounded_and_resume_is_uuid() -> None:
     engine = ClaudeEngine(tools=default_tool_registry(), accessor=object())
     sid = str(uuid.uuid4())
     argv = engine._runtime_state.build_command(
-        binary="/opt/opencuria/runtimes/claude-agent/2.1.321/claude",
-        prompt_path="/workspace/.opencuria/harness/claude/abc/prompt.md",
-        model="claude-sonnet-4-5",
-        effort="high",
-        permission_mode="default",
-        native_tools=["Bash", "Read"],
-        external_session_id=sid,
-        fresh_session_id=str(uuid.uuid4()),
-        has_session_store=True,
+        CliLaunch(
+            binary="/opt/opencuria/runtimes/claude-agent/2.1.321/claude",
+            prompt_path="/workspace/.opencuria/harness/claude/abc/prompt.md",
+            model="claude-sonnet-4-5",
+            effort="high",
+            permission_mode="default",
+            native_tools=["Bash", "Read"],
+            external_session_id=sid,
+            fresh_session_id=str(uuid.uuid4()),
+            has_session_store=True,
+        )
     )
     assert "--output-format" in argv
     assert "stream-json" in argv
@@ -605,7 +606,7 @@ async def test_claude_mcp_child_scope_uses_approved_parent_identity(
         "agent_name": "general",
         "depth": 1,
     }
-    result = await engine._mcp_handler("desktop", "mcp_computer-use_cua_repl_desktop")(
+    result = await engine._mcp_handler("mcp_computer-use_cua_repl_desktop")(
         {"action": "start"}
     )
     assert not result["is_error"]

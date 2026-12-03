@@ -5,7 +5,7 @@ agent works add tools mid-run, so this server keeps the list mutable: the
 engine swaps the definitions and asks the CLI to reconnect, which re-reads
 ``tools/list``. Tool calls behave exactly like the SDK's own server (argument
 validation, error results, content mapping); the helpers come from the
-pinned SDK (``catalog.CLAUDE_AGENT_SDK_VERSION``) and are covered by tests.
+pinned SDK (see :mod:`.sdk_internals`).
 """
 
 from __future__ import annotations
@@ -13,15 +13,20 @@ from __future__ import annotations
 from typing import Any
 
 import jsonschema
+import structlog
 from claude_agent_sdk import McpSdkServerConfig, SdkMcpTool
-from claude_agent_sdk import _build_input_schema as build_input_schema
-from claude_agent_sdk import _build_meta as build_meta
-from claude_agent_sdk import _convert_tool_content as convert_tool_content
-from claude_agent_sdk import _tool_error_result as tool_error_result
-from claude_agent_sdk._internal._mcp_compat import build_tool_server
 from mcp.types import CallToolResult, Tool
 
+from .sdk_internals import (
+    build_input_schema,
+    build_meta,
+    build_tool_server,
+    convert_tool_content,
+    tool_error_result,
+)
 from .servers import SERVER_NAME
+
+log = structlog.get_logger(__name__)
 
 
 class DynamicSdkServer:
@@ -67,6 +72,7 @@ class DynamicSdkServer:
         return [tool.model_dump() for tool in self._wire_tools] != before
 
     async def _run(self, name: str, arguments: dict[str, Any]) -> CallToolResult:
+        """Validate and run one tool call; failures become error results."""
         definition = self._definitions.get(name)
         if definition is None:
             return tool_error_result(f"Tool '{name}' not found")
@@ -83,4 +89,6 @@ class DynamicSdkServer:
                 }
             )
         except Exception as exc:
+            # Like the SDK's own server: any failure becomes an error result.
+            log.warning("claude_sdk_tool_failed", tool=name, exc_info=True)
             return tool_error_result(str(exc))

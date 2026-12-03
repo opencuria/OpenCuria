@@ -8,12 +8,13 @@ from typing import Any
 
 import structlog
 from claude_agent_sdk import AssistantMessage, StreamEvent
+from claude_agent_sdk.types import ContentBlock
 from typing_extensions import override
 
 from apps.harness.providers.base import Usage
 from apps.harness.redaction import StreamingRedactor, redact_text
 
-from .engine_base import ClaudeEngineBase
+from .engine_base import ClaudeEngineBase, StreamKey
 from .events import ClaudeEventNormalizer, StepState
 from .runtime_state import (
     CLI_TOTAL_COST_KEY,
@@ -83,7 +84,7 @@ class ClaudeStreamProjection(ClaudeEngineBase):
         )
 
     def _record_message_usage(
-        self, state: StepState, message_id: str, raw: Any
+        self, state: StepState, message_id: str, raw: object
     ) -> None:
         """Keep the latest complete snapshot for an API assistant message."""
         snapshot = (
@@ -112,12 +113,6 @@ class ClaudeStreamProjection(ClaudeEngineBase):
             await self.start_new_step(parent or None)
         return state
 
-    def _stream_key(
-        self, parent: str, session_id: str, index: int, slot: str
-    ) -> tuple[str, str, int, str]:
-        """Create a stable key for one stream content block."""
-        return (parent, session_id, index, slot)
-
     async def _emit_stream_text(
         self, *, parent: str, state: StepState, field_name: str, text: str
     ) -> None:
@@ -137,7 +132,7 @@ class ClaudeStreamProjection(ClaudeEngineBase):
             parent_tool_use_id=parent or None,
         )
 
-    async def _flush_stream_redactor(self, key: str) -> None:
+    async def _flush_stream_redactor(self, key: StreamKey) -> None:
         """Flush one completed text/thinking block without losing event order."""
         redactor = self._stream_redactors.pop(key, None)
         if redactor is None:
@@ -162,6 +157,14 @@ class ClaudeStreamProjection(ClaudeEngineBase):
             if parent is None or key_parent == parent:
                 await self._flush_stream_redactor(key)
 
+    def _visible_prefix(self, key: StreamKey, redactor: StreamingRedactor) -> str:
+        """Return the text of a block already emitted (without the held tail)."""
+        pending = redactor.pending_text
+        combined = self._pending_stream_text.get(key, "")
+        if pending and combined.endswith(pending):
+            return combined[: -len(pending)]
+        return combined
+
     @override
     async def _emit_partial(self, message: StreamEvent) -> None:
         """Normalize stream boundaries and emit safe partial text/tool events."""
@@ -172,106 +175,115 @@ class ClaudeStreamProjection(ClaudeEngineBase):
         state = self.step_states.setdefault(parent, StepState())
         state.streams_partials = True
         event_type = str(raw.get("type") or "")
-
         if event_type == "message_start":
-            api_message = raw.get("message")
-            api_message_id = (
-                str(api_message.get("id") or "")
-                if isinstance(api_message, dict)
-                else ""
-            )
-            if api_message_id and api_message_id != state.current_message_id:
-                await self.flush_stream_redactors(parent=parent)
-                state = await self._begin_message_turn(parent, api_message_id)
-            snapshot = ClaudeEventNormalizer.stream_usage(message)
-            if snapshot is not None:
-                self._record_message_usage(state, *snapshot)
+            await self._start_stream_message(message, parent, state)
             return
+        self._record_stream_usage(message, state)
+        if event_type == "content_block_start":
+            await self._start_stream_block(message, parent, state)
+        elif event_type == "content_block_stop":
+            await self._stop_stream_block(message, parent, state)
+        else:
+            await self._stream_delta(message, parent, state)
 
+    async def _start_stream_message(
+        self, message: StreamEvent, parent: str, state: StepState
+    ) -> None:
+        """Open the step of a new API message and record its usage snapshot."""
+        api_message = message.event.get("message")
+        api_message_id = (
+            str(api_message.get("id") or "") if isinstance(api_message, dict) else ""
+        )
+        if api_message_id and api_message_id != state.current_message_id:
+            await self.flush_stream_redactors(parent=parent)
+            state = await self._begin_message_turn(parent, api_message_id)
         snapshot = ClaudeEventNormalizer.stream_usage(message)
         if snapshot is not None:
-            message_id, message_usage = snapshot
-            if not message_id:
-                message_id = state.current_message_id
-            if message_id:
-                self._record_message_usage(
-                    state,
-                    message_id,
-                    {
-                        "input_tokens": message_usage.prompt_tokens,
-                        "output_tokens": message_usage.completion_tokens,
-                    },
-                )
+            self._record_message_usage(state, *snapshot)
 
-        if event_type == "content_block_start":
-            block = ClaudeEventNormalizer.stream_block_start(message)
-            if block is None:
-                return
-            index, kind, tool_name, call_id = block
-            message_id = state.current_message_id
-            if message_id:
-                state.block_types[(message_id, index)] = kind
-                order = state.block_order.setdefault(message_id, [])
-                if (index, kind) not in order:
-                    order.append((index, kind))
-            if kind == "tool_use":
-                await self._queue_stream_tool(
-                    parent=parent, call_id=call_id, source_name=tool_name
-                )
-                # Only now: a released hook must see the early queue entry.
-                self._mark_tool_projected(call_id)
+    def _record_stream_usage(self, message: StreamEvent, state: StepState) -> None:
+        """Record a usage snapshot carried by a non-start stream event."""
+        snapshot = ClaudeEventNormalizer.stream_usage(message)
+        if snapshot is None:
             return
+        message_id, message_usage = snapshot
+        message_id = message_id or state.current_message_id
+        if message_id:
+            self._record_message_usage(
+                state,
+                message_id,
+                {
+                    "input_tokens": message_usage.prompt_tokens,
+                    "output_tokens": message_usage.completion_tokens,
+                },
+            )
 
-        if event_type == "content_block_stop":
-            index = ClaudeEventNormalizer.stream_block_stop(message)
-            if index is None:
-                return
-            message_id = state.current_message_id
-            kind = state.block_types.get((message_id, index), "")
-            if kind in {"text", "thinking"}:
-                field_name = "text" if kind == "text" else "reasoning"
-                key = self._stream_key(parent, message_id, index, field_name)
-                await self._flush_stream_redactor(key)
-            slot = "text" if kind == "text" else "thinking"
-            if (
-                message_id
-                and kind in {"text", "thinking"}
-                and (message_id, index, slot) in state.streamed
-            ):
-                state.completed_blocks.add((message_id, index, kind))
+    @staticmethod
+    def _note_block(state: StepState, message_id: str, index: int, kind: str) -> None:
+        """Remember a content block's kind and its position in the message."""
+        state.block_types.setdefault((message_id, index), kind)
+        order = state.block_order.setdefault(message_id, [])
+        if (index, kind) not in order:
+            order.append((index, kind))
+
+    async def _start_stream_block(
+        self, message: StreamEvent, parent: str, state: StepState
+    ) -> None:
+        """Track a starting block; queue a native tool call at its position."""
+        block = ClaudeEventNormalizer.stream_block_start(message)
+        if block is None:
             return
+        index, kind, tool_name, call_id = block
+        message_id = state.current_message_id
+        if message_id:
+            state.block_types[(message_id, index)] = kind
+            self._note_block(state, message_id, index, kind)
+        if kind == "tool_use":
+            await self._queue_stream_tool(
+                parent=parent, call_id=call_id, source_name=tool_name
+            )
+            # Only now: a released hook must see the early queue entry.
+            self._mark_tool_projected(call_id)
 
+    async def _stop_stream_block(
+        self, message: StreamEvent, parent: str, state: StepState
+    ) -> None:
+        """Flush a finished text/thinking block and mark it streamed."""
+        index = ClaudeEventNormalizer.stream_block_stop(message)
+        if index is None:
+            return
+        message_id = state.current_message_id
+        kind = state.block_types.get((message_id, index), "")
+        if kind not in {"text", "thinking"}:
+            return
+        field_name = "text" if kind == "text" else "reasoning"
+        await self._flush_stream_redactor((parent, message_id, index, field_name))
+        if message_id and (message_id, index, kind) in state.streamed:
+            state.completed_blocks.add((message_id, index, kind))
+
+    async def _stream_delta(
+        self, message: StreamEvent, parent: str, state: StepState
+    ) -> None:
+        """Emit the redaction-safe prefix of a text or thinking delta."""
         parsed = ClaudeEventNormalizer.partial_delta(message)
         if parsed is None:
             return
         index, slot, field_name, text = parsed
-        if not text:
-            return
         message_id = state.current_message_id
-        if not message_id:
+        if not text or not message_id:
             return
         if not state.started:
             await self.start_new_step(parent or None)
-        if slot == "text":
-            state.current_message_id = message_id
-        block_kind = "text" if slot == "text" else "thinking"
-        state.block_types.setdefault((message_id, index), block_kind)
-        order = state.block_order.setdefault(message_id, [])
-        if (index, block_kind) not in order:
-            order.append((index, block_kind))
+        self._note_block(
+            state, message_id, index, "text" if slot == "text" else "thinking"
+        )
         streamed_key = (message_id, index, slot)
         state.streamed[streamed_key] = state.streamed.get(streamed_key, "") + text
-        key = self._stream_key(parent, message_id, index, field_name)
+        key = (parent, message_id, index, field_name)
         redactor = self._stream_redactors.setdefault(
             key, StreamingRedactor(self.event_secrets())
         )
-        previous_pending = redactor.pending_text
-        previous_combined = self._pending_stream_text.get(key, "")
-        visible_prefix = (
-            previous_combined[: -len(previous_pending)]
-            if previous_pending and previous_combined.endswith(previous_pending)
-            else previous_combined
-        )
+        visible_prefix = self._visible_prefix(key, redactor)
         emitted = redactor.push(text)
         self._pending_stream_text[key] = (
             visible_prefix + emitted + redactor.pending_text
@@ -291,98 +303,102 @@ class ClaudeStreamProjection(ClaudeEngineBase):
             for block in blocks
             if ClaudeEventNormalizer.block_type(block) == "tool_use"
         ]
-        if message_id and message_id in state.completed_messages:
-            for call_id in tool_call_ids:
-                self._mark_tool_projected(call_id)
-            return
-        if message_id:
-            state = await self._begin_message_turn(parent, message_id)
-        elif not state.started:
-            await self.start_new_step(parent or None)
-        state.current_message_id = message_id or state.current_message_id
-        self._record_message_usage(state, message_id, message.usage)
-        blocks_by_index = dict(enumerate(blocks))
-        ordered_blocks = state.block_order.get(message_id, [])
-        if ordered_blocks:
-            seen_indices = {index for index, _kind in ordered_blocks}
-            ordered_blocks = [
-                *ordered_blocks,
-                *[
-                    (index, ClaudeEventNormalizer.block_type(block))
-                    for index, block in enumerate(blocks)
-                    if index not in seen_indices
-                ],
-            ]
-        else:
-            ordered_blocks = [
-                (index, ClaudeEventNormalizer.block_type(block))
-                for index, block in enumerate(blocks)
-            ]
-
-        for index, kind in ordered_blocks:
-            block = blocks_by_index.get(index)
-            if block is None:
-                continue
-            kind = ClaudeEventNormalizer.block_type(block)
-            if kind not in {"text", "thinking"}:
-                if kind == "tool_use" and message_id:
-                    state.completed_blocks.add((message_id, index, kind))
-                continue
-            if message_id and (message_id, index, kind) in state.completed_blocks:
-                continue
-            slot = "text" if kind == "text" else "thinking"
-            field_name = "text" if kind == "text" else "reasoning"
-            full_text = ClaudeEventNormalizer.content_text(block)
-            if not full_text:
-                continue
-            key = self._stream_key(parent, message_id, index, field_name)
-            streamed_key = (message_id, index, slot)
-            accumulated = state.streamed.get(streamed_key, "")
-            redactor = self._stream_redactors.get(key)
-            if redactor is not None and full_text.startswith(accumulated):
-                suffix = full_text[len(accumulated) :]
-                prior_pending = redactor.pending_text
-                prior_combined = self._pending_stream_text.get(key, "")
-                visible_prefix = (
-                    prior_combined[: -len(prior_pending)]
-                    if prior_pending and prior_combined.endswith(prior_pending)
-                    else prior_combined
-                )
-                combined = redactor.push(suffix, final=True)
-                full_safe = (
-                    combined[len(visible_prefix) :]
-                    if combined.startswith(visible_prefix)
-                    else combined
-                )
-                self._stream_redactors.pop(key, None)
-                self._pending_stream_text.pop(key, None)
-                if full_safe:
-                    await self._emit_stream_text(
-                        parent=parent,
-                        state=state,
-                        field_name=field_name,
-                        text=full_safe,
-                    )
-            else:
-                if redactor is not None:
-                    await self._flush_stream_redactor(key)
-                if not accumulated or not full_text.startswith(accumulated):
-                    await self._emit_stream_text(
-                        parent=parent,
-                        state=state,
-                        field_name=field_name,
-                        text=redact_text(full_text, self.event_secrets()),
-                    )
-            state.streamed[streamed_key] = full_text
+        if not (message_id and message_id in state.completed_messages):
             if message_id:
-                state.completed_blocks.add((message_id, index, kind))
-
-        if message_id:
-            state.completed_messages.add(message_id)
-            if len(state.completed_messages) > 2048:
-                state.completed_messages.pop()
+                state = await self._begin_message_turn(parent, message_id)
+            elif not state.started:
+                await self.start_new_step(parent or None)
+            state.current_message_id = message_id or state.current_message_id
+            self._record_message_usage(state, message_id, message.usage)
+            for index, block in self._ordered_blocks(state, message_id, blocks):
+                await self._emit_assistant_block(
+                    parent, state, message_id, index, block
+                )
+            if message_id:
+                state.completed_messages.add(message_id)
+                if len(state.completed_messages) > 2048:
+                    state.completed_messages.pop()
         for call_id in tool_call_ids:
             self._mark_tool_projected(call_id)
+
+    @staticmethod
+    def _ordered_blocks(
+        state: StepState, message_id: str, blocks: list[ContentBlock]
+    ) -> list[tuple[int, ContentBlock]]:
+        """Return a message's blocks in streamed order, unstreamed ones last."""
+        streamed = [index for index, _kind in state.block_order.get(message_id, [])]
+        seen = set(streamed)
+        order = [*streamed, *(i for i in range(len(blocks)) if i not in seen)]
+        return [(index, blocks[index]) for index in order if 0 <= index < len(blocks)]
+
+    async def _emit_assistant_block(
+        self,
+        parent: str,
+        state: StepState,
+        message_id: str,
+        index: int,
+        block: ContentBlock,
+    ) -> None:
+        """Emit the part of one text/thinking block the stream did not deliver."""
+        kind = ClaudeEventNormalizer.block_type(block)
+        if kind not in {"text", "thinking"}:
+            if kind == "tool_use" and message_id:
+                state.completed_blocks.add((message_id, index, kind))
+            return
+        if message_id and (message_id, index, kind) in state.completed_blocks:
+            return
+        full_text = ClaudeEventNormalizer.content_text(block)
+        if not full_text:
+            return
+        slot = "text" if kind == "text" else "thinking"
+        field_name = "text" if kind == "text" else "reasoning"
+        streamed_key = (message_id, index, slot)
+        await self._emit_block_rest(
+            parent,
+            state,
+            (parent, message_id, index, field_name),
+            full_text,
+            state.streamed.get(streamed_key, ""),
+        )
+        state.streamed[streamed_key] = full_text
+        if message_id:
+            state.completed_blocks.add((message_id, index, kind))
+
+    async def _emit_block_rest(
+        self,
+        parent: str,
+        state: StepState,
+        key: StreamKey,
+        full_text: str,
+        accumulated: str,
+    ) -> None:
+        """Emit a complete block's text beyond what was already streamed."""
+        field_name = key[3]
+        redactor = self._stream_redactors.get(key)
+        if redactor is not None and full_text.startswith(accumulated):
+            visible_prefix = self._visible_prefix(key, redactor)
+            combined = redactor.push(full_text[len(accumulated) :], final=True)
+            full_safe = (
+                combined[len(visible_prefix) :]
+                if combined.startswith(visible_prefix)
+                else combined
+            )
+            self._stream_redactors.pop(key, None)
+            self._pending_stream_text.pop(key, None)
+            if full_safe:
+                await self._emit_stream_text(
+                    parent=parent, state=state, field_name=field_name, text=full_safe
+                )
+            return
+        if redactor is not None:
+            await self._flush_stream_redactor(key)
+        if not accumulated or not full_text.startswith(accumulated):
+            await self._emit_stream_text(
+                parent=parent,
+                state=state,
+                field_name=field_name,
+                text=redact_text(full_text, self.event_secrets()),
+            )
 
     @staticmethod
     def _stored_cost_baseline(engine_state: dict[str, Any] | None) -> float:
