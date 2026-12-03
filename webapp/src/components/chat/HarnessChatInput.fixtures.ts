@@ -13,6 +13,7 @@ import { invalidateAgentConfigs } from '@/services/agentConfigs'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 import { FakeIntersectionObserver } from '@/components/observers.fixtures'
 import { nth, present } from '@/components/queries.fixtures'
+import type { ComposerDraft } from './composerDraft'
 
 /*
  * Shared setup for the HarnessChatInput tests. Every test file mocks
@@ -183,4 +184,9 @@ export function setupComposer(): void {
       max_output_tokens: 16_000,
     },
   ])
+}
+
+/** The drafts the composer emitted with `send`, oldest first. */
+export function sentDrafts(wrapper: VueWrapper): ComposerDraft[] {
+  return (wrapper.emitted<[ComposerDraft]>('send') ?? []).map(([draft]) => draft)
 }

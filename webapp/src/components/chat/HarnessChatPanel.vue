@@ -23,6 +23,7 @@ import { scheduleNewChat } from '@/stores/scheduledChat'
 import HarnessChatContainer from '@/components/chat/HarnessChatContainer.vue'
 import HarnessChatInput from '@/components/chat/HarnessChatInput.vue'
 import HarnessSheetStack from '@/components/chat/HarnessSheetStack.vue'
+import { newChatDraft, type ComposerDraft } from './composerDraft'
 
 const props = defineProps<{
   workspaceId: string
@@ -123,7 +124,7 @@ const composerSheets = computed(() =>
     scheduled: harness.activeScheduledMessages,
     notice: activeNotice.value,
     todos: harness.activeTodos,
-    processesOpen: Boolean(props.processesOpen),
+    processesOpen: props.processesOpen,
     contextOpen: contextOpen.value,
     context: contextSheet.value,
   }),
@@ -234,9 +235,7 @@ const stopping = computed(() =>
 
 /** A running session keeps its composer: new messages steer the run. */
 const inputDisabled = computed(() => !props.canPrompt)
-const inputStoppable = computed(() =>
-  Boolean(props.canPrompt && activeSession.value?.status === 'busy'),
-)
+const inputStoppable = computed(() => props.canPrompt && activeSession.value?.status === 'busy')
 const busyMessage = computed(() =>
   props.canPrompt ? undefined : 'Workspace is not ready for prompts.',
 )
@@ -309,16 +308,16 @@ watch(
   () => route.query['session'],
   async (sessionId, _previous, onCleanup) => {
     if (typeof sessionId !== 'string' || !sessionId) return
-    let cancelled = false
+    const run = new AbortController()
     onCleanup(() => {
-      cancelled = true
+      run.abort()
     })
     const workspaceId = props.workspaceId
     // Sidebar conversations can be newer than this workspace's session list.
     if (!harness.sessions.some((session) => session.id === sessionId)) {
       await harness.fetchSessions(workspaceId)
     }
-    if (cancelled || props.workspaceId !== workspaceId) return
+    if (run.signal.aborted || props.workspaceId !== workspaceId) return
     applySessionQuery()
   },
   { immediate: true },
@@ -329,7 +328,7 @@ function syncSessionComposer(sessionId: string): void {
   if (!session) return
   composerMode.value = session.mode
   composerHarnessId.value = session.harness_id
-  harness.loadSessionIntoComposer(session.model, session.reasoning_effort ?? '')
+  harness.loadSessionIntoComposer(session.model, session.reasoning_effort)
 }
 
 function handleActiveSessionChanged(sessionId: string | null): void {
@@ -374,47 +373,48 @@ watch(composerMode, async (mode, prev) => {
   await harness.updateSessionMode(harness.activeSessionId, mode)
 })
 
-async function handleSend(
-  prompt: string,
-  mode: HarnessSessionMode,
-  model: string,
-  skillIds: string[],
-  effort: string,
-  harnessId: HarnessId = composerHarnessId.value,
-): Promise<void> {
+/** Fly the prompt's bubble from the composer; a steer goes to the queue instead. */
+function armComposerMorph(): void {
+  if (activeSession.value?.status === 'busy') return
+  armPromptTransition(
+    composerMorphEl.value
+      ?.querySelector('[data-testid="composer-textarea"]')
+      ?.getBoundingClientRect(),
+  )
+}
+
+/** Start a chat, steer the running turn or send a message; false when refused. */
+async function submitDraft(draft: ComposerDraft, sessionId: string | null): Promise<boolean> {
+  const { prompt, mode, model, skillIds, effort } = draft
+  if (!sessionId) {
+    const session = await harness.createSession(
+      props.workspaceId,
+      prompt,
+      mode,
+      model,
+      skillIds,
+      effort,
+      draft.harnessId,
+    )
+    return session !== null
+  }
+  const options = { mode, model, skillIds, reasoningEffort: effort }
+  if (activeSession.value?.status === 'busy') {
+    return harness.steerSession(sessionId, prompt, options)
+  }
+  return harness.sendMessage(sessionId, prompt, options)
+}
+
+async function handleSend(draft: ComposerDraft): Promise<void> {
   if (!props.canPrompt || isSubagentSession.value) return
   sending.value = true
   try {
     const workspaceId = props.workspaceId
     const sessionId = harness.activeSessionId
-    const options = { mode, model, skillIds, reasoningEffort: effort }
     // The composer still shows the text: the prompt's bubble flies from it.
-    // A steer goes to the queue above the composer instead.
-    if (activeSession.value?.status !== 'busy') {
-      armPromptTransition(
-        composerMorphEl.value
-          ?.querySelector('[data-testid="composer-textarea"]')
-          ?.getBoundingClientRect(),
-      )
-    }
-    let accepted: boolean
-    if (!sessionId) {
-      const session = await harness.createSession(
-        workspaceId,
-        prompt,
-        mode,
-        model,
-        skillIds,
-        effort,
-        harnessId,
-      )
-      accepted = session !== null
-    } else if (activeSession.value?.status === 'busy') {
-      accepted = await harness.steerSession(sessionId, prompt, options)
-    } else {
-      accepted = await harness.sendMessage(sessionId, prompt, options)
-    }
-    if (!accepted) restoreDraft(prompt, skillIds, sessionId, workspaceId)
+    armComposerMorph()
+    const accepted = await submitDraft(draft, sessionId)
+    if (!accepted) restoreDraft(draft.prompt, draft.skillIds, sessionId, workspaceId)
   } finally {
     sending.value = false
   }
@@ -424,20 +424,13 @@ async function handleSend(
  * "Send later": an open chat gets a scheduled message; a new chat becomes a
  * one-time scheduled task that starts it.
  */
-async function handleSchedule(
-  prompt: string,
-  mode: HarnessSessionMode,
-  model: string,
-  skillIds: string[],
-  effort: string,
-  harnessId: HarnessId,
-  at: Date,
-): Promise<void> {
+async function handleSchedule(draft: ComposerDraft, at: Date): Promise<void> {
   if (!props.canPrompt || isSubagentSession.value) return
   sending.value = true
   try {
     const workspaceId = props.workspaceId
     const sessionId = harness.activeSessionId
+    const { prompt, mode, model, skillIds, effort } = draft
     const accepted = sessionId
       ? await harness.scheduleMessage(sessionId, prompt, at, {
           mode,
@@ -445,10 +438,7 @@ async function handleSchedule(
           skillIds,
           reasoningEffort: effort,
         })
-      : await scheduleNewChat(
-          { workspaceId, prompt, mode, model, skillIds, reasoningEffort: effort, harnessId },
-          at,
-        )
+      : await scheduleNewChat(newChatDraft(workspaceId, draft), at)
     if (!accepted) restoreDraft(prompt, skillIds, sessionId, workspaceId)
   } finally {
     sending.value = false
@@ -475,7 +465,7 @@ async function handleStop(): Promise<void> {
   if (!props.canPrompt || !sessionId) return
   const restored = await harness.abortSession(sessionId)
   // Stopping drops the queue server-side: put the unsent messages back.
-  if (restored?.length && harness.activeSessionId === sessionId && !isSubagentSession.value) {
+  if (restored.length && harness.activeSessionId === sessionId && !isSubagentSession.value) {
     chatInputRef.value?.setPrompt(restored.join('\n\n'), { append: true })
   }
 }
@@ -558,6 +548,15 @@ function handleOpenSubtask(childSessionId: string): void {
   }
 }
 
+/** Stop the running session before an edit; false when it still runs afterwards. */
+async function stopForEdit(sessionId: string): Promise<boolean> {
+  const restored = await harness.abortSession(sessionId)
+  // A failed stop is already reported; never rerun over a live run.
+  if (harness.activeSessionId !== sessionId || sessionBusy.value) return false
+  if (restored.length) chatInputRef.value?.setPrompt(restored.join('\n\n'), { append: true })
+  return true
+}
+
 /**
  * Rerun from an edited user message. A running session is stopped first (the
  * edit card already confirmed discarding it); like Stop, unsent queued steers
@@ -570,12 +569,7 @@ async function handleEditMessage(
 ): Promise<void> {
   const sessionId = harness.activeSessionId
   if (!props.canPrompt || !sessionId || isSubagentSession.value) return
-  if (sessionBusy.value) {
-    const restored = await harness.abortSession(sessionId)
-    // A failed stop is already reported; never rerun over a live run.
-    if (harness.activeSessionId !== sessionId || sessionBusy.value) return
-    if (restored.length) chatInputRef.value?.setPrompt(restored.join('\n\n'), { append: true })
-  }
+  if (sessionBusy.value && !(await stopForEdit(sessionId))) return
   await harness.editMessage(sessionId, messageId, text, {
     model: selection?.model,
     reasoningEffort: selection?.effort,

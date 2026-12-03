@@ -9,6 +9,7 @@ import { clearComposerTransition, isComposerTransitionPending } from '@/lib/comp
 import { subscribeToWorkspace } from '@/services/socket'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
+import type { ComposerDraft } from '@/components/chat/composerDraft'
 
 const workspaceStore = {
   isWorkspaceTransitioning(id: string): boolean {
@@ -170,7 +171,7 @@ async function mountHome(settle = true) {
               <button data-testid="select-codex" @click="$emit('update:harnessId', 'codex')" />
               <button
                 data-testid="send-composer-prompt"
-                @click="$emit('send', 'hello', 'build', '', [], '', harnessId)"
+                @click="$emit('send', { prompt: 'hello', mode: 'build', model: '', skillIds: [], effort: '', harnessId })"
               />
             </div>
           `,
@@ -284,16 +285,16 @@ describe('ChatHomeView', () => {
     harnessStore.createSession.mockResolvedValue(null)
 
     const vm = wrapper.vm as unknown as {
-      handleSend: (
-        prompt: string,
-        mode: 'build',
-        model: string,
-        skillIds: string[],
-        effort: string,
-        harnessId?: 'native' | 'claude',
-      ) => Promise<void>
+      handleSend: (draft: ComposerDraft) => Promise<void>
     }
-    await vm.handleSend('hello', 'build', '', ['skill-1'], '')
+    await vm.handleSend({
+      prompt: 'hello',
+      mode: 'build',
+      model: '',
+      skillIds: ['skill-1'],
+      effort: '',
+      harnessId: 'native',
+    })
     await flushPromises()
 
     expect(pushSpy).not.toHaveBeenCalled()
@@ -335,9 +336,18 @@ describe('ChatHomeView', () => {
     scheduledTaskStore.create.mockResolvedValue({ id: 'task-1' })
     const at = new Date(2026, 10, 19, 9, 0)
 
-    wrapper
-      .findComponent({ name: 'HarnessChatInput' })
-      .vm.$emit('schedule', 'Weekly digest', 'build', 'm', ['skill-1'], 'high', 'codex', at)
+    wrapper.findComponent({ name: 'HarnessChatInput' }).vm.$emit(
+      'schedule',
+      {
+        prompt: 'Weekly digest',
+        mode: 'build',
+        model: 'm',
+        skillIds: ['skill-1'],
+        effort: 'high',
+        harnessId: 'codex',
+      },
+      at,
+    )
     await flushPromises()
 
     expect(scheduledTaskStore.create).toHaveBeenCalledWith(
@@ -369,9 +379,18 @@ describe('ChatHomeView', () => {
     const { wrapper } = await mountHome()
     scheduledTaskStore.create.mockRejectedValue(new Error('Quota reached'))
 
-    wrapper
-      .findComponent({ name: 'HarnessChatInput' })
-      .vm.$emit('schedule', 'Weekly digest', 'build', '', ['skill-1'], '', 'native', new Date())
+    wrapper.findComponent({ name: 'HarnessChatInput' }).vm.$emit(
+      'schedule',
+      {
+        prompt: 'Weekly digest',
+        mode: 'build',
+        model: '',
+        skillIds: ['skill-1'],
+        effort: '',
+        harnessId: 'native',
+      },
+      new Date(),
+    )
     await flushPromises()
 
     expect(notificationStore.error).toHaveBeenCalledWith('Scheduling failed', 'Quota reached')

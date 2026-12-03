@@ -97,7 +97,14 @@ describe('HarnessChatPanel queues', () => {
       const steer = vi.spyOn(store, 'steerSession').mockResolvedValue(true)
       const send = vi.spyOn(store, 'sendMessage').mockResolvedValue(true)
 
-      input.vm.$emit('send', 'Use pnpm', 'build', 'm', ['skill-1'], 'high', 'native')
+      input.vm.$emit('send', {
+        prompt: 'Use pnpm',
+        mode: 'build',
+        model: 'm',
+        skillIds: ['skill-1'],
+        effort: 'high',
+        harnessId: 'native',
+      })
       await flushPromises()
 
       expect(steer).toHaveBeenCalledWith('session-root', 'Use pnpm', {
@@ -114,7 +121,14 @@ describe('HarnessChatPanel queues', () => {
       const { store, input } = await mountBusyRoot()
       vi.spyOn(store, 'steerSession').mockResolvedValue(false)
 
-      input.vm.$emit('send', 'Use pnpm', 'build', 'm', [], '', 'native')
+      input.vm.$emit('send', {
+        prompt: 'Use pnpm',
+        mode: 'build',
+        model: 'm',
+        skillIds: [],
+        effort: '',
+        harnessId: 'native',
+      })
       await flushPromises()
 
       expect(input.emitted('prefill')).toEqual([['Use pnpm', { append: true, skillIds: [] }]])
@@ -128,7 +142,14 @@ describe('HarnessChatPanel queues', () => {
       )
       store.sessions = [...store.sessions, makeSession({ id: 'other', status: 'idle' })]
 
-      input.vm.$emit('send', 'Use pnpm', 'build', 'm', [], '', 'native')
+      input.vm.$emit('send', {
+        prompt: 'Use pnpm',
+        mode: 'build',
+        model: 'm',
+        skillIds: [],
+        effort: '',
+        harnessId: 'native',
+      })
       await flushPromises()
       store.setActiveSession('other')
       await flushPromises()
@@ -228,7 +249,18 @@ describe('HarnessChatPanel queues', () => {
       const schedule = vi.spyOn(store, 'scheduleMessage').mockResolvedValue(true)
       const send = vi.spyOn(store, 'sendMessage')
 
-      input.vm.$emit('schedule', 'Check CI', 'plan', 'm', ['skill-1'], 'high', 'native', at)
+      input.vm.$emit(
+        'schedule',
+        {
+          prompt: 'Check CI',
+          mode: 'plan',
+          model: 'm',
+          skillIds: ['skill-1'],
+          effort: 'high',
+          harnessId: 'native',
+        },
+        at,
+      )
       await flushPromises()
 
       expect(schedule).toHaveBeenCalledWith('session-root', 'Check CI', at, {
@@ -245,7 +277,18 @@ describe('HarnessChatPanel queues', () => {
       const { store, input } = await mountPanel([makeSession()])
       vi.spyOn(store, 'scheduleMessage').mockResolvedValue(false)
 
-      input.vm.$emit('schedule', 'Check CI', 'build', 'm', ['skill-1'], '', 'native', at)
+      input.vm.$emit(
+        'schedule',
+        {
+          prompt: 'Check CI',
+          mode: 'build',
+          model: 'm',
+          skillIds: ['skill-1'],
+          effort: '',
+          harnessId: 'native',
+        },
+        at,
+      )
       await flushPromises()
 
       expect(input.emitted('prefill')).toEqual([
@@ -263,12 +306,14 @@ describe('HarnessChatPanel queues', () => {
 
       input.vm.$emit(
         'schedule',
-        'Nightly review\nCheck the open pull requests',
-        'plan',
-        'opus',
-        ['skill-1'],
-        'low',
-        'claude',
+        {
+          prompt: 'Nightly review\nCheck the open pull requests',
+          mode: 'plan',
+          model: 'opus',
+          skillIds: ['skill-1'],
+          effort: 'low',
+          harnessId: 'claude',
+        },
         at,
       )
       await flushPromises()

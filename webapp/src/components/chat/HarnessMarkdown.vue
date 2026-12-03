@@ -27,7 +27,7 @@ import {
   type ComposerFileToken,
   type ComposerToken,
 } from '@opencuria/chat-core/composerTokens'
-import { workspaceFileIconUrl } from '@/lib/fileIconAssets'
+import { refreshMentionBadgeTones, renderMentionBadges } from './markdownMentions'
 
 const emit = defineEmits<{ 'mention-images': [tokens: ComposerFileToken[]] }>()
 
@@ -35,7 +35,7 @@ const props = withDefaults(
   defineProps<{
     text: string
     /** Resolve local file links and images relative to this workspace directory. */
-    baseDirectory?: string
+    baseDirectory?: string | undefined
     compact?: boolean
     /** White text for dark primary backgrounds (user prompt bubble). */
     onPrimary?: boolean
@@ -49,6 +49,7 @@ const props = withDefaults(
     streaming?: boolean
   }>(),
   {
+    baseDirectory: undefined,
     compact: false,
     onPrimary: false,
     mentions: false,
@@ -112,17 +113,8 @@ interface MarkdownSegment {
   nodes?: Node[]
 }
 
-/** Parse and sanitize the complete document so reference links remain in scope. */
-function parseMarkdownRoot(text: string): { html: string; root: HTMLElement | null } {
-  if (!text) return { html: '', root: null }
-  const sanitized = sanitizeMarkdownHtml(marked.parse(text) as string)
-  if (typeof DOMParser === 'undefined') return { html: sanitized, root: null }
-
-  const parser = new DOMParser()
-  const doc = parser.parseFromString(`<div id="md-root">${sanitized}</div>`, 'text/html')
-  const root = doc.getElementById('md-root')
-  if (!root) return { html: sanitized, root: null }
-
+/** Workspace links open in the file viewer; every other link in a new tab. */
+function markLinks(root: HTMLElement): void {
   for (const link of Array.from(root.querySelectorAll('a[href]'))) {
     if (workspaceId.value && localLinkPath(link.getAttribute('href') ?? '')) {
       link.removeAttribute('target')
@@ -131,12 +123,17 @@ function parseMarkdownRoot(text: string): { html: string; root: HTMLElement | nu
     }
     link.setAttribute('rel', 'noopener noreferrer')
   }
+}
+
+/** Standalone images open the lightbox by click or keyboard. */
+function markPreviewImages(root: HTMLElement): void {
   for (const image of Array.from(root.querySelectorAll('img[src]'))) {
     if (image.closest('a, button') || image.getAttribute('aria-hidden') === 'true') continue
+    const alt = image.getAttribute('alt') ?? ''
     image.setAttribute('role', 'button')
     image.setAttribute('tabindex', '0')
     image.setAttribute('aria-haspopup', 'dialog')
-    image.setAttribute('aria-label', `Open image preview ${image.getAttribute('alt') || 'Image'}`)
+    image.setAttribute('aria-label', `Open image preview ${alt || 'Image'}`)
     image.classList.add(
       'cursor-zoom-in',
       'focus-visible:outline-none',
@@ -144,6 +141,20 @@ function parseMarkdownRoot(text: string): { html: string; root: HTMLElement | nu
       'focus-visible:ring-ring',
     )
   }
+}
+
+/** Parse and sanitize the complete document so reference links remain in scope. */
+function parseMarkdownRoot(text: string): { html: string; root: HTMLElement | null } {
+  if (!text) return { html: '', root: null }
+  const sanitized = sanitizeMarkdownHtml(marked.parse(text, { async: false }))
+  if (typeof DOMParser === 'undefined') return { html: sanitized, root: null }
+
+  const parser = new DOMParser()
+  const doc = parser.parseFromString(`<div id="md-root">${sanitized}</div>`, 'text/html')
+  const root = doc.getElementById('md-root')
+  if (!root) return { html: sanitized, root: null }
+  markLinks(root)
+  markPreviewImages(root)
   return { html: root.innerHTML, root }
 }
 
@@ -173,68 +184,63 @@ function languageFromClass(codeClass: string): string {
   return languageClass?.slice('language-'.length) ?? ''
 }
 
-function renderMarkdownNode(node: Node, isStreaming: boolean): VNodeChild {
-  if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? ''
-  if (node.nodeType !== Node.ELEMENT_NODE) return null
+/** A fenced code block with copy controls (disabled while streaming). */
+function renderCodeBlock(element: Element, isStreaming: boolean): VNodeChild | null {
+  const code = element.querySelector('code')
+  if (!code) return null
+  const codeClass = code.getAttribute('class') ?? ''
+  return h(HarnessCodeBlock, {
+    code: code.textContent,
+    language: languageFromClass(codeClass),
+    preClass: element.getAttribute('class') ?? '',
+    codeClass,
+    disabled: isStreaming,
+  })
+}
 
-  const element = node as Element
-  const tag = element.localName
-  if (tag === 'pre') {
-    const code = element.querySelector('code')
-    if (code) {
-      const preClass = element.getAttribute('class') ?? ''
-      const codeClass = code.getAttribute('class') ?? ''
-      return h(HarnessCodeBlock, {
-        code: code.textContent ?? '',
-        language: languageFromClass(codeClass),
-        preClass,
-        codeClass,
-        disabled: isStreaming,
-      })
-    }
-  }
+/** Workspace images and videos load through the files API. */
+function renderWorkspaceMedia(element: Element): VNodeChild | null {
+  if (element.closest('button')) return null
+  const path = localLinkPath(element.getAttribute('src') ?? '')
+  if (!path) return null
+  const kind = classifyWorkspaceFile(path)
+  if (kind !== 'image' && kind !== 'video') return null
+  const label = (element.getAttribute('alt') ?? '').trim() || path
+  return h(
+    WorkspaceMedia,
+    { workspaceId: workspaceId.value, path, kind, alt: label, zoomable: !element.closest('a') },
+    {
+      fallback: () =>
+        h(
+          'span',
+          { class: 'text-muted-foreground', 'data-testid': 'harness-markdown-media-fallback' },
+          label,
+        ),
+    },
+  )
+}
 
-  if (tag === 'img' && !element.closest('button')) {
-    const path = localLinkPath(element.getAttribute('src') ?? '')
-    if (path) {
-      const kind = classifyWorkspaceFile(path)
-      if (kind === 'image' || kind === 'video') {
-        const label = (element.getAttribute('alt') ?? '').trim() || path
-        return h(
-          WorkspaceMedia,
-          {
-            workspaceId: workspaceId.value,
-            path,
-            kind,
-            alt: label,
-            zoomable: !element.closest('a'),
-          },
-          {
-            fallback: () =>
-              h(
-                'span',
-                {
-                  class: 'text-muted-foreground',
-                  'data-testid': 'harness-markdown-media-fallback',
-                },
-                label,
-              ),
-          },
-        )
-      }
-    }
-  }
-
+/** Attributes of a sanitized element without event handlers. */
+function safeAttributes(element: Element): Record<string, string> {
   const attrs: Record<string, string> = {}
   for (const attribute of Array.from(element.attributes)) {
-    if (!attribute.name.toLowerCase().startsWith('on')) {
-      attrs[attribute.name] = attribute.value
-    }
+    if (!attribute.name.toLowerCase().startsWith('on')) attrs[attribute.name] = attribute.value
   }
-  const children = Array.from(element.childNodes).map((child) =>
+  return attrs
+}
+
+function renderMarkdownNode(node: Node, isStreaming: boolean): VNodeChild {
+  if (node instanceof Text) return node.data
+  if (!(node instanceof Element)) return null
+  const tag = node.localName
+  const special =
+    (tag === 'pre' ? renderCodeBlock(node, isStreaming) : null) ??
+    (tag === 'img' ? renderWorkspaceMedia(node) : null)
+  if (special) return special
+  const children = Array.from(node.childNodes).map((child) =>
     renderMarkdownNode(child, isStreaming),
   )
-  return h(tag, attrs, children)
+  return h(tag, safeAttributes(node), children)
 }
 
 function buildSegments(text: string): MarkdownSegment[] {
@@ -243,7 +249,7 @@ function buildSegments(text: string): MarkdownSegment[] {
   return [{ kind: 'html', html: parsed.html, nodes: Array.from(parsed.root.childNodes) }]
 }
 
-const streaming = computed(() => props.streaming === true)
+const streaming = computed(() => props.streaming)
 const renderedText = ref(props.text)
 const segments = computed(() => buildSegments(renderedText.value))
 const markdownRevision = ref(0)
@@ -291,16 +297,23 @@ watch(
 // Remote and inline HTML images; workspace media opens its own lightbox.
 const lightbox = ref<{ src: string; alt: string } | null>(null)
 
+function isPlainLeftClick(event: MouseEvent): boolean {
+  const modified = event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
+  return !event.defaultPrevented && event.button === 0 && !modified
+}
+
+/** Workspace path of a plain left click on a rendered markdown link. */
+function clickedWorkspaceLink(event: MouseEvent): string | null {
+  if (!workspaceId.value || !isPlainLeftClick(event)) return null
+  const link = event.target instanceof Element ? event.target.closest('a[href]') : null
+  if (!link?.closest('[data-md-html]') || !rootEl.value?.contains(link)) return null
+  return localLinkPath(link.getAttribute('href') ?? '')
+}
+
 /** Route local file links to the existing viewer; leave browser links alone. */
 function onHtmlClick(event: MouseEvent): void {
   onHtmlImageActivate(event)
-  if (event.defaultPrevented || !workspaceId.value || event.button !== 0) return
-  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
-  const target = event.target
-  if (!(target instanceof Element)) return
-  const link = target.closest('a[href]')
-  if (!link?.closest('[data-md-html]') || !rootEl.value?.contains(link)) return
-  const path = localLinkPath(link.getAttribute('href') ?? '')
+  const path = clickedWorkspaceLink(event)
   if (!path) return
   event.preventDefault()
   void useFileExplorerStore().openPath(workspaceId.value, path, { revealInExplorer: false })
@@ -317,18 +330,9 @@ function onHtmlImageActivate(event: MouseEvent | KeyboardEvent): void {
   lightbox.value = { src: image.currentSrc || image.src, alt: image.alt || 'Image' }
 }
 
-// ---------------------------------------------------------------------------
-// Mention rendering (sent-user history only, `mentions === true`).
-//
-// Tokens come from the shared `@opencuria/chat-core/composerTokens`
-// (`parseComposerSegments` / `imageMentionTokens`) and badge icons from the
-// shared `src/lib/fileIconAssets.ts` (`workspaceFileIconUrl`), so history
-// badges match composer chips. Badges are applied as a safe DOM text-node
-// enhancement after marked+DOMPurify render the HTML (code blocks and links
-// are skipped); `data-md-html` containers are re-rendered from `segments`
-// whenever the text changes, so badges can never go stale.
-// ---------------------------------------------------------------------------
-
+// Mention badges (sent-user history only, `mentions === true`): the
+// `data-md-html` containers re-render from `segments` whenever the text
+// changes, so one badge pass per render never goes stale.
 // Derive previews from badges actually rendered in prose, not raw prompt text:
 // a mention inside inline/fenced code or a link must not fetch an image.
 const imageTokens = ref<ComposerFileToken[]>([])
@@ -344,147 +348,10 @@ watch(
 
 const rootEl = ref<HTMLElement | null>(null)
 
-function badgeTone(kind: 'file' | 'agent'): string {
-  if (props.onPrimary) {
-    return kind === 'file'
-      ? ' bg-primary-foreground/15 text-primary-foreground border-primary-foreground/30'
-      : ' bg-primary-foreground/15 text-primary-foreground border-primary-foreground/30 font-semibold'
-  }
-  return kind === 'file'
-    ? ' bg-muted text-foreground border-border'
-    : ' bg-primary/10 text-primary border-primary/20'
-}
-
-const mentionBadgeClass =
-  'mention-badge inline-flex h-5 max-w-[min(100%,12rem)] items-center gap-1 rounded-md border px-1.5 align-middle text-[11px] leading-none font-medium whitespace-nowrap'
-
-function createMentionBadge(token: ComposerToken): HTMLElement {
-  const span = document.createElement('span')
-  span.setAttribute('data-mention-badge', token.kind)
-  span.setAttribute(
-    'data-testid',
-    token.kind === 'file' ? 'mention-badge-file' : 'mention-badge-agent',
-  )
-  if (token.kind === 'file') {
-    span.setAttribute('data-path', token.path)
-    span.setAttribute('title', token.path)
-  } else {
-    span.setAttribute('data-agent', token.name)
-    span.setAttribute('title', `@agent:${token.name}`)
-  }
-  span.className = mentionBadgeClass + badgeTone(token.kind)
-  if (token.kind === 'file') {
-    try {
-      const url = workspaceFileIconUrl(token.path)
-      if (url) {
-        const img = document.createElement('img')
-        img.setAttribute('src', url)
-        img.setAttribute('alt', '')
-        img.setAttribute('aria-hidden', 'true')
-        img.setAttribute('draggable', 'false')
-        img.setAttribute('data-testid', 'mention-badge-icon')
-        img.className = 'shrink-0 object-contain'
-        img.style.width = '12px'
-        img.style.height = '12px'
-        span.appendChild(img)
-      }
-    } catch {
-      // Icon is decorative; badge text still renders.
-    }
-    // Badge label is the filename only; the full path stays in `title`.
-    const label = document.createElement('span')
-    label.textContent = token.name
-    label.className = 'min-w-0 truncate'
-    span.appendChild(label)
-  } else {
-    span.textContent = `@agent:${token.name}`
-  }
-  return span
-}
-
-function isSkippedMentionAncestor(node: Node): boolean {
-  let el = node.parentElement
-  while (el) {
-    const tag = el.tagName
-    if (
-      tag === 'CODE' ||
-      tag === 'PRE' ||
-      tag === 'A' ||
-      tag === 'SCRIPT' ||
-      tag === 'STYLE' ||
-      tag === 'TEXTAREA'
-    ) {
-      return true
-    }
-    if (el.hasAttribute?.('data-mention-badge')) return true
-    if (el.hasAttribute?.('data-md-html')) break
-    el = el.parentElement
-  }
-  return false
-}
-
-function replaceTokensInTextNode(textNode: Text, tokens: ComposerToken[]): void {
-  const text = textNode.nodeValue ?? ''
-  if (!text.includes('@')) return
-  const matches: { index: number; token: ComposerToken }[] = []
-  for (const token of tokens) {
-    const raw = token.raw
-    if (!raw || !text.includes(raw)) continue
-    let from = 0
-    while (true) {
-      const idx = text.indexOf(raw, from)
-      if (idx < 0) break
-      const before = idx > 0 ? (text[idx - 1] ?? '') : ''
-      const after = idx + raw.length < text.length ? (text[idx + raw.length] ?? '') : ''
-      const beforeOk = !before || /\s/.test(before) || before === '(' || before === '['
-      const afterOk = !after || /\s/.test(after) || /[.,;:!?)\]]/.test(after)
-      if (beforeOk && afterOk) matches.push({ index: idx, token })
-      from = idx + raw.length
-    }
-  }
-  if (matches.length === 0) return
-  matches.sort((a, b) => a.index - b.index || b.token.raw.length - a.token.raw.length)
-  const filtered: typeof matches = []
-  let lastEnd = -1
-  for (const m of matches) {
-    if (m.index < lastEnd) continue
-    filtered.push(m)
-    lastEnd = m.index + m.token.raw.length
-  }
-  if (filtered.length === 0) return
-  const frag = document.createDocumentFragment()
-  let cursor = 0
-  for (const m of filtered) {
-    if (m.index > cursor) {
-      frag.appendChild(document.createTextNode(text.slice(cursor, m.index)))
-    }
-    try {
-      frag.appendChild(createMentionBadge(m.token))
-    } catch {
-      frag.appendChild(document.createTextNode(m.token.raw))
-    }
-    cursor = m.index + m.token.raw.length
-  }
-  if (cursor < text.length) {
-    frag.appendChild(document.createTextNode(text.slice(cursor)))
-  }
-  textNode.parentNode?.replaceChild(frag, textNode)
-}
-
-function refreshMentionBadgeTones(): void {
-  const root = rootEl.value
-  if (!root || typeof document === 'undefined') return
-  for (const badge of Array.from(root.querySelectorAll('[data-mention-badge]'))) {
-    const kind = badge.getAttribute('data-mention-badge') === 'agent' ? 'agent' : 'file'
-    badge.className = mentionBadgeClass + badgeTone(kind)
-  }
-}
-
 function enhanceMentionBadges(): void {
   imageTokens.value = []
-  if (!props.mentions) return
   const root = rootEl.value
-  if (!root || typeof document === 'undefined') return
+  if (!props.mentions || !root || typeof document === 'undefined') return
   let tokens: ComposerToken[]
   try {
     tokens = parseComposerSegments(renderedText.value).filter(
@@ -493,37 +360,7 @@ function enhanceMentionBadges(): void {
   } catch {
     return
   }
-  if (tokens.length === 0) return
-  const containers = root.querySelectorAll('[data-md-html]')
-  if (containers.length === 0) return
-  for (const container of Array.from(containers)) {
-    // Collect text nodes manually (works in browsers and jsdom); the
-    // containers re-render from `segments` on text changes, so a single
-    // enhancement pass per render is enough and badges never go stale.
-    const textNodes: Text[] = []
-    const visit = (node: Node): void => {
-      if (node.nodeType === 3) {
-        if (node.nodeValue?.includes('@') && !isSkippedMentionAncestor(node)) {
-          textNodes.push(node as Text)
-        }
-        return
-      }
-      for (const child of Array.from(node.childNodes)) visit(child)
-    }
-    visit(container)
-    for (const textNode of textNodes) {
-      replaceTokensInTextNode(textNode, tokens)
-    }
-  }
-  const renderedPaths = Array.from(root.querySelectorAll('[data-mention-badge="file"]')).map(
-    (badge) => badge.getAttribute('data-path'),
-  )
-  imageTokens.value = tokens.filter(
-    (token): token is ComposerFileToken =>
-      token.kind === 'file' &&
-      classifyWorkspaceFile(token.path) === 'image' &&
-      renderedPaths.includes(token.path),
-  )
+  if (tokens.length > 0) imageTokens.value = renderMentionBadges(root, tokens, props.onPrimary)
 }
 
 function scheduleMentionEnhance(): void {
@@ -550,7 +387,7 @@ watch(
   () => props.onPrimary,
   () => {
     void nextTick(() => {
-      refreshMentionBadgeTones()
+      if (rootEl.value) refreshMentionBadgeTones(rootEl.value, props.onPrimary)
     })
   },
 )

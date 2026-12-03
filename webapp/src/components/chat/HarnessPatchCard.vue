@@ -22,9 +22,10 @@ watch(open, (expanded) => {
   if (expanded) void loadDetail()
 })
 
-const path = computed(() =>
-  String(props.part.display?.path ?? props.part.meta?.['path'] ?? props.part.title ?? 'file'),
-)
+const path = computed(() => {
+  const metaPath = props.part.meta?.['path']
+  return props.part.display?.path ?? (typeof metaPath === 'string' ? metaPath : props.part.title)
+})
 const fileName = computed(() => diffFileName(path.value))
 const previewLines = computed(() =>
   (props.part.display?.preview ?? []).map((line) => ({

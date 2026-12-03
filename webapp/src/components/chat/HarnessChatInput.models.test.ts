@@ -15,6 +15,7 @@ import {
   nativeModelsMock,
   setEditorText,
   setupComposer,
+  sentDrafts,
 } from './HarnessChatInput.fixtures'
 import { nth } from '@/components/queries.fixtures'
 
@@ -62,7 +63,14 @@ describe('HarnessChatInput model selection', () => {
       expect(wrapper.get('[data-testid="composer-mode-trigger"]').text()).toContain(label)
       await setEditorText(wrapper, 'New chat')
       await wrapper.get('[data-testid="composer-send"]').trigger('click')
-      expect(wrapper.emitted('send')?.[0]).toEqual(['New chat', mode, model, [], effort, harnessId])
+      expect(sentDrafts(wrapper)[0]).toEqual({
+        prompt: 'New chat',
+        mode,
+        model,
+        skillIds: [],
+        effort,
+        harnessId,
+      })
       wrapper.unmount()
     },
   )
@@ -115,14 +123,14 @@ describe('HarnessChatInput model selection', () => {
     expect(editorText(wrapper)).toBe('Keep this draft')
     expect(wrapper.get('[data-testid="composer-mode-trigger"]').text()).toContain('Codex Build')
     await wrapper.get('[data-testid="composer-send"]').trigger('click')
-    expect(wrapper.emitted('send')?.[0]).toEqual([
-      'Keep this draft',
-      'build',
-      'chatgpt/gpt-6.1-sol',
-      [],
-      'ultra',
-      'codex',
-    ])
+    expect(sentDrafts(wrapper)[0]).toEqual({
+      prompt: 'Keep this draft',
+      mode: 'build',
+      model: 'chatgpt/gpt-6.1-sol',
+      skillIds: [],
+      effort: 'ultra',
+      harnessId: 'codex',
+    })
     wrapper.unmount()
   })
 
@@ -140,14 +148,14 @@ describe('HarnessChatInput model selection', () => {
     )
     await setEditorText(wrapper, 'Use Codex')
     await wrapper.get('[data-testid="composer-send"]').trigger('click')
-    expect(wrapper.emitted('send')?.slice(-1)[0]).toEqual([
-      'Use Codex',
-      'plan',
-      'openrouter/vendor/codex',
-      [],
-      'high',
-      'codex',
-    ])
+    expect(sentDrafts(wrapper).slice(-1)[0]).toEqual({
+      prompt: 'Use Codex',
+      mode: 'plan',
+      model: 'openrouter/vendor/codex',
+      skillIds: [],
+      effort: 'high',
+      harnessId: 'codex',
+    })
     wrapper.unmount()
   })
 
@@ -282,14 +290,14 @@ describe('HarnessChatInput model selection', () => {
 
     await setEditorText(wrapper, 'Use Claude')
     await wrapper.find('[data-testid="composer-send"]').trigger('click')
-    expect(wrapper.emitted('send')?.slice(-1)[0]).toEqual([
-      'Use Claude',
-      'build',
-      'sonnet',
-      [],
-      'high',
-      'claude',
-    ])
+    expect(sentDrafts(wrapper).slice(-1)[0]).toEqual({
+      prompt: 'Use Claude',
+      mode: 'build',
+      model: 'sonnet',
+      skillIds: [],
+      effort: 'high',
+      harnessId: 'claude',
+    })
   })
 
   it.each([[], null])(

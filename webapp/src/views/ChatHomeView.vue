@@ -38,6 +38,7 @@ import { useSidePanelStore } from '@/stores/sidePanel'
 import { useSkillStore } from '@/stores/skills'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { subscribeToWorkspace } from '@/services/socket'
+import { newChatDraft, type ComposerDraft } from '@/components/chat/composerDraft'
 
 const WorkspaceToolsSplit = defineAsyncComponent(
   () => import('@/components/workspaces/WorkspaceToolsSplit.vue'),
@@ -219,14 +220,8 @@ function handleCreatedWorkspace(id: string | null): void {
   })
 }
 
-async function handleSend(
-  prompt: string,
-  mode: HarnessSessionMode,
-  model: string,
-  skillIds: string[],
-  effort: string,
-  harnessId: HarnessId = 'native',
-): Promise<void> {
+async function handleSend(draft: ComposerDraft): Promise<void> {
+  const { prompt, mode, model, skillIds, effort, harnessId } = draft
   const workspace = readyWorkspace.value
   if (!workspace || sending.value) return
   sending.value = true
@@ -290,33 +285,16 @@ async function handleSend(
 }
 
 /** "Send later" from home: a one-time scheduled task starts the chat. */
-async function handleSchedule(
-  prompt: string,
-  mode: HarnessSessionMode,
-  model: string,
-  skillIds: string[],
-  effort: string,
-  harnessId: HarnessId,
-  at: Date,
-): Promise<void> {
+async function handleSchedule(draft: ComposerDraft, at: Date): Promise<void> {
   const workspace = readyWorkspace.value
   if (!workspace || sending.value) return
   sending.value = true
   try {
-    const scheduled = await scheduleNewChat(
-      {
-        workspaceId: workspace.id,
-        prompt,
-        mode,
-        model,
-        skillIds,
-        reasoningEffort: effort,
-        harnessId,
-      },
-      at,
-    )
+    const scheduled = await scheduleNewChat(newChatDraft(workspace.id, draft), at)
     // The composer already cleared itself; give the draft back.
-    if (!scheduled) homeChatInputRef.value?.setPrompt(prompt, { append: true, skillIds })
+    if (!scheduled) {
+      homeChatInputRef.value?.setPrompt(draft.prompt, { append: true, skillIds: draft.skillIds })
+    }
   } finally {
     sending.value = false
   }

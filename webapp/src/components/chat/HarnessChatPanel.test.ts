@@ -235,7 +235,14 @@ describe('HarnessChatPanel', () => {
       .mockResolvedValue(makeSession({ harness_id: 'claude' }))
     const input = wrapper.findComponent(HarnessChatInputStub)
     input.vm.$emit('update:harnessId', 'claude')
-    input.vm.$emit('send', 'prompt', 'plan', 'opus', ['skill-1'], 'low', 'claude')
+    input.vm.$emit('send', {
+      prompt: 'prompt',
+      mode: 'plan',
+      model: 'opus',
+      skillIds: ['skill-1'],
+      effort: 'low',
+      harnessId: 'claude',
+    })
     await flushPromises()
 
     expect(create).toHaveBeenCalledWith(
@@ -295,7 +302,14 @@ describe('HarnessChatPanel', () => {
     const create = vi.spyOn(store, 'createSession')
     wrapper
       .findComponent(HarnessChatInputStub)
-      .vm.$emit('send', 'follow up', 'plan', 'sonnet', ['skill-1'], 'high', 'native')
+      .vm.$emit('send', {
+        prompt: 'follow up',
+        mode: 'plan',
+        model: 'sonnet',
+        skillIds: ['skill-1'],
+        effort: 'high',
+        harnessId: 'native',
+      })
     await flushPromises()
 
     expect(send).toHaveBeenCalledWith('session-root', 'follow up', {
@@ -319,7 +333,14 @@ describe('HarnessChatPanel', () => {
     vi.spyOn(useHarnessStore(), 'sendMessage').mockResolvedValue(false)
     const input = wrapper.findComponent(HarnessChatInputStub)
 
-    input.vm.$emit('send', 'Refactor auth', 'build', 'm', ['skill-1'], '', 'native')
+    input.vm.$emit('send', {
+      prompt: 'Refactor auth',
+      mode: 'build',
+      model: 'm',
+      skillIds: ['skill-1'],
+      effort: '',
+      harnessId: 'native',
+    })
     await flushPromises()
 
     expect(input.emitted('prefill')).toEqual([
@@ -336,7 +357,14 @@ describe('HarnessChatPanel', () => {
     vi.spyOn(useHarnessStore(), 'createSession').mockResolvedValue(null)
     const input = wrapper.findComponent(HarnessChatInputStub)
 
-    input.vm.$emit('send', 'New chat prompt', 'build', 'm', [], '', 'native')
+    input.vm.$emit('send', {
+      prompt: 'New chat prompt',
+      mode: 'build',
+      model: 'm',
+      skillIds: [],
+      effort: '',
+      harnessId: 'native',
+    })
     await flushPromises()
 
     expect(input.emitted('prefill')).toEqual([['New chat prompt', { append: true, skillIds: [] }]])
@@ -534,7 +562,14 @@ describe('HarnessChatPanel', () => {
     const stop = vi.spyOn(store, 'abortSession').mockResolvedValue([])
     container.vm.$emit('edit', 'user-1', 'edited')
     container.vm.$emit('fork', 'user-1')
-    input.vm.$emit('send', 'blocked', 'build', 'm', [], '')
+    input.vm.$emit('send', {
+      prompt: 'blocked',
+      mode: 'build',
+      model: 'm',
+      skillIds: [],
+      effort: '',
+      harnessId: 'native',
+    })
     input.vm.$emit('stop')
     await flushPromises()
     for (const action of [edit, fork, send, stop]) expect(action).not.toHaveBeenCalled()

@@ -85,19 +85,23 @@ function isSafeWorkspacePath(path: unknown): path is string {
 }
 
 const safeImages = computed(() =>
-  (props.tokens ?? []).filter(
-    (token) =>
-      token && isSafeWorkspacePath(token.path) && classifyWorkspaceFile(token.path) === 'image',
+  props.tokens.filter(
+    (token) => isSafeWorkspacePath(token.path) && classifyWorkspaceFile(token.path) === 'image',
   ),
 )
+
+function fileName(path: string): string {
+  const last = path.split('/').pop() ?? ''
+  return last || path
+}
 
 function displayName(path: string, label?: string): string {
   if (label) return label
   try {
     const relative = workspaceRelativePath(path)
-    return relative || path.split('/').pop() || path
+    return relative || fileName(path)
   } catch {
-    return path.split('/').pop() || path
+    return fileName(path)
   }
 }
 

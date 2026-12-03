@@ -24,6 +24,7 @@ import { useComposerMentions } from '@/composables/composer/useComposerMentions'
 import { openProviderSettings, useComposerModels } from '@/composables/composer/useComposerModels'
 import { useComposerUploads } from '@/composables/composer/useComposerUploads'
 import ModelPicker from '@/components/common/ModelPicker.vue'
+import type { ComposerDraft } from './composerDraft'
 import { useHarnessStore } from '@/stores/harness'
 
 /** External drag state mirrored from the surrounding drop zone (chat history
@@ -89,24 +90,9 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  send: [
-    prompt: string,
-    mode: HarnessSessionMode,
-    model: string,
-    skillIds: string[],
-    effort: string,
-    harnessId: HarnessId,
-  ]
+  send: [draft: ComposerDraft]
   /** "Send later": the same draft as `send`, delivered at `at`. */
-  schedule: [
-    prompt: string,
-    mode: HarnessSessionMode,
-    model: string,
-    skillIds: string[],
-    effort: string,
-    harnessId: HarnessId,
-    at: Date,
-  ]
+  schedule: [draft: ComposerDraft, at: Date]
   stop: []
   'update:model': [value: string]
   'update:effort': [value: string]
@@ -137,7 +123,16 @@ function insertDictation(text: string, path?: string, send = false): void {
     focusTextarea()
   })
 }
-const textareaRef = ref<InstanceType<typeof ComposerRichEditor> | null>(null)
+/** The part of `ComposerRichEditor`'s exposed API the composer uses. */
+interface ComposerEditor {
+  cursor(): number
+  value(): string
+  focus(atEnd?: boolean): void
+  setCursor(offset: number): void
+  resize(): void
+  el: HTMLElement | null
+}
+const textareaRef = ref<ComposerEditor | null>(null)
 const imageTokens = computed(() => imageMentionTokens(prompt.value))
 function removeImageToken(start: number, end: number): void {
   const next = removeComposerToken(prompt.value, start, end)
@@ -151,7 +146,7 @@ const harness = useHarnessStore()
 const selectedSkillIds = ref<string[]>([...(props.skillIds ?? [])])
 
 const { loadFromCache, saveToCache, clearCache } = useChatInputCache(
-  () => props.workspaceId || '',
+  () => props.workspaceId ?? '',
   () => props.sessionId,
   () => localHarnessId.value,
 )
@@ -226,17 +221,15 @@ const canSend = computed(
     !props.stopping &&
     !modelMissing.value,
 )
-const canStop = computed(() => Boolean(props.stoppable) && !props.sending && !props.stopping)
+const canStop = computed(() => props.stoppable && !props.sending && !props.stopping)
 /** A run is active in a chat composer: sends steer it instead of starting one. */
-const steering = computed(
-  () => Boolean(props.stoppable || props.stopping) && !isScheduledTask.value,
-)
+const steering = computed(() => (props.stoppable || props.stopping) && !isScheduledTask.value)
 /** Empty composer while steering: the primary action is Stop. */
 const primaryIsStop = computed(() => steering.value && !hasText.value)
 const sendTitle = computed(() =>
   steering.value ? 'Steer the agent' : modelMissing.value ? 'Choose a model first' : 'Send',
 )
-const pickersLocked = computed(() => Boolean(props.disabled) || steering.value)
+const pickersLocked = computed(() => props.disabled || steering.value)
 const composerPlaceholder = computed(() => {
   if (isScheduledTask.value) {
     return 'Describe the work… Use / for skills and @ for context'
@@ -248,7 +241,7 @@ const canManageFiles = computed(
     !props.disabled &&
     !props.sending &&
     Boolean(props.workspaceId) &&
-    (!isScheduledTask.value || props.filesAvailable !== false),
+    (!isScheduledTask.value || props.filesAvailable),
 )
 
 const mentions = useComposerMentions(props, {
@@ -424,12 +417,16 @@ function handleSchedule(at: Date): void {
 /** Emit the draft (now, or at `at`) and clear the composer for the next one. */
 function submitDraft(at?: Date): void {
   if (isScheduledTask.value || !canSend.value) return
-  const text = prompt.value.trim()
-  const model = localModel.value.trim()
-  const skillIds = [...selectedSkillIds.value]
-  const effort = localEffort.value.trim()
-  if (at) emit('schedule', text, localMode.value, model, skillIds, effort, localHarnessId.value, at)
-  else emit('send', text, localMode.value, model, skillIds, effort, localHarnessId.value)
+  const draft: ComposerDraft = {
+    prompt: prompt.value.trim(),
+    mode: localMode.value,
+    model: localModel.value.trim(),
+    skillIds: [...selectedSkillIds.value],
+    effort: localEffort.value.trim(),
+    harnessId: localHarnessId.value,
+  }
+  if (at) emit('schedule', draft, at)
+  else emit('send', draft)
   prompt.value = ''
   selectedSkillIds.value = []
   clearCache()

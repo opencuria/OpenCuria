@@ -32,7 +32,7 @@ export const HarnessChatInputStub = {
         ...(options ? [options] : []),
       )
     },
-    uploadChatFiles(_files: File[] | FileList) {
+    uploadChatFiles() {
       return Promise.resolve()
     },
   },
