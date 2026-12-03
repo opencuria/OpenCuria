@@ -56,7 +56,9 @@ const intent = () => ({
   intent_revision: desktopViewerSession(workspaceId).revision,
 })
 afterEach(async () => {
-  wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  wrappers.splice(0).forEach((wrapper) => {
+    wrapper.unmount()
+  })
   await flushPromises()
   vi.unstubAllGlobals()
   Object.defineProperty(navigator, 'clipboard', {
@@ -76,7 +78,7 @@ function mountDesktop() {
 
 describe('WorkspaceDesktop modal', () => {
   beforeEach(() => {
-    workspaceId = `WorkspaceDesktop-${++index}`
+    workspaceId = `WorkspaceDesktop-${String(++index)}`
     setActivePinia(createPinia())
     vi.clearAllMocks()
     modalDesktopHost.value = null

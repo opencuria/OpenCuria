@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed } from 'vue'
 import { ChevronRight } from '@lucide/vue'
 import OpenCuriaLogo from '@/components/branding/OpenCuriaLogo.vue'
 import type { HarnessPart } from '@opencuria/chat-core/harness'
@@ -10,7 +10,7 @@ import {
   resolveChildSessionId,
 } from '@opencuria/chat-core/harnessSubtaskActivity'
 import { formatHarnessModelEffort, type ProviderModel } from '@opencuria/chat-core/harnessModels'
-import { loadProviderModelsCached } from '@/services/providerCatalog'
+import { useModelCatalog } from '@/composables/useModelCatalog'
 import HarnessDesktopMini from './HarnessDesktopMini.vue'
 
 const props = defineProps<{
@@ -26,7 +26,7 @@ const harness = useHarnessStore()
 
 const childId = computed(() => resolveChildSessionId(props.part))
 
-const catalog = ref<ProviderModel[]>(props.models ?? [])
+const modelCatalog = useModelCatalog(() => props.models)
 
 const agentLabel = computed(() => {
   const raw = props.part.meta?.['agent'] ?? props.part.display?.agent
@@ -48,29 +48,28 @@ function metaString(key: string): string {
   return typeof raw === 'string' ? raw.trim() : ''
 }
 
+/** The first value that is not blank, trimmed. */
+function firstFilled(...values: (string | null | undefined)[]): string {
+  for (const value of values) {
+    const trimmed = (value ?? '').trim()
+    if (trimmed) return trimmed
+  }
+  return ''
+}
+
 const modelLabel = computed(() => {
   const lastAssistant = [...childMessages.value]
     .reverse()
     .find((message) => message.role === 'assistant')
-  const modelId =
-    metaString('model') ||
-    (childSession.value?.model ?? '').trim() ||
-    (lastAssistant?.model ?? '').trim()
-  const effort =
-    metaString('reasoning_effort') ||
-    (childSession.value?.reasoning_effort ?? '').trim() ||
-    (lastAssistant?.reasoning_effort ?? '').trim()
+  const session = childSession.value
+  const modelId = firstFilled(metaString('model'), session?.model, lastAssistant?.model)
+  const effort = firstFilled(
+    metaString('reasoning_effort'),
+    session?.reasoning_effort,
+    lastAssistant?.reasoning_effort,
+  )
   if (!modelId && !effort) return null
-  return formatHarnessModelEffort(modelId, effort, props.models ?? catalog.value)
-})
-
-onMounted(async () => {
-  if (props.models) return
-  try {
-    catalog.value = await loadProviderModelsCached()
-  } catch {
-    catalog.value = []
-  }
+  return formatHarnessModelEffort(modelId, effort, modelCatalog.value)
 })
 
 const activity = computed(() => subtaskActivityLabel(props.part, childMessages.value))
@@ -78,8 +77,8 @@ const activity = computed(() => subtaskActivityLabel(props.part, childMessages.v
 const isRunning = computed(() => props.part.state === 'running')
 
 const showDesktopMini = computed(() => {
-  const agent = String(props.part.meta?.['agent'] ?? '').toLowerCase()
-  return agent === 'computeruse' && isRunning.value
+  const agent = props.part.meta?.['agent']
+  return typeof agent === 'string' && agent.toLowerCase() === 'computeruse' && isRunning.value
 })
 
 function handleOpen(): void {

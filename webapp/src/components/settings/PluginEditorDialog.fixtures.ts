@@ -186,7 +186,7 @@ export function updated(): PluginUpdateIn {
 }
 
 export function mcp(wrapper: VueWrapper, index = 0) {
-  return wrapper.get(`[data-testid="plugin-mcp-${index}"]`)
+  return wrapper.get(`[data-testid="plugin-mcp-${String(index)}"]`)
 }
 
 /** Adds the first MCP server as a command with a name and a command line. */
@@ -215,9 +215,9 @@ export async function addRequirement(wrapper: VueWrapper): Promise<void> {
 /** The source menu of variable `index` (0-based) of the first server. */
 function menuOf(wrapper: VueWrapper, index: number): Element {
   const menu = mcp(wrapper)
-    .get(`[data-testid="plugin-variable-menu-${index}"]`)
+    .get(`[data-testid="plugin-variable-menu-${String(index)}"]`)
     .element.closest('[data-stub="dropdown-menu"]')
-  expect(menu, `menu of variable ${index + 1}`).toBeTruthy()
+  expect(menu, `menu of variable ${String(index + 1)}`).toBeTruthy()
   return menu!
 }
 
@@ -261,7 +261,9 @@ export async function chooseSource(
 export async function addVariable(wrapper: VueWrapper, name: string): Promise<void> {
   await wrapper.get('[data-testid="plugin-mcp-add-variable-0"]').trigger('click')
   const count = mcp(wrapper).findAll('[aria-label$=" name"][aria-label^="Variable "]').length
-  await mcp(wrapper).get(`[aria-label="Variable ${count} name"]`).setValue(name)
+  await mcp(wrapper)
+    .get(`[aria-label="Variable ${String(count)} name"]`)
+    .setValue(name)
 }
 
 export async function selectTab(wrapper: VueWrapper, testId: string): Promise<void> {

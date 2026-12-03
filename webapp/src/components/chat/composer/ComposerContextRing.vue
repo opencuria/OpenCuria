@@ -17,7 +17,7 @@ const RADIUS = 6
 const circumference = 2 * Math.PI * RADIUS
 const offset = computed(() => circumference * (1 - Math.min(100, Math.max(0, props.percent)) / 100))
 const label = computed(() =>
-  props.known ? `Context usage ${props.percent}%` : 'Context usage unknown',
+  props.known ? `Context usage ${String(props.percent)}%` : 'Context usage unknown',
 )
 </script>
 

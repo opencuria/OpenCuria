@@ -22,7 +22,11 @@ const visibleTasks = computed(() =>
 async function afterMobileDrawerCloses(): Promise<void> {
   await nextTick()
   await new Promise<void>((resolve) =>
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        resolve()
+      }),
+    ),
   )
 }
 

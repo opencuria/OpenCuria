@@ -61,7 +61,9 @@ async function start(): Promise<void> {
   configAbort?.abort()
   const request = new AbortController()
   configAbort = request
-  const timeout = setTimeout(() => request.abort(), 20_000)
+  const timeout = setTimeout(() => {
+    request.abort()
+  }, 20_000)
   loading.value = true
   configError.value = ''
   setupMissing.value = false
@@ -112,8 +114,12 @@ watch([busy, state, audioLevels, waiting], () => {
         : 'requesting',
       levels: audioLevels.value,
       waiting: waiting.value,
-      stop: () => finish(false),
-      send: () => finish(true),
+      stop: () => {
+        finish(false)
+      },
+      send: () => {
+        finish(true)
+      },
       cancel: dismiss,
     }
   else if (voiceCaptureControls.value?.cancel === dismiss) voiceCaptureControls.value = null

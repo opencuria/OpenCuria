@@ -33,8 +33,12 @@ function protectUnsavedFiles(event: BeforeUnloadEvent): void {
   event.preventDefault()
   event.returnValue = ''
 }
-onMounted(() => window.addEventListener('beforeunload', protectUnsavedFiles))
-onUnmounted(() => window.removeEventListener('beforeunload', protectUnsavedFiles))
+onMounted(() => {
+  window.addEventListener('beforeunload', protectUnsavedFiles)
+})
+onUnmounted(() => {
+  window.removeEventListener('beforeunload', protectUnsavedFiles)
+})
 </script>
 
 <template>

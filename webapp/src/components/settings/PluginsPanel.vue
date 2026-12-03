@@ -70,8 +70,16 @@ const detailUnavailable = computed(
     !selectedPlugin.value,
 )
 const detailOpen = computed(() => Boolean(selectedPlugin.value) && !pluginStore.error)
-watch(detailOpen, (open) => emit('detail-change', open), { immediate: true })
-onUnmounted(() => emit('detail-change', false))
+watch(
+  detailOpen,
+  (open) => {
+    emit('detail-change', open)
+  },
+  { immediate: true },
+)
+onUnmounted(() => {
+  emit('detail-change', false)
+})
 const editorOpen = ref(false)
 const editingPlugin = ref<Plugin | null>(null)
 const deletingPlugin = ref<Plugin | null>(null)

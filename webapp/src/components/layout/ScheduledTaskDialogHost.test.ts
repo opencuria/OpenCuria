@@ -49,7 +49,9 @@ const dialogStub = defineComponent({
         ? h('section', { 'data-testid': 'dialog' }, [
             h('button', {
               'data-testid': 'dialog-close',
-              onClick: () => emit('update:open', false),
+              onClick: () => {
+                emit('update:open', false)
+              },
             }),
           ])
         : null
@@ -79,7 +81,12 @@ async function mountHost(url: string) {
         h('div', [
           h(
             'button',
-            { 'data-testid': 'task-opener', onClick: () => store.openTask('task-1') },
+            {
+              'data-testid': 'task-opener',
+              onClick: () => {
+                store.openTask('task-1')
+              },
+            },
             'Open',
           ),
           h(ScheduledTaskDialogHost),
@@ -109,8 +116,12 @@ describe('ScheduledTaskDialogHost', () => {
   it('opens a deep-link query and preserves unrelated query params', async () => {
     const { router, store } = await mountHost('/?session=chat-1&scheduledTask=task-1')
 
-    await vi.waitFor(() => expect(store.selectedTaskId).toBe('task-1'))
-    await vi.waitFor(() => expect(router.currentRoute.value.query.scheduledTask).toBeUndefined())
+    await vi.waitFor(() => {
+      expect(store.selectedTaskId).toBe('task-1')
+    })
+    await vi.waitFor(() => {
+      expect(router.currentRoute.value.query.scheduledTask).toBeUndefined()
+    })
     expect(store.dialogOpen).toBe(true)
     expect(router.currentRoute.value.query.session).toBe('chat-1')
     expect(api.list).toHaveBeenCalledTimes(1)
@@ -120,7 +131,9 @@ describe('ScheduledTaskDialogHost', () => {
     let resolve!: (tasks: ScheduledTask[]) => void
     api.list.mockReturnValueOnce(new Promise((done) => (resolve = done)))
     const { auth, store } = await mountHost('/?scheduledTask=task-1')
-    await vi.waitFor(() => expect(api.list).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => {
+      expect(api.list).toHaveBeenCalledTimes(1)
+    })
 
     auth.activeOrganizationId = 'org-2'
     resolve([task('task-1')])
@@ -134,7 +147,9 @@ describe('ScheduledTaskDialogHost', () => {
     let resolve!: (tasks: ScheduledTask[]) => void
     api.list.mockReturnValueOnce(new Promise((done) => (resolve = done)))
     const { router, store } = await mountHost('/?scheduledTask=task-1')
-    await vi.waitFor(() => expect(api.list).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => {
+      expect(api.list).toHaveBeenCalledTimes(1)
+    })
 
     await router.push('/workspaces/ws-1?session=chat-2')
     resolve([task('task-1')])
@@ -148,7 +163,9 @@ describe('ScheduledTaskDialogHost', () => {
     api.list.mockRejectedValueOnce(new Error('offline'))
     const { store } = await mountHost('/?scheduledTask=task-from-link')
 
-    await vi.waitFor(() => expect(store.dialogOpen).toBe(true))
+    await vi.waitFor(() => {
+      expect(store.dialogOpen).toBe(true)
+    })
     expect(store.selectedTaskId).toBe('task-from-link')
     expect(store.tasks).toEqual([])
     expect(wrapper?.find('[data-testid="dialog"]').exists()).toBe(true)

@@ -112,8 +112,12 @@ const draft = useWorkspaceDraftHandoff({
     repos.value = []
     selectedImageValue.value = ''
   },
-  onSaveError: (message) => emit('draftError', message),
-  onHandoff: () => emit('handoff'),
+  onSaveError: (message) => {
+    emit('draftError', message)
+  },
+  onHandoff: () => {
+    emit('handoff')
+  },
 })
 const { restoringDraftId, draftError, close: handleClose } = draft
 

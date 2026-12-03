@@ -73,7 +73,9 @@ describe('WorkspaceSetupCard', () => {
   })
 
   afterEach(() => {
-    mounted.splice(0).forEach((wrapper) => wrapper.unmount())
+    mounted.splice(0).forEach((wrapper) => {
+      wrapper.unmount()
+    })
     vi.clearAllMocks()
   })
 

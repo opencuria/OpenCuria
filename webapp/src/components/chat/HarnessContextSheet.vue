@@ -20,7 +20,7 @@ const fillPercent = computed(() =>
   hasLimit.value ? Math.min(100, Math.max(0, props.context.percent)) : 0,
 )
 const usageLabel = computed(() =>
-  hasLimit.value ? `${props.context.percent}% Full` : 'Unknown limit',
+  hasLimit.value ? `${String(props.context.percent)}% Full` : 'Unknown limit',
 )
 const tokenSummary = computed(() => {
   if (!hasLimit.value) {

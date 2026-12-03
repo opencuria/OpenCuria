@@ -175,8 +175,20 @@ watch(
     if (!active) query.value = ''
   },
 )
-watch(readyToSave, (valid) => emit('validityChange', valid), { immediate: true })
-watch(summary, (value) => emit('summaryChange', value), { immediate: true })
+watch(
+  readyToSave,
+  (valid) => {
+    emit('validityChange', valid)
+  },
+  { immediate: true },
+)
+watch(
+  summary,
+  (value) => {
+    emit('summaryChange', value)
+  },
+  { immediate: true },
+)
 onMounted(() => {
   if (!credentials.servicesLoaded) void credentials.fetchServices()
 })
@@ -222,9 +234,10 @@ function canManageOAuth(credential: Credential): boolean {
 function pluginDetail(plugin: Plugin): string {
   if (plugin.description) return plugin.description
   const parts = [
-    plugin.skills.length && `${plugin.skills.length} skill${plugin.skills.length === 1 ? '' : 's'}`,
+    plugin.skills.length &&
+      `${String(plugin.skills.length)} skill${plugin.skills.length === 1 ? '' : 's'}`,
     plugin.mcp_servers.length &&
-      `${plugin.mcp_servers.length} tool server${plugin.mcp_servers.length === 1 ? '' : 's'}`,
+      `${String(plugin.mcp_servers.length)} tool server${plugin.mcp_servers.length === 1 ? '' : 's'}`,
   ]
   return parts.filter(Boolean).join(' · ')
 }

@@ -74,7 +74,7 @@ function deleteImage(image: CapturedImage): void {
 function deleteVersion(image: CapturedImage, version: ImageInstance): void {
   pendingDelete.value = {
     target: { target_type: 'image', target_id: version.id },
-    name: `${image.name} · v${version.version}`,
+    name: `${image.name} · v${String(version.version)}`,
   }
 }
 

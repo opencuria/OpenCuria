@@ -14,19 +14,19 @@ vi.mock('./HarnessMarkdown.vue', () => ({
 
 function makePart(index: number, type: HarnessPart['type']): HarnessPart {
   return {
-    id: `part-${index}`,
+    id: `part-${String(index)}`,
     session_id: 'session-1',
     type,
     state: 'completed',
-    tool: type === 'tool' ? 'read' : undefined,
-    title: type === 'patch' ? `file-${index}.ts` : `Item ${index}`,
+    title: type === 'patch' ? `file-${String(index)}.ts` : `Item ${String(index)}`,
     output:
       type === 'text'
-        ? `Note ${index}`
+        ? `Note ${String(index)}`
         : type === 'patch'
           ? '--- a/file.ts\n+++ b/file.ts\n-old\n+new'
           : 'ok',
-    ...(type === 'patch' ? { meta: { path: `/workspace/file-${index}.ts` } } : {}),
+    ...(type === 'tool' ? { tool: 'read' } : {}),
+    ...(type === 'patch' ? { meta: { path: `/workspace/file-${String(index)}.ts` } } : {}),
   }
 }
 
@@ -90,7 +90,7 @@ describe('HarnessBlockList', () => {
       ...blocks,
       ...makeMixedBlocks(4).map((block, index) => {
         if (block.kind === 'group') return block
-        return { ...block, part: { ...block.part, id: `live-${index}` } }
+        return { ...block, part: { ...block.part, id: `live-${String(index)}` } }
       }),
     ]
     grown[grown.length - 1] = {

@@ -25,13 +25,13 @@ vi.mock('vue-router', () => ({
 }))
 
 const HeaderWrapper = defineComponent({
+  components: { Sidebar, SidebarProvider, SidebarBrandHeader },
   props: {
     defaultOpen: {
       type: Boolean,
       default: true,
     },
   },
-  components: { Sidebar, SidebarProvider, SidebarBrandHeader },
   template: `
     <SidebarProvider :default-open="defaultOpen">
       <Sidebar><SidebarBrandHeader /></Sidebar>

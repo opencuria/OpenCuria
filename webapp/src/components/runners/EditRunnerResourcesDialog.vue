@@ -181,7 +181,7 @@ const activeDiskSliderMax = computed(() =>
 
 function markerPosition(hostMax: number | null, sliderMax: number): string {
   if (!hostMax || sliderMax <= 0) return '0%'
-  return `${Math.min(100, (hostMax / sliderMax) * 100)}%`
+  return `${String(Math.min(100, (hostMax / sliderMax) * 100))}%`
 }
 
 const isValid = computed(

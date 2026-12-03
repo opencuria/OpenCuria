@@ -117,14 +117,18 @@ function requestTerminal(workspaceId: string, cols: number, rows: number): Termi
       early.clear()
       if (result) settle(result)
     })
-    .catch((err: unknown) => settle({ error: err instanceof Error ? err.message : undefined }))
+    .catch((err: unknown) => {
+      settle({ error: err instanceof Error ? err.message : undefined })
+    })
 
   return {
     started,
     abandon: () => {
       if (settled || abandoned) return
       abandoned = true
-      abandonTimer = setTimeout(() => settle({}), ABANDONED_START_TIMEOUT_MS)
+      abandonTimer = setTimeout(() => {
+        settle({})
+      }, ABANDONED_START_TIMEOUT_MS)
     },
   }
 }
@@ -177,7 +181,11 @@ function flushPendingResize(): void {
 
 async function fitTerminal(syncResize = true): Promise<void> {
   await nextTick()
-  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+  await new Promise<void>((resolve) =>
+    requestAnimationFrame(() => {
+      resolve()
+    }),
+  )
 
   fitAddon?.fit()
 
@@ -342,7 +350,9 @@ function cleanup(): void {
   releaseTerminal()
 
   // Remove Socket.IO listeners and release the workspace room
-  cleanupFns.forEach((fn) => fn())
+  cleanupFns.forEach((fn) => {
+    fn()
+  })
   cleanupFns.length = 0
 
   // Dispose resize observer

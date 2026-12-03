@@ -69,7 +69,7 @@ const runSummary = computed(() => {
   return [...counts].map(([status, count]) => ({
     status,
     text: isSeries.value
-      ? `${count} ${scheduleRunStatusLabel(status).toLowerCase()}`
+      ? `${String(count)} ${scheduleRunStatusLabel(status).toLowerCase()}`
       : scheduleRunStatusLabel(status),
     class: STATUS_CLASSES[status] ?? 'text-muted-foreground',
   }))

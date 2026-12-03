@@ -121,9 +121,9 @@ describe('timeline detail hydration integration', () => {
       detail_loaded: false,
     })
 
-    const pinDetail = vi.fn((sessionId: string, partId: string, pinned: boolean) =>
-      store.pinPartDetail(sessionId, partId, pinned),
-    )
+    const pinDetail = vi.fn((sessionId: string, partId: string, pinned: boolean) => {
+      store.pinPartDetail(sessionId, partId, pinned)
+    })
     const wrapper = mount(HarnessWorkRow, {
       props: { part: part! },
       global: {

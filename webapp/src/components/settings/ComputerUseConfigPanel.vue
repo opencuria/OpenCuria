@@ -27,7 +27,7 @@ const validation = computed(() => {
   ] as const) {
     const value = Number(raw)
     if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value < min || value > max) {
-      errors[key] = `Enter an integer ${min}–${max}.`
+      errors[key] = `Enter an integer ${String(min)}–${String(max)}.`
     } else if (value !== base[key]) payload[key] = value
   }
   if (recording.value !== base.enable_recording) payload.enable_recording = recording.value

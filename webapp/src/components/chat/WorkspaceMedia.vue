@@ -36,7 +36,7 @@ const props = withDefaults(
   { alt: '', variant: 'inline', zoomable: true, onPrimary: false },
 )
 
-const TOO_LARGE = `Too large to show (max ${FILE_TRANSFER_MAX_BYTES / MEBIBYTE} MB)`
+const TOO_LARGE = `Too large to show (max ${String(FILE_TRANSFER_MAX_BYTES / MEBIBYTE)} MB)`
 
 const media = useWorkspaceMediaStore()
 const link = ref<WorkspaceFileLink | null>(null)
@@ -60,8 +60,8 @@ const placeholderStyle = computed(() => {
   if (tile.value) return undefined
   const [width, height] = thumbnailSize.value ?? (props.kind === 'video' ? [16, 9] : [4, 3])
   return {
-    aspectRatio: `${width} / ${height}`,
-    width: `min(100%, ${Math.min(28, (24 * width) / height)}rem)`,
+    aspectRatio: `${String(width)} / ${String(height)}`,
+    width: `min(100%, ${String(Math.min(28, (24 * width) / height))}rem)`,
   }
 })
 

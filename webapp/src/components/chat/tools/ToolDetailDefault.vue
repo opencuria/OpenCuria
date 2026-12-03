@@ -33,7 +33,7 @@ const preview = computed(() => {
 const workspaceImages = computed(() =>
   workspaceAttachmentTokens(
     toolAttachments(props.part).filter(isImageAttachment),
-    (_attachment, index) => `Image attachment ${index + 1}`,
+    (_attachment, index) => `Image attachment ${String(index + 1)}`,
   ),
 )
 </script>

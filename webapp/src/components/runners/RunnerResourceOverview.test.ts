@@ -49,7 +49,9 @@ describe('RunnerResourceOverview', () => {
       .mockResolvedValue([{ ...sample, timestamp: '2026-10-02T23:00:00Z' }, sample])
   })
   afterEach(() => {
-    mounted.splice(0).forEach((wrapper) => wrapper.unmount())
+    mounted.splice(0).forEach((wrapper) => {
+      wrapper.unmount()
+    })
     vi.useRealTimers()
   })
 

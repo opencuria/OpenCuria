@@ -81,7 +81,9 @@ beforeEach(() => {
   vi.mocked(getVoiceConfig).mockResolvedValue(config)
 })
 afterEach(() => {
-  wrappers.forEach((wrapper) => wrapper.unmount())
+  wrappers.forEach((wrapper) => {
+    wrapper.unmount()
+  })
   wrappers = []
   voiceCaptureControls.value = null
   pointingEngaged.value = false

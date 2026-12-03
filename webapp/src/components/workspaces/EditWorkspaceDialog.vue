@@ -103,12 +103,16 @@ function handleOpenAutoFocus(event: Event): void {
   event.preventDefault()
   input.focus({ preventScroll: true })
   input.select()
-  const reveal = () => input.scrollIntoView({ block: 'center' })
+  const reveal = () => {
+    input.scrollIntoView({ block: 'center' })
+  }
   reveal()
   const form = input.form
   if (!form || typeof ResizeObserver === 'undefined') return
   const observer = new ResizeObserver(reveal)
-  const settle = () => observer.disconnect()
+  const settle = () => {
+    observer.disconnect()
+  }
   observer.observe(form)
   form.addEventListener('wheel', settle, { once: true, passive: true })
   form.addEventListener('touchstart', settle, { once: true, passive: true })
@@ -160,7 +164,9 @@ const draft = useWorkspaceDraftHandoff({
     page.value = 'main'
     syncForm(props.workspace)
   },
-  onSaveError: (message) => emit('draftError', message),
+  onSaveError: (message) => {
+    emit('draftError', message)
+  },
 })
 const { restoringDraftId, draftError, close: handleClose } = draft
 async function handleOpen(): Promise<void> {
@@ -267,9 +273,9 @@ const qemuValid = computed(() =>
 const desktopValid = computed(() => isDesktopSizeValid(desktopWidth.value, desktopHeight.value))
 const limitsHint = computed(() => {
   const limits = qemuLimits.value
-  return `Allowed: ${limits.minVcpus}–${limits.maxVcpus} vCPUs, ${limits.minMemoryMb / 1024}–${
-    limits.maxMemoryMb / 1024
-  } GiB memory, ${limits.minDiskSizeGb}–${limits.maxDiskSizeGb} GiB storage.`
+  return `Allowed: ${String(limits.minVcpus)}–${String(limits.maxVcpus)} vCPUs, ${String(limits.minMemoryMb / 1024)}–${String(
+    limits.maxMemoryMb / 1024,
+  )} GiB memory, ${String(limits.minDiskSizeGb)}–${String(limits.maxDiskSizeGb)} GiB storage.`
 })
 /** Resource changes restart a running workspace; say so before saving. */
 const restartsOnSave = computed(() => {

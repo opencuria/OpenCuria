@@ -97,18 +97,20 @@ const viewportScale = computed(() => {
 })
 
 const scaledFrameStyle = computed<CSSProperties>(() => ({
-  width: `${desktopSize.value.width}px`,
-  height: `${desktopSize.value.height}px`,
-  transform: `scale(${viewportScale.value})`,
+  width: `${String(desktopSize.value.width)}px`,
+  height: `${String(desktopSize.value.height)}px`,
+  transform: `scale(${String(viewportScale.value)})`,
   transformOrigin: 'center center',
 }))
 
 const scaledIframeStyle = computed<CSSProperties>(() => ({
-  width: `${desktopSize.value.width}px`,
-  height: `${desktopSize.value.height}px`,
+  width: `${String(desktopSize.value.width)}px`,
+  height: `${String(desktopSize.value.height)}px`,
 }))
 
-const viewerKey = computed(() => `${desktopStore.proxyUrl}:${desktopStore.viewerGeneration}`)
+const viewerKey = computed(
+  () => `${String(desktopStore.proxyUrl)}:${String(desktopStore.viewerGeneration)}`,
+)
 const viewerSrc = ref('')
 let viewerRequest = 0
 
@@ -186,7 +188,9 @@ function bindDesktopIframeListeners(): void {
     })
   }
   win.addEventListener('error', onFrameError)
-  iframeErrorCleanup = () => win.removeEventListener('error', onFrameError)
+  iframeErrorCleanup = () => {
+    win.removeEventListener('error', onFrameError)
+  }
 }
 
 // --- Fixed placement over the active viewport, without moving the iframe ---
@@ -230,10 +234,10 @@ function refreshHostBounds(): void {
     viewportHeight.value = visible ? rect.height : 0
     surfaceStyle.value = {
       position: 'fixed',
-      left: `${rect.left}px`,
-      top: `${rect.top}px`,
-      width: `${rect.width}px`,
-      height: `${rect.height}px`,
+      left: `${String(rect.left)}px`,
+      top: `${String(rect.top)}px`,
+      width: `${String(rect.width)}px`,
+      height: `${String(rect.height)}px`,
       zIndex: 'var(--z-desktop-surface)',
       visibility: visible ? 'visible' : 'hidden',
       pointerEvents: visible ? 'auto' : 'none',
@@ -308,7 +312,9 @@ function observeIframeConnection(): void {
       } else if (connected === false && viewerStatus.value === 'connected') markViewerDisconnected()
     })
     observer.observe(root, { attributes: true, attributeFilter: ['class'] })
-    iframeConnectionCleanup = () => observer.disconnect()
+    iframeConnectionCleanup = () => {
+      observer.disconnect()
+    }
   } catch {
     // Cross-origin viewers still use trusted postMessage and the timeout.
   }

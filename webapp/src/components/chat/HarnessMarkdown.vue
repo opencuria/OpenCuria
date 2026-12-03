@@ -332,7 +332,9 @@ function onHtmlImageActivate(event: MouseEvent | KeyboardEvent): void {
 // Derive previews from badges actually rendered in prose, not raw prompt text:
 // a mention inside inline/fenced code or a link must not fetch an image.
 const imageTokens = ref<ComposerFileToken[]>([])
-watch(imageTokens, (tokens) => emit('mention-images', tokens))
+watch(imageTokens, (tokens) => {
+  emit('mention-images', tokens)
+})
 watch(
   () => props.mentions,
   (mentions) => {

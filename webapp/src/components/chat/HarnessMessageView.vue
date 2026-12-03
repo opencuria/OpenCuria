@@ -16,7 +16,7 @@ import {
   hasRunningToolOrSubtask,
 } from '@opencuria/chat-core/harnessSubtaskActivity'
 import { formatMessageHoverLine } from '@opencuria/chat-core/harnessUsage'
-import { loadProviderModelsCached } from '@/services/providerCatalog'
+import { useModelCatalog } from '@/composables/useModelCatalog'
 import { formatHarnessModelEffort, type ProviderModel } from '@opencuria/chat-core/harnessModels'
 import { elapsedMs, formatElapsed } from '@opencuria/chat-core/formatElapsed'
 import { useSkillStore } from '@/stores/skills'
@@ -27,29 +27,23 @@ import HarnessBlockList from './HarnessBlockList.vue'
 import HarnessWorkedFor from './HarnessWorkedFor.vue'
 import HarnessPageControls from './HarnessPageControls.vue'
 import HarnessMessageFooter from './HarnessMessageFooter.vue'
+import type { HarnessMessageDisplay, HarnessMessageEvents } from './harnessMessageProps'
+import { messageBlockIdentity, messageBlockKey } from './harnessBlockKeys'
 import {
   HARNESS_PAGE_SIZE,
   lastHarnessPage,
   shouldResetHarnessPage,
 } from '@opencuria/chat-core/harnessPagination'
 
-const props = defineProps<{
-  message: HarnessMessage
-  streaming?: boolean
-  models?: ProviderModel[]
-  /** Brief user-goal recap, shown quietly under the final answer. */
-  summary?: string | undefined
-  /** Hide edit/fork actions (read-only workspace or subagent session). */
-  disabled?: boolean
-  /** The session is running: fork is hidden, edit reruns after a stop confirmation. */
-  busy?: boolean
-}>()
+const props = defineProps<
+  HarnessMessageDisplay & {
+    message: HarnessMessage
+    streaming?: boolean
+    models?: ProviderModel[]
+  }
+>()
 
-const emit = defineEmits<{
-  openSubtask: [childSessionId: string]
-  edit: [messageId: string, text: string, selection: { model: string; effort: string }]
-  fork: [messageId: string]
-}>()
+const emit = defineEmits<HarnessMessageEvents>()
 
 const pinMessage = inject(pinHarnessMessageKey, null)
 const messageRoot = ref<HTMLElement | null>(null)
@@ -72,15 +66,18 @@ onMounted(() => {
   if (from) playPromptTransition(promptColumn.value, from)
 })
 
-const finished = computed(() => props.streaming !== true)
-const copyText = computed(() => getMessageCopyText(props.message, props.streaming === true))
+const finished = computed(() => !props.streaming)
+const copyText = computed(() => getMessageCopyText(props.message, props.streaming))
 
 // Reusing the previous blocks keeps a streamed token from re-rendering every row.
 const blocks = computed<MessageRenderBlock[]>((previous) =>
-  buildMessageBlocks(props.message.parts, { finished: finished.value, previous }),
+  buildMessageBlocks(
+    props.message.parts,
+    previous ? { finished: finished.value, previous } : { finished: finished.value },
+  ),
 )
 const blockPage = ref(props.streaming ? lastHarnessPage(blocks.value.length) : 0)
-const followingTail = ref(props.streaming === true)
+const followingTail = ref(props.streaming)
 const visibleEntries = computed(() => {
   const start = blockPage.value * HARNESS_PAGE_SIZE
   const end = (blockPage.value + 1) * HARNESS_PAGE_SIZE
@@ -109,19 +106,7 @@ function nextBlockPage(): void {
   blockPage.value = Math.min(lastHarnessPage(blocks.value.length), blockPage.value + 1)
   followingTail.value = blockPage.value === lastHarnessPage(blocks.value.length)
 }
-function blockIdentity(block: MessageRenderBlock): string {
-  if (block.kind === 'workedFor') {
-    const parts = block.blocks.flatMap((inner) =>
-      inner.kind === 'group' ? inner.parts : [inner.part],
-    )
-    return `workedFor:${parts[0]?.id ?? ''}:${parts[parts.length - 1]?.id ?? ''}`
-  }
-  if (block.kind === 'group') return `work:${block.parts[0]?.id ?? ''}`
-  if (block.kind === 'single' && block.part.type === 'tool') return `work:${block.part.id}`
-  return `${block.kind}:${block.part.id}`
-}
-
-const blockIdentities = computed(() => blocks.value.map(blockIdentity))
+const blockIdentities = computed(() => blocks.value.map(messageBlockIdentity))
 watch(blockIdentities, (next, previous) => {
   if (shouldResetHarnessPage(previous, next)) {
     if (!props.streaming) blockPage.value = 0
@@ -134,7 +119,7 @@ watch(blockIdentities, (next, previous) => {
 watch(
   () => props.streaming,
   (streaming) => {
-    followingTail.value = streaming === true
+    followingTail.value = streaming
     if (followingTail.value) blockPage.value = lastHarnessPage(blocks.value.length)
   },
 )
@@ -174,7 +159,7 @@ const lastBlockIsText = computed(() => {
 
 /** Cursor offset inside the flat list or inside the finished card. */
 const streamingCursor = computed(() => {
-  if (props.streaming !== true || !lastBlockIsText.value) return null
+  if (!props.streaming || !lastBlockIsText.value) return null
   const lastIndex = blocks.value.length - 1
   const last = blocks.value[lastIndex]
   if (last?.kind === 'workedFor') {
@@ -191,16 +176,16 @@ const streamingCursor = computed(() => {
 /** Thinking only between model steps, tools and subtasks. */
 const showThinking = computed(
   () =>
-    props.streaming === true &&
+    props.streaming &&
     !hasRunningToolOrSubtask(props.message.parts) &&
     !hasRunningStep(props.message.parts),
 )
 
-const catalog = ref<ProviderModel[]>(props.models ?? [])
+const modelCatalog = useModelCatalog(() => props.models)
 
 const usageLine = computed(() => {
   if (props.streaming || props.message.role !== 'assistant') return null
-  return formatMessageHoverLine(props.message, props.models ?? catalog.value)
+  return formatMessageHoverLine(props.message, modelCatalog.value)
 })
 
 const streamingModelLine = computed(() => {
@@ -208,41 +193,8 @@ const streamingModelLine = computed(() => {
   const modelId = (props.message.model ?? '').trim()
   const effort = (props.message.reasoning_effort ?? '').trim()
   if (!modelId && !effort) return null
-  return formatHarnessModelEffort(modelId, effort, props.models ?? catalog.value)
+  return formatHarnessModelEffort(modelId, effort, modelCatalog.value)
 })
-
-onMounted(async () => {
-  if (props.models) return
-  try {
-    catalog.value = await loadProviderModelsCached()
-  } catch {
-    catalog.value = []
-  }
-})
-
-function blockKey(block: MessageRenderBlock, index: number): string {
-  if (!block) return `block-${index}`
-  if (block.kind === 'group') {
-    return `group-${block.parts[0]?.id ?? index}`
-  }
-  if (block.kind === 'workedFor') {
-    // Finished card identity follows the message turn plus its span: one
-    // stable node across streaming→idle, no collisions between slices, and
-    // trailing text/cursor never steal the collapsed card's key.
-    const first = block.blocks[0]
-    const last = block.blocks[block.blocks.length - 1]
-    const firstId =
-      !first || first.kind === 'group'
-        ? ((first as { parts?: { id: string }[] } | undefined)?.parts?.[0]?.id ?? '')
-        : first.part.id
-    const lastId = !last || last.kind === 'group' ? '' : (last as { part: { id: string } }).part.id
-    return `workedFor-${props.message.id}-${firstId}-${lastId || index}`
-  }
-  if (block.kind === 'compaction') {
-    return `compaction-${block.part.id}`
-  }
-  return `${block.kind}-${block.part.id}`
-}
 
 /** Inline edit state for user messages (OpenCode session.revert parity). */
 const editing = ref(false)
@@ -283,7 +235,7 @@ const messageSkills = computed(() => {
   if (ids.length === 0) return []
   return ids.map((id) => {
     const skill = skillStore.skills.find((entry) => entry.id === id)
-    return { id, name: skill?.name ?? String(id).slice(0, 8) }
+    return { id, name: skill?.name ?? id.slice(0, 8) }
   })
 })
 
@@ -364,7 +316,10 @@ function asRenderBlocks(block: MessageRenderBlock): RenderBlock[] {
           @previous="previousBlockPage"
           @next="nextBlockPage"
         />
-        <template v-for="entry in visibleEntries" :key="blockKey(entry.block, entry.index)">
+        <template
+          v-for="entry in visibleEntries"
+          :key="messageBlockKey(message.id, entry.block, entry.index)"
+        >
           <div v-if="entry.block.kind === 'workedFor'" data-block-kind="workedFor">
             <HarnessWorkedFor :elapsed-label="elapsedLabel">
               <HarnessBlockList
@@ -376,7 +331,7 @@ function asRenderBlocks(block: MessageRenderBlock): RenderBlock[] {
                     streamingCursor.innerIndex !== null,
                   )
                 "
-                :models="models ?? catalog"
+                :models="modelCatalog"
                 :streaming="streaming"
                 @open-subtask="emit('openSubtask', $event)"
               />
@@ -392,7 +347,7 @@ function asRenderBlocks(block: MessageRenderBlock): RenderBlock[] {
                 streamingCursor.innerIndex === null,
               )
             "
-            :models="models ?? catalog"
+            :models="modelCatalog"
             :streaming="streaming"
             @open-subtask="emit('openSubtask', $event)"
           />

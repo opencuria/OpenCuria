@@ -57,7 +57,7 @@ const seatsError = computed(() => {
   const value = Number(seats.value)
   if (!String(seats.value).trim() || !Number.isSafeInteger(value) || value < 1)
     return 'Enter a whole number of seats.'
-  if (value < minSeats.value) return `${minSeats.value} seats are in use.`
+  if (value < minSeats.value) return `${String(minSeats.value)} seats are in use.`
   return ''
 })
 const valid = computed(

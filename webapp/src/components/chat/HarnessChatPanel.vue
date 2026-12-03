@@ -40,9 +40,9 @@ const harness = useHarnessStore()
 provide(requestHarnessPartDetailKey, (sessionId, partId) =>
   harness.fetchPartDetail(sessionId, partId),
 )
-provide(pinHarnessPartDetailKey, (sessionId, partId, pinned) =>
-  harness.pinPartDetail(sessionId, partId, pinned),
-)
+provide(pinHarnessPartDetailKey, (sessionId, partId, pinned) => {
+  harness.pinPartDetail(sessionId, partId, pinned)
+})
 const route = useRoute()
 const router = useRouter()
 const fileExplorer = useFileExplorerStore()
@@ -185,12 +185,12 @@ function startComposerMorph(): void {
   entering.value = true
   const easing = 'cubic-bezier(0.22, 0.61, 0.21, 1)'
   card.style.transition = 'none'
-  card.style.transform = `translate(${dx}px, ${dy}px)`
-  card.style.width = `${from.width}px`
+  card.style.transform = `translate(${String(dx)}px, ${String(dy)}px)`
+  card.style.width = `${String(from.width)}px`
   // Force reflow so the start state is applied before the transition begins.
-  void card.offsetWidth
+  card.getBoundingClientRect()
   requestAnimationFrame(() => {
-    card.style.transition = `transform ${COMPOSER_MORPH_MS}ms ${easing}, width ${COMPOSER_MORPH_MS}ms ${easing}`
+    card.style.transition = `transform ${String(COMPOSER_MORPH_MS)}ms ${easing}, width ${String(COMPOSER_MORPH_MS)}ms ${easing}`
     card.style.transform = ''
     card.style.width = ''
     window.setTimeout(() => {

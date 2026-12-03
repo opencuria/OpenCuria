@@ -48,7 +48,7 @@ const preview = computed(() => {
 const workspaceImages = computed(() =>
   workspaceAttachmentTokens(
     toolAttachments(props.part).filter(isImageAttachment),
-    (_attachment, index) => `Generated image ${index + 1}`,
+    (_attachment, index) => `Generated image ${String(index + 1)}`,
   ),
 )
 </script>

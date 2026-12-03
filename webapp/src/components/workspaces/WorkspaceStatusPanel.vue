@@ -80,7 +80,7 @@ const cpuPercent = computed(() => {
 const allocation = computed(() => {
   const { qemu_vcpus, qemu_memory_mb, qemu_disk_size_gb } = props.workspace
   return [
-    `${qemu_vcpus} vCPU`,
+    `${String(qemu_vcpus)} vCPU`,
     `${formatStorageBytes(qemu_memory_mb * 1024 ** 2)} RAM`,
     `${formatStorageBytes(qemu_disk_size_gb * 1024 ** 3)} disk`,
   ].join(' · ')

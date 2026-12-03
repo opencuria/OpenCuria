@@ -5,142 +5,69 @@ import { MessageSquare } from '@lucide/vue'
 import type { HarnessMessage } from '@opencuria/chat-core/harness'
 import { isOptimisticPrompt, sortHarnessMessages } from '@opencuria/chat-core/harnessSnapshots'
 import { messageRenderKey } from '@opencuria/chat-core/optimisticPrompts'
+import { useVirtualRows } from '@/composables/useVirtualRows'
 import { pinHarnessMessageKey } from '@/lib/harnessMessagePin'
 import HarnessMessageView from './HarnessMessageView.vue'
+import type { HarnessMessageDisplay, HarnessMessageEvents } from './harnessMessageProps'
 
-const props = defineProps<{
-  messages: HarnessMessage[]
-  loading?: boolean
-  streamingMessageId?: string | null
-  /** State + next step of the finished run; shown under the last answer. */
-  summary?: string
-  disabled?: boolean
-  /** The session is running (edits ask before stopping it). */
-  busy?: boolean
-}>()
+const props = defineProps<
+  HarnessMessageDisplay & {
+    messages: HarnessMessage[]
+    loading?: boolean
+    streamingMessageId?: string | null
+  }
+>()
 
-const emit = defineEmits<{
-  openSubtask: [childSessionId: string]
-  edit: [messageId: string, text: string, selection: { model: string; effort: string }]
-  fork: [messageId: string]
-}>()
+const emit = defineEmits<HarnessMessageEvents>()
+
+type RenderEntry =
+  | { kind: 'message'; message: HarnessMessage }
+  | { kind: 'spacer'; id: string; height: number }
+
+interface HeightChange {
+  node: HTMLElement
+  id: string
+  height: number
+  prior: number
+}
 
 const scrollEl = ref<HTMLElement | null>(null)
 const stickToBottom = ref(true)
-const heights = new Map<string, number>()
 const observer = ref<ResizeObserver | null>(null)
 const observedNodes = new Set<HTMLElement>()
-const pinnedIds = ref(new Set<string>())
-const virtualRange = ref({ start: 0, end: 0 })
 const scrollAnchor = ref<{ id: string; top: number } | null>(null)
-const heightRevision = ref(0)
 let resizeFrame = 0
-const estimateHeight = 120
-const rowGap = 24
 const sortedMessages = computed(() => sortHarnessMessages(props.messages))
 const virtualEnabled = computed(() => sortedMessages.value.length >= 40)
-
-let indexedMessageIds: string[] = []
-let messageIndexes = new Map<string, number>()
-// prefix[i] is the height of rows [0, i), including their internal flex gaps.
-let heightPrefix: number[] = [0]
-
-function rebuildHeightPrefix(): void {
-  const prefix: number[] = [0]
-  for (let index = 0; index < indexedMessageIds.length; index += 1) {
-    prefix[index + 1] =
-      prefix[index]! +
-      (heights.get(indexedMessageIds[index]!) ?? estimateHeight) +
-      (index > 0 ? rowGap : 0)
-  }
-  heightPrefix = prefix
-}
-
 // Rows are identified by render key: a sent prompt keeps its row (height,
 // pin, scroll anchor) when the server's copy replaces the optimistic one.
-function syncMessageIndex(messages: HarnessMessage[]): void {
-  const nextIds = messages.map(messageRenderKey)
-  if (
-    nextIds.length === indexedMessageIds.length &&
-    nextIds.every((id, index) => id === indexedMessageIds[index])
-  )
-    return
+const rows = useVirtualRows({ estimate: 120, gap: 24 })
 
-  const currentIds = new Set(nextIds)
-  for (const id of heights.keys()) {
-    if (!currentIds.has(id)) heights.delete(id)
-  }
-  indexedMessageIds = nextIds
-  messageIndexes = new Map(nextIds.map((id, index) => [id, index]))
-  const rangeStart = Math.min(
-    Math.max(0, virtualRange.value.start),
-    Math.max(0, nextIds.length - 20),
-  )
-  const rangeEnd = Math.min(
-    nextIds.length,
-    Math.max(rangeStart, Math.min(virtualRange.value.end, rangeStart + 40)),
-  )
-  if (virtualRange.value.start !== rangeStart || virtualRange.value.end !== rangeEnd)
-    virtualRange.value = { start: rangeStart, end: rangeEnd }
-  const livePins = new Set([...pinnedIds.value].filter((id) => messageIndexes.has(id)))
-  if (livePins.size !== pinnedIds.value.size) pinnedIds.value = livePins
-  rebuildHeightPrefix()
-  heightRevision.value += 1
-  if (scrollEl.value) scheduleRangeUpdate()
+/** The render key of a message row element. */
+function messageIdOf(node: HTMLElement): string | undefined {
+  return node.dataset['messageId']
+}
+
+function messageNodes(el: HTMLElement): HTMLElement[] {
+  return [...el.querySelectorAll<HTMLElement>('[data-message-id]')]
+}
+
+function syncMessageIndex(messages: HarnessMessage[]): void {
+  if (rows.sync(messages.map(messageRenderKey)) && scrollEl.value) scheduleRangeUpdate()
 }
 
 syncMessageIndex(sortedMessages.value)
 
-function hiddenHeight(start: number, end: number): number {
-  if (end <= start) return 0
-  // The flex gap before the first hidden row belongs to a visible boundary,
-  // not to the spacer. Internal gaps between hidden rows remain exact.
-  return heightPrefix[end]! - heightPrefix[start]! - (start > 0 ? rowGap : 0)
-}
-
-const renderEntries = computed(() => {
+// Measurement changes update spacer heights without rebuilding the message
+// index; scrolling only touches the bounded visible/pinned index set.
+const renderEntries = computed<RenderEntry[]>(() => {
   const messages = sortedMessages.value
-  if (!virtualEnabled.value)
-    return messages.map((message) => ({ kind: 'message' as const, message }))
-
-  // Measurement changes update spacer heights without rebuilding the message
-  // index; scrolling only touches the bounded visible/pinned index set.
-  void heightRevision.value
-  const indexes = new Set<number>()
-  for (let index = virtualRange.value.start; index < virtualRange.value.end; index += 1) {
-    if (index >= 0 && index < messages.length) indexes.add(index)
-  }
-  for (const id of pinnedIds.value) {
-    const index = messageIndexes.get(id)
-    if (index !== undefined && index >= 0 && index < messages.length && indexes.size < 1000)
-      indexes.add(index)
-  }
-
-  const entries: (
-    | { kind: 'message'; message: HarnessMessage }
-    | { kind: 'spacer'; id: string; height: number }
-  )[] = []
-  const renderedIndexes = [...indexes].sort((a, b) => a - b)
-  let nextHiddenIndex = 0
-  for (const index of renderedIndexes) {
-    if (nextHiddenIndex < index) {
-      entries.push({
-        kind: 'spacer',
-        id: `gap-${nextHiddenIndex}-${index}`,
-        height: hiddenHeight(nextHiddenIndex, index),
-      })
-    }
-    entries.push({ kind: 'message', message: messages[index]! })
-    nextHiddenIndex = index + 1
-  }
-  if (nextHiddenIndex < messages.length) {
-    entries.push({
-      kind: 'spacer',
-      id: `gap-${nextHiddenIndex}-end`,
-      height: hiddenHeight(nextHiddenIndex, messages.length),
-    })
-  }
-  return entries
+  if (!virtualEnabled.value) return messages.map((message) => ({ kind: 'message', message }))
+  return rows.segments().flatMap((segment): RenderEntry[] => {
+    if (segment.kind === 'gap') return [{ kind: 'spacer', id: segment.id, height: segment.height }]
+    const message = messages[segment.index]
+    return message ? [{ kind: 'message', message }] : []
+  })
 })
 
 const lastMessageLength = computed(() => {
@@ -165,7 +92,7 @@ function isNearBottom(el: HTMLElement): boolean {
 }
 function firstVisibleMessage(el: HTMLElement): HTMLElement | undefined {
   const viewport = el.getBoundingClientRect()
-  return [...el.querySelectorAll<HTMLElement>('[data-message-id]')].find((node) => {
+  return messageNodes(el).find((node) => {
     const rect = node.getBoundingClientRect()
     return rect.bottom > viewport.top && rect.top < viewport.bottom
   })
@@ -175,9 +102,8 @@ function onScroll(): void {
   if (!el) return
   stickToBottom.value = isNearBottom(el)
   const first = firstVisibleMessage(el)
-  scrollAnchor.value = first?.dataset.messageId
-    ? { id: first.dataset.messageId, top: first.getBoundingClientRect().top }
-    : null
+  const id = first ? messageIdOf(first) : undefined
+  scrollAnchor.value = first && id ? { id, top: first.getBoundingClientRect().top } : null
   scheduleRangeUpdate()
 }
 async function scrollToBottom(force = false): Promise<void> {
@@ -186,40 +112,13 @@ async function scrollToBottom(force = false): Promise<void> {
   if (el && (force || stickToBottom.value)) el.scrollTop = el.scrollHeight
 }
 
-function firstRowEndingAtOrAfter(offset: number, length: number): number {
-  let low = 0
-  let high = length
-  while (low < high) {
-    const middle = low + Math.floor((high - low) / 2)
-    if (heightPrefix[middle + 1]! >= offset) high = middle
-    else low = middle + 1
-  }
-  return low
-}
-
 function updateRange(): void {
   const el = scrollEl.value
-  const messages = sortedMessages.value
   if (!el || !virtualEnabled.value) {
-    if (virtualRange.value.start !== 0 || virtualRange.value.end !== messages.length)
-      virtualRange.value = { start: 0, end: messages.length }
+    rows.setRange({ start: 0, end: sortedMessages.value.length })
     return
   }
-
-  const top = el.scrollTop
-  const bottom = top + el.clientHeight
-  const firstVisible = firstRowEndingAtOrAfter(top, messages.length)
-  let start = Math.max(0, (firstVisible >= messages.length ? messages.length : firstVisible) - 5)
-  const visibleEnd = firstRowEndingAtOrAfter(bottom, messages.length)
-  let end =
-    visibleEnd >= messages.length ? messages.length : Math.min(messages.length, visibleEnd + 6)
-  const maxVisibleRows = 40
-  if (end - start > maxVisibleRows) {
-    start = Math.max(0, Math.min(start, firstVisible - 5))
-    end = Math.min(messages.length, start + maxVisibleRows)
-  }
-  if (virtualRange.value.start !== start || virtualRange.value.end !== end)
-    virtualRange.value = { start, end }
+  rows.setRange(rows.rangeFor(el.scrollTop, el.scrollTop + el.clientHeight))
 }
 function scheduleRangeUpdate(): void {
   if (!virtualEnabled.value || resizeFrame) return
@@ -234,7 +133,7 @@ function syncObservedMessages(): void {
   const el = scrollEl.value
   if (!resizeObserver || !el) return
 
-  const currentNodes = new Set(el.querySelectorAll<HTMLElement>('[data-message-id]'))
+  const currentNodes = new Set(messageNodes(el))
   for (const node of observedNodes) {
     if (!currentNodes.has(node)) {
       resizeObserver.unobserve(node)
@@ -249,43 +148,65 @@ function syncObservedMessages(): void {
   }
 }
 
+/** Rows of `el` whose measured height differs from the known one. */
+function heightChanges(entries: ResizeObserverEntry[], el: HTMLElement): HeightChange[] {
+  const changes: HeightChange[] = []
+  for (const entry of entries) {
+    const node = entry.target
+    if (!(node instanceof HTMLElement)) continue
+    const id = messageIdOf(node)
+    if (!id || !rows.hasRow(id) || !el.contains(node)) continue
+    const height = entry.contentRect.height
+    const prior = rows.knownHeight(id)
+    if (height !== prior) changes.push({ node, id, height, prior })
+  }
+  return changes
+}
+
+/** Keep `anchorNode` at its place on screen after the heights above it changed. */
+function keepAnchorInPlace(el: HTMLElement, anchorNode: HTMLElement): void {
+  const anchorId = messageIdOf(anchorNode) ?? ''
+  const savedAnchor = scrollAnchor.value
+  const priorTop =
+    savedAnchor?.id === anchorId ? savedAnchor.top : anchorNode.getBoundingClientRect().top
+  void nextTick(() => {
+    const current = messageNodes(el).find((node) => messageIdOf(node) === anchorId)
+    if (!current) return
+    const delta = current.getBoundingClientRect().top - priorTop
+    if (Math.abs(delta) > 0.5) el.scrollTop += delta
+    scrollAnchor.value = { id: anchorId, top: current.getBoundingClientRect().top }
+  })
+}
+
+/** The saved scroll anchor's row, else the first row reaching into the viewport. */
+function anchorRow(el: HTMLElement): HTMLElement | undefined {
+  const saved = scrollAnchor.value
+  if (saved) return messageNodes(el).find((node) => messageIdOf(node) === saved.id)
+  const top = el.getBoundingClientRect().top
+  return messageNodes(el).find((node) => node.getBoundingClientRect().bottom > top)
+}
+
+/** Height that `changes` add above the anchor row (negative when rows shrank). */
+function heightDeltaAbove(changes: HeightChange[], anchorNode: HTMLElement | undefined): number {
+  const anchorTop = scrollAnchor.value?.top ?? anchorNode?.getBoundingClientRect().top ?? 0
+  let delta = 0
+  for (const { node, height, prior } of changes) {
+    if (node !== anchorNode && node.getBoundingClientRect().top < anchorTop) delta += height - prior
+  }
+  return delta
+}
+
 function onResize(entries: ResizeObserverEntry[]): void {
   const el = scrollEl.value
   if (!el) return
-
-  const changedEntries: { node: HTMLElement; id: string; height: number; prior: number }[] = []
-  for (const entry of entries) {
-    const node = entry.target as HTMLElement
-    const id = node.dataset.messageId
-    if (!id || !messageIndexes.has(id) || !el.contains(node)) continue
-    const height = entry.contentRect.height
-    const prior = heights.get(id) ?? estimateHeight
-    if (height === prior) continue
-    changedEntries.push({ node, id, height, prior })
-  }
+  const changes = heightChanges(entries, el)
   // ResizeObserver may report already-settled boxes after observing or a
   // rerender. Do not schedule more work for those no-op notifications.
-  if (changedEntries.length === 0) return
+  if (changes.length === 0) return
 
-  const nodeFor = (id: string): HTMLElement | undefined =>
-    [...el.querySelectorAll<HTMLElement>('[data-message-id]')].find(
-      (node) => node.dataset.messageId === id,
-    )
-  const savedAnchor = scrollAnchor.value
-  const anchorNode = savedAnchor
-    ? nodeFor(savedAnchor.id)
-    : [...el.querySelectorAll<HTMLElement>('[data-message-id]')].find(
-        (node) => node.getBoundingClientRect().bottom > el.getBoundingClientRect().top,
-      )
-  const anchorTop = savedAnchor?.top ?? anchorNode?.getBoundingClientRect().top ?? 0
-  let heightDeltaAboveAnchor = 0
-  for (const { node, id, height, prior } of changedEntries) {
-    if (node !== anchorNode && node.getBoundingClientRect().top < anchorTop)
-      heightDeltaAboveAnchor += height - prior
-    heights.set(id, height)
-  }
-  rebuildHeightPrefix()
-  heightRevision.value += 1
+  const anchorNode = anchorRow(el)
+  const heightDeltaAboveAnchor = heightDeltaAbove(changes, anchorNode)
+  rows.setHeights(new Map(changes.map(({ id, height }) => [id, height])))
 
   if (stickToBottom.value) {
     void nextTick(() => {
@@ -295,18 +216,7 @@ function onResize(entries: ResizeObserverEntry[]): void {
     return
   }
   if (anchorNode) {
-    const anchorId = anchorNode.dataset.messageId
-    const priorTop =
-      savedAnchor && savedAnchor.id === anchorId
-        ? savedAnchor.top
-        : anchorNode.getBoundingClientRect().top
-    void nextTick(() => {
-      const current = nodeFor(anchorId ?? '')
-      if (!current) return
-      const delta = current.getBoundingClientRect().top - priorTop
-      if (Math.abs(delta) > 0.5) el.scrollTop += delta
-      scrollAnchor.value = { id: anchorId ?? '', top: current.getBoundingClientRect().top }
-    })
+    keepAnchorInPlace(el, anchorNode)
   } else if (heightDeltaAboveAnchor !== 0) {
     void nextTick(() => {
       el.scrollTop += heightDeltaAboveAnchor
@@ -316,19 +226,13 @@ function onResize(entries: ResizeObserverEntry[]): void {
 }
 
 provide(pinHarnessMessageKey, (messageId, pinned) => {
-  const next = new Set(pinnedIds.value)
-  if (pinned) next.add(messageId)
-  else next.delete(messageId)
-  pinnedIds.value = next
+  rows.pin(messageId, pinned)
 })
 
 onMounted(() => {
   scrollEl.value?.addEventListener('scroll', onScroll, { passive: true })
   if (typeof ResizeObserver !== 'undefined') observer.value = new ResizeObserver(onResize)
-  virtualRange.value = {
-    start: Math.max(0, sortedMessages.value.length - 20),
-    end: sortedMessages.value.length,
-  }
+  rows.showTail()
   void nextTick(async () => {
     syncObservedMessages()
     await scrollToBottom(true)
@@ -358,12 +262,7 @@ watch(
 watch(
   () => sortedMessages.value.length,
   () => {
-    if (stickToBottom.value) {
-      virtualRange.value = {
-        start: Math.max(0, sortedMessages.value.length - 20),
-        end: sortedMessages.value.length,
-      }
-    }
+    if (stickToBottom.value) rows.showTail()
     void nextTick(() => {
       if (stickToBottom.value) void scrollToBottom()
       scheduleRangeUpdate()
@@ -384,15 +283,9 @@ watch(
   () => props.messages[0]?.session_id ?? null,
   () => {
     stickToBottom.value = true
-    heights.clear()
-    rebuildHeightPrefix()
-    heightRevision.value += 1
-    pinnedIds.value = new Set()
+    rows.reset()
     scrollAnchor.value = null
-    virtualRange.value = {
-      start: Math.max(0, sortedMessages.value.length - 20),
-      end: sortedMessages.value.length,
-    }
+    rows.showTail()
     void nextTick(() => {
       updateRange()
       void scrollToBottom(true)

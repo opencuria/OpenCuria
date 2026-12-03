@@ -76,7 +76,7 @@ const visibleConversationCounts = ref<Record<string, number>>({})
 const deleteTarget = ref<HarnessConversation | null>(null)
 const { collapsedWorkspaceIds, setCollapsed } = useSidebarWorkspaceCollapse(() =>
   authStore.user?.id && authStore.activeOrganizationId
-    ? `${authStore.user.id}:${authStore.activeOrganizationId}`
+    ? `${String(authStore.user.id)}:${authStore.activeOrganizationId}`
     : '',
 )
 const runningWorkspaceIds = computed(
@@ -144,7 +144,11 @@ async function handleNewWorkspace(): Promise<void> {
   if (isMobile.value) {
     setOpenMobile(false)
     await new Promise<void>((resolve) =>
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          resolve()
+        }),
+      ),
     )
   }
   createWorkspaceMounted.value = true
@@ -345,7 +349,9 @@ function setupSocketListeners(): void {
 function cleanupSocket(): void {
   for (const release of workspaceSubscriptions.values()) release()
   workspaceSubscriptions.clear()
-  cleanupFns.forEach((fn) => fn())
+  cleanupFns.forEach((fn) => {
+    fn()
+  })
   cleanupFns.length = 0
 }
 
@@ -374,7 +380,9 @@ watch(
     () => workspaceStore.workspaces.map((workspace) => workspace.id),
     () => conversationStore.uniqueWorkspaceIds,
   ],
-  () => subscribeVisibleWorkspaces(),
+  () => {
+    subscribeVisibleWorkspaces()
+  },
 )
 </script>
 

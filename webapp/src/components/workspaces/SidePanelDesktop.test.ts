@@ -48,7 +48,9 @@ const intent = () => ({
   intent_revision: desktopViewerSession(workspaceId).revision,
 })
 afterEach(async () => {
-  wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  wrappers.splice(0).forEach((wrapper) => {
+    wrapper.unmount()
+  })
   await flushPromises()
 })
 
@@ -63,7 +65,7 @@ function mountPanel() {
 
 describe('SidePanelDesktop', () => {
   beforeEach(() => {
-    workspaceId = `SidePanelDesktop-${++index}`
+    workspaceId = `SidePanelDesktop-${String(++index)}`
     setActivePinia(createPinia())
     vi.clearAllMocks()
     sidebarDesktopHost.value = null

@@ -111,7 +111,7 @@ describe('DesktopSurface', () => {
     vi.clearAllMocks()
     let tickets = 0
     issueDesktopTicket.mockImplementation(async () => ({
-      ticket: `ticket-${++tickets}`,
+      ticket: `ticket-${String(++tickets)}`,
       expires_in: 60,
     }))
     vi.stubGlobal('ResizeObserver', FakeResizeObserver)

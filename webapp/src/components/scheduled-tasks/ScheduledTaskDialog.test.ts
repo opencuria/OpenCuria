@@ -81,8 +81,9 @@ const editorStub = defineComponent({
         ...attrs,
         'data-testid': 'task-prompt',
         value: props.modelValue,
-        onInput: (event: Event) =>
-          emit('update:modelValue', (event.target as HTMLTextAreaElement).value),
+        onInput: (event: Event) => {
+          emit('update:modelValue', (event.target as HTMLTextAreaElement).value)
+        },
       })
   },
 })
@@ -159,8 +160,9 @@ async function mountDialog(
                   'data-testid': 'task-prompt',
                   value: props.prompt,
                   disabled: props.disabled,
-                  onInput: (event: Event) =>
-                    emit('update:prompt', (event.target as HTMLTextAreaElement).value),
+                  onInput: (event: Event) => {
+                    emit('update:prompt', (event.target as HTMLTextAreaElement).value)
+                  },
                 }),
                 props.promptError
                   ? h('p', { 'data-testid': 'task-prompt-error' }, props.promptError)
@@ -199,7 +201,9 @@ async function mountDialog(
                     h('button', {
                       type: 'button',
                       'data-testid': 'simulate-dialog-outside-click',
-                      onClick: () => emit('update:open', false),
+                      onClick: () => {
+                        emit('update:open', false)
+                      },
                     }),
                     slots.default?.(),
                   ])
@@ -258,7 +262,9 @@ async function mountDialog(
           props: { modelValue: String, disabled: Boolean },
           emits: ['update:modelValue'],
           setup(props, { slots, emit }) {
-            provide(selectUpdateKey, (value: string) => emit('update:modelValue', value))
+            provide(selectUpdateKey, (value: string) => {
+              emit('update:modelValue', value)
+            })
             return () =>
               h('div', { 'aria-disabled': props.disabled ? 'true' : undefined }, slots.default?.())
           },
@@ -310,7 +316,9 @@ describe('ScheduledTaskDialog', () => {
   afterEach(() => {
     document.body
       .querySelectorAll('[data-testid="composer-suggestions-portal"]')
-      .forEach((node) => node.remove())
+      .forEach((node) => {
+        node.remove()
+      })
   })
 
   it('validates the prompt without separate skill or file panels', async () => {

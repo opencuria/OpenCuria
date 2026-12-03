@@ -138,7 +138,7 @@ async function measure() {
     return [
       {
         key: JSON.stringify(edge),
-        d: `M ${x1} ${y1} C ${x1 + bend * direction} ${y1}, ${x2 - (sameColumn ? -bend : bend) * direction} ${y2}, ${x2} ${y2}`,
+        d: `M ${String(x1)} ${String(y1)} C ${String(x1 + bend * direction)} ${String(y1)}, ${String(x2 - (sameColumn ? -bend : bend) * direction)} ${String(y2)}, ${String(x2)} ${String(y2)}`,
         usage: edge.kind === 'usage',
         highlighted: selectedPath.value.has(edge.from) && selectedPath.value.has(edge.to),
       },

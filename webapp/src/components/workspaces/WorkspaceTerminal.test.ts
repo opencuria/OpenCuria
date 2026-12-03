@@ -13,7 +13,9 @@ const reconnects = new Set<() => void>()
 const rooms = new Map<string, number>()
 
 function emit(event: string, data: Record<string, string>): void {
-  handlers.get(event)?.forEach((handler) => handler(data))
+  handlers.get(event)?.forEach((handler) => {
+    handler(data)
+  })
 }
 
 vi.mock('@/services/socket', () => ({
@@ -100,7 +102,9 @@ function setup(): void {
 }
 
 function teardown(): void {
-  wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  wrappers.splice(0).forEach((wrapper) => {
+    wrapper.unmount()
+  })
   vi.unstubAllGlobals()
 }
 
@@ -123,7 +127,9 @@ describe('WorkspaceTerminal start failures', () => {
   })
 
   afterEach(() => {
-    wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+    wrappers.splice(0).forEach((wrapper) => {
+      wrapper.unmount()
+    })
     vi.unstubAllGlobals()
   })
 
@@ -217,7 +223,9 @@ describe('WorkspaceTerminal shell ownership', () => {
     emit('terminal:started', { workspace_id: 'ws-1', terminal_id: 'first', task_id: 'task-1' })
     await flushPromises()
 
-    reconnects.forEach((callback) => callback())
+    reconnects.forEach((callback) => {
+      callback()
+    })
     await flushPromises()
     emit('terminal:started', { workspace_id: 'ws-1', terminal_id: 'second', task_id: 'task-2' })
     await flushPromises()

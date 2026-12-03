@@ -77,10 +77,10 @@ function lineRange(entry: MemoryEntry): string {
   if (entry.lineStart == null && entry.lineEnd == null) return ''
   if (entry.lineStart != null && entry.lineEnd != null) {
     return entry.lineStart === entry.lineEnd
-      ? `L${entry.lineStart}`
-      : `L${entry.lineStart}–L${entry.lineEnd}`
+      ? `L${String(entry.lineStart)}`
+      : `L${String(entry.lineStart)}–L${String(entry.lineEnd)}`
   }
-  return `L${entry.lineStart ?? entry.lineEnd}`
+  return `L${String(entry.lineStart ?? entry.lineEnd)}`
 }
 </script>
 

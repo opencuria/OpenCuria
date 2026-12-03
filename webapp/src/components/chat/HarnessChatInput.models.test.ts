@@ -257,7 +257,9 @@ describe('HarnessChatInput model selection', () => {
 
   it('offers the four combined harness/mode choices and uses the Claude catalog separately', async () => {
     const wrapper = mountInput()
-    await vi.waitFor(() => expect(listHarnessEnginesMock).toHaveBeenCalled())
+    await vi.waitFor(() => {
+      expect(listHarnessEnginesMock).toHaveBeenCalled()
+    })
     await flushPromises()
     expect(wrapper.find('[data-testid="composer-mode-native-build"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="composer-mode-native-plan"]').exists()).toBe(true)
@@ -267,11 +269,11 @@ describe('HarnessChatInput model selection', () => {
     expect(wrapper.find('[data-testid="composer-mode-codex-build"]').exists()).toBe(false)
 
     await wrapper.find('[data-testid="composer-mode-claude-build"]').trigger('click')
-    await vi.waitFor(() =>
+    await vi.waitFor(() => {
       expect(wrapper.get('[data-testid="composer-model-trigger"]').text()).toContain(
         'Claude Sonnet',
-      ),
-    )
+      )
+    })
     expect(wrapper.emitted('update:harnessId')?.slice(-1)[0]).toEqual(['claude'])
     expect(wrapper.find('[data-testid="composer-mode-trigger"]').text()).toContain(
       'Claude Agent Build',

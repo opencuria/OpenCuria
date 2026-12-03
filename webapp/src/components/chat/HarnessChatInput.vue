@@ -161,14 +161,26 @@ const models = useComposerModels(
   {
     prompt,
     load: () => loadFromCache(),
-    save: (text) => saveToCache(text),
-    clear: () => clearCache(),
+    save: (text) => {
+      saveToCache(text)
+    },
+    clear: () => {
+      clearCache()
+    },
   },
   {
-    model: (value) => emit('update:model', value),
-    effort: (value) => emit('update:effort', value),
-    mode: (value) => emit('update:mode', value),
-    harnessId: (value) => emit('update:harnessId', value),
+    model: (value) => {
+      emit('update:model', value)
+    },
+    effort: (value) => {
+      emit('update:effort', value)
+    },
+    mode: (value) => {
+      emit('update:mode', value)
+    },
+    harnessId: (value) => {
+      emit('update:harnessId', value)
+    },
   },
 )
 const {
@@ -245,9 +257,12 @@ const mentions = useComposerMentions(props, {
   prompt,
   addSkill,
   submit: handleSend,
-  onChange: (open, query, candidates, index) =>
-    emit('mention-change', open, query, candidates, index),
-  onSelect: (candidate) => emit('mention-select', candidate),
+  onChange: (open, query, candidates, index) => {
+    emit('mention-change', open, query, candidates, index)
+  },
+  onSelect: (candidate) => {
+    emit('mention-select', candidate)
+  },
 })
 const {
   mentionIndex,
@@ -276,7 +291,9 @@ const uploads = useComposerUploads({
     if (isScheduledTask.value) emit('update:prompt', prompt.value)
     else saveToCache(prompt.value)
   },
-  onUploading: (value) => emit('uploading', value),
+  onUploading: (value) => {
+    emit('uploading', value)
+  },
   resizeTextarea,
   focusTextarea,
 })

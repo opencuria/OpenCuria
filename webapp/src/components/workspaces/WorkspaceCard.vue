@@ -111,7 +111,7 @@ const disk = computed(() => {
   return {
     ...view,
     free: formatStorageBytes(view.freeBytes),
-    title: `${formatStorageBytes(view.usedBytes)} of ${formatStorageBytes(view.capacityBytes)} used (${view.percent}%)${measured}`,
+    title: `${formatStorageBytes(view.usedBytes)} of ${formatStorageBytes(view.capacityBytes)} used (${String(view.percent)}%)${measured}`,
   }
 })
 </script>

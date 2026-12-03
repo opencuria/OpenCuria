@@ -114,10 +114,14 @@ describe('HarnessChatPanel route navigation', () => {
     expect(listHarnessSessions).toHaveBeenCalledTimes(1)
 
     router.back()
-    await vi.waitFor(() => expect(store.activeSessionId).toBe('session-root'))
+    await vi.waitFor(() => {
+      expect(store.activeSessionId).toBe('session-root')
+    })
     expect(store.activeMessages[0]?.content).toBe('Transcript session-root')
     router.forward()
-    await vi.waitFor(() => expect(store.activeSessionId).toBe('session-second'))
+    await vi.waitFor(() => {
+      expect(store.activeSessionId).toBe('session-second')
+    })
   })
 
   it('marks a run that finished in a hidden tab read once the tab is visible', async () => {
@@ -135,7 +139,9 @@ describe('HarnessChatPanel route navigation', () => {
 
       visibility = 'visible'
       document.dispatchEvent(new Event('visibilitychange'))
-      await vi.waitFor(() => expect(markHarnessSessionRead).toHaveBeenCalledWith('session-root'))
+      await vi.waitFor(() => {
+        expect(markHarnessSessionRead).toHaveBeenCalledWith('session-root')
+      })
       expect(markHarnessSessionRead).toHaveBeenCalledTimes(1)
     } finally {
       visibilityState.mockRestore()

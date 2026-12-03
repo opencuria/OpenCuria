@@ -74,7 +74,9 @@ function fixture(): RunnerStorageRuntime[] {
 }
 const wrappers: VueWrapper[] = []
 afterEach(() => {
-  wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  wrappers.splice(0).forEach((wrapper) => {
+    wrapper.unmount()
+  })
 })
 function render(
   runtimes = fixture(),

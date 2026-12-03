@@ -66,14 +66,14 @@ const zoneLabel = computed(() =>
 )
 const nowInZone = computed(() => zonedTime(props.now, props.zone))
 const columnsStyle = computed(() => ({
-  gridTemplateColumns: `repeat(${props.days.length}, minmax(0, 1fr))`,
+  gridTemplateColumns: `repeat(${String(props.days.length)}, minmax(0, 1fr))`,
 }))
 const hourLines = {
   backgroundImage: 'linear-gradient(to bottom, var(--border) 1px, transparent 1px)',
-  backgroundSize: `100% ${HOUR_PX}px`,
+  backgroundSize: `100% ${String(HOUR_PX)}px`,
 }
 
-const px = (minutes: number): string => `${(minutes / 60) * HOUR_PX}px`
+const px = (minutes: number): string => `${String((minutes / 60) * HOUR_PX)}px`
 const isToday = (day: CalendarDay): boolean => isSameDay(day, nowInZone.value.day)
 const isWeekend = (day: CalendarDay): boolean => day.getUTCDay() === 0 || day.getUTCDay() === 6
 
@@ -104,7 +104,7 @@ function surfaceStyle(block: CalendarBlock, color: string): Record<string, strin
   }
   const tint = isSeries(block) ? 7 : block.kind === 'run' ? 10 : 18
   return {
-    backgroundColor: `color-mix(in oklch, ${color} ${tint}%, var(--card))`,
+    backgroundColor: `color-mix(in oklch, ${color} ${String(tint)}%, var(--card))`,
     border: `1px solid color-mix(in oklch, ${color} 24%, transparent)`,
     borderLeft: `3px solid ${color}`,
   }
@@ -116,8 +116,8 @@ function blockStyle(block: CalendarBlock): Record<string, string> {
     ...surfaceStyle(block, colorOf(block)),
     top: `calc(${px(block.start)} + 1px)`,
     height: `calc(${px(blockVisualEnd(block) - block.start)} - 2px)`,
-    left: `calc(${inset}px + (100% - ${inset}px) * ${block.column / block.columns} + 2px)`,
-    width: `calc((100% - ${inset}px) / ${block.columns} - 4px)`,
+    left: `calc(${String(inset)}px + (100% - ${String(inset)}px) * ${String(block.column / block.columns)} + 2px)`,
+    width: `calc((100% - ${String(inset)}px) / ${String(block.columns)} - 4px)`,
   }
 }
 
@@ -164,7 +164,7 @@ function seriesLabel(block: CalendarBlock): string {
   return [
     `${formatMinutes(block.start)}–${formatMinutes(block.end)}`,
     describeSeries(block).toLowerCase(),
-    failed ? `${failed} failed` : '',
+    failed ? `${String(failed)} failed` : '',
   ]
     .filter(Boolean)
     .join(' · ')
@@ -271,7 +271,9 @@ const firstStart = computed(() =>
 function markUserScroll(): void {
   userScrolled = true
 }
-onMounted(() => scrollToMinute(firstStart.value - 30))
+onMounted(() => {
+  scrollToMinute(firstStart.value - 30)
+})
 watch(firstStart, async (minute) => {
   if (userScrolled) return
   await nextTick()

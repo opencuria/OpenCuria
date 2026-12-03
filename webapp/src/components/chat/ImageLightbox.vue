@@ -57,7 +57,7 @@ const maxPanY = computed(() =>
   Math.max(0, (naturalHeight.value * zoom.value - stageHeight.value) / 2),
 )
 const canPan = computed(() => maxPanX.value > 0 || maxPanY.value > 0)
-const zoomPercent = computed(() => `${Math.round(zoom.value * 100)}%`)
+const zoomPercent = computed(() => `${String(Math.round(zoom.value * 100))}%`)
 
 function restoreFocus(event: Event): void {
   event.preventDefault()

@@ -119,7 +119,9 @@ function chatItem(conversation: HarnessConversation, group: string): PaletteItem
     description: conversation.workspace_name,
     icon: attention ? CircleAlert : MessageSquare,
     attention,
-    run: () => openConversation(conversation),
+    run: () => {
+      openConversation(conversation)
+    },
   }
 }
 
@@ -129,7 +131,9 @@ function workspaceItem(workspace: Workspace): PaletteItem {
     group: 'Workspaces',
     label: workspace.name,
     icon: Layers,
-    run: () => openWorkspace(workspace),
+    run: () => {
+      openWorkspace(workspace)
+    },
   }
 }
 
@@ -222,7 +226,7 @@ function moveSelection(delta: number): void {
   activeIndex.value = (next + items.value.length) % items.value.length
   void nextTick(() => {
     document
-      .querySelector(`[data-testid="command-palette-item-${activeIndex.value}"]`)
+      .querySelector(`[data-testid="command-palette-item-${String(activeIndex.value)}"]`)
       ?.scrollIntoView({ block: 'nearest' })
   })
 }

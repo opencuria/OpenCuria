@@ -58,7 +58,9 @@ describe('WorkspaceStatusPanel', () => {
   })
 
   afterEach(() => {
-    mounted.splice(0).forEach((wrapper) => wrapper.unmount())
+    mounted.splice(0).forEach((wrapper) => {
+      wrapper.unmount()
+    })
   })
 
   it('shows storage, live memory and CPU of a running workspace calmly', async () => {

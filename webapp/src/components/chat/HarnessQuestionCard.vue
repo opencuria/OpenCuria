@@ -38,7 +38,9 @@ const status = computed(() => {
   }
   return questionCardStatus(props.part)
 })
-const countLabel = computed(() => (rows.value.length > 1 ? `${rows.value.length} questions` : null))
+const countLabel = computed(() =>
+  rows.value.length > 1 ? `${String(rows.value.length)} questions` : null,
+)
 </script>
 
 <template>

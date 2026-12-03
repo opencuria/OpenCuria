@@ -24,7 +24,7 @@ const groups = computed(() =>
   [
     ...chart.value.groups.map((group, index) => ({
       ...group,
-      color: `var(--git-branch-${(index % 8) + 1})`,
+      color: `var(--git-branch-${String((index % 8) + 1)})`,
       description: 'Image + workspaces',
     })),
     {
@@ -65,7 +65,7 @@ const segments = computed(() => {
           grouped: false,
           color: group.color,
           fill: group.children.length
-            ? `color-mix(in srgb, ${group.color} ${Math.max(48, 100 - index * 12)}%, var(--card))`
+            ? `color-mix(in srgb, ${group.color} ${String(Math.max(48, 100 - index * 12))}%, var(--card))`
             : group.color,
           d: storageRingPath(111, 148, childStart, childSweep),
         }

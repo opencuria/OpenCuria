@@ -30,7 +30,7 @@ function onOptionMouseMove(event: MouseEvent, index: number): void {
 
 function scrollActiveIntoView(): void {
   const active = listRef.value?.querySelector<HTMLElement>(
-    `[data-mention-index="${props.activeIndex}"]`,
+    `[data-mention-index="${String(props.activeIndex)}"]`,
   )
   if (typeof active?.scrollIntoView === 'function') {
     active.scrollIntoView({ block: 'nearest' })

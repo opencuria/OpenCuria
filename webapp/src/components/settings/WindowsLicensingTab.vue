@@ -107,22 +107,22 @@ const licensedCount = computed(
 )
 const capSummary = computed(() =>
   capEnabled.value && Number(maxRunning.value) >= 1
-    ? `At most ${Number(maxRunning.value)} run at the same time.`
+    ? `At most ${String(Number(maxRunning.value))} run at the same time.`
     : 'No limit.',
 )
 const usageSummary = computed(() => (licensing.value ? describeUsage(licensing.value.usage) : ''))
 
 function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? '' : 's'}`
+  return `${String(count)} ${noun}${count === 1 ? '' : 's'}`
 }
 
 function describeUsage(usage: WindowsLicenseUsage): string {
   return [
     plural(usage.windows_workspaces, 'Windows workspace'),
-    `${usage.running} running`,
-    usage.device_key ? `${usage.device_key} on product keys` : '',
-    usage.user ? `${usage.user} per user` : '',
-    usage.unlicensed ? `${usage.unlicensed} without license` : '',
+    `${String(usage.running)} running`,
+    usage.device_key ? `${String(usage.device_key)} on product keys` : '',
+    usage.user ? `${String(usage.user)} per user` : '',
+    usage.unlicensed ? `${String(usage.unlicensed)} without license` : '',
   ]
     .filter(Boolean)
     .join(' · ')

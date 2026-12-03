@@ -65,7 +65,9 @@ describe('WorkspaceActions menu', () => {
     mocks.getWorkspaceTransitionLabel.mockReturnValue('')
   })
   afterEach(() => {
-    mounted.splice(0).forEach((wrapper) => wrapper.unmount())
+    mounted.splice(0).forEach((wrapper) => {
+      wrapper.unmount()
+    })
     vi.restoreAllMocks()
   })
   it('F075 offers failed-deletion retry to ordinary users', async () => {

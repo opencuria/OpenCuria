@@ -34,10 +34,10 @@ function age(timestamp: string | null | undefined): string {
   if (!Number.isFinite(time) || time > now.value) return 'age unknown'
   const seconds = Math.floor((now.value - time) / 1000)
   return seconds < 60
-    ? `${seconds}s ago`
+    ? `${String(seconds)}s ago`
     : seconds < 3600
-      ? `${Math.floor(seconds / 60)}m ago`
-      : `${Math.floor(seconds / 3600)}h ago`
+      ? `${String(Math.floor(seconds / 60))}m ago`
+      : `${String(Math.floor(seconds / 3600))}h ago`
 }
 function bytes(value: number | null | undefined): string {
   return formatStorageBytes(value != null && value >= 0 ? value : null)
@@ -102,7 +102,7 @@ const filesystems = computed(() =>
   props.runtimes.flatMap((runtime, runtimeIndex) =>
     runtime.filesystems.map((fs, index) => ({
       ...fs,
-      key: `${runtimeIndex}-${index}`,
+      key: `${String(runtimeIndex)}-${String(index)}`,
       timestamp: runtime.collected_at,
       outdated:
         offline.value ||

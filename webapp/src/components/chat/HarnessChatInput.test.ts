@@ -49,7 +49,9 @@ describe('HarnessChatInput', () => {
   afterEach(() => {
     document.body
       .querySelectorAll('[data-testid="composer-suggestions-portal"]')
-      .forEach((node) => node.remove())
+      .forEach((node) => {
+        node.remove()
+      })
   })
 
   it('appends cleaned dictation to an existing draft for review before sending', async () => {
@@ -137,9 +139,9 @@ describe('HarnessChatInput', () => {
   it('shows settings CTA when the model catalog has no available models', async () => {
     nativeModelsMock.mockResolvedValue([])
     const wrapper = mountInput()
-    await vi.waitFor(() =>
-      expect(wrapper.find('[data-testid="composer-provider-cta"]').exists()).toBe(true),
-    )
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-testid="composer-provider-cta"]').exists()).toBe(true)
+    })
     const events: { tab?: string }[] = []
     const listener = (e: Event) => events.push((e as CustomEvent<{ tab?: string }>).detail ?? {})
     window.addEventListener(OPEN_SETTINGS_EVENT, listener)

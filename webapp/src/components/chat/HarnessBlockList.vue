@@ -12,6 +12,7 @@ import { isQuestionToolPart } from '@opencuria/chat-core/harnessBlocks'
 import HarnessCompactionRow from './HarnessCompactionRow.vue'
 import HarnessSteerRow from './HarnessSteerRow.vue'
 import HarnessPageControls from './HarnessPageControls.vue'
+import { renderBlockIdentity, renderBlockKey } from './harnessBlockKeys'
 import {
   HARNESS_PAGE_SIZE,
   lastHarnessPage,
@@ -48,19 +49,7 @@ const visibleEntries = computed(() => {
   return entries
 })
 
-function partIds(block: RenderBlock): string[] {
-  if (block.kind === 'group') return block.parts.map((part) => part.id)
-  if (block.kind === 'compaction') return [block.part.id]
-  return [block.part.id]
-}
-
-function blockIdentity(block: RenderBlock): string {
-  if (block.kind === 'group') return `work:${block.parts[0]?.id ?? ''}`
-  if (block.kind === 'single' && block.part.type === 'tool') return `work:${block.part.id}`
-  return `${block.kind}:${partIds(block).join(',')}`
-}
-
-const blockIdentities = computed(() => props.blocks.map(blockIdentity))
+const blockIdentities = computed(() => props.blocks.map(renderBlockIdentity))
 watch(
   () => props.blocks.length,
   (length, previous) => {
@@ -80,17 +69,6 @@ watch(blockIdentities, (next, previous) => {
     page.value = Math.min(page.value, lastHarnessPage(next.length))
   }
 })
-
-function blockKey(block: RenderBlock, index: number): string {
-  if (!block) return `block-${index}`
-  if (block.kind === 'group') {
-    return `group-${block.parts[0]?.id ?? index}`
-  }
-  if (block.kind === 'compaction') {
-    return `compaction-${block.part.id}`
-  }
-  return `${block.kind}-${block.part.id}`
-}
 </script>
 
 <template>
@@ -102,7 +80,7 @@ function blockKey(block: RenderBlock, index: number): string {
       @previous="page = Math.max(0, page - 1)"
       @next="page = Math.min(Math.ceil(blocks.length / HARNESS_PAGE_SIZE) - 1, page + 1)"
     />
-    <template v-for="entry in visibleEntries" :key="blockKey(entry.block, entry.index)">
+    <template v-for="entry in visibleEntries" :key="renderBlockKey(entry.block, entry.index)">
       <div
         v-if="entry.block.kind === 'text'"
         :data-block-kind="'text'"

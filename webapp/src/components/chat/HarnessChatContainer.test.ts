@@ -94,7 +94,7 @@ describe('HarnessChatContainer', () => {
 
   it('bounds transcript DOM for long histories while retaining all messages in memory', () => {
     const messages = Array.from({ length: 100 }, (_, index) =>
-      makeMessage({ id: `message-${index}`, position: index }),
+      makeMessage({ id: `message-${String(index)}`, position: index }),
     )
     const wrapper = mount(HarnessChatContainer, {
       props: { messages },

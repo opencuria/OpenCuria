@@ -32,7 +32,7 @@ import { type ProviderConfig } from '@opencuria/client/types/harness'
 const authStore = useAuthStore()
 const isAdmin = computed(() => authStore.isAdmin)
 const organizationId = computed(
-  () => `${authStore.user?.id ?? ''}:${authStore.activeOrganizationId ?? ''}`,
+  () => `${String(authStore.user?.id ?? '')}:${authStore.activeOrganizationId ?? ''}`,
 )
 
 let loadRevision = 0
@@ -83,7 +83,7 @@ const anyConnected = computed(() =>
 )
 
 function currentContextKey(): string {
-  return `${authStore.user?.id ?? ''}:${authStore.activeOrganizationId ?? ''}`
+  return `${String(authStore.user?.id ?? '')}:${authStore.activeOrganizationId ?? ''}`
 }
 
 function modelCount(meta: ProviderMeta): number {

@@ -7,8 +7,8 @@ import type { MentionCandidate } from '@opencuria/chat-core/harnessMentions'
 function fileCandidate(index: number): MentionCandidate {
   return {
     kind: 'file',
-    label: `f${index}.ts`,
-    insert: `file:/workspace/f${index}.ts`,
+    label: `f${String(index)}.ts`,
+    insert: `file:/workspace/f${String(index)}.ts`,
   }
 }
 

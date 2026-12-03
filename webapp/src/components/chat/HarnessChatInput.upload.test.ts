@@ -61,10 +61,15 @@ describe('HarnessChatInput chat upload', () => {
     files.upload.mockImplementation(
       (_workspaceId, input) =>
         new Promise((resolve, reject) => {
-          input.signal?.addEventListener('abort', () =>
-            reject(new DOMException('Aborted', 'AbortError')),
-          )
-          pending.push({ input, resolve: (path) => resolve({ path, size: input.body.size }) })
+          input.signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted', 'AbortError'))
+          })
+          pending.push({
+            input,
+            resolve: (path) => {
+              resolve({ path, size: input.body.size })
+            },
+          })
         }),
     )
     return pending
@@ -127,7 +132,9 @@ describe('HarnessChatInput chat upload', () => {
     // The composer card handler runs first; before it finishes, the parent
     // panel/home forwarder calls `uploadChatFiles` again with the same files.
     const first = vm.uploadChatFiles(list)
-    await vi.waitFor(() => expect(pending).toHaveLength(1))
+    await vi.waitFor(() => {
+      expect(pending).toHaveLength(1)
+    })
     const second = vm.uploadChatFiles(list)
     await new Promise((resolve) => setTimeout(resolve, 20))
     pending[0]!.resolve(`${CHAT_UPLOAD_DIR}/drop.txt`)
@@ -145,12 +152,12 @@ describe('HarnessChatInput chat upload', () => {
 
     await pickFiles(wrapper, [big])
     const { toast } = await import('vue-sonner')
-    await vi.waitFor(() =>
+    await vi.waitFor(() => {
       expect(vi.mocked(toast.error)).toHaveBeenCalledWith(
         'Upload failed',
         expect.objectContaining({ description: expect.stringContaining('500 MB') }),
-      ),
-    )
+      )
+    })
     expect(arrayBufferSpy).not.toHaveBeenCalled()
     expect(files.upload).not.toHaveBeenCalled()
     expect(editorText(wrapper)).toBe('')
@@ -162,12 +169,12 @@ describe('HarnessChatInput chat upload', () => {
 
     await pickFiles(wrapper, [new File(['hi'], 'a.txt', { type: 'text/plain' })])
     const { toast } = await import('vue-sonner')
-    await vi.waitFor(() =>
+    await vi.waitFor(() => {
       expect(vi.mocked(toast.error)).toHaveBeenCalledWith(
         'Upload failed',
         expect.objectContaining({ description: 'Disk full' }),
-      ),
-    )
+      )
+    })
     expect(editorText(wrapper)).toBe('')
   })
 
@@ -176,7 +183,9 @@ describe('HarnessChatInput chat upload', () => {
     const wrapper = mountInput({ variant: 'scheduled-task', filesAvailable: true })
     const vm = wrapper.vm as unknown as { uploadChatFiles: (files: File[]) => Promise<void> }
     const upload = vm.uploadChatFiles([new File(['hi'], 'task.txt')])
-    await vi.waitFor(() => expect(pending).toHaveLength(1))
+    await vi.waitFor(() => {
+      expect(pending).toHaveLength(1)
+    })
     expect(wrapper.emitted('uploading')?.slice(-1)[0]).toEqual([true])
 
     await wrapper.setProps({ workspaceId: 'ws-2' })
@@ -189,7 +198,9 @@ describe('HarnessChatInput chat upload', () => {
     expect(vi.mocked(toast.error)).not.toHaveBeenCalled()
 
     const retry = vm.uploadChatFiles([new File(['hi'], 'retry.txt')])
-    await vi.waitFor(() => expect(pending).toHaveLength(2))
+    await vi.waitFor(() => {
+      expect(pending).toHaveLength(2)
+    })
     expect(files.upload.mock.calls[1]![0]).toBe('ws-2')
     pending[1]!.resolve(`${CHAT_UPLOAD_DIR}/retry.txt`)
     await retry

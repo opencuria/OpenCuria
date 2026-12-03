@@ -181,7 +181,9 @@ function importServers(): void {
     return
   }
   form.mcps.push(...result.servers)
-  result.servers.forEach((server) => setExpanded(server.uid, true))
+  result.servers.forEach((server) => {
+    setExpanded(server.uid, true)
+  })
   importOpen.value = false
   importText.value = ''
   importError.value = null

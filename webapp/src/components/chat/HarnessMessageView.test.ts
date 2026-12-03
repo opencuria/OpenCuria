@@ -73,9 +73,9 @@ describe('HarnessMessageView', () => {
   it('paginates blocks while preserving order and bounds mounted rows', async () => {
     const parts = Array.from({ length: 161 }, (_, index) =>
       makePart({
-        id: `steer-${index}`,
+        id: `steer-${String(index)}`,
         type: 'steer',
-        output: `Instruction ${index}`,
+        output: `Instruction ${String(index)}`,
       }),
     )
     const wrapper = mount(HarnessMessageView, {
@@ -308,9 +308,13 @@ describe('HarnessMessageView live store updates', () => {
   function workTurn(): HarnessPart[] {
     const parts: HarnessPart[] = []
     for (let step = 0; step < 3; step += 1) {
-      parts.push(makePart({ id: `intro-${step}`, output: `Step ${step}` }))
-      parts.push(makePart({ id: `read-${step}`, type: 'tool', tool: 'read', title: 'Read a' }))
-      parts.push(makePart({ id: `grep-${step}`, type: 'tool', tool: 'grep', title: 'Grep b' }))
+      parts.push(makePart({ id: `intro-${String(step)}`, output: `Step ${String(step)}` }))
+      parts.push(
+        makePart({ id: `read-${String(step)}`, type: 'tool', tool: 'read', title: 'Read a' }),
+      )
+      parts.push(
+        makePart({ id: `grep-${String(step)}`, type: 'tool', tool: 'grep', title: 'Grep b' }),
+      )
     }
     parts.push(makePart({ id: 'live', state: 'running', output: 'Answer' }))
     return parts

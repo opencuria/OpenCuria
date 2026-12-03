@@ -70,7 +70,7 @@ describe('HarnessWorkedGroup', () => {
 
   it('pages through 1000 grouped tools with at most 80 mounted rows', async () => {
     const parts = Array.from({ length: 1000 }, (_, index) =>
-      makePart({ id: `tool-${index}`, title: `Read file-${index}.ts` }),
+      makePart({ id: `tool-${String(index)}`, title: `Read file-${String(index)}.ts` }),
     )
     const wrapper = mount(HarnessWorkedGroup, { props: { parts } })
 
