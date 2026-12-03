@@ -897,6 +897,8 @@ strict = [
   "apps/credentials/services/provider_secrets.py",
   "apps/harness/permissions",
   "apps/harness/providers/egress.py",
+  "apps/licensing/*.py",
+  "apps/licensing/services",
   "apps/notifications/encryption.py",
   "apps/notifications/vapid.py",
   "apps/workspace_files/*.py",

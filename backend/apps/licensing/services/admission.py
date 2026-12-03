@@ -18,6 +18,7 @@ from typing import Protocol
 import structlog
 from cryptography.fernet import InvalidToken
 from django.utils import timezone
+from pydantic import JsonValue
 
 from apps.licensing.models import (
     WindowsActivationStatus,
@@ -212,9 +213,9 @@ class WindowsLicenseAdmission:
         lock: bool,
     ) -> tuple[str, uuid.UUID | None]:
         """Return the license kind and key a workspace boots with, or raise."""
-        if held is not None and held.kind == WindowsLicenseKind.DEVICE_KEY:
+        if held is not None and held.kind == WindowsLicenseKind.DEVICE_KEY.value:
             return WindowsLicenseKind.DEVICE_KEY, held.product_key_id
-        if policy.mode == WindowsLicenseMode.PER_DEVICE:
+        if policy.mode == WindowsLicenseMode.PER_DEVICE.value:
             key = self.keys.first_with_free_seat(organization_id, lock=lock)
             if key is None:
                 raise ConflictError(
@@ -222,7 +223,7 @@ class WindowsLicenseAdmission:
                     code="windows_license_unavailable",
                 )
             return WindowsLicenseKind.DEVICE_KEY, key.id
-        if policy.mode == WindowsLicenseMode.PER_USER:
+        if policy.mode == WindowsLicenseMode.PER_USER.value:
             if owner_id is None or not self.users.has(organization_id, owner_id):
                 raise ConflictError(
                     "Your account has no Windows license in this organization.",
@@ -269,9 +270,9 @@ class WindowsLicenseAdmission:
         if not is_windows(workspace):
             return None
         row = self.workspaces.get(workspace.id)
-        if row is None or row.kind == WindowsLicenseKind.UNLICENSED:
+        if row is None or row.kind == WindowsLicenseKind.UNLICENSED.value:
             return {"mode": "none"}
-        if row.kind == WindowsLicenseKind.USER:
+        if row.kind == WindowsLicenseKind.USER.value:
             policy = self.policies.current(workspace.runner.organization_id)
             return {"mode": "kms", "kms_host": policy.kms_host}
         product_key = _readable_key(row)
@@ -286,7 +287,7 @@ class WindowsLicenseAdmission:
             return {"mode": "none"}
         return {"mode": "key", "product_key": product_key}
 
-    def record_activation(self, workspace_id: uuid.UUID, result: object) -> None:
+    def record_activation(self, workspace_id: uuid.UUID, result: JsonValue) -> None:
         """Store an activation result reported by the runner; ignore bad input."""
         if not isinstance(result, dict):
             return

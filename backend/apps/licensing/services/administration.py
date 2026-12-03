@@ -140,7 +140,7 @@ class WindowsProductKeyView:
     seats: int
     used_seats: int
     created_at: datetime
-    assignments: list[dict[str, str]] = field(default_factory=list)
+    assignments: list[dict[str, str]] = field(default_factory=list[dict[str, str]])
 
 
 @dataclass(frozen=True)

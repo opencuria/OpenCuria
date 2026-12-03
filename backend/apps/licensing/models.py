@@ -14,11 +14,25 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
+from typing import TYPE_CHECKING, Protocol
 
 from django.conf import settings
 from django.db import models
 
 from apps.accounts.models import User
+
+if TYPE_CHECKING:
+    from apps.organizations.models import Organization
+
+
+class LicensedWorkspace(Protocol):
+    """The workspace fields licensing reads; the runners app owns the model."""
+
+    @property
+    def created_by(self) -> User | None:
+        """The member who owns the workspace."""
+        ...
 
 
 class WindowsLicenseMode(models.TextChoices):
@@ -49,32 +63,42 @@ class WindowsActivationStatus(models.TextChoices):
 class WindowsLicensePolicy(models.Model):
     """Organization-wide Windows license settings (admin only)."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.OneToOneField(
+    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
+        primary_key=True, default=uuid.uuid4, editable=False
+    )
+    organization: models.OneToOneField[Organization] = models.OneToOneField(
         "organizations.Organization",
         on_delete=models.CASCADE,
         related_name="windows_license_policy",
     )
     organization_id: uuid.UUID
-    mode = models.CharField(
+    mode: models.CharField[str, str] = models.CharField(
         max_length=20,
         choices=WindowsLicenseMode.choices,
         default=WindowsLicenseMode.PER_DEVICE,
     )
-    kms_host = models.CharField(
+    kms_host: models.CharField[str, str] = models.CharField(
         max_length=255,
         blank=True,
         default="",
         help_text="KMS host or host:port; empty uses DNS auto-discovery.",
     )
-    user_license_seats = models.PositiveIntegerField(default=0)
-    max_running = models.PositiveIntegerField(
-        null=True,
-        blank=True,
-        help_text="Running Windows workspaces allowed at once; empty = unlimited.",
+    user_license_seats: models.PositiveIntegerField[int, int] = (
+        models.PositiveIntegerField(default=0)
     )
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    max_running: models.PositiveIntegerField[int | None, int | None] = (
+        models.PositiveIntegerField(
+            null=True,
+            blank=True,
+            help_text="Running Windows workspaces allowed at once; empty = unlimited.",
+        )
+    )
+    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
+        auto_now_add=True
+    )
+    updated_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
+        auto_now=True
+    )
 
     class Meta:
         db_table = "licensing_windows_policy"
@@ -86,26 +110,35 @@ class WindowsLicensePolicy(models.Model):
 class WindowsProductKey(models.Model):
     """A Windows product key with a number of device seats."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(
+    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
+        primary_key=True, default=uuid.uuid4, editable=False
+    )
+    organization: models.ForeignKey[Organization] = models.ForeignKey(
         "organizations.Organization",
         on_delete=models.CASCADE,
         related_name="windows_product_keys",
     )
     organization_id: uuid.UUID
-    label = models.CharField(max_length=255, blank=True, default="")
-    encrypted_key = models.TextField()
-    key_suffix = models.CharField(max_length=5)
-    fingerprint = models.CharField(max_length=64)
-    seats = models.PositiveIntegerField(default=1)
-    created_by = models.ForeignKey(
+    label: models.CharField[str, str] = models.CharField(
+        max_length=255, blank=True, default=""
+    )
+    encrypted_key: models.TextField[str, str] = models.TextField()
+    key_suffix: models.CharField[str, str] = models.CharField(max_length=5)
+    fingerprint: models.CharField[str, str] = models.CharField(max_length=64)
+    seats: models.PositiveIntegerField[int, int] = models.PositiveIntegerField(
+        default=1
+    )
+    created_by: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="+",
     )
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_by_id: int | None
+    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
+        auto_now_add=True
+    )
 
     class Meta:
         db_table = "licensing_windows_product_key"
@@ -128,8 +161,10 @@ class WindowsProductKey(models.Model):
 class WindowsUserLicense(models.Model):
     """An organization member licensed for Windows (per-user model)."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(
+    id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
+        primary_key=True, default=uuid.uuid4, editable=False
+    )
+    organization: models.ForeignKey[Organization] = models.ForeignKey(
         "organizations.Organization",
         on_delete=models.CASCADE,
         related_name="windows_user_licenses",
@@ -141,14 +176,17 @@ class WindowsUserLicense(models.Model):
         related_name="windows_user_licenses",
     )
     user_id: int
-    created_by = models.ForeignKey(
+    created_by: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="+",
     )
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_by_id: int | None
+    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
+        auto_now_add=True
+    )
 
     class Meta:
         db_table = "licensing_windows_user_license"
@@ -166,14 +204,16 @@ class WindowsUserLicense(models.Model):
 class WindowsWorkspaceLicense(models.Model):
     """The license a Windows workspace holds; seats used = rows per key."""
 
-    workspace = models.OneToOneField(
+    workspace: models.OneToOneField[LicensedWorkspace] = models.OneToOneField(
         "runners.Workspace",
         on_delete=models.CASCADE,
         primary_key=True,
         related_name="windows_license",
     )
     workspace_id: uuid.UUID
-    kind = models.CharField(max_length=20, choices=WindowsLicenseKind.choices)
+    kind: models.CharField[str, str] = models.CharField(
+        max_length=20, choices=WindowsLicenseKind.choices
+    )
     # RESTRICT: a key with assigned seats cannot be deleted on its own, but an
     # organization teardown that also deletes the workspaces may remove both.
     product_key: models.ForeignKey[WindowsProductKey | None] = models.ForeignKey(
@@ -184,15 +224,23 @@ class WindowsWorkspaceLicense(models.Model):
         related_name="assignments",
     )
     product_key_id: uuid.UUID | None
-    activation_status = models.CharField(
+    activation_status: models.CharField[str, str] = models.CharField(
         max_length=20,
         choices=WindowsActivationStatus.choices,
         default=WindowsActivationStatus.PENDING,
     )
-    activation_code = models.CharField(max_length=32, blank=True, default="")
-    checked_at = models.DateTimeField(null=True, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    activation_code: models.CharField[str, str] = models.CharField(
+        max_length=32, blank=True, default=""
+    )
+    checked_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(null=True, blank=True)
+    )
+    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
+        auto_now_add=True
+    )
+    updated_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
+        auto_now=True
+    )
 
     class Meta:
         db_table = "licensing_windows_workspace_license"
