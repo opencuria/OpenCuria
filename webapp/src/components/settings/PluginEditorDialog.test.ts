@@ -18,9 +18,10 @@ import { authMock, pluginStoreMock } from './PluginEditorDialog.stores.fixtures'
 import { buildMcpToolPolicy } from '@opencuria/chat-core/plugins.fixtures'
 import { nth, present } from '@/components/queries.fixtures'
 
-vi.mock('vue-sonner', () => ({
-  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
-}))
+vi.mock(
+  'vue-sonner',
+  async () => (await import('@/components/chat/composerModules.fixtures')).sonnerModule,
+)
 vi.mock('@/stores/plugins', () => import('./PluginEditorDialog.stores.fixtures'))
 vi.mock('@/stores/auth', () => import('./PluginEditorDialog.stores.fixtures'))
 vi.mock('@/stores/credentials', () => import('./PluginEditorDialog.stores.fixtures'))

@@ -22,27 +22,11 @@ import { nth } from '@/components/queries.fixtures'
 
 vi.mock('@/services/workspaceFiles', () => import('@/services/workspaceFiles.fixtures'))
 
-vi.mock('vue-sonner', () => ({
-  toast: {
-    success: vi.fn(),
-    error: vi.fn(),
-    warning: vi.fn(),
-    info: vi.fn(),
-  },
-}))
+vi.mock('vue-sonner', async () => (await import('./composerModules.fixtures')).sonnerModule)
 
-vi.mock('@/services/harness.api', async () => {
-  const actual =
-    await vi.importActual<typeof import('@/services/harness.api')>('@/services/harness.api')
-  return {
-    ...actual,
-    listEngineModels: vi.fn(),
-    listHarnessEngines: vi.fn(),
-    listAgentConfigs: vi.fn(),
-    listRecentModels: vi.fn().mockResolvedValue([]),
-    saveRecentModel: vi.fn(),
-  }
-})
+vi.mock('@/services/harness.api', async () =>
+  (await import('./composerModules.fixtures')).harnessApiModule(),
+)
 
 describe('HarnessChatInput model selection', () => {
   beforeEach(setupComposer)

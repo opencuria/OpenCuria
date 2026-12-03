@@ -7,26 +7,11 @@ import { makeProcess } from './processes.fixtures'
 import * as workspacesApi from '@/services/workspaces.api'
 import { toast } from 'vue-sonner'
 
-vi.mock('vue-sonner', () => ({
-  toast: {
-    success: vi.fn(),
-    error: vi.fn(),
-    warning: vi.fn(),
-    info: vi.fn(),
-  },
-}))
+vi.mock('vue-sonner', async () => (await import('./processes.fixtures')).sonnerModule)
 
-vi.mock('@/services/workspaces.api', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/services/workspaces.api')>()
-  return {
-    ...actual,
-    listProcesses: vi.fn(),
-    listLiveProcesses: vi.fn(),
-    stopProcess: vi.fn(),
-    restartProcess: vi.fn(),
-    deleteProcess: vi.fn(),
-  }
-})
+vi.mock('@/services/workspaces.api', async () =>
+  (await import('./processes.fixtures')).workspacesApiModule(),
+)
 
 describe('processes store', () => {
   beforeEach(() => {

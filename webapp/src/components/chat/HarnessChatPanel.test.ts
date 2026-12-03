@@ -19,39 +19,13 @@ import { present } from '@/components/queries.fixtures'
 
 enableAutoUnmount(afterEach)
 
-vi.mock('@/services/socket', () => ({
-  subscribeToWorkspace: vi.fn(() => () => undefined),
-  unsubscribeFromWorkspace: vi.fn(),
-  onEvent: vi.fn(() => () => undefined),
-  onReconnect: vi.fn(() => () => undefined),
-}))
+vi.mock('@/services/socket', async () => (await import('./chatPanelModules.fixtures')).socketModule)
 
-vi.mock('@/services/harness.api', async () => {
-  const actual =
-    await vi.importActual<typeof import('@/services/harness.api')>('@/services/harness.api')
-  return {
-    ...actual,
-    listHarnessSessions: vi.fn().mockResolvedValue([]),
-    listHarnessParts: vi.fn().mockResolvedValue({ session: {}, messages: [] }),
-    listHarnessTodos: vi.fn().mockResolvedValue([]),
-    getProviderConfig: vi.fn().mockResolvedValue({
-      small_model: 'model-small',
-      small_effort: '',
-    }),
-    listEngineModels: vi.fn().mockResolvedValue([]),
-    listRecentModels: vi.fn().mockResolvedValue([]),
-    saveRecentModel: vi.fn(),
-    markHarnessSessionRead: vi.fn().mockResolvedValue(undefined),
-    dismissHarnessNotice: vi.fn().mockResolvedValue(undefined),
-  }
-})
+vi.mock('@/services/harness.api', async () =>
+  (await import('./chatPanelModules.fixtures')).harnessApiModule(),
+)
 
-vi.mock('@/stores/skills', () => ({
-  useSkillStore: () => ({
-    skills: [],
-    fetchSkills: vi.fn().mockResolvedValue(undefined),
-  }),
-}))
+vi.mock('@/stores/skills', async () => (await import('./chatPanelModules.fixtures')).skillsModule)
 
 describe('HarnessChatPanel route navigation', () => {
   let router: ReturnType<typeof createRouter>
