@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from typing_extensions import override
 
+from apps.harness.access.base import ProcessProfile, WorkspaceByteStream
 from apps.harness.engines.claude.runtime_state import (
     _SAFE_WRITE_SCRIPT,
     MAX_MANAGED_FILE_BYTES,
@@ -17,54 +19,63 @@ from apps.harness.engines.claude.runtime_state import (
     ClaudeRuntimeState,
     validate_claude_skills,
 )
+from apps.harness.tests.fakes import FakeAccessor
 
 
-class _LocalProcessStream:
+class _LocalProcessStream(WorkspaceByteStream):
     """Execute exactly the secret-free managed scripts on the host filesystem."""
 
     def __init__(self, process: asyncio.subprocess.Process) -> None:
+        super().__init__("managed-state-test", "local")
         self.process = process
 
+    @override
     async def send(self, data: bytes) -> None:
         assert self.process.stdin is not None
         self.process.stdin.write(data)
         await self.process.stdin.drain()
 
+    @override
     async def send_eof(self) -> None:
         if self.process.stdin is not None and not self.process.stdin.is_closing():
             self.process.stdin.close()
             await self.process.stdin.wait_closed()
 
+    @override
     async def receive(self) -> bytes:
         assert self.process.stdout is not None
         return await self.process.stdout.read(64 * 1024)
 
-    async def wait_closed(self) -> int:
+    @override
+    async def wait_closed(self) -> int | None:
         return await self.process.wait()
 
+    @override
     async def aclose(self) -> None:
         if self.process.returncode is None:
             self.process.kill()
             await self.process.wait()
 
 
-class _LocalAccessor:
+class _LocalAccessor(FakeAccessor):
     """Minimal accessor driving the real no-follow scripts against tmp_path."""
 
-    workspace_id = "managed-state-test"
-
     def __init__(self) -> None:
+        super().__init__("managed-state-test")
         self.commands: list[list[str]] = []
         self.environments: list[dict[str, str] | None] = []
 
+    @override
     async def open_process(
         self,
         command: list[str],
         workdir: str = "/workspace",
         env: dict[str, str] | None = None,
         timeout: float | None = None,
-    ) -> _LocalProcessStream:
-        del workdir, timeout
+        *,
+        owner: dict[str, str] | None = None,
+        process_profile: ProcessProfile | None = None,
+    ) -> WorkspaceByteStream:
         self.commands.append(list(command))
         self.environments.append(env)
         process = await asyncio.create_subprocess_exec(
@@ -147,13 +158,17 @@ class _DirectoryFchmodDeniedAccessor(_LocalAccessor):
         super().__init__()
         self.shim = _DIRECTORY_FCHMOD_DENIED.replace("PLATFORM", repr(platform))
 
+    @override
     async def open_process(
         self,
         command: list[str],
         workdir: str = "/workspace",
         env: dict[str, str] | None = None,
         timeout: float | None = None,
-    ) -> _LocalProcessStream:
+        *,
+        owner: dict[str, str] | None = None,
+        process_profile: ProcessProfile | None = None,
+    ) -> WorkspaceByteStream:
         python, flag, script, *args = command
         assert (python, flag) == ("python3", "-c")
         return await super().open_process(
@@ -358,6 +373,6 @@ def test_cli_environment_limits_credentials_and_disables_unscoped_forks(
     assert environment["ANTHROPIC_API_KEY"] == "not-a-real-secret"
     assert "HOME" not in environment
     assert "PATH" not in environment
-    state.auth_env = {"HOME": "/tmp"}
+    state.auth_env = {"HOME": "/home/agent"}
     with pytest.raises(ValueError, match="blocked"):
         state.cli_environment(str(tmp_path / "managed/session/config"))

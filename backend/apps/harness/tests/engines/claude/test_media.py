@@ -2,20 +2,17 @@
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import json
 import uuid
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from mcp.server.lowlevel.server import request_ctx
 from pydantic import BaseModel
+from typing_extensions import override
 
 from apps.harness.access.file_types import FileContent
-from apps.harness.agents.definitions import get_agent
 from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.events import StepState
 from apps.harness.engines.claude.materializer import decode_pdf_attachment
@@ -27,19 +24,19 @@ from apps.harness.engines.claude.message_projection import (
 from apps.harness.media.context import build_user_content
 from apps.harness.media.formats import data_url_block
 from apps.harness.providers.base import LLMMessage
+from apps.harness.tests.engines.claude.support import bridge_case, call_sdk_handler
 from apps.harness.tests.fakes import TINY_PNG, make_image
+from apps.harness.tests.fakes import FakeAccessor as WorkspaceFake
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
 
 
-class MediaAccessor:
+class MediaAccessor(WorkspaceFake):
     """Workspace fake that keeps file I/O behind accessor methods."""
 
-    workspace_id = str(uuid.uuid4())
-
     def __init__(self, root: Path) -> None:
+        super().__init__(str(uuid.uuid4()))
         self.root = root
-        self.files: dict[str, bytes] = {}
         self.reads: list[tuple[str, int | None]] = []
         self.writes: list[tuple[str, bytes, int]] = []
 
@@ -50,6 +47,7 @@ class MediaAccessor:
             return self.root / path.removeprefix("/workspace/")
         raise ValueError("path outside fixture workspace")
 
+    @override
     async def read_file(self, path: str, max_size: int | None = None) -> FileContent:
         self.reads.append((path, max_size))
         if path not in self.files:
@@ -65,12 +63,14 @@ class MediaAccessor:
             mime="application/octet-stream",
         )
 
+    @override
     async def read_file_no_follow(
         self, path: str, max_size: int | None = None
     ) -> FileContent:
         """The fixture stores only plain bytes, with no filesystem aliases."""
         return await self.read_file(path, max_size=max_size)
 
+    @override
     async def write_file(self, path: str, content: bytes, mode: int = 0o644) -> None:
         target = self._path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -292,8 +292,8 @@ async def test_native_write_diff_is_bounded_and_emitted_only_for_successful_chan
 async def test_native_diff_skips_large_binary_and_out_of_workspace_files(
     tmp_path: Path,
 ) -> None:
-    tracker = NativeFileChangeTracker(MediaAccessor(tmp_path))
-    accessor = tracker.accessor
+    accessor = MediaAccessor(tmp_path)
+    tracker = NativeFileChangeTracker(accessor)
     accessor.files["/workspace/large.txt"] = b"x" * (MAX_NATIVE_FILE_SNAPSHOT_BYTES + 1)
     assert (
         await tracker.capture_before("Write", {"file_path": "/workspace/large.txt"})
@@ -305,7 +305,26 @@ async def test_native_diff_skips_large_binary_and_out_of_workspace_files(
         is None
     )
     assert (
-        await tracker.capture_before("Write", {"file_path": "/tmp/outside.txt"}) is None
+        await tracker.capture_before("Write", {"file_path": "/srv/outside.txt"}) is None
+    )
+
+
+_PDF_BYTES = b"%PDF-1.4\nfixture"
+_PDF_ATTACHMENT = {
+    "mime": "application/pdf",
+    "url": "data:application/pdf;base64," + base64.b64encode(_PDF_BYTES).decode(),
+    "filename": "../../private.pdf",
+}
+_VALID_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAACXBIWXMAAAABAAAA"
+    "AQBPJcTWAAAAKUlEQVR4nO3NsQkAAAzDsPz/c6FPJJvAs5VLpm3vAAAAAAAAAAAAoNgDp+T0"
+    "Ltwd/VwAAAAASUVORK5CYII="
+)
+
+
+def _managed_root() -> str:
+    return "/workspace/.opencuria/harness/claude/" + ClaudeEngine._bounded_session_dir(
+        "test"
     )
 
 
@@ -313,21 +332,15 @@ async def test_mcp_image_result_uses_sdk_image_block_and_pdf_stages_privately(
     tmp_path: Path,
 ) -> None:
     accessor = MediaAccessor(tmp_path)
-    directory = ClaudeEngine._bounded_session_dir("test")
-    root = f"/workspace/.opencuria/harness/claude/{directory}"
-    image_bytes, pdf_bytes = b"\x89PNG\r\n\x1a\nimage", b"%PDF-1.4\nfixture"
+    root = _managed_root()
+    image_bytes = b"\x89PNG\r\n\x1a\nimage"
     attachments = [
         {
             "mime": "image/png",
             "url": _png_data_url(image_bytes),
             "filename": "screen.png",
         },
-        {
-            "mime": "application/pdf",
-            "url": "data:application/pdf;base64,"
-            + base64.b64encode(pdf_bytes).decode(),
-            "filename": "../../private.pdf",
-        },
+        _PDF_ATTACHMENT,
     ]
 
     async def ensure(path: str) -> None:
@@ -344,39 +357,32 @@ async def test_mcp_image_result_uses_sdk_image_block_and_pdf_stages_privately(
     assert staged_path.startswith(root + "/config/attachments/")
     assert staged_path.endswith(".pdf")
     assert "private.pdf" not in staged_path
-    assert accessor.files[staged_path] == pdf_bytes
+    assert accessor.files[staged_path] == _PDF_BYTES
     assert next(row for row in accessor.writes if row[0] == staged_path)[2] == 0o600
 
-    valid_image = base64.b64decode(
-        "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAACXBIWXMAAAABAAAA"
-        "AQBPJcTWAAAAKUlEQVR4nO3NsQkAAAzDsPz/c6FPJJvAs5VLpm3vAAAAAAAAAAAAoNgDp+T0"
-        "Ltwd/VwAAAAASUVORK5CYII="
-    )
-    live_attachments = [
-        {
-            "mime": "image/png",
-            "url": _png_data_url(valid_image),
-            "filename": "screen.png",
-        },
-        attachments[1],
-    ]
+
+async def test_mcp_handler_returns_live_image_and_staged_pdf_notice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An approved MCP call's attachments reach the CLI as image and text."""
+    accessor = MediaAccessor(tmp_path)
     registry = ToolRegistry()
-    pdf_tool = FakeWriteTool(live_attachments)
-    registry.register(pdf_tool)
-    engine = ClaudeEngine(tools=registry, accessor=accessor)
-    engine._managed_root = root
-    engine._options = SimpleNamespace(
-        session_id="test",
-        workspace_id=accessor.workspace_id,
-        depth=0,
-        max_depth=2,
-        on_question=None,
-        question_timeout=None,
-        run_subagent=None,
+    pdf_tool = FakeWriteTool(
+        [
+            {
+                "mime": "image/png",
+                "url": _png_data_url(_VALID_PNG),
+                "filename": "screen.png",
+            },
+            _PDF_ATTACHMENT,
+        ]
     )
-    engine._agent = get_agent("build")
+    registry.register(pdf_tool)
+    engine, bridge, _options, _events = bridge_case(accessor, registry=registry)
+    engine._managed_root = _managed_root()
     engine._model, engine.cwd = "sonnet", "/workspace"
-    engine.tool_arguments["approved-pdf-call"] = {"label": "pdf"}
+    arguments = {"label": "pdf"}
+    engine.tool_arguments["approved-pdf-call"] = arguments
     engine.tool_events["approved-pdf-call"] = {
         "permission_decision": "allow",
         "agent_name": "build",
@@ -385,59 +391,27 @@ async def test_mcp_image_result_uses_sdk_image_block_and_pdf_stages_privately(
         "tool": pdf_tool.name,
         "source_tool": f"mcp__opencuria__{pdf_tool.name}",
         "title": "PDF fixture",
-        "event_arguments": {"label": "pdf"},
+        "event_arguments": arguments,
         "step": 1,
         "parent_tool_use_id": None,
     }
-
-    class _Bridge:
-        def __init__(self) -> None:
-            self.calls = {("approved-pdf-call", pdf_tool.name, '{"label": "pdf"}')}
-
-        async def take_mcp_call(
-            self, name: str, args: dict[str, Any], *, preferred_call_id: str = ""
-        ) -> str | None:
-            key = (preferred_call_id, name, json.dumps(args, sort_keys=True))
-            if key not in self.calls:
-                return None
-            self.calls.remove(key)
-            return preferred_call_id
-
-    engine._bridge = _Bridge()
+    bridge.queue_mcp_call(pdf_tool.name, arguments, "approved-pdf-call")
     engine.wire_to_registry = {pdf_tool.name: pdf_tool.name}
-    handler = engine._mcp_handler(pdf_tool.name)
 
-    class _ReadyAccessor(MediaAccessor):
-        async def exec_wait(self, *_args: Any, **_kwargs: Any) -> SimpleNamespace:
-            return SimpleNamespace(exit_code=0, stdout="", stderr="")
+    async def no_mkdir(_path: str) -> None:
+        return None
 
-        async def write_file(
-            self, path: str, content: bytes, mode: int = 0o644
-        ) -> None:
-            self.files[path] = bytes(content)
-            self.writes.append((path, bytes(content), mode))
-
-    engine.accessor = _ReadyAccessor(tmp_path)
-    engine.accessor.files.update(accessor.files)
-    engine._runtime_state.ensure_managed_dir = lambda _path: asyncio.sleep(0)
-    engine._native_file_change_tracker = NativeFileChangeTracker(engine.accessor)
-
-    class _Context:
-        class _Meta:
-            model_extra = {"claudecode/toolUseId": "approved-pdf-call"}
-
-        meta = _Meta()
-
-    request = SimpleNamespace(meta=_Context.meta)
-    token = request_ctx.set(SimpleNamespace(meta=request.meta))
-    try:
-        response = await handler({"label": "pdf"})
-    finally:
-        request_ctx.reset(token)
+    monkeypatch.setattr(engine._runtime_state, "ensure_managed_dir", no_mkdir)
+    response = await call_sdk_handler(
+        engine._mcp_handler(pdf_tool.name),
+        pdf_tool.name,
+        arguments,
+        "approved-pdf-call",
+    )
     assert response["is_error"] is False
     assert {item.get("type") for item in response["content"]} == {"text", "image"}
     assert any(
-        item.get("data") == base64.b64encode(valid_image).decode()
+        item.get("data") == base64.b64encode(_VALID_PNG).decode()
         for item in response["content"]
     )
 

@@ -24,8 +24,10 @@ from apps.harness.sessions.conversations import ConversationService
 from apps.harness.tests.engines.claude.fake_service import (
     FakeClaudeEngine,
     claude_service,
+    finished_run,
     new_claude_session,
     personal_skill,
+    run_task,
 )
 from apps.harness.tests.fakes import FakeAccessor
 from apps.runners.tests.factories import create_workspace
@@ -45,7 +47,7 @@ async def test_closing_run_blocks_mutations_until_runner_release(harness_workspa
         organization_id=session.organization_id,
         user_id=harness_workspace.created_by_id,
     )
-    await service.run_registry.get_task(str(session.id))
+    await finished_run(service, session)
     attempt = HarnessRunRepository.model.objects.get(assistant_message=assistant)
     assert attempt.status == "closing"
 
@@ -123,7 +125,7 @@ async def test_claude_run_uses_persisted_always_allowlist(harness_workspace):
         organization_id=session.organization_id,
         user_id=harness_workspace.created_by_id,
     )
-    await service.run_registry.get_task(str(session.id))
+    await finished_run(service, session)
 
     assert assistant.finish == "stop"
     assert PermissionAllowlist.objects.filter(
@@ -176,7 +178,7 @@ async def test_claude_run_still_requests_nonmatching_allowlist_action(
     await service.interactions.resolve_permission(
         session=session, request_id=request.id, response="once"
     )
-    await service.run_registry.get_task(str(session.id))
+    await finished_run(service, session)
     assert PermissionRequest.objects.filter(session_id=session.id).count() == 1
 
 
@@ -195,7 +197,7 @@ async def test_claude_edit_preflights_inherited_skill_before_deleting_suffix(
             organization_id=session.organization_id,
             user_id=harness_workspace.created_by_id,
         )
-        await service.run_registry.get_task(str(session.id))
+        await finished_run(service, session)
 
     messages_before = HarnessMessageRepository.list_for_session(session.id)
     transcript_id_before = session.external_session_id
@@ -241,7 +243,7 @@ async def test_claude_run_persists_engine_binding_and_secret_free_result(
         workspace_id=str(session.workspace_id),
         user_id=harness_workspace.created_by_id,
     )
-    await service.run_registry.get_task(str(session.id))
+    await finished_run(service, session)
 
     await asyncio.to_thread(assistant.refresh_from_db)
     await asyncio.to_thread(session.refresh_from_db)
@@ -274,7 +276,7 @@ async def test_claude_fork_and_edit_never_resume_stale_cli_suffix(
         organization_id=session.organization_id,
         user_id=harness_workspace.created_by_id,
     )
-    await service.run_registry.get_task(str(session.id))
+    await finished_run(service, session)
     first_assistant.refresh_from_db()
     user_message = HarnessMessageRepository.list_for_session(session.id)[0]
     original_external_id = session.external_session_id
@@ -298,7 +300,7 @@ async def test_claude_fork_and_edit_never_resume_stale_cli_suffix(
         workspace_id=str(session.workspace_id),
         user_id=harness_workspace.created_by_id,
     )
-    await service.run_registry.get_task(str(session.id))
+    await finished_run(service, session)
     session.refresh_from_db()
     assert session.external_session_id != original_external_id
     assert registry.created[-1][1]["external_session_id"] == ""
@@ -321,7 +323,7 @@ async def test_claude_closing_callbacks_still_finalize_success_and_error(
         organization_id=session.organization_id,
         user_id=harness_workspace.created_by_id,
     )
-    await service.run_registry.get_task(str(session.id))
+    await finished_run(service, session)
     assistant.refresh_from_db()
     session.refresh_from_db()
     row = HarnessRunRepository.model.objects.get(assistant_message=assistant)
@@ -360,9 +362,9 @@ async def test_claude_closing_callbacks_still_finalize_success_and_error(
         failed_session,
         "closing error",
         organization_id=failed_session.organization_id,
-        user_id=second_workspace.created_by_id,
+        user_id=user.id,
     )
-    await failed_service.run_registry.get_task(str(failed_session.id))
+    await finished_run(failed_service, failed_session)
     failed_assistant.refresh_from_db()
     failed_session.refresh_from_db()
     failed_row = HarnessRunRepository.model.objects.get(
@@ -385,7 +387,7 @@ async def test_claude_unconfirmed_cleanup_retains_run_admission(harness_workspac
         organization_id=session.organization_id,
         user_id=harness_workspace.created_by_id,
     )
-    await service.run_registry.get_task(str(session.id))
+    await finished_run(service, session)
 
     row = HarnessRunRepository.model.objects.get(assistant_message=assistant)
     assistant.refresh_from_db()
@@ -435,7 +437,7 @@ async def test_claude_transcript_error_surfaces_safe_recovery_action(
         organization_id=session.organization_id,
         user_id=harness_workspace.created_by_id,
     )
-    await service.run_registry.get_task(str(session.id))
+    await finished_run(service, session)
 
     assistant.refresh_from_db()
     assert assistant.finish == "error"
@@ -459,7 +461,7 @@ async def test_claude_engine_error_is_generic_in_message_and_terminal_attempt(
         organization_id=session.organization_id,
         user_id=harness_workspace.created_by_id,
     )
-    await service.run_registry.get_task(str(session.id))
+    await finished_run(service, session)
 
     assistant.refresh_from_db()
     assert assistant.finish == "error"
@@ -482,7 +484,7 @@ async def test_claude_abort_finishes_attempt_and_child_projection(harness_worksp
         organization_id=session.organization_id,
         user_id=harness_workspace.created_by_id,
     )
-    await service.run_registry.get_task(str(session.id))
+    await finished_run(service, session)
 
     child = HarnessSession.objects.get(parent_id=session.id)
     child_assistant = HarnessMessage.objects.filter(
@@ -519,7 +521,7 @@ async def test_claude_run_hands_the_steering_channel_to_the_engine(
     entry = await service.steer_run(
         session, "also add tests", user_id=harness_workspace.created_by_id
     )
-    await service.run_registry.get_task(str(session.id))
+    await finished_run(service, session)
 
     parts = list(
         HarnessPart.objects.filter(message__session_id=session.id).order_by(
@@ -555,7 +557,7 @@ async def test_account_revocation_stops_claude_owner_and_releases_attempt(
     assistant = await service.start_run(
         session, "wait", user_id=harness_workspace.created_by_id
     )
-    owner = service.run_registry.get_task(str(session.id))
+    owner = run_task(service, session)
     # Account revocation must target a live, bound owner, not engine construction.
     await asyncio.wait_for(registry.ready.wait(), timeout=10)
     assert registry.created
@@ -606,7 +608,7 @@ async def test_claude_followup_resolves_new_active_account_without_losing_resume
         payload={"label": "Second", "auth_type": "api_token", "token": "second-token"},
     )
     await service.start_run(session, "first", user_id=harness_workspace.created_by_id)
-    await service.run_registry.get_task(str(session.id))
+    await finished_run(service, session)
     session.refresh_from_db()
     resume = session.external_session_id
     assert resume
@@ -617,7 +619,7 @@ async def test_claude_followup_resolves_new_active_account_without_losing_resume
         second.id,
     )
     await service.start_run(session, "second", user_id=harness_workspace.created_by_id)
-    await service.run_registry.get_task(str(session.id))
+    await finished_run(service, session)
     assert registry.created[0][1]["auth_env"] == {
         "ANTHROPIC_API_KEY": "test-claude-token"
     }
@@ -662,7 +664,7 @@ async def test_late_claude_steer_uses_a_new_provider_turn_after_settlement(
     first = await service.start_run(
         session, "first", user_id=harness_workspace.created_by_id
     )
-    owner = service.run_registry.get_task(str(session.id))
+    owner = run_task(service, session)
     await asyncio.wait_for(feed_ended.wait(), timeout=10)
     first_turn = ProviderTurn.objects.get(assistant_message_id=first.id)
     accounts.select_account(

@@ -9,6 +9,7 @@ from typing import Any
 from apps.harness.engines.claude.errors import ClaudeTranscriptError
 from apps.harness.engines.connections import AuthConfiguration
 from apps.harness.engines.runs import HarnessRunService
+from apps.harness.models.sessions import HarnessSession
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import Usage
 from apps.harness.services import HarnessService
@@ -105,7 +106,9 @@ class FakeClaudeEngine:
         assert permission_decision(decision) == "allow"
 
         async def handle(raw_message: dict[str, Any]) -> None:
-            await engine.handle_message(parse_message(raw_message))
+            message = parse_message(raw_message)
+            assert message is not None
+            await engine.handle_message(message)
 
         await handle(
             {
@@ -174,7 +177,8 @@ class FakeClaudeEngine:
             }
         )
 
-    async def run(self, prompt, agent, model, mode, opts):
+    async def _preflight(self, opts) -> None:
+        """Ask for media reads or edit approval before the run, by behavior."""
         if self.behavior == "media_read":
             allowed = await opts.authorize_file_read("/workspace/images/approved.png")
             assert allowed is True
@@ -192,6 +196,9 @@ class FakeClaudeEngine:
                 key="permission",
             )
             assert response in {"once", "reject"}
+
+    async def run(self, prompt, agent, model, mode, opts):
+        await self._preflight(opts)
         lease = {"lease_id": str(uuid.uuid4()), "epoch": "epoch-test"}
         external_id = self.kwargs.get("external_session_id") or str(uuid.uuid4())
         try:
@@ -310,7 +317,7 @@ def claude_service(
     service = HarnessService(
         emit=emit,
         permissions=permissions,
-        accessor_factory=lambda workspace_id: fake_accessor_factory(workspace_id),
+        accessor_factory=fake_accessor_factory,
         engine_registry=registry,
         engine_connections=connections,
         run_service=HarnessRunService(),
@@ -359,3 +366,15 @@ async def new_claude_session(
         connection_id=account.id,
         user_id=harness_workspace.created_by_id,
     )
+
+
+def run_task(service: HarnessService, session: HarnessSession) -> asyncio.Task[Any]:
+    """Return the live run task of *session*."""
+    task = service.run_registry.get_task(str(session.id))
+    assert task is not None
+    return task
+
+
+async def finished_run(service: HarnessService, session: HarnessSession) -> None:
+    """Wait until the run of *session* finished."""
+    await run_task(service, session)

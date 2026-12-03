@@ -6,11 +6,14 @@ from typing import Any
 
 from claude_agent_sdk._internal.message_parser import parse_message
 
+from apps.harness.tests.fakes import FakeAccessor as WorkspaceFake
 
-class FakeAccessor:
+
+class FakeAccessor(WorkspaceFake):
     """Minimal accessor for engine event tests."""
 
-    workspace_id = "workspace"
+    def __init__(self) -> None:
+        super().__init__("workspace")
 
 
 def stream_event(event: dict[str, Any], *, parent: str | None = None):

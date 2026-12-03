@@ -6,54 +6,74 @@ import asyncio
 from typing import Any
 
 import pytest
+from typing_extensions import override
 
-from apps.harness.access.base import WorkspaceByteStream
+from apps.harness.access.base import ProcessProfile, WorkspaceByteStream
+from apps.harness.access.guest import LINUX_GUEST, GuestPlatform
 from apps.harness.engines.claude.transport import ClaudeWorkspaceTransport
+from apps.harness.tests.fakes import FakeAccessor as WorkspaceFake
 
 
-class FakeStream:
+class FakeStream(WorkspaceByteStream):
     """Tiny fake byte stream recording exactly the remote interactions."""
 
     def __init__(self, chunks: list[bytes], exit_code: int | None = 0) -> None:
+        super().__init__("workspace", "stream")
         self.chunks = list(chunks)
         self.exit_code = exit_code
         self.sent: list[bytes] = []
         self.eof = 0
         self.closed = 0
 
+    @override
     async def receive(self) -> bytes:
         await asyncio.sleep(0)
         return self.chunks.pop(0) if self.chunks else b""
 
+    @override
     async def send(self, data: bytes) -> None:
         self.sent.append(data)
 
+    @override
     async def send_eof(self) -> None:
         self.eof += 1
 
+    @override
     async def wait_closed(self) -> int | None:
         return self.exit_code
 
+    @override
     async def aclose(self) -> None:
         self.closed += 1
 
 
-class FakeAccessor:
+class FakeAccessor(WorkspaceFake):
     """Accessor seam for remote stream opening."""
 
-    workspace_id = "workspace"
-
-    def __init__(self, stream: FakeStream) -> None:
+    def __init__(self, stream: FakeStream, guest: GuestPlatform = LINUX_GUEST) -> None:
+        super().__init__("workspace")
         self.stream = stream
-        self.opened: dict[str, Any] | None = None
+        self.guest = guest
+        self.opened: dict[str, Any] = {}
 
-    async def open_process(self, command, workdir, env, timeout=None, **kwargs):
+    @override
+    async def open_process(
+        self,
+        command: list[str],
+        workdir: str = "/workspace",
+        env: dict[str, str] | None = None,
+        timeout: float | None = None,
+        *,
+        owner: dict[str, str] | None = None,
+        process_profile: ProcessProfile | None = None,
+    ) -> WorkspaceByteStream:
         self.opened = {
             "command": command,
             "workdir": workdir,
             "env": env,
             "timeout": timeout,
-            **kwargs,
+            **({"owner": owner} if owner is not None else {}),
+            **({"process_profile": process_profile} if process_profile else {}),
         }
         return self.stream
 
@@ -144,8 +164,7 @@ async def test_transport_maps_windows_mirror_paths_for_the_sdk() -> None:
         {"type": "assistant", "filePath": "C:\\workspace\\a.py"},
     ]
     wire = b"".join(_json.dumps(frame).encode() + b"\n" for frame in frames)
-    accessor = FakeAccessor(FakeStream([wire]))
-    accessor.guest = WINDOWS_GUEST
+    accessor = FakeAccessor(FakeStream([wire]), WINDOWS_GUEST)
     transport = ClaudeWorkspaceTransport(
         accessor, ["/claude"], cwd="/workspace", env={"CLAUDE_CONFIG_DIR": config}
     )
