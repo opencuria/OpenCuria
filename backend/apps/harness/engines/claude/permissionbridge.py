@@ -5,7 +5,17 @@ from __future__ import annotations
 import asyncio
 import json
 from collections import defaultdict, deque
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
+
+from claude_agent_sdk import (
+    PermissionResult,
+    PermissionResultAllow,
+    PermissionResultDeny,
+    ToolPermissionContext,
+)
+from claude_agent_sdk.types import SyncHookJSONOutput
 
 from apps.harness.access.guest import guest_of
 from apps.harness.agents.definitions import (
@@ -27,7 +37,72 @@ from .policy import (
     registry_tool_identity,
     tool_identity,
 )
-from .servers import managed_wire_name
+from .ports import ClaudeEnginePort, SubagentIdentities
+from .servers import claude_code_call_id, managed_wire_name, mcp_request_metadata
+
+#: How long a managed MCP call waits for the user's approval of its hook.
+MCP_APPROVAL_WAIT_SECONDS = 15.0
+#: Answers of the permission callback that approve a call.
+_APPROVALS = frozenset({"once", "always", "allow", "approved", "yes"})
+#: Native tools a read-only explore agent may never run.
+_EXPLORE_DENIED = frozenset({"Write", "Edit", "NotebookEdit"})
+_NO_NATIVE_HOOK = "Native permission request has no matching OpenCuria hook"
+_UNMAPPED_SUBAGENT = "Unmapped Claude subagent identity"
+
+
+@dataclass(frozen=True)
+class ToolPolicy:
+    """The registry, rules and agent scope a run's tool calls are judged by."""
+
+    tools: ToolRegistry
+    evaluator: PermissionEvaluator
+    agent: AgentDefinition
+    mode: str
+    max_depth: int
+
+
+@dataclass(frozen=True)
+class _PermissionRequest:
+    """One ``can_use_tool`` callback matched to its PreToolUse hook state."""
+
+    source_name: str
+    arguments: dict[str, Any]
+    call_id: str
+    is_mcp: bool
+    #: Registry tool of a managed MCP call ("" for native tools).
+    registry_name: str
+    #: The hook's event state of the call ({} when the hook never saw it).
+    state: dict[str, Any]
+
+    @property
+    def policy_source(self) -> str:
+        """Return the name OpenCuria policy evaluates."""
+        return self.registry_name if self.is_mcp else self.source_name
+
+    @property
+    def native_edit(self) -> bool:
+        """Return whether this is a native file edit that needs a snapshot."""
+        return not self.is_mcp and self.source_name in {"Write", "Edit"}
+
+
+@dataclass(frozen=True)
+class _CallScope:
+    """The agent a permission request runs under."""
+
+    parent_id: str | None
+    agent: AgentDefinition
+    depth: int
+
+
+@dataclass
+class _Verdict:
+    """Policy decision on a request and its redaction-safe labels."""
+
+    decision: str
+    tool: str
+    action: str
+    title: str
+    permission_action: str
 
 
 class PermissionBridge:
@@ -35,22 +110,14 @@ class PermissionBridge:
 
     def __init__(
         self,
+        policy: ToolPolicy,
         *,
-        tools: ToolRegistry,
-        evaluator: PermissionEvaluator,
         options: RunOptions,
-        agent: AgentDefinition,
-        mode: str,
-        max_depth: int,
-        engine: Any | None = None,
+        engine: ClaudeEnginePort | None = None,
     ) -> None:
-        self.tools, self.evaluator, self.options = tools, evaluator, options
-        self.agent, self.mode, self.max_depth, self.engine = (
-            agent,
-            mode,
-            max_depth,
-            engine,
-        )
+        self.tools, self.evaluator = policy.tools, policy.evaluator
+        self.agent, self.mode = policy.agent, policy.mode
+        self.max_depth, self.options, self.engine = policy.max_depth, options, engine
         self._mcp_calls: dict[tuple[str, str], deque[str]] = defaultdict(deque)
         self._queued_call_ids: set[str] = set()
         self._authorized_call_ids: set[str] = set()
@@ -128,11 +195,14 @@ class PermissionBridge:
         arguments: dict[str, Any],
         *,
         preferred_call_id: str = "",
-        timeout: float = 15.0,
     ) -> str | None:
-        """Wait for and consume one exact hook-approved MCP call."""
+        """Wait for and consume one exact hook-approved MCP call.
+
+        A call that still awaits the user's approval is waited for up to
+        :data:`MCP_APPROVAL_WAIT_SECONDS`.
+        """
         key = (tool_name, self.canonical_args(arguments))
-        deadline = asyncio.get_running_loop().time() + timeout
+        deadline = asyncio.get_running_loop().time() + MCP_APPROVAL_WAIT_SECONDS
         while True:
             async with self._mcp_lock:
                 pending = self._mcp_calls.get(key)
@@ -191,12 +261,10 @@ class PermissionBridge:
         depth: int = 0,
     ) -> tuple[str, str, str, str]:
         """Evaluate effective agent, permission rules and nesting depth."""
-        if self.engine is not None and not source_name.startswith("mcp__"):
-            arguments = self.engine.event_arguments(source_name, arguments)
+        engine = self.engine
+        if engine is not None and not source_name.startswith("mcp__"):
+            arguments = engine.event_arguments(source_name, arguments)
         raw_arguments = dict(arguments)
-        selected = (
-            sorted(self.engine.managed_skill_names) if self.engine is not None else []
-        )
         effective_agent = agent or self.agent
         result = decide_tool(
             source_name=source_name,
@@ -207,46 +275,47 @@ class PermissionBridge:
             mode=self.mode,
             depth=depth,
             max_depth=self.max_depth,
-            selected_skills=selected,
-            cwd=getattr(self.engine, "cwd", None),
-            guest=guest_of(getattr(self.engine, "accessor", None)),
+            selected_skills=(
+                sorted(engine.managed_skill_names) if engine is not None else []
+            ),
+            cwd=engine.cwd if engine is not None else None,
+            guest=guest_of(engine.accessor if engine is not None else None),
             # Workflow is a root-only tool of ultracode runs.
-            ultracode=bool(getattr(self.engine, "ultracode", False))
+            ultracode=engine is not None
+            and engine.ultracode
             and depth == self.options.depth,
         )
         if effective_agent.name == "explore":
-            if source_name in {"Task", "Agent"}:
-                result = (DENY, result[1], result[2], "Explore agents cannot delegate")
-            elif source_name in {"WebFetch", "WebSearch"}:
-                permission_key = (
-                    "webfetch" if source_name == "WebFetch" else "websearch"
-                )
-                result = (
-                    self.evaluator.for_agent(effective_agent.permissions).evaluate(
-                        permission_key, result[2], mode=self.mode
-                    ),
-                    result[1],
-                    result[2],
-                    result[3],
-                )
-            elif source_name == "Bash" and not shell_command_is_explore_safe(
-                str(raw_arguments.get("command") or "")
-            ):
-                result = (
-                    DENY,
-                    result[1],
-                    result[2],
-                    "Explore agents cannot mutate files",
-                )
-            elif source_name.startswith("mcp__"):
-                # MCP annotations are not a trustworthy read-only contract.
-                result = (
-                    DENY,
-                    result[1],
-                    result[2],
-                    "Explore agents cannot use MCP tools",
-                )
+            result = self._explore_decision(
+                source_name, raw_arguments, effective_agent, result
+            )
         return self._safe_projection(result)
+
+    def _explore_decision(
+        self,
+        source_name: str,
+        arguments: dict[str, Any],
+        agent: AgentDefinition,
+        result: tuple[str, str, str, str],
+    ) -> tuple[str, str, str, str]:
+        """Narrow a decision to what read-only explore agents may do."""
+        _decision, tool, action, title = result
+        if source_name in {"Task", "Agent"}:
+            return DENY, tool, action, "Explore agents cannot delegate"
+        if source_name in {"WebFetch", "WebSearch"}:
+            permission_key = "webfetch" if source_name == "WebFetch" else "websearch"
+            decision = self.evaluator.for_agent(agent.permissions).evaluate(
+                permission_key, action, mode=self.mode
+            )
+            return decision, tool, action, title
+        if source_name == "Bash" and not shell_command_is_explore_safe(
+            str(arguments.get("command") or "")
+        ):
+            return DENY, tool, action, "Explore agents cannot mutate files"
+        if source_name.startswith("mcp__"):
+            # MCP annotations are not a trustworthy read-only contract.
+            return DENY, tool, action, "Explore agents cannot use MCP tools"
+        return result
 
     async def approval_gate(
         self,
@@ -276,18 +345,14 @@ class PermissionBridge:
         display_action: str,
     ) -> str:
         """Return a redaction-safe exact identity for this tool action."""
-        cwd = getattr(self.engine, "cwd", None)
-        if source_name.startswith("mcp__"):
-            _event_tool, _key, raw_action = registry_tool_identity(
-                source_name, arguments, self.tools
-            )
-        elif source_name in NATIVE_TOOL_KEYS:
+        engine = self.engine
+        if source_name in NATIVE_TOOL_KEYS and not source_name.startswith("mcp__"):
             _event_tool, _key, raw_action = tool_identity(
                 source_name,
                 arguments,
                 self.tools,
-                cwd=cwd,
-                guest=guest_of(getattr(self.engine, "accessor", None)),
+                cwd=engine.cwd if engine is not None else None,
+                guest=guest_of(engine.accessor if engine is not None else None),
             )
         else:
             _event_tool, _key, raw_action = registry_tool_identity(
@@ -296,7 +361,7 @@ class PermissionBridge:
         return permission_scope(raw_action, display_action)
 
     def scope(
-        self, engine: Any, hook_input: dict[str, Any]
+        self, engine: SubagentIdentities, hook_input: Mapping[str, object]
     ) -> tuple[str | None, AgentDefinition, int]:
         """Resolve SDK-confirmed child identity; otherwise keep root scope."""
         agent_id = str(hook_input.get("agent_id") or "")
@@ -312,20 +377,18 @@ class PermissionBridge:
             raise ValueError("Unknown Claude subagent type") from exc
         depth = engine.agent_depth.get(agent_id)
         if child.name not in {"explore", "general"} or not parent or depth is None:
-            raise ValueError("Unmapped Claude subagent identity")
+            raise ValueError(_UNMAPPED_SUBAGENT)
         # Task/Agent's native CLI call may complete before its asynchronous
         # child does. Trust only the SDK-mapped, still-live child, with its
         # original depth; completed or invented children still fail closed.
-        finished_subtasks = getattr(engine, "finished_subtasks", set())
-        started_subtasks = getattr(engine, "started_subtasks", set())
-        if agent_id in finished_subtasks or (
-            parent not in engine.tool_events and agent_id not in started_subtasks
+        if agent_id in engine.finished_subtasks or (
+            parent not in engine.tool_events and agent_id not in engine.started_subtasks
         ):
             raise ValueError("Claude subagent parent call is unavailable")
         return parent, child, depth
 
     @staticmethod
-    def hook_decision(decision: str, reason: str = "") -> dict[str, Any]:
+    def hook_decision(decision: str, reason: str = "") -> SyncHookJSONOutput:
         """Build SDK-compatible PreToolUse output."""
         output: dict[str, Any] = {
             "hookEventName": "PreToolUse",
@@ -336,90 +399,135 @@ class PermissionBridge:
         return {"hookSpecificOutput": output}
 
     async def can_use_tool(
-        self, engine: Any, source_name: str, arguments: dict[str, Any], context: Any
-    ) -> Any:
+        self,
+        engine: ClaudeEnginePort,
+        source_name: str,
+        arguments: dict[str, Any],
+        context: ToolPermissionContext,
+    ) -> PermissionResult:
         """Resolve native SDK ask requests through OpenCuria's permission gate."""
-        from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
-
-        is_mcp = managed_wire_name(source_name) is not None
-        arguments = (
-            dict(arguments)
-            if is_mcp
-            else engine.event_arguments(source_name, arguments)
-        )
-        call_id = str(
-            getattr(context, "tool_use_id", None)
-            or getattr(context, "toolUseID", None)
-            or ""
-        )
-        if not call_id and is_mcp:
-            try:
-                from mcp.server.lowlevel.server import request_ctx
-
-                metadata = request_ctx.get().meta
-                extra = metadata.model_extra or {} if metadata is not None else {}
-                cc = extra.get("claudecode") or extra.get("claudeCode") or {}
-                call_id = str(
-                    extra.get("claudecode/toolUseId")
-                    or cc.get("toolUseId")
-                    or cc.get("tool_use_id")
-                    or ""
-                )
-            except (LookupError, AttributeError, TypeError):
-                call_id = ""
-        state = engine.tool_events.get(call_id, {})
-        if not is_mcp and not state:
-            return PermissionResultDeny(
-                message="Native permission request has no matching OpenCuria hook"
+        request = self._request(engine, source_name, arguments, context)
+        early = self._hook_check(engine, request)
+        if early is not None:
+            return early
+        scope = await self._call_scope(engine, request, context)
+        if isinstance(scope, PermissionResultDeny):
+            return scope
+        verdict = await self._evaluate(engine, request, scope)
+        if verdict.decision == DENY:
+            await self._refuse(
+                engine, request, scope, "Denied by OpenCuria permissions"
             )
-        if not is_mcp:
-            expected = engine.tool_arguments.get(call_id)
-            if (
-                not call_id
-                or not state
-                or expected is None
-                or state.get("source_tool") != source_name
-                or state.get("permission_decision") not in {"ask", "allow"}
-                or engine.event_arguments(source_name, expected) != arguments
-            ):
-                return PermissionResultDeny(
-                    message="Native permission request has no matching OpenCuria hook"
-                )
-        registry_name = ""
-        if is_mcp:
-            wire = managed_wire_name(source_name) or source_name
-            registry_name = engine.wire_to_registry.get(wire, wire)
-            if not call_id or not state:
-                return PermissionResultDeny(
-                    message="MCP permission request has no matching OpenCuria hook"
-                )
-            if state.get("permission_decision") == "allow":
-                return PermissionResultAllow()
-            if state.get(
-                "permission_decision"
-            ) != "ask" or not self.has_queued_mcp_call(
-                registry_name, arguments, call_id
-            ):
-                return PermissionResultDeny(message="MCP call was not approved")
-        hook_agent_id = str(getattr(context, "agent_id", None) or "")
+            return PermissionResultDeny(message="Denied by OpenCuria permissions")
+        if verdict.decision != ASK:
+            return await self._allow_decided(engine, request, scope)
+        return await self._ask(engine, request, scope, verdict)
+
+    async def _ask(
+        self,
+        engine: ClaudeEnginePort,
+        request: _PermissionRequest,
+        scope: _CallScope,
+        verdict: _Verdict,
+    ) -> PermissionResult:
+        """Settle an ask: start the call once approved, else refuse it."""
+        if not request.call_id:
+            return PermissionResultDeny(message="Permission request has no call id")
+        if not await self._approved(engine, request, scope, verdict):
+            self.discard_mcp_call(request.call_id)
+            await self._refuse(engine, request, scope, "Denied by user")
+            return PermissionResultDeny(message="Denied by user")
+        return await self._start_approved(engine, request, scope)
+
+    @staticmethod
+    def _request(
+        engine: ClaudeEnginePort,
+        source_name: str,
+        arguments: dict[str, Any],
+        context: ToolPermissionContext,
+    ) -> _PermissionRequest:
+        """Match a permission callback to the hook state of its call."""
+        wire = managed_wire_name(source_name)
+        is_mcp = wire is not None
+        call_id = str(context.tool_use_id or getattr(context, "toolUseID", None) or "")
+        if not call_id and is_mcp:
+            call_id = claude_code_call_id(mcp_request_metadata())
+        return _PermissionRequest(
+            source_name=source_name,
+            arguments=(
+                dict(arguments)
+                if is_mcp
+                else engine.event_arguments(source_name, arguments)
+            ),
+            call_id=call_id,
+            is_mcp=is_mcp,
+            registry_name=(
+                engine.wire_to_registry.get(wire, wire) if wire is not None else ""
+            ),
+            state=engine.tool_events.get(call_id, {}),
+        )
+
+    def _hook_check(
+        self, engine: ClaudeEnginePort, request: _PermissionRequest
+    ) -> PermissionResult | None:
+        """Refuse requests without a matching hook; settle hook-allowed MCP calls."""
+        state = request.state
+        if not request.is_mcp:
+            if self._matches_native_hook(engine, request):
+                return None
+            return PermissionResultDeny(message=_NO_NATIVE_HOOK)
+        if not request.call_id or not state:
+            return PermissionResultDeny(
+                message="MCP permission request has no matching OpenCuria hook"
+            )
+        if state.get("permission_decision") == "allow":
+            return PermissionResultAllow()
+        if state.get("permission_decision") != "ask" or not self.has_queued_mcp_call(
+            request.registry_name, request.arguments, request.call_id
+        ):
+            return PermissionResultDeny(message="MCP call was not approved")
+        return None
+
+    @staticmethod
+    def _matches_native_hook(
+        engine: ClaudeEnginePort, request: _PermissionRequest
+    ) -> bool:
+        """Return whether a native request is the exact call its hook decided."""
+        state = request.state
+        expected = engine.tool_arguments.get(request.call_id)
+        if not request.call_id or not state or expected is None:
+            return False
+        return (
+            state.get("source_tool") == request.source_name
+            and state.get("permission_decision") in {"ask", "allow"}
+            and engine.event_arguments(request.source_name, expected)
+            == request.arguments
+        )
+
+    async def _call_scope(
+        self,
+        engine: ClaudeEnginePort,
+        request: _PermissionRequest,
+        context: ToolPermissionContext,
+    ) -> _CallScope | PermissionResultDeny:
+        """Resolve the agent the call runs under; refuse identity mismatches."""
+        state = request.state
+        hook_agent_id = str(context.agent_id or "")
         state_agent_id = str(state.get("agent_id") or "")
         if hook_agent_id and state_agent_id and hook_agent_id != state_agent_id:
             return PermissionResultDeny(message="Claude subagent identity mismatch")
-        trusted_agent_id = hook_agent_id or state_agent_id
         try:
             parent_id, scoped_agent, depth = self.scope(
-                engine, {"agent_id": trusted_agent_id}
+                engine, {"agent_id": hook_agent_id or state_agent_id}
             )
         except ValueError:
-            if call_id:
-                self.discard_mcp_call(call_id)
+            if request.call_id:
+                self.discard_mcp_call(request.call_id)
                 await engine.finish_tool_error(
-                    call_id,
-                    "Unmapped Claude subagent identity",
-                    parent_id=None,
+                    request.call_id, _UNMAPPED_SUBAGENT, parent_id=None
                 )
-            return PermissionResultDeny(message="Unmapped Claude subagent identity")
-        if not is_mcp and state.get("parent_tool_use_id") != parent_id:
+            return PermissionResultDeny(message=_UNMAPPED_SUBAGENT)
+        if not request.is_mcp and state.get("parent_tool_use_id") != parent_id:
             return PermissionResultDeny(message="Claude subagent parent scope mismatch")
         try:
             agent = (
@@ -429,126 +537,168 @@ class PermissionBridge:
             )
         except KeyError:
             agent = scoped_agent
-        policy_source = registry_name if is_mcp else source_name
+        return _CallScope(parent_id, agent, depth)
+
+    async def _evaluate(
+        self,
+        engine: ClaudeEnginePort,
+        request: _PermissionRequest,
+        scope: _CallScope,
+    ) -> _Verdict:
+        """Apply policy, the explore rules and MCP tool approvals."""
         decision, tool, action, title = self.decide(
-            policy_source, arguments, agent=agent, depth=depth
+            request.policy_source,
+            request.arguments,
+            agent=scope.agent,
+            depth=scope.depth,
         )
-        safe_action = redact_action(action, engine.event_secrets())
-        permission_action = self.action_scope(
-            policy_source, arguments, display_action=safe_action
+        verdict = _Verdict(
+            decision=DENY if self._explore_denied(request, scope.agent) else decision,
+            tool=tool,
+            action=action,
+            title=title,
+            permission_action=self.action_scope(
+                request.policy_source,
+                request.arguments,
+                display_action=redact_action(action, engine.event_secrets()),
+            ),
         )
-        if agent.name == "explore" and (
-            is_mcp
-            or source_name in {"Write", "Edit", "NotebookEdit"}
+        if not request.is_mcp:
+            return verdict
+        gated = await self.approval_gate(
+            request.registry_name,
+            request.arguments,
+            verdict.decision,
+            verdict.action,
+            verdict.title,
+        )
+        if gated is not None:
+            verdict.decision, verdict.action, verdict.title = gated
+            verdict.permission_action = permission_scope(
+                verdict.action, redact_action(verdict.action, engine.event_secrets())
+            )
+        return verdict
+
+    @staticmethod
+    def _explore_denied(request: _PermissionRequest, agent: AgentDefinition) -> bool:
+        """Return whether a read-only explore agent may never run the call."""
+        if agent.name != "explore":
+            return False
+        command = str(request.arguments.get("command") or "")
+        return (
+            request.is_mcp
+            or request.source_name in _EXPLORE_DENIED
             or (
-                source_name == "Bash"
-                and not shell_command_is_explore_safe(
-                    str(arguments.get("command") or "")
-                )
+                request.source_name == "Bash"
+                and not shell_command_is_explore_safe(command)
             )
-        ):
-            decision = DENY
-        if is_mcp:
-            gated = await self.approval_gate(
-                registry_name, arguments, decision, action, title
-            )
-            if gated is not None:
-                decision, action, title = gated
-                permission_action = permission_scope(
-                    action, redact_action(action, engine.event_secrets())
-                )
-        if decision == DENY:
-            if not is_mcp:
-                engine.clear_native_snapshot(call_id)
-            if call_id:
-                await engine.finish_tool_error(
-                    call_id, "Denied by OpenCuria permissions", parent_id=parent_id
-                )
-            return PermissionResultDeny(message="Denied by OpenCuria permissions")
-        if decision != ASK:
-            if is_mcp:
-                return (
-                    PermissionResultAllow()
-                    if state.get("permission_decision") == "allow"
-                    else PermissionResultDeny(
-                        message="MCP call lacks a PreToolUse decision"
-                    )
-                )
-            if call_id:
-                if source_name in {"Write", "Edit"}:
-                    await engine.native_pre_tool(
-                        call_id, source_name, arguments=arguments
-                    )
-                await engine.start_tool(call_id, parent_id=parent_id)
-            return PermissionResultAllow()
-        if not call_id:
-            return PermissionResultDeny(message="Permission request has no call id")
-        action_key = (tool, permission_action)
-        if (
-            not is_mcp
-            and agent.name != "explore"
-            and (action_key in self.options.once_approved or self.options.auto_approve)
-        ) or (is_mcp and agent.name != "explore" and self.options.auto_approve):
-            approved = True
-        elif self.options.on_permission is None:
-            approved = False
-        else:
-            try:
-                pending = self.options.on_permission(
-                    tool=tool,
-                    action=redact_action(action, engine.event_secrets()),
-                    title=redact_title(title, engine.event_secrets()),
-                    call_id=call_id,
-                    key="permission",
-                    **(
-                        {"permission_action": permission_action}
-                        if is_permission_scope(permission_action)
-                        else {}
-                    ),
-                )
-                timeout = self.options.permission_timeout
-                response = (
-                    await asyncio.wait_for(pending, timeout)
-                    if timeout is not None and timeout > 0
-                    else await pending
-                )
-            except TimeoutError:
-                response = "reject"
-            approved = str(response or "").strip().lower() in {
-                "once",
-                "always",
-                "allow",
-                "approved",
-                "yes",
-            }
-            if approved and not is_mcp and agent.name != "explore":
-                self.options.once_approved.add(action_key)
-        if not approved:
-            if not is_mcp:
-                engine.clear_native_snapshot(call_id)
-            self.discard_mcp_call(call_id)
+        )
+
+    @staticmethod
+    async def _refuse(
+        engine: ClaudeEnginePort,
+        request: _PermissionRequest,
+        scope: _CallScope,
+        reason: str,
+    ) -> None:
+        """Close a refused call as a tool error."""
+        if not request.is_mcp:
+            engine.clear_native_snapshot(request.call_id)
+        if request.call_id:
             await engine.finish_tool_error(
-                call_id, "Denied by user", parent_id=parent_id
+                request.call_id, reason, parent_id=scope.parent_id
             )
-            return PermissionResultDeny(message="Denied by user")
-        if is_mcp:
-            if not self.authorize_mcp_call(registry_name, arguments, call_id):
+
+    @staticmethod
+    async def _allow_decided(
+        engine: ClaudeEnginePort, request: _PermissionRequest, scope: _CallScope
+    ) -> PermissionResult:
+        """Settle a call policy allows without asking the user."""
+        if request.is_mcp:
+            if request.state.get("permission_decision") == "allow":
+                return PermissionResultAllow()
+            return PermissionResultDeny(message="MCP call lacks a PreToolUse decision")
+        if request.call_id:
+            if request.native_edit:
+                await engine.native_pre_tool(
+                    request.call_id, request.source_name, arguments=request.arguments
+                )
+            await engine.start_tool(request.call_id, parent_id=scope.parent_id)
+        return PermissionResultAllow()
+
+    async def _approved(
+        self,
+        engine: ClaudeEnginePort,
+        request: _PermissionRequest,
+        scope: _CallScope,
+        verdict: _Verdict,
+    ) -> bool:
+        """Return the user's (or the run's standing) approval of an ask."""
+        options = self.options
+        action_key = (verdict.tool, verdict.permission_action)
+        rememberable = not request.is_mcp and scope.agent.name != "explore"
+        if scope.agent.name != "explore" and (
+            options.auto_approve
+            or (rememberable and action_key in options.once_approved)
+        ):
+            return True
+        if options.on_permission is None:
+            return False
+        secrets = engine.event_secrets()
+        extra = (
+            {"permission_action": verdict.permission_action}
+            if is_permission_scope(verdict.permission_action)
+            else {}
+        )
+        try:
+            pending = options.on_permission(
+                tool=verdict.tool,
+                action=redact_action(verdict.action, secrets),
+                title=redact_title(verdict.title, secrets),
+                call_id=request.call_id,
+                key="permission",
+                **extra,
+            )
+            timeout = options.permission_timeout
+            response = (
+                await asyncio.wait_for(pending, timeout)
+                if timeout is not None and timeout > 0
+                else await pending
+            )
+        except TimeoutError:
+            response = "reject"
+        approved = str(response or "").strip().lower() in _APPROVALS
+        if approved and rememberable:
+            options.once_approved.add(action_key)
+        return approved
+
+    async def _start_approved(
+        self,
+        engine: ClaudeEnginePort,
+        request: _PermissionRequest,
+        scope: _CallScope,
+    ) -> PermissionResult:
+        """Authorize and start a call the user approved."""
+        call_id = request.call_id
+        if request.is_mcp:
+            if not self.authorize_mcp_call(
+                request.registry_name, request.arguments, call_id
+            ):
                 self.discard_mcp_call(call_id)
+                message = "MCP permission approval did not match the call"
                 await engine.finish_tool_error(
-                    call_id,
-                    "MCP permission approval did not match the call",
-                    parent_id=parent_id,
+                    call_id, message, parent_id=scope.parent_id
                 )
-                return PermissionResultDeny(
-                    message="MCP permission approval did not match the call"
-                )
-            state["permission_decision"] = "allow"
-        elif source_name in {"Write", "Edit"}:
-            await engine.native_pre_tool(call_id, source_name, arguments=arguments)
-        if not is_mcp and source_name in {"Task", "Agent"}:
+                return PermissionResultDeny(message=message)
+            request.state["permission_decision"] = "allow"
+        elif request.native_edit:
+            await engine.native_pre_tool(
+                call_id, request.source_name, arguments=request.arguments
+            )
+        if not request.is_mcp and request.source_name in {"Task", "Agent"}:
             engine.pending_task_tool_ids.add(call_id)
-        await engine.start_tool(call_id, parent_id=parent_id)
+        await engine.start_tool(call_id, parent_id=scope.parent_id)
         return PermissionResultAllow()
 
 
-__all__ = ["PermissionBridge"]
+__all__ = ["MCP_APPROVAL_WAIT_SECONDS", "PermissionBridge", "ToolPolicy"]

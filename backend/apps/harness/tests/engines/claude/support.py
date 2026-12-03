@@ -16,6 +16,7 @@ from typing import Any
 
 import claude_agent_sdk
 from aiohttp import web
+from claude_agent_sdk.types import SyncHookJSONOutput
 from mcp.server.lowlevel.server import RequestContext, request_ctx
 from mcp.types import CallToolRequest, CallToolRequestParams, RequestParams
 from pydantic import BaseModel
@@ -29,7 +30,7 @@ from apps.harness.engines.catalog import (
 )
 from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.hooks import ClaudeToolHooks
-from apps.harness.engines.claude.permissionbridge import PermissionBridge
+from apps.harness.engines.claude.permissionbridge import PermissionBridge, ToolPolicy
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.providers.base import LLMMessage
 from apps.harness.tools import default_tool_registry
@@ -687,12 +688,14 @@ def bridge_case(
     )
     definition = get_agent(agent)
     bridge = PermissionBridge(
-        tools=tools,
-        evaluator=engine.evaluator,
+        ToolPolicy(
+            tools=tools,
+            evaluator=engine.evaluator,
+            agent=definition,
+            mode=mode,
+            max_depth=options.max_depth,
+        ),
         options=options,
-        agent=definition,
-        mode=mode,
-        max_depth=options.max_depth,
         engine=engine,
     )
     # Set the exact per-run state normally installed by ClaudeEngine.run(); no
@@ -705,12 +708,18 @@ def bridge_case(
     return engine, bridge, options, events
 
 
+def permission_decision(result: SyncHookJSONOutput) -> object:
+    """Return the PreToolUse permission decision of a hook result."""
+    specific = dict(result.get("hookSpecificOutput") or {})
+    return specific.get("permissionDecision")
+
+
 def pre_hook(bridge: PermissionBridge, engine: ClaudeEngine):
-    return ClaudeToolHooks(bridge, engine).matchers()["PreToolUse"][0].hooks[0]
+    return ClaudeToolHooks(bridge, engine).pre_tool_use
 
 
 def post_hook(bridge: PermissionBridge, engine: ClaudeEngine):
-    return ClaudeToolHooks(bridge, engine).matchers()["PostToolUse"][0].hooks[0]
+    return ClaudeToolHooks(bridge, engine).post_tool_use
 
 
 def request_meta(tool_use_id: str, *, nested: bool = False) -> RequestParams.Meta:

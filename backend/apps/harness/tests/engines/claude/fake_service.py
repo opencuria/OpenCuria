@@ -12,6 +12,7 @@ from apps.harness.engines.runs import HarnessRunService
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import Usage
 from apps.harness.services import HarnessService
+from apps.harness.tests.engines.claude.support import permission_decision
 from apps.harness.tests.fakes import FakeAccessor
 
 
@@ -61,7 +62,11 @@ class FakeClaudeEngine:
 
         from apps.harness.agents.definitions import get_agent
         from apps.harness.engines.claude.engine import ClaudeEngine
-        from apps.harness.engines.claude.permissionbridge import PermissionBridge
+        from apps.harness.engines.claude.hooks import ClaudeToolHooks
+        from apps.harness.engines.claude.permissionbridge import (
+            PermissionBridge,
+            ToolPolicy,
+        )
 
         engine = ClaudeEngine(
             tools=self.kwargs["tools"],
@@ -74,13 +79,15 @@ class FakeClaudeEngine:
         engine._agent = get_agent(agent)
         engine._mode = mode
         engine._model = model
-        engine._bridge = PermissionBridge(
-            tools=engine.tools,
-            evaluator=engine.evaluator,
+        engine._bridge = bridge = PermissionBridge(
+            ToolPolicy(
+                tools=engine.tools,
+                evaluator=engine.evaluator,
+                agent=engine._agent,
+                mode=mode,
+                max_depth=opts.max_depth,
+            ),
             options=opts,
-            agent=engine._agent,
-            mode=mode,
-            max_depth=opts.max_depth,
             engine=engine,
         )
 
@@ -89,11 +96,10 @@ class FakeClaudeEngine:
             "command": "printf 'local bash output'",
             "workdir": "/workspace",
         }
-        pre_tool_use = engine._permission_hooks()["PreToolUse"][0].hooks[0]
-        decision = await pre_tool_use(
+        decision = await ClaudeToolHooks(bridge, engine).pre_tool_use(
             {"tool_name": "Bash", "tool_input": arguments}, call_id, None
         )
-        assert decision["hookSpecificOutput"]["permissionDecision"] == "allow"
+        assert permission_decision(decision) == "allow"
 
         async def handle(raw_message: dict[str, Any]) -> None:
             await engine.handle_message(parse_message(raw_message))

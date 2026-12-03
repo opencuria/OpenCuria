@@ -8,6 +8,7 @@ from typing import Any
 from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.hooks import ClaudeToolHooks
 from apps.harness.tests.engines.claude.events_support import stream_event
+from apps.harness.tests.engines.claude.support import permission_decision
 from apps.harness.tools import default_tool_registry
 
 
@@ -17,7 +18,10 @@ def _policy_engine(
     """Build an engine with the per-run permission bridge but no SDK process."""
     from apps.harness.agents.definitions import get_agent
     from apps.harness.contracts.engine import RunOptions
-    from apps.harness.engines.claude.permissionbridge import PermissionBridge
+    from apps.harness.engines.claude.permissionbridge import (
+        PermissionBridge,
+        ToolPolicy,
+    )
     from apps.harness.permissions.evaluator import PermissionEvaluator
 
     events: list[dict[str, Any]] = []
@@ -39,12 +43,14 @@ def _policy_engine(
     engine._options = options
     engine._agent = get_agent("build")
     engine._bridge = PermissionBridge(
-        tools=engine.tools,
-        evaluator=engine.evaluator,
+        ToolPolicy(
+            tools=engine.tools,
+            evaluator=engine.evaluator,
+            agent=get_agent("build"),
+            mode="build",
+            max_depth=2,
+        ),
         options=options,
-        agent=get_agent("build"),
-        mode="build",
-        max_depth=2,
         engine=engine,
     )
     engine.wire_to_registry = {"Read": "read"}
@@ -82,7 +88,7 @@ async def test_early_tool_queue_is_updated_by_policy_hook_without_duplicate_queu
             }
         )
     )
-    hook = ClaudeToolHooks(engine._bridge, engine).matchers()["PreToolUse"][0].hooks[0]
+    hook = ClaudeToolHooks(engine._bridge, engine).pre_tool_use
     result = await hook(
         {"tool_name": "Read", "tool_input": {"file_path": "/workspace/doc.md"}},
         "early-read",
@@ -96,7 +102,7 @@ async def test_early_tool_queue_is_updated_by_policy_hook_without_duplicate_queu
     assert engine.tool_events["early-read"]["event_arguments"] == {
         "path": "/workspace/doc.md"
     }
-    assert result["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert permission_decision(result) == "ask"
     approval = await engine._bridge.can_use_tool(
         engine,
         "Read",
@@ -136,7 +142,7 @@ async def test_tool_hook_waits_until_buffered_reasoning_is_projected(
         }
     )
     # The SDK dispatches the hook while later stream messages are still queued.
-    hook = ClaudeToolHooks(engine._bridge, engine).matchers()["PreToolUse"][0].hooks[0]
+    hook = ClaudeToolHooks(engine._bridge, engine).pre_tool_use
     pending = asyncio.create_task(
         hook(
             {"tool_name": "Read", "tool_input": {"file_path": "/workspace/a.txt"}},
@@ -171,7 +177,7 @@ async def test_tool_hook_waits_until_buffered_reasoning_is_projected(
     )
     result = await asyncio.wait_for(pending, 1)
 
-    assert result["hookSpecificOutput"]["permissionDecision"] == "allow"
+    assert permission_decision(result) == "allow"
     kinds = [
         "reasoning" if event["type"] == "part_updated" else event["type"]
         for event in events

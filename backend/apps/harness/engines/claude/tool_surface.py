@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import structlog
+from typing_extensions import override
 
 from apps.harness.access.guest import guest_of
 from apps.harness.agents.definitions import AgentDefinition, get_agent
@@ -20,6 +21,7 @@ from apps.harness.redaction import redact_text
 from apps.harness.tools.base import ToolContext, ToolError, ToolRegistry, ToolResult
 from common import stream_diagnostics
 
+from .engine_base import ClaudeEngineBase
 from .hooks import ClaudeToolHooks
 from .mcp_bridge import mcp_attachment_content
 from .policy import (
@@ -28,12 +30,17 @@ from .policy import (
 )
 from .runtime_state import MAX_MANAGED_PROMPT_BYTES
 from .sdk_server import DynamicSdkServer
-from .servers import PLUGIN_SERVER_NAME, SERVER_NAME
+from .servers import (
+    PLUGIN_SERVER_NAME,
+    SERVER_NAME,
+    claude_code_call_id,
+    mcp_request_metadata,
+)
 
 log = structlog.get_logger(__name__)
 
 
-class ClaudeToolSurface:
+class ClaudeToolSurface(ClaudeEngineBase):
     """Tools, MCP servers, hooks and permission callbacks of :class:`ClaudeEngine`."""
 
     def _schemas(
@@ -279,6 +286,7 @@ class ClaudeToolSurface:
                 return
             await asyncio.sleep(0.1)
 
+    @override
     async def native_pre_tool(
         self,
         call_id: str,
@@ -296,10 +304,12 @@ class ClaudeToolSurface:
         if snapshot is not None:
             self._native_file_snapshots[call_id] = snapshot
 
+    @override
     def clear_native_snapshot(self, call_id: str) -> None:
         """Discard a pre-edit snapshot after failure or an abandoned call."""
         self._native_file_snapshots.pop(call_id, None)
 
+    @override
     async def _native_post_tool(self, call_id: str, state: dict[str, Any]) -> None:
         """Emit the existing patch event for a successful native file change."""
         before = self._native_file_snapshots.pop(call_id, None)
@@ -340,8 +350,6 @@ class ClaudeToolSurface:
     def _mcp_handler(
         self, wire_name: str, name: str
     ) -> Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]:
-        from mcp.server.lowlevel.server import request_ctx
-
         async def handle(arguments: dict[str, Any]) -> dict[str, Any]:
             options = self._options
             agent = self._agent
@@ -351,20 +359,8 @@ class ClaudeToolSurface:
             # Tool calls from separate turns may have identical arguments;
             # SDK metadata is the primary correlation mechanism. The FIFO
             # fallback is safe only when the SDK omits that correlation key.
-            try:
-                metadata = request_ctx.get().meta
-            except LookupError:
-                metadata = None
-            extra = metadata.model_extra or {} if metadata is not None else {}
-            nested = extra.get("claudecode") or extra.get("claudeCode") or {}
-            nested = nested if isinstance(nested, dict) else {}
-            preferred_id = str(
-                extra.get("tool_use_id")
-                or extra.get("claudecode/toolUseId")
-                or nested.get("toolUseId")
-                or nested.get("tool_use_id")
-                or ""
-            )
+            extra = mcp_request_metadata()
+            preferred_id = str(extra.get("tool_use_id") or claude_code_call_id(extra))
             # A supplied identity is authoritative. An invalid, duplicated, or
             # mismatched identity must never consume another call via FIFO.
             call_id = await bridge.take_mcp_call(
@@ -468,6 +464,7 @@ class ClaudeToolSurface:
 
         return handle
 
+    @override
     def _safe_error_text(self, error: Any, *, limit: int = 4000) -> str:
         """Return bounded, redacted error text safe for UI/model events."""
         text = redact_text(str(error or "Claude run failed"))
@@ -529,6 +526,7 @@ class ClaudeToolSurface:
         return ClaudeToolHooks(self._bridge, self).matchers()
 
     @staticmethod
+    @override
     def event_arguments(source_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Normalize Claude native file arguments for harness events."""
         result = dict(arguments)

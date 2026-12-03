@@ -17,6 +17,7 @@ from apps.harness.tests.engines.claude.support import (
     PersistNoteTool,
     bridge_case,
     call_sdk_handler,
+    permission_decision,
     post_hook,
     pre_hook,
 )
@@ -64,7 +65,7 @@ async def test_mcp_ask_uses_registry_identity_raw_args_and_exact_concurrent_call
         hook_result = await pre_tool(
             {"tool_name": wire, "tool_input": arguments}, call_id, None
         )
-        assert hook_result["hookSpecificOutput"]["permissionDecision"] == "ask"
+        assert permission_decision(hook_result) == "ask"
         assert engine.tool_arguments[call_id] == arguments
         result = await bridge.can_use_tool(
             engine,
@@ -163,14 +164,14 @@ async def test_default_allowed_tools_skip_callbacks_and_registered_mcp_dispatche
     engine.wire_to_registry[tool.original_name] = tool.name
     hook = pre_hook(bridge, engine)
     allowed = await hook({"tool_name": wire, "tool_input": args}, "default-mcp", None)
-    assert allowed["hookSpecificOutput"]["permissionDecision"] == "allow"
+    assert permission_decision(allowed) == "allow"
     assert callbacks == []
     native_read = await hook(
         {"tool_name": "Read", "tool_input": {"file_path": "/workspace/a.txt"}},
         "default-read",
         None,
     )
-    assert native_read["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert permission_decision(native_read) == "ask"
     native_read_permission = await bridge.can_use_tool(
         engine,
         "Read",
@@ -217,7 +218,7 @@ async def test_rejected_mcp_approval_never_dispatches(fake_accessor) -> None:
         call_id,
         None,
     )
-    assert hooked["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert permission_decision(hooked) == "ask"
     result = await bridge.can_use_tool(
         engine,
         "mcp__opencuria__persist_note",

@@ -15,6 +15,7 @@ from apps.harness.engines.catalog import (
     CLAUDE_CODE_CLI_VERSION,
 )
 
+from .engine_base import ClaudeEngineBase
 from .errors import ClaudeTranscriptError
 from .runtime_state import (
     MAX_MANAGED_FILE_BYTES,
@@ -44,7 +45,7 @@ def claude_project_key(cwd: str, guest: GuestPlatform) -> str:
     return _sanitize_path(unicodedata.normalize("NFC", native))
 
 
-class ClaudeSessionFiles:
+class ClaudeSessionFiles(ClaudeEngineBase):
     """CLI installation and transcript restore for :class:`ClaudeEngine`."""
 
     @staticmethod

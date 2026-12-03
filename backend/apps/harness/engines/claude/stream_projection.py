@@ -8,10 +8,12 @@ from typing import Any
 
 import structlog
 from claude_agent_sdk import AssistantMessage, StreamEvent
+from typing_extensions import override
 
 from apps.harness.providers.base import Usage
 from apps.harness.redaction import StreamingRedactor, redact_text
 
+from .engine_base import ClaudeEngineBase
 from .events import ClaudeEventNormalizer, StepState
 from .runtime_state import (
     CLI_TOTAL_COST_KEY,
@@ -20,9 +22,10 @@ from .runtime_state import (
 log = structlog.get_logger(__name__)
 
 
-class ClaudeStreamProjection:
+class ClaudeStreamProjection(ClaudeEngineBase):
     """Step, usage and stream-text events of :class:`ClaudeEngine`."""
 
+    @override
     async def start_new_step(self, parent_tool_use_id: str | None = None) -> int:
         scope = parent_tool_use_id or ""
         state = self.step_states.setdefault(scope, StepState())
@@ -43,6 +46,7 @@ class ClaudeStreamProjection:
         )
         return state.step
 
+    @override
     async def _finish_step(
         self,
         scope: str,
@@ -150,6 +154,7 @@ class ClaudeStreamProjection:
         )
         self._pending_stream_text.pop(key, None)
 
+    @override
     async def flush_stream_redactors(self, *, parent: str | None = None) -> None:
         """Flush content-block tails before tools, step finishes, or final output."""
         for key in list(self._stream_redactors):
@@ -157,6 +162,7 @@ class ClaudeStreamProjection:
             if parent is None or key_parent == parent:
                 await self._flush_stream_redactor(key)
 
+    @override
     async def _emit_partial(self, message: StreamEvent) -> None:
         """Normalize stream boundaries and emit safe partial text/tool events."""
         raw = message.event
@@ -274,6 +280,7 @@ class ClaudeStreamProjection:
             parent=parent, state=state, field_name=field_name, text=emitted
         )
 
+    @override
     async def _emit_assistant(self, message: AssistantMessage) -> None:
         """Emit only content not already streamed for this API message."""
         parent, blocks = message.parent_tool_use_id or "", message.content

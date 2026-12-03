@@ -8,10 +8,12 @@ from typing import Any
 
 import structlog
 from asgiref.sync import sync_to_async
+from typing_extensions import override
 
 from apps.harness.redaction import redact_text
 from apps.harness.todos.service import TodoService
 
+from .engine_base import ClaudeEngineBase
 from .events import StepState, WorkflowRun
 from .mcp_bridge import sanitize_mcp_attachments
 from .policy import NATIVE_TOOL_KEYS, workflow_label
@@ -22,9 +24,10 @@ log = structlog.get_logger(__name__)
 TOOL_PROJECTION_TIMEOUT_S = 5.0
 
 
-class ClaudeToolProjection:
+class ClaudeToolProjection(ClaudeEngineBase):
     """Tool, subtask and todo events of :class:`ClaudeEngine`."""
 
+    @override
     async def start_tool(self, call_id: str, *, parent_id: str | None) -> None:
         state = self.tool_events.get(call_id)
         if state is None or state.get("started"):
@@ -54,6 +57,7 @@ class ClaudeToolProjection:
             parent_tool_use_id=parent_id,
         )
 
+    @override
     async def finish_tool_completed(
         self,
         call_id: str,
@@ -110,6 +114,7 @@ class ClaudeToolProjection:
                     parent_tool_use_id=state.get("parent_tool_use_id"),
                 )
 
+    @override
     async def finish_tool_error(
         self, call_id: str, error: str, *, parent_id: str | None
     ) -> None:
@@ -150,6 +155,7 @@ class ClaudeToolProjection:
         if task_id:
             await self.finish_sdk_subtask(task_id, call_id, status, output)
 
+    @override
     async def send_todos(self, parent_tool_use_id: str | None = None) -> None:
         try:
             sid = self._options.session_id if self._options else ""
@@ -172,11 +178,13 @@ class ClaudeToolProjection:
             parent_tool_use_id=parent_tool_use_id,
         )
 
+    @override
     def _mark_tool_projected(self, call_id: str) -> None:
         """Record that the projector has reached a call's ``tool_use`` block."""
         if call_id:
             self._projected_tool_calls.setdefault(call_id, asyncio.Event()).set()
 
+    @override
     async def await_tool_projection(self, call_id: str, parent: str | None) -> None:
         """Hold a tool hook until the stream projection has reached its call.
 
@@ -197,6 +205,7 @@ class ClaudeToolProjection:
         except TimeoutError:
             log.warning("claude_tool_projection_timeout")
 
+    @override
     async def _queue_stream_tool(
         self, *, parent: str, call_id: str, source_name: str
     ) -> None:
@@ -239,6 +248,7 @@ class ClaudeToolProjection:
             parent_tool_use_id=parent or None,
         )
 
+    @override
     async def _finalize_abandoned_tools(self, reason: str) -> None:
         """Close tool events that cannot receive a completion after run failure."""
         for call_id, state in list(self.tool_events.items()):

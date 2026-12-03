@@ -98,7 +98,10 @@ async def test_task_started_keeps_only_strictly_canonical_child_identity(
 ) -> None:
     from apps.harness.agents.definitions import canonical_subagent_type, get_agent
     from apps.harness.contracts.engine import RunOptions
-    from apps.harness.engines.claude.permissionbridge import PermissionBridge
+    from apps.harness.engines.claude.permissionbridge import (
+        PermissionBridge,
+        ToolPolicy,
+    )
     from apps.harness.permissions.evaluator import PermissionEvaluator
 
     engine, events = engine_events
@@ -121,12 +124,14 @@ async def test_task_started_keeps_only_strictly_canonical_child_identity(
     engine._options = options
     engine._agent = get_agent("build")
     engine._bridge = PermissionBridge(
-        tools=engine.tools,
-        evaluator=PermissionEvaluator(global_rules={"*": "allow"}),
+        ToolPolicy(
+            tools=engine.tools,
+            evaluator=PermissionEvaluator(global_rules={"*": "allow"}),
+            agent=engine._agent,
+            mode="build",
+            max_depth=5,
+        ),
         options=options,
-        agent=engine._agent,
-        mode="build",
-        max_depth=5,
         engine=engine,
     )
     message = parse_message(
@@ -184,21 +189,26 @@ async def test_verified_subagent_lifecycle_is_idempotent_after_parent_completes(
 ) -> None:
     from apps.harness.agents.definitions import get_agent
     from apps.harness.contracts.engine import RunOptions
-    from apps.harness.engines.claude.permissionbridge import PermissionBridge
+    from apps.harness.engines.claude.permissionbridge import (
+        PermissionBridge,
+        ToolPolicy,
+    )
     from apps.harness.permissions.evaluator import PermissionEvaluator
 
     engine, events = engine_events
     bridge = PermissionBridge(
-        tools=default_tool_registry(),
-        evaluator=PermissionEvaluator(global_rules={"*": "allow"}),
+        ToolPolicy(
+            tools=default_tool_registry(),
+            evaluator=PermissionEvaluator(global_rules={"*": "allow"}),
+            agent=get_agent("build"),
+            mode="build",
+            max_depth=2,
+        ),
         options=RunOptions(),
-        agent=get_agent("build"),
-        mode="build",
-        max_depth=2,
         engine=engine,
     )
-    hooks = ClaudeToolHooks(bridge, engine).matchers()
-    await hooks["PreToolUse"][0].hooks[0](
+    hooks = ClaudeToolHooks(bridge, engine)
+    await hooks.pre_tool_use(
         {
             "tool_name": source,
             "tool_input": {"subagent_type": "explore", "prompt": "read"},
@@ -208,7 +218,7 @@ async def test_verified_subagent_lifecycle_is_idempotent_after_parent_completes(
     )
 
     async def hook() -> None:
-        await hooks["SubagentStart"][0].hooks[0](
+        await hooks.subagent_start(
             {"agent_id": "child-task", "agent_type": "explorer"}, None, None
         )
 

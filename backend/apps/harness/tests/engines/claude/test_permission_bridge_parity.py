@@ -8,7 +8,7 @@ import pytest
 
 from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import RunOptions
-from apps.harness.engines.claude.permissionbridge import PermissionBridge
+from apps.harness.engines.claude.permissionbridge import PermissionBridge, ToolPolicy
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tests.engines.claude.support import PersistNoteTool
@@ -122,12 +122,14 @@ def test_native_harness_and_claude_bridge_permission_decision_parity(
         agent, harness_tool, action, mode, external_directory=external
     )
     claude_decision = PermissionBridge(
-        tools=registry,
-        evaluator=evaluator,
+        ToolPolicy(
+            tools=registry,
+            evaluator=evaluator,
+            agent=agent,
+            mode=mode,
+            max_depth=2,
+        ),
         options=RunOptions(),
-        agent=agent,
-        mode=mode,
-        max_depth=2,
     ).decide(
         tool,
         (

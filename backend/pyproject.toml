@@ -384,9 +384,11 @@ layers = [
   "engine",
   "tool_surface",
   "hooks",
-  "permissionbridge | session_files | tool_projection",
-  "mcp_bridge | message_projector | policy | sdk_server | session_store | stream_projection",
-  "errors | events | materializer | message_projection | prompt_input | runtime_state | servers | teardown | transcript_media | transport",
+  "message_projector | prompt_input | session_files | stream_projection | teardown | tool_projection",
+  "engine_base",
+  "mcp_bridge | permissionbridge | sdk_server | session_store",
+  "materializer | policy | ports | transcript_media",
+  "errors | events | message_projection | runtime_state | servers | transport",
 ]
 
 [[tool.importlinter.contracts]]

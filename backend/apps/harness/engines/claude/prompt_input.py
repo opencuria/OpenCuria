@@ -11,10 +11,12 @@ import structlog
 from apps.harness.media.context import build_user_content
 from apps.harness.providers.base import LLMMessage
 
+from .engine_base import ClaudeEngineBase
+
 log = structlog.get_logger(__name__)
 
 
-class ClaudePromptInput:
+class ClaudePromptInput(ClaudeEngineBase):
     """User prompt and steering input of :class:`ClaudeEngine`."""
 
     async def _input_stream(

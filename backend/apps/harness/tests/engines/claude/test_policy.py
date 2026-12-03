@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+from typing import Any
+
 import pytest
 
 from apps.harness.agents.definitions import canonical_subagent_type, get_agent
 from apps.harness.contracts.engine import RunOptions
-from apps.harness.engines.claude.permissionbridge import PermissionBridge
+from apps.harness.engines.claude.permissionbridge import PermissionBridge, ToolPolicy
 from apps.harness.engines.claude.policy import decide_tool
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tools import default_tool_registry
@@ -36,12 +39,14 @@ def test_plan_file_edits_follow_scoped_agent_permissions(
 
 def test_global_bash_ask_applies_to_plan_test_commands() -> None:
     bridge = PermissionBridge(
-        tools=default_tool_registry(),
-        evaluator=PermissionEvaluator(global_rules={"bash": "ask"}),
+        ToolPolicy(
+            tools=default_tool_registry(),
+            evaluator=PermissionEvaluator(global_rules={"bash": "ask"}),
+            agent=get_agent("plan"),
+            mode="plan",
+            max_depth=2,
+        ),
         options=RunOptions(session_id="plan-ask"),
-        agent=get_agent("plan"),
-        mode="plan",
-        max_depth=2,
     )
     decision, *_ = bridge.decide(
         "Bash", {"command": "pytest -q"}, agent=get_agent("plan"), depth=0
@@ -147,44 +152,52 @@ def test_unknown_sdk_child_agent_alias_fails_closed() -> None:
         canonical_subagent_type("unknown-child")
 
 
+@dataclass
+class _Identities:
+    """Subagent identities as the permission bridge reads them from the engine."""
+
+    agent_parent_tool: dict[str, str]
+    agent_type_raw: dict[str, str]
+    agent_depth: dict[str, int]
+    tool_events: dict[str, dict[str, Any]]
+    started_subtasks: set[str] = field(default_factory=set)
+    finished_subtasks: set[str] = field(default_factory=set)
+
+
 def test_scope_never_escalates_unknown_or_unmapped_child_to_general(
     fake_accessor,
 ) -> None:
     tools = default_tool_registry()
     options = RunOptions(session_id="scope", workspace_id=fake_accessor.workspace_id)
     bridge = PermissionBridge(
-        tools=tools,
-        evaluator=PermissionEvaluator(global_rules={"*": "allow"}),
+        ToolPolicy(
+            tools=tools,
+            evaluator=PermissionEvaluator(global_rules={"*": "allow"}),
+            agent=get_agent("build"),
+            mode="build",
+            max_depth=2,
+        ),
         options=options,
-        agent=get_agent("build"),
-        mode="build",
-        max_depth=2,
     )
 
-    class EngineState:
-        agent_parent_tool = {"valid": "task-call", "unknown-type": "task-call"}
-        agent_type_raw = {
-            "valid": "general-purpose",
-            "unknown-type": "researcher",
-        }
-        agent_depth = {"valid": 1, "unknown-type": 1}
-        tool_events = {"task-call": {"tool": "task"}}
+    engine = _Identities(
+        agent_parent_tool={"valid": "task-call", "unknown-type": "task-call"},
+        agent_type_raw={"valid": "general-purpose", "unknown-type": "researcher"},
+        agent_depth={"valid": 1, "unknown-type": 1},
+        tool_events={"task-call": {"tool": "task"}},
+    )
 
-    parent, child, depth = bridge.scope(EngineState, {"agent_id": "valid"})
+    parent, child, depth = bridge.scope(engine, {"agent_id": "valid"})
     assert (parent, child.name, depth) == ("task-call", "general", 1)
     with pytest.raises(ValueError, match="Unknown Claude subagent type"):
-        bridge.scope(EngineState, {"agent_id": "unknown-type"})
+        bridge.scope(engine, {"agent_id": "unknown-type"})
     with pytest.raises(ValueError, match="Unknown Claude subagent identity"):
-        bridge.scope(EngineState, {"agent_id": "missing"})
-    orphan = type(
-        "Orphan",
-        (),
-        {
-            "agent_parent_tool": {"orphan": "missing-call"},
-            "agent_type_raw": {"orphan": "explorer"},
-            "agent_depth": {},
-            "tool_events": {},
-        },
+        bridge.scope(engine, {"agent_id": "missing"})
+    orphan = _Identities(
+        agent_parent_tool={"orphan": "missing-call"},
+        agent_type_raw={"orphan": "explorer"},
+        agent_depth={},
+        tool_events={},
     )
     with pytest.raises(ValueError, match="Unmapped Claude subagent identity"):
         bridge.scope(orphan, {"agent_id": "orphan"})

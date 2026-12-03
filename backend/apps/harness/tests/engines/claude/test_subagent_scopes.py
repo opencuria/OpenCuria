@@ -18,6 +18,7 @@ from apps.harness.engines.claude.permissionbridge import PermissionBridge
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tests.engines.claude.support import (
     bridge_case,
+    permission_decision,
     pre_hook,
 )
 
@@ -64,7 +65,7 @@ async def test_ambiguous_subagent_parent_correlation_fails_closed(
             },
         }
     )
-    start = ClaudeToolHooks(bridge, engine).matchers()["SubagentStart"][0].hooks[0]
+    start = ClaudeToolHooks(bridge, engine).subagent_start
 
     await start({"agent_id": "ambiguous-child", "agent_type": "general"}, None, None)
 
@@ -85,7 +86,7 @@ async def test_subagent_stop_waits_for_terminal_task_notification(
     engine.agent_parent_tool["child-task"] = "parent-task-call"
     engine.agent_type_raw["child-task"] = "explore"
     engine.tool_events["parent-task-call"] = {"tool": "task"}
-    stop_hook = ClaudeToolHooks(bridge, engine).matchers()["SubagentStop"][0].hooks[0]
+    stop_hook = ClaudeToolHooks(bridge, engine).subagent_stop
 
     await stop_hook({"agent_id": "child-task"}, None, None)
     assert "child-task" in engine.stopped_subagents
@@ -136,7 +137,7 @@ async def test_general_child_can_write_in_plan_mode_without_approval(
         "general-child-write",
         None,
     )
-    assert result["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert permission_decision(result) == "ask"
     assert engine.tool_events["general-child-write"]["permission_decision"] == "allow"
     assert "general-child-write" not in engine._native_file_snapshots
     permission = await bridge.can_use_tool(
@@ -165,12 +166,8 @@ async def test_unknown_subagent_hook_type_never_uses_requested_general(
         "parent-call",
         None,
     )
-    await (
-        ClaudeToolHooks(bridge, engine)
-        .matchers()["SubagentStart"][0]
-        .hooks[0](
-            {"agent_id": "unknown-child", "agent_type": agent_type}, "parent-call", None
-        )
+    await ClaudeToolHooks(bridge, engine).subagent_start(
+        {"agent_id": "unknown-child", "agent_type": agent_type}, "parent-call", None
     )
     await engine.handle_message(
         parse_message(
@@ -202,7 +199,7 @@ async def test_new_unscoped_features_never_start_or_reach_approval(
     result = await pre_hook(bridge, engine)(
         {"tool_name": source_name, "tool_input": arguments}, "unscoped", None
     )
-    assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert permission_decision(result) == "deny"
     assert "unscoped" not in engine.pending_task_tool_ids
     assert not any(event["type"] == "tool_started" for event in events)
     response = await bridge.can_use_tool(
@@ -231,7 +228,7 @@ async def _start_authorized_workflow(engine: ClaudeEngine, call_id: str) -> None
 
 
 def _workflow_agent_start(bridge: PermissionBridge, engine: ClaudeEngine):
-    return ClaudeToolHooks(bridge, engine).matchers()["SubagentStart"][0].hooks[0]
+    return ClaudeToolHooks(bridge, engine).subagent_start
 
 
 async def test_workflow_agent_without_authorized_workflow_fails_closed(
@@ -256,7 +253,7 @@ async def test_workflow_agent_without_authorized_workflow_fails_closed(
 
     assert "stray-agent" not in engine.agent_parent_tool
     assert not [event for event in events if event["type"] == "subtask_started"]
-    assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert permission_decision(denied) == "deny"
 
 
 async def test_workflow_agents_get_own_general_scope_until_the_run_ends(
@@ -295,7 +292,7 @@ async def test_workflow_agents_get_own_general_scope_until_the_run_ends(
         "agent-read",
         None,
     )
-    assert allowed["hookSpecificOutput"]["permissionDecision"] == "allow"
+    assert permission_decision(allowed) == "allow"
 
     progress = type(
         "TaskProgress",
@@ -379,7 +376,7 @@ async def test_workflow_hook_gate_follows_run_ultracode_and_root_scope(
     engine.started_subtasks.add("child")
     child = await pre_tool({**call, "agent_id": "child"}, "workflow-child", None)
 
-    assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
-    assert allowed["hookSpecificOutput"]["permissionDecision"] == "allow"
-    assert child["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert permission_decision(denied) == "deny"
+    assert permission_decision(allowed) == "allow"
+    assert permission_decision(child) == "deny"
     assert "workflow-on" in engine._workflow_runs

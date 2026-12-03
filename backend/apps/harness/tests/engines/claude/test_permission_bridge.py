@@ -20,6 +20,7 @@ from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.scopes import permission_scope_matches
 from apps.harness.tests.engines.claude.support import (
     bridge_case,
+    permission_decision,
     post_hook,
     pre_hook,
 )
@@ -55,9 +56,9 @@ async def test_native_and_mcp_hook_gates_fail_closed_and_keep_question_on_mcp(
         "unknown-mcp",
         None,
     )
-    assert unknown_native["hookSpecificOutput"]["permissionDecision"] == "deny"
-    assert unknown_server["hookSpecificOutput"]["permissionDecision"] == "deny"
-    assert unknown_registered["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert permission_decision(unknown_native) == "deny"
+    assert permission_decision(unknown_server) == "deny"
+    assert permission_decision(unknown_registered) == "deny"
     assert callbacks == []
 
     # Claude's built-in question UI is intentionally disabled; the registered
@@ -73,8 +74,8 @@ async def test_native_and_mcp_hook_gates_fail_closed_and_keep_question_on_mcp(
         "mcp-question",
         None,
     )
-    assert native_question["hookSpecificOutput"]["permissionDecision"] == "deny"
-    assert mcp_question["hookSpecificOutput"]["permissionDecision"] == "allow"
+    assert permission_decision(native_question) == "deny"
+    assert permission_decision(mcp_question) == "allow"
     assert "question" in {
         schema["name"] for schema in engine._schemas(get_agent("build"), "build", 0, 2)
     }
@@ -195,7 +196,7 @@ async def test_plan_and_child_native_tool_policy_is_applied_at_hook_boundary(
     )
 
     def decision(result: dict[str, Any]) -> str:
-        return result["hookSpecificOutput"]["permissionDecision"]
+        return permission_decision(result)
 
     assert decision(read) == "ask"  # Route Plan's native allow to the host callback.
     assert engine.tool_events["plan-read"]["permission_decision"] == "allow"
@@ -336,7 +337,7 @@ async def test_redacted_native_once_scope_separates_secret_actions(
             call_id,
             None,
         )
-        assert hook_result["hookSpecificOutput"]["permissionDecision"] == "ask"
+        assert permission_decision(hook_result) == "ask"
         result = await bridge.can_use_tool(
             engine,
             "Bash",
@@ -400,7 +401,7 @@ async def test_permission_wait_cancellation_does_not_approve_or_dispatch(
         "cancelled-write",
         None,
     )
-    assert hook_result["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert permission_decision(hook_result) == "ask"
 
     pending = asyncio.create_task(
         bridge.can_use_tool(
@@ -454,7 +455,7 @@ async def test_explicit_deny_survives_auto_approve(fake_accessor) -> None:
         "explicit-deny",
         None,
     )
-    assert deny_result["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert permission_decision(deny_result) == "deny"
     assert any(
         event["type"] == "tool_error" and event["call_id"] == "explicit-deny"
         for event in events
@@ -484,7 +485,7 @@ async def test_native_read_image_completes_with_attachment_not_base64_output(
         "read-image-1",
         None,
     )
-    assert hook_result["hookSpecificOutput"]["permissionDecision"] == "allow"
+    assert permission_decision(hook_result) == "allow"
     encoded = base64.b64encode(b"\x89PNG\r\n\x1a\nfixture").decode()
 
     await post_hook(bridge, engine)(

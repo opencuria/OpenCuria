@@ -9,12 +9,14 @@ from typing import Any
 
 import structlog
 
+from .engine_base import ClaudeEngineBase
+
 log = structlog.get_logger(__name__)
 
 CANCEL_CLEANUP_TIMEOUT_S = 3.0
 
 
-class ClaudeRunTeardown:
+class ClaudeRunTeardown(ClaudeEngineBase):
     """CLI disconnect, lease release and bounded cancel cleanup."""
 
     async def _close_run_process(

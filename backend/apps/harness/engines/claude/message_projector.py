@@ -16,6 +16,7 @@ from claude_agent_sdk import (
     UserMessage,
 )
 from claude_agent_sdk.types import Message
+from typing_extensions import override
 
 from apps.harness.agents.definitions import canonical_subagent_type
 from apps.harness.contracts.engine import RunOptions
@@ -26,13 +27,14 @@ from apps.harness.engines.catalog import (
 from apps.harness.providers.base import Usage
 from apps.harness.redaction import redact_text
 
+from .engine_base import ClaudeEngineBase
 from .events import ClaudeEventNormalizer, StepState
 from .runtime_state import CLI_TOTAL_COST_KEY
 
 log = structlog.get_logger(__name__)
 
 
-class ClaudeMessageProjection:
+class ClaudeMessageProjection(ClaudeEngineBase):
     """SDK message and task lifecycle projection of :class:`ClaudeEngine`.
 
     The engine's other parts own event sinks, tool execution, stream
@@ -106,6 +108,7 @@ class ClaudeMessageProjection:
         )
         return parent if task and (not tool or tool == parent) else ""
 
+    @override
     async def start_subtask(
         self,
         task: str,
@@ -324,6 +327,7 @@ class ClaudeMessageProjection:
             return ""
         return next((call for call, run in runs.items() if run.task_id == task), "")
 
+    @override
     async def start_workflow_agent(self, agent_id: str) -> None:
         """Admit a dynamic-workflow agent under the latest authorized Workflow.
 
@@ -379,6 +383,7 @@ class ClaudeMessageProjection:
                 str(entry.get("resultPreview") or entry.get("error") or ""),
             )
 
+    @override
     async def close_workflow(self, workflow: str, status: str, summary: str) -> None:
         """End a Workflow run and settle agents that reported no outcome."""
         run = self._workflow_runs.pop(workflow, None)
@@ -387,6 +392,7 @@ class ClaudeMessageProjection:
         for agent_id in run.agents:
             await self.finish_sdk_subtask(agent_id, agent_id, status, summary)
 
+    @override
     async def finish_sdk_subtask(
         self, task: str, tool: str, status: str, summary: str
     ) -> None:

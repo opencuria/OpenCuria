@@ -11,6 +11,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import structlog
+from typing_extensions import override
 
 from apps.harness.access.base import (
     HARNESS_WORKSPACE_ROOT,
@@ -39,7 +40,7 @@ from apps.harness.tools.base import ToolRegistry, ToolResult
 from .events import StepState, WorkflowRun
 from .message_projection import FileSnapshot, NativeFileChangeTracker
 from .message_projector import ClaudeMessageProjection
-from .permissionbridge import PermissionBridge
+from .permissionbridge import PermissionBridge, ToolPolicy
 from .policy import (
     native_tools_for_claude,
 )
@@ -174,6 +175,7 @@ class ClaudeEngine(
     async def _noop_emit(_event: dict[str, Any]) -> None:
         """Discard events when no harness observer is configured."""
 
+    @override
     def event_secrets(self) -> tuple[str, ...]:
         """Return run-local credential values without exposing them to events."""
         return tuple(self.auth_env.values())
@@ -183,6 +185,7 @@ class ClaudeEngine(
         result = redact_value(event, self.event_secrets())
         return result if isinstance(result, dict) else {}
 
+    @override
     async def _send(self, event: dict[str, Any]) -> None:
         """Forward a root event without letting observer failures abort a run."""
         if event.get("type") == "subtask_finished" and event.get("parent_tool_use_id"):
@@ -202,6 +205,7 @@ class ClaudeEngine(
                 error=type(exc).__name__,
             )
 
+    @override
     async def publish(
         self, event: dict[str, Any], *, parent_tool_use_id: str | None = None
     ) -> None:
@@ -218,6 +222,7 @@ class ClaudeEngine(
         except Exception as exc:  # pragma: no cover -- observer isolation
             log.warning("claude_child_event_failed", error=type(exc).__name__)
 
+    @override
     async def _notify_owner(self, lease: Any, phase: str) -> None:
         """Publish fenced runner lease ownership to the run owner."""
         if self.on_owner is None:
@@ -263,12 +268,14 @@ class ClaudeEngine(
             bind_project_key(self._project_key)
         self._reset_run_state()
         self._bridge = PermissionBridge(
-            tools=self.tools,
-            evaluator=self.evaluator,
+            ToolPolicy(
+                tools=self.tools,
+                evaluator=self.evaluator,
+                agent=agent,
+                mode=mode,
+                max_depth=max_depth,
+            ),
             options=options,
-            agent=agent,
-            mode=mode,
-            max_depth=max_depth,
             engine=self,
         )
         transcript = (
