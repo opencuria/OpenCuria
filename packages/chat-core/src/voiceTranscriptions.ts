@@ -108,10 +108,18 @@ function pause(
       if (error === undefined) resolve();
       else reject(error);
     };
-    const onAbort = () => { finish(abortReason(signal!)); };
-    if (signal?.aborted) { onAbort(); return; }
+    const onAbort = () => {
+      finish(abortReason(signal!));
+    };
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
     signal?.addEventListener("abort", onAbort, { once: true });
-    if (delay !== null) timer = setTimeout(() => { finish(); }, delay);
+    if (delay !== null)
+      timer = setTimeout(() => {
+        finish();
+      }, delay);
     unwatch = connectivity?.watch((online) => {
       if (online) finish();
     });
@@ -153,7 +161,9 @@ export async function runVoiceTranscription<T>(
     onWait?.(null);
     const attempt = new AbortController();
     const ended: { cause: "timeout" | "offline" | null } = { cause: null };
-    const onAbort = () => { attempt.abort(abortReason(signal!)); };
+    const onAbort = () => {
+      attempt.abort(abortReason(signal!));
+    };
     signal?.addEventListener("abort", onAbort, { once: true });
     const timer = setTimeout(() => {
       ended.cause = "timeout";
@@ -454,11 +464,13 @@ export class VoiceTranscriptionQueue<Target = string> {
           timeoutMs: this.options.timeoutMs,
           retryDelaysMs: this.options.retryDelaysMs,
           now: this.now,
-          onWait: (wait) => { this.update(id, {
+          onWait: (wait) => {
+            this.update(id, {
               status: wait
                 ? { kind: "waiting", ...wait }
                 : { kind: "transcribing" },
-            }); },
+            });
+          },
         });
         if (signal.aborted || !current()) return;
         this.update(id, { clip: { ...current()!, transcript } });
@@ -474,11 +486,13 @@ export class VoiceTranscriptionQueue<Target = string> {
           timeoutMs: this.options.timeoutMs,
           retryDelaysMs: this.options.retryDelaysMs,
           now: this.now,
-          onWait: (wait) => { this.update(id, {
+          onWait: (wait) => {
+            this.update(id, {
               status: wait
                 ? { kind: "waiting", ...wait }
                 : { kind: "transcribing" },
-            }); },
+            });
+          },
         });
         if (signal.aborted || !current()) return;
         if (transcript !== known) {

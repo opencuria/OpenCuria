@@ -628,7 +628,10 @@ export function createDesktopViewerCoordinator(
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         current.release = null;
-        if (current.owners.size > 0) { resolve(true); return; }
+        if (current.owners.size > 0) {
+          resolve(true);
+          return;
+        }
         void close(workspaceId).then(resolve);
       }, RELEASE_GRACE_MS);
       current.release = { timer, resolve };

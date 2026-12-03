@@ -320,12 +320,15 @@ describe("GitController mutations", () => {
       () =>
         new Promise(
           (resolve) =>
-            (finish = () => { resolve({ ok: true, snapshot: snapshot() }); }),
+            (finish = () => {
+              resolve({ ok: true, snapshot: snapshot() });
+            }),
         ),
     );
     const staging = controller.stage("a.ts");
-    await vi.waitFor(() => { expect(controller.getSnapshot().busyOperation).toBe("stage"); },
-    );
+    await vi.waitFor(() => {
+      expect(controller.getSnapshot().busyOperation).toBe("stage");
+    });
     await expect(controller.fetchRemote()).resolves.toBe(false);
     finish();
     await staging;
@@ -342,11 +345,12 @@ describe("GitController history and polling", () => {
     vi.useFakeTimers();
     const { controller, git } = setup();
     controller.setVisible(true);
-    await vi.waitFor(() => { expect(git.operation).toHaveBeenCalledWith("ws", {
+    await vi.waitFor(() => {
+      expect(git.operation).toHaveBeenCalledWith("ws", {
         operation: "fetch",
         repo_path: "/workspace/app",
-      }); },
-    );
+      });
+    });
     git.repos.mockClear();
     git.repo.mockClear();
 
@@ -361,7 +365,9 @@ describe("GitController history and polling", () => {
       () =>
         new Promise(
           (resolve) =>
-            (finish = () => { resolve({ ok: true, snapshot: snapshot() }); }),
+            (finish = () => {
+              resolve({ ok: true, snapshot: snapshot() });
+            }),
         ),
     );
     const staging = controller.stage("a.ts");

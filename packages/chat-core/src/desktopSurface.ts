@@ -146,8 +146,12 @@ export function createDesktopReconnectBackoff(
       timer.start(delays[attempts] ?? delays[delays.length - 1]!);
       attempts += 1;
     },
-    pause: () => { timer.pause(); },
-    resume: () => { timer.resume(); },
+    pause: () => {
+      timer.pause();
+    },
+    resume: () => {
+      timer.resume();
+    },
     reset() {
       timer.cancel();
       attempts = 0;

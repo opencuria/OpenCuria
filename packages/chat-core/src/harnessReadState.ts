@@ -18,9 +18,5 @@ type ReadState = Pick<HarnessSession, "status" | "unread" | "manual_unread">;
 export function shouldMarkViewedSessionRead(
   session: ReadState | null | undefined,
 ): boolean {
-  return (
-    session?.status === "idle" &&
-    session.unread &&
-    !session.manual_unread
-  );
+  return session?.status === "idle" && session.unread && !session.manual_unread;
 }
