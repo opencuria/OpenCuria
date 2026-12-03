@@ -24,11 +24,8 @@ import {
 import type { HarnessSession } from '@opencuria/chat-core/harness'
 import { formatSubagentType } from '@opencuria/chat-core/harnessSubtaskActivity'
 import { versionLabel } from '@opencuria/chat-core/imageVersions'
-import { USAGE_LEVEL_CLASSES } from '@/lib/workspaceDisk'
-import { describeDiskUsage } from '@opencuria/chat-core/workspaceDisk'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -38,15 +35,14 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { SidebarTrigger } from '@/components/ui/sidebar'
 import SidePanelToggle from '@/components/chat/SidePanelToggle.vue'
-import WorkspaceStatusPanel from '@/components/workspaces/WorkspaceStatusPanel.vue'
+import WorkspaceChatBreadcrumb from '@/components/chat/WorkspaceChatBreadcrumb.vue'
+import WorkspaceChatStatus from '@/components/chat/WorkspaceChatStatus.vue'
 import {
   ArrowLeft,
   Camera,
   Check,
-  ChevronRight,
   Container,
   Ellipsis,
-  HardDrive,
   Loader2,
   Pencil,
   Play,
@@ -98,7 +94,7 @@ const parentSessionId = computed(
 )
 const showBreadcrumb = computed(() => lineage.value.length > 1)
 const backToParentTitle = computed(() => {
-  const title = parentSession.value?.title?.trim()
+  const title = parentSession.value?.title.trim()
   if (title) return `Back to ${title}`
   return 'Back to parent chat'
 })
@@ -106,30 +102,6 @@ const currentAgentLabel = computed(() => {
   if (!currentSession.value?.parent_id) return null
   return formatSubagentType(currentSession.value.agent_name)
 })
-
-type BreadcrumbCrumb =
-  | { kind: 'session'; session: HarnessSession }
-  | { kind: 'overflow'; sessions: HarnessSession[] }
-
-const breadcrumbCrumbs = computed<BreadcrumbCrumb[]>(() => {
-  const ancestors = lineage.value.slice(0, -1)
-  if (ancestors.length <= 2) {
-    return ancestors.map((session) => ({ kind: 'session' as const, session }))
-  }
-  return [
-    { kind: 'session', session: ancestors[0]! },
-    { kind: 'overflow', sessions: ancestors.slice(1, -1) },
-    { kind: 'session', session: ancestors[ancestors.length - 1]! },
-  ]
-})
-
-function sessionTitle(session: HarnessSession): string {
-  return session.title?.trim() || 'Chat'
-}
-
-function crumbKey(crumb: BreadcrumbCrumb): string {
-  return crumb.kind === 'session' ? crumb.session.id : 'overflow'
-}
 
 function openSession(sessionId: string): void {
   emit('open-session', sessionId)
@@ -143,38 +115,7 @@ function handleBackToParent(): void {
 const editingWorkspace = ref(false)
 const workspaceNameInput = ref('')
 
-const statusDotClass = computed(() => {
-  if (props.runnerOffline) return 'bg-muted-foreground/40'
-  if (props.workspace.intervention_required || props.transitionLabel) return 'bg-amber-500'
-  if (['failed', 'delete_failed'].includes(props.workspace.status)) return 'bg-destructive'
-  if (props.workspace.status !== 'running') return 'bg-muted-foreground/40'
-  if (props.hasActiveSession) return 'bg-amber-500'
-  return 'bg-green-500'
-})
-
-const statusOpen = ref(false)
-/** Only a nearly full disk is surfaced inline; everything else lives in the popover. */
-const diskAlert = computed(() => {
-  if (!props.workspace.disk_usage) return null
-  const disk = describeDiskUsage(props.workspace.disk_usage)
-  return disk.level === 'ok' ? null : disk
-})
-
-function handleIncreaseDisk(): void {
-  if (!actions.value.edit) return
-  statusOpen.value = false
-  emit('increase-disk')
-}
-
 const baseVersionLabel = computed(() => versionLabel(props.workspace.base_image))
-const statusText = computed(() => {
-  if (props.runnerOffline) return 'Runner offline'
-  if (props.workspace.intervention_required) return 'Checking state'
-  if (props.transitionLabel) return props.transitionLabel
-  if (props.autoStopLabel) return props.autoStopLabel
-  return props.workspace.status
-})
-
 // Start/stop (same logic as WorkspaceActions): stop only for a running
 // workspace with an online runner, start for a stopped workspace.
 const isTransitioning = computed(
@@ -268,46 +209,11 @@ watch(
         class="flex min-w-0 items-center gap-1.5 py-0.5"
         :data-testid="showBreadcrumb ? 'workspace-chat-header-breadcrumb' : undefined"
       >
-        <template v-if="showBreadcrumb">
-          <template v-for="crumb in breadcrumbCrumbs" :key="crumbKey(crumb)">
-            <button
-              v-if="crumb.kind === 'session'"
-              type="button"
-              class="min-w-0 max-w-[9rem] shrink truncate text-left text-[15px] font-normal text-muted-foreground transition-colors hover:text-foreground"
-              :title="sessionTitle(crumb.session)"
-              data-testid="workspace-chat-header-breadcrumb-item"
-              :data-session-id="crumb.session.id"
-              @click="openSession(crumb.session.id)"
-            >
-              {{ sessionTitle(crumb.session) }}
-            </button>
-            <DropdownMenu v-else>
-              <DropdownMenuTrigger as-child>
-                <button
-                  type="button"
-                  class="shrink-0 rounded px-1 text-[15px] leading-none text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  title="More sessions"
-                  data-testid="workspace-chat-header-breadcrumb-overflow"
-                >
-                  …
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" class="w-56">
-                <DropdownMenuItem
-                  v-for="session in crumb.sessions"
-                  :key="session.id"
-                  class="text-xs"
-                  data-testid="workspace-chat-header-breadcrumb-overflow-item"
-                  :data-session-id="session.id"
-                  @select="openSession(session.id)"
-                >
-                  {{ sessionTitle(session) }}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <ChevronRight :size="14" class="shrink-0 text-muted-foreground/50" aria-hidden="true" />
-          </template>
-        </template>
+        <WorkspaceChatBreadcrumb
+          v-if="showBreadcrumb"
+          :lineage="lineage"
+          @open-session="openSession"
+        />
         <div
           class="min-w-0 truncate text-left text-[15px] font-normal text-foreground"
           data-testid="workspace-chat-header-chat-title"
@@ -360,43 +266,15 @@ watch(
           </Button>
         </template>
         <template v-else>
-          <Popover v-model:open="statusOpen">
-            <PopoverTrigger as-child>
-              <button
-                type="button"
-                class="flex shrink-0 items-center gap-1.5 rounded-sm transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=open]:text-foreground"
-                title="Workspace status"
-                data-testid="workspace-chat-header-status-trigger"
-              >
-                <span
-                  class="size-1.5 shrink-0 rounded-full"
-                  :class="statusDotClass"
-                  aria-hidden="true"
-                />
-                <Loader2 v-if="transitionLabel" :size="11" class="shrink-0 animate-spin" />
-                <span class="truncate">{{ statusText }}</span>
-                <template v-if="diskAlert">
-                  <span aria-hidden="true">·</span>
-                  <span
-                    class="flex items-center gap-1"
-                    :class="USAGE_LEVEL_CLASSES[diskAlert.level].text"
-                    data-testid="workspace-chat-header-disk-alert"
-                  >
-                    <HardDrive :size="11" aria-hidden="true" />
-                    Disk {{ diskAlert.percent }}% full
-                  </span>
-                </template>
-              </button>
-            </PopoverTrigger>
-            <PopoverContent align="start" class="w-80" @open-auto-focus.prevent>
-              <WorkspaceStatusPanel
-                :workspace="workspace"
-                :runner-offline="runnerOffline"
-                :can-edit="actions.edit"
-                @increase-disk="handleIncreaseDisk"
-              />
-            </PopoverContent>
-          </Popover>
+          <WorkspaceChatStatus
+            :workspace="workspace"
+            :transition-label="transitionLabel"
+            :auto-stop-label="autoStopLabel"
+            :runner-offline="runnerOffline"
+            :has-active-session="hasActiveSession"
+            :can-edit="actions.edit"
+            @increase-disk="emit('increase-disk')"
+          />
           <span class="shrink-0">·</span>
           <button
             type="button"

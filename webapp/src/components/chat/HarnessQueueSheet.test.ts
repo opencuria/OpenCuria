@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import type { DOMWrapper } from '@vue/test-utils'
 
 import HarnessQueueSheet from './HarnessQueueSheet.vue'
 import { formatSendTime } from '@opencuria/chat-core/sendLater'
@@ -35,6 +36,10 @@ function makeScheduled(
 const menuStubs = {
   ...dropdownMenuStubs,
   DropdownMenuItem: { template: '<button type="button"><slot /></button>' },
+}
+
+function testIdOf(row: DOMWrapper<Element>): string | undefined {
+  return row.attributes('data-testid')
 }
 
 function mountScheduled(scheduled: HarnessScheduledMessage[], props = {}) {
@@ -85,8 +90,8 @@ describe('HarnessQueueSheet', () => {
         global: { stubs: menuStubs },
       })
 
-      const rows = wrapper.findAll('li')
-      expect(rows.map((row) => row.attributes('data-testid'))).toEqual([
+      const rowIds = wrapper.findAll('li').map(testIdOf)
+      expect(rowIds).toEqual([
         'composer-queue-row',
         'composer-scheduled-row',
       ])

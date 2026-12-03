@@ -114,7 +114,7 @@ describe('timeline detail hydration integration', () => {
     ]
     await store.fetchParts('session-timeline', false)
 
-    const part = store.messagesBySession['session-timeline']?.[0]?.parts[0]
+    const part = store.messagesBySession['session-timeline'][0]?.parts[0]
     expect(part).toMatchObject({
       id: 'finished-tool',
       session_id: 'session-timeline',

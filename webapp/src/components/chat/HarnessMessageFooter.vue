@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { GitFork, Pencil } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import CopyButton from '@/components/common/CopyButton.vue'
+import HarnessMessageMetadata from '@/components/chat/HarnessMessageMetadata.vue'
 
 withDefaults(
   defineProps<{
@@ -15,7 +15,14 @@ withDefaults(
     metadata?: string | null
     streaming?: boolean
   }>(),
-  { align: 'start', copyText: null, metadata: null },
+  {
+    align: 'start',
+    copyText: null,
+    metadata: null,
+    editable: false,
+    forkable: false,
+    streaming: false,
+  },
 )
 
 const emit = defineEmits<{
@@ -86,35 +93,7 @@ const actionClass =
           class="mx-0.5 h-2.5 w-px shrink-0 bg-border"
           aria-hidden="true"
         />
-        <Popover>
-          <Tooltip>
-            <TooltipTrigger as-child>
-              <PopoverTrigger as-child>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  class="h-7 min-w-0 max-w-full shrink px-1 text-[11px] font-normal text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:h-8"
-                  :data-testid="
-                    streaming ? 'harness-message-running-model' : 'harness-message-usage'
-                  "
-                  :aria-label="metadata"
-                >
-                  <span class="truncate">{{ metadata }}</span>
-                </Button>
-              </PopoverTrigger>
-            </TooltipTrigger>
-            <TooltipContent side="top" class="max-w-xs break-words">{{ metadata }}</TooltipContent>
-          </Tooltip>
-          <PopoverContent
-            side="top"
-            align="start"
-            class="w-auto max-w-xs break-words p-3 text-xs"
-            @open-auto-focus.prevent
-          >
-            {{ metadata }}
-          </PopoverContent>
-        </Popover>
+        <HarnessMessageMetadata :metadata="metadata" :streaming="streaming" />
       </template>
     </div>
   </TooltipProvider>
