@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, toRef, watch } from 'vue'
+import type { Component } from 'vue'
 import { Cpu, MemoryStick, HardDrive, ChevronDown, TriangleAlert } from '@lucide/vue'
 import type {
   Runner,
@@ -58,29 +59,49 @@ function color(percent: number | null, muted: boolean): string {
   if (percent == null || muted) return 'bg-muted-foreground/30'
   return percent >= 90 ? 'bg-destructive' : percent >= 70 ? 'bg-warning' : 'bg-success'
 }
-const resources = computed(() => [
-  {
-    name: 'CPU',
-    icon: Cpu,
-    percent: resourcePercent(metrics.value?.cpu_usage_percent),
-    detail: null,
-    free: null,
-  },
-  {
-    name: 'RAM',
-    icon: MemoryStick,
-    percent: resourcePercent(metrics.value?.ram_used_bytes, metrics.value?.ram_total_bytes ?? 0),
-    detail: `${bytes(metrics.value?.ram_used_bytes)} / ${bytes(metrics.value?.ram_total_bytes)} used`,
-    free: `${free(metrics.value?.ram_used_bytes, metrics.value?.ram_total_bytes)} free`,
-  },
-  {
-    name: 'Storage',
-    icon: HardDrive,
-    percent: resourcePercent(metrics.value?.disk_used_bytes, metrics.value?.disk_total_bytes ?? 0),
-    detail: `${bytes(metrics.value?.disk_used_bytes)} / ${bytes(metrics.value?.disk_total_bytes)} used`,
-    free: `${free(metrics.value?.disk_used_bytes, metrics.value?.disk_total_bytes)} host disk free`,
-  },
-])
+interface HostUsage {
+  name: string
+  icon: Component
+  used: number | undefined
+  total: number | undefined
+  freeLabel: string
+}
+/** RAM or disk of the host: share, used of total and what is left. */
+function usageRow({ name, icon, used, total, freeLabel }: HostUsage) {
+  return {
+    name,
+    icon,
+    percent: resourcePercent(used, total ?? 0),
+    detail: `${bytes(used)} / ${bytes(total)} used`,
+    free: `${free(used, total)} ${freeLabel}`,
+  }
+}
+const resources = computed(() => {
+  const sample = metrics.value
+  return [
+    {
+      name: 'CPU',
+      icon: Cpu,
+      percent: resourcePercent(sample?.cpu_usage_percent),
+      detail: null,
+      free: null,
+    },
+    usageRow({
+      name: 'RAM',
+      icon: MemoryStick,
+      used: sample?.ram_used_bytes,
+      total: sample?.ram_total_bytes,
+      freeLabel: 'free',
+    }),
+    usageRow({
+      name: 'Storage',
+      icon: HardDrive,
+      used: sample?.disk_used_bytes,
+      total: sample?.disk_total_bytes,
+      freeLabel: 'host disk free',
+    }),
+  ]
+})
 const high = computed(
   () => !outdated.value && resources.value.some((r) => r.percent != null && r.percent >= 90),
 )
@@ -88,15 +109,13 @@ const cpuHistory = computed(() =>
   history.value
     .filter((sample) => {
       const time = Date.parse(sample.timestamp)
-      return (
-        Number.isFinite(time) &&
-        time <= now.value &&
-        time >= now.value - 86_400_000 &&
-        resourcePercent(sample.cpu_usage_percent) != null
-      )
+      return Number.isFinite(time) && time <= now.value && time >= now.value - 86_400_000
     })
     .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp))
-    .map((sample) => resourcePercent(sample.cpu_usage_percent)!),
+    .flatMap((sample) => {
+      const percent = resourcePercent(sample.cpu_usage_percent)
+      return percent == null ? [] : [percent]
+    }),
 )
 const filesystems = computed(() =>
   props.runtimes.flatMap((runtime, runtimeIndex) =>
@@ -111,7 +130,7 @@ const filesystems = computed(() =>
         !Number.isFinite(Date.parse(runtime.collected_at)) ||
         now.value - Date.parse(runtime.collected_at) >= 300_000 ||
         Date.parse(runtime.collected_at) > now.value,
-      percent: resourcePercent(fs.used_bytes, fs.capacity_bytes ?? 0),
+      percent: resourcePercent(fs.used_bytes, fs.capacity_bytes),
     })),
   ),
 )

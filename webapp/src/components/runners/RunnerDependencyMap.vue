@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { ArrowRight, HardDrive, Image, Monitor, Search } from '@lucide/vue'
+import { HardDrive, Image, Monitor, Search } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { formatStorageBytes } from '@opencuria/chat-core/workspaceDisk'
 import {
   buildRunnerTopology,
   projectRunnerTopology,
@@ -11,7 +10,9 @@ import {
   type RunnerTopology,
   type RunnerTopologyNode,
 } from '@/lib/runnerTopology'
-import { generationLabel, runnerStateClass, runnerStateLabel } from '@/lib/runnerPresentation'
+import RunnerTopologyNodeCard from './RunnerTopologyNodeCard.vue'
+import type { NodeRelation } from './RunnerTopologyNodeCard.vue'
+import { edgeCurve, isOtherNode, needsAttention, nodeMatches } from './topologyNodeView'
 import type {
   VmSystemMetrics,
   RunnerStorageGeneration,
@@ -44,22 +45,7 @@ const selectedPath = computed(() =>
 )
 const matches = computed(() => {
   const term = query.value.trim().toLowerCase()
-  return term
-    ? graph.value.nodes.filter((n) =>
-        [
-          n.label,
-          n.resource?.physical_id,
-          ...(n.resource?.aliases ?? []),
-          ...(n.storage?.resources.flatMap((resource) => [
-            resource.physical_id,
-            ...resource.aliases,
-          ]) ?? []),
-          n.generation?.id,
-          n.generation?.runner_ref,
-          n.workspace?.id,
-        ].some((value) => value?.toLowerCase().includes(term)),
-      )
-    : []
+  return term ? graph.value.nodes.filter((node) => nodeMatches(node, term)) : []
 })
 const matchedPath = computed(() =>
   topologyPath(
@@ -67,15 +53,14 @@ const matchedPath = computed(() =>
     graph.value.edges,
   ),
 )
-const isOther = (node: RunnerTopologyNode) => !node.storage && !node.generation
-const otherCount = computed(() => graph.value.nodes.filter(isOther).length)
+const otherCount = computed(() => graph.value.nodes.filter(isOtherNode).length)
 const eligible = computed(() =>
   graph.value.nodes.filter((node) => {
     if (query.value.trim()) return matchedPath.value.has(node.key)
     return (
-      !isOther(node) ||
+      !isOtherNode(node) ||
       showOther.value ||
-      (node.unresolved && !node.unassigned) ||
+      needsAttention(node) ||
       selectedPath.value.has(node.key)
     )
   }),
@@ -92,7 +77,7 @@ const visible = computed(() => {
     ),
   )
   return eligible.value.filter(
-    (n) => preview.has(n.key) || selectedPath.value.has(n.key) || (n.unresolved && !n.unassigned),
+    (n) => preview.has(n.key) || selectedPath.value.has(n.key) || needsAttention(n),
   )
 })
 const visibleEdges = computed(() => {
@@ -101,13 +86,13 @@ const visibleEdges = computed(() => {
 })
 const columns = computed(() => [
   { title: 'Workspaces', column: 0, icon: Monitor },
-  ...(visible.value.some(isOther)
+  ...(visible.value.some(isOtherNode)
     ? [{ title: 'Other resources', column: 1, icon: HardDrive }]
     : []),
   { title: 'Images', column: 2, icon: Image },
 ])
-function displayColumn(node: RunnerTopologyNode) {
-  return isOther(node) ? 1 : node.column
+function displayColumn(node: RunnerTopologyNode): number {
+  return isOtherNode(node) ? 1 : node.column
 }
 const canvas = ref<HTMLElement | null>(null)
 const markerId = `topology-arrow-${useId().replace(/[^a-zA-Z0-9-]/g, '')}`
@@ -120,30 +105,26 @@ async function measure() {
   const root = canvas.value.getBoundingClientRect()
   const elements = new Map<string, DOMRect>()
   canvas.value.querySelectorAll<HTMLElement>('[data-node-key]').forEach((element) => {
-    elements.set(element.dataset['nodeKey']!, element.getBoundingClientRect())
+    const key = element.dataset['nodeKey']
+    if (key) elements.set(key, element.getBoundingClientRect())
     observer?.observe(element)
   })
   lines.value = visibleEdges.value.flatMap((edge) => {
-    const from = elements.get(edge.from),
-      to = elements.get(edge.to)
+    const from = elements.get(edge.from)
+    const to = elements.get(edge.to)
     if (!from || !to) return []
-    const forward = to.left > from.left
-    const sameColumn = Math.abs(to.left - from.left) < 1
-    const x1 = (sameColumn ? from.right : forward ? from.right : from.left) - root.left
-    const x2 = (sameColumn ? to.right : forward ? to.left : to.right) - root.left
-    const y1 = from.top + from.height / 2 - root.top
-    const y2 = to.top + to.height / 2 - root.top
-    const bend = sameColumn ? 22 : Math.max(20, Math.abs(x2 - x1) / 2)
-    const direction = sameColumn || forward ? 1 : -1
     return [
       {
         key: JSON.stringify(edge),
-        d: `M ${String(x1)} ${String(y1)} C ${String(x1 + bend * direction)} ${String(y1)}, ${String(x2 - (sameColumn ? -bend : bend) * direction)} ${String(y2)}, ${String(x2)} ${String(y2)}`,
+        d: edgeCurve(from, to, root),
         usage: edge.kind === 'usage',
         highlighted: selectedPath.value.has(edge.from) && selectedPath.value.has(edge.to),
       },
     ]
   })
+}
+function remeasure(): void {
+  void measure()
 }
 watch(
   [visible, selectedPath],
@@ -156,16 +137,16 @@ watch(
 )
 onMounted(() => {
   if (typeof ResizeObserver !== 'undefined') {
-    observer = new ResizeObserver(() => void measure())
+    observer = new ResizeObserver(remeasure)
     if (canvas.value) observer.observe(canvas.value)
   }
-  window.addEventListener('resize', measure)
+  window.addEventListener('resize', remeasure)
   void measure()
 })
 onBeforeUnmount(() => {
   disposed = true
   observer?.disconnect()
-  window.removeEventListener('resize', measure)
+  window.removeEventListener('resize', remeasure)
 })
 function select(node: RunnerTopologyNode) {
   localSelection.value = node.key
@@ -174,54 +155,13 @@ function select(node: RunnerTopologyNode) {
 function nodeLabel(key: string) {
   return graph.value.nodes.find((n) => n.key === key)?.label ?? 'Unknown resource'
 }
-function semantic(node: RunnerTopologyNode) {
-  return node.unresolved
-    ? 'Unresolved target'
-    : node.generation
-      ? generationLabel(node.generation)
-      : node.resource?.kind.replace(/_/g, ' ') ||
-        (node.workspace ? 'Logical workspace' : 'Generation · unconfirmed resource')
-}
-function observed(node: RunnerTopologyNode) {
-  return (
-    node.resource?.state ||
-    node.workspace?.observed_state ||
-    node.generation?.observed_state ||
-    'unknown'
-  )
-}
-function lifecycle(node: RunnerTopologyNode) {
-  return node.generation?.status || (node.column === 0 ? node.workspace?.status : undefined)
-}
-function mismatch(node: RunnerTopologyNode) {
-  return lifecycle(node) && runnerStateLabel(lifecycle(node)) !== runnerStateLabel(observed(node))
-}
-function observationRecent(node: RunnerTopologyNode) {
+function observationRecent(node: RunnerTopologyNode): boolean {
   return !!node.resource && props.runtimes.some((runtime) => runtime.fresh)
 }
-function vmSample(node: RunnerTopologyNode) {
-  if (node.column !== 0 || !node.resource || !node.workspace || node.resource.state !== 'running')
-    return
-  // The runner reports each counter only when it could read it.
-  const sample = props.vmMetrics?.[node.workspace.id]
-  const cpu = sample?.cpu_usage_percent
-  const used = sample?.ram_used_bytes
-  const total = sample?.ram_total_bytes
-  if (
-    cpu === undefined ||
-    used === undefined ||
-    total === undefined ||
-    !Number.isFinite(cpu) ||
-    cpu < 0 ||
-    cpu > 100 ||
-    !Number.isFinite(used) ||
-    !Number.isFinite(total) ||
-    total <= 0 ||
-    used < 0 ||
-    used > total
-  )
-    return
-  return { cpu_usage_percent: cpu, ram_used_bytes: used, ram_total_bytes: total }
+function relationsOf(node: RunnerTopologyNode): NodeRelation[] {
+  return visibleEdges.value
+    .filter((edge) => edge.from === node.key)
+    .map((edge) => ({ to: edge.to, usage: edge.kind === 'usage', label: nodeLabel(edge.to) }))
 }
 </script>
 
@@ -312,98 +252,14 @@ function vmSample(node: RunnerTopologyNode) {
               }"
               @click="select(node)"
             >
-              <span class="block w-full min-w-0 space-y-0.5 leading-tight">
-                <span class="flex min-w-0 items-center gap-1.5 text-xs font-medium">
-                  <component :is="icon" class="size-3.5 shrink-0 text-muted-foreground" />
-                  <span class="truncate">{{ node.label }}</span>
-                </span>
-                <span class="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
-                  <span
-                    class="truncate"
-                    :title="
-                      node.generation && !node.resource
-                        ? 'No physical resource confirmed'
-                        : semantic(node)
-                    "
-                    >{{ semantic(node) }}</span
-                  >
-                  <span
-                    class="ml-auto flex shrink-0 items-center gap-1"
-                    :title="`${observationRecent(node) ? 'Observed' : 'Last confirmed observed state'}: ${runnerStateLabel(observed(node))}`"
-                  >
-                    <span
-                      class="size-1.5 rounded-full"
-                      :class="
-                        observationRecent(node) &&
-                        ['running', 'ready', 'present', 'available'].includes(observed(node))
-                          ? 'bg-success'
-                          : runnerStateClass(observed(node)).includes('text-destructive')
-                            ? 'bg-destructive'
-                            : runnerStateClass(observed(node)).includes('text-warning')
-                              ? 'bg-warning'
-                              : 'bg-muted-foreground/50'
-                      "
-                    />
-                    <span
-                      ><span class="sr-only">Observed: </span
-                      >{{ runnerStateLabel(observed(node)) }}</span
-                    >
-                  </span>
-                </span>
-                <span
-                  v-if="mismatch(node)"
-                  class="block truncate text-[11px] text-muted-foreground"
-                  :title="`Lifecycle: ${lifecycle(node)} · Observed: ${observed(node)}`"
-                  >Lifecycle {{ runnerStateLabel(lifecycle(node)) }} · Observed
-                  {{ runnerStateLabel(observed(node)) }}</span
-                >
-                <span
-                  class="flex flex-wrap justify-between gap-x-2 text-[11px] text-muted-foreground"
-                >
-                  <span v-if="!node.storage && node.resource?.allocated_bytes != null"
-                    >{{ formatStorageBytes(node.resource.allocated_bytes) }} allocated</span
-                  >
-                  <span
-                    v-if="
-                      node.generation?.size_bytes != null &&
-                      node.generation.size_bytes !== node.resource?.allocated_bytes
-                    "
-                    >{{ formatStorageBytes(node.generation.size_bytes) }} image ({{
-                      node.generation.size_source
-                    }})</span
-                  >
-                </span>
-                <span
-                  v-if="vmSample(node)"
-                  class="block text-[11px] text-muted-foreground"
-                  :title="metricsTimestamp ? `VM sample: ${metricsTimestamp}` : 'Latest VM sample'"
-                  >VM CPU {{ vmSample(node)!.cpu_usage_percent.toFixed(0) }}% · RAM
-                  {{ formatStorageBytes(vmSample(node)!.ram_used_bytes) }} /
-                  {{ formatStorageBytes(vmSample(node)!.ram_total_bytes) }}</span
-                >
-                <template v-if="node.storage">
-                  <span class="block text-[11px] text-muted-foreground">
-                    Used {{ formatStorageBytes(node.storage.allocatedBytes)
-                    }}<template v-if="node.storage.unknownCount">
-                      · partial ({{ node.storage.unknownCount }} unknown)</template
-                    >
-                  </span>
-                  <span class="block text-[11px] text-muted-foreground"
-                    >Disk capacity {{ formatStorageBytes(node.storage.virtualBytes) }}</span
-                  >
-                </template>
-                <span class="mobile-relations space-y-1 pt-1 text-[11px] text-muted-foreground"
-                  ><span
-                    v-for="edge in visibleEdges.filter((e) => e.from === node.key)"
-                    :key="edge.to"
-                    class="flex items-start gap-1"
-                    ><ArrowRight class="mt-0.5 size-3 shrink-0" /><span class="break-words"
-                      >{{ edge.kind === 'usage' ? 'Uses image (domain)' : 'Depends on' }}:
-                      {{ nodeLabel(edge.to) }}</span
-                    ></span
-                  ></span
-                >
-              </span>
+              <RunnerTopologyNodeCard
+                :node="node"
+                :icon="icon"
+                :recent="observationRecent(node)"
+                :vm-metrics="vmMetrics"
+                :metrics-timestamp="metricsTimestamp"
+                :relations="relationsOf(node)"
+              />
             </Button>
             <p
               v-if="!visible.some((n) => displayColumn(n) === column)"
@@ -451,9 +307,6 @@ function vmSample(node: RunnerTopologyNode) {
 .dependency-map {
   container-type: inline-size;
 }
-.mobile-relations {
-  display: none;
-}
 @container (max-width: 640px) {
   .topology-columns {
     grid-template-columns: minmax(0, 1fr);
@@ -461,24 +314,6 @@ function vmSample(node: RunnerTopologyNode) {
   }
   .topology-lines {
     display: none;
-  }
-  .mobile-relations {
-    display: block;
-  }
-  .topology-node {
-    overflow-wrap: anywhere;
-  }
-}
-@media (max-width: 640px) {
-  .topology-columns {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 1rem;
-  }
-  .topology-lines {
-    display: none;
-  }
-  .mobile-relations {
-    display: block;
   }
   .topology-node {
     overflow-wrap: anywhere;

@@ -60,7 +60,7 @@ async function fetchMetrics() {
 
 onMounted(() => {
   if (props.runner.status === 'online') {
-    fetchMetrics()
+    void fetchMetrics()
     pollInterval = setInterval(fetchMetrics, 60_000)
   }
 })

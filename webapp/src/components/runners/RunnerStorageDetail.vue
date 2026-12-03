@@ -1,18 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { useNow } from '@vueuse/core'
-import {
-  Camera,
-  ChevronDown,
-  Clock,
-  HardDrive,
-  Layers,
-  Monitor,
-  RefreshCw,
-  Search,
-  Server,
-  TriangleAlert,
-} from '@lucide/vue'
+import { useIntervalFn, useNow } from '@vueuse/core'
+import { Camera, Clock, Layers, RefreshCw, Search, Server, TriangleAlert } from '@lucide/vue'
 import type {
   Runner,
   RunnerSystemMetrics,
@@ -21,7 +10,6 @@ import type {
 } from '@opencuria/client/types/runners'
 import { useAuthStore } from '@/stores/auth'
 import { useRunnerStorage } from '@/composables/useRunnerStorage'
-import { formatStorageBytes } from '@opencuria/chat-core/workspaceDisk'
 import { cancelDeletion } from '@/services/runnerStorage.api'
 import { updateRunnerImageBuild } from '@/services/workspaces.api'
 import {
@@ -29,20 +17,13 @@ import {
   projectRunnerTopology,
   type RunnerTopologyNode,
 } from '@/lib/runnerTopology'
-import {
-  currentRunnerDefault,
-  generationLabel,
-  storageVersionTitle,
-  runnerStateClass,
-  runnerStateLabel,
-} from '@/lib/runnerPresentation'
+import { currentRunnerDefault } from '@/lib/runnerPresentation'
 import { formatRelativeTime } from '@/lib/utils'
+import { prefersReducedMotion } from '@/lib/composerTransition'
 import { runnerActivityGroups } from '@/lib/runnerActivity'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Skeleton } from '@/components/ui/skeleton'
 import DetailHeader from '@/components/common/DetailHeader.vue'
 import ImageDeletionDialog from '@/components/images/ImageDeletionDialog.vue'
@@ -53,6 +34,9 @@ import RunnerDependencyMap from './RunnerDependencyMap.vue'
 import RunnerStorageDonut from './RunnerStorageDonut.vue'
 import RunnerNodeInspector from './RunnerNodeInspector.vue'
 import RunnerActivityList from './RunnerActivityList.vue'
+import RunnerImageRow from './RunnerImageRow.vue'
+import RunnerInventoryState from './RunnerInventoryState.vue'
+import RunnerResourceList from './RunnerResourceList.vue'
 
 const props = defineProps<{ runner: Runner; initialTab?: 'overview' | 'activities' }>()
 const emit = defineEmits<{ back: [] }>()
@@ -72,7 +56,7 @@ const cockpit = ref<HTMLElement | null>(null)
 const scanBusy = ref(false)
 const actionError = ref('')
 const online = computed(() => props.runner.status === 'online')
-const now = useNow({ interval: 15_000 })
+const now = useNow({ scheduler: (update) => useIntervalFn(update, 15_000) })
 const confirmedRuntimes = computed(() =>
   (data.value?.runtimes ?? []).map((runtime) => {
     const times = [runtime.collected_at, runtime.received_at].map((value) =>
@@ -136,7 +120,7 @@ const inventoryUncertain = computed(
   () =>
     !online.value ||
     !data.value?.runner_online ||
-    !data.value?.latest_complete ||
+    !data.value.latest_complete ||
     !data.value.runtimes.length ||
     confirmedRuntimes.value.some((r) => !r.fresh),
 )
@@ -154,12 +138,18 @@ const inventoryProblems = computed(
 const activityGroups = computed(() => runnerActivityGroups(data.value?.activities))
 const activityProblems = computed(() => activityGroups.value.attention.length)
 const activeActivities = computed(() => activityProblems.value + activityGroups.value.active.length)
+/** `value` unless it is missing or empty. */
+function filled(value: string | null | undefined): string | undefined {
+  return value === null || value === '' ? undefined : value
+}
 /** Versions of one image stay together, newest first. */
 function byVersionLine(images: RunnerStorageGeneration[]): RunnerStorageGeneration[] {
-  const line = (i: RunnerStorageGeneration) => i.captured_image_id || i.build_job_id || i.id
+  const line = (i: RunnerStorageGeneration) =>
+    filled(i.captured_image_id) ?? filled(i.build_job_id) ?? i.id
+  const lineName = (i: RunnerStorageGeneration) => filled(i.line_name) ?? i.name
   return [...images].sort(
     (a, b) =>
-      (a.line_name || a.name).localeCompare(b.line_name || b.name) ||
+      lineName(a).localeCompare(lineName(b)) ||
       line(a).localeCompare(line(b)) ||
       (b.generation ?? 0) - (a.generation ?? 0),
   )
@@ -203,9 +193,9 @@ watch(selectedKey, async (key) => {
   if (!key) return
   await nextTick()
   const heading = cockpit.value?.querySelector<HTMLElement>('[data-testid=runner-inspector] h4')
-  heading?.scrollIntoView?.({
+  heading?.scrollIntoView({
     block: 'nearest',
-    behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    behavior: prefersReducedMotion() ? 'auto' : 'smooth',
   })
 })
 function selectNode(node: RunnerTopologyNode) {
@@ -438,53 +428,12 @@ async function rebuild(definition: string) {
             >{{ showDeleted ? 'Hide' : 'Show' }} deleted history ({{ deleted.length }})</Button
           >
         </div>
-        <Collapsible class="rounded-lg border border-border px-3">
-          <CollapsibleTrigger as-child
-            ><Button
-              variant="ghost"
-              class="h-auto w-full justify-between rounded-none px-0 py-3 text-xs"
-              ><span :class="inventoryUncertain ? 'text-warning' : 'text-muted-foreground'">{{
-                inventoryState
-              }}</span
-              ><ChevronDown /></Button
-          ></CollapsibleTrigger>
-          <CollapsibleContent class="space-y-3 pb-3 text-xs text-muted-foreground">
-            <p>
-              Snapshot {{ data?.latest_snapshot_id ?? 'Unknown' }} · Lifecycle intent and observed
-              state are independent. Partial or stale inventory cannot prove absence.
-            </p>
-            <div v-for="(runtime, index) in visibleRuntimes" :key="index" class="space-y-1">
-              <p class="font-medium">
-                {{ runtime.fresh ? 'Recent confirmed inventory' : 'Stale / unknown inventory' }}
-              </p>
-              <p class="break-words">
-                Collected {{ runtime.collected_at || 'Unknown' }} · Received
-                {{ runtime.received_at || 'Unknown' }}
-              </p>
-              <p>
-                Latest scan
-                {{ runtime.diagnostics?.complete ? 'complete' : 'partial / unavailable' }} · Foreign
-                resources: {{ runtime.diagnostics?.foreign_resource_count ?? 'Unknown' }}
-              </p>
-              <p>
-                Managed logical sizes:
-                {{ runtime.resources.filter((r) => r.managed && r.logical_bytes != null).length }}
-                measured ·
-                {{ runtime.resources.filter((r) => r.managed && r.logical_bytes == null).length }}
-                unknown
-              </p>
-              <p
-                v-for="message in runtime.diagnostics?.errors"
-                :key="message"
-                role="alert"
-                class="text-destructive"
-              >
-                {{ message }}
-              </p>
-            </div>
-            <p>Image sizes are not filesystem usage. Logical / shared sizes are not summed.</p>
-          </CollapsibleContent>
-        </Collapsible>
+        <RunnerInventoryState
+          :state="inventoryState"
+          :uncertain="inventoryUncertain"
+          :snapshot-id="data?.latest_snapshot_id"
+          :runtimes="visibleRuntimes"
+        />
         <section v-for="group in inventoryGroups" :key="group.name" class="space-y-2">
           <h3 class="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
             <component :is="group.icon" :size="14" />{{ group.name }} · {{ group.images.length }}
@@ -493,87 +442,21 @@ async function rebuild(definition: string) {
             v-if="group.images.length"
             class="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card"
           >
-            <Button
+            <RunnerImageRow
               v-for="image in group.images"
               :key="image.id"
-              variant="ghost"
-              class="h-auto w-full min-w-0 justify-start gap-3 rounded-none px-4 py-3 text-left whitespace-normal"
-              :aria-label="`Inspect image ${image.name}`"
-              :aria-pressed="selected?.generation?.id === image.id"
-              @click="selectImage(image)"
-            >
-              <component
-                :is="image.origin_type === 'workspace_capture' ? Camera : Layers"
-                class="size-4 shrink-0 text-muted-foreground"
-              />
-              <span class="min-w-0 flex-1"
-                ><span class="block truncate text-sm font-medium">{{
-                  storageVersionTitle(image)
-                }}</span
-                ><span class="mt-1 block text-xs text-muted-foreground">
-                  {{
-                    image.origin_type === 'workspace_capture'
-                      ? image.owner_label || 'Capture'
-                      : image.definition_name || 'Unknown definition'
-                  }}</span
-                ><span
-                  v-if="image.message"
-                  class="mt-0.5 block truncate text-xs text-muted-foreground"
-                  >{{ image.message }}</span
-                ></span
-              >
-              <span class="hidden shrink-0 text-right text-xs text-muted-foreground sm:block"
-                ><span class="block tabular-nums">{{ formatStorageBytes(image.size_bytes) }}</span
-                ><span>{{ image.dependencies.length }} dependents</span></span
-              >
-              <span class="flex shrink-0 flex-col items-end gap-1"
-                ><Badge variant="secondary" class="text-[10px]">{{ generationLabel(image) }}</Badge
-                ><Badge
-                  variant="outline"
-                  class="text-[10px]"
-                  :class="runnerStateClass(image.status)"
-                  >{{ runnerStateLabel(image.status) }}</Badge
-                ></span
-              >
-            </Button>
+              :image="image"
+              :pressed="selected?.generation?.id === image.id"
+              @select="selectImage"
+            />
           </div>
           <p v-else class="py-2 text-xs text-muted-foreground">No matching generations.</p>
         </section>
-        <Collapsible :default-open="!!inventoryQuery">
-          <CollapsibleTrigger as-child
-            ><Button variant="outline" size="sm"
-              ><HardDrive />Physical resources · {{ inventoryResources.length
-              }}<ChevronDown /></Button
-          ></CollapsibleTrigger>
-          <CollapsibleContent class="pt-3">
-            <div
-              class="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card"
-            >
-              <Button
-                v-for="node in inventoryResources"
-                :key="node.key"
-                variant="ghost"
-                class="h-auto w-full min-w-0 justify-start gap-3 rounded-none px-3 py-3 text-left whitespace-normal"
-                :aria-label="`Inspect resource ${node.label}`"
-                @click="selectNode(node)"
-              >
-                <component
-                  :is="node.column === 0 ? Monitor : HardDrive"
-                  class="size-4 shrink-0 text-muted-foreground"
-                /><span class="min-w-0 flex-1"
-                  ><span class="block truncate text-xs font-medium">{{ node.label }}</span
-                  ><span class="block text-[11px] text-muted-foreground"
-                    >{{ node.resource?.kind }} ·
-                    {{ node.resource?.managed ? 'Managed' : 'Unmanaged / unknown' }}</span
-                  ></span
-                ><span class="shrink-0 text-xs tabular-nums text-muted-foreground">{{
-                  formatStorageBytes(node.resource?.allocated_bytes)
-                }}</span
-                ><Badge variant="outline" class="text-[10px]">{{ node.resource?.state }}</Badge>
-              </Button>
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
+        <RunnerResourceList
+          :nodes="inventoryResources"
+          :default-open="!!inventoryQuery"
+          @select="selectNode"
+        />
         <RunnerNodeInspector
           v-if="selected"
           :node="selected"

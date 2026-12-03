@@ -2,7 +2,6 @@
 import { computed, ref, watch } from 'vue'
 import type { Runner } from '@opencuria/client/types/runners'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogBody,
@@ -15,6 +14,9 @@ import {
 } from '@/components/ui/dialog'
 import { useRunnerStore } from '@/stores/runners'
 import { getRunnerMetricsLatest } from '@/services/runners.api'
+import RunnerLimitRange from './RunnerLimitRange.vue'
+import RunnerTotalLimit from './RunnerTotalLimit.vue'
+import { isLimitRangeValid, useLimitRange } from './useLimitRange'
 
 const props = defineProps<{
   runner: Runner
@@ -26,15 +28,12 @@ const submitting = ref(false)
 const formError = ref<string | null>(null)
 const loadingMetrics = ref(false)
 
-const minVcpus = ref(1)
-const maxVcpus = ref(8)
-const defaultVcpus = ref(2)
-const minMemoryMb = ref(1024)
-const maxMemoryMb = ref(16384)
-const defaultMemoryMb = ref(4096)
-const minDiskSizeGb = ref(20)
-const maxDiskSizeGb = ref(200)
-const defaultDiskSizeGb = ref(50)
+const RAM_STEP = 256
+const DISK_STEP = 5
+
+const vcpus = useLimitRange(null)
+const memoryMb = useLimitRange(RAM_STEP)
+const diskSizeGb = useLimitRange(DISK_STEP)
 const maxActiveVcpus = ref(8)
 const maxActiveMemoryMb = ref(4096)
 const maxActiveDiskSizeGb = ref(50)
@@ -44,17 +43,6 @@ const unlimitedActiveDiskSizeGb = ref(false)
 const hostVcpus = ref<number | null>(null)
 const hostMemoryMb = ref<number | null>(null)
 const hostDiskSizeGb = ref<number | null>(null)
-
-const RAM_STEP = 256
-const DISK_STEP = 5
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max)
-}
-
-function snap(value: number, step: number): number {
-  return Math.max(step, Math.round(value / step) * step)
-}
 
 function toMiB(bytes: number | null | undefined): number | null {
   if (!bytes || bytes <= 0) return null
@@ -84,15 +72,27 @@ async function loadHostMetrics(): Promise<void> {
 }
 
 function resetForm(runner: Runner = props.runner): void {
-  minVcpus.value = runner.qemu_min_vcpus
-  maxVcpus.value = runner.qemu_max_vcpus
-  defaultVcpus.value = runner.qemu_default_vcpus
-  minMemoryMb.value = runner.qemu_min_memory_mb
-  maxMemoryMb.value = runner.qemu_max_memory_mb
-  defaultMemoryMb.value = runner.qemu_default_memory_mb
-  minDiskSizeGb.value = runner.qemu_min_disk_size_gb
-  maxDiskSizeGb.value = runner.qemu_max_disk_size_gb
-  defaultDiskSizeGb.value = runner.qemu_default_disk_size_gb
+  Object.assign(vcpus, {
+    min: runner.qemu_min_vcpus,
+    standard: runner.qemu_default_vcpus,
+    max: runner.qemu_max_vcpus,
+  })
+  Object.assign(memoryMb, {
+    min: runner.qemu_min_memory_mb,
+    standard: runner.qemu_default_memory_mb,
+    max: runner.qemu_max_memory_mb,
+  })
+  Object.assign(diskSizeGb, {
+    min: runner.qemu_min_disk_size_gb,
+    standard: runner.qemu_default_disk_size_gb,
+    max: runner.qemu_max_disk_size_gb,
+  })
+  resetTotals(runner)
+  formError.value = null
+}
+
+/** Totals left open by the runner start at its per-workspace default. */
+function resetTotals(runner: Runner): void {
   unlimitedActiveVcpus.value = runner.qemu_max_active_vcpus == null
   unlimitedActiveMemoryMb.value = runner.qemu_max_active_memory_mb == null
   unlimitedActiveDiskSizeGb.value = runner.qemu_max_active_disk_size_gb == null
@@ -101,7 +101,6 @@ function resetForm(runner: Runner = props.runner): void {
     runner.qemu_max_active_memory_mb ?? Math.max(runner.qemu_default_memory_mb, RAM_STEP)
   maxActiveDiskSizeGb.value =
     runner.qemu_max_active_disk_size_gb ?? Math.max(runner.qemu_default_disk_size_gb, DISK_STEP)
-  formError.value = null
 }
 
 watch(
@@ -112,105 +111,39 @@ watch(
   { immediate: true, deep: true },
 )
 
-watch(minVcpus, (value) => {
-  if (!Number.isFinite(value) || value <= 0) return
-  if (defaultVcpus.value < value) defaultVcpus.value = value
-  if (maxVcpus.value < value) maxVcpus.value = value
-})
-watch(maxVcpus, (value) => {
-  if (!Number.isFinite(value) || value <= 0) return
-  if (defaultVcpus.value > value) defaultVcpus.value = value
-  if (minVcpus.value > value) minVcpus.value = value
-})
-watch(defaultVcpus, (value) => {
-  if (!Number.isFinite(value) || value <= 0) return
-  defaultVcpus.value = clamp(value, minVcpus.value, maxVcpus.value)
-})
-
-watch(minMemoryMb, (value) => {
-  if (!Number.isFinite(value) || value <= 0) return
-  minMemoryMb.value = snap(value, RAM_STEP)
-  if (defaultMemoryMb.value < minMemoryMb.value) defaultMemoryMb.value = minMemoryMb.value
-  if (maxMemoryMb.value < minMemoryMb.value) maxMemoryMb.value = minMemoryMb.value
-})
-watch(maxMemoryMb, (value) => {
-  if (!Number.isFinite(value) || value <= 0) return
-  maxMemoryMb.value = snap(value, RAM_STEP)
-  if (defaultMemoryMb.value > maxMemoryMb.value) defaultMemoryMb.value = maxMemoryMb.value
-  if (minMemoryMb.value > maxMemoryMb.value) minMemoryMb.value = maxMemoryMb.value
-})
-watch(defaultMemoryMb, (value) => {
-  if (!Number.isFinite(value) || value <= 0) return
-  defaultMemoryMb.value = snap(clamp(value, minMemoryMb.value, maxMemoryMb.value), RAM_STEP)
-})
-
-watch(minDiskSizeGb, (value) => {
-  if (!Number.isFinite(value) || value <= 0) return
-  minDiskSizeGb.value = snap(value, DISK_STEP)
-  if (defaultDiskSizeGb.value < minDiskSizeGb.value) defaultDiskSizeGb.value = minDiskSizeGb.value
-  if (maxDiskSizeGb.value < minDiskSizeGb.value) maxDiskSizeGb.value = minDiskSizeGb.value
-})
-watch(maxDiskSizeGb, (value) => {
-  if (!Number.isFinite(value) || value <= 0) return
-  maxDiskSizeGb.value = snap(value, DISK_STEP)
-  if (defaultDiskSizeGb.value > maxDiskSizeGb.value) defaultDiskSizeGb.value = maxDiskSizeGb.value
-  if (minDiskSizeGb.value > maxDiskSizeGb.value) minDiskSizeGb.value = maxDiskSizeGb.value
-})
-watch(defaultDiskSizeGb, (value) => {
-  if (!Number.isFinite(value) || value <= 0) return
-  defaultDiskSizeGb.value = snap(clamp(value, minDiskSizeGb.value, maxDiskSizeGb.value), DISK_STEP)
-})
-
 const activeVcpusSliderMax = computed(() =>
-  Math.max(maxVcpus.value * 4, hostVcpus.value ? hostVcpus.value * 2 : 1, maxActiveVcpus.value),
+  Math.max(vcpus.max * 4, hostVcpus.value ? hostVcpus.value * 2 : 1, maxActiveVcpus.value),
 )
 const activeMemorySliderMax = computed(() =>
   Math.max(
-    maxMemoryMb.value * 4,
+    memoryMb.max * 4,
     hostMemoryMb.value ? hostMemoryMb.value * 2 : RAM_STEP,
     maxActiveMemoryMb.value,
   ),
 )
 const activeDiskSliderMax = computed(() =>
   Math.max(
-    maxDiskSizeGb.value * 4,
+    diskSizeGb.max * 4,
     hostDiskSizeGb.value ? hostDiskSizeGb.value * 2 : DISK_STEP,
     maxActiveDiskSizeGb.value,
   ),
 )
 
-function markerPosition(hostMax: number | null, sliderMax: number): string {
-  if (!hostMax || sliderMax <= 0) return '0%'
-  return `${String(Math.min(100, (hostMax / sliderMax) * 100))}%`
-}
-
 const isValid = computed(
-  () =>
-    minVcpus.value > 0 &&
-    maxVcpus.value >= minVcpus.value &&
-    defaultVcpus.value >= minVcpus.value &&
-    defaultVcpus.value <= maxVcpus.value &&
-    minMemoryMb.value > 0 &&
-    maxMemoryMb.value >= minMemoryMb.value &&
-    defaultMemoryMb.value >= minMemoryMb.value &&
-    defaultMemoryMb.value <= maxMemoryMb.value &&
-    minDiskSizeGb.value > 0 &&
-    maxDiskSizeGb.value >= minDiskSizeGb.value &&
-    defaultDiskSizeGb.value >= minDiskSizeGb.value &&
-    defaultDiskSizeGb.value <= maxDiskSizeGb.value,
+  () => isLimitRangeValid(vcpus) && isLimitRangeValid(memoryMb) && isLimitRangeValid(diskSizeGb),
 )
 
 function limits() {
   return {
-    qemu_min_vcpus: minVcpus.value,
-    qemu_max_vcpus: maxVcpus.value,
-    qemu_default_vcpus: defaultVcpus.value,
-    qemu_min_memory_mb: minMemoryMb.value,
-    qemu_max_memory_mb: maxMemoryMb.value,
-    qemu_default_memory_mb: defaultMemoryMb.value,
-    qemu_min_disk_size_gb: minDiskSizeGb.value,
-    qemu_max_disk_size_gb: maxDiskSizeGb.value,
-    qemu_default_disk_size_gb: defaultDiskSizeGb.value,
+    qemu_min_vcpus: vcpus.min,
+    qemu_max_vcpus: vcpus.max,
+    qemu_default_vcpus: vcpus.standard,
+    qemu_min_memory_mb: memoryMb.min,
+    qemu_max_memory_mb: memoryMb.max,
+    qemu_default_memory_mb: memoryMb.standard,
+    qemu_min_disk_size_gb: diskSizeGb.min,
+    qemu_max_disk_size_gb: diskSizeGb.max,
+    qemu_default_disk_size_gb: diskSizeGb.standard,
     qemu_max_active_vcpus: unlimitedActiveVcpus.value ? null : maxActiveVcpus.value,
     qemu_max_active_memory_mb: unlimitedActiveMemoryMb.value ? null : maxActiveMemoryMb.value,
     qemu_max_active_disk_size_gb: unlimitedActiveDiskSizeGb.value
@@ -278,207 +211,33 @@ watch(open, (value) => {
           <!-- Per-workspace limits -->
           <section class="space-y-3 rounded-md border border-border bg-muted/50 p-3">
             <p class="text-sm font-medium text-foreground">Per-workspace limits</p>
-
-            <div class="space-y-2 rounded-sm border border-border bg-background p-3">
-              <p class="text-sm font-medium text-foreground">vCPU</p>
-              <div class="grid grid-cols-[3.5rem_1fr_4.5rem] items-center gap-2">
-                <span class="text-xs text-muted-foreground">Min</span>
-                <input
-                  v-model.number="minVcpus"
-                  :disabled="submitting"
-                  type="range"
-                  class="w-full accent-primary"
-                  min="1"
-                  :max="Math.max(1, maxVcpus)"
-                  step="1"
-                />
-                <input
-                  v-model.number="minVcpus"
-                  :disabled="submitting"
-                  type="number"
-                  class="w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
-                  min="1"
-                  :max="Math.max(1, maxVcpus)"
-                  step="1"
-                />
-              </div>
-              <div class="grid grid-cols-[3.5rem_1fr_4.5rem] items-center gap-2">
-                <span class="text-xs text-muted-foreground">Default</span>
-                <input
-                  v-model.number="defaultVcpus"
-                  :disabled="submitting"
-                  type="range"
-                  class="w-full accent-primary"
-                  :min="minVcpus"
-                  :max="maxVcpus"
-                  step="1"
-                />
-                <input
-                  v-model.number="defaultVcpus"
-                  :disabled="submitting"
-                  type="number"
-                  class="w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
-                  :min="minVcpus"
-                  :max="maxVcpus"
-                  step="1"
-                />
-              </div>
-              <div class="grid grid-cols-[3.5rem_1fr_4.5rem] items-center gap-2">
-                <span class="text-xs text-muted-foreground">Max</span>
-                <input
-                  v-model.number="maxVcpus"
-                  :disabled="submitting"
-                  type="range"
-                  class="w-full accent-primary"
-                  :min="Math.max(1, minVcpus)"
-                  max="128"
-                  step="1"
-                />
-                <input
-                  v-model.number="maxVcpus"
-                  :disabled="submitting"
-                  type="number"
-                  class="w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
-                  :min="Math.max(1, minVcpus)"
-                  max="128"
-                  step="1"
-                />
-              </div>
-            </div>
-
-            <div class="space-y-2 rounded-sm border border-border bg-background p-3">
-              <p class="text-sm font-medium text-foreground">RAM (MiB)</p>
-              <div class="grid grid-cols-[3.5rem_1fr_4.5rem] items-center gap-2">
-                <span class="text-xs text-muted-foreground">Min</span>
-                <input
-                  v-model.number="minMemoryMb"
-                  :disabled="submitting"
-                  type="range"
-                  class="w-full accent-primary"
-                  :min="RAM_STEP"
-                  :max="Math.max(RAM_STEP, maxMemoryMb)"
-                  :step="RAM_STEP"
-                />
-                <input
-                  v-model.number="minMemoryMb"
-                  :disabled="submitting"
-                  type="number"
-                  class="w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
-                  :min="RAM_STEP"
-                  :max="Math.max(RAM_STEP, maxMemoryMb)"
-                  :step="RAM_STEP"
-                />
-              </div>
-              <div class="grid grid-cols-[3.5rem_1fr_4.5rem] items-center gap-2">
-                <span class="text-xs text-muted-foreground">Default</span>
-                <input
-                  v-model.number="defaultMemoryMb"
-                  :disabled="submitting"
-                  type="range"
-                  class="w-full accent-primary"
-                  :min="minMemoryMb"
-                  :max="maxMemoryMb"
-                  :step="RAM_STEP"
-                />
-                <input
-                  v-model.number="defaultMemoryMb"
-                  :disabled="submitting"
-                  type="number"
-                  class="w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
-                  :min="minMemoryMb"
-                  :max="maxMemoryMb"
-                  :step="RAM_STEP"
-                />
-              </div>
-              <div class="grid grid-cols-[3.5rem_1fr_4.5rem] items-center gap-2">
-                <span class="text-xs text-muted-foreground">Max</span>
-                <input
-                  v-model.number="maxMemoryMb"
-                  :disabled="submitting"
-                  type="range"
-                  class="w-full accent-primary"
-                  :min="Math.max(RAM_STEP, minMemoryMb)"
-                  max="262144"
-                  :step="RAM_STEP"
-                />
-                <input
-                  v-model.number="maxMemoryMb"
-                  :disabled="submitting"
-                  type="number"
-                  class="w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
-                  :min="Math.max(RAM_STEP, minMemoryMb)"
-                  max="262144"
-                  :step="RAM_STEP"
-                />
-              </div>
-            </div>
-
-            <div class="space-y-2 rounded-sm border border-border bg-background p-3">
-              <p class="text-sm font-medium text-foreground">Storage (GiB)</p>
-              <div class="grid grid-cols-[3.5rem_1fr_4.5rem] items-center gap-2">
-                <span class="text-xs text-muted-foreground">Min</span>
-                <input
-                  v-model.number="minDiskSizeGb"
-                  :disabled="submitting"
-                  type="range"
-                  class="w-full accent-primary"
-                  :min="DISK_STEP"
-                  :max="Math.max(DISK_STEP, maxDiskSizeGb)"
-                  :step="DISK_STEP"
-                />
-                <input
-                  v-model.number="minDiskSizeGb"
-                  :disabled="submitting"
-                  type="number"
-                  class="w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
-                  :min="DISK_STEP"
-                  :max="Math.max(DISK_STEP, maxDiskSizeGb)"
-                  :step="DISK_STEP"
-                />
-              </div>
-              <div class="grid grid-cols-[3.5rem_1fr_4.5rem] items-center gap-2">
-                <span class="text-xs text-muted-foreground">Default</span>
-                <input
-                  v-model.number="defaultDiskSizeGb"
-                  :disabled="submitting"
-                  type="range"
-                  class="w-full accent-primary"
-                  :min="minDiskSizeGb"
-                  :max="maxDiskSizeGb"
-                  :step="DISK_STEP"
-                />
-                <input
-                  v-model.number="defaultDiskSizeGb"
-                  :disabled="submitting"
-                  type="number"
-                  class="w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
-                  :min="minDiskSizeGb"
-                  :max="maxDiskSizeGb"
-                  :step="DISK_STEP"
-                />
-              </div>
-              <div class="grid grid-cols-[3.5rem_1fr_4.5rem] items-center gap-2">
-                <span class="text-xs text-muted-foreground">Max</span>
-                <input
-                  v-model.number="maxDiskSizeGb"
-                  :disabled="submitting"
-                  type="range"
-                  class="w-full accent-primary"
-                  :min="Math.max(DISK_STEP, minDiskSizeGb)"
-                  max="4096"
-                  :step="DISK_STEP"
-                />
-                <input
-                  v-model.number="maxDiskSizeGb"
-                  :disabled="submitting"
-                  type="number"
-                  class="w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
-                  :min="Math.max(DISK_STEP, minDiskSizeGb)"
-                  max="4096"
-                  :step="DISK_STEP"
-                />
-              </div>
-            </div>
+            <RunnerLimitRange
+              v-model:min="vcpus.min"
+              v-model:standard="vcpus.standard"
+              v-model:max="vcpus.max"
+              title="vCPU"
+              :step="1"
+              :ceiling="128"
+              :disabled="submitting"
+            />
+            <RunnerLimitRange
+              v-model:min="memoryMb.min"
+              v-model:standard="memoryMb.standard"
+              v-model:max="memoryMb.max"
+              title="RAM (MiB)"
+              :step="RAM_STEP"
+              :ceiling="262144"
+              :disabled="submitting"
+            />
+            <RunnerLimitRange
+              v-model:min="diskSizeGb.min"
+              v-model:standard="diskSizeGb.standard"
+              v-model:max="diskSizeGb.max"
+              title="Storage (GiB)"
+              :step="DISK_STEP"
+              :ceiling="4096"
+              :disabled="submitting"
+            />
           </section>
 
           <!-- Resource totals -->
@@ -487,141 +246,34 @@ watch(open, (value) => {
               <p class="text-sm font-medium text-foreground">Resource totals</p>
               <p class="text-xs text-muted-foreground">optional cap, can exceed host marker</p>
             </div>
-
-            <div class="space-y-2 rounded-sm border border-border bg-background p-3">
-              <div class="flex items-center justify-between">
-                <p class="text-sm text-foreground">Total active vCPU</p>
-                <label class="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-                  <Checkbox v-model="unlimitedActiveVcpus" :disabled="submitting" />
-                  Unlimited
-                </label>
-              </div>
-              <template v-if="!unlimitedActiveVcpus">
-                <div class="flex items-center gap-2">
-                  <input
-                    v-model.number="maxActiveVcpus"
-                    :disabled="submitting"
-                    type="range"
-                    class="w-full accent-primary"
-                    min="1"
-                    :max="activeVcpusSliderMax"
-                    step="1"
-                  />
-                  <input
-                    v-model.number="maxActiveVcpus"
-                    :disabled="submitting"
-                    type="number"
-                    class="w-18 shrink-0 rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
-                    min="1"
-                    :max="activeVcpusSliderMax"
-                    step="1"
-                  />
-                </div>
-                <div class="relative h-2 rounded bg-muted">
-                  <div
-                    v-if="hostVcpus"
-                    class="absolute top-0 bottom-0 w-px bg-primary"
-                    :style="{ left: markerPosition(hostVcpus, activeVcpusSliderMax) }"
-                  />
-                </div>
-                <div class="flex justify-between text-[11px]">
-                  <span class="text-muted-foreground">1</span>
-                  <span v-if="hostVcpus" class="text-primary">host {{ hostVcpus }}</span>
-                  <span class="text-muted-foreground">{{ activeVcpusSliderMax }}</span>
-                </div>
-              </template>
-            </div>
-
-            <div class="space-y-2 rounded-sm border border-border bg-background p-3">
-              <div class="flex items-center justify-between">
-                <p class="text-sm text-foreground">Total active RAM (MiB)</p>
-                <label class="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-                  <Checkbox v-model="unlimitedActiveMemoryMb" :disabled="submitting" />
-                  Unlimited
-                </label>
-              </div>
-              <template v-if="!unlimitedActiveMemoryMb">
-                <div class="flex items-center gap-2">
-                  <input
-                    v-model.number="maxActiveMemoryMb"
-                    :disabled="submitting"
-                    type="range"
-                    class="w-full accent-primary"
-                    :min="RAM_STEP"
-                    :max="activeMemorySliderMax"
-                    :step="RAM_STEP"
-                  />
-                  <input
-                    v-model.number="maxActiveMemoryMb"
-                    :disabled="submitting"
-                    type="number"
-                    class="w-18 shrink-0 rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
-                    :min="RAM_STEP"
-                    :max="activeMemorySliderMax"
-                    :step="RAM_STEP"
-                  />
-                </div>
-                <div class="relative h-2 rounded bg-muted">
-                  <div
-                    v-if="hostMemoryMb"
-                    class="absolute top-0 bottom-0 w-px bg-primary"
-                    :style="{ left: markerPosition(hostMemoryMb, activeMemorySliderMax) }"
-                  />
-                </div>
-                <div class="flex justify-between text-[11px]">
-                  <span class="text-muted-foreground">{{ RAM_STEP }}</span>
-                  <span v-if="hostMemoryMb" class="text-primary">host {{ hostMemoryMb }}</span>
-                  <span class="text-muted-foreground">{{ activeMemorySliderMax }}</span>
-                </div>
-              </template>
-            </div>
-
-            <div class="space-y-2 rounded-sm border border-border bg-background p-3">
-              <div class="flex items-center justify-between">
-                <p class="text-sm text-foreground">Total allocated disk (GiB)</p>
-                <label class="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-                  <Checkbox v-model="unlimitedActiveDiskSizeGb" :disabled="submitting" />
-                  Unlimited
-                </label>
-              </div>
-              <p class="text-xs text-muted-foreground">
-                Stopped workspaces and retained disks also count.
-              </p>
-              <template v-if="!unlimitedActiveDiskSizeGb">
-                <div class="flex items-center gap-2">
-                  <input
-                    v-model.number="maxActiveDiskSizeGb"
-                    :disabled="submitting"
-                    type="range"
-                    class="w-full accent-primary"
-                    :min="DISK_STEP"
-                    :max="activeDiskSliderMax"
-                    :step="DISK_STEP"
-                  />
-                  <input
-                    v-model.number="maxActiveDiskSizeGb"
-                    :disabled="submitting"
-                    type="number"
-                    class="w-18 shrink-0 rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
-                    :min="DISK_STEP"
-                    :max="activeDiskSliderMax"
-                    :step="DISK_STEP"
-                  />
-                </div>
-                <div class="relative h-2 rounded bg-muted">
-                  <div
-                    v-if="hostDiskSizeGb"
-                    class="absolute top-0 bottom-0 w-px bg-primary"
-                    :style="{ left: markerPosition(hostDiskSizeGb, activeDiskSliderMax) }"
-                  />
-                </div>
-                <div class="flex justify-between text-[11px]">
-                  <span class="text-muted-foreground">{{ DISK_STEP }}</span>
-                  <span v-if="hostDiskSizeGb" class="text-primary">host {{ hostDiskSizeGb }}</span>
-                  <span class="text-muted-foreground">{{ activeDiskSliderMax }}</span>
-                </div>
-              </template>
-            </div>
+            <RunnerTotalLimit
+              v-model:total="maxActiveVcpus"
+              v-model:unlimited="unlimitedActiveVcpus"
+              title="Total active vCPU"
+              :step="1"
+              :slider-max="activeVcpusSliderMax"
+              :host="hostVcpus"
+              :disabled="submitting"
+            />
+            <RunnerTotalLimit
+              v-model:total="maxActiveMemoryMb"
+              v-model:unlimited="unlimitedActiveMemoryMb"
+              title="Total active RAM (MiB)"
+              :step="RAM_STEP"
+              :slider-max="activeMemorySliderMax"
+              :host="hostMemoryMb"
+              :disabled="submitting"
+            />
+            <RunnerTotalLimit
+              v-model:total="maxActiveDiskSizeGb"
+              v-model:unlimited="unlimitedActiveDiskSizeGb"
+              title="Total allocated disk (GiB)"
+              note="Stopped workspaces and retained disks also count."
+              :step="DISK_STEP"
+              :slider-max="activeDiskSliderMax"
+              :host="hostDiskSizeGb"
+              :disabled="submitting"
+            />
 
             <p v-if="loadingMetrics" class="text-xs text-muted-foreground">Loading host limits…</p>
           </section>

@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ChevronDown, HardDrive, Image, Monitor } from '@lucide/vue'
-import { Button } from '@/components/ui/button'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { HardDrive } from '@lucide/vue'
 import { formatStorageBytes } from '@opencuria/chat-core/workspaceDisk'
 import {
   buildRunnerStorageChart,
@@ -11,6 +9,8 @@ import {
 } from '@/lib/runnerStorageChart'
 import type { RunnerTopology, RunnerTopologyNode } from '@/lib/runnerTopology'
 import type { RunnerStorageRuntime } from '@opencuria/client/types/runners'
+import RunnerStorageLegendGroup from './RunnerStorageLegendGroup.vue'
+import { sliceBytes, slicePercent, type StorageLegendGroup } from './storageSliceText'
 
 const props = defineProps<{
   runtimes: RunnerStorageRuntime[]
@@ -20,7 +20,7 @@ const props = defineProps<{
 const emit = defineEmits<{ select: [node: RunnerTopologyNode] }>()
 const chart = computed(() => buildRunnerStorageChart(props.runtimes, props.topology))
 const activeKey = ref<string | null>(null)
-const groups = computed(() =>
+const groups = computed<StorageLegendGroup[]>(() =>
   [
     ...chart.value.groups.map((group, index) => ({
       ...group,
@@ -86,15 +86,8 @@ const segments = computed(() => {
     })
 })
 const active = computed(() => segments.value.find((segment) => segment.key === activeKey.value))
-function percent(bytes: number) {
-  return chart.value.capacity > 0
-    ? `${((bytes / chart.value.capacity) * 100).toFixed(1)}%`
-    : 'Unknown'
-}
-function sliceBytes(slice: StorageSlice) {
-  return slice.unknown && !slice.bytes
-    ? 'Unknown'
-    : `${formatStorageBytes(slice.bytes)}${slice.unknown ? ' · partial' : ''}`
+function percent(bytes: number): string {
+  return slicePercent(bytes, chart.value.capacity)
 }
 function label(slice: StorageSlice, grouped = false) {
   return `${slice.label}${grouped ? ' · Image + workspaces' : ''}: ${sliceBytes(slice)} · ${percent(slice.bytes)}`
@@ -204,76 +197,14 @@ function select(slice: StorageSlice) {
           </div>
         </div>
         <div class="min-w-0 divide-y divide-border" aria-label="Storage legend">
-          <Collapsible
+          <RunnerStorageLegendGroup
             v-for="group in groups"
             :key="group.key"
-            class="py-1"
-            :default-open="!!group.children.some((child) => child.key === selectedKey)"
-          >
-            <CollapsibleTrigger v-if="group.children.length" as-child>
-              <Button
-                variant="ghost"
-                class="h-auto min-h-10 w-full min-w-0 justify-start gap-2 px-2 py-2 text-left whitespace-normal"
-              >
-                <span class="size-2.5 shrink-0 rounded-full" :style="{ background: group.color }" />
-                <span class="min-w-0 flex-1"
-                  ><span class="block break-words text-xs font-medium">{{ group.label }}</span
-                  ><span class="block text-[11px] text-muted-foreground font-normal"
-                    >Image +
-                    {{ group.children.filter((child) => child.node?.workspace).length }}
-                    workspaces</span
-                  ></span
-                >
-                <span class="shrink-0 text-right text-xs tabular-nums"
-                  ><span class="block">{{ sliceBytes(group) }}</span
-                  ><span class="text-[11px] text-muted-foreground">{{
-                    group.children.some((child) => child.unknown) ? 'Partial' : percent(group.bytes)
-                  }}</span></span
-                >
-                <ChevronDown class="size-3.5 shrink-0 text-muted-foreground" />
-              </Button>
-            </CollapsibleTrigger>
-            <div
-              v-else
-              class="flex min-h-10 min-w-0 items-center gap-2 px-2 py-2"
-              :title="group.description"
-            >
-              <span
-                class="size-2.5 shrink-0 rounded-full border border-border"
-                :style="{ background: group.color }"
-              />
-              <span class="min-w-0 flex-1 text-xs font-medium">{{ group.label }}</span>
-              <span class="shrink-0 text-right text-xs tabular-nums"
-                ><span class="block">{{ formatStorageBytes(group.bytes) }}</span
-                ><span class="text-[11px] text-muted-foreground">{{
-                  percent(group.bytes)
-                }}</span></span
-              >
-            </div>
-            <CollapsibleContent v-if="group.children.length" class="pb-2 pl-4">
-              <Button
-                v-for="child in group.children"
-                :key="child.key"
-                variant="ghost"
-                class="h-auto min-h-9 w-full min-w-0 justify-start gap-2 px-2 py-2 text-left whitespace-normal"
-                :aria-label="`Inspect storage ${child.label}`"
-                :aria-pressed="selectedKey === child.key"
-                :class="selectedKey === child.key ? 'bg-accent' : ''"
-                @click="select(child)"
-              >
-                <component
-                  :is="child.node?.workspace ? Monitor : Image"
-                  class="size-3.5 shrink-0 text-muted-foreground"
-                />
-                <span class="min-w-0 flex-1 break-words text-xs">{{
-                  child.node?.workspace ? child.label : 'Image itself'
-                }}</span>
-                <span class="shrink-0 text-xs text-muted-foreground tabular-nums">{{
-                  sliceBytes(child)
-                }}</span>
-              </Button>
-            </CollapsibleContent>
-          </Collapsible>
+            :group="group"
+            :capacity="chart.capacity"
+            :selected-key="selectedKey ?? null"
+            @select="select"
+          />
         </div>
       </div>
       <footer class="space-y-1 border-t border-border px-4 py-2 text-[11px] text-muted-foreground">
@@ -301,11 +232,6 @@ function select(slice: StorageSlice) {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
 }
 @container (max-width: 520px) {
-  .storage-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-@media (max-width: 520px) {
   .storage-layout {
     grid-template-columns: minmax(0, 1fr);
   }

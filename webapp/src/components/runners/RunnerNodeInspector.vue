@@ -13,6 +13,7 @@ import { formatStorageBytes } from '@opencuria/chat-core/workspaceDisk'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import RunnerStorageMemberCard from './RunnerStorageMemberCard.vue'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -48,7 +49,7 @@ const canRebuild = computed(
 )
 const buildPending = computed(
   () =>
-    !!props.busy ||
+    props.busy ||
     props.generations.some(
       (i) =>
         i.build_job_id === image.value?.build_job_id &&
@@ -223,37 +224,11 @@ function openWorkspace() {
               /></Button>
             </CollapsibleTrigger>
             <CollapsibleContent class="space-y-3 pt-2">
-              <div
+              <RunnerStorageMemberCard
                 v-for="member in node.storage.resources"
                 :key="member.physical_id"
-                class="space-y-1 rounded-lg border p-3"
-              >
-                <p>
-                  Physical ID: <code>{{ member.physical_id }}</code>
-                </p>
-                <p>
-                  {{ member.kind }} · Observed: {{ runnerStateLabel(member.state) }} ·
-                  {{ member.managed ? 'Managed' : 'Unmanaged' }}
-                </p>
-                <dl class="grid grid-cols-2 gap-2">
-                  <div
-                    v-for="(value, label) in {
-                      Allocated: member.allocated_bytes,
-                      Logical: member.logical_bytes,
-                      Virtual: member.virtual_bytes,
-                      Shared: member.shared_bytes,
-                      Reclaimable: member.reclaimable_bytes,
-                    }"
-                    :key="label"
-                  >
-                    <dt>{{ label }}</dt>
-                    <dd>{{ formatStorageBytes(value) }}</dd>
-                  </div>
-                </dl>
-                <p>Aliases: {{ member.aliases.join(', ') || 'None' }}</p>
-                <p>Physical dependencies: {{ member.dependencies.join(', ') || 'None' }}</p>
-                <p>Provenance: {{ member.provenance || 'Unknown' }}</p>
-              </div>
+                :member="member"
+              />
             </CollapsibleContent>
           </Collapsible>
           <p v-if="image">

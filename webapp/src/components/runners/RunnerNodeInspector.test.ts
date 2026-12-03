@@ -1,4 +1,4 @@
-import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
 import type {
   RunnerStorageGeneration,
@@ -80,9 +80,10 @@ beforeEach(() => {
   generation = image()
 })
 afterEach(() => {
-  w?.unmount()
   document.body.innerHTML = ''
 })
+// Registered last so it runs first: unmount before the document is emptied.
+enableAutoUnmount(afterEach)
 function setup(
   nodePatch: Partial<RunnerTopologyNode> = {},
   generations = [generation],

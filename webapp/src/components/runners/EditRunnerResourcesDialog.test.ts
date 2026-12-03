@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import EditRunnerResourcesDialog from './EditRunnerResourcesDialog.vue'
 import type { Runner } from '@opencuria/client/types/runners'
 import { buildRunner } from '@opencuria/client/types/runners.fixtures'
+import type { LimitRange } from './useLimitRange'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.useRealTimers())
@@ -26,26 +27,27 @@ vi.mock('@/services/runners.api', () => ({
 
 function makeRunner(overrides: Partial<Runner> = {}): Runner {
   return buildRunner({
-    id: overrides.id ?? 'runner-1',
-    name: overrides.name ?? 'Runner',
-    status: overrides.status ?? 'online',
-    organization_id: overrides.organization_id ?? 'org-1',
-    connected_at: overrides.connected_at ?? null,
-    disconnected_at: overrides.disconnected_at ?? null,
-    qemu_min_vcpus: overrides.qemu_min_vcpus ?? 1,
-    qemu_max_vcpus: overrides.qemu_max_vcpus ?? 8,
-    qemu_default_vcpus: overrides.qemu_default_vcpus ?? 2,
-    qemu_min_memory_mb: overrides.qemu_min_memory_mb ?? 1024,
-    qemu_max_memory_mb: overrides.qemu_max_memory_mb ?? 16384,
-    qemu_default_memory_mb: overrides.qemu_default_memory_mb ?? 4096,
-    qemu_min_disk_size_gb: overrides.qemu_min_disk_size_gb ?? 20,
-    qemu_max_disk_size_gb: overrides.qemu_max_disk_size_gb ?? 200,
-    qemu_default_disk_size_gb: overrides.qemu_default_disk_size_gb ?? 50,
-    qemu_max_active_vcpus: overrides.qemu_max_active_vcpus ?? null,
-    qemu_max_active_memory_mb: overrides.qemu_max_active_memory_mb ?? null,
-    qemu_max_active_disk_size_gb: overrides.qemu_max_active_disk_size_gb ?? null,
-    created_at: overrides.created_at ?? '2026-04-01T10:00:00.000Z',
-    updated_at: overrides.updated_at ?? '2026-04-01T10:00:00.000Z',
+    id: 'runner-1',
+    name: 'Runner',
+    status: 'online',
+    organization_id: 'org-1',
+    connected_at: null,
+    disconnected_at: null,
+    qemu_min_vcpus: 1,
+    qemu_max_vcpus: 8,
+    qemu_default_vcpus: 2,
+    qemu_min_memory_mb: 1024,
+    qemu_max_memory_mb: 16384,
+    qemu_default_memory_mb: 4096,
+    qemu_min_disk_size_gb: 20,
+    qemu_max_disk_size_gb: 200,
+    qemu_default_disk_size_gb: 50,
+    qemu_max_active_vcpus: null,
+    qemu_max_active_memory_mb: null,
+    qemu_max_active_disk_size_gb: null,
+    created_at: '2026-04-01T10:00:00.000Z',
+    updated_at: '2026-04-01T10:00:00.000Z',
+    ...overrides,
   })
 }
 
@@ -53,8 +55,7 @@ type DialogVm = typeof EditRunnerResourcesDialog extends never
   ? never
   : {
       isValid: boolean
-      minVcpus: number
-      minMemoryMb: number | string
+      vcpus: LimitRange
       open: boolean
       handleSubmit: () => Promise<void>
       setOpen: (value: boolean) => void
@@ -80,7 +81,7 @@ describe('EditRunnerResourcesDialog', () => {
 
     vm.open = true
     await wrapper.vm.$nextTick()
-    vm.minVcpus = 2
+    vm.vcpus.min = 2
     await wrapper.vm.$nextTick()
     await vi.advanceTimersByTimeAsync(500)
     await flushPromises()
@@ -108,7 +109,7 @@ describe('EditRunnerResourcesDialog', () => {
 
     vm.open = true
     await wrapper.vm.$nextTick()
-    vm.minVcpus = 0
+    vm.vcpus.min = 0
     await wrapper.vm.$nextTick()
 
     expect(vm.isValid).toBe(false)
@@ -123,12 +124,12 @@ describe('EditRunnerResourcesDialog', () => {
     const vm = wrapper.vm as unknown as DialogVm
     vm.setOpen(true)
     await wrapper.vm.$nextTick()
-    vm.minVcpus = 3
+    vm.vcpus.min = 3
     await wrapper.vm.$nextTick()
     await vm.handleSubmit()
     expect(vm.open).toBe(true)
     expect(vm.formError).toContain('Failed to update')
-    expect(vm.minVcpus).toBe(3)
+    expect(vm.vcpus.min).toBe(3)
     await vm.handleSubmit()
     expect(vm.open).toBe(false)
     expect(updateRunner).toHaveBeenCalledTimes(2)

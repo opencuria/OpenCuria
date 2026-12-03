@@ -1,4 +1,4 @@
-import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
 import { ref } from 'vue'
 import type {
@@ -193,10 +193,11 @@ beforeEach(() => {
   }
 })
 afterEach(() => {
-  w?.unmount()
   document.body.innerHTML = ''
   vi.useRealTimers()
 })
+// Registered last so it runs first: unmount before the document is emptied.
+enableAutoUnmount(afterEach)
 async function setup(selectedRunner: Runner = runner) {
   w = mount(RunnerStorageDetail, {
     props: { runner: selectedRunner },
@@ -231,7 +232,7 @@ async function menu(text: string) {
   await flushPromises()
   const item = present(
     [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
-      el.textContent?.includes(text),
+      el.textContent.includes(text),
     ),
   )
   expect(item).toBeTruthy()

@@ -7,6 +7,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { runnerActivityGroups, runnerActivityLabel } from '@/lib/runnerActivity'
 import { formatRelativeTime } from '@/lib/utils'
 import RunnerOperationsPanel from './RunnerOperationsPanel.vue'
+import RunnerDiagnosticDetails from './RunnerDiagnosticDetails.vue'
 import type {
   RunnerStorage,
   DeletionRequest,
@@ -105,18 +106,10 @@ function review(id: string, name: string) {
                   Review deletion
                 </Button>
               </div>
-              <Collapsible v-if="!activity.operation_ids.length && activity.diagnostic">
-                <CollapsibleTrigger as-child
-                  ><Button size="sm" variant="ghost"
-                    ><ChevronDown :size="14" /> Details</Button
-                  ></CollapsibleTrigger
-                >
-                <CollapsibleContent
-                  ><p class="break-words text-xs text-muted-foreground">
-                    {{ activity.diagnostic }}
-                  </p></CollapsibleContent
-                >
-              </Collapsible>
+              <RunnerDiagnosticDetails
+                v-if="!activity.operation_ids.length && activity.diagnostic"
+                :text="activity.diagnostic"
+              />
             </article>
           </section>
         </CollapsibleContent>
