@@ -21,6 +21,7 @@ from ninja import Router, Status
 from apps.accounts.api_auth import authenticated_user, check_api_key_permission
 from apps.accounts.models import APIKeyPermission, User
 from apps.credentials.domain import ServiceDefinition
+from apps.credentials.enums import CredentialType
 from apps.credentials.models import Credential, CredentialService
 from apps.credentials.oauth.tokens import OAuthCredentialStatus, oauth_credential_status
 from apps.credentials.schemas import (
@@ -141,7 +142,7 @@ def _credential_to_out(cred: Credential) -> CredentialOut:
         service_id=svc.id,
         service_name=svc.name,
         service_slug=svc.slug,
-        credential_type=svc.credential_type,
+        credential_type=CredentialType(svc.credential_type),
         env_var_name=svc.env_var_name,
         target_path=svc.target_path,
         has_public_key=bool(cred.public_key),
@@ -163,7 +164,7 @@ def _service_out(
         name=service.name,
         slug=service.slug,
         description=service.description,
-        credential_type=service.credential_type,
+        credential_type=CredentialType(service.credential_type),
         env_var_name=service.env_var_name,
         target_path=service.target_path,
         label=service.label,

@@ -67,13 +67,14 @@ def _start_response(
     response["Cache-Control"] = "no-store"
     response["Pragma"] = "no-cache"
     response["Referrer-Policy"] = "no-referrer"
+    callback_url: str = settings.MCP_OAUTH_CALLBACK_URL
+    debug: bool = settings.DEBUG
     response.set_cookie(
         cookie_name,
         binding,
         max_age=600,
         httponly=True,
-        secure=(not settings.DEBUG)
-        or urlparse(settings.MCP_OAUTH_CALLBACK_URL).scheme == "https",
+        secure=(not debug) or urlparse(callback_url).scheme == "https",
         samesite="Lax",
         path="/api/v1/mcp-oauth/callback/",
     )

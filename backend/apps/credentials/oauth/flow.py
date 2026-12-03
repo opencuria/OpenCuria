@@ -147,9 +147,7 @@ def _check_registration(
 ) -> None:
     """Require HTTPS endpoints and intact metadata of the client registration."""
     endpoints = (registration.authorization_endpoint, registration.token_endpoint)
-    if not all(
-        isinstance(url, str) and is_safe_registration_url(url) for url in endpoints
-    ):
+    if not all(is_safe_registration_url(url) for url in endpoints):
         raise OAuthError("OAuth registration endpoint must use valid HTTPS")
     if not registration_metadata_safe(
         registration,

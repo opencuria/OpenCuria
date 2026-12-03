@@ -77,7 +77,7 @@ class CredentialOAuthSvc:
         if service_id is None:
             raise NotFoundError("CredentialService", "")
         service = self.services.get_visible_by_id(service_id, organization_id)
-        if service is None or service.credential_type != CredentialType.MCP_OAUTH:
+        if service is None or service.credential_type != CredentialType.MCP_OAUTH.value:
             raise NotFoundError("CredentialService", str(service_id))
         if service.id not in self.activations.activated_service_ids(organization_id):
             raise ConflictError(
@@ -100,7 +100,7 @@ class CredentialOAuthSvc:
         credential = self.oauth.get_reconnect_target(credential_id)
         if (
             credential is None
-            or credential.service.credential_type != CredentialType.MCP_OAUTH
+            or credential.service.credential_type != CredentialType.MCP_OAUTH.value
         ):
             raise NotFoundError("Credential", str(credential_id))
         service = self.services.get_visible_by_id(
@@ -267,7 +267,7 @@ class CredentialOAuthSvc:
         credential = self.credentials.get_by_id(credential_id)
         if (
             credential is None
-            or credential.service.credential_type != CredentialType.MCP_OAUTH
+            or credential.service.credential_type != CredentialType.MCP_OAUTH.value
             or credential.service.organization_id not in {None, organization_id}
         ):
             raise NotFoundError("Credential", str(credential_id))

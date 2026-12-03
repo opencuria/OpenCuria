@@ -25,15 +25,28 @@ from common.utils import decrypt_value, encrypt_value, generate_ssh_keypair
 logger = structlog.get_logger(__name__)
 
 
+@dataclass(frozen=True)
+class ResolvedCredentialFile:
+    """A credential file that should exist during workspace operations."""
+
+    target_path: str
+    content: str
+    mode: int = 0o600
+
+
 @dataclass
 class ResolvedCredentials:
     """Result of resolving a set of credential IDs."""
 
-    env_vars: dict[str, str] = field(default_factory=dict)
-    files: list[ResolvedCredentialFile] = field(default_factory=list)
-    ssh_keys: list[str] = field(default_factory=list)
-    credentials: list[Credential] = field(default_factory=list)
-    oauth_credentials: list[uuid.UUID] = field(default_factory=list, repr=False)
+    env_vars: dict[str, str] = field(default_factory=dict[str, str])
+    files: list[ResolvedCredentialFile] = field(
+        default_factory=list[ResolvedCredentialFile]
+    )
+    ssh_keys: list[str] = field(default_factory=list[str])
+    credentials: list[Credential] = field(default_factory=list[Credential])
+    oauth_credentials: list[uuid.UUID] = field(
+        default_factory=list[uuid.UUID], repr=False
+    )
 
     @property
     def has_material(self) -> bool:
@@ -56,15 +69,6 @@ class CredentialChange:
 
     name: str | None = None
     value: str | None = None
-
-
-@dataclass(frozen=True)
-class ResolvedCredentialFile:
-    """A credential file that should exist during workspace operations."""
-
-    target_path: str
-    content: str
-    mode: int = 0o600
 
 
 class CredentialSvc:
@@ -136,7 +140,7 @@ class CredentialSvc:
         """
         service = self._get_service_or_raise(service_id, org_id=org_id, user=user)
         self._assert_service_active(service, org_id)
-        if service.credential_type == CredentialType.MCP_OAUTH:
+        if service.credential_type == CredentialType.MCP_OAUTH.value:
             raise ValueError("MCP OAuth credentials must be created via OAuth connect")
 
         credential = self.credentials.create_personal(
@@ -164,7 +168,7 @@ class CredentialSvc:
         if service.owner_id is not None:
             raise ValueError("Personal credential services take personal credentials")
         self._assert_service_active(service, organization_id)
-        if service.credential_type == CredentialType.MCP_OAUTH:
+        if service.credential_type == CredentialType.MCP_OAUTH.value:
             raise ValueError("MCP OAuth credentials must be created via OAuth connect")
 
         credential = self.credentials.create_org(
@@ -206,7 +210,7 @@ class CredentialSvc:
         cred = self.credentials.get_by_id(credential_id)
         if (
             cred is None
-            or cred.service.credential_type == CredentialType.PROVIDER_SECRET
+            or cred.service.credential_type == CredentialType.PROVIDER_SECRET.value
             or not self._is_visible(cred, user=user, org_id=org_id)
         ):
             raise NotFoundError("Credential", str(credential_id))
@@ -258,7 +262,7 @@ class CredentialSvc:
         )
 
         if (
-            cred.service.credential_type == CredentialType.MCP_OAUTH
+            cred.service.credential_type == CredentialType.MCP_OAUTH.value
             and change.value is not None
         ):
             raise ValueError("MCP OAuth tokens can only be updated via OAuth connect")
@@ -363,7 +367,7 @@ class CredentialSvc:
             raise ConflictError("Workspace owner and organization are required")
         credentials = self.list_workspace_credentials(scope.id, include_internal=True)
         if any(
-            credential.service.credential_type == CredentialType.PROVIDER_SECRET
+            credential.service.credential_type == CredentialType.PROVIDER_SECRET.value
             for credential in credentials
         ):
             raise ConflictError(
@@ -417,7 +421,7 @@ class CredentialSvc:
     ) -> None:
         """Validate OAuth ownership and grant integrity without plugin lookups."""
         for credential in credentials:
-            if credential.service.credential_type != CredentialType.MCP_OAUTH:
+            if credential.service.credential_type != CredentialType.MCP_OAUTH.value:
                 continue
             if (
                 not credential.oauth_server_url
@@ -454,20 +458,20 @@ class CredentialSvc:
 
         for cred in credentials:
             svc = cred.service
-            if svc.credential_type == CredentialType.MCP_OAUTH:
+            if svc.credential_type == CredentialType.MCP_OAUTH.value:
                 result.oauth_credentials.append(cred.id)
                 continue
             plaintext = decrypt_value(cred.encrypted_value)
-            if svc.credential_type == CredentialType.SSH_KEY:
+            if svc.credential_type == CredentialType.SSH_KEY.value:
                 result.ssh_keys.append(plaintext)
-            elif svc.credential_type == CredentialType.FILE and svc.target_path:
+            elif svc.credential_type == CredentialType.FILE.value and svc.target_path:
                 result.files.append(
                     ResolvedCredentialFile(
                         target_path=svc.target_path,
                         content=plaintext,
                     )
                 )
-            elif svc.credential_type == CredentialType.ENV and svc.env_var_name:
+            elif svc.credential_type == CredentialType.ENV.value and svc.env_var_name:
                 result.env_vars[svc.env_var_name] = plaintext
 
         return result
@@ -526,7 +530,7 @@ class CredentialSvc:
     ) -> CredentialMaterial:
         """Encrypt *value* (or a new SSH key pair) for a credential of *service*."""
         name = name or f"{service.name} Credential"
-        if service.credential_type == CredentialType.SSH_KEY:
+        if service.credential_type == CredentialType.SSH_KEY.value:
             private_pem, public_openssh = generate_ssh_keypair()
             return CredentialMaterial(
                 service, name, encrypt_value(private_pem), public_openssh

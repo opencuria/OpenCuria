@@ -99,7 +99,6 @@ def registration_metadata_safe(
                 expected_callback is None
                 or registration.callback_url == expected_callback
             )
-            and isinstance(registration.issuer, str)
             and (expected_issuer is None or registration.issuer == expected_issuer)
             and is_safe_registration_url(registration.issuer)
             and is_safe_registration_url(registration.authorization_endpoint)
@@ -108,12 +107,12 @@ def registration_metadata_safe(
                 not registration.registration_endpoint
                 or is_safe_registration_url(registration.registration_endpoint)
             )
-            and isinstance(registration.client_id, str)
             and registration.client_id
             and method in {"none", "client_secret_basic", "client_secret_post"}
-            and isinstance(secret, str)
             and (
-                (method == "none" and not secret) or (method != "none" and bool(secret))
+                # Public clients store exactly no secret, confidential ones one.
+                (method == "none" and secret == "")
+                or (method != "none" and bool(secret))
             )
             and isinstance(registration.scopes_supported, list)
         )
@@ -171,7 +170,7 @@ def _bound_endpoint(credential: Credential, expected_url: str | None) -> str | N
     """Return the credential's MCP endpoint if its registration is intact."""
     endpoint = credential.service.oauth_server_url
     registration = credential.oauth_registration
-    if not isinstance(endpoint, str) or not endpoint or registration is None:
+    if not endpoint or registration is None:
         return None
     if credential.oauth_server_url != endpoint or expected_url not in (None, endpoint):
         return None
