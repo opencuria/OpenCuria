@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createRouter, createWebHistory } from 'vue-router'
 
 import HarnessChatPanel from './HarnessChatPanel.vue'
+import ComposerStopButton from './composer/ComposerStopButton.vue'
 import { useHarnessStore } from '@/stores/harness'
 import {
   listHarnessParts,
@@ -113,7 +114,9 @@ describe('HarnessChatPanel route navigation', () => {
     expect(store.activeSessionId).toBe('session-second')
     expect(store.viewingSessionId).toBe('session-second')
     expect(store.activeMessages[0]?.content).toBe('Transcript session-second')
-    expect(present(wrapper).findComponent(HarnessChatInputStub).props('mode')).toBe('plan')
+    expect(present(wrapper).findComponent(HarnessChatInputStub).props('selection')).toMatchObject({
+      mode: 'plan',
+    })
     expect(listHarnessSessions).toHaveBeenCalledTimes(1)
 
     router.back()
@@ -162,7 +165,9 @@ describe('HarnessChatPanel route navigation', () => {
     expect(store.activeSessionId).toBe('session-second')
     expect(store.viewingSessionId).toBe('session-second')
     expect(store.activeMessages[0]?.content).toBe('Transcript session-second')
-    expect(present(wrapper).findComponent(HarnessChatInputStub).props('mode')).toBe('plan')
+    expect(present(wrapper).findComponent(HarnessChatInputStub).props('selection')).toMatchObject({
+      mode: 'plan',
+    })
     expect(listHarnessSessions).toHaveBeenCalledTimes(2)
   })
 
@@ -273,9 +278,9 @@ describe('HarnessChatPanel', () => {
     })
     await flushPromises()
     const input = wrapper.findComponent(HarnessChatInputStub)
-    expect(input.props()).toMatchObject({
+    expect(input.props('session')).toMatchObject({ engineLocked: true })
+    expect(input.props('selection')).toMatchObject({
       harnessId: 'claude',
-      engineLocked: true,
       mode: 'plan',
       model: 'opus',
       effort: 'low',
@@ -300,16 +305,14 @@ describe('HarnessChatPanel', () => {
     const store = useHarnessStore()
     const send = vi.spyOn(store, 'sendMessage').mockResolvedValue(true)
     const create = vi.spyOn(store, 'createSession')
-    wrapper
-      .findComponent(HarnessChatInputStub)
-      .vm.$emit('send', {
-        prompt: 'follow up',
-        mode: 'plan',
-        model: 'sonnet',
-        skillIds: ['skill-1'],
-        effort: 'high',
-        harnessId: 'native',
-      })
+    wrapper.findComponent(HarnessChatInputStub).vm.$emit('send', {
+      prompt: 'follow up',
+      mode: 'plan',
+      model: 'sonnet',
+      skillIds: ['skill-1'],
+      effort: 'high',
+      harnessId: 'native',
+    })
     await flushPromises()
 
     expect(send).toHaveBeenCalledWith('session-root', 'follow up', {
@@ -426,25 +429,23 @@ describe('HarnessChatPanel', () => {
     store.setActiveSession('session-child')
     await wrapper.vm.$nextTick()
 
-    const input = wrapper.findComponent(HarnessChatInputStub)
-    expect(input.exists()).toBe(true)
-    expect(input.props('stopOnly')).toBe(true)
-    expect(input.props('stoppable')).toBe(true)
-    expect(input.props('disabled')).toBe(true)
+    // A subagent transcript offers only Stop, without a composer.
+    expect(wrapper.findComponent(HarnessChatInputStub).exists()).toBe(false)
+    const stopButton = wrapper.findComponent(ComposerStopButton)
+    expect(stopButton.props('canStop')).toBe(true)
     store.stoppingSessionIds = ['session-child']
     await wrapper.vm.$nextTick()
-    expect(input.props('stopping')).toBe(true)
+    expect(stopButton.props('stopping')).toBe(true)
+    expect(stopButton.props('canStop')).toBe(false)
     const stop = vi.spyOn(store, 'abortSession').mockResolvedValue([])
-    input.vm.$emit('stop')
+    stopButton.vm.$emit('stop')
     await flushPromises()
     expect(stop).toHaveBeenCalledWith('session-child')
 
     store.setActiveSession('session-root')
     await wrapper.vm.$nextTick()
     const rootInput = wrapper.findComponent(HarnessChatInputStub)
-    expect(rootInput.props('stopping')).toBe(false)
-    expect(rootInput.props('stopOnly')).toBeFalsy()
-    expect(rootInput.props('stoppable')).toBe(true)
+    expect(rootInput.props('run')).toMatchObject({ stopping: false, stoppable: true })
     rootInput.vm.$emit('stop')
     await flushPromises()
     expect(stop).toHaveBeenCalledWith('session-root')
@@ -553,7 +554,7 @@ describe('HarnessChatPanel', () => {
     const input = wrapper.findComponent(HarnessChatInputStub)
     const stack = wrapper.findComponent({ name: 'HarnessSheetStack' })
     expect(container.props('disabled')).toBe(true)
-    expect(input.props('disabled')).toBe(true)
+    expect(input.props('run')).toMatchObject({ disabled: true })
     expect(stack.props('permissionResolving')).toBe(true)
     expect(stack.props('questionSubmitting')).toBe(true)
     const edit = vi.spyOn(store, 'editMessage').mockResolvedValue(undefined)
@@ -575,7 +576,7 @@ describe('HarnessChatPanel', () => {
     for (const action of [edit, fork, send, stop]) expect(action).not.toHaveBeenCalled()
     await wrapper.setProps({ canPrompt: true })
     expect(container.props('disabled')).toBe(false)
-    expect(input.props('disabled')).toBe(false)
+    expect(input.props('run')).toMatchObject({ disabled: false })
     wrapper.unmount()
   })
 

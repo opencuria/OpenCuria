@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { ComponentPublicInstance, Ref } from 'vue'
+import { toReactive } from '@vueuse/core'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import VoiceInputControl from '@/components/chat/VoiceInputControl.vue'
@@ -17,76 +17,50 @@ import { BookText, Loader2, Paperclip, X } from '@lucide/vue'
 import type { HarnessId, HarnessSessionMode } from '@opencuria/chat-core/harness'
 import type { FileNode } from '@/types'
 import type { SelectableSkill } from '@opencuria/chat-core/plugins'
-import { isNewChatModelMissing, resolveCatalogModel } from '@opencuria/chat-core/harnessModels'
+import { resolveCatalogModel } from '@opencuria/chat-core/harnessModels'
 import type { MentionCandidate } from '@opencuria/chat-core/harnessMentions'
 import { useChatInputCache } from '@/composables/useChatInputCache'
+import { useComposerAvailability } from '@/composables/composer/useComposerAvailability'
+import type { ComposerRunState } from '@/composables/composer/useComposerAvailability'
+import { useComposerContext } from '@/composables/composer/useComposerContext'
 import { useComposerMentions } from '@/composables/composer/useComposerMentions'
+import type { ComposerMentionProps } from '@/composables/composer/useComposerMentions'
 import { openProviderSettings, useComposerModels } from '@/composables/composer/useComposerModels'
+import type { ComposerSelectionProps } from '@/composables/composer/useComposerModels'
+import { useComposerSkills } from '@/composables/composer/useComposerSkills'
+import { useComposerTaskSync } from '@/composables/composer/useComposerTaskSync'
+import type { ComposerTask } from '@/composables/composer/useComposerTaskSync'
+import { useComposerTextareaResize } from '@/composables/composer/useComposerTextareaResize'
 import { useComposerUploads } from '@/composables/composer/useComposerUploads'
 import ModelPicker from '@/components/common/ModelPicker.vue'
+import { elementRef } from '@/components/elementRef'
 import type { ComposerDraft } from './composerDraft'
+import type {
+  ChatUploadDragState,
+  ComposerContextUsage,
+  ComposerEditor,
+  ComposerMentionControl,
+  ComposerSelection,
+  ComposerSession,
+} from './composerProps'
 import { useHarnessStore } from '@/stores/harness'
 
-/** External drag state mirrored from the surrounding drop zone (chat history
- * or home view). Renders a subtle highlight on the composer card only —
- * there is no full-area overlay. Drop handling lives in the parent, which
- * forwards files via the exposed `uploadChatFiles`. */
-interface ChatUploadDragState {
-  active: boolean
-  uploading: boolean
-}
-
 const props = defineProps<{
-  /** Composer fully locked (e.g. workspace not ready for prompts). */
-  disabled?: boolean | undefined
-  sending?: boolean | undefined
-  /**
-   * A run is active. The composer stays editable and sends steer the running
-   * turn; an empty composer shows Stop, typed text shows Send plus a compact
-   * Stop. Model/mode pickers lock because they only apply at run start.
-   */
-  stoppable?: boolean | undefined
-  stopping?: boolean | undefined
-  /** Reason the composer is unavailable (shown below the card). */
-  busyMessage?: string | undefined
-  workspaceId?: string | undefined
-  sessionId?: string | null | undefined
+  session?: ComposerSession | undefined
+  selection?: ComposerSelection | undefined
+  run?: ComposerRunState | undefined
   files?: FileNode[] | undefined
-  model?: string | undefined
-  effort?: string | undefined
-  mode?: HarnessSessionMode | undefined
-  harnessId?: HarnessId | undefined
-  engineLocked?: boolean | undefined
-  /** New-chat surfaces opt in; existing sessions and task editors keep their selection. */
-  restoreLastSelection?: boolean | undefined
-  /** Persisted session model, never the editable composer selection. */
-  sessionModel?: string | undefined
   skillOptions?: SelectableSkill[] | undefined
-  /**
-   * External mention navigation state mirrored from the parent sheet stack.
-   * When `mentionControlled` is true the input renders no popup itself and
-   * emits `mention-select` instead of inserting candidates directly.
-   */
-  mentionControlled?: boolean | undefined
-  mentionActiveIndex?: number | undefined
+  mentionControl?: ComposerMentionControl | undefined
   /**
    * True when a composer sheet is rendered directly above the input. Removes
    * the wrapper top padding so the sheet sits flush on the input card.
    */
   attached?: boolean | undefined
-  contextUsed?: number | undefined
-  contextLimit?: number | undefined
-  contextOpen?: boolean | undefined
+  context?: ComposerContextUsage | undefined
   uploadDrag?: ChatUploadDragState | undefined
-  /** Scheduled-task editor uses the shared composer without chat-only state. */
-  variant?: 'chat' | 'scheduled-task' | undefined
-  /** Subagent transcript: render only the stop control, with no composer. */
-  stopOnly?: boolean | undefined
-  prompt?: string | undefined
-  skillIds?: string[] | undefined
-  filesAvailable?: boolean | undefined
-  promptError?: string | undefined
-  resetKey?: string | number | undefined
+  /** Scheduled-task editor: the shared composer without chat-only state. */
+  task?: ComposerTask | undefined
 }>()
 
 const emit = defineEmits<{
@@ -109,8 +83,20 @@ const emit = defineEmits<{
   'context-metrics': [metrics: { used: number; limit: number; percent: number }]
 }>()
 
-const isScheduledTask = computed(() => props.variant === 'scheduled-task')
-const prompt = ref(props.prompt ?? '')
+const isScheduledTask = computed(() => props.task !== undefined)
+const workspaceId = computed(() => props.session?.workspaceId)
+/** Run state with every flag spelled out (absent means false). */
+const run = computed(() => {
+  const state: ComposerRunState = props.run ?? {}
+  return {
+    disabled: state.disabled ?? false,
+    sending: state.sending ?? false,
+    stoppable: state.stoppable ?? false,
+    stopping: state.stopping ?? false,
+    busyMessage: state.busyMessage ?? '',
+  }
+})
+const prompt = ref(props.task?.prompt ?? '')
 /** Voice capture replaces the toolbar and blocks sending until it settles. */
 const voiceBusy = ref(false)
 function insertDictation(text: string, path?: string, send = false): void {
@@ -123,16 +109,9 @@ function insertDictation(text: string, path?: string, send = false): void {
     focusTextarea()
   })
 }
-/** The part of `ComposerRichEditor`'s exposed API the composer uses. */
-interface ComposerEditor {
-  cursor(): number
-  value(): string
-  focus(atEnd?: boolean): void
-  setCursor(offset: number): void
-  resize(): void
-  el: HTMLElement | null
-}
 const textareaRef = ref<ComposerEditor | null>(null)
+const textareaSize = useComposerTextareaResize(textareaRef)
+const resizeTextarea = textareaSize.resize
 const imageTokens = computed(() => imageMentionTokens(prompt.value))
 function removeImageToken(start: number, end: number): void {
   const next = removeComposerToken(prompt.value, start, end)
@@ -143,27 +122,36 @@ function removeImageToken(start: number, end: number): void {
   })
 }
 const harness = useHarnessStore()
-const selectedSkillIds = ref<string[]>([...(props.skillIds ?? [])])
+const { selectedSkillIds, selectedSkills, addSkill, addSkills, removeSkill } = useComposerSkills(
+  () => props.skillOptions,
+  props.task?.skillIds ?? [],
+)
 
 const { loadFromCache, saveToCache, clearCache } = useChatInputCache(
-  () => props.workspaceId ?? '',
-  () => props.sessionId,
+  () => workspaceId.value ?? '',
+  () => props.session?.sessionId,
   () => localHarnessId.value,
 )
 
+/** The grouped props in the flat shape the composer composables read. */
+const selectionProps = toReactive(
+  computed<ComposerSelectionProps>(() => ({ ...props.session, ...props.selection })),
+)
+const mentionProps = toReactive(
+  computed<ComposerMentionProps>(() => ({
+    workspaceId: workspaceId.value,
+    files: props.files,
+    skillOptions: props.skillOptions,
+    mentionControlled: props.mentionControl !== undefined,
+    mentionActiveIndex: props.mentionControl?.activeIndex,
+    filesAvailable: props.task?.filesAvailable,
+  })),
+)
+
 const models = useComposerModels(
-  props,
+  selectionProps,
   isScheduledTask,
-  {
-    prompt,
-    load: () => loadFromCache(),
-    save: (text) => {
-      saveToCache(text)
-    },
-    clear: () => {
-      clearCache()
-    },
-  },
+  { prompt, load: loadFromCache, save: saveToCache, clear: clearCache },
   {
     model: (value) => {
       emit('update:model', value)
@@ -198,53 +186,26 @@ const {
   setEffort,
 } = models
 
-const selectedSkills = computed(() =>
-  (props.skillOptions ?? []).filter((skill) => selectedSkillIds.value.includes(skill.id)),
-)
-
 const hasText = computed(() => prompt.value.trim().length > 0)
-/** A new chat cannot start without a model; the backend would refuse it. */
-const modelMissing = computed(
-  () =>
-    !isScheduledTask.value &&
-    !props.sessionId &&
-    !props.stoppable &&
-    !props.stopping &&
-    isNewChatModelMissing(localHarnessId.value, localModel.value),
-)
-const canSend = computed(
-  () =>
-    hasText.value &&
-    !voiceBusy.value &&
-    !props.disabled &&
-    !props.sending &&
-    !props.stopping &&
-    !modelMissing.value,
-)
-const canStop = computed(() => props.stoppable && !props.sending && !props.stopping)
-/** A run is active in a chat composer: sends steer it instead of starting one. */
-const steering = computed(() => (props.stoppable || props.stopping) && !isScheduledTask.value)
-/** Empty composer while steering: the primary action is Stop. */
-const primaryIsStop = computed(() => steering.value && !hasText.value)
-const sendTitle = computed(() =>
-  steering.value ? 'Steer the agent' : modelMissing.value ? 'Choose a model first' : 'Send',
-)
-const pickersLocked = computed(() => props.disabled || steering.value)
-const composerPlaceholder = computed(() => {
-  if (isScheduledTask.value) {
-    return 'Describe the work… Use / for skills and @ for context'
-  }
-  return steering.value ? 'Steer the agent…' : 'Plan or Build, / for skills, @ for context'
-})
+const { canSend, canStop, steering, primaryIsStop, sendTitle, pickersLocked, placeholder } =
+  useComposerAvailability({
+    run: () => run.value,
+    isScheduledTask,
+    hasText,
+    voiceBusy,
+    sessionId: () => props.session?.sessionId,
+    harnessId: localHarnessId,
+    model: localModel,
+  })
 const canManageFiles = computed(
   () =>
-    !props.disabled &&
-    !props.sending &&
-    Boolean(props.workspaceId) &&
-    (!isScheduledTask.value || props.filesAvailable),
+    !run.value.disabled &&
+    !run.value.sending &&
+    Boolean(workspaceId.value) &&
+    (props.task?.filesAvailable ?? true),
 )
 
-const mentions = useComposerMentions(props, {
+const mentions = useComposerMentions(mentionProps, {
   isScheduledTask,
   steering,
   editor: textareaRef,
@@ -277,7 +238,7 @@ const {
 } = mentions
 
 const uploads = useComposerUploads({
-  workspaceId: () => props.workspaceId,
+  workspaceId: () => workspaceId.value,
   isScheduledTask,
   canManageFiles,
   prompt,
@@ -291,44 +252,24 @@ const uploads = useComposerUploads({
   resizeTextarea,
   focusTextarea,
 })
-const {
-  fileInputRef,
-  isUploading,
-  invalidateUploads,
-  uploadChatFiles,
-  triggerFileUpload,
-  handleFileInput,
-  handleComposerDrop,
-  handleComposerDragOver,
-} = uploads
+const { fileInputRef, isUploading, invalidateUploads, uploadChatFiles } = uploads
 
-const contextLimit = computed(() => {
-  if (props.contextLimit && props.contextLimit > 0) return props.contextLimit
-  const catalogModel = resolveCatalogModel(catalog.value, localModel.value)
-  return catalogModel?.context_length ?? (localHarnessId.value === 'claude' ? 200_000 : 0)
+const { contextLimit, contextPercent, metrics } = useComposerContext({
+  used: () => props.context?.used,
+  limit: () => props.context?.limit,
+  fallbackLimit: () =>
+    resolveCatalogModel(catalog.value, localModel.value)?.context_length ??
+    (localHarnessId.value === 'claude' ? 200_000 : 0),
 })
-
-const contextUsed = computed(() => Math.max(0, props.contextUsed ?? 0))
-
-const contextPercent = computed(() => {
-  if (contextLimit.value <= 0) return 0
-  return Math.round((contextUsed.value / contextLimit.value) * 100)
-})
-
 watch(
-  [contextUsed, contextLimit, contextPercent],
-  () => {
-    emit('context-metrics', {
-      used: contextUsed.value,
-      limit: contextLimit.value,
-      percent: contextPercent.value,
-    })
+  metrics,
+  (value) => {
+    emit('context-metrics', value)
   },
   { immediate: true },
 )
 
 onMounted(() => {
-  if (props.stopOnly) return
   if (!isScheduledTask.value) {
     const cached = loadFromCache()
     if (cached) prompt.value = cached
@@ -336,73 +277,50 @@ onMounted(() => {
   models.start()
   void nextTick(() => {
     resizeTextarea()
-    observeTextareaResize()
+    textareaSize.observe()
   })
 })
 
 onBeforeUnmount(() => {
   models.dispose()
   uploads.dispose()
-  if (!isScheduledTask.value && !props.stopOnly) saveToCache(prompt.value)
-  textareaResizeObserver?.disconnect()
-  textareaResizeObserver = null
+  if (!isScheduledTask.value) saveToCache(prompt.value)
+  textareaSize.dispose()
   mentions.dispose()
 })
 
-watch(
-  () => props.workspaceId,
-  () => {
-    if (isScheduledTask.value) invalidateUploads()
-    if (!isScheduledTask.value) {
-      harness.composerDirty = false
-      prompt.value = loadFromCache()
-    } else {
-      closeComposerQuery()
-      mentions.mentionSearchPaths.value = []
-      mentions.releaseSubscription()
-    }
-    void models.loadProviderModels()
-  },
-)
+watch(workspaceId, () => {
+  if (isScheduledTask.value) {
+    invalidateUploads()
+    closeComposerQuery()
+    mentions.mentionSearchPaths.value = []
+    mentions.releaseSubscription()
+  } else {
+    harness.composerDirty = false
+    prompt.value = loadFromCache()
+  }
+  void models.loadProviderModels()
+})
 
 watch(prompt, (value) => {
   if (isScheduledTask.value) emit('update:prompt', value)
   else saveToCache(value)
   void nextTick(resizeTextarea)
 })
-watch(
-  () => props.prompt,
-  (value) => {
-    if (isScheduledTask.value && typeof value === 'string' && value !== prompt.value) {
-      closeComposerQuery()
-      prompt.value = value
-    }
-  },
-)
-watch(
-  () => props.resetKey,
-  () => {
-    if (!isScheduledTask.value) return
+useComposerTaskSync({
+  task: () => props.task,
+  prompt,
+  skillIds: selectedSkillIds,
+  reset: () => {
     invalidateUploads()
     closeComposerQuery()
     mentions.releaseSubscription()
     models.resetSelection()
-    selectedSkillIds.value = [...(props.skillIds ?? [])]
   },
-)
-watch(
-  () => props.skillIds,
-  (value) => {
-    if (
-      isScheduledTask.value &&
-      JSON.stringify(value ?? []) !== JSON.stringify(selectedSkillIds.value)
-    )
-      selectedSkillIds.value = [...(value ?? [])]
+  closeQuery: closeComposerQuery,
+  emitSkillIds: (ids) => {
+    emit('update:skillIds', ids)
   },
-  { deep: true },
-)
-watch(selectedSkillIds, (ids) => {
-  if (isScheduledTask.value) emit('update:skillIds', [...ids])
 })
 
 function handleSend(): void {
@@ -433,16 +351,6 @@ function submitDraft(at?: Date): void {
   closeComposerQuery()
 }
 
-function addSkill(id: string): void {
-  if (!selectedSkillIds.value.includes(id)) {
-    selectedSkillIds.value = [...selectedSkillIds.value, id]
-  }
-}
-
-function removeSkill(id: string): void {
-  selectedSkillIds.value = selectedSkillIds.value.filter((skillId) => skillId !== id)
-}
-
 function focusTextarea(): void {
   textareaRef.value?.focus(true)
 }
@@ -469,44 +377,12 @@ function setPrompt(
   const current = prompt.value.replace(/\s+$/, '')
   const next = options.append && current ? `${current}\n\n${text}` : text
   prompt.value = next
-  const missingSkillIds = (options.skillIds ?? []).filter(
-    (id) => !selectedSkillIds.value.includes(id),
-  )
-  if (missingSkillIds.length)
-    selectedSkillIds.value = [...selectedSkillIds.value, ...missingSkillIds]
+  addSkills(options.skillIds ?? [])
   if (!isScheduledTask.value) saveToCache(next)
   void nextTick(resizeTextarea)
   if (options.focus) focusTextarea()
 }
 
-let textareaResizeObserver: ResizeObserver | null = null
-function resizeTextarea(): void {
-  textareaRef.value?.resize()
-}
-function observeTextareaResize(): void {
-  if (typeof ResizeObserver === 'undefined') return
-  const el = textareaRef.value?.el
-  if (!el) return
-  textareaResizeObserver?.disconnect()
-  let lastWidth = el.offsetWidth
-  textareaResizeObserver = new ResizeObserver((entries) => {
-    const width = entries[0]?.contentRect.width ?? 0
-    if (width === lastWidth) return
-    lastWidth = width
-    resizeTextarea()
-  })
-  textareaResizeObserver.observe(el)
-}
-
-/** Function ref that keeps `target` on the rendered element of type `kind`. */
-function elementRef<T extends Element>(
-  target: Ref<T | null>,
-  kind: abstract new () => T,
-): (element: Element | ComponentPublicInstance | null) => void {
-  return (element) => {
-    target.value = element instanceof kind ? element : null
-  }
-}
 const setSuggestionAnchor = elementRef(suggestionAnchor, HTMLElement)
 const setFileInput = elementRef(fileInputRef, HTMLInputElement)
 
@@ -520,11 +396,7 @@ function onComposerKeydown(e: KeyboardEvent): void {
 }
 </script>
 <template>
-  <div v-if="stopOnly" class="flex justify-end px-3 pb-2 sm:px-4">
-    <ComposerStopButton :can-stop="canStop" :stopping="stopping" @stop="emit('stop')" />
-  </div>
   <div
-    v-else
     class="relative min-w-0 w-full bg-transparent"
     :class="isScheduledTask ? 'p-0' : ['px-3 pb-2 sm:px-4', attached ? 'pt-0' : 'pt-3 sm:pt-4']"
     @keydown="onComposerKeydown"
@@ -538,8 +410,8 @@ function onComposerKeydown(e: KeyboardEvent): void {
             props.uploadDrag?.active ? 'border-primary ring-2 ring-primary/40' : 'border-border'
           "
           data-testid="composer-card"
-          @dragover="handleComposerDragOver"
-          @drop="handleComposerDrop"
+          @dragover="uploads.handleComposerDragOver"
+          @drop="uploads.handleComposerDrop"
         >
           <div v-if="selectedSkills.length" class="flex flex-wrap gap-1.5 px-4 pt-3">
             <span
@@ -587,11 +459,11 @@ function onComposerKeydown(e: KeyboardEvent): void {
             <ComposerRichEditor
               ref="textareaRef"
               v-model="prompt"
-              :disabled="disabled"
-              :placeholder="composerPlaceholder"
+              :disabled="run.disabled"
+              :placeholder="placeholder"
               :aria-label="isScheduledTask ? 'Scheduled task prompt' : 'Chat prompt'"
-              :aria-invalid="isScheduledTask ? Boolean(promptError) : undefined"
-              :aria-describedby="isScheduledTask && promptError ? 'task-prompt-error' : undefined"
+              :aria-invalid="task ? Boolean(task.promptError) : undefined"
+              :aria-describedby="task?.promptError ? 'task-prompt-error' : undefined"
               :aria-controls="suggestionOpen ? activeListboxId : undefined"
               :aria-activedescendant="suggestionOpen ? activeOptionId : undefined"
               :test-id="isScheduledTask ? 'task-prompt' : 'composer-textarea'"
@@ -612,13 +484,13 @@ function onComposerKeydown(e: KeyboardEvent): void {
               />
             </div>
             <p
-              v-if="isScheduledTask && promptError"
+              v-if="task?.promptError"
               id="task-prompt-error"
               class="border-t border-destructive/20 bg-destructive/5 px-4 py-2 text-xs text-destructive"
               data-testid="task-prompt-error"
               role="alert"
             >
-              {{ promptError }}
+              {{ task.promptError }}
             </p>
           </div>
 
@@ -635,7 +507,7 @@ function onComposerKeydown(e: KeyboardEvent): void {
                 :engines="engines"
                 :harness-id="localHarnessId"
                 :mode="localMode"
-                :engine-locked="engineLocked"
+                :engine-locked="session?.engineLocked ?? false"
                 :disabled="pickersLocked"
                 :engine-unavailable="engineUnavailable"
                 @select="setHarnessMode"
@@ -666,38 +538,39 @@ function onComposerKeydown(e: KeyboardEvent): void {
                 v-if="!isScheduledTask && !voiceBusy"
                 :percent="contextPercent"
                 :known="contextLimit > 0"
-                :open="contextOpen"
+                :open="context?.open ?? false"
                 @toggle="emit('toggle-context')"
               />
-              <div v-if="workspaceId" v-show="!voiceBusy" class="relative">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  class="h-8 w-8 text-muted-foreground hover:text-foreground"
-                  :disabled="!canManageFiles || isUploading"
-                  title="Upload a file to the workspace"
-                  aria-label="Upload a file to the workspace"
-                  data-testid="composer-attach"
-                  @click="triggerFileUpload"
-                >
-                  <Loader2 v-if="isUploading" :size="16" class="animate-spin" />
-                  <Paperclip v-else :size="16" />
-                </Button>
-                <input
-                  :ref="setFileInput"
-                  type="file"
-                  multiple
-                  class="hidden"
-                  data-testid="composer-file-input"
-                  @change="handleFileInput"
-                />
-              </div>
+              <Button
+                v-if="workspaceId"
+                v-show="!voiceBusy"
+                type="button"
+                variant="ghost"
+                size="icon"
+                class="h-8 w-8 text-muted-foreground hover:text-foreground"
+                :disabled="!canManageFiles || isUploading"
+                title="Upload a file to the workspace"
+                aria-label="Upload a file to the workspace"
+                data-testid="composer-attach"
+                @click="uploads.triggerFileUpload"
+              >
+                <Loader2 v-if="isUploading" :size="16" class="animate-spin" />
+                <Paperclip v-else :size="16" />
+              </Button>
+              <input
+                v-if="workspaceId"
+                :ref="setFileInput"
+                type="file"
+                multiple
+                class="hidden"
+                data-testid="composer-file-input"
+                @change="uploads.handleFileInput"
+              />
               <VoiceInputControl
                 v-if="workspaceId && !isScheduledTask"
                 :workspace-id="workspaceId"
-                :context-key="`${sessionId ?? ''}:${resetKey ?? ''}:${localHarnessId}`"
-                :disabled="disabled || sending"
+                :context-key="`${session?.sessionId ?? ''}:${task?.resetKey ?? ''}:${localHarnessId}`"
+                :disabled="run.disabled || run.sending"
                 @result="insertDictation"
                 @busy="voiceBusy = $event"
               />
@@ -705,14 +578,14 @@ function onComposerKeydown(e: KeyboardEvent): void {
                 v-if="steering && hasText && !voiceBusy"
                 ghost
                 :can-stop="canStop"
-                :stopping="stopping"
+                :stopping="run.stopping"
                 @stop="emit('stop')"
               />
               <template v-if="!isScheduledTask && !voiceBusy">
                 <ComposerStopButton
                   v-if="primaryIsStop"
                   :can-stop="canStop"
-                  :stopping="stopping"
+                  :stopping="run.stopping"
                   @stop="emit('stop')"
                 />
                 <ComposerSendButton
@@ -753,8 +626,8 @@ function onComposerKeydown(e: KeyboardEvent): void {
         />
       </PopoverContent>
     </Popover>
-    <p v-if="busyMessage" class="mt-2 text-center text-xs text-amber-600 dark:text-amber-400">
-      {{ busyMessage }}
+    <p v-if="run.busyMessage" class="mt-2 text-center text-xs text-amber-600 dark:text-amber-400">
+      {{ run.busyMessage }}
     </p>
   </div>
 </template>

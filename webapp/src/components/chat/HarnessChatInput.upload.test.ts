@@ -4,7 +4,7 @@ import { useFileExplorerStore } from '@/stores/fileExplorer'
 import { resetWorkspaceFiles, workspaceFiles } from '@/services/workspaceFiles.fixtures'
 import { CHAT_UPLOAD_DIR } from '@opencuria/chat-core/chatUploads'
 import { FileTransferError } from '@opencuria/client/files'
-import { editorText, mountInput, setupComposer } from './HarnessChatInput.fixtures'
+import { composerTask, editorText, mountInput, setupComposer } from './HarnessChatInput.fixtures'
 import { nth, present } from '@/components/queries.fixtures'
 
 vi.mock('@/services/workspaceFiles', () => import('@/services/workspaceFiles.fixtures'))
@@ -184,7 +184,7 @@ describe('HarnessChatInput chat upload', () => {
 
   it('cancels its pending scheduled upload when the workspace changes', async () => {
     const pending = holdUploads()
-    const wrapper = mountInput({ variant: 'scheduled-task', filesAvailable: true })
+    const wrapper = mountInput({ task: composerTask({ filesAvailable: true }) })
     const vm = wrapper.vm as unknown as { uploadChatFiles: (files: File[]) => Promise<void> }
     const upload = vm.uploadChatFiles([new File(['hi'], 'task.txt')])
     await vi.waitFor(() => {
@@ -192,7 +192,7 @@ describe('HarnessChatInput chat upload', () => {
     })
     expect(wrapper.emitted('uploading')?.slice(-1)[0]).toEqual([true])
 
-    await wrapper.setProps({ workspaceId: 'ws-2' })
+    await wrapper.setProps({ session: { workspaceId: 'ws-2' } })
     await upload
     expect(nth(pending, 0).input.signal?.aborted).toBe(true)
     expect(wrapper.emitted('uploading')?.slice(-1)[0]).toEqual([false])

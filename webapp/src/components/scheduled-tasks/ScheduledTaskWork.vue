@@ -102,19 +102,22 @@ const workspaceCanManageFiles = computed(
   <section class="space-y-2" aria-labelledby="instructions-heading">
     <h3 id="instructions-heading" class="text-xs font-semibold">Instructions</h3>
     <HarnessChatInput
-      :prompt="form.prompt"
-      :mode="form.mode"
-      :harness-id="form.harness_id"
-      :model="form.model"
-      :effort="form.reasoning_effort"
-      :skill-ids="form.skill_ids"
-      variant="scheduled-task"
-      :reset-key="resetKey"
-      :workspace-id="form.workspace_id"
+      :task="{
+        prompt: form.prompt,
+        skillIds: form.skill_ids,
+        filesAvailable: workspaceCanManageFiles,
+        promptError: errors['prompt'],
+        resetKey,
+      }"
+      :selection="{
+        mode: form.mode,
+        harnessId: form.harness_id,
+        model: form.model,
+        effort: form.reasoning_effort,
+      }"
+      :session="{ workspaceId: form.workspace_id }"
       :skill-options="skills"
-      :files-available="workspaceCanManageFiles"
-      :disabled="busy"
-      :prompt-error="errors['prompt']"
+      :run="{ disabled: busy }"
       @update:prompt="emit('update', 'prompt', $event)"
       @update:mode="emit('update', 'mode', $event)"
       @update:harness-id="emit('update', 'harness_id', $event)"

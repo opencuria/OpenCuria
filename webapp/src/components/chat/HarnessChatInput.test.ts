@@ -5,6 +5,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { OPEN_SETTINGS_EVENT } from '@/lib/settingsTabs'
 import { useHarnessStore } from '@/stores/harness'
 import {
+  composerTask,
   editorCursor,
   editorText,
   enableCodex,
@@ -283,14 +284,11 @@ describe('HarnessChatInput', () => {
     harness.composerDirty = false
     writeStored(chatDraft('ws-1-default-native'), 'old chat draft')
     const wrapper = mountInput({
-      variant: 'scheduled-task',
-      prompt: 'task prompt',
+      task: composerTask({ prompt: 'task prompt' }),
       mode: 'build',
       model: '',
       effort: '',
-      skillIds: [],
       skillOptions: [],
-      filesAvailable: false,
     })
     await vi.waitFor(() => {
       expect(nativeModelsMock).toHaveBeenCalled()
@@ -350,13 +348,13 @@ describe('HarnessChatInput', () => {
   it('blocks steering while stopping and preserves the draft', async () => {
     const wrapper = mountInput({ stoppable: true })
     await setEditorText(wrapper, 'keep this draft')
-    await wrapper.setProps({ stopping: true })
+    await wrapper.setProps({ run: { stoppable: true, stopping: true } })
 
     expect(wrapper.get('[data-testid="composer-stop"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-testid="composer-send"]').attributes('disabled')).toBeDefined()
     expect(editorText(wrapper)).toBe('keep this draft')
 
-    await wrapper.setProps({ stopping: false })
+    await wrapper.setProps({ run: { stoppable: true, stopping: false } })
     expect(wrapper.get('[data-testid="composer-send"]').attributes('disabled')).toBeUndefined()
   })
 

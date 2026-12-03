@@ -402,22 +402,23 @@ watch(
             />
             <HarnessChatInput
               ref="homeChatInputRef"
-              :workspace-id="selectedWorkspaceId ?? undefined"
-              :session-id="null"
-              restore-last-selection
-              :mode="composerMode"
-              :harness-id="composerHarnessId"
-              :model="harnessStore.modelInput"
-              :effort="harnessStore.effortInput"
+              :session="{
+                workspaceId: selectedWorkspaceId ?? undefined,
+                sessionId: null,
+                restoreLastSelection: true,
+              }"
+              :selection="{
+                mode: composerMode,
+                harnessId: composerHarnessId,
+                model: harnessStore.modelInput,
+                effort: harnessStore.effortInput,
+              }"
               :files="fileExplorer.tree"
               :skill-options="skillStore.skills"
-              :disabled="inputDisabled"
-              :sending="sending"
-              :busy-message="busyMessage"
+              :run="{ disabled: inputDisabled, sending, busyMessage }"
               :upload-drag="homeUploadDragState"
               :attached="composerSheets.length > 0"
-              mention-controlled
-              :mention-active-index="mentionActiveIndex"
+              :mention-control="{ activeIndex: mentionActiveIndex }"
               class="text-left"
               data-testid="chat-home-composer"
               @update:mode="composerMode = $event"

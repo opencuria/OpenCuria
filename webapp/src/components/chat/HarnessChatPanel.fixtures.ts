@@ -5,24 +5,7 @@ import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
 export const HarnessChatInputStub = {
   name: 'HarnessChatInput',
   template: '<div data-testid="harness-chat-input"><div data-testid="composer-card" /></div>',
-  props: [
-    'disabled',
-    'workspaceId',
-    'sessionId',
-    'uploadDrag',
-    'stoppable',
-    'stopping',
-    'stopOnly',
-    'harnessId',
-    'engineLocked',
-    'sessionModel',
-    'mode',
-    'model',
-    'effort',
-    'busyMessage',
-    'contextUsed',
-    'contextLimit',
-  ],
+  props: ['session', 'selection', 'run', 'uploadDrag', 'context'],
   emits: ['prefill', 'send', 'schedule', 'stop', 'update:harnessId', 'update:mode'],
   methods: {
     setPrompt(prompt: string, options?: { append?: boolean; focus?: boolean }) {

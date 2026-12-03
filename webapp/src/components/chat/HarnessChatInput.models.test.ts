@@ -8,6 +8,7 @@ import { useAuthStore } from '@/stores/auth'
 import {
   codexModels,
   codexModelsMock,
+  composerTask,
   editorText,
   enableCodex,
   listHarnessEnginesMock,
@@ -99,7 +100,7 @@ describe('HarnessChatInput model selection', () => {
     },
   )
 
-  it.each([{ sessionId: 'existing', engineLocked: true }, { variant: 'scheduled-task' }])(
+  it.each([{ sessionId: 'existing', engineLocked: true }, { task: composerTask() }])(
     'preserves an existing session or task selection: %j',
     async (props) => {
       enableCodex()
@@ -206,7 +207,9 @@ describe('HarnessChatInput model selection', () => {
     expect(wrapper.find('[data-testid="composer-model-openrouter/vendor/codex"]').exists()).toBe(
       true,
     )
-    await wrapper.setProps({ model: 'chatgpt/gpt-6.1-sol' })
+    await wrapper.setProps({
+      selection: { harnessId: 'codex', model: 'chatgpt/gpt-6.1-sol', effort: 'high' },
+    })
     expect(wrapper.find('[data-testid="composer-model-chatgpt/gpt-6.1-sol"]').exists()).toBe(false)
     wrapper.unmount()
   })
@@ -239,7 +242,9 @@ describe('HarnessChatInput model selection', () => {
     )
     const wrapper = mountInput({ harnessId: 'codex' })
     await flushPromises()
-    await wrapper.setProps({ model: 'openrouter/vendor/codex', effort: 'high' })
+    await wrapper.setProps({
+      selection: { harnessId: 'codex', model: 'openrouter/vendor/codex', effort: 'high' },
+    })
     resolve(codexModels)
     await flushPromises()
     expect(wrapper.emitted('update:model')).toBeUndefined()

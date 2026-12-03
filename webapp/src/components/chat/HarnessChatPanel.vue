@@ -2,26 +2,28 @@
 import { computed, onMounted, onUnmounted, provide, ref, toRef, watch } from 'vue'
 import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
 import { pinHarnessPartDetailKey, requestHarnessPartDetailKey } from '@/lib/harnessPartDetail'
-import { useRoute, useRouter } from 'vue-router'
 import { useFileExplorerStore } from '@/stores/fileExplorer'
 import { useHarnessStore } from '@/stores/harness'
 import { useSkillStore } from '@/stores/skills'
 import { useHarnessEvents } from '@/composables/useHarnessEvents'
+import { useChatContextSheet } from '@/composables/useChatContextSheet'
+import { useChatGateActions } from '@/composables/useChatGateActions'
+import { useChatQueueActions } from '@/composables/useChatQueueActions'
+import { useChatTranscript } from '@/composables/useChatTranscript'
+import { useSessionRouteQuery } from '@/composables/useSessionRouteQuery'
+import { useComposerMorph } from '@/composables/composer/useComposerMorph'
 import type { HarnessId, HarnessSessionMode } from '@opencuria/chat-core/harness'
 import type { MentionCandidate } from '@opencuria/chat-core/harnessMentions'
 import {
   buildComposerSheets,
   runNotice,
-  type ContextSheetState,
   type NoticeSheetState,
 } from '@opencuria/chat-core/composerSheets'
-import { resolveSessionUsedTokens } from '@opencuria/chat-core/harnessUsage'
-import { COMPOSER_MORPH_MS, consumeComposerTransition } from '@/lib/composerTransition'
-import { armPromptTransition } from '@/lib/promptTransition'
 import { useChatDropZone, useMentionMirror } from '@/composables/composer/useComposerHost'
 import { scheduleNewChat } from '@/stores/scheduledChat'
 import HarnessChatContainer from '@/components/chat/HarnessChatContainer.vue'
 import HarnessChatInput from '@/components/chat/HarnessChatInput.vue'
+import ComposerStopButton from '@/components/chat/composer/ComposerStopButton.vue'
 import HarnessSheetStack from '@/components/chat/HarnessSheetStack.vue'
 import { newChatDraft, type ComposerDraft } from './composerDraft'
 
@@ -44,69 +46,24 @@ provide(requestHarnessPartDetailKey, (sessionId, partId) =>
 provide(pinHarnessPartDetailKey, (sessionId, partId, pinned) => {
   harness.pinPartDetail(sessionId, partId, pinned)
 })
-const route = useRoute()
-const router = useRouter()
 const fileExplorer = useFileExplorerStore()
 const skillStore = useSkillStore()
 
 const sending = ref(false)
-const resolving = ref(false)
-const answeringQuestion = ref(false)
 const composerMode = ref<HarnessSessionMode>('build')
 const composerHarnessId = ref<HarnessId>('native')
 
 const activeSession = computed(() => harness.activeSession)
-/**
- * Deterministic per-turn streaming anchor: the running (not completed)
- * assistant of the busy session. The container matches by message id so
- * the cursor/Thinking render only on the fresh turn — never on the
- * previous answer.
- */
-const streamingMessageId = computed(() => {
-  if (activeSession.value?.status !== 'busy') return null
-  const messages = harness.activeMessages
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const message = messages[i]
-    if (
-      message?.role === 'assistant' &&
-      message.completed_at == null &&
-      message.session_id === activeSession.value.id
-    ) {
-      return message.id
-    }
-  }
-  return null
-})
-
-/** The open chat, or a new chat's prompt while the server creates the chat. */
-const transcriptMessages = computed(() => {
-  if (harness.activeSessionId) return harness.activeMessages
-  const pending = harness.pendingPrompts[props.workspaceId]
-  return pending ? [pending] : []
-})
-
-/** Skeleton only for the true initial workspace load (never over chat). */
-const chatLoading = computed(() => harness.loading && transcriptMessages.value.length === 0)
+const transcript = useChatTranscript(() => props.workspaceId)
+const { streamingMessageId, messages: transcriptMessages, loading: chatLoading } = transcript
 
 const activeRequests = computed(() => harness.activePermissionRequests)
 const activeQuestions = computed(() => harness.activeQuestionRequests)
 
 /** `@` mention mirror from the chat input (renders as the topmost stack sheet). */
 
-const contextOpen = ref(false)
-const contextMetrics = ref<Pick<ContextSheetState, 'used' | 'limit' | 'percent'> | null>(null)
-
-const contextUsage = computed(() => resolveSessionUsedTokens(harness.activeMessages))
-
-const contextSheet = computed<ContextSheetState | null>(() => {
-  if (!contextMetrics.value) return null
-  const breakdown = contextUsage.value
-  return {
-    ...contextMetrics.value,
-    promptTokens: breakdown.promptTokens,
-    completionTokens: breakdown.completionTokens,
-  }
-})
+const contextSheet = useChatContextSheet()
+const { open: contextOpen, usage: contextUsage } = contextSheet
 
 const activeNotice = computed<NoticeSheetState | null>(() =>
   runNotice(harness.activeMessages, harness.dismissedNoticeIds),
@@ -126,7 +83,7 @@ const composerSheets = computed(() =>
     todos: harness.activeTodos,
     processesOpen: props.processesOpen,
     contextOpen: contextOpen.value,
-    context: contextSheet.value,
+    context: contextSheet.sheet.value,
   }),
 )
 
@@ -165,49 +122,8 @@ const {
 
 /** Composer section container, used to locate the FLIP morph anchor card. */
 const composerMorphEl = ref<HTMLElement | null>(null)
-/** True while the home → chat entrance animation plays. */
-const entering = ref(false)
-
-/**
- * FLIP-morph the composer from its armed home position (centered, narrower)
- * to the natural chat position (bottom, full width). Runs synchronously in
- * onMounted so the first paint already shows the transformed start state.
- */
-function startComposerMorph(): void {
-  const from = consumeComposerTransition()
-  if (!from) return
-  const card = composerMorphEl.value?.querySelector<HTMLElement>('[data-testid="composer-card"]')
-  if (!card) return
-  const target = card.getBoundingClientRect()
-  const dx = from.left - target.left
-  const dy = from.top - target.top
-  const dw = from.width - target.width
-  if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(dw) < 1) return
-  entering.value = true
-  const easing = 'cubic-bezier(0.22, 0.61, 0.21, 1)'
-  card.style.transition = 'none'
-  card.style.transform = `translate(${String(dx)}px, ${String(dy)}px)`
-  card.style.width = `${String(from.width)}px`
-  // Force reflow so the start state is applied before the transition begins.
-  card.getBoundingClientRect()
-  requestAnimationFrame(() => {
-    card.style.transition = `transform ${String(COMPOSER_MORPH_MS)}ms ${easing}, width ${String(COMPOSER_MORPH_MS)}ms ${easing}`
-    card.style.transform = ''
-    card.style.width = ''
-    window.setTimeout(() => {
-      card.style.transition = ''
-      entering.value = false
-    }, COMPOSER_MORPH_MS + 60)
-  })
-}
-
-function handleToggleContext(): void {
-  contextOpen.value = !contextOpen.value
-}
-
-function handleCloseContext(): void {
-  contextOpen.value = false
-}
+const morph = useComposerMorph(composerMorphEl)
+const entering = morph.entering
 
 function handleCloseProcesses(): void {
   emit('close-processes')
@@ -215,12 +131,6 @@ function handleCloseProcesses(): void {
 
 function handleDismissNotice(messageId: string): void {
   void harness.dismissNotice(messageId)
-}
-
-function handleContextMetrics(
-  metrics: Pick<ContextSheetState, 'used' | 'limit' | 'percent'>,
-): void {
-  contextMetrics.value = metrics
 }
 
 const isSubagentSession = computed(() => Boolean(activeSession.value?.parent_id))
@@ -248,7 +158,7 @@ function markReadWhenVisible(): void {
 }
 
 onMounted(() => {
-  startComposerMorph()
+  morph.start()
   events.connect()
   document.addEventListener('visibilitychange', markReadWhenVisible)
   void harness.fetchSessions(props.workspaceId).then(() => {
@@ -281,47 +191,7 @@ watch(
   },
 )
 
-function applySessionQuery(): void {
-  const sessionId = route.query['session']
-  if (typeof sessionId !== 'string' || !sessionId) return
-  if (harness.sessions.some((session) => session.id === sessionId)) {
-    harness.setActiveSession(sessionId)
-  }
-}
-
-function syncSessionQuery(sessionId: string | null): void {
-  const current = typeof route.query['session'] === 'string' ? route.query['session'] : undefined
-  if (sessionId) {
-    if (current !== sessionId) {
-      void router.replace({ query: { ...route.query, session: sessionId } })
-    }
-    return
-  }
-  if (!current) return
-  if (harness.sessions.length === 0) return
-  const nextQuery = { ...route.query }
-  delete nextQuery['session']
-  void router.replace({ query: nextQuery })
-}
-
-watch(
-  () => route.query['session'],
-  async (sessionId, _previous, onCleanup) => {
-    if (typeof sessionId !== 'string' || !sessionId) return
-    const run = new AbortController()
-    onCleanup(() => {
-      run.abort()
-    })
-    const workspaceId = props.workspaceId
-    // Sidebar conversations can be newer than this workspace's session list.
-    if (!harness.sessions.some((session) => session.id === sessionId)) {
-      await harness.fetchSessions(workspaceId)
-    }
-    if (run.signal.aborted || props.workspaceId !== workspaceId) return
-    applySessionQuery()
-  },
-  { immediate: true },
-)
+const { applySessionQuery, syncSessionQuery } = useSessionRouteQuery(() => props.workspaceId)
 
 function syncSessionComposer(sessionId: string): void {
   const session = harness.sessions.find((item) => item.id === sessionId)
@@ -376,11 +246,7 @@ watch(composerMode, async (mode, prev) => {
 /** Fly the prompt's bubble from the composer; a steer goes to the queue instead. */
 function armComposerMorph(): void {
   if (activeSession.value?.status === 'busy') return
-  armPromptTransition(
-    composerMorphEl.value
-      ?.querySelector('[data-testid="composer-textarea"]')
-      ?.getBoundingClientRect(),
-  )
+  morph.armPrompt()
 }
 
 /** Start a chat, steer the running turn or send a message; false when refused. */
@@ -470,76 +336,14 @@ async function handleStop(): Promise<void> {
   }
 }
 
-async function handleWithdrawSteer(steerId: string): Promise<void> {
-  const sessionId = harness.activeSessionId
-  if (!props.canPrompt || !sessionId) return
-  const text = await harness.withdrawSteer(sessionId, steerId)
-  if (text && harness.activeSessionId === sessionId) {
-    chatInputRef.value?.setPrompt(text, { append: true, focus: true })
-  }
-}
-
-async function handleSendScheduled(messageId: string): Promise<void> {
-  const sessionId = harness.activeSessionId
-  if (!props.canPrompt || !sessionId) return
-  await harness.sendScheduledMessageNow(sessionId, messageId)
-}
-
-/** Withdraw a scheduled message back into the composer to edit it. */
-async function handleWithdrawScheduled(messageId: string): Promise<void> {
-  const sessionId = harness.activeSessionId
-  if (!props.canPrompt || !sessionId) return
-  const message = await harness.withdrawScheduledMessage(sessionId, messageId)
-  if (message && harness.activeSessionId === sessionId) {
-    chatInputRef.value?.setPrompt(message.content, {
-      append: true,
-      focus: true,
-      skillIds: message.skillIds,
-    })
-  }
-}
-
-async function handleRescheduleScheduled(messageId: string, at: Date): Promise<void> {
-  const sessionId = harness.activeSessionId
-  if (!props.canPrompt || !sessionId) return
-  await harness.rescheduleMessage(sessionId, messageId, at)
-}
-
-async function handleResolve(
-  requestId: string,
-  response: 'once' | 'always' | 'reject',
-): Promise<void> {
-  const request = activeRequests.value.find((item) => item.request_id === requestId)
-  if (!props.canPrompt || !request) return
-  resolving.value = true
-  try {
-    await harness.resolvePermission(request.session_id, request.request_id, response)
-  } finally {
-    resolving.value = false
-  }
-}
-
-async function handleQuestionSubmit(requestId: string, answers: string[]): Promise<void> {
-  const request = activeQuestions.value.find((item) => item.request_id === requestId)
-  if (!props.canPrompt || !request) return
-  answeringQuestion.value = true
-  try {
-    await harness.resolveQuestion(request.session_id, request.request_id, answers)
-  } finally {
-    answeringQuestion.value = false
-  }
-}
-
-async function handleQuestionSkip(requestId: string): Promise<void> {
-  const request = activeQuestions.value.find((item) => item.request_id === requestId)
-  if (!props.canPrompt || !request) return
-  answeringQuestion.value = true
-  try {
-    await harness.resolveQuestion(request.session_id, request.request_id, [], true)
-  } finally {
-    answeringQuestion.value = false
-  }
-}
+const queue = useChatQueueActions({
+  canPrompt: () => props.canPrompt,
+  restore: (text, options) => {
+    chatInputRef.value?.setPrompt(text, options)
+  },
+})
+const gates = useChatGateActions(() => props.canPrompt)
+const { resolving, answeringQuestion } = gates
 
 function handleOpenSubtask(childSessionId: string): void {
   harness.setActiveSession(childSessionId)
@@ -621,43 +425,46 @@ async function handleForkMessage(messageId: string): Promise<void> {
           :scheduled-send-disabled="!canPrompt"
           @mention-select="handleMentionSelect"
           @mention-hover="handleMentionHover"
-          @question-submit="handleQuestionSubmit"
-          @question-skip="handleQuestionSkip"
-          @resolve="handleResolve"
-          @close-context="handleCloseContext"
+          @question-submit="gates.submitQuestion"
+          @question-skip="gates.skipQuestion"
+          @resolve="gates.resolvePermission"
+          @close-context="contextSheet.close"
           @close-processes="handleCloseProcesses"
           @dismiss-notice="handleDismissNotice"
-          @withdraw-steer="handleWithdrawSteer"
-          @send-scheduled="handleSendScheduled"
-          @withdraw-scheduled="handleWithdrawScheduled"
-          @reschedule-scheduled="handleRescheduleScheduled"
+          @withdraw-steer="queue.withdrawSteer"
+          @send-scheduled="queue.sendScheduled"
+          @withdraw-scheduled="queue.withdrawScheduled"
+          @reschedule-scheduled="queue.rescheduleScheduled"
         />
         <HarnessChatInput
           ref="chatInputRef"
           class="min-w-0"
           :attached="composerSheets.length > 0"
-          :disabled="inputDisabled"
-          :sending="sending"
-          :stoppable="inputStoppable"
-          :stopping="stopping"
-          :busy-message="busyMessage"
-          :mode="composerMode"
-          :harness-id="composerHarnessId"
-          :engine-locked="Boolean(harness.activeSessionId)"
-          :restore-last-selection="!harness.activeSessionId"
-          :session-model="activeSession?.model"
-          :model="harness.modelInput"
-          :effort="harness.effortInput"
-          :workspace-id="props.workspaceId"
-          :session-id="harness.activeSessionId"
+          :run="{
+            disabled: inputDisabled,
+            sending,
+            stoppable: inputStoppable,
+            stopping,
+            busyMessage,
+          }"
+          :session="{
+            workspaceId: props.workspaceId,
+            sessionId: harness.activeSessionId,
+            sessionModel: activeSession?.model,
+            engineLocked: Boolean(harness.activeSessionId),
+            restoreLastSelection: !harness.activeSessionId,
+          }"
+          :selection="{
+            mode: composerMode,
+            harnessId: composerHarnessId,
+            model: harness.modelInput,
+            effort: harness.effortInput,
+          }"
           :files="fileExplorer.tree"
           :skill-options="skillStore.skills"
-          :context-used="contextUsage.used"
-          :context-limit="contextUsage.limit"
-          :context-open="contextOpen"
+          :context="{ used: contextUsage.used, limit: contextUsage.limit, open: contextOpen }"
           :upload-drag="uploadDragState"
-          mention-controlled
-          :mention-active-index="mentionActiveIndex"
+          :mention-control="{ activeIndex: mentionActiveIndex }"
           @update:mode="composerMode = $event"
           @update:harness-id="composerHarnessId = $event"
           @update:model="harness.setComposerModel($event)"
@@ -665,8 +472,8 @@ async function handleForkMessage(messageId: string): Promise<void> {
           @send="handleSend"
           @schedule="handleSchedule"
           @stop="handleStop"
-          @toggle-context="handleToggleContext"
-          @context-metrics="handleContextMetrics"
+          @toggle-context="contextSheet.toggle"
+          @context-metrics="contextSheet.setMetrics"
           @mention-change="
             (open, query, candidates, index) => handleMentionMirror(open, query, candidates, index)
           "
@@ -678,13 +485,13 @@ async function handleForkMessage(messageId: string): Promise<void> {
       v-else-if="inputStoppable"
       class="relative z-10 flex min-w-0 shrink-0 justify-end overflow-x-hidden"
     >
-      <HarnessChatInput
-        :stop-only="true"
-        :stoppable="inputStoppable"
-        :stopping="stopping"
-        :disabled="true"
-        @stop="handleStop"
-      />
+      <div class="flex justify-end px-3 pb-2 sm:px-4">
+        <ComposerStopButton
+          :can-stop="inputStoppable && !stopping"
+          :stopping="stopping"
+          @stop="handleStop"
+        />
+      </div>
     </div>
   </div>
 </template>

@@ -91,10 +91,7 @@ describe('HarnessQueueSheet', () => {
       })
 
       const rowIds = wrapper.findAll('li').map(testIdOf)
-      expect(rowIds).toEqual([
-        'composer-queue-row',
-        'composer-scheduled-row',
-      ])
+      expect(rowIds).toEqual(['composer-queue-row', 'composer-scheduled-row'])
       const time = wrapper.get('[data-testid="composer-scheduled-time"]')
       expect(time.text()).toBe(formatSendTime(TOMORROW_9))
       expect(time.text()).toMatch(/^Tomorrow, /)

@@ -163,7 +163,7 @@ async function mountHome(settle = true) {
         CreateWorkspaceDialog: { template: '<div />' },
         HarnessChatInput: {
           name: 'HarnessChatInput',
-          props: ['harnessId'],
+          props: ['selection'],
           template: `
             <div data-testid="chat-home-composer">
               <textarea data-testid="composer-textarea" />
@@ -171,7 +171,7 @@ async function mountHome(settle = true) {
               <button data-testid="select-codex" @click="$emit('update:harnessId', 'codex')" />
               <button
                 data-testid="send-composer-prompt"
-                @click="$emit('send', { prompt: 'hello', mode: 'build', model: '', skillIds: [], effort: '', harnessId })"
+                @click="$emit('send', { prompt: 'hello', mode: 'build', model: '', skillIds: [], effort: '', harnessId: selection.harnessId })"
               />
             </div>
           `,

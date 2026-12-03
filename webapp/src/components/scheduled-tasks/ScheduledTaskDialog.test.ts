@@ -1,9 +1,10 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, h, nextTick, provide, inject } from 'vue'
+import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ScheduledTaskDialog from './ScheduledTaskDialog.vue'
+import { scheduledTaskDialogStubs } from './ScheduledTaskDialog.fixtures'
 import { useAuthStore } from '@/stores/auth'
 import { useScheduledTaskStore } from '@/stores/scheduledTasks'
 import type { ScheduledTaskPrefill } from '@/stores/scheduledTasks'
@@ -67,34 +68,6 @@ const run: ScheduledTaskRun = buildScheduledTaskRun({
   session_id: 'session-1',
   started_at: '2026-10-08T07:31:00Z',
 })
-const editorStub = defineComponent({
-  props: {
-    modelValue: { type: String, default: '' },
-    ariaInvalid: Boolean,
-    ariaLabel: String,
-    ariaDescribedby: String,
-  },
-  emits: ['update:modelValue'],
-  setup(props, { emit, attrs }) {
-    return () =>
-      h('textarea', {
-        ...attrs,
-        'data-testid': 'task-prompt',
-        value: props.modelValue,
-        onInput: (event: Event) => {
-          emit('update:modelValue', (event.target as HTMLTextAreaElement).value)
-        },
-      })
-  },
-})
-const passthrough = defineComponent({
-  setup(_, { slots }) {
-    return () => h('div', slots['default']?.())
-  },
-})
-const selectUpdateKey = Symbol('select-update')
-const tabsModelKey = Symbol('tabs-model')
-
 async function mountDialog(
   mode: 'edit' | 'new' = 'edit',
   selectedTask = task,
@@ -130,169 +103,7 @@ async function mountDialog(
     props: { open: true },
     global: {
       plugins: [router],
-      stubs: {
-        ComposerRichEditor: editorStub,
-        ModelPicker: true,
-        HarnessChatInput: defineComponent({
-          name: 'HarnessChatInput',
-          props: {
-            prompt: { type: String, default: '' },
-            harnessId: { type: String, default: 'native' },
-            mode: { type: String, default: 'build' },
-            model: { type: String, default: '' },
-            effort: { type: String, default: '' },
-            promptError: { type: String, default: '' },
-            skillIds: { type: Array, default: () => [] },
-            disabled: Boolean,
-          },
-          emits: [
-            'update:prompt',
-            'update:skillIds',
-            'update:model',
-            'update:effort',
-            'update:mode',
-            'update:harnessId',
-          ],
-          setup(props, { emit }) {
-            return () =>
-              h('div', [
-                h('textarea', {
-                  'data-testid': 'task-prompt',
-                  value: props.prompt,
-                  disabled: props.disabled,
-                  onInput: (event: Event) => {
-                    emit('update:prompt', (event.target as HTMLTextAreaElement).value)
-                  },
-                }),
-                props.promptError
-                  ? h('p', { 'data-testid': 'task-prompt-error' }, props.promptError)
-                  : null,
-              ])
-          },
-        }),
-        DropdownMenu: passthrough,
-        DropdownMenuTrigger: passthrough,
-        DropdownMenuContent: passthrough,
-        DropdownMenuItem: defineComponent({
-          emits: ['select'],
-          setup(_, { slots, attrs, emit }) {
-            return () =>
-              h(
-                'button',
-                {
-                  type: 'button',
-                  ...attrs,
-                  onClick: (event: MouseEvent) => {
-                    event.preventDefault()
-                    emit('select', event)
-                  },
-                },
-                slots['default']?.(),
-              )
-          },
-        }),
-        Dialog: defineComponent({
-          props: { open: Boolean },
-          emits: ['update:open'],
-          setup(props, { slots, emit }) {
-            return () =>
-              props.open
-                ? h('div', [
-                    h('button', {
-                      type: 'button',
-                      'data-testid': 'simulate-dialog-outside-click',
-                      onClick: () => {
-                        emit('update:open', false)
-                      },
-                    }),
-                    slots['default']?.(),
-                  ])
-                : null
-          },
-        }),
-        DialogContent: passthrough,
-        DialogDescription: passthrough,
-        DialogFooter: passthrough,
-        DialogHeader: passthrough,
-        DialogTitle: passthrough,
-        Tabs: defineComponent({
-          props: { modelValue: String },
-          emits: ['update:modelValue'],
-          setup(props, { slots, emit }) {
-            provide(tabsModelKey, { props, emit })
-            return () => h('div', slots['default']?.())
-          },
-        }),
-        TabsContent: defineComponent({
-          props: { value: String },
-          setup(props, { slots, attrs }) {
-            const tabs = inject<{
-              props: { modelValue?: string }
-              emit: (event: string, value: string) => void
-            }>(tabsModelKey)
-            return () =>
-              props.value === tabs?.props.modelValue
-                ? h('div', { ...attrs, 'data-tab-content': props.value }, slots['default']?.())
-                : null
-          },
-        }),
-        TabsList: passthrough,
-        TabsTrigger: defineComponent({
-          props: { value: String },
-          setup(props, { slots, attrs }) {
-            const tabs = inject<{
-              props: { modelValue?: string }
-              emit: (event: string, value: string) => void
-            }>(tabsModelKey)
-            return () =>
-              h(
-                'button',
-                {
-                  type: 'button',
-                  ...attrs,
-                  onClick: () => {
-                    if (props.value) tabs?.emit('update:modelValue', props.value)
-                  },
-                },
-                slots['default']?.(),
-              )
-          },
-        }),
-        Select: defineComponent({
-          props: { modelValue: String, disabled: Boolean },
-          emits: ['update:modelValue'],
-          setup(props, { slots, emit }) {
-            provide(selectUpdateKey, (value: string) => {
-              emit('update:modelValue', value)
-            })
-            return () =>
-              h(
-                'div',
-                { 'aria-disabled': props.disabled ? 'true' : undefined },
-                slots['default']?.(),
-              )
-          },
-        }),
-        SelectTrigger: defineComponent({
-          setup(_, { slots, attrs }) {
-            return () => h('button', { type: 'button', ...attrs }, slots['default']?.())
-          },
-        }),
-        SelectValue: defineComponent({ setup: () => () => h('span', 'Select a workspace…') }),
-        SelectContent: passthrough,
-        SelectItem: defineComponent({
-          props: { value: String },
-          setup(props, { slots, attrs }) {
-            const update = inject<(value: string) => void>(selectUpdateKey)
-            return () =>
-              h(
-                'button',
-                { type: 'button', ...attrs, onClick: () => props.value && update?.(props.value) },
-                slots['default']?.(),
-              )
-          },
-        }),
-      },
+      stubs: scheduledTaskDialogStubs,
     },
   })
   await flushPromises()
@@ -389,13 +200,13 @@ describe('ScheduledTaskDialog', () => {
     }
     const { wrapper } = await mountDialog('edit', claudeTask)
     const composer = wrapper.findComponent({ name: 'HarnessChatInput' })
-    expect(composer.props()).toMatchObject({
+    expect(composer.props('selection')).toMatchObject({
       harnessId: 'claude',
       mode: 'plan',
       model: 'opus',
       effort: 'low',
-      skillIds: ['skill-1'],
     })
+    expect(composer.props('task')).toMatchObject({ skillIds: ['skill-1'] })
 
     await wrapper.get('[data-testid="task-name"]').setValue('Claude review')
     await wrapper.get('[data-testid="save-task"]').trigger('click')

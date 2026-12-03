@@ -14,6 +14,10 @@ import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 import { FakeIntersectionObserver } from '@/components/observers.fixtures'
 import { nth, present } from '@/components/queries.fixtures'
 import type { ComposerDraft } from './composerDraft'
+import type { ComposerSelection, ComposerSession } from './composerProps'
+import type { ComposerRunState } from '@/composables/composer/useComposerAvailability'
+import type { ComposerTask } from '@/composables/composer/useComposerTaskSync'
+import type { SelectableSkill } from '@opencuria/chat-core/plugins'
 
 /*
  * Shared setup for the HarnessChatInput tests. Every test file mocks
@@ -73,9 +77,40 @@ const dropdownStubs = {
   DropdownMenuItem: { template: '<button type="button"><slot /></button>' },
 }
 
-export function mountInput(props: Record<string, unknown> = {}, attachTo?: Element) {
+/** The composer props a test sets, spelled flat; `composerProps` groups them. */
+export interface ComposerTestOptions extends ComposerSession, ComposerSelection, ComposerRunState {
+  skillOptions?: SelectableSkill[]
+  task?: ComposerTask
+}
+
+/** An empty scheduled-task editor; tests override what they check. */
+export function composerTask(overrides: Partial<ComposerTask> = {}): ComposerTask {
+  return { prompt: '', skillIds: [], filesAvailable: false, resetKey: 0, ...overrides }
+}
+
+/** Group flat test options into the composer's props (workspace `ws-1` by default). */
+function composerProps(options: ComposerTestOptions = {}) {
+  const {
+    workspaceId = 'ws-1',
+    sessionId,
+    sessionModel,
+    engineLocked,
+    restoreLastSelection,
+  } = options
+  const { model, effort, mode, harnessId } = options
+  const { disabled, sending, stoppable, stopping, busyMessage } = options
+  return {
+    session: { workspaceId, sessionId, sessionModel, engineLocked, restoreLastSelection },
+    selection: { model, effort, mode, harnessId },
+    run: { disabled, sending, stoppable, stopping, busyMessage },
+    ...(options.skillOptions ? { skillOptions: options.skillOptions } : {}),
+    ...(options.task ? { task: options.task } : {}),
+  }
+}
+
+export function mountInput(options: ComposerTestOptions = {}, attachTo?: Element) {
   return mount(HarnessChatInput, {
-    props: { workspaceId: 'ws-1', ...props },
+    props: composerProps(options),
     ...(attachTo ? { attachTo } : {}),
     global: { stubs: dropdownStubs },
   })
