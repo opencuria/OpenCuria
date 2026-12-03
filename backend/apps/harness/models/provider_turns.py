@@ -21,6 +21,8 @@ class ProviderTurnMutex(models.Model):
 class ProviderTurn(models.Model):
     """Account identity snapshot and cancellation state for one answer."""
 
+    assistant_message_id: uuid.UUID
+    initiated_by_id: int | None
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     assistant_message = models.OneToOneField(
         "harness.HarnessMessage",

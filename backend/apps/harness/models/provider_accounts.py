@@ -139,6 +139,9 @@ class ProviderConfig(models.Model):
 class ProviderConnection(models.Model):
     """A named provider account scoped to one user or an organization."""
 
+    organization_id: uuid.UUID
+    user_id: int | None
+    credential_id: uuid.UUID | None
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey(
         "organizations.Organization",
@@ -210,6 +213,9 @@ class ProviderConnection(models.Model):
 class ProviderSelection(models.Model):
     """Per-user, per-organization selection for one provider."""
 
+    organization_id: uuid.UUID
+    user_id: int
+    account_id: uuid.UUID | None
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey(
         "organizations.Organization",
