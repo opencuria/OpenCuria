@@ -66,7 +66,7 @@ ALLOWLIST: tuple[AllowEntry, ...] = (
         "AndroidX library names (androidx.appcompat, androidx.core *Compat).",
     ),
     AllowEntry(
-        "backend/apps/harness/engines/claude/sdk_server.py",
+        "backend/apps/harness/engines/claude/sdk_internals.py",
         r"\b_mcp_compat\b",
         "Import path of a module inside the Claude Agent SDK.",
     ),

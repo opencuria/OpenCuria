@@ -15,14 +15,17 @@ from typing import Any
 from claude_agent_sdk import (
     ClaudeSDKClient,
     SdkMcpTool,
-    _build_input_schema,
-    _build_meta,
-    _convert_tool_content,
-    _tool_error_result,
+    _build_input_schema,  # pyright: ignore[reportPrivateUsage] -- the SDK's tool listing, no public equivalent
+    _build_meta,  # pyright: ignore[reportPrivateUsage] -- the SDK's tool listing, no public equivalent
+    _convert_tool_content,  # pyright: ignore[reportPrivateUsage] -- the SDK's tool result mapping, no public equivalent
+    _tool_error_result,  # pyright: ignore[reportPrivateUsage] -- the SDK's tool error result, no public equivalent
 )
 from claude_agent_sdk._internal._mcp_compat import build_tool_server
+from claude_agent_sdk._internal.query import Query
 from claude_agent_sdk._internal.sdk_mcp_bridge import SdkMcpBridge
-from claude_agent_sdk._internal.sessions import _sanitize_path
+from claude_agent_sdk._internal.sessions import (
+    _sanitize_path,  # pyright: ignore[reportPrivateUsage] -- the CLI's project key of a native cwd, no public equivalent
+)
 from mcp.server import Server
 from mcp.types import CallToolResult
 
@@ -63,24 +66,27 @@ def sanitize_project_path(path: str) -> str:
     return _sanitize_path(path)
 
 
+def _connected_query(client: ClaudeSDKClient) -> Query:
+    """Return the control protocol of a connected *client*."""
+    query: Query | None = client._query  # pyright: ignore[reportPrivateUsage] -- the SDK keeps the connected control protocol private
+    if query is None:
+        raise RuntimeError("Claude client is not connected")
+    return query
+
+
 def add_sdk_server(
     client: ClaudeSDKClient, name: str, instance: Server[Any, Any]
 ) -> None:
     """Serve an in-process MCP server *instance* to a connected client's CLI."""
-    query = client._query
-    if query is None:
-        raise RuntimeError("Claude client is not connected")
+    query = _connected_query(client)
     query.sdk_mcp_servers[name] = instance
-    query._sdk_mcp_bridges[name] = SdkMcpBridge(name, instance)
+    query._sdk_mcp_bridges[name] = SdkMcpBridge(name, instance)  # pyright: ignore[reportPrivateUsage] -- no public API adds a server to a connected client
 
 
 async def set_mcp_servers(
     client: ClaudeSDKClient, servers: dict[str, dict[str, Any]]
 ) -> None:
     """Make the CLI (re)connect exactly *servers* (re-reading their tools)."""
-    query = client._query
-    if query is None:
-        raise RuntimeError("Claude client is not connected")
-    await query._send_control_request(
+    await _connected_query(client)._send_control_request(  # pyright: ignore[reportPrivateUsage] -- no public API sends mcp_set_servers
         {"subtype": "mcp_set_servers", "servers": servers}
     )
