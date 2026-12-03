@@ -213,8 +213,8 @@ function onOpenChange(open: boolean): void {
   <DropdownMenu v-model:open="open" @update:open="onOpenChange">
     <DropdownMenuTrigger as-child :disabled="disabled">
       <Button
-        type="button"
         :id="inputId"
+        type="button"
         :variant="variant === 'field' ? 'outline' : 'ghost'"
         size="sm"
         :class="

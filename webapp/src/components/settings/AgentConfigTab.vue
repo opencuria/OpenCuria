@@ -181,9 +181,9 @@ onMounted(() => {
             </div>
             <div class="w-full shrink-0 sm:w-80">
               <ModelPicker
-                :input-id="`agent-model-${agent}`"
                 v-model:model="state[agent].model"
                 v-model:effort="state[agent].effort"
+                :input-id="`agent-model-${agent}`"
                 :models="catalog"
                 variant="field"
                 manual-fallback

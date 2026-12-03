@@ -269,7 +269,7 @@ async function rebuild(definition: string) {
 </script>
 
 <template>
-  <div class="min-w-0 space-y-5 text-sm" data-testid="runner-cockpit" ref="cockpit">
+  <div ref="cockpit" class="min-w-0 space-y-5 text-sm" data-testid="runner-cockpit">
     <DetailHeader
       :title="runner.name || runner.id.slice(0, 8)"
       back-label="Back to runners"

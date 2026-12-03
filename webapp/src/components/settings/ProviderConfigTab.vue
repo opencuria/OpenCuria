@@ -326,9 +326,9 @@ watch(organizationId, () => {
             </div>
             <div class="w-full shrink-0 sm:w-80">
               <ModelPicker
-                input-id="provider-small-model"
                 v-model:model="smallModel"
                 v-model:effort="smallEffort"
+                input-id="provider-small-model"
                 :models="catalog"
                 variant="field"
                 manual-fallback
@@ -365,8 +365,8 @@ watch(organizationId, () => {
             </div>
             <div class="w-full shrink-0 sm:w-80">
               <ModelPicker
-                input-id="provider-speech-model"
                 v-model:model="speechModel"
+                input-id="provider-speech-model"
                 effort=""
                 :models="speechCatalog"
                 :show-effort="false"
@@ -389,8 +389,8 @@ watch(organizationId, () => {
             </div>
             <div class="w-full shrink-0 sm:w-80">
               <ModelPicker
-                input-id="provider-voice-cleanup-model"
                 v-model:model="voiceCleanupModel"
+                input-id="provider-voice-cleanup-model"
                 effort=""
                 :models="catalog"
                 :show-effort="false"

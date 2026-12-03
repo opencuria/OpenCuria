@@ -709,8 +709,8 @@ function onComposerKeydown(e: KeyboardEvent): void {
         :disable-outside-pointer-events="false"
         :style="{ maxHeight: `${suggestionMaxHeight}px` }"
         class="z-[100] min-h-0 w-[var(--reka-popover-trigger-width)] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border bg-card p-0 shadow-lg"
-        @placed="clampSuggestionIntoViewport"
         data-testid="composer-suggestions-portal"
+        @placed="clampSuggestionIntoViewport"
         @open-auto-focus.prevent
         @close-auto-focus.prevent
         @escape-key-down.prevent="closeComposerQuery"

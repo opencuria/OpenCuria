@@ -7,7 +7,7 @@ import { pinHarnessPartDetailKey, requestHarnessPartDetailKey } from '@/lib/harn
 import { useHarnessStore } from '@/stores/harness'
 import type { HarnessTimeline } from '@opencuria/client/types/harness'
 import { getHarnessPart, listHarnessParts } from '@/services/harness.api'
-import type { HarnessPart, HarnessSession } from '@opencuria/chat-core/harness'
+import type { HarnessSession } from '@opencuria/chat-core/harness'
 import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
@@ -83,7 +83,7 @@ describe('timeline detail hydration integration', () => {
       output: 'Full file contents',
       meta: {},
       detail_loaded: true,
-    } as HarnessPart)
+    })
 
     const store = useHarnessStore()
     store.sessions = [makeSession()]

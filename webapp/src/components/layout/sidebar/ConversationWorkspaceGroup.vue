@@ -84,11 +84,11 @@ watch(
 <template>
   <Collapsible
     :open="!collapsed"
-    @update:open="collapsed = !$event"
     data-testid="workspace-conversation-group"
     :data-workspace-id="props.group.workspaceId"
     :data-online="props.group.online"
     class="flex min-w-0 flex-col gap-0.5"
+    @update:open="collapsed = !$event"
   >
     <div
       class="flex h-7 min-w-0 items-center rounded-xl"

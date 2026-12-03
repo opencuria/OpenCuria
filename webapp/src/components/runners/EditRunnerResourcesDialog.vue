@@ -284,8 +284,8 @@ watch(open, (value) => {
               <div class="grid grid-cols-[3.5rem_1fr_4.5rem] items-center gap-2">
                 <span class="text-xs text-muted-foreground">Min</span>
                 <input
-                  :disabled="submitting"
                   v-model.number="minVcpus"
+                  :disabled="submitting"
                   type="range"
                   class="w-full accent-primary"
                   min="1"
@@ -293,8 +293,8 @@ watch(open, (value) => {
                   step="1"
                 />
                 <input
-                  :disabled="submitting"
                   v-model.number="minVcpus"
+                  :disabled="submitting"
                   type="number"
                   class="w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
                   min="1"
@@ -305,8 +305,8 @@ watch(open, (value) => {
               <div class="grid grid-cols-[3.5rem_1fr_4.5rem] items-center gap-2">
                 <span class="text-xs text-muted-foreground">Default</span>
                 <input
-                  :disabled="submitting"
                   v-model.number="defaultVcpus"
+                  :disabled="submitting"
                   type="range"
                   class="w-full accent-primary"
                   :min="minVcpus"
@@ -314,8 +314,8 @@ watch(open, (value) => {
                   step="1"
                 />
                 <input
-                  :disabled="submitting"
                   v-model.number="defaultVcpus"
+                  :disabled="submitting"
                   type="number"
                   class="w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
                   :min="minVcpus"
@@ -326,8 +326,8 @@ watch(open, (value) => {
               <div class="grid grid-cols-[3.5rem_1fr_4.5rem] items-center gap-2">
                 <span class="text-xs text-muted-foreground">Max</span>
                 <input
-                  :disabled="submitting"
                   v-model.number="maxVcpus"
+                  :disabled="submitting"
                   type="range"
                   class="w-full accent-primary"
                   :min="Math.max(1, minVcpus)"
@@ -335,8 +335,8 @@ watch(open, (value) => {
                   step="1"
                 />
                 <input
-                  :disabled="submitting"
                   v-model.number="maxVcpus"
+                  :disabled="submitting"
                   type="number"
                   class="w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
                   :min="Math.max(1, minVcpus)"
@@ -351,8 +351,8 @@ watch(open, (value) => {
               <div class="grid grid-cols-[3.5rem_1fr_4.5rem] items-center gap-2">
                 <span class="text-xs text-muted-foreground">Min</span>
                 <input
-                  :disabled="submitting"
                   v-model.number="minMemoryMb"
+                  :disabled="submitting"
                   type="range"
                   class="w-full accent-primary"
                   :min="RAM_STEP"
@@ -360,8 +360,8 @@ watch(open, (value) => {
                   :step="RAM_STEP"
                 />
                 <input
-                  :disabled="submitting"
                   v-model.number="minMemoryMb"
+                  :disabled="submitting"
                   type="number"
                   class="w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
                   :min="RAM_STEP"
@@ -372,8 +372,8 @@ watch(open, (value) => {
               <div class="grid grid-cols-[3.5rem_1fr_4.5rem] items-center gap-2">
                 <span class="text-xs text-muted-foreground">Default</span>
                 <input
-                  :disabled="submitting"
                   v-model.number="defaultMemoryMb"
+                  :disabled="submitting"
                   type="range"
                   class="w-full accent-primary"
                   :min="minMemoryMb"
@@ -381,8 +381,8 @@ watch(open, (value) => {
                   :step="RAM_STEP"
                 />
                 <input
-                  :disabled="submitting"
                   v-model.number="defaultMemoryMb"
+                  :disabled="submitting"
                   type="number"
                   class="w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
                   :min="minMemoryMb"
@@ -393,8 +393,8 @@ watch(open, (value) => {
               <div class="grid grid-cols-[3.5rem_1fr_4.5rem] items-center gap-2">
                 <span class="text-xs text-muted-foreground">Max</span>
                 <input
-                  :disabled="submitting"
                   v-model.number="maxMemoryMb"
+                  :disabled="submitting"
                   type="range"
                   class="w-full accent-primary"
                   :min="Math.max(RAM_STEP, minMemoryMb)"
@@ -402,8 +402,8 @@ watch(open, (value) => {
                   :step="RAM_STEP"
                 />
                 <input
-                  :disabled="submitting"
                   v-model.number="maxMemoryMb"
+                  :disabled="submitting"
                   type="number"
                   class="w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
                   :min="Math.max(RAM_STEP, minMemoryMb)"
@@ -418,8 +418,8 @@ watch(open, (value) => {
               <div class="grid grid-cols-[3.5rem_1fr_4.5rem] items-center gap-2">
                 <span class="text-xs text-muted-foreground">Min</span>
                 <input
-                  :disabled="submitting"
                   v-model.number="minDiskSizeGb"
+                  :disabled="submitting"
                   type="range"
                   class="w-full accent-primary"
                   :min="DISK_STEP"
@@ -427,8 +427,8 @@ watch(open, (value) => {
                   :step="DISK_STEP"
                 />
                 <input
-                  :disabled="submitting"
                   v-model.number="minDiskSizeGb"
+                  :disabled="submitting"
                   type="number"
                   class="w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
                   :min="DISK_STEP"
@@ -439,8 +439,8 @@ watch(open, (value) => {
               <div class="grid grid-cols-[3.5rem_1fr_4.5rem] items-center gap-2">
                 <span class="text-xs text-muted-foreground">Default</span>
                 <input
-                  :disabled="submitting"
                   v-model.number="defaultDiskSizeGb"
+                  :disabled="submitting"
                   type="range"
                   class="w-full accent-primary"
                   :min="minDiskSizeGb"
@@ -448,8 +448,8 @@ watch(open, (value) => {
                   :step="DISK_STEP"
                 />
                 <input
-                  :disabled="submitting"
                   v-model.number="defaultDiskSizeGb"
+                  :disabled="submitting"
                   type="number"
                   class="w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
                   :min="minDiskSizeGb"
@@ -460,8 +460,8 @@ watch(open, (value) => {
               <div class="grid grid-cols-[3.5rem_1fr_4.5rem] items-center gap-2">
                 <span class="text-xs text-muted-foreground">Max</span>
                 <input
-                  :disabled="submitting"
                   v-model.number="maxDiskSizeGb"
+                  :disabled="submitting"
                   type="range"
                   class="w-full accent-primary"
                   :min="Math.max(DISK_STEP, minDiskSizeGb)"
@@ -469,8 +469,8 @@ watch(open, (value) => {
                   :step="DISK_STEP"
                 />
                 <input
-                  :disabled="submitting"
                   v-model.number="maxDiskSizeGb"
+                  :disabled="submitting"
                   type="number"
                   class="w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
                   :min="Math.max(DISK_STEP, minDiskSizeGb)"
@@ -492,15 +492,15 @@ watch(open, (value) => {
               <div class="flex items-center justify-between">
                 <p class="text-sm text-foreground">Total active vCPU</p>
                 <label class="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-                  <Checkbox :disabled="submitting" v-model="unlimitedActiveVcpus" />
+                  <Checkbox v-model="unlimitedActiveVcpus" :disabled="submitting" />
                   Unlimited
                 </label>
               </div>
               <template v-if="!unlimitedActiveVcpus">
                 <div class="flex items-center gap-2">
                   <input
-                    :disabled="submitting"
                     v-model.number="maxActiveVcpus"
+                    :disabled="submitting"
                     type="range"
                     class="w-full accent-primary"
                     min="1"
@@ -508,8 +508,8 @@ watch(open, (value) => {
                     step="1"
                   />
                   <input
-                    :disabled="submitting"
                     v-model.number="maxActiveVcpus"
+                    :disabled="submitting"
                     type="number"
                     class="w-18 shrink-0 rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
                     min="1"
@@ -526,7 +526,7 @@ watch(open, (value) => {
                 </div>
                 <div class="flex justify-between text-[11px]">
                   <span class="text-muted-foreground">1</span>
-                  <span class="text-primary" v-if="hostVcpus">host {{ hostVcpus }}</span>
+                  <span v-if="hostVcpus" class="text-primary">host {{ hostVcpus }}</span>
                   <span class="text-muted-foreground">{{ activeVcpusSliderMax }}</span>
                 </div>
               </template>
@@ -536,15 +536,15 @@ watch(open, (value) => {
               <div class="flex items-center justify-between">
                 <p class="text-sm text-foreground">Total active RAM (MiB)</p>
                 <label class="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-                  <Checkbox :disabled="submitting" v-model="unlimitedActiveMemoryMb" />
+                  <Checkbox v-model="unlimitedActiveMemoryMb" :disabled="submitting" />
                   Unlimited
                 </label>
               </div>
               <template v-if="!unlimitedActiveMemoryMb">
                 <div class="flex items-center gap-2">
                   <input
-                    :disabled="submitting"
                     v-model.number="maxActiveMemoryMb"
+                    :disabled="submitting"
                     type="range"
                     class="w-full accent-primary"
                     :min="RAM_STEP"
@@ -552,8 +552,8 @@ watch(open, (value) => {
                     :step="RAM_STEP"
                   />
                   <input
-                    :disabled="submitting"
                     v-model.number="maxActiveMemoryMb"
+                    :disabled="submitting"
                     type="number"
                     class="w-18 shrink-0 rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
                     :min="RAM_STEP"
@@ -570,7 +570,7 @@ watch(open, (value) => {
                 </div>
                 <div class="flex justify-between text-[11px]">
                   <span class="text-muted-foreground">{{ RAM_STEP }}</span>
-                  <span class="text-primary" v-if="hostMemoryMb">host {{ hostMemoryMb }}</span>
+                  <span v-if="hostMemoryMb" class="text-primary">host {{ hostMemoryMb }}</span>
                   <span class="text-muted-foreground">{{ activeMemorySliderMax }}</span>
                 </div>
               </template>
@@ -580,7 +580,7 @@ watch(open, (value) => {
               <div class="flex items-center justify-between">
                 <p class="text-sm text-foreground">Total allocated disk (GiB)</p>
                 <label class="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-                  <Checkbox :disabled="submitting" v-model="unlimitedActiveDiskSizeGb" />
+                  <Checkbox v-model="unlimitedActiveDiskSizeGb" :disabled="submitting" />
                   Unlimited
                 </label>
               </div>
@@ -590,8 +590,8 @@ watch(open, (value) => {
               <template v-if="!unlimitedActiveDiskSizeGb">
                 <div class="flex items-center gap-2">
                   <input
-                    :disabled="submitting"
                     v-model.number="maxActiveDiskSizeGb"
+                    :disabled="submitting"
                     type="range"
                     class="w-full accent-primary"
                     :min="DISK_STEP"
@@ -599,8 +599,8 @@ watch(open, (value) => {
                     :step="DISK_STEP"
                   />
                   <input
-                    :disabled="submitting"
                     v-model.number="maxActiveDiskSizeGb"
+                    :disabled="submitting"
                     type="number"
                     class="w-18 shrink-0 rounded border border-border bg-background px-1.5 py-0.5 text-xs font-mono text-foreground focus:outline-none focus:border-primary"
                     :min="DISK_STEP"
@@ -617,13 +617,13 @@ watch(open, (value) => {
                 </div>
                 <div class="flex justify-between text-[11px]">
                   <span class="text-muted-foreground">{{ DISK_STEP }}</span>
-                  <span class="text-primary" v-if="hostDiskSizeGb">host {{ hostDiskSizeGb }}</span>
+                  <span v-if="hostDiskSizeGb" class="text-primary">host {{ hostDiskSizeGb }}</span>
                   <span class="text-muted-foreground">{{ activeDiskSliderMax }}</span>
                 </div>
               </template>
             </div>
 
-            <p class="text-xs text-muted-foreground" v-if="loadingMetrics">Loading host limits…</p>
+            <p v-if="loadingMetrics" class="text-xs text-muted-foreground">Loading host limits…</p>
           </section>
         </form>
       </DialogBody>

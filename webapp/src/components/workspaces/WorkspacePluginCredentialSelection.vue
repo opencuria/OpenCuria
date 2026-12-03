@@ -78,29 +78,28 @@ const selection = computed(() =>
 )
 const activeCatalog = computed(() => selection.value.catalog)
 const unavailableSelected = computed(() => selection.value.unavailablePluginIds)
-const selectablePlugins = computed(() => [
+const selectablePlugins = computed<Plugin[]>(() => [
   ...activeCatalog.value,
   ...unavailableSelected.value.map(
-    (id) =>
-      ({
-        id,
-        name: `Unavailable plugin (${id.slice(0, 8)})`,
-        slug: '',
-        description: '',
-        scope: 'personal',
-        enabled: false,
-        published: false,
-        organization_id: null,
-        is_global: false,
-        org_enabled: false,
-        available: false,
-        editable: false,
-        skills: [],
-        mcp_servers: [],
-        credential_requirements: [],
-        created_at: '',
-        updated_at: '',
-      }) as Plugin,
+    (id): Plugin => ({
+      id,
+      name: `Unavailable plugin (${id.slice(0, 8)})`,
+      slug: '',
+      description: '',
+      scope: 'personal',
+      enabled: false,
+      published: false,
+      organization_id: null,
+      is_global: false,
+      org_enabled: false,
+      available: false,
+      editable: false,
+      skills: [],
+      mcp_servers: [],
+      credential_requirements: [],
+      created_at: '',
+      updated_at: '',
+    }),
   ),
 ])
 const unavailableCredentialIds = computed(() => selection.value.unavailableCredentialIds)

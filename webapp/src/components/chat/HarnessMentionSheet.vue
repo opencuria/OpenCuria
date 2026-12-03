@@ -47,19 +47,19 @@ watch(
 
 <template>
   <div
+    :id="listboxId"
     class="px-2 pb-2 pt-1"
     role="listbox"
-    :id="listboxId"
     :aria-label="label"
     data-testid="composer-mention-sheet"
   >
     <div ref="listRef" class="max-h-48 overflow-y-auto py-1">
       <button
         v-for="(candidate, idx) in candidates"
+        :id="`${listboxId}-option-${idx}`"
         :key="`${candidate.kind}:${candidate.insert}`"
         type="button"
         role="option"
-        :id="`${listboxId}-option-${idx}`"
         :aria-selected="idx === activeIndex"
         :data-mention-index="idx"
         class="flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-xs transition-colors"
