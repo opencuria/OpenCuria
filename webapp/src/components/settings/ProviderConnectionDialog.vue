@@ -1,7 +1,6 @@
 <!-- Account picker and provider-specific account editor. -->
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { ExternalLink, Loader2 } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -15,11 +14,15 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
-import CopyButton from '@/components/common/CopyButton.vue'
 import { providerMeta } from './providerMeta'
+import BedrockCredentialFields from './provider/BedrockCredentialFields.vue'
+import ChatGptConnect from './provider/ChatGptConnect.vue'
+import ClaudeTokenFields from './provider/ClaudeTokenFields.vue'
+import ProviderAccountConfirm from './provider/ProviderAccountConfirm.vue'
+import ProviderAccountList from './provider/ProviderAccountList.vue'
+import ProviderSecretField from './provider/ProviderSecretField.vue'
 import {
   chatGptOAuthOutcome,
   providerAccountForm,
@@ -73,12 +76,13 @@ let dialogGeneration = 0
 
 const isEditing = computed(() => creating.value || selectedAccount.value !== null)
 const canEdit = computed(() => creating.value || Boolean(selectedAccount.value?.can_manage))
-const secretHint = computed(() => selectedAccount.value?.api_key_hint || '')
-const keyRequired = computed(
-  () =>
-    Boolean(props.provider) &&
-    providerAccountKeyRequired(props.provider!, form.value, selectedAccount.value),
-)
+const secretHint = computed(() => selectedAccount.value?.api_key_hint ?? '')
+const keyRequired = computed(() => {
+  const provider = props.provider
+  return (
+    provider !== null && providerAccountKeyRequired(provider, form.value, selectedAccount.value)
+  )
+})
 /** Only a saved account has a secret that a blank field keeps. */
 const hasSavedSecret = computed(() => Boolean(selectedAccount.value?.connected))
 const keepSecretPlaceholder = computed(() =>
@@ -89,8 +93,13 @@ const keyHint = computed(() =>
     ? 'Enter the key again to use it with the new base URL.'
     : 'Leave blank to keep the saved key.',
 )
-const showShareToggle = computed(
-  () => props.isAdmin && Boolean(props.provider) && providerAccountShareable(props.provider!),
+const showShareToggle = computed(() => {
+  const provider = props.provider
+  return props.isAdmin && provider !== null && providerAccountShareable(provider)
+})
+/** Saving a shared account as personal asks first: it is an unshare. */
+const unshareOnSave = computed(
+  () => selectedAccount.value?.scope === 'organization' && props.isAdmin && !form.value.shared,
 )
 const shareNote = computed(() =>
   props.provider && form.value.shared ? sharedAccountNote(props.provider) : undefined,
@@ -133,10 +142,27 @@ function payloadForAccount(): ProviderAccountInput | null {
   return result.payload
 }
 
+/** Save the form as a changed or new account; false when ChatGPT signs in instead. */
+async function persistAccount(
+  provider: ProviderAccountProvider,
+  payload: ProviderAccountInput,
+): Promise<boolean> {
+  if (selectedAccount.value) {
+    await updateProviderAccount(provider, selectedAccount.value.id, payload)
+    return true
+  }
+  if (provider !== 'chatgpt') {
+    await createProviderAccount(provider, payload)
+    return true
+  }
+  await startChatGptAuthorization()
+  return false
+}
+
 async function saveAccount(): Promise<void> {
   if (!props.provider || !canEdit.value || saving.value) return
   dialogError.value = null
-  if (selectedAccount.value?.scope === 'organization' && props.isAdmin && !form.value.shared) {
+  if (unshareOnSave.value) {
     confirmAction.value = 'unshare'
     return
   }
@@ -144,14 +170,7 @@ async function saveAccount(): Promise<void> {
   if (!payload) return
   saving.value = true
   try {
-    if (selectedAccount.value) {
-      await updateProviderAccount(props.provider, selectedAccount.value.id, payload)
-    } else if (props.provider !== 'chatgpt') {
-      await createProviderAccount(props.provider, payload)
-    } else {
-      await startChatGptAuthorization()
-      return
-    }
+    if (!(await persistAccount(props.provider, payload))) return
     resetForm()
     notifyProviderAccountsChanged()
     emit('changed')
@@ -224,6 +243,22 @@ function stopPolling(): void {
   pollTimer = null
 }
 
+/** Keep polling, finish the sign-in, or show why it ended. */
+function applyOAuthOutcome(outcome: ReturnType<typeof chatGptOAuthOutcome>): void {
+  if (outcome === 'pending') {
+    pollTimer = setTimeout(() => void pollOAuth(), pollIntervalSec * 1000)
+    return
+  }
+  if (outcome === 'connected') {
+    notifyProviderAccountsChanged()
+    emit('changed')
+    resetForm()
+    return
+  }
+  oauthPending.value = false
+  oauthError.value = outcome === 'cancelled' ? null : outcome.error
+}
+
 async function pollOAuth(): Promise<void> {
   const flowId = oauthFlowId.value
   if (!flowId) return
@@ -232,18 +267,7 @@ async function pollOAuth(): Promise<void> {
     const outcome = chatGptOAuthOutcome((await getChatGptOAuthStatus(flowId)).status)
     if (generation !== dialogGeneration || flowId !== oauthFlowId.value) return
     stopPolling()
-    if (outcome === 'pending') {
-      pollTimer = setTimeout(() => void pollOAuth(), pollIntervalSec * 1000)
-      return
-    }
-    if (outcome === 'connected') {
-      notifyProviderAccountsChanged()
-      emit('changed')
-      resetForm()
-      return
-    }
-    oauthPending.value = false
-    oauthError.value = outcome === 'cancelled' ? null : outcome.error
+    applyOAuthOutcome(outcome)
   } catch (error: unknown) {
     if (generation !== dialogGeneration || flowId !== oauthFlowId.value) return
     stopPolling()
@@ -333,65 +357,14 @@ onBeforeUnmount(() => {
       <DialogBody v-if="meta" class="max-h-[70vh] space-y-4 overflow-y-auto">
         <p v-if="dialogError" class="text-sm text-destructive">{{ dialogError }}</p>
 
-        <template v-if="!isEditing">
-          <div
-            class="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card"
-          >
-            <div
-              v-for="account in accounts"
-              :key="account.id"
-              class="flex items-center gap-3 px-3 py-3"
-            >
-              <div class="min-w-0 flex-1">
-                <p class="truncate text-sm font-medium">{{ account.label }}</p>
-                <p class="text-xs text-muted-foreground">
-                  {{ account.scope === 'organization' ? 'Organization shared' : 'Personal' }}
-                  <span v-if="!account.connected"> · Not connected</span>
-                </p>
-              </div>
-              <span v-if="account.is_active" class="text-xs font-medium text-success">Active</span>
-              <Button
-                v-else
-                size="sm"
-                variant="outline"
-                :disabled="saving || !account.connected"
-                @click="selectAccount(account.id)"
-                >Use</Button
-              >
-              <Button
-                v-if="account.can_manage"
-                size="sm"
-                variant="ghost"
-                :data-testid="`edit-account-${account.id}`"
-                @click="openEditForm(account)"
-                >Edit</Button
-              >
-            </div>
-            <div
-              v-if="!accounts.length"
-              class="px-3 py-5 text-center text-sm text-muted-foreground"
-            >
-              No accounts yet.
-            </div>
-          </div>
-          <Button
-            v-if="accounts.length"
-            size="sm"
-            variant="ghost"
-            class="w-full"
-            :disabled="saving || !accounts.some((account) => account.is_active)"
-            data-testid="select-no-account"
-            @click="selectAccount(null)"
-            >Use no account</Button
-          >
-          <Button
-            class="w-full"
-            :disabled="saving"
-            data-testid="add-provider-account"
-            @click="openCreateForm"
-            >Add account</Button
-          >
-        </template>
+        <ProviderAccountList
+          v-if="!isEditing"
+          :accounts="accounts"
+          :saving="saving"
+          @use="selectAccount"
+          @edit="openEditForm"
+          @add="openCreateForm"
+        />
 
         <template v-else>
           <Button size="sm" variant="ghost" class="-ml-2" :disabled="saving" @click="resetForm()"
@@ -429,24 +402,15 @@ onBeforeUnmount(() => {
           </p>
 
           <template v-if="provider === 'openrouter'">
-            <div class="space-y-2">
-              <Label for="openrouter-api-key">API key</Label
-              ><Input
-                id="openrouter-api-key"
-                v-model="form.apiKey"
-                type="password"
-                autocomplete="off"
-                :placeholder="secretHint ? `Saved key (${secretHint})` : 'sk-or-…'"
-              />
-              <p
-                v-if="hasSavedSecret"
-                class="text-xs"
-                :class="keyRequired ? 'text-destructive' : 'text-muted-foreground'"
-                data-testid="account-key-hint"
-              >
-                {{ keyHint }}
-              </p>
-            </div>
+            <ProviderSecretField
+              id="openrouter-api-key"
+              v-model="form.apiKey"
+              label="API key"
+              :placeholder="secretHint ? `Saved key (${secretHint})` : 'sk-or-…'"
+              :has-saved-secret="hasSavedSecret"
+              :required="keyRequired"
+              :hint="keyHint"
+            />
             <div class="space-y-2">
               <Label for="openrouter-base-url">Base URL</Label
               ><Input
@@ -458,43 +422,17 @@ onBeforeUnmount(() => {
             </div>
           </template>
 
-          <template v-else-if="provider === 'chatgpt'">
-            <template v-if="oauthPending">
-              <div class="space-y-3 text-center">
-                <p class="text-sm text-muted-foreground">Enter this code at OpenAI:</p>
-                <p
-                  class="font-mono text-3xl font-semibold tracking-widest"
-                  data-testid="chatgpt-user-code"
-                >
-                  {{ oauthUserCode }}
-                </p>
-                <div class="flex justify-center gap-2">
-                  <CopyButton :text="oauthUserCode" label="login code" size="sm" variant="outline"
-                    >Copy code</CopyButton
-                  ><Button size="sm" variant="outline" as-child
-                    ><a :href="oauthVerificationUrl" target="_blank" rel="noopener noreferrer"
-                      ><ExternalLink class="size-4" /> Open authorization page</a
-                    ></Button
-                  >
-                </div>
-                <p class="flex items-center justify-center gap-2 text-sm text-muted-foreground">
-                  <Loader2 class="size-4 animate-spin" />Waiting for authorization…
-                </p>
-              </div>
-            </template>
-            <template v-else>
-              <p v-if="oauthError" class="text-sm text-destructive">{{ oauthError }}</p>
-              <Button
-                class="w-full"
-                :disabled="saving || !form.label.trim()"
-                data-testid="chatgpt-connect"
-                @click="startChatGptAuthorization"
-                ><LoadingSpinner v-if="saving" :size="12" /><span v-else>{{
-                  selectedAccount ? 'Reconnect with ChatGPT' : 'Connect with ChatGPT'
-                }}</span></Button
-              >
-            </template>
-          </template>
+          <ChatGptConnect
+            v-else-if="provider === 'chatgpt'"
+            :pending="oauthPending"
+            :user-code="oauthUserCode"
+            :verification-url="oauthVerificationUrl"
+            :error="oauthError"
+            :saving="saving"
+            :ready="!!form.label.trim()"
+            :reconnect="selectedAccount !== null"
+            @connect="startChatGptAuthorization"
+          />
 
           <template v-else-if="provider === 'openai-compatible'">
             <div class="space-y-2">
@@ -507,24 +445,15 @@ onBeforeUnmount(() => {
                 placeholder="https://my-host:8000/v1"
               />
             </div>
-            <div class="space-y-2">
-              <Label for="openai-compatible-api-key">API key (optional)</Label
-              ><Input
-                id="openai-compatible-api-key"
-                v-model="form.apiKey"
-                type="password"
-                autocomplete="off"
-                :placeholder="secretHint ? `Saved key (${secretHint})` : 'Optional API key'"
-              />
-              <p
-                v-if="hasSavedSecret"
-                class="text-xs"
-                :class="keyRequired ? 'text-destructive' : 'text-muted-foreground'"
-                data-testid="account-key-hint"
-              >
-                {{ keyHint }}
-              </p>
-            </div>
+            <ProviderSecretField
+              id="openai-compatible-api-key"
+              v-model="form.apiKey"
+              label="API key (optional)"
+              :placeholder="secretHint ? `Saved key (${secretHint})` : 'Optional API key'"
+              :has-saved-secret="hasSavedSecret"
+              :required="keyRequired"
+              :hint="keyHint"
+            />
             <div class="space-y-2">
               <Label for="openai-compatible-models">Models (one per line)</Label
               ><Textarea
@@ -536,114 +465,34 @@ onBeforeUnmount(() => {
             </div>
           </template>
 
-          <template v-else-if="provider === 'claude-agent'">
-            <div class="space-y-2">
-              <Label for="claude-auth-type">Anthropic authentication</Label
-              ><Tabs v-model="form.claudeAuthType"
-                ><TabsList class="grid w-full grid-cols-2"
-                  ><TabsTrigger value="api_token">API token</TabsTrigger
-                  ><TabsTrigger value="subscription_token"
-                    >Subscription token</TabsTrigger
-                  ></TabsList
-                ></Tabs
-              >
-            </div>
-            <div class="space-y-2">
-              <Label for="claude-token">{{
-                form.claudeAuthType === 'api_token'
-                  ? 'Anthropic API token'
-                  : 'Anthropic subscription token'
-              }}</Label
-              ><Input
-                id="claude-token"
-                v-model="form.claudeToken"
-                type="password"
-                autocomplete="off"
-                :placeholder="
-                  selectedAccount?.connected && selectedAccount.auth_type === form.claudeAuthType
-                    ? 'Leave blank to keep existing token'
-                    : 'Paste your Anthropic token'
-                "
-              />
-              <p class="text-xs text-muted-foreground">Token usage follows Anthropic's terms.</p>
-            </div>
-          </template>
+          <ClaudeTokenFields
+            v-else-if="provider === 'claude-agent'"
+            v-model:auth-type="form.claudeAuthType"
+            v-model:token="form.claudeToken"
+            :keeps-token="
+              Boolean(selectedAccount?.connected) &&
+              selectedAccount?.auth_type === form.claudeAuthType
+            "
+          />
 
-          <template v-else-if="provider === 'amazon-bedrock'">
-            <Tabs v-model="form.bedrockAuthMethod"
-              ><TabsList class="grid w-full grid-cols-2"
-                ><TabsTrigger value="access_keys">Access keys</TabsTrigger
-                ><TabsTrigger value="bearer">Bearer token</TabsTrigger></TabsList
-              ><TabsContent value="access_keys" class="mt-4 space-y-3"
-                ><div class="space-y-2">
-                  <Label for="bedrock-access-key-id">Access key ID</Label
-                  ><Input
-                    id="bedrock-access-key-id"
-                    v-model="form.accessKeyId"
-                    autocomplete="off"
-                    placeholder="AKIA…"
-                  />
-                </div>
-                <div class="space-y-2">
-                  <Label for="bedrock-secret-access-key">Secret access key</Label
-                  ><Input
-                    id="bedrock-secret-access-key"
-                    v-model="form.secretAccessKey"
-                    type="password"
-                    autocomplete="off"
-                    :placeholder="keepSecretPlaceholder"
-                  />
-                </div>
-                <div class="space-y-2">
-                  <Label for="bedrock-session-token">Session token (optional)</Label
-                  ><Input
-                    id="bedrock-session-token"
-                    v-model="form.sessionToken"
-                    type="password"
-                    autocomplete="off"
-                    :placeholder="keepSecretPlaceholder"
-                  /></div></TabsContent
-              ><TabsContent value="bearer" class="mt-4 space-y-3"
-                ><div class="space-y-2">
-                  <Label for="bedrock-bearer-token">Bearer token</Label
-                  ><Input
-                    id="bedrock-bearer-token"
-                    v-model="form.bearerToken"
-                    type="password"
-                    autocomplete="off"
-                    :placeholder="keepSecretPlaceholder"
-                  /></div></TabsContent
-            ></Tabs>
-            <div class="space-y-2">
-              <Label for="bedrock-region">Region</Label
-              ><Input id="bedrock-region" v-model="form.region" placeholder="us-east-1" />
-            </div>
-          </template>
+          <BedrockCredentialFields
+            v-else-if="provider === 'amazon-bedrock'"
+            v-model:auth-method="form.bedrockAuthMethod"
+            v-model:access-key-id="form.accessKeyId"
+            v-model:secret-access-key="form.secretAccessKey"
+            v-model:session-token="form.sessionToken"
+            v-model:bearer-token="form.bearerToken"
+            v-model:region="form.region"
+            :keep-secret-placeholder="keepSecretPlaceholder"
+          />
 
-          <div
+          <ProviderAccountConfirm
             v-if="confirmAction"
-            class="space-y-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm"
-            data-testid="account-confirm"
-          >
-            <p v-if="confirmAction === 'delete'">
-              Deleting this account immediately interrupts responses using it. They will not switch
-              to another account.
-            </p>
-            <p v-else>
-              Unsharing transfers this account to you and immediately interrupts other members'
-              responses using it. They will not switch to another account.
-            </p>
-            <div class="flex gap-2">
-              <Button
-                size="sm"
-                variant="destructive"
-                :disabled="saving"
-                data-testid="confirm-account-action"
-                @click="confirmAction === 'delete' ? deleteAccount() : confirmUnshare()"
-                >Confirm</Button
-              ><Button size="sm" variant="outline" @click="confirmAction = null">Cancel</Button>
-            </div>
-          </div>
+            :action="confirmAction"
+            :saving="saving"
+            @confirm="confirmAction === 'delete' ? deleteAccount() : confirmUnshare()"
+            @cancel="confirmAction = null"
+          />
         </template>
       </DialogBody>
 
