@@ -8,6 +8,7 @@ import pytest
 
 from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.events import StepState
+from apps.harness.engines.shared.observers import EngineObservers
 from apps.harness.tests.engines.claude.events_support import FakeAccessor
 from apps.harness.tools.base import ToolRegistry
 
@@ -19,6 +20,10 @@ async def engine_events() -> tuple[ClaudeEngine, list[dict[str, Any]]]:
     async def emit(event: dict[str, Any]) -> None:
         events.append(event)
 
-    engine = ClaudeEngine(tools=ToolRegistry(), accessor=FakeAccessor(), emit=emit)
+    engine = ClaudeEngine(
+        tools=ToolRegistry(),
+        accessor=FakeAccessor(),
+        observers=EngineObservers(emit=emit),
+    )
     engine.step_states = {"": StepState()}
     return engine, events

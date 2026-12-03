@@ -8,6 +8,8 @@ from typing import Any
 from apps.harness.contracts.engine import HarnessEngine
 from apps.harness.providers.base import ChatOptions
 
+from .shared.observers import EngineObservers
+
 EngineFactory = Callable[..., HarnessEngine]
 
 
@@ -26,21 +28,25 @@ def _create_native_engine(**kwargs: Any) -> HarnessEngine:
 
 def _create_claude_engine(**kwargs: Any) -> HarnessEngine:
     """Lazily construct Claude with only the ports its adapter supports."""
-    from .claude.engine import ClaudeEngine
+    from .claude.engine import ClaudeEngine, ClaudeSession
 
     return ClaudeEngine(
         tools=kwargs["tools"],
         accessor=kwargs["accessor"],
-        emit=kwargs.get("emit"),
-        auth_env=kwargs.get("auth_env"),
-        external_session_id=kwargs.get("external_session_id", ""),
-        session_store=kwargs.get("session_store"),
-        on_binding=kwargs.get("on_binding"),
-        on_child_event=kwargs.get("on_child_event"),
-        on_owner=kwargs.get("on_owner"),
+        session=ClaudeSession(
+            auth_env=kwargs.get("auth_env") or {},
+            external_session_id=kwargs.get("external_session_id", ""),
+            session_store=kwargs.get("session_store"),
+            engine_state=kwargs.get("engine_state"),
+            effort=kwargs.get("effort", "high"),
+        ),
+        observers=EngineObservers(
+            emit=kwargs.get("emit"),
+            on_binding=kwargs.get("on_binding"),
+            on_child_event=kwargs.get("on_child_event"),
+            on_owner=kwargs.get("on_owner"),
+        ),
         evaluator=kwargs.get("evaluator"),
-        effort=kwargs.get("effort", "high"),
-        engine_state=kwargs.get("engine_state"),
     )
 
 

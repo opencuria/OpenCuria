@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from claude_agent_sdk.types import EffortLevel
+
 from apps.harness.providers.models_catalog import ProviderModel
 
 ENGINE_IDS = ("native", "claude", "codex")
@@ -16,7 +18,7 @@ DEFAULT_CLAUDE_EFFORT = "high"
 # ``--effort ultracode`` turns on dynamic workflow orchestration and runs the
 # model at ``xhigh``. It is offered as the last step so one picker covers it.
 CLAUDE_ULTRACODE_EFFORT = "ultracode"
-CLAUDE_ULTRACODE_MODEL_EFFORT = "xhigh"
+CLAUDE_ULTRACODE_MODEL_EFFORT: EffortLevel = "xhigh"
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max", CLAUDE_ULTRACODE_EFFORT)
 
 # Pass SDK aliases through unchanged so Claude Code selects its current model
@@ -138,8 +140,20 @@ def normalize_claude_effort(value: str | None) -> str:
     return effort
 
 
-def claude_model_effort(effort: str) -> str:
+#: The model effort the CLI runs each engine effort at.
+_CLAUDE_MODEL_EFFORTS: dict[str, EffortLevel] = {
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "xhigh",
+    "max": "max",
+    CLAUDE_ULTRACODE_EFFORT: CLAUDE_ULTRACODE_MODEL_EFFORT,
+}
+
+
+def claude_model_effort(effort: str) -> EffortLevel:
     """Return the model effort the CLI runs a normalized engine effort at."""
-    if effort == CLAUDE_ULTRACODE_EFFORT:
-        return CLAUDE_ULTRACODE_MODEL_EFFORT
-    return effort
+    try:
+        return _CLAUDE_MODEL_EFFORTS[effort]
+    except KeyError:
+        raise ValueError(f"Invalid Claude reasoning effort {effort!r}") from None

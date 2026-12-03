@@ -7,10 +7,18 @@ import hashlib
 import json
 import re
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
 import structlog
+from claude_agent_sdk import (
+    ClaudeAgentOptions,
+    ClaudeSDKClient,
+    ResultError,
+    ResultMessage,
+)
+from claude_agent_sdk.types import SessionStore
 from typing_extensions import override
 
 from apps.harness.access.base import (
@@ -20,8 +28,10 @@ from apps.harness.access.base import (
 )
 from apps.harness.access.guest import guest_of
 from apps.harness.agents.definitions import AgentDefinition, get_agent
+from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.constants import DEFAULT_MAX_DEPTH
 from apps.harness.contracts.engine import RunOptions, RunResult
+from apps.harness.contracts.steering import SteeringChannel
 from apps.harness.engines.catalog import (
     CLAUDE_AGENT_SDK_VERSION,
     CLAUDE_CODE_CLI_VERSION,
@@ -30,20 +40,21 @@ from apps.harness.engines.catalog import (
     normalize_claude_effort,
     resolve_claude_sdk_model,
 )
+from apps.harness.engines.shared.observers import EngineObservers
+from apps.harness.mcp_client.scopes import close_desktop_agent_scope
 from apps.harness.permissions.evaluator import DEFAULT_GLOBAL_RULES, PermissionEvaluator
 from apps.harness.prompts.composer import ComposedPrompt
 from apps.harness.prompts.opencuria import opencuria_context
-from apps.harness.providers.base import LLMMessage, Usage
-from apps.harness.redaction import StreamingRedactor, redact_text, redact_value
-from apps.harness.tools.base import ToolRegistry, ToolResult
+from apps.harness.providers.base import Usage
+from apps.harness.redaction import redact_text, redact_value
+from apps.harness.tools.base import ToolRegistry
 
-from .events import StepState, WorkflowRun
-from .message_projection import FileSnapshot, NativeFileChangeTracker
+from .engine_base import ArtifactEnsurer
+from .events import StepState
+from .message_projection import NativeFileChangeTracker
 from .message_projector import ClaudeMessageProjection
 from .permissionbridge import PermissionBridge, ToolPolicy
-from .policy import (
-    native_tools_for_claude,
-)
+from .policy import native_tools_for_claude
 from .prompt_input import ClaudePromptInput
 from .runtime_state import (
     CLI_TOTAL_COST_KEY,
@@ -63,10 +74,79 @@ from .tool_surface import ClaudeToolSurface
 from .transport import ClaudeWorkspaceTransport
 
 log = structlog.get_logger(__name__)
-EmitCallback = Callable[[dict[str, Any]], Awaitable[None]]
-BindingCallback = Callable[[str, dict[str, Any]], Awaitable[None]]
-ChildEventCallback = Callable[[str, dict[str, Any]], Awaitable[None]]
-OwnerCallback = Callable[[dict[str, str], str], Awaitable[None]]
+
+
+@dataclass(frozen=True)
+class ClaudeSession:
+    """The harness session a Claude engine runs: credentials, transcript, effort."""
+
+    #: Provider credentials for the CLI's environment (never put into events).
+    auth_env: Mapping[str, str] = field(default_factory=dict)
+    #: Claude transcript to resume ("" starts a new one).
+    external_session_id: str = ""
+    session_store: SessionStore | None = None
+    #: Engine state stored with the session (e.g. the CLI's cumulative cost).
+    engine_state: Mapping[str, object] | None = None
+    effort: str = "high"
+    #: Provisions the CLI; by default the accessor's runtime artifacts do.
+    artifact_ensurer: ArtifactEnsurer | None = None
+
+
+@dataclass(frozen=True)
+class _RunScope:
+    """The validated inputs of one run."""
+
+    prompt: str
+    options: RunOptions
+    agent: AgentDefinition
+    mode: str
+    depth: int
+    max_depth: int
+    skills: list[str]
+
+
+@dataclass(frozen=True)
+class _RunFiles:
+    """Managed state of one run inside the workspace."""
+
+    #: Lease owner and state directory name of the run.
+    directory: str
+    root: str
+    #: CLI config directory (per resumed transcript).
+    config: str
+    settings_path: str
+
+
+@dataclass(frozen=True)
+class _Launch:
+    """Everything the CLI process of one run starts with."""
+
+    files: _RunFiles
+    argv: list[str]
+    sdk_options: ClaudeAgentOptions
+    #: Transcript id the CLI resumes or starts.
+    transcript: str
+    effort: str
+    composed: ComposedPrompt
+
+
+@dataclass
+class _RunProcess:
+    """The resources a run acquired so far; released on every exit."""
+
+    lease: DesktopLease | None = None
+    transport: ClaudeWorkspaceTransport | None = None
+    client: ClaudeSDKClient | None = None
+
+
+def _expected_max_turns_error(terminal: ResultMessage | None, exc: ResultError) -> bool:
+    """Return whether the SDK re-raises the CLI's deliberate max-turns exit."""
+    return (
+        terminal is not None
+        and terminal.subtype == "error_max_turns"
+        and isinstance(exc.data, dict)
+        and exc.data.get("subtype") == "error_max_turns"
+    )
 
 
 class ClaudeEngine(
@@ -85,92 +165,88 @@ class ClaudeEngine(
         *,
         tools: ToolRegistry,
         accessor: WorkspaceAccessor,
-        emit: EmitCallback | None = None,
-        auth_env: dict[str, str] | None = None,
-        external_session_id: str = "",
-        session_store: Any | None = None,
-        on_binding: BindingCallback | None = None,
-        on_child_event: ChildEventCallback | None = None,
-        on_owner: OwnerCallback | None = None,
+        session: ClaudeSession | None = None,
+        observers: EngineObservers | None = None,
         evaluator: PermissionEvaluator | None = None,
-        runtime_artifact_ensurer: Callable[..., Awaitable[Any]] | None = None,
-        effort: str = "high",
-        engine_state: dict[str, Any] | None = None,
     ) -> None:
         """Bind harness runtime ports and session-scoped SDK state."""
+        session = session or ClaudeSession()
+        observers = observers or EngineObservers()
         self.tools = tools
         self.accessor = accessor
-        self._emit = emit or self._noop_emit
-        self.auth_env = dict(auth_env or {})
-        self.external_session_id = (external_session_id or "").strip()
+        self._emit = observers.emit or self._noop_emit
+        self.on_binding = observers.on_binding
+        self.on_child_event = observers.on_child_event
+        self.on_owner = observers.on_owner
+        self.auth_env = dict(session.auth_env)
+        self.external_session_id = (session.external_session_id or "").strip()
         # The CLI restores its cumulative cost on ``--resume``; remember where
         # the previous turn ended so only this run's cost is reported.
         self._cost_baseline = (
-            self._stored_cost_baseline(engine_state)
+            self._stored_cost_baseline(session.engine_state)
             if self.external_session_id
             else 0.0
         )
-        self.session_store = session_store
-        self.on_binding = on_binding
-        self.on_child_event = on_child_event
-        self.on_owner = on_owner
+        self.session_store = session.session_store
         self.evaluator = evaluator or PermissionEvaluator(
             global_rules=dict(DEFAULT_GLOBAL_RULES)
         )
-        self._artifact_ensurer = runtime_artifact_ensurer
-        if self._artifact_ensurer is not None and not callable(self._artifact_ensurer):
-            raise TypeError("runtime_artifact_ensurer must be callable")
-        self._default_effort = normalize_claude_effort(effort)
-        # Set per run: only an ultracode run offers the root Workflow tool.
-        self.ultracode = False
-        self._options: RunOptions | None = None
-        self._image_history: list[LLMMessage] = []
-        self._agent: AgentDefinition | None = None
-        self._bridge: PermissionBridge | None = None
-        self._mode = "build"
-        self._client: Any = None
-        self._plugin_server: DynamicSdkServer | None = None
-        self._sdk_calls_in_flight: dict[str, int] = {}
-        self._plugin_tools_pending = False
-        self._sdk_server_tools: dict[str, dict[str, str]] = {}
-        self._model = ""
-        self.cwd = HARNESS_WORKSPACE_ROOT
-        self._steps = 0
-        self.step_states: dict[str, StepState] = {"": StepState()}
-        self.tool_events: dict[str, dict[str, Any]] = {}
-        self.wire_to_registry: dict[str, str] = {}
-        self.tool_results: dict[str, ToolResult] = {}
-        self.tool_arguments: dict[str, dict[str, Any]] = {}
-        self._native_file_snapshots: dict[str, FileSnapshot] = {}
-        self._managed_root = ""
+        self._artifact_ensurer = session.artifact_ensurer
+        self._default_effort = normalize_claude_effort(session.effort)
         self._runtime_state = ClaudeRuntimeState(
             accessor=accessor,
             auth_env=self.auth_env,
             root=MANAGED_STATE_PREFIX.rstrip("/"),
             sdk_version=CLAUDE_AGENT_SDK_VERSION,
         )
-        self._subtask_by_tool: dict[str, str] = {}
-        self.agent_parent_tool: dict[str, str] = {}
-        self.agent_depth: dict[str, int] = {}
-        self._agent_kind: dict[str, str] = {}
-        self.agent_type_raw: dict[str, str] = {}
-        self.started_subtasks: set[str] = set()
-        self.finished_subtasks: set[str] = set()
-        self._subtask_terminal_status: dict[str, str] = {}
-        self._subtask_terminal_summary: dict[str, str] = {}
-        self.stopped_subagents: set[str] = set()
-        self.pending_task_tool_ids: set[str] = set()
-        self._workflow_runs: dict[str, WorkflowRun] = {}
-        self._root_text: list[str] = []
-        self._root_reasoning: list[str] = []
-        self._stream_redactors: dict[tuple[str, str, int, str], StreamingRedactor] = {}
-        self._pending_stream_text: dict[tuple[str, str, int, str], str] = {}
-        self.early_queued_calls: set[str] = set()
-        self._projected_tool_calls: dict[str, asyncio.Event] = {}
-        self._child_text: dict[str, str] = {}
-        self._bound_session_ids: set[str] = set()
-        self.managed_skill_names: set[str] = set()
         self._native_file_change_tracker = NativeFileChangeTracker(accessor)
+        self._init_run_state()
+
+    def _init_run_state(self) -> None:
+        """Create the run configuration and projection state of a fresh engine."""
+        # Set per run: only an ultracode run offers the root Workflow tool.
+        self.ultracode = False
+        self._options = None
+        self._image_history = []
+        self._agent = None
+        self._bridge = None
+        self._mode = "build"
+        self._client = None
+        self._plugin_server = None
+        self._sdk_calls_in_flight = {}
+        self._plugin_tools_pending = False
+        self._sdk_server_tools = {}
+        self._model = ""
+        self.cwd = HARNESS_WORKSPACE_ROOT
+        self._steps = 0
+        self.step_states = {"": StepState()}
+        self.tool_events = {}
+        self.wire_to_registry = {}
+        self.tool_results = {}
+        self.tool_arguments = {}
+        self._native_file_snapshots = {}
+        self._managed_root = ""
+        self._subtask_by_tool = {}
+        self.agent_parent_tool = {}
+        self.agent_depth = {}
+        self._agent_kind = {}
+        self.agent_type_raw = {}
+        self.started_subtasks = set()
+        self.finished_subtasks = set()
+        self._subtask_terminal_status = {}
+        self._subtask_terminal_summary = {}
+        self.stopped_subagents = set()
+        self.pending_task_tool_ids = set()
+        self._workflow_runs = {}
+        self._root_text = []
+        self._root_reasoning = []
+        self._stream_redactors = {}
+        self._pending_stream_text = {}
+        self.early_queued_calls = set()
+        self._projected_tool_calls = {}
+        self._child_text = {}
+        self._bound_session_ids = set()
+        self.managed_skill_names = set()
 
     @staticmethod
     async def _noop_emit(_event: dict[str, Any]) -> None:
@@ -190,8 +266,6 @@ class ClaudeEngine(
     async def _send(self, event: dict[str, Any]) -> None:
         """Forward a root event without letting observer failures abort a run."""
         if event.get("type") == "subtask_finished" and event.get("parent_tool_use_id"):
-            from apps.harness.mcp_client.scopes import close_desktop_agent_scope
-
             await close_desktop_agent_scope(
                 self.tools, f"claude:{event['parent_tool_use_id']}"
             )
@@ -199,11 +273,9 @@ class ClaudeEngine(
             await self._emit(self._sanitize_event(event))
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # pragma: no cover -- observer isolation
+        except Exception:  # pragma: no cover -- observer isolation
             log.warning(
-                "claude_engine_emit_failed",
-                event_type=event.get("type"),
-                error=type(exc).__name__,
+                "claude_engine_emit_failed", event_type=event.get("type"), exc_info=True
             )
 
     @override
@@ -220,11 +292,11 @@ class ClaudeEngine(
             await self.on_child_event(parent_tool_use_id, self._sanitize_event(event))
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # pragma: no cover -- observer isolation
-            log.warning("claude_child_event_failed", error=type(exc).__name__)
+        except Exception:  # pragma: no cover -- observer isolation
+            log.warning("claude_child_event_failed", exc_info=True)
 
     @override
-    async def _notify_owner(self, lease: Any, phase: str) -> None:
+    async def _notify_owner(self, lease: DesktopLease, phase: str) -> None:
         """Publish fenced runner lease ownership to the run owner."""
         if self.on_owner is None:
             return
@@ -242,6 +314,16 @@ class ClaudeEngine(
         opts: RunOptions | None = None,
     ) -> RunResult:
         """Run one complete Claude session through the scoped workspace CLI."""
+        scope = self._scope(prompt, agent_name, mode, opts)
+        self._start_run(scope, model)
+        launch = await self._prepare_launch(scope)
+        return await self._execute(scope, launch)
+
+    @staticmethod
+    def _scope(
+        prompt: str, agent_name: str, mode: str, opts: RunOptions | None
+    ) -> _RunScope:
+        """Validate the run's inputs."""
         if mode not in {"plan", "build"}:
             raise ValueError(f"Invalid mode '{mode}'; expected plan|build")
         if not prompt or not prompt.strip():
@@ -256,9 +338,14 @@ class ClaudeEngine(
         max_depth = options.max_depth if options.max_depth > 0 else DEFAULT_MAX_DEPTH
         if depth > max_depth:
             raise ValueError(f"depth {depth} exceeds max_depth {max_depth}")
+        return _RunScope(prompt, options, agent, mode, depth, max_depth, skills)
+
+    def _start_run(self, scope: _RunScope, model: str) -> None:
+        """Set the run configuration, reset projection state, open the bridge."""
+        options = scope.options
         self._options = options
-        self._agent = agent
-        self._mode = mode
+        self._agent = scope.agent
+        self._mode = scope.mode
         self._model = resolve_claude_sdk_model(model)
         self.cwd = sanitize_exec_workdir(options.cwd or HARNESS_WORKSPACE_ROOT)
         self._project_key = claude_project_key(self.cwd, guest_of(self.accessor))
@@ -272,101 +359,121 @@ class ClaudeEngine(
             ToolPolicy(
                 tools=self.tools,
                 evaluator=self.evaluator,
-                agent=agent,
-                mode=mode,
-                max_depth=max_depth,
+                agent=scope.agent,
+                mode=scope.mode,
+                max_depth=scope.max_depth,
             ),
             options=options,
             engine=self,
         )
-        transcript = (
+
+    async def _prepare_launch(self, scope: _RunScope) -> _Launch:
+        """Write the run's managed files and build the CLI and SDK options."""
+        resumed = (
             self._runtime_state.valid_external_session_id(self.external_session_id)
             if self.external_session_id
             else ""
         )
-        directory = self._bounded_session_dir(options.session_id)
-        root = f"{MANAGED_STATE_PREFIX}{directory}"
-        self._managed_root = root
-        self._native_file_snapshots.clear()
-        config = f"{root}/config"
-        prompt_file = f"{root}/system-prompt.md"
-        if self.external_session_id:
-            resume_key = hashlib.sha256(self.external_session_id.encode()).hexdigest()[
-                :16
-            ]
-            config += f"/resume-{resume_key}"
-        await self._runtime_state.ensure_managed_dir(config)
-        await self._runtime_state.ensure_managed_dir(root)
+        files = await self._prepare_state_dirs(scope)
         self._sdk_version()
         binary = await self._ensure_cli()
         await self._restore_transcript(
-            external_id=self.external_session_id, config_dir=config
+            external_id=self.external_session_id, config_dir=files.config
         )
-        schemas = self._schemas(agent, mode, depth, max_depth)
-        sdk_schemas = self._bridge_schemas_for_sdk(schemas)
-        skill_names = await self._runtime_state.write_skills_plugin(root, skills)
-        self.managed_skill_names = set(skill_names)
-        if agent.name == "explore":
-            self.managed_skill_names.clear()
-        composed = ComposedPrompt(
-            system=opencuria_context(agent, guest_of(self.accessor))
+        sdk_schemas = self._bridge_schemas_for_sdk(
+            self._schemas(scope.agent, scope.mode, scope.depth, scope.max_depth)
         )
-        system = composed.system
-        if len(system.encode()) > MAX_MANAGED_PROMPT_BYTES:
-            raise ValueError(
-                "Composed Claude system prompt exceeds the managed size limit"
-            )
-        await self._runtime_state.write_managed_file(prompt_file, system.encode())
+        composed = await self._write_prompt_files(scope, files.root)
         effort = normalize_claude_effort(
-            getattr(options, "reasoning_effort", "")
-            or getattr(options, "claude_effort", "")
+            getattr(scope.options, "reasoning_effort", "")
+            or getattr(scope.options, "claude_effort", "")
             or self._default_effort
         )
         self.ultracode = effort == CLAUDE_ULTRACODE_EFFORT
-        settings = self._runtime_state.settings(mode)
-        settings_path = f"{root}/settings.json"
         await self._runtime_state.write_managed_file(
-            settings_path, json.dumps(settings, separators=(",", ":")).encode()
+            files.settings_path,
+            json.dumps(
+                self._runtime_state.settings(scope.mode), separators=(",", ":")
+            ).encode(),
         )
         # The SDK's mirror batcher requires paths under /workspace even though
         # the SDK itself launches the CLI with no forwarded options on custom
         # transports. Set the mirrored CLI config root explicitly there.
-        if not transcript:
-            transcript = str(uuid.uuid4())
+        transcript = resumed or str(uuid.uuid4())
+        native_tools = self._native_tools(scope)
         argv = self._runtime_state.build_command(
             CliLaunch(
                 binary=binary,
-                prompt_path=prompt_file,
+                prompt_path=f"{files.root}/system-prompt.md",
                 model=self._model,
                 effort=effort,
-                permission_mode="plan" if mode == "plan" else "default",
-                native_tools=native_tools_for_claude(
-                    tools=self.tools,
-                    agent=agent,
-                    evaluator=self.evaluator,
-                    mode=mode,
-                    depth=depth,
-                    max_depth=max_depth,
-                    selected_skills=list(self.managed_skill_names),
-                    ultracode=self.ultracode,
-                ),
+                permission_mode="plan" if scope.mode == "plan" else "default",
+                native_tools=native_tools,
                 external_session_id=self.external_session_id,
                 fresh_session_id=transcript,
                 has_session_store=self.session_store is not None,
                 plugin_dir=(
-                    f"{root}/opencuria-skills" if self.managed_skill_names else None
+                    f"{files.root}/opencuria-skills"
+                    if self.managed_skill_names
+                    else None
                 ),
-                settings_path=settings_path,
+                settings_path=files.settings_path,
             )
         )
-        try:
-            from claude_agent_sdk import (
-                ClaudeAgentOptions,
-                ClaudeSDKClient,
-                ResultError,
+        self._serve_tools(sdk_schemas)
+        sdk_options = await self._sdk_options(
+            scope, files, transcript, effort, native_tools
+        )
+        if sdk_options.max_turns is not None:
+            argv.extend(["--max-turns", str(sdk_options.max_turns)])
+        return _Launch(files, argv, sdk_options, transcript, effort, composed)
+
+    async def _prepare_state_dirs(self, scope: _RunScope) -> _RunFiles:
+        """Create the run's managed state and CLI config directories."""
+        directory = self._bounded_session_dir(scope.options.session_id)
+        root = f"{MANAGED_STATE_PREFIX}{directory}"
+        self._managed_root = root
+        self._native_file_snapshots.clear()
+        config = f"{root}/config"
+        if self.external_session_id:
+            digest = hashlib.sha256(self.external_session_id.encode()).hexdigest()
+            config += f"/resume-{digest[:16]}"
+        await self._runtime_state.ensure_managed_dir(config)
+        await self._runtime_state.ensure_managed_dir(root)
+        return _RunFiles(directory, root, config, f"{root}/settings.json")
+
+    async def _write_prompt_files(self, scope: _RunScope, root: str) -> ComposedPrompt:
+        """Write the selected skills and the composed system prompt."""
+        skill_names = await self._runtime_state.write_skills_plugin(root, scope.skills)
+        self.managed_skill_names = set(skill_names)
+        if scope.agent.name == "explore":
+            self.managed_skill_names.clear()
+        composed = ComposedPrompt(
+            system=opencuria_context(scope.agent, guest_of(self.accessor))
+        )
+        system = composed.system.encode()
+        if len(system) > MAX_MANAGED_PROMPT_BYTES:
+            raise ValueError(
+                "Composed Claude system prompt exceeds the managed size limit"
             )
-        except ImportError as exc:
-            raise RuntimeError("claude-agent-sdk is not installed") from exc
+        await self._runtime_state.write_managed_file(f"{root}/system-prompt.md", system)
+        return composed
+
+    def _native_tools(self, scope: _RunScope) -> list[str]:
+        """Return the native CLI tools the run's agent may use."""
+        return native_tools_for_claude(
+            tools=self.tools,
+            agent=scope.agent,
+            evaluator=self.evaluator,
+            mode=scope.mode,
+            depth=scope.depth,
+            max_depth=scope.max_depth,
+            selected_skills=list(self.managed_skill_names),
+            ultracode=self.ultracode,
+        )
+
+    def _serve_tools(self, sdk_schemas: list[dict[str, Any]]) -> None:
+        """Start the run's in-process MCP server with the registry tools."""
         self._sdk_calls_in_flight = {}
         self._plugin_tools_pending = False
         self._plugin_server = None
@@ -378,24 +485,21 @@ class ClaudeEngine(
                 registry: wire for wire, registry in self.wire_to_registry.items()
             }
         }
-        native_cli_tools = native_tools_for_claude(
-            tools=self.tools,
-            agent=agent,
-            evaluator=self.evaluator,
-            mode=mode,
-            depth=depth,
-            max_depth=max_depth,
-            selected_skills=list(self.managed_skill_names),
-            ultracode=self.ultracode,
-        )
+
+    async def _sdk_options(
+        self,
+        scope: _RunScope,
+        files: _RunFiles,
+        transcript: str,
+        effort: str,
+        native_tools: list[str],
+    ) -> ClaudeAgentOptions:
+        """Return the SDK options of the run's client."""
         self._runtime_state.auth_env = self.auth_env
-        mirror_env = self._runtime_state.cli_environment(config)
-        max_turns = options.max_steps or agent.steps
-        if max_turns is not None:
-            argv.extend(["--max-turns", str(max_turns)])
-        sdk_options = ClaudeAgentOptions(
+        permission_mode = "plan" if scope.mode == "plan" else "default"
+        return ClaudeAgentOptions(
             cwd=self.cwd,
-            env=mirror_env,
+            env=self._runtime_state.cli_environment(files.config),
             can_use_tool=self._can_use_tool,
             hooks=self._permission_hooks(),
             mcp_servers={SERVER_NAME: self._sdk_server.config},
@@ -409,142 +513,168 @@ class ClaudeEngine(
             verbatim_prompts=True,
             setting_sources=[],
             strict_mcp_config=True,
-            settings=settings_path,
+            settings=files.settings_path,
             model=self._model,
             # The CLI argv carries ``--effort ultracode``; the SDK option is
             # typed to model efforts, so give it the level the CLI runs at.
             effort=claude_model_effort(effort),
-            max_turns=max_turns,
-            permission_mode="plan" if mode == "plan" else "default",
+            max_turns=scope.options.max_steps or scope.agent.steps,
+            permission_mode=permission_mode,
             system_prompt=self._runtime_state.sdk_system_prompt(),
-            tools=native_cli_tools,
+            tools=native_tools,
             agents=await self._agent_definitions(),
             skills=(
                 sorted(self.managed_skill_names) if self.managed_skill_names else None
             ),
         )
-        lease = None
-        client = None
-        transport = None
+
+    async def _execute(self, scope: _RunScope, launch: _Launch) -> RunResult:
+        """Run the CLI to its result; release the process on every exit."""
+        process = _RunProcess()
         run_error: BaseException | None = None
         try:
-            from apps.harness.computer_use.desktop_leases import DesktopLease
-
-            owner_task = asyncio.current_task()
-            lease = DesktopLease(
-                self.accessor,
-                kind="agent",
-                owner_id=directory,
-                on_failure=owner_task.cancel if owner_task else None,
+            client = await self._start_process(process, scope, launch)
+            terminal, output, usage = await self._converse(
+                client, scope.options.steering
             )
-            await lease.reserve()
-            await self._notify_owner(lease, "reserved")
-            transport = ClaudeWorkspaceTransport(
-                self.accessor,
-                argv,
-                cwd=self.cwd,
-                env=self._runtime_state.cli_environment(config),
-                owner=lease.owner,
-            )
-            client = ClaudeSDKClient(options=sdk_options, transport=transport)
-
-            steering = options.steering
-
-            # Let the SDK own the input-stream lifecycle: its async-iterable
-            # connect path keeps stdin available through task continuations,
-            # then closes it once the session reaches idle.
-            self._client = client
-            await client.connect(self._input_stream(prompt, steering))
-            terminal = None
-            output = ""
-            usage = Usage()
-            try:
-                async for message in client.receive_messages():
-                    outcome = await self.handle_message(message)
-                    if outcome is not None:
-                        terminal, output, usage = outcome
-                        if steering is not None:
-                            # The turn is over: later steers become a follow-up
-                            # run and the SDK may close the CLI's stdin.
-                            steering.end_feed()
-                        await self.bind_external_session(str(terminal.session_id or ""))
-            except ResultError as exc:
-                # The CLI deliberately exits nonzero after error_max_turns;
-                # the SDK raises again after delivering its result message.
-                if not (
-                    terminal is not None
-                    and terminal.subtype == "error_max_turns"
-                    and isinstance(exc.data, dict)
-                    and exc.data.get("subtype") == "error_max_turns"
-                ):
-                    raise
-            if terminal is None:
-                raise RuntimeError("Claude Code stream ended without a result message")
-            await self.flush_stream_redactors()
-            if not output:
-                output = "".join(self._root_text)
-            output = redact_text(output, self.event_secrets())
-            cli_total_cost = usage.cost
-            usage = self._per_run_usage(usage)
-            await self._flush_open_steps(usage)
-            finish = (
-                "aborted"
-                if getattr(terminal, "terminal_reason", "")
-                in {"aborted_streaming", "aborted_tools"}
-                else "max_steps"
-                if terminal.subtype == "error_max_turns"
-                else "stop"
-            )
-            return RunResult(
-                output=output,
-                steps=max(self._steps, int(terminal.num_turns or 0), 1),
-                usage=usage,
-                cost=usage.cost,
-                finish_reason=finish,
-                metadata={
-                    "harness_id": "claude",
-                    "external_session_id": str(terminal.session_id or transcript),
-                    "cli_version": CLAUDE_CODE_CLI_VERSION,
-                    "sdk_version": CLAUDE_AGENT_SDK_VERSION,
-                    "model": self._model,
-                    "reasoning_effort": effort,
-                    "context_sources": list(composed.sources),
-                    "context_truncated": bool(composed.truncated),
-                    CLI_TOTAL_COST_KEY: cli_total_cost,
-                },
-            )
+            return await self._finish_run(terminal, output, usage, launch)
         except asyncio.CancelledError as exc:
-            for pending_call_id in list(self._native_file_snapshots):
-                self.clear_native_snapshot(pending_call_id)
+            self._clear_native_snapshots()
             run_error = exc
-
-            await self._shield_cancelled_cleanup(client)
+            await self._shield_cancelled_cleanup(process.client)
             raise
         except Exception as exc:
-            for pending_call_id in list(self._native_file_snapshots):
-                self.clear_native_snapshot(pending_call_id)
+            self._clear_native_snapshots()
             run_error = exc
             await self._finalize_abandoned_tools(
                 "Claude run ended before the tool completed"
             )
-            for scope, state in list(self.step_states.items()):
+            for step_scope, state in list(self.step_states.items()):
                 if state.started:
-                    await self._finish_step(scope)
+                    await self._finish_step(step_scope)
             raise
         finally:
-            close_error = await self._close_run_process(
-                client, transport, lease, run_error
+            await self._release_process(process, run_error)
+
+    async def _start_process(
+        self, process: _RunProcess, scope: _RunScope, launch: _Launch
+    ) -> ClaudeSDKClient:
+        """Reserve the agent lease, start the CLI and connect the SDK client."""
+        owner_task = asyncio.current_task()
+
+        def cancel_owner() -> None:
+            if owner_task is not None:
+                owner_task.cancel()
+
+        lease = process.lease = DesktopLease(
+            self.accessor,
+            kind="agent",
+            owner_id=launch.files.directory,
+            on_failure=cancel_owner if owner_task else None,
+        )
+        await lease.reserve()
+        await self._notify_owner(lease, "reserved")
+        transport = process.transport = ClaudeWorkspaceTransport(
+            self.accessor,
+            launch.argv,
+            cwd=self.cwd,
+            env=self._runtime_state.cli_environment(launch.files.config),
+            owner=lease.owner,
+        )
+        client = process.client = ClaudeSDKClient(
+            options=launch.sdk_options, transport=transport
+        )
+        # Let the SDK own the input-stream lifecycle: its async-iterable
+        # connect path keeps stdin available through task continuations,
+        # then closes it once the session reaches idle.
+        self._client = client
+        await client.connect(self._input_stream(scope.prompt, scope.options.steering))
+        return client
+
+    async def _converse(
+        self, client: ClaudeSDKClient, steering: SteeringChannel | None
+    ) -> tuple[ResultMessage, str, Usage]:
+        """Project SDK messages until the result; return it with output and usage."""
+        terminal: ResultMessage | None = None
+        output = ""
+        usage = Usage()
+        try:
+            async for message in client.receive_messages():
+                outcome = await self.handle_message(message)
+                if outcome is not None:
+                    terminal, output, usage = outcome
+                    if steering is not None:
+                        # The turn is over: later steers become a follow-up
+                        # run and the SDK may close the CLI's stdin.
+                        steering.end_feed()
+                    await self.bind_external_session(str(terminal.session_id or ""))
+        except ResultError as exc:
+            # The CLI deliberately exits nonzero after error_max_turns;
+            # the SDK raises again after delivering its result message.
+            if not _expected_max_turns_error(terminal, exc):
+                raise
+        if terminal is None:
+            raise RuntimeError("Claude Code stream ended without a result message")
+        return terminal, output, usage
+
+    async def _finish_run(
+        self, terminal: ResultMessage, output: str, usage: Usage, launch: _Launch
+    ) -> RunResult:
+        """Close open steps and build the run result."""
+        await self.flush_stream_redactors()
+        output = redact_text(output or "".join(self._root_text), self.event_secrets())
+        cli_total_cost = usage.cost
+        usage = self._per_run_usage(usage)
+        await self._flush_open_steps(usage)
+        if getattr(terminal, "terminal_reason", "") in {
+            "aborted_streaming",
+            "aborted_tools",
+        }:
+            finish = "aborted"
+        elif terminal.subtype == "error_max_turns":
+            finish = "max_steps"
+        else:
+            finish = "stop"
+        return RunResult(
+            output=output,
+            steps=max(self._steps, int(terminal.num_turns or 0), 1),
+            usage=usage,
+            cost=usage.cost,
+            finish_reason=finish,
+            metadata={
+                "harness_id": "claude",
+                "external_session_id": str(terminal.session_id or launch.transcript),
+                "cli_version": CLAUDE_CODE_CLI_VERSION,
+                "sdk_version": CLAUDE_AGENT_SDK_VERSION,
+                "model": self._model,
+                "reasoning_effort": launch.effort,
+                "context_sources": list(launch.composed.sources),
+                "context_truncated": bool(launch.composed.truncated),
+                CLI_TOTAL_COST_KEY: cli_total_cost,
+            },
+        )
+
+    def _clear_native_snapshots(self) -> None:
+        """Drop the pre-edit snapshots of every pending native edit."""
+        for pending_call_id in list(self._native_file_snapshots):
+            self.clear_native_snapshot(pending_call_id)
+
+    async def _release_process(
+        self, process: _RunProcess, run_error: BaseException | None
+    ) -> None:
+        """Disconnect the CLI and release the lease; fail if that is unconfirmed."""
+        close_error = await self._close_run_process(
+            process.client, process.transport, process.lease, run_error
+        )
+        if close_error is not None and run_error is None:
+            raise RuntimeError(
+                "Claude process cleanup could not be confirmed"
+            ) from None
+        if close_error is not None:
+            log.error(
+                "claude_process_cleanup_unconfirmed", error=type(close_error).__name__
             )
-            if close_error is not None and run_error is None:
-                raise RuntimeError(
-                    "Claude process cleanup could not be confirmed"
-                ) from None
-            if close_error is not None:
-                log.error(
-                    "claude_process_cleanup_unconfirmed",
-                    error=type(close_error).__name__,
-                )
-            self._clear_run_state()
+        self._clear_run_state()
 
     def _reset_run_state(self) -> None:
         """Start a run with empty projection, tool and subtask state."""

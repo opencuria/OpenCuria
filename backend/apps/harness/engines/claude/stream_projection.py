@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import replace
-from typing import Any
 
 import structlog
 from claude_agent_sdk import AssistantMessage, StreamEvent
@@ -401,7 +401,7 @@ class ClaudeStreamProjection(ClaudeEngineBase):
             )
 
     @staticmethod
-    def _stored_cost_baseline(engine_state: dict[str, Any] | None) -> float:
+    def _stored_cost_baseline(engine_state: Mapping[str, object] | None) -> float:
         """Read the persisted cumulative CLI cost; ignore malformed values."""
         value = (engine_state or {}).get(CLI_TOTAL_COST_KEY)
         if isinstance(value, bool) or not isinstance(value, (int, float)):

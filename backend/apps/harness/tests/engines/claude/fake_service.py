@@ -67,12 +67,15 @@ class FakeClaudeEngine:
             PermissionBridge,
             ToolPolicy,
         )
+        from apps.harness.engines.shared.observers import EngineObservers
 
         engine = ClaudeEngine(
             tools=self.kwargs["tools"],
             accessor=self.kwargs["accessor"],
-            emit=self.kwargs["emit"],
-            on_child_event=self.kwargs["on_child_event"],
+            observers=EngineObservers(
+                emit=self.kwargs["emit"],
+                on_child_event=self.kwargs["on_child_event"],
+            ),
             evaluator=self.kwargs.get("evaluator"),
         )
         engine._options = opts

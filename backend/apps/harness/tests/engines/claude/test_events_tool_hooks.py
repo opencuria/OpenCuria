@@ -7,6 +7,7 @@ from typing import Any
 
 from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.hooks import ClaudeToolHooks
+from apps.harness.engines.shared.observers import EngineObservers
 from apps.harness.tests.engines.claude.events_support import stream_event
 from apps.harness.tests.engines.claude.support import permission_decision
 from apps.harness.tools import default_tool_registry
@@ -32,7 +33,7 @@ def _policy_engine(
     engine = ClaudeEngine(
         tools=default_tool_registry(),
         accessor=accessor,
-        emit=emit,
+        observers=EngineObservers(emit=emit),
         evaluator=PermissionEvaluator(global_rules=rules),
     )
     options = RunOptions(

@@ -28,9 +28,10 @@ from apps.harness.engines.catalog import (
     CLAUDE_AGENT_SDK_VERSION,
     CLAUDE_CODE_CLI_VERSION,
 )
-from apps.harness.engines.claude.engine import ClaudeEngine
+from apps.harness.engines.claude.engine import ClaudeEngine, ClaudeSession
 from apps.harness.engines.claude.hooks import ClaudeToolHooks
 from apps.harness.engines.claude.permissionbridge import PermissionBridge, ToolPolicy
+from apps.harness.engines.shared.observers import EngineObservers
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.providers.base import LLMMessage
 from apps.harness.tools import default_tool_registry
@@ -586,19 +587,20 @@ async def run_local_cli_fixture(
     engine = ClaudeEngine(
         tools=tools,
         accessor=accessor,
-        emit=emit,
-        auth_env={"ANTHROPIC_API_KEY": "sk-ant-test-fixture-only"},
+        observers=EngineObservers(emit=emit, on_child_event=on_child_event),
         evaluator=evaluator,
-        external_session_id=external_session_id,
-        session_store=fixture_store,
-        on_child_event=on_child_event,
-        effort=effort,
-        runtime_artifact_ensurer=lambda *_args: asyncio.sleep(
-            0,
-            result={
-                "ok": True,
-                "path": "/opt/opencuria/runtimes/claude-agent/2.1.321/claude",
-            },
+        session=ClaudeSession(
+            auth_env={"ANTHROPIC_API_KEY": "sk-ant-test-fixture-only"},
+            external_session_id=external_session_id,
+            session_store=fixture_store,
+            effort=effort,
+            artifact_ensurer=lambda *_args: asyncio.sleep(
+                0,
+                result={
+                    "ok": True,
+                    "path": "/opt/opencuria/runtimes/claude-agent/2.1.321/claude",
+                },
+            ),
         ),
     )
     from apps.harness.contracts.engine import RunOptions
@@ -675,8 +677,8 @@ def bridge_case(
     engine = ClaudeEngine(
         tools=tools,
         accessor=accessor,
-        emit=emit,
-        auth_env={"ANTHROPIC_API_KEY": "fixture-secret-token"},
+        observers=EngineObservers(emit=emit),
+        session=ClaudeSession(auth_env={"ANTHROPIC_API_KEY": "fixture-secret-token"}),
         evaluator=evaluator,
     )
     options = RunOptions(

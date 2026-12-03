@@ -16,7 +16,7 @@ from apps.harness.agents.definitions import get_agent
 from apps.harness.engines.catalog import (
     CLAUDE_CODE_CLI_VERSION,
 )
-from apps.harness.engines.claude.engine import ClaudeEngine
+from apps.harness.engines.claude.engine import ClaudeEngine, ClaudeSession
 from apps.harness.engines.claude.policy import decide_tool
 from apps.harness.engines.claude.runtime_state import CliLaunch
 from apps.harness.permissions.evaluator import PermissionEvaluator
@@ -95,8 +95,7 @@ async def test_missing_resume_transcript_fails_without_fresh_or_local_fallback()
     engine = ClaudeEngine(
         tools=default_tool_registry(),
         accessor=object(),
-        external_session_id=external_id,
-        session_store=store,
+        session=ClaudeSession(external_session_id=external_id, session_store=store),
     )
     engine._project_key = "workspace"
     with pytest.raises(ClaudeTranscriptError, match="Fork this conversation"):
@@ -613,7 +612,7 @@ async def test_claude_mcp_child_scope_uses_approved_parent_identity(
     assert tools.execute.call_args.args[2].agent_scope == "claude:delegate-call"
     ended = AsyncMock()
     monkeypatch.setattr(
-        "apps.harness.mcp_client.scopes.close_desktop_agent_scope", ended
+        "apps.harness.engines.claude.engine.close_desktop_agent_scope", ended
     )
     await engine._send(
         {"type": "subtask_finished", "parent_tool_use_id": "delegate-call"}
