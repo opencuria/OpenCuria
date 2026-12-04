@@ -59,6 +59,7 @@ async def test_parallel_reconnects_publish_one_connection_with_keepalives(
         results = await asyncio.gather(*(runtime._get_ssh("vm") for _ in range(20)))
     assert all(result is conn for result in results)
     connect.assert_awaited_once()
+    assert connect.await_args is not None
     assert connect.await_args.kwargs["known_hosts"] == "pinned-key"
     assert connect.await_args.kwargs["keepalive_interval"] == 30
     assert connect.await_args.kwargs["keepalive_count_max"] == 5
@@ -74,6 +75,7 @@ async def test_readiness_and_reconnect_share_connection_and_verify_host_key(runt
         assert await runtime._wait_for_ssh("vm") == "127.0.0.1"
         assert await runtime._get_ssh("vm") is conn
     connect.assert_awaited_once()
+    assert connect.await_args is not None
     assert connect.await_args.kwargs["known_hosts"] == "pinned-key"
     assert connect.await_args.kwargs["keepalive_interval"] == 30
     assert connect.await_args.kwargs["keepalive_count_max"] == 5
@@ -262,5 +264,14 @@ def test_refused_channels_and_lost_connections_are_transport_failures(runtime):
         assert runtime.is_transport_failure(error)
     assert not runtime.is_transport_failure(RuntimeError("git exited 128"))
     assert not runtime.is_transport_failure(
-        asyncssh.ProcessError(None, "git", None, 1, None, None, 1, "", "")
+        asyncssh.ProcessError(
+            env=None,
+            command="git",
+            subsystem=None,
+            exit_status=1,
+            exit_signal=None,
+            returncode=1,
+            stdout="",
+            stderr="",
+        )
     )

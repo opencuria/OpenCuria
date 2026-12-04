@@ -15,6 +15,8 @@ from unittest.mock import MagicMock
 
 import asyncssh
 import pytest
+from asyncssh.constants import EXTENDED_DATA_STDERR, OPEN_RESOURCE_SHORTAGE
+from typing_extensions import override
 
 from src.runtime.base import CommandOutputLimitError, ProcessHandle
 from src.runtime.managed_process import ProcessLaunch
@@ -123,6 +125,7 @@ class _TCPRelay:
                 asyncio.create_task(forward(client_reader, backend_writer)),
                 asyncio.create_task(forward(backend_reader, client_writer)),
             }
+            pending: set[asyncio.Task[None]] = set()
             try:
                 _, pending = await asyncio.wait(
                     forwards, return_when=asyncio.FIRST_COMPLETED
@@ -189,7 +192,7 @@ class _LocalSSHServer(asyncssh.SSHServer):
             control.refused_sessions += 1
             control.notify()
             raise asyncssh.ChannelOpenError(
-                asyncssh.OPEN_RESOURCE_SHORTAGE, "test MaxSessions limit reached"
+                OPEN_RESOURCE_SHORTAGE, "test MaxSessions limit reached"
             )
 
         control.active_sessions += 1
@@ -197,16 +200,17 @@ class _LocalSSHServer(asyncssh.SSHServer):
         return _LocalSSHSession(control)
 
 
-class _LocalSSHSession(asyncssh.SSHServerSession):
+class _LocalSSHSession(asyncssh.SSHServerSession[str]):
     def __init__(self, control: _ServerControl) -> None:
         self._control = control
-        self._channel = None
+        self._channel: asyncssh.SSHServerChannel[str] | None = None
         self._command = ""
         self._closed = asyncio.Event()
         self._counted = True
 
-    def connection_made(self, channel) -> None:
-        self._channel = channel
+    @override
+    def connection_made(self, chan: asyncssh.SSHServerChannel[str]) -> None:
+        self._channel = chan
 
     def exec_requested(self, command: str) -> bool:
         self._command = command
@@ -217,32 +221,32 @@ class _LocalSSHSession(asyncssh.SSHServerSession):
         self._control.start_task(self._serve())
 
     async def _serve(self) -> None:
+        channel = self._channel
+        assert channel is not None
         try:
             for marker in self._control.stream_releases:
                 if marker in self._command:
-                    self._channel.write(f"{marker}:ready\n")
+                    channel.write(f"{marker}:ready\n")
                     await self._control.stream_releases[marker].wait()
                     if not self._closed.is_set():
-                        self._channel.write(f"{marker}:finished\n")
-                        self._channel.exit(0)
+                        channel.write(f"{marker}:finished\n")
+                        channel.exit(0)
                     return
 
             if "endless-output" in self._command:
-                datatype = (
-                    asyncssh.EXTENDED_DATA_STDERR if "stderr" in self._command else None
-                )
+                datatype = EXTENDED_DATA_STDERR if "stderr" in self._command else None
                 while not self._closed.is_set():
-                    self._channel.write("A" * 65536, datatype)
+                    channel.write("A" * 65536, datatype)
                     await asyncio.sleep(0)
                 return
             if "hang-forever" in self._command:
                 await self._closed.wait()
                 return
             if "once-token" in self._command:
-                self._channel.write("once-token-ran\n")
+                channel.write("once-token-ran\n")
             else:
-                self._channel.write("command-ran\n")
-            self._channel.exit(0)
+                channel.write("command-ran\n")
+            channel.exit(0)
         except (OSError, asyncssh.Error):
             # Closing a client transport while a server task is waking up is
             # expected in cancellation and blackhole tests.
