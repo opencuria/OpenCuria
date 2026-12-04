@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React from "react";
 import { isLiquidGlassAvailable } from "expo-glass-effect";
 import {
   Button,
@@ -22,6 +22,7 @@ import { ProminentLabel } from "./ProminentLabel.ios";
 import { useTheme } from "./theme";
 import { MenuActionButton } from "./MenuActionButton.ios";
 import { definedProps } from "./definedProps";
+import { useNativeTextSync } from "./useNativeTextSync";
 
 /** A confirmation is a prominent liquid-glass capsule on iOS 26, filled before it. */
 const CONFIRM_STYLE = isLiquidGlassAvailable()
@@ -36,23 +37,11 @@ export function useSearchModifiers(
   search: ModalSearch | undefined,
 ): ModifierConfig[] {
   const text = useNativeState(search?.value ?? "");
-  const latest = useRef(search?.value ?? "");
-  useEffect(() => {
-    if (search && search.value !== latest.current) {
-      latest.current = search.value;
-      text.set(search.value);
-    }
-  }, [search, text]);
+  const onChange = useNativeTextSync(text, search?.value ?? "", (value) =>
+    search?.onChange(value),
+  );
   if (!search) return [];
-  return [
-    searchable(text, {
-      prompt: search.placeholder,
-      onChange: (value) => {
-        latest.current = value;
-        search.onChange(value);
-      },
-    }),
-  ];
+  return [searchable(text, { prompt: search.placeholder, onChange })];
 }
 
 /**

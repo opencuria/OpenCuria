@@ -1,5 +1,5 @@
 /** Material input rows of `NativeForm`: text, pickers, weekdays and dates. */
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import {
   Box,
   Column,
@@ -61,6 +61,7 @@ import {
 } from "./parts.android";
 import { definedProps } from "../definedProps";
 import expandMoreIcon from "../../../assets/native-icons/expand-more.xml";
+import { useNativeTextSync } from "../useNativeTextSync";
 
 export function TextRow({
   row,
@@ -69,13 +70,7 @@ export function TextRow({
 }): React.JSX.Element {
   const { theme } = useTheme();
   const text = useNativeState(row.value);
-  const latest = useRef(row.value);
-  useEffect(() => {
-    if (row.value !== latest.current) {
-      latest.current = row.value;
-      text.set(row.value);
-    }
-  }, [row.value, text]);
+  const onValueChange = useNativeTextSync(text, row.value, row.onChange);
   return (
     <OutlinedTextField
       value={text}
@@ -86,10 +81,7 @@ export function TextRow({
         minLines: row.multiline ? (row.lines?.[0] ?? 2) : undefined,
         maxLines: row.multiline ? (row.lines?.[1] ?? 6) : undefined,
       })}
-      onValueChange={(value) => {
-        latest.current = value;
-        row.onChange(value);
-      }}
+      onValueChange={onValueChange}
       shape={outlinedFieldShape()}
       colors={outlinedFieldColors(theme)}
       textSelectionColors={fieldSelectionColors(theme)}

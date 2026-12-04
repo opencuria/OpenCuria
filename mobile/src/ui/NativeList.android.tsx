@@ -1,7 +1,6 @@
 import React, { useState } from "react";
 import {
   DropdownMenu,
-  DropdownMenuItem,
   Host,
   IconButton,
   Icon,
@@ -21,12 +20,17 @@ import {
   size,
   weight,
 } from "@expo/ui/jetpack-compose/modifiers";
-import type { NativeListProps, NativeListRow } from "./NativeList.types";
+import type {
+  NativeListProps,
+  NativeListRow,
+  NativeListSection,
+} from "./NativeList.types";
 import { useTheme, type OpenCuriaTheme } from "./theme";
 import checkIcon from "../../assets/native-icons/check.xml";
 import expandLessIcon from "../../assets/native-icons/expand-less.xml";
 import expandMoreIcon from "../../assets/native-icons/expand-more.xml";
 import moreVertIcon from "../../assets/native-icons/more-vert.xml";
+import { ActionMenuItem } from "./ActionMenuItem.android";
 
 const TRANSPARENT = "#00000000";
 
@@ -40,8 +44,70 @@ function iconButtonColors(theme: OpenCuriaTheme) {
   };
 }
 
-function ListRow({ row }: { row: NativeListRow }): React.JSX.Element {
+/** The overflow menu of a row. */
+function RowActions({ row }: { row: NativeListRow }): React.JSX.Element | null {
   const [expanded, setExpanded] = useState(false);
+  const { theme } = useTheme();
+  if (!row.actions?.length) return null;
+  return (
+    <DropdownMenu
+      expanded={expanded}
+      color={theme.raised}
+      onDismissRequest={() => {
+        setExpanded(false);
+      }}
+    >
+      <DropdownMenu.Trigger>
+        <IconButton
+          onClick={() => {
+            setExpanded(true);
+          }}
+          colors={iconButtonColors(theme)}
+          modifiers={[
+            semantics({ contentDescription: `Actions for ${row.title}` }),
+          ]}
+        >
+          <Icon source={moreVertIcon} size={24} />
+        </IconButton>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Items>
+        {row.actions.map((action) => (
+          <ActionMenuItem
+            key={action.id}
+            action={action}
+            onSelect={(id) => {
+              setExpanded(false);
+              row.onAction?.(id);
+            }}
+          />
+        ))}
+      </DropdownMenu.Items>
+    </DropdownMenu>
+  );
+}
+
+/** A spinner while the row works, a checkmark when it is selected. */
+function RowStatus({
+  busy,
+  selected,
+}: {
+  busy: boolean | undefined;
+  selected: boolean | undefined;
+}): React.JSX.Element | null {
+  const { theme } = useTheme();
+  if (busy)
+    return (
+      <CircularProgressIndicator
+        color={theme.mutedText}
+        strokeWidth={2}
+        modifiers={[size(18, 18)]}
+      />
+    );
+  if (selected) return <Icon source={checkIcon} tint={theme.text} size={18} />;
+  return null;
+}
+
+function ListRow({ row }: { row: NativeListRow }): React.JSX.Element {
   const { theme } = useTheme();
   return (
     <ListItem
@@ -74,63 +140,69 @@ function ListRow({ row }: { row: NativeListRow }): React.JSX.Element {
       ) : null}
       <ListItem.TrailingContent>
         <Row verticalAlignment="center">
-          {row.busy ? (
-            <CircularProgressIndicator
-              color={theme.mutedText}
-              strokeWidth={2}
-              modifiers={[size(18, 18)]}
-            />
-          ) : row.selected ? (
-            <Icon source={checkIcon} tint={theme.text} size={18} />
-          ) : null}
-          {row.actions?.length ? (
-            <DropdownMenu
-              expanded={expanded}
-              color={theme.raised}
-              onDismissRequest={() => {
-                setExpanded(false);
-              }}
-            >
-              <DropdownMenu.Trigger>
-                <IconButton
-                  onClick={() => {
-                    setExpanded(true);
-                  }}
-                  colors={iconButtonColors(theme)}
-                  modifiers={[
-                    semantics({
-                      contentDescription: `Actions for ${row.title}`,
-                    }),
-                  ]}
-                >
-                  <Icon source={moreVertIcon} size={24} />
-                </IconButton>
-              </DropdownMenu.Trigger>
-              <DropdownMenu.Items>
-                {row.actions.map((action) => (
-                  <DropdownMenuItem
-                    key={action.id}
-                    enabled={!action.disabled}
-                    elementColors={{
-                      textColor: action.destructive ? theme.danger : theme.text,
-                      disabledTextColor: theme.subtleText,
-                    }}
-                    onClick={() => {
-                      setExpanded(false);
-                      row.onAction?.(action.id);
-                    }}
-                  >
-                    <DropdownMenuItem.Text>
-                      <Text>{action.title}</Text>
-                    </DropdownMenuItem.Text>
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenu.Items>
-            </DropdownMenu>
-          ) : null}
+          <RowStatus busy={row.busy} selected={row.selected} />
+          <RowActions row={row} />
         </Row>
       </ListItem.TrailingContent>
     </ListItem>
+  );
+}
+
+/** A workspace heading: opens the workspace, shows work, folds its chats. */
+function SectionHeader({
+  section,
+}: {
+  section: NativeListSection;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const title = section.title ?? "";
+  return (
+    <Row
+      verticalAlignment="center"
+      modifiers={[fillMaxWidth(), padding(8, 4, 8, 4)]}
+    >
+      {section.onPress ? (
+        <TextButton
+          onClick={section.onPress}
+          colors={{ containerColor: TRANSPARENT, contentColor: theme.text }}
+          modifiers={[
+            weight(1),
+            semantics({ contentDescription: `Open workspace ${title}` }),
+          ]}
+        >
+          <Row modifiers={[fillMaxWidth()]}>
+            <Text color={theme.text} style={{ fontWeight: "600" }}>
+              {title}
+            </Text>
+          </Row>
+        </TextButton>
+      ) : (
+        <Text
+          color={theme.text}
+          modifiers={[weight(1), padding(8, 8, 8, 8)]}
+          style={{ fontWeight: "600" }}
+        >
+          {title}
+        </Text>
+      )}
+      <RowStatus busy={section.busy} selected={false} />
+      {section.onExpandedChange ? (
+        <IconButton
+          onClick={() => section.onExpandedChange?.(!section.expanded)}
+          colors={iconButtonColors(theme)}
+          modifiers={[
+            semantics({
+              contentDescription: `${section.expanded ? "Collapse" : "Expand"} workspace ${title}`,
+            }),
+          ]}
+        >
+          <Icon
+            source={section.expanded ? expandLessIcon : expandMoreIcon}
+            size={24}
+          />
+        </IconButton>
+      ) : null}
+    </Row>
   );
 }
 
@@ -147,70 +219,7 @@ export function NativeList({ sections }: NativeListProps): React.JSX.Element {
       <LazyColumn modifiers={[fillMaxSize()]} contentPadding={{ bottom: 16 }}>
         {sections.flatMap((section) => [
           ...(section.title
-            ? [
-                <Row
-                  key={`${section.id}-header`}
-                  verticalAlignment="center"
-                  modifiers={[fillMaxWidth(), padding(8, 4, 8, 4)]}
-                >
-                  {section.onPress ? (
-                    <TextButton
-                      onClick={section.onPress}
-                      colors={{
-                        containerColor: TRANSPARENT,
-                        contentColor: theme.text,
-                      }}
-                      modifiers={[
-                        weight(1),
-                        semantics({
-                          contentDescription: `Open workspace ${section.title}`,
-                        }),
-                      ]}
-                    >
-                      <Row modifiers={[fillMaxWidth()]}>
-                        <Text color={theme.text} style={{ fontWeight: "600" }}>
-                          {section.title}
-                        </Text>
-                      </Row>
-                    </TextButton>
-                  ) : (
-                    <Text
-                      color={theme.text}
-                      modifiers={[weight(1), padding(8, 8, 8, 8)]}
-                      style={{ fontWeight: "600" }}
-                    >
-                      {section.title}
-                    </Text>
-                  )}
-                  {section.busy ? (
-                    <CircularProgressIndicator
-                      color={theme.mutedText}
-                      strokeWidth={2}
-                      modifiers={[size(18, 18)]}
-                    />
-                  ) : null}
-                  {section.onExpandedChange ? (
-                    <IconButton
-                      onClick={() =>
-                        section.onExpandedChange?.(!section.expanded)
-                      }
-                      colors={iconButtonColors(theme)}
-                      modifiers={[
-                        semantics({
-                          contentDescription: `${section.expanded ? "Collapse" : "Expand"} workspace ${section.title}`,
-                        }),
-                      ]}
-                    >
-                      <Icon
-                        source={
-                          section.expanded ? expandLessIcon : expandMoreIcon
-                        }
-                        size={24}
-                      />
-                    </IconButton>
-                  ) : null}
-                </Row>,
-              ]
+            ? [<SectionHeader key={`${section.id}-header`} section={section} />]
             : []),
           ...(section.expanded === false
             ? []

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useRef } from "react";
 import {
   Host,
   Icon,
@@ -19,6 +19,7 @@ import { androidIcon } from "./androidIcons";
 import type { ModalSearch } from "./ModalFrame.types";
 import { useTheme } from "./theme";
 import { definedProps } from "./definedProps";
+import { useNativeTextSync } from "./useNativeTextSync";
 
 const TRANSPARENT = "#00000000";
 
@@ -41,18 +42,8 @@ export function SearchField({
 }): React.JSX.Element {
   const { theme } = useTheme();
   const text = useNativeState(search.value);
-  const latest = useRef(search.value);
+  const change = useNativeTextSync(text, search.value, search.onChange);
   const field = useRef<TextFieldRef>(null);
-  useEffect(() => {
-    if (search.value !== latest.current) {
-      latest.current = search.value;
-      text.set(search.value);
-    }
-  }, [search.value, text]);
-  const change = (value: string) => {
-    latest.current = value;
-    search.onChange(value);
-  };
   return (
     <Host
       matchContents={{ vertical: true }}

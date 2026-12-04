@@ -189,9 +189,10 @@ export function CardRow({
   const [open, setOpen] = useState(false);
   const button = (
     <Button
-      onClick={() =>
-        row.onAction ? row.onAction() : row.actions?.length && setOpen(true)
-      }
+      onClick={() => {
+        if (row.onAction) row.onAction();
+        else if (row.actions?.length) setOpen(true);
+      }}
       enabled={!row.disabled}
       shape={Shape.Pill({})}
       colors={{

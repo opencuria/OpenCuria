@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   AccessibilityInfo,
   Animated,
   PanResponder,
   Platform,
+  type PanResponderInstance,
   StyleSheet,
   Text,
   View,
@@ -20,24 +21,22 @@ import { armToast, dismissToast, useToastHost, type Toast } from "./toast";
 import { ToastSurface } from "./ToastSurface";
 
 /**
- * Shows `showToast` feedback at the top of its screen, like a quiet system
- * notification. Mount one per screen or modal sheet; only the one in front
- * shows the toast. Tap or swipe it up to dismiss.
+ * The toast on screen: the current one, or the last one while it animates
+ * away. It animates in only once its card is mounted (a native-driven
+ * animation that starts before its view exists never reaches it).
  */
-export function ToastHost(): React.JSX.Element | null {
-  const { theme } = useTheme();
-  const insets = useSafeAreaInsets();
-  const toast = useToastHost();
-  // The last toast stays rendered while it animates away.
+function useToastPresence(toast: Toast | null): {
+  shown: Toast | null;
+  appearance: Animated.Value;
+  drag: Animated.Value;
+} {
   const [shown, setShown] = useState<Toast | null>(toast);
-  const appearance = useRef(new Animated.Value(0)).current;
-  const drag = useRef(new Animated.Value(0)).current;
+  const [appearance] = useState(() => new Animated.Value(0));
+  const [drag] = useState(() => new Animated.Value(0));
+  if (toast && toast !== shown) setShown(toast);
 
   useEffect(() => {
-    if (toast) {
-      setShown(toast);
-      return;
-    }
+    if (toast) return;
     Animated.timing(appearance, {
       toValue: 0,
       duration: 200,
@@ -46,12 +45,10 @@ export function ToastHost(): React.JSX.Element | null {
       if (finished) setShown(null);
     });
   }, [appearance, toast]);
-  // Animate in only once the card is mounted: a native-driven animation that
-  // starts before its view exists never reaches it.
-  const shownId = shown?.id;
-  const visible = Boolean(toast) && toast?.id === shownId;
+
+  const visible = toast !== null && toast.id === shown?.id;
   useEffect(() => {
-    if (!visible || !shown) return;
+    if (!visible) return;
     drag.setValue(0);
     Animated.spring(appearance, {
       toValue: 1,
@@ -63,17 +60,22 @@ export function ToastHost(): React.JSX.Element | null {
     AccessibilityInfo.announceForAccessibility(
       [shown.title, shown.message].filter(Boolean).join(". "),
     );
-    // Runs once per toast; `shown` belongs to `shownId`.
-  }, [appearance, drag, shownId, visible]);
+  }, [appearance, drag, shown, visible]);
 
-  const id = toast?.id;
-  const gestures = useMemo(
+  return { shown, appearance, drag };
+}
+
+/** Up follows the finger and dismisses; down resists; a tap dismisses. */
+function useToastGestures(
+  drag: Animated.Value,
+  id: number | undefined,
+): PanResponderInstance {
+  return useMemo(
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => true,
         onMoveShouldSetPanResponder: (_event, { dx, dy }) =>
           Math.abs(dy) > 4 && Math.abs(dy) > Math.abs(dx),
-        // Up follows the finger; down resists.
         onPanResponderMove: (_event, { dy }) => {
           drag.setValue(dy < 0 ? dy : dy * 0.15);
         },
@@ -94,9 +96,64 @@ export function ToastHost(): React.JSX.Element | null {
       }),
     [drag, id],
   );
+}
+
+/**
+ * Slides and scales in from above; the drag moves it on top of that (two
+ * translations in a row add up, as one translation by their sum).
+ */
+function toastMotion(appearance: Animated.Value, drag: Animated.Value) {
+  const offset = appearance.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-28, 0],
+  });
+  const scale = appearance.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.94, 1],
+  });
+  return {
+    opacity: appearance,
+    transform: [{ translateY: offset }, { translateY: drag }, { scale }],
+  };
+}
+
+function ToastContent({ toast }: { toast: Toast }): React.JSX.Element {
+  const { theme } = useTheme();
+  const { icon: Icon, color } = toneStyle(theme, toast.tone);
+  return (
+    <ToastSurface>
+      <View style={styles.content}>
+        <Icon size={18} color={color} strokeWidth={2.25} />
+        <View style={styles.text}>
+          <Text numberOfLines={2} style={[styles.title, { color: theme.text }]}>
+            {toast.title}
+          </Text>
+          {toast.message ? (
+            <Text
+              numberOfLines={3}
+              style={[styles.message, { color: theme.mutedText }]}
+            >
+              {toast.message}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+    </ToastSurface>
+  );
+}
+
+/**
+ * Shows `showToast` feedback at the top of its screen, like a quiet system
+ * notification. Mount one per screen or modal sheet; only the one in front
+ * shows the toast. Tap or swipe it up to dismiss.
+ */
+export function ToastHost(): React.JSX.Element | null {
+  const insets = useSafeAreaInsets();
+  const toast = useToastHost();
+  const { shown, appearance, drag } = useToastPresence(toast);
+  const gestures = useToastGestures(drag, toast?.id);
 
   if (!shown) return null;
-  const { icon: Icon, color } = toneStyle(theme, shown.tone);
   return (
     <View pointerEvents="box-none" style={styles.layer}>
       <Animated.View
@@ -115,50 +172,11 @@ export function ToastHost(): React.JSX.Element | null {
         testID="toast"
         style={[
           styles.toast,
-          {
-            top: insets.top + (Platform.OS === "ios" ? 4 : 8),
-            opacity: appearance,
-            transform: [
-              {
-                translateY: Animated.add(
-                  appearance.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [-28, 0],
-                  }),
-                  drag,
-                ),
-              },
-              {
-                scale: appearance.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [0.94, 1],
-                }),
-              },
-            ],
-          },
+          { top: insets.top + (Platform.OS === "ios" ? 4 : 8) },
+          toastMotion(appearance, drag),
         ]}
       >
-        <ToastSurface>
-          <View style={styles.content}>
-            <Icon size={18} color={color} strokeWidth={2.25} />
-            <View style={styles.text}>
-              <Text
-                numberOfLines={2}
-                style={[styles.title, { color: theme.text }]}
-              >
-                {shown.title}
-              </Text>
-              {shown.message ? (
-                <Text
-                  numberOfLines={3}
-                  style={[styles.message, { color: theme.mutedText }]}
-                >
-                  {shown.message}
-                </Text>
-              ) : null}
-            </View>
-          </View>
-        </ToastSurface>
+        <ToastContent toast={shown} />
       </Animated.View>
     </View>
   );

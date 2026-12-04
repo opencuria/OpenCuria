@@ -1,20 +1,58 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Animated, StyleSheet, View } from "react-native";
-import {
-  Box,
-  DropdownMenu,
-  DropdownMenuItem,
-  Host,
-  Text,
-} from "@expo/ui/jetpack-compose";
+import { Box, DropdownMenu, Host } from "@expo/ui/jetpack-compose";
 import { fillMaxSize } from "@expo/ui/jetpack-compose/modifiers";
 import type { NativeContextMenuProps } from "./ContextMenu.types";
 import { gestureThresholdHaptic } from "../platform/haptics";
+import { ActionMenuItem } from "./ActionMenuItem.android";
 import { useTheme } from "./theme";
 
 /** How far open content grows on each side, as iOS lifts it, at most 5 %. */
 const LIFT_POINTS = 6;
 const LIFT_MAX_SCALE = 1.05;
+
+/** The open menu, anchored over the whole content. */
+function MenuOverlay({
+  actions,
+  onSelect,
+  onClose,
+}: Pick<NativeContextMenuProps, "actions" | "onSelect"> & {
+  onClose: () => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={StyleSheet.absoluteFill}
+    >
+      <Host
+        style={StyleSheet.absoluteFill}
+        colorScheme={theme.scheme}
+        seedColor={theme.seed}
+      >
+        <DropdownMenu expanded color={theme.raised} onDismissRequest={onClose}>
+          <DropdownMenu.Trigger>
+            <Box modifiers={[fillMaxSize()]} />
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Items>
+            {actions.map((action) => (
+              <ActionMenuItem
+                key={action.id}
+                action={action}
+                onSelect={(id) => {
+                  onClose();
+                  onSelect(id);
+                }}
+              />
+            ))}
+          </DropdownMenu.Items>
+        </DropdownMenu>
+      </Host>
+    </View>
+  );
+}
 
 /**
  * Material DropdownMenu anchored to the content, opened by its long press.
@@ -26,10 +64,9 @@ export function NativeContextMenu({
   onSelect,
   children,
 }: NativeContextMenuProps): React.JSX.Element {
-  const { theme } = useTheme();
   const [open, setOpen] = useState(false);
   const width = useRef(0);
-  const scale = useRef(new Animated.Value(1)).current;
+  const [scale] = useState(() => new Animated.Value(1));
   useEffect(() => {
     const lifted = width.current
       ? Math.min(LIFT_MAX_SCALE, 1 + (2 * LIFT_POINTS) / width.current)
@@ -55,50 +92,13 @@ export function NativeContextMenu({
     >
       {children(showMenu)}
       {open ? (
-        <View
-          pointerEvents="none"
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          style={StyleSheet.absoluteFill}
-        >
-          <Host
-            style={StyleSheet.absoluteFill}
-            colorScheme={theme.scheme}
-            seedColor={theme.seed}
-          >
-            <DropdownMenu
-              expanded
-              color={theme.raised}
-              onDismissRequest={() => {
-                setOpen(false);
-              }}
-            >
-              <DropdownMenu.Trigger>
-                <Box modifiers={[fillMaxSize()]} />
-              </DropdownMenu.Trigger>
-              <DropdownMenu.Items>
-                {actions.map((action) => (
-                  <DropdownMenuItem
-                    key={action.id}
-                    enabled={!action.disabled}
-                    elementColors={{
-                      textColor: action.destructive ? theme.danger : theme.text,
-                      disabledTextColor: theme.subtleText,
-                    }}
-                    onClick={() => {
-                      setOpen(false);
-                      onSelect(action.id);
-                    }}
-                  >
-                    <DropdownMenuItem.Text>
-                      <Text>{action.title}</Text>
-                    </DropdownMenuItem.Text>
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenu.Items>
-            </DropdownMenu>
-          </Host>
-        </View>
+        <MenuOverlay
+          actions={actions}
+          onSelect={onSelect}
+          onClose={() => {
+            setOpen(false);
+          }}
+        />
       ) : null}
     </Animated.View>
   );

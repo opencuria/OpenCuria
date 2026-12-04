@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React from "react";
 import { isLiquidGlassAvailable } from "expo-glass-effect";
 import {
   Button,
@@ -36,6 +36,7 @@ import type {
 } from "./SidebarControls.types";
 import { useTheme } from "./theme";
 import { definedProps } from "./definedProps";
+import { useNativeTextSync } from "./useNativeTextSync";
 
 /** iOS 26 floats sidebar controls as liquid glass; earlier systems use bordered buttons. */
 const GLASS = isLiquidGlassAvailable();
@@ -169,17 +170,7 @@ export function SidebarSearchField({
 }: SidebarSearchFieldProps): React.JSX.Element {
   const { theme } = useTheme();
   const text = useNativeState(value);
-  const latest = useRef(value);
-  useEffect(() => {
-    if (value !== latest.current) {
-      latest.current = value;
-      text.set(value);
-    }
-  }, [value, text]);
-  const change = (next: string) => {
-    latest.current = next;
-    onChange(next);
-  };
+  const change = useNativeTextSync(text, value, onChange);
   return (
     <Host
       matchContents={{ vertical: true }}

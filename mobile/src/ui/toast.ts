@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useSyncExternalStore } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
+import { nonEmpty } from "@opencuria/chat-core/text";
 
 type ToastTone = "success" | "info" | "warning" | "error";
 
@@ -66,7 +67,7 @@ export function showToast({
   current = {
     id,
     title,
-    message: message || undefined,
+    message: nonEmpty(message),
     tone,
     duration: duration ?? DURATION[tone],
   };
@@ -79,7 +80,7 @@ export function showToast({
  * action and the first frame never shortens it.
  */
 export function armToast(id: number): void {
-  if (!current || current.id !== id || armedId === id) return;
+  if (current?.id !== id || armedId === id) return;
   armedId = id;
   timer = setTimeout(() => {
     dismissToast(id);
@@ -102,19 +103,17 @@ export function dismissToast(id?: number): void {
  */
 export function useToastHost(): Toast | null {
   const key = useId();
-  const order = useRef(0);
-  if (!order.current) order.current = ++hostOrder;
+  const [order] = useState(() => ++hostOrder);
   useEffect(() => {
-    hosts = [
-      ...hosts.filter((host) => host.key !== key),
-      { key, order: order.current },
-    ].sort((a, b) => a.order - b.order);
+    hosts = [...hosts.filter((host) => host.key !== key), { key, order }].sort(
+      (a, b) => a.order - b.order,
+    );
     emit();
     return () => {
       hosts = hosts.filter((host) => host.key !== key);
       emit();
     };
-  }, [key]);
+  }, [key, order]);
   return useSyncExternalStore(
     subscribe,
     () => (hosts[hosts.length - 1]?.key === key ? current : null),

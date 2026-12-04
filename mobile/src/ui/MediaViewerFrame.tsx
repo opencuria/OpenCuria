@@ -1,4 +1,4 @@
-import React, { useRef } from "react";
+import React from "react";
 import { Platform } from "react-native";
 import {
   NavigationContainer,
@@ -8,6 +8,7 @@ import { createNativeStackNavigator } from "expo-router/native-stack";
 import type { MediaViewerFrameProps } from "./MediaViewerFrame.types";
 import { navigationTheme } from "./NativeScreen";
 import { useTheme } from "./theme";
+import { useLatest } from "./useLatest";
 
 const Stack = createNativeStackNavigator<{ viewer: undefined }>();
 /** iOS 26 bar items float as liquid glass; older systems blur the bar. */
@@ -27,8 +28,7 @@ export function MediaViewerFrame({
   children,
 }: MediaViewerFrameProps): React.JSX.Element {
   const { theme } = useTheme();
-  const latest = useRef({ onBack, onShare });
-  latest.current = { onBack, onShare };
+  const latest = useLatest({ onBack, onShare });
   const base = navigationTheme(theme);
   return (
     <NavigationIndependentTree>
@@ -61,7 +61,7 @@ export function MediaViewerFrame({
                   label: "Back",
                   icon: { type: "sfSymbol", name: "chevron.left" },
                   onPress: () => {
-                    latest.current.onBack();
+                    latest().onBack();
                   },
                 },
               ],
@@ -72,7 +72,7 @@ export function MediaViewerFrame({
                   icon: { type: "sfSymbol", name: "square.and.arrow.up" },
                   disabled: shareDisabled,
                   onPress: () => {
-                    latest.current.onShare();
+                    latest().onShare();
                   },
                 },
               ],

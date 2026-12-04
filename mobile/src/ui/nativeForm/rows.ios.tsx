@@ -1,5 +1,5 @@
 /** SwiftUI text, link, profile, card, weekday and date rows of `NativeForm`. */
-import React, { useEffect, useRef } from "react";
+import React from "react";
 import {
   Button,
   DatePicker,
@@ -61,6 +61,7 @@ import {
 import { CLEAR, LeadingSymbol, RowSurface } from "./parts.ios";
 import { MenuActionButton } from "../MenuActionButton.ios";
 import { definedProps } from "../definedProps";
+import { useNativeTextSync } from "../useNativeTextSync";
 
 const KEYBOARDS = {
   default: "default",
@@ -77,22 +78,13 @@ export function TextRow({
   surface: RowSurface;
 }): React.JSX.Element {
   const text = useNativeState(row.value);
-  const latest = useRef(row.value);
-  useEffect(() => {
-    if (row.value !== latest.current) {
-      latest.current = row.value;
-      text.set(row.value);
-    }
-  }, [row.value, text]);
+  const onTextChange = useNativeTextSync(text, row.value, row.onChange);
   const common = {
     text,
     testID: row.testID ?? row.id,
     placeholder: row.placeholder ?? row.label,
     ...definedProps({ autoFocus: row.autoFocus }),
-    onTextChange: (value: string) => {
-      latest.current = value;
-      row.onChange(value);
-    },
+    onTextChange,
   };
   if (row.secure)
     return (

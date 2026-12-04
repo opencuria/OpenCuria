@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Platform, View, useWindowDimensions } from "react-native";
 import {
   HeaderShownContext,
@@ -21,10 +21,12 @@ import { NavigationTitle } from "./NavigationTitle";
 import type {
   SheetPage,
   SheetPageAction,
+  SheetPageMenu,
   SheetStackProps,
 } from "./SheetStack.types";
 import { useTheme } from "./theme";
 import { definedProps } from "./definedProps";
+import { useLatest } from "./useLatest";
 
 type Routes = Record<"root" | "detail", undefined>;
 type PageKey = keyof Routes;
@@ -77,6 +79,113 @@ function menuAction(
   };
 }
 
+type LatestSheetProps = () => SheetStackProps;
+
+/** Reads the page's latest props, so items never call a stale handler. */
+function pageOf(latest: LatestSheetProps, key: PageKey): SheetPage | undefined {
+  return key === "root" ? latest().root : latest().detail;
+}
+
+function actionItem(
+  latest: LatestSheetProps,
+  key: PageKey,
+  action: SheetPageAction,
+): NativeStackHeaderItem {
+  return {
+    type: "button",
+    label: action.label,
+    icon: { type: "sfSymbol", name: action.symbol },
+    ...definedProps({
+      tintColor: action.tint,
+      disabled: action.disabled,
+      accessibilityHint: action.accessibilityHint,
+    }),
+    accessibilityLabel: action.label,
+    ...(action.standalone ? { sharesBackground: false } : {}),
+    onPress: () =>
+      pageOf(latest, key)
+        ?.actions?.find((item) => item.id === action.id)
+        ?.onPress(),
+  };
+}
+
+function menuItem(
+  latest: LatestSheetProps,
+  key: PageKey,
+  menu: SheetPageMenu,
+): NativeStackHeaderItem {
+  const select = (id: string) => pageOf(latest, key)?.menu?.onSelect(id);
+  return {
+    type: "menu",
+    label: menu.label,
+    icon: { type: "sfSymbol", name: "ellipsis" },
+    changesSelectionAsPrimaryAction: false,
+    menu: {
+      // Native-stack otherwise makes these single-selection menus, so
+      // UIKit checks the last command the user ran.
+      multiselectable: true,
+      items: menu.sections
+        .filter((section) => section.actions.length)
+        .map((section) => ({
+          type: "submenu" as const,
+          label: section.title ?? "",
+          inline: true,
+          multiselectable: true,
+          items: section.actions.map((action) => menuAction(action, select)),
+        })),
+    },
+  };
+}
+
+function rightItems(
+  latest: LatestSheetProps,
+  key: PageKey,
+  page: SheetPage,
+): NativeStackHeaderItem[] {
+  const menu = page.menu;
+  return [
+    ...(page.actions ?? []).map((action) => actionItem(latest, key, action)),
+    ...(menu?.sections.some((section) => section.actions.length)
+      ? [menuItem(latest, key, menu)]
+      : []),
+  ];
+}
+
+function pageOptions({
+  latest,
+  key,
+  page,
+  width,
+}: {
+  latest: LatestSheetProps;
+  key: PageKey;
+  page: SheetPage;
+  width: number;
+}): NativeStackNavigationOptions {
+  const back = key === "detail";
+  return {
+    title: page.title,
+    ...(page.subtitle
+      ? {
+          headerTitle: () => (
+            <NavigationTitle
+              title={page.title}
+              subtitle={page.subtitle}
+              maxWidth={titleWidth(width, page, back)}
+              testID={page.testID ? `${page.testID}-title` : undefined}
+            />
+          ),
+        }
+      : {}),
+    headerBackVisible: back,
+    headerBackButtonDisplayMode: "minimal",
+    headerTransparent: true,
+    headerBlurEffect: LIQUID_GLASS ? undefined : "systemChromeMaterial",
+    scrollEdgeEffects: { top: "soft" },
+    unstable_headerRightItems: () => rightItems(latest, key, page),
+  };
+}
+
 /**
  * The pages of a sheet in a UIKit navigation controller: a transparent bar
  * with the chat's scroll edge, glass bar items and the system's push, back
@@ -86,8 +195,7 @@ function menuAction(
 export function SheetStack(props: SheetStackProps): React.JSX.Element {
   const { theme } = useTheme();
   const { width } = useWindowDimensions();
-  const latest = useRef(props);
-  latest.current = props;
+  const latest = useLatest(props);
   const navigation = useMemo(() => createNavigationContainerRef<Routes>(), []);
   const hasDetail = Boolean(props.detail);
   const showDetail = props.detailShown && hasDetail;
@@ -101,97 +209,18 @@ export function SheetStack(props: SheetStackProps): React.JSX.Element {
     else if (!showDetail && top === "detail") navigation.goBack();
   }, [navigation, showDetail]);
   useEffect(sync, [sync]);
-  const initialState = useRef({
+  const [initialState] = useState(() => ({
     index: showDetail ? 1 : 0,
     routes: showDetail
       ? [{ name: "root" as const }, { name: "detail" as const }]
       : [{ name: "root" as const }],
-  }).current;
-
-  /** Reads the page's latest props, so items never call a stale handler. */
-  const pageOf = (key: PageKey): SheetPage | undefined =>
-    key === "root" ? latest.current.root : latest.current.detail;
-  const actionOf = (key: PageKey, id: string): SheetPageAction | undefined =>
-    pageOf(key)?.actions?.find((action) => action.id === id);
-
-  const rightItems = (
-    key: PageKey,
-    page: SheetPage,
-  ): NativeStackHeaderItem[] => [
-    ...(page.actions ?? []).map(
-      (action): NativeStackHeaderItem => ({
-        type: "button",
-        label: action.label,
-        icon: { type: "sfSymbol", name: action.symbol },
-        ...definedProps({
-          tintColor: action.tint,
-          disabled: action.disabled,
-          accessibilityHint: action.accessibilityHint,
-        }),
-        accessibilityLabel: action.label,
-        ...(action.standalone ? { sharesBackground: false } : {}),
-        onPress: () => actionOf(key, action.id)?.onPress(),
-      }),
-    ),
-    ...(page.menu?.sections.some((section) => section.actions.length)
-      ? [
-          {
-            type: "menu" as const,
-            label: page.menu.label,
-            icon: { type: "sfSymbol" as const, name: "ellipsis" as const },
-            changesSelectionAsPrimaryAction: false,
-            menu: {
-              // Native-stack otherwise makes these single-selection menus, so
-              // UIKit checks the last command the user ran.
-              multiselectable: true,
-              items: page.menu.sections
-                .filter((section) => section.actions.length)
-                .map((section) => ({
-                  type: "submenu" as const,
-                  label: section.title ?? "",
-                  inline: true,
-                  multiselectable: true,
-                  items: section.actions.map((action) =>
-                    menuAction(action, (id) => pageOf(key)?.menu?.onSelect(id)),
-                  ),
-                })),
-            },
-          },
-        ]
-      : []),
-  ];
-
-  const options = (
-    key: PageKey,
-    page: SheetPage,
-  ): NativeStackNavigationOptions => {
-    const back = key === "detail";
-    return {
-      title: page.title,
-      ...(page.subtitle
-        ? {
-            headerTitle: () => (
-              <NavigationTitle
-                title={page.title}
-                subtitle={page.subtitle}
-                maxWidth={titleWidth(width, page, back)}
-                testID={page.testID ? `${page.testID}-title` : undefined}
-              />
-            ),
-          }
-        : {}),
-      headerBackVisible: back,
-      headerBackButtonDisplayMode: "minimal",
-      headerTransparent: true,
-      headerBlurEffect: LIQUID_GLASS ? undefined : "systemChromeMaterial",
-      scrollEdgeEffects: { top: "soft" },
-      unstable_headerRightItems: () => rightItems(key, page),
-    };
-  };
+  }));
+  const options = (key: PageKey, page: SheetPage) =>
+    pageOptions({ latest, key, page, width });
 
   const reportBarHeight = useCallback(
-    (height: number) => latest.current.onBarHeight?.(height),
-    [],
+    (height: number) => latest().onBarHeight?.(height),
+    [latest],
   );
   const scene = (page: SheetPage) => (
     <SheetScene testID={page.testID} onBarHeight={reportBarHeight}>
@@ -208,8 +237,8 @@ export function SheetStack(props: SheetStackProps): React.JSX.Element {
         onReady={sync}
         onStateChange={(state) => {
           const shown = state?.routes[state.index]?.name === "detail";
-          if (shown !== latest.current.detailShown)
-            latest.current.onDetailShownChange(shown);
+          if (shown !== latest().detailShown)
+            latest().onDetailShownChange(shown);
         }}
       >
         {/* The sheet's grabber strip, not the status bar, lies above the bar. */}

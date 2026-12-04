@@ -1,6 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useState } from "react";
 import { StyleSheet, View, type LayoutChangeEvent } from "react-native";
-import Animated, { SlideInRight, SlideOutRight } from "react-native-reanimated";
+import Animated, {
+  LayoutAnimationConfig,
+  SlideInRight,
+  SlideOutRight,
+} from "react-native-reanimated";
 import { ArrowLeft, Ellipsis } from "lucide-react-native";
 import { ChromeInsetContext } from "./chromeInset";
 import { IconButton } from "./controls";
@@ -8,7 +12,7 @@ import { NativeMenu } from "./NativeMenu";
 import { NavigationTitle } from "./NavigationTitle";
 import type { SheetPage, SheetStackProps } from "./SheetStack.types";
 import { useTheme } from "./theme";
-import { definedProps } from "./definedProps";
+import { useLatest } from "./useLatest";
 
 const PUSH_MS = 240;
 const POP_MS = 200;
@@ -28,48 +32,43 @@ export function SheetStack({
 }: SheetStackProps): React.JSX.Element {
   const { theme } = useTheme();
   const showDetail = detailShown && detail != null;
-  // A page shown from the start does not slide in.
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-  }, []);
-  const latest = useRef(onBarHeight);
-  latest.current = onBarHeight;
+  const latest = useLatest(onBarHeight);
   const reportBarHeight = useCallback(
-    (height: number) => latest.current?.(height),
-    [],
+    (height: number) => latest()?.(height),
+    [latest],
   );
   return (
-    <View style={styles.root}>
-      <View
-        style={styles.root}
-        importantForAccessibility={showDetail ? "no-hide-descendants" : "auto"}
-      >
-        <SheetScreen page={root} onBarHeight={reportBarHeight} />
-      </View>
-      {showDetail ? (
-        <Animated.View
-          {...definedProps({
-            entering: mounted.current
-              ? SlideInRight.duration(PUSH_MS)
-              : undefined,
-          })}
-          exiting={SlideOutRight.duration(POP_MS)}
-          style={[
-            StyleSheet.absoluteFill,
-            { backgroundColor: theme.background },
-          ]}
+    // A page shown from the start does not slide in.
+    <LayoutAnimationConfig skipEntering>
+      <View style={styles.root}>
+        <View
+          style={styles.root}
+          importantForAccessibility={
+            showDetail ? "no-hide-descendants" : "auto"
+          }
         >
-          <SheetScreen
-            page={detail}
-            onBack={() => {
-              onDetailShownChange(false);
-            }}
-            onBarHeight={reportBarHeight}
-          />
-        </Animated.View>
-      ) : null}
-    </View>
+          <SheetScreen page={root} onBarHeight={reportBarHeight} />
+        </View>
+        {showDetail ? (
+          <Animated.View
+            entering={SlideInRight.duration(PUSH_MS)}
+            exiting={SlideOutRight.duration(POP_MS)}
+            style={[
+              StyleSheet.absoluteFill,
+              { backgroundColor: theme.background },
+            ]}
+          >
+            <SheetScreen
+              page={detail}
+              onBack={() => {
+                onDetailShownChange(false);
+              }}
+              onBarHeight={reportBarHeight}
+            />
+          </Animated.View>
+        ) : null}
+      </View>
+    </LayoutAnimationConfig>
   );
 }
 

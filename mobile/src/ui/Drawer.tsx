@@ -1,4 +1,4 @@
-import React, { useRef } from "react";
+import React from "react";
 import { Platform, View, useWindowDimensions } from "react-native";
 import {
   Button as SwiftButton,
@@ -31,6 +31,7 @@ import { SlideDrawer } from "./SlideDrawer";
 import { useTheme } from "./theme";
 import { MenuActionButton } from "./MenuActionButton.ios";
 import { definedProps } from "./definedProps";
+import { useLatest } from "./useLatest";
 
 type Routes = Record<"chat", undefined>;
 const Stack = createNativeStackNavigator<Routes>();
@@ -58,93 +59,99 @@ export function Drawer(props: DrawerProps): React.JSX.Element {
   );
 }
 
-/** A single native-stack screen supplies the transparent bar and scroll edge. */
-function ChatStack(props: DrawerProps): React.JSX.Element {
-  const { theme } = useTheme();
-  const { width } = useWindowDimensions();
-  const latest = useRef(props);
-  latest.current = props;
-  const { detail } = props;
+type LatestProps = () => DrawerProps;
 
-  const leftItems = (): NativeStackHeaderItem[] => [
+function leftItems(latest: LatestProps): NativeStackHeaderItem[] {
+  const { detail } = latest();
+  return [
     detail
       ? {
           type: "button",
           label: "Back",
           icon: { type: "sfSymbol", name: "chevron.backward" },
           accessibilityLabel: `Back to ${detail.backTitle}`,
-          onPress: () => latest.current.detail?.onBack(),
+          onPress: () => latest().detail?.onBack(),
         }
       : {
           type: "button",
           label: "Open sidebar",
           icon: { type: "sfSymbol", name: "line.3.horizontal" },
           onPress: () => {
-            latest.current.onOpen();
+            latest().onOpen();
           },
         },
   ];
+}
 
-  const chatItems = (): NativeStackHeaderItem[] => [
+function chatItems(latest: LatestProps): NativeStackHeaderItem[] {
+  return [
     {
       type: "button",
       label: "New chat",
       icon: { type: "sfSymbol", name: "plus.bubble" },
-      disabled: !props.canCreate,
+      disabled: !latest().canCreate,
       onPress: () => {
-        latest.current.onCreate();
+        latest().onCreate();
       },
     },
     {
       type: "button",
       label: "Git, Desktop, Terminal & Files",
       icon: { type: "sfSymbol", name: "arrow.triangle.branch" },
-      disabled: !props.canOpenTools,
+      disabled: !latest().canOpenTools,
       onPress: () => {
-        latest.current.onTools();
+        latest().onTools();
       },
     },
   ];
+}
 
-  const rightItems = (): NativeStackHeaderItem[] => [
+function overflowMenu(latest: LatestProps): NativeStackHeaderItem {
+  const { title, menuActions } = latest();
+  return {
+    type: "menu",
+    label: "More",
+    icon: { type: "sfSymbol", name: "ellipsis" },
+    changesSelectionAsPrimaryAction: false,
+    menu: {
+      title,
+      // Native-stack otherwise makes this a single-selection menu, so
+      // UIKit checks the last command the user ran.
+      multiselectable: true,
+      items: menuActions.map((action) => ({
+        type: "action" as const,
+        label: action.title,
+        ...definedProps({
+          icon: action.symbol
+            ? { type: "sfSymbol" as const, name: action.symbol as NativeSymbol }
+            : undefined,
+          destructive: action.destructive,
+          disabled: action.disabled,
+        }),
+        onPress: () => {
+          latest().onMenuAction(action.id);
+        },
+      })),
+    },
+  };
+}
+
+function rightItems(latest: LatestProps): NativeStackHeaderItem[] {
+  const { detail, menuActions } = latest();
+  return [
     // A subagent page keeps only its overflow menu, like a pushed detail view.
-    ...(detail ? [] : chatItems()),
+    ...(detail ? [] : chatItems(latest)),
     // An empty menu (offline) is left out.
-    ...(props.menuActions.length
-      ? [
-          {
-            type: "menu" as const,
-            label: "More",
-            icon: { type: "sfSymbol" as const, name: "ellipsis" as const },
-            changesSelectionAsPrimaryAction: false,
-            menu: {
-              title: props.title,
-              // Native-stack otherwise makes this a single-selection menu, so
-              // UIKit checks the last command the user ran.
-              multiselectable: true,
-              items: props.menuActions.map((action) => ({
-                type: "action" as const,
-                label: action.title,
-                ...definedProps({
-                  icon: action.symbol
-                    ? {
-                        type: "sfSymbol" as const,
-                        name: action.symbol as NativeSymbol,
-                      }
-                    : undefined,
-                  destructive: action.destructive,
-                  disabled: action.disabled,
-                }),
-                onPress: () => {
-                  latest.current.onMenuAction(action.id);
-                },
-              })),
-            },
-          },
-        ]
-      : []),
+    ...(menuActions.length ? [overflowMenu(latest)] : []),
   ];
+}
 
+/** A single native-stack screen supplies the transparent bar and scroll edge. */
+function ChatStack(props: DrawerProps): React.JSX.Element {
+  const { theme } = useTheme();
+  const { width } = useWindowDimensions();
+  const latest = useLatest(props);
+  const { detail } = props;
   return (
     <NavigationIndependentTree>
       <NavigationContainer theme={navigationTheme(theme)}>
@@ -161,9 +168,9 @@ function ChatStack(props: DrawerProps): React.JSX.Element {
               title: "",
               headerBackVisible: false,
               headerTransparent: true,
-              headerBlurEffect: LIQUID_GLASS
-                ? undefined
-                : "systemChromeMaterial",
+              ...(LIQUID_GLASS
+                ? {}
+                : { headerBlurEffect: "systemChromeMaterial" as const }),
               scrollEdgeEffects: { top: "soft" },
               ...(detail
                 ? {
@@ -177,8 +184,8 @@ function ChatStack(props: DrawerProps): React.JSX.Element {
                     ),
                   }
                 : {}),
-              unstable_headerLeftItems: leftItems,
-              unstable_headerRightItems: rightItems,
+              unstable_headerLeftItems: () => leftItems(latest),
+              unstable_headerRightItems: () => rightItems(latest),
             }}
           >
             {() => <HeaderChromeInset>{props.children}</HeaderChromeInset>}
@@ -189,10 +196,103 @@ function ChatStack(props: DrawerProps): React.JSX.Element {
   );
 }
 
+/** One icon-only bar button of the iPad detail column. */
+function BarButton({
+  label,
+  symbol,
+  onPress,
+  testID,
+  enabled,
+}: {
+  label: string;
+  symbol: NativeSymbol;
+  onPress: () => void;
+  testID: string;
+  enabled?: boolean;
+}): React.JSX.Element {
+  return (
+    <SwiftButton
+      label={label}
+      systemImage={symbol}
+      onPress={onPress}
+      testID={testID}
+      modifiers={[
+        labelStyle("iconOnly"),
+        ...(enabled === undefined ? [] : [disabled(!enabled)]),
+      ]}
+    />
+  );
+}
+
+function DetailToolbarItems(props: DrawerProps): React.JSX.Element {
+  const { detail } = props;
+  return (
+    <Toolbar.Content>
+      <ToolbarItem placement="topBarLeading">
+        <BarButton
+          label="Open sidebar"
+          symbol="sidebar.left"
+          onPress={props.onOpen}
+          testID="main-menu"
+        />
+      </ToolbarItem>
+      {detail ? (
+        <ToolbarItem placement="topBarLeading">
+          <BarButton
+            label={`Back to ${detail.backTitle}`}
+            symbol="chevron.backward"
+            onPress={detail.onBack}
+            testID="chat-back"
+          />
+        </ToolbarItem>
+      ) : null}
+      {/* A subagent page keeps only its overflow menu. */}
+      {detail ? null : (
+        <ToolbarItem placement="topBarTrailing">
+          <BarButton
+            label="New chat"
+            symbol="plus.bubble"
+            onPress={props.onCreate}
+            testID="new-chat"
+            enabled={props.canCreate}
+          />
+        </ToolbarItem>
+      )}
+      {detail ? null : (
+        <ToolbarItem placement="topBarTrailing">
+          <BarButton
+            label="Git, Desktop, Terminal & Files"
+            symbol="arrow.triangle.branch"
+            onPress={props.onTools}
+            testID="workspace-tools"
+            enabled={props.canOpenTools}
+          />
+        </ToolbarItem>
+      )}
+      {props.menuActions.length ? (
+        <ToolbarItem placement="topBarTrailing">
+          <Menu
+            label="More"
+            systemImage="ellipsis"
+            modifiers={[labelStyle("iconOnly")]}
+          >
+            {props.menuActions.map((action) => (
+              <MenuActionButton
+                key={action.id}
+                action={action}
+                onSelect={props.onMenuAction}
+              />
+            ))}
+          </Menu>
+        </ToolbarItem>
+      ) : null}
+    </Toolbar.Content>
+  );
+}
+
 /** UIKit manages adaptive sidebar columns and gestures on iPad. */
 function SplitDrawer(props: DrawerProps): React.JSX.Element {
   const { theme } = useTheme();
-  const { detail } = props;
   return (
     <Host
       style={{ flex: 1 }}
@@ -203,10 +303,12 @@ function SplitDrawer(props: DrawerProps): React.JSX.Element {
         columnVisibility={props.visible ? "all" : "detailOnly"}
         preferredCompactColumn={props.visible ? "sidebar" : "detail"}
         onColumnVisibilityChange={(visibility) => {
-          visibility === "detailOnly" ? props.onClose() : props.onOpen();
+          if (visibility === "detailOnly") props.onClose();
+          else props.onOpen();
         }}
         onPreferredCompactColumnChange={(column) => {
-          column === "sidebar" ? props.onOpen() : props.onClose();
+          if (column === "sidebar") props.onOpen();
+          else props.onClose();
         }}
       >
         <NavigationSplitView.Sidebar>
@@ -226,81 +328,14 @@ function SplitDrawer(props: DrawerProps): React.JSX.Element {
         <NavigationSplitView.Detail>
           <Toolbar
             modifiers={[
-              navigationTitle(detail?.title ?? ""),
+              navigationTitle(props.detail?.title ?? ""),
               navigationBarTitleDisplayMode("inline"),
             ]}
           >
             <RNHostView>
               <View style={{ flex: 1 }}>{props.children}</View>
             </RNHostView>
-            <Toolbar.Content>
-              <ToolbarItem placement="topBarLeading">
-                <SwiftButton
-                  label="Open sidebar"
-                  systemImage="sidebar.left"
-                  onPress={props.onOpen}
-                  testID="main-menu"
-                  modifiers={[labelStyle("iconOnly")]}
-                />
-              </ToolbarItem>
-              {detail ? (
-                <ToolbarItem placement="topBarLeading">
-                  <SwiftButton
-                    label={`Back to ${detail.backTitle}`}
-                    systemImage="chevron.backward"
-                    onPress={detail.onBack}
-                    testID="chat-back"
-                    modifiers={[labelStyle("iconOnly")]}
-                  />
-                </ToolbarItem>
-              ) : null}
-              {/* A subagent page keeps only its overflow menu. */}
-              {detail ? null : (
-                <ToolbarItem placement="topBarTrailing">
-                  <SwiftButton
-                    label="New chat"
-                    systemImage="plus.bubble"
-                    onPress={props.onCreate}
-                    testID="new-chat"
-                    modifiers={[
-                      labelStyle("iconOnly"),
-                      disabled(!props.canCreate),
-                    ]}
-                  />
-                </ToolbarItem>
-              )}
-              {detail ? null : (
-                <ToolbarItem placement="topBarTrailing">
-                  <SwiftButton
-                    label="Git, Desktop, Terminal & Files"
-                    systemImage="arrow.triangle.branch"
-                    onPress={props.onTools}
-                    testID="workspace-tools"
-                    modifiers={[
-                      labelStyle("iconOnly"),
-                      disabled(!props.canOpenTools),
-                    ]}
-                  />
-                </ToolbarItem>
-              )}
-              {props.menuActions.length ? (
-                <ToolbarItem placement="topBarTrailing">
-                  <Menu
-                    label="More"
-                    systemImage="ellipsis"
-                    modifiers={[labelStyle("iconOnly")]}
-                  >
-                    {props.menuActions.map((action) => (
-                      <MenuActionButton
-                        key={action.id}
-                        action={action}
-                        onSelect={props.onMenuAction}
-                      />
-                    ))}
-                  </Menu>
-                </ToolbarItem>
-              ) : null}
-            </Toolbar.Content>
+            <DetailToolbarItems {...props} />
           </Toolbar>
         </NavigationSplitView.Detail>
       </NavigationSplitView>

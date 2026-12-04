@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect } from "react";
 import { BackHandler, StyleSheet, View } from "react-native";
 import {
   ArrowLeft,
@@ -14,27 +14,27 @@ import { NativeScreen } from "./NativeScreen";
 import { NavigationTitle } from "./NavigationTitle";
 import { SlideDrawer } from "./SlideDrawer";
 import { useTheme } from "./theme";
+import { useLatest } from "./useLatest";
 
 /** The sidebar slides in beneath the chat; Back closes it first. */
 export function Drawer(props: DrawerProps): React.JSX.Element {
   const { theme } = useTheme();
   const chrome = [styles.chrome, { backgroundColor: theme.surfaceMuted }];
   const { detail } = props;
-  const latestDetail = useRef(detail);
-  latestDetail.current = detail;
+  const latestDetail = useLatest(detail);
   const inDetail = Boolean(detail);
 
   // System Back leaves a subagent for its parent; an open sidebar closes first.
   useEffect(() => {
     if (!inDetail || props.visible) return;
     const handler = BackHandler.addEventListener("hardwareBackPress", () => {
-      latestDetail.current?.onBack();
+      latestDetail()?.onBack();
       return true;
     });
     return () => {
       handler.remove();
     };
-  }, [inDetail, props.visible]);
+  }, [inDetail, props.visible, latestDetail]);
 
   // An empty menu (offline) is left out.
   const menu = props.menuActions.length ? (
@@ -61,34 +61,7 @@ export function Drawer(props: DrawerProps): React.JSX.Element {
       <NativeScreen
         title=""
         transparentHeader
-        left={
-          detail ? (
-            // Back and title share one floating bar, so the title stays legible
-            // above the transcript scrolling beneath the transparent header.
-            <View style={[chrome, styles.detailBar]}>
-              <IconButton
-                label={`Back to ${detail.backTitle}`}
-                icon={<ArrowLeft color={theme.text} size={22} />}
-                onPress={detail.onBack}
-                testID="chat-back"
-              />
-              <NavigationTitle
-                title={detail.title}
-                subtitle={detail.subtitle}
-                testID="chat-detail-title"
-              />
-            </View>
-          ) : (
-            <View style={chrome}>
-              <IconButton
-                label="Open sidebar"
-                icon={<Menu color={theme.text} size={22} />}
-                onPress={props.onOpen}
-                testID="main-menu"
-              />
-            </View>
-          )
-        }
+        left={<LeadingBar {...props} />}
         right={
           // A subagent page keeps only its overflow menu, like a pushed detail view.
           detail ? (
@@ -117,6 +90,41 @@ export function Drawer(props: DrawerProps): React.JSX.Element {
         {props.children}
       </NativeScreen>
     </SlideDrawer>
+  );
+}
+
+/** Back and title of a subagent, or the sidebar button. */
+function LeadingBar(props: DrawerProps): React.JSX.Element {
+  const { theme } = useTheme();
+  const chrome = [styles.chrome, { backgroundColor: theme.surfaceMuted }];
+  const { detail } = props;
+  if (detail)
+    return (
+      // Back and title share one floating bar, so the title stays legible
+      // above the transcript scrolling beneath the transparent header.
+      <View style={[chrome, styles.detailBar]}>
+        <IconButton
+          label={`Back to ${detail.backTitle}`}
+          icon={<ArrowLeft color={theme.text} size={22} />}
+          onPress={detail.onBack}
+          testID="chat-back"
+        />
+        <NavigationTitle
+          title={detail.title}
+          subtitle={detail.subtitle}
+          testID="chat-detail-title"
+        />
+      </View>
+    );
+  return (
+    <View style={chrome}>
+      <IconButton
+        label="Open sidebar"
+        icon={<Menu color={theme.text} size={22} />}
+        onPress={props.onOpen}
+        testID="main-menu"
+      />
+    </View>
   );
 }
 
