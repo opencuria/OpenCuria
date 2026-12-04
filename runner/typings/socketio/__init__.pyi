@@ -2,12 +2,26 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from typing import Any, TypeVar, overload
+from typing import Any, TypedDict, TypeVar, overload
+
+from typing_extensions import Unpack
 
 from . import exceptions as exceptions
 from . import packet as packet
 
 _H = TypeVar("_H", bound=Callable[..., Any])
+
+# Typing only: the keyword options of AsyncClient.connect (python-socketio's
+# reconnect loop passes them by keyword too).
+class ConnectOptions(TypedDict, total=False):
+    headers: dict[str, str]
+    auth: dict[str, str] | Callable[..., Any] | None
+    transports: list[str] | None
+    namespaces: list[str] | str | None
+    socketio_path: str
+    wait: bool
+    wait_timeout: float
+    retry: bool
 
 class AsyncClient:
     connected: bool
@@ -33,18 +47,7 @@ class AsyncClient:
         handle_sigint: bool = True,
         **kwargs: object,
     ) -> None: ...
-    async def connect(
-        self,
-        url: str,
-        headers: dict[str, str] = ...,
-        auth: dict[str, str] | Callable[..., Any] | None = None,
-        transports: list[str] | None = None,
-        namespaces: list[str] | str | None = None,
-        socketio_path: str = "socket.io",
-        wait: bool = True,
-        wait_timeout: float = 1,
-        retry: bool = False,
-    ) -> None: ...
+    async def connect(self, url: str, **options: Unpack[ConnectOptions]) -> None: ...
     async def wait(self) -> None: ...
     async def emit(
         self,

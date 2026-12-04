@@ -10,7 +10,7 @@ from typing import Any, TypeVar
 import aiohttp
 import socketio
 import structlog
-from typing_extensions import override
+from typing_extensions import Unpack, override
 
 from src.config import RunnerSettings
 from src.generated import realtime_runner as protocol
@@ -67,30 +67,11 @@ class ReconnectingAsyncClient(socketio.AsyncClient):
 
     @override
     async def connect(
-        self,
-        url: str,
-        headers: dict[str, str] | None = None,
-        auth: dict[str, str] | Callable[..., object] | None = None,
-        transports: list[str] | None = None,
-        namespaces: list[str] | str | None = None,
-        socketio_path: str = "socket.io",
-        wait: bool = True,
-        wait_timeout: float = 1,
-        retry: bool = False,
+        self, url: str, **options: Unpack[socketio.ConnectOptions]
     ) -> None:
         """Connect, reporting transport failures as ``ConnectionError``."""
         try:
-            await super().connect(
-                url,
-                headers=headers or {},
-                auth=auth,
-                transports=transports,
-                namespaces=namespaces,
-                socketio_path=socketio_path,
-                wait=wait,
-                wait_timeout=wait_timeout,
-                retry=retry,
-            )
+            await super().connect(url, **options)
         except (asyncio.TimeoutError, aiohttp.ClientError, OSError) as exc:
             raise socketio.exceptions.ConnectionError(
                 f"Connection error: {type(exc).__name__}"
