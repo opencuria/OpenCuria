@@ -1,11 +1,13 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { Credential } from "@opencuria/client/types/credentials";
 import { Alert, Linking } from "react-native";
 import type {
   NativeFormRow,
   NativeFormSection,
 } from "../../../ui/NativeForm.types";
+import type { NativeSymbol } from "../../../ui/controls.types";
 import { showToast } from "../../../ui/toast";
-import { useResource } from "../../resources";
 import { errorMessage } from "../../../state/errors";
 import { route } from "../../routes";
 import { loadFailure } from "../../sections";
@@ -24,68 +26,35 @@ import {
   oauthStatus,
 } from "./credentials";
 import { formatDate } from "../../format";
-import { CREDENTIALS } from "./resources";
+import { useCredentials } from "./resources";
 
 export const BROWSER_HANDOFF_NOTE =
   "Finish connecting in your browser. You need to be signed in to OpenCuria there; this list updates when you return.";
 
-/**
- * One credential: its service and target, renaming or replacing its value
- * for those who manage it, OAuth reconnection in the browser, and deletion.
- */
-export function CredentialPage({
-  credentialId,
-}: {
-  credentialId: string;
-}): React.JSX.Element {
-  const { client, resources, user, isAdmin, serverUrl } = useSettings();
+/** A credential action: its id while busy, the toasts and whether to leave. */
+interface CredentialAction {
+  id: string;
+  action: () => Promise<void>;
+  success: string;
+  failure: string;
+  leave?: boolean;
+}
+
+/** Runs one credential action at a time and reloads the list afterwards. */
+function useCredentialActions(reload: () => Promise<void>) {
   const navigation = useSettingsNavigation();
-  const credentials = useResource(resources, CREDENTIALS, () =>
-    client.credentials.list(),
-  );
-  useForegroundReload(credentials.reload);
-  const credential = credentials.data?.find(
-    (entry) => entry.id === credentialId,
-  );
-  const [name, setName] = useState<string | null>(null);
-  const [value, setValue] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-  useEffect(() => {
-    if (credential && name === null) setName(credential.name);
-  }, [credential, name]);
-
-  if (!credential)
-    return (
-      <SettingsPage
-        title="Credential"
-        sections={[]}
-        loading={!credentials.data && !credentials.error}
-        empty={
-          loadFailure("credential", credentials) ?? {
-            title: "Credential unavailable",
-            description: "This credential no longer exists.",
-            symbol: "exclamationmark.triangle",
-          }
-        }
-        testID="settings-credential"
-      />
-    );
-
-  const manageable = canManageCredential(credential, user.id, isAdmin);
-  const oauth = credential.credential_type === "mcp_oauth";
-  const update = credentialUpdate(credential, name ?? credential.name, value);
-
-  const run = async (
-    id: string,
-    action: () => Promise<void>,
-    success: string,
-    failure: string,
-    leave = false,
-  ) => {
+  const run = async ({
+    id,
+    action,
+    success,
+    failure,
+    leave,
+  }: CredentialAction) => {
     setBusy(id);
     try {
       await action();
-      await credentials.reload();
+      await reload();
       showToast({ title: success, tone: "success" });
       if (leave) navigation.pop();
     } catch (cause) {
@@ -98,34 +67,38 @@ export function CredentialPage({
       setBusy(null);
     }
   };
-
-  const save = () => {
-    if (!update) return;
-    void run(
-      "save",
-      async () => {
-        await client.credentials.update(credential.id, update);
-        setValue("");
-        setName(null);
-      },
-      "Credential updated",
-      "Update failed",
-    );
-  };
-
-  const confirm = (
-    title: string,
-    message: string,
-    button: string,
-    action: () => void,
+  /** Asks before running a destructive action. */
+  const confirmed = (
+    prompt: { title: string; message: string; button: string },
+    action: CredentialAction,
   ) => {
-    Alert.alert(title, message, [
+    Alert.alert(prompt.title, prompt.message, [
       { text: "Cancel", style: "cancel" },
-      { text: button, style: "destructive", onPress: action },
+      {
+        text: prompt.button,
+        style: "destructive",
+        onPress: () => {
+          void run(action);
+        },
+      },
     ]);
   };
+  return { busy, run, confirmed };
+}
 
-  const details: NativeFormRow[] = [
+type CredentialActions = ReturnType<typeof useCredentialActions>;
+
+function monospaceValue(
+  id: string,
+  label: string,
+  value: string | null,
+): NativeFormRow[] {
+  return value ? [{ kind: "value", id, label, value, monospace: true }] : [];
+}
+
+function detailRows(credential: Credential): NativeFormRow[] {
+  const status = oauthStatus(credential);
+  return [
     {
       kind: "value",
       id: "service",
@@ -138,36 +111,16 @@ export function CredentialPage({
       label: "Type",
       value: `${credentialTypeLabel(credential.credential_type)} · ${credentialScopeLabel(credential)}`,
     },
-    ...(credential.env_var_name
-      ? [
-          {
-            kind: "value" as const,
-            id: "env",
-            label: "Environment variable",
-            value: credential.env_var_name,
-            monospace: true,
-          },
-        ]
-      : []),
-    ...(credential.target_path
-      ? [
-          {
-            kind: "value" as const,
-            id: "path",
-            label: "Target path",
-            value: credential.target_path,
-            monospace: true,
-          },
-        ]
-      : []),
-    ...(oauth
+    ...monospaceValue("env", "Environment variable", credential.env_var_name),
+    ...monospaceValue("path", "Target path", credential.target_path),
+    ...(credential.credential_type === "mcp_oauth"
       ? [
           {
             kind: "value" as const,
             id: "oauth",
             label: "Connection",
-            value: oauthStatus(credential).label,
-            tone: oauthStatus(credential).tone,
+            value: status.label,
+            tone: status.tone,
           },
         ]
       : []),
@@ -178,158 +131,240 @@ export function CredentialPage({
       value: formatDate(credential.created_at),
     },
   ];
+}
 
-  const valueRow: NativeFormRow | null =
-    manageable && acceptsValue(credential.credential_type)
-      ? credential.credential_type === "file"
-        ? {
-            kind: "text",
-            id: "value",
-            label: "New value",
-            placeholder: "Leave empty to keep current file contents",
-            multiline: true,
-            monospace: true,
-            lines: [4, 10],
-            value,
-            onChange: setValue,
-          }
-        : {
-            kind: "text",
-            id: "value",
-            label: "New value",
-            placeholder: "Leave empty to keep current value",
-            secure: true,
-            value,
-            onChange: setValue,
-          }
-      : null;
+/** The field replacing a stored value: a file's contents or a secret. */
+function valueRow(
+  credential: Credential,
+  value: string,
+  setValue: (value: string) => void,
+): NativeFormRow | null {
+  if (!acceptsValue(credential.credential_type)) return null;
+  const common = {
+    kind: "text",
+    id: "value",
+    label: "New value",
+    value,
+    onChange: setValue,
+  } as const;
+  return credential.credential_type === "file"
+    ? {
+        ...common,
+        placeholder: "Leave empty to keep current file contents",
+        multiline: true,
+        monospace: true,
+        lines: [4, 10],
+      }
+    : {
+        ...common,
+        placeholder: "Leave empty to keep current value",
+        secure: true,
+      };
+}
 
-  const allSections: NativeFormSection[] = [
-    { id: "details", rows: details },
-    ...(manageable
-      ? [
-          {
-            id: "edit",
-            title: "Edit",
-            footer: valueRow
-              ? "Only fill in a new value to replace the stored one."
-              : undefined,
-            rows: [
-              {
-                kind: "text" as const,
-                id: "name",
-                label: "Name",
-                placeholder: "Credential name",
-                value: name ?? credential.name,
-                onChange: setName,
-              },
-              ...(valueRow ? [valueRow] : []),
-            ],
-          },
-        ]
-      : []),
-    {
-      id: "actions",
-      footer:
-        manageable && oauth && canReconnect(credential)
-          ? BROWSER_HANDOFF_NOTE
-          : undefined,
-      rows: [
-        ...(credential.has_public_key
-          ? [
-              {
-                kind: "link" as const,
-                id: "public-key",
-                title: "Public key",
-                symbol: "key" as const,
-                route: route("credential-public-key", credential.id),
-              },
-            ]
-          : []),
-        ...(manageable && canReconnect(credential)
-          ? [
-              {
-                kind: "button" as const,
-                id: "reconnect",
-                title: "Reconnect in browser",
-                symbol: "arrow.up.right.square" as const,
-                onPress: () =>
-                  void Linking.openURL(
-                    oauthHandoffUrl(serverUrl, { credentialId: credential.id }),
-                  ),
-              },
-            ]
-          : []),
-      ],
+/** What the edit section shows and changes. */
+interface CredentialEdit {
+  name: string;
+  setName: (name: string) => void;
+  value: string;
+  setValue: (value: string) => void;
+}
+
+function editSection(
+  credential: Credential,
+  edit: CredentialEdit,
+): NativeFormSection {
+  const replace = valueRow(credential, edit.value, edit.setValue);
+  return {
+    id: "edit",
+    title: "Edit",
+    footer: replace
+      ? "Only fill in a new value to replace the stored one."
+      : undefined,
+    rows: [
+      {
+        kind: "text",
+        id: "name",
+        label: "Name",
+        placeholder: "Credential name",
+        value: edit.name,
+        onChange: edit.setName,
+      },
+      ...(replace ? [replace] : []),
+    ],
+  };
+}
+
+function linkSection(
+  credential: Credential,
+  manageable: boolean,
+  serverUrl: string,
+): NativeFormSection {
+  const reconnect = manageable && canReconnect(credential);
+  return {
+    id: "actions",
+    footer:
+      reconnect && credential.credential_type === "mcp_oauth"
+        ? BROWSER_HANDOFF_NOTE
+        : undefined,
+    rows: [
+      ...(credential.has_public_key
+        ? [
+            {
+              kind: "link" as const,
+              id: "public-key",
+              title: "Public key",
+              symbol: "key" as const,
+              route: route("credential-public-key", credential.id),
+            },
+          ]
+        : []),
+      ...(reconnect
+        ? [
+            {
+              kind: "button" as const,
+              id: "reconnect",
+              title: "Reconnect in browser",
+              symbol: "arrow.up.right.square" as const,
+              onPress: () =>
+                void Linking.openURL(
+                  oauthHandoffUrl(serverUrl, { credentialId: credential.id }),
+                ),
+            },
+          ]
+        : []),
+    ],
+  };
+}
+
+/** Disconnecting and deleting, for those who manage the credential. */
+function dangerRows(
+  credential: Credential,
+  client: OpenCuriaClient,
+  { busy, confirmed }: CredentialActions,
+): NativeFormRow[] {
+  const button = (id: string, title: string, symbol: NativeSymbol) => ({
+    kind: "button" as const,
+    id,
+    title,
+    symbol,
+    destructive: true,
+    busy: busy === id,
+    disabled: Boolean(busy),
+  });
+  const disconnect = {
+    ...button("disconnect", "Disconnect", "powerplug"),
+    onPress: () => {
+      confirmed(
+        {
+          title: `Disconnect ${credential.name}?`,
+          message:
+            "This removes the provider connection. Workspace associations are preserved.",
+          button: "Disconnect",
+        },
+        {
+          id: "disconnect",
+          action: () => client.credentials.disconnectOAuth(credential.id),
+          success: "OAuth disconnected",
+          failure: "Disconnect failed",
+        },
+      );
     },
+  };
+  const remove = {
+    ...button("delete", "Delete credential", "trash"),
+    onPress: () => {
+      confirmed(
+        {
+          title: `Delete ${credential.name}?`,
+          message:
+            "Deletion may be blocked while a workspace or required plugin depends on this credential.",
+          button: "Delete",
+        },
+        {
+          id: "delete",
+          action: () => client.credentials.delete(credential.id),
+          success: "Credential deleted",
+          failure: "Deletion failed",
+          leave: true,
+        },
+      );
+    },
+  };
+  return canDisconnect(credential) ? [disconnect, remove] : [remove];
+}
+
+const CREDENTIAL_PAGE = { testID: "settings-credential" } as const;
+
+/**
+ * One credential: its service and target, renaming or replacing its value
+ * for those who manage it, OAuth reconnection in the browser, and deletion.
+ */
+export function CredentialPage({
+  credentialId,
+}: {
+  credentialId: string;
+}): React.JSX.Element {
+  const { client, user, isAdmin, serverUrl } = useSettings();
+  const credentials = useCredentials();
+  useForegroundReload(credentials.reload);
+  const actions = useCredentialActions(credentials.reload);
+  // The stored name until the user edits it.
+  const [editedName, setName] = useState<string | null>(null);
+  const [value, setValue] = useState("");
+  const credential = credentials.data?.find(
+    (entry) => entry.id === credentialId,
+  );
+
+  if (!credential)
+    return (
+      <SettingsPage
+        {...CREDENTIAL_PAGE}
+        title="Credential"
+        sections={[]}
+        loading={!credentials.data && !credentials.error}
+        empty={
+          loadFailure("credential", credentials) ?? {
+            title: "Credential unavailable",
+            description: "This credential no longer exists.",
+            symbol: "exclamationmark.triangle",
+          }
+        }
+      />
+    );
+
+  const manageable = canManageCredential(credential, user.id, isAdmin);
+  const name = editedName ?? credential.name;
+  const update = credentialUpdate(credential, name, value);
+  const save = () => {
+    if (!update) return;
+    void actions.run({
+      id: "save",
+      action: async () => {
+        await client.credentials.update(credential.id, update);
+        setValue("");
+        setName(null);
+      },
+      success: "Credential updated",
+      failure: "Update failed",
+    });
+  };
+  const sections: NativeFormSection[] = [
+    { id: "details", rows: detailRows(credential) },
+    ...(manageable
+      ? [editSection(credential, { name, setName, value, setValue })]
+      : []),
+    linkSection(credential, manageable, serverUrl),
     // Destructive actions stand alone, last.
     {
       id: "danger",
-      rows: [
-        ...(manageable && canDisconnect(credential)
-          ? [
-              {
-                kind: "button" as const,
-                id: "disconnect",
-                title: "Disconnect",
-                symbol: "powerplug" as const,
-                destructive: true,
-                busy: busy === "disconnect",
-                disabled: Boolean(busy),
-                onPress: () => {
-                  confirm(
-                    `Disconnect ${credential.name}?`,
-                    "This removes the provider connection. Workspace associations are preserved.",
-                    "Disconnect",
-                    () =>
-                      void run(
-                        "disconnect",
-                        () => client.credentials.disconnectOAuth(credential.id),
-                        "OAuth disconnected",
-                        "Disconnect failed",
-                      ),
-                  );
-                },
-              },
-            ]
-          : []),
-        ...(manageable
-          ? [
-              {
-                kind: "button" as const,
-                id: "delete",
-                title: "Delete credential",
-                symbol: "trash" as const,
-                destructive: true,
-                busy: busy === "delete",
-                disabled: Boolean(busy),
-                onPress: () => {
-                  confirm(
-                    `Delete ${credential.name}?`,
-                    "Deletion may be blocked while a workspace or required plugin depends on this credential.",
-                    "Delete",
-                    () =>
-                      void run(
-                        "delete",
-                        () => client.credentials.delete(credential.id),
-                        "Credential deleted",
-                        "Deletion failed",
-                        true,
-                      ),
-                  );
-                },
-              },
-            ]
-          : []),
-      ],
+      rows: manageable ? dangerRows(credential, client, actions) : [],
     },
-  ];
-  const sections = allSections.filter(
-    (section) => section.rows.length || section.footer,
-  );
+  ].filter((section) => section.rows.length || section.footer);
 
   return (
     <SettingsPage
+      {...CREDENTIAL_PAGE}
       title={credential.name}
       sections={sections}
       primaryAction={
@@ -337,13 +372,12 @@ export function CredentialPage({
           ? {
               title: "Save",
               onPress: save,
-              busy: busy === "save",
-              disabled: !update || Boolean(busy),
+              busy: actions.busy === "save",
+              disabled: !update || Boolean(actions.busy),
               testID: "save-credential",
             }
           : undefined
       }
-      testID="settings-credential"
     />
   );
 }

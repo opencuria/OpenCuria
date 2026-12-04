@@ -1,79 +1,140 @@
 import React, { useState } from "react";
 import { Linking } from "react-native";
-import type { NativeFormSection } from "../../../ui/NativeForm.types";
+import type { CredentialService } from "@opencuria/chat-core/plugins";
+import type {
+  NativeFormRow,
+  NativeFormSection,
+} from "../../../ui/NativeForm.types";
 import { showToast } from "../../../ui/toast";
-import { useResource } from "../../resources";
 import { errorMessage } from "../../../state/errors";
 import { loadFailure } from "../../sections";
-import { useSettings, useSettingsNavigation } from "../../SettingsContext";
+import {
+  useSettings,
+  useSettingsNavigation,
+  type SettingsChoice,
+} from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { BROWSER_HANDOFF_NOTE } from "./CredentialPage";
 import { oauthHandoffUrl, serviceUnavailableReason } from "./credentials";
 import { serviceTypeLabel } from "./credentialServices";
-import { ACTIVE_SERVICES, CREDENTIALS, loadServices } from "./resources";
+import { useActiveServices, useCredentials } from "./resources";
 
-/**
- * Adds a credential for an active service: a value for environment and
- * file credentials, a generated key pair for SSH, and a browser handoff
- * for MCP OAuth, whose flow the server binds to a browser session.
- */
-export function NewCredentialPage({
-  serviceId: initialServiceId,
-}: {
-  /** A service chosen beforehand, e.g. from a plugin's requirements. */
-  serviceId?: string | undefined;
-}): React.JSX.Element {
-  const { client, resources, isAdmin, serverUrl } = useSettings();
-  const navigation = useSettingsNavigation();
-  const services = useResource(resources, ACTIVE_SERVICES, () =>
-    loadServices(client),
-  );
-  const credentials = useResource(resources, CREDENTIALS, () =>
-    client.credentials.list(),
-  );
-  const [serviceId, setServiceId] = useState(initialServiceId ?? "");
-  const [name, setName] = useState("");
-  const [value, setValue] = useState("");
-  const [shared, setShared] = useState(false);
-  const [busy, setBusy] = useState(false);
+const NO_SERVICES = "No active services. Ask an admin to add or activate one.";
 
-  const active = (services.data ?? []).filter((service) => service.is_active);
-  const service = (services.data ?? []).find((entry) => entry.id === serviceId);
-  const unavailable =
-    serviceId && services.data ? serviceUnavailableReason(service) : null;
-  const usable = service && !unavailable ? service : undefined;
-  const type = usable?.credential_type;
-  const needsValue = type === "env" || type === "file";
-  const valid = Boolean(usable) && (!needsValue || Boolean(value.trim()));
+interface CredentialDraft {
+  serviceId: string;
+  name: string;
+  value: string;
+  shared: boolean;
+}
 
-  const choose = () => {
-    navigation.choose({
-      title: "Service",
-      value: serviceId,
-      emptyText: "No active services. Ask an admin to add or activate one.",
-      groups: [
+/** The value field of a service type: file contents or a secret; none otherwise. */
+function valueRows(
+  service: CredentialService,
+  value: string,
+  setValue: (value: string) => void,
+): NativeFormRow[] {
+  const common = {
+    kind: "text",
+    id: "value",
+    value,
+    onChange: setValue,
+  } as const;
+  switch (service.credential_type) {
+    case "file":
+      return [
         {
-          options: active.map((entry) => ({
-            value: entry.id,
-            label: entry.name,
-            subtitle: serviceTypeLabel(entry.credential_type),
-          })),
+          ...common,
+          label: "Contents",
+          placeholder: `Contents for ${service.target_path}`,
+          multiline: true,
+          monospace: true,
+          lines: [4, 10],
+        },
+      ];
+    case "env":
+      return [
+        {
+          ...common,
+          label: "Value",
+          placeholder: `Value for ${service.env_var_name}`,
+          secure: true,
+        },
+      ];
+    default:
+      return [];
+  }
+}
+
+function credentialFooter(service: CredentialService): string {
+  switch (service.credential_type) {
+    case "ssh_key":
+      return "An Ed25519 SSH key pair is generated automatically.";
+    case "file":
+      return `Written to ${service.target_path}. Encrypted and never shown again.`;
+    default:
+      return "Encrypted and never shown again.";
+  }
+}
+
+/** Name, value and (admins) sharing of a credential for a usable service. */
+function credentialSections(
+  service: CredentialService,
+  draft: CredentialDraft,
+  edit: (next: Partial<CredentialDraft>) => void,
+  isAdmin: boolean,
+): NativeFormSection[] {
+  if (service.credential_type === "mcp_oauth")
+    return [{ id: "oauth", footer: BROWSER_HANDOFF_NOTE, rows: [] }];
+  const credential: NativeFormSection = {
+    id: "credential",
+    footer: credentialFooter(service),
+    rows: [
+      {
+        kind: "text",
+        id: "name",
+        label: "Name (optional)",
+        placeholder: `${service.name} Credential`,
+        value: draft.name,
+        onChange: (name) => {
+          edit({ name });
+        },
+      },
+      ...valueRows(service, draft.value, (value) => {
+        edit({ value });
+      }),
+    ],
+  };
+  if (!isAdmin) return [credential];
+  return [
+    credential,
+    {
+      id: "scope",
+      rows: [
+        {
+          kind: "toggle",
+          id: "shared",
+          label: "Share with entire organization",
+          value: draft.shared,
+          onChange: (shared) => {
+            edit({ shared });
+          },
         },
       ],
-      onSelect: (id) => {
-        setServiceId(id);
-        setName("");
-        setValue("");
-        setShared(false);
-      },
-    });
-  };
+    },
+  ];
+}
 
-  const save = async () => {
-    if (!usable || !valid) return;
-    if (type === "mcp_oauth") {
+/** Creates the credential, or hands an OAuth service over to the browser. */
+function useAddCredential() {
+  const { client, isAdmin, serverUrl } = useSettings();
+  const navigation = useSettingsNavigation();
+  const credentials = useCredentials();
+  const [busy, setBusy] = useState(false);
+  const add = async (service: CredentialService, draft: CredentialDraft) => {
+    if (service.credential_type === "mcp_oauth") {
       await Linking.openURL(
-        oauthHandoffUrl(serverUrl, { serviceId: usable.id }),
+        oauthHandoffUrl(serverUrl, { serviceId: service.id }),
       );
       navigation.pop();
       return;
@@ -81,10 +142,12 @@ export function NewCredentialPage({
     setBusy(true);
     try {
       await client.credentials.create({
-        service_id: usable.id,
-        ...(name.trim() ? { name: name.trim() } : {}),
-        ...(type === "ssh_key" ? {} : { value }),
-        organization_credential: isAdmin && shared,
+        service_id: service.id,
+        ...(draft.name.trim() ? { name: draft.name.trim() } : {}),
+        ...(service.credential_type === "ssh_key"
+          ? {}
+          : { value: draft.value }),
+        organization_credential: isAdmin && draft.shared,
       });
       await credentials.reload();
       showToast({ title: "Credential created", tone: "success" });
@@ -99,97 +162,129 @@ export function NewCredentialPage({
       setBusy(false);
     }
   };
+  return { busy, add };
+}
 
+/** The list of active services to pick from. */
+function serviceChoice(
+  active: CredentialService[],
+  value: string,
+  onSelect: (serviceId: string) => void,
+): SettingsChoice {
+  return {
+    title: "Service",
+    value,
+    emptyText: NO_SERVICES,
+    groups: [
+      {
+        options: active.map((entry) => ({
+          value: entry.id,
+          label: entry.name,
+          subtitle: serviceTypeLabel(entry.credential_type),
+        })),
+      },
+    ],
+    onSelect,
+  };
+}
+
+/** The chosen service; why it cannot be used, in red, or that none is active. */
+function serviceSection(
+  service: CredentialService | undefined,
+  unavailable: string | null,
+  anyActive: boolean,
+  choose: () => void,
+): NativeFormSection {
+  return {
+    id: "service",
+    footer: unavailable ?? (anyActive ? undefined : NO_SERVICES),
+    footerTone: unavailable ? "danger" : "muted",
+    rows: [
+      {
+        kind: "value",
+        id: "service",
+        testID: "credential-service",
+        label: "Service",
+        value: service?.name ?? "Choose",
+        onPress: choose,
+      },
+    ],
+  };
+}
+
+/** The chosen service if it can take new credentials, and why not otherwise. */
+function chosenService(
+  services: CredentialService[] | undefined,
+  serviceId: string,
+) {
+  const service = services?.find((entry) => entry.id === serviceId);
+  const unavailable =
+    serviceId && services ? serviceUnavailableReason(service) : null;
+  return { service, unavailable, usable: unavailable ? undefined : service };
+}
+
+function isComplete(
+  usable: CredentialService | undefined,
+  value: string,
+): boolean {
+  if (!usable) return false;
+  const type = usable.credential_type;
+  return (type !== "env" && type !== "file") || Boolean(value.trim());
+}
+
+/** The draft of a new credential and the chosen service it refers to. */
+function useCredentialDraft(
+  initialServiceId: string | undefined,
+  services: CredentialService[] | undefined,
+) {
+  const [draft, setDraft] = useState<CredentialDraft>({
+    serviceId: initialServiceId ?? "",
+    name: "",
+    value: "",
+    shared: false,
+  });
+  const edit = (next: Partial<CredentialDraft>) => {
+    setDraft((current) => ({ ...current, ...next }));
+  };
+  /** Another service starts a new draft. */
+  const pick = (serviceId: string) => {
+    setDraft({ serviceId, name: "", value: "", shared: false });
+  };
+  const chosen = chosenService(services, draft.serviceId);
+  return {
+    draft,
+    edit,
+    pick,
+    ...chosen,
+    valid: isComplete(chosen.usable, draft.value),
+  };
+}
+
+/**
+ * Adds a credential for an active service: a value for environment and
+ * file credentials, a generated key pair for SSH, and a browser handoff
+ * for MCP OAuth, whose flow the server binds to a browser session.
+ */
+export function NewCredentialPage({
+  serviceId: initialServiceId,
+}: {
+  /** A service chosen beforehand, e.g. from a plugin's requirements. */
+  serviceId?: string | undefined;
+}): React.JSX.Element {
+  const { isAdmin } = useSettings();
+  const navigation = useSettingsNavigation();
+  const services = useActiveServices();
+  const { draft, edit, pick, service, unavailable, usable, valid } =
+    useCredentialDraft(initialServiceId, services.data);
+  const { busy, add } = useAddCredential();
+  const active = (services.data ?? []).filter((entry) => entry.is_active);
+  const choose = () => {
+    navigation.choose(serviceChoice(active, draft.serviceId, pick));
+  };
   const sections: NativeFormSection[] = services.data
     ? [
-        {
-          id: "service",
-          footer:
-            unavailable ??
-            (active.length
-              ? undefined
-              : "No active services. Ask an admin to add or activate one."),
-          footerTone: unavailable ? "danger" : "muted",
-          rows: [
-            {
-              kind: "value",
-              id: "service",
-              testID: "credential-service",
-              label: "Service",
-              value: service?.name ?? "Choose",
-              onPress: choose,
-            },
-          ],
-        },
-        ...(usable && type === "mcp_oauth"
-          ? [{ id: "oauth", footer: BROWSER_HANDOFF_NOTE, rows: [] }]
-          : []),
-        ...(usable && type !== "mcp_oauth"
-          ? [
-              {
-                id: "credential",
-                footer:
-                  type === "ssh_key"
-                    ? "An Ed25519 SSH key pair is generated automatically."
-                    : type === "file"
-                      ? `Written to ${usable.target_path}. Encrypted and never shown again.`
-                      : "Encrypted and never shown again.",
-                rows: [
-                  {
-                    kind: "text" as const,
-                    id: "name",
-                    label: "Name (optional)",
-                    placeholder: `${usable.name} Credential`,
-                    value: name,
-                    onChange: setName,
-                  },
-                  ...(type === "file"
-                    ? [
-                        {
-                          kind: "text" as const,
-                          id: "value",
-                          label: "Contents",
-                          placeholder: `Contents for ${usable.target_path}`,
-                          multiline: true,
-                          monospace: true,
-                          lines: [4, 10] as [number, number],
-                          value,
-                          onChange: setValue,
-                        },
-                      ]
-                    : type === "env"
-                      ? [
-                          {
-                            kind: "text" as const,
-                            id: "value",
-                            label: "Value",
-                            placeholder: `Value for ${usable.env_var_name}`,
-                            secure: true,
-                            value,
-                            onChange: setValue,
-                          },
-                        ]
-                      : []),
-                ],
-              },
-            ]
-          : []),
-        ...(usable && isAdmin && type !== "mcp_oauth"
-          ? [
-              {
-                id: "scope",
-                rows: [
-                  {
-                    kind: "toggle" as const,
-                    id: "shared",
-                    label: "Share with entire organization",
-                    value: shared,
-                    onChange: setShared,
-                  },
-                ],
-              },
-            ]
-          : []),
+        serviceSection(service, unavailable, active.length > 0, choose),
+        ...(usable ? credentialSections(usable, draft, edit, isAdmin) : []),
       ]
     : [];
 
@@ -198,12 +293,12 @@ export function NewCredentialPage({
       title="New credential"
       sections={sections}
       loading={!services.data && !services.error}
-      empty={
-        services.data ? undefined : loadFailure("credential services", services)
-      }
+      empty={loadFailure("credential services", services)}
       primaryAction={{
-        title: type === "mcp_oauth" ? "Continue" : "Add",
-        onPress: () => void save(),
+        title: usable?.credential_type === "mcp_oauth" ? "Continue" : "Add",
+        onPress: () => {
+          if (usable && valid) void add(usable, draft);
+        },
         busy,
         disabled: !valid || busy,
         testID: "save-new-credential",

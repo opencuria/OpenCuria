@@ -25,9 +25,9 @@ import {
   REMOVED,
   removeSection,
   useDraftErrors,
-  useServices,
   useUsableCredentials,
 } from "./pluginEntryParts";
+import { useActiveServices } from "./resources";
 
 /** Credentials the plugin needs besides its secret variables. */
 export function PluginRequirementsPage({
@@ -36,7 +36,7 @@ export function PluginRequirementsPage({
   draftKey: string;
 }): React.JSX.Element {
   const navigation = useSettingsNavigation();
-  const services = useServices();
+  const services = useActiveServices();
   const { draft, update } = usePluginDraft(draftKey);
   const errors = useDraftErrors(draft?.form);
   if (!draft)
@@ -123,7 +123,7 @@ export function PluginRequirementPage({
 }): React.JSX.Element {
   const { organizationId } = useSettings();
   const navigation = useSettingsNavigation();
-  const services = useServices();
+  const services = useActiveServices();
   const { draft, update } = usePluginDraft(draftKey);
   const usable = useUsableCredentials(draft?.form.scope);
   const errors = useDraftErrors(draft?.form);

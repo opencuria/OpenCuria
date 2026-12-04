@@ -51,8 +51,9 @@ export function permissionSections(
             label: permission.value,
             subtitle: permission.description,
             value: form.selected.includes(permission.value),
+            // The last selected permission stays: none would grant all.
             disabled:
-              options.disabled ||
+              options.disabled === true ||
               (form.selected.length === 1 &&
                 form.selected[0] === permission.value),
             onChange: (on: boolean) => {

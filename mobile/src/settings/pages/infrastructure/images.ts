@@ -34,7 +34,7 @@ const UNDELETABLE = new Set([
 ]);
 
 /** Whether a version is being captured or built. */
-export function isVersionBusy(version: Pick<ImageInstance, "status">): boolean {
+function isVersionBusy(version: Pick<ImageInstance, "status">): boolean {
   return BUSY.has(version.status);
 }
 
@@ -44,7 +44,7 @@ export function versionName(version: Pick<ImageInstance, "version">): string {
 }
 
 /** "v3 · Latest", "v2 · Removed when unused" or "v4 · Capturing…". */
-export function versionTitle(version: ImageInstance): string {
+function versionTitle(version: ImageInstance): string {
   const label = isVersionBusy(version)
     ? version.status === "building"
       ? "Building…"
@@ -57,7 +57,7 @@ export function versionTitle(version: ImageInstance): string {
  * "Installed Playwright · Nov 4, 2026 · 2.1 GiB · Used by 2 workspaces".
  * Which workspaces use a version stays private to their owners.
  */
-export function versionSubtitle(version: ImageInstance): string {
+function versionSubtitle(version: ImageInstance): string {
   const used = version.workspace_count
     ? `Used by ${count(version.workspace_count, "workspace")}`
     : "";

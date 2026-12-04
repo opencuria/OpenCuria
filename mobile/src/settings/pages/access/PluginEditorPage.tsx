@@ -27,12 +27,7 @@ import { route } from "../../routes";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { mcpFormSubtitle } from "./plugins";
-import {
-  ACTIVE_SERVICES,
-  CREDENTIALS,
-  PLUGINS,
-  loadServices,
-} from "./resources";
+import { CREDENTIALS, PLUGINS, useActiveServices } from "./resources";
 import { usePluginDraft } from "./usePluginDraft";
 
 /**
@@ -48,9 +43,7 @@ export function PluginEditorPage({
   const { client, resources, isAdmin, refreshWorkspaces } = useSettings();
   const navigation = useSettingsNavigation();
   const { draft, update } = usePluginDraft(draftKey);
-  const services = useResource(resources, ACTIVE_SERVICES, () =>
-    loadServices(client),
-  );
+  const services = useActiveServices();
   const plugins = useResource(resources, PLUGINS, () => client.plugins.list());
   const [busy, setBusy] = useState(false);
 

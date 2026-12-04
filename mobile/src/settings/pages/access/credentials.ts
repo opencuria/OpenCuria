@@ -68,7 +68,7 @@ export function canReconnect(credential: Credential): boolean {
 export function canDisconnect(credential: Credential): boolean {
   return (
     credential.credential_type === "mcp_oauth" &&
-    Boolean(credential.oauth_connected || credential.oauth_reconnect_required)
+    (credential.oauth_connected || credential.oauth_reconnect_required)
   );
 }
 

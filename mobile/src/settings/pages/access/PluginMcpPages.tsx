@@ -32,9 +32,9 @@ import {
   REMOVED,
   removeSection,
   useDraftErrors,
-  useServices,
   useUsableCredentials,
 } from "./pluginEntryParts";
+import { useActiveServices } from "./resources";
 
 /**
  * Environment variables (command) or headers (URL), one card each: name,
@@ -204,7 +204,7 @@ export function PluginMcpPage({
   uid: string;
 }): React.JSX.Element {
   const navigation = useSettingsNavigation();
-  const services = useServices();
+  const services = useActiveServices();
   const { draft, update } = usePluginDraft(draftKey);
   const credentials = useUsableCredentials(draft?.form.scope).filter(
     (credential) => credential.credential_type === "env",

@@ -1,17 +1,40 @@
-import type { OpenCuriaClient } from "@opencuria/client/client";
-import { useResource } from "../../resources";
+import { useResource, type ResourceStore } from "../../resources";
 import { useSettings } from "../../SettingsContext";
 
 /** Resource keys shared by the access pages. */
 export const CREDENTIALS = "credentials";
-export const ACTIVE_SERVICES = "credential-services:available";
-export const ORGANIZATION_SERVICES = "credential-services:organization";
+const ACTIVE_SERVICES = "credential-services:available";
+const ORGANIZATION_SERVICES = "credential-services:organization";
 export const PLUGINS = "plugins";
 const API_KEYS = "api-keys";
 const API_KEY_PERMISSIONS = "api-key-permissions";
 
-export const loadServices = (client: OpenCuriaClient) =>
-  client.credentials.listServices();
+/** The user's personal and organization credentials. */
+export function useCredentials() {
+  const { client, resources } = useSettings();
+  return useResource(resources, CREDENTIALS, () => client.credentials.list());
+}
+
+/** Credential services the user can add credentials for. */
+export function useActiveServices() {
+  const { client, resources } = useSettings();
+  return useResource(resources, ACTIVE_SERVICES, () =>
+    client.credentials.listServices(),
+  );
+}
+
+/** Every credential service of the organization, active or not (admins). */
+export function useOrganizationServices() {
+  const { client, resources } = useSettings();
+  return useResource(resources, ORGANIZATION_SERVICES, () =>
+    client.credentialServices.list(),
+  );
+}
+
+/** After a service changed: the list of active services reloads. */
+export function invalidateActiveServices(resources: ResourceStore): void {
+  resources.invalidate(ACTIVE_SERVICES);
+}
 
 /** The signed-in user's API keys and the permissions a key can have. */
 export function useApiKeys() {

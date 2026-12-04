@@ -54,28 +54,41 @@ export function emptyServiceForm(): CredentialServiceForm {
 }
 
 const ENV_VAR = /^[A-Z_][A-Z0-9_]*$/;
+const FOLDERS = new Set(["~", "${HOME}", "/"]);
+const ROOTS = ["~/", "${HOME}/", "/"];
+
+/** A workspace path without its leading home or root. */
+function relativePath(path: string): string {
+  const root = ROOTS.find((prefix) => path.startsWith(prefix));
+  return root ? path.slice(root.length) : path;
+}
 
 /** Problem with a file target path (mirrors the backend), or `null`. */
 function targetPathError(value: string): string | null {
   const path = value.trim();
   if (!path) return "Enter the file path in the workspace.";
   if (path.includes("\0")) return "The path must not contain null bytes.";
-  if (path === "~" || path === "${HOME}" || path === "/" || path.endsWith("/"))
+  if (FOLDERS.has(path) || path.endsWith("/"))
     return "The path must point to a file, not a folder.";
-  const relative = path.startsWith("~/")
-    ? path.slice(2)
-    : path.startsWith("${HOME}/")
-      ? path.slice("${HOME}/".length)
-      : path.startsWith("/")
-        ? path.slice(1)
-        : path;
   if (
-    relative
+    relativePath(path)
       .split("/")
       .some((part) => part === "" || part === "." || part === "..")
   )
     return "The path must not contain empty, “.” or “..” segments.";
   return null;
+}
+
+/** The authority and port of an HTTPS URL without query or fragment. */
+function httpsAuthority(
+  url: string,
+): { authority: string; port: number | null } | null {
+  const match = /^https:\/\/([^/?#]*)([^?#]*)$/i.exec(url);
+  const authority = match?.[1];
+  if (authority === undefined) return null;
+  const host = /^(\[[0-9a-f:.]+\]|[^:[\]]+)(?::(\d{1,5}))?$/i.exec(authority);
+  if (!host) return null;
+  return { authority, port: host[2] === undefined ? null : Number(host[2]) };
 }
 
 /**
@@ -85,47 +98,58 @@ function targetPathError(value: string): string | null {
  */
 function oauthServerUrlError(value: string): string | null {
   const url = value.trim();
-  const match = /^https:\/\/([^/?#]*)([^?#]*)$/i.exec(url);
-  const authority = match?.[1] ?? "";
-  const host = /^(\[[0-9a-f:.]+\]|[^:[\]]+)(?::(\d{1,5}))?$/i.exec(authority);
-  const port = host?.[2] === undefined ? null : Number(host[2]);
-  if (
-    !match ||
-    !host ||
-    authority.includes("@") ||
+  const parsed = httpsAuthority(url);
+  const valid =
+    parsed !== null &&
+    !parsed.authority.includes("@") &&
     // eslint-disable-next-line no-control-regex -- the backend rejects everything below "!"
-    /[\u0000- \u007f]/.test(url) ||
-    (port !== null && (port < 1 || port > 65535))
-  )
-    return "Use an HTTPS URL without credentials, query or fragment.";
-  return null;
+    !/[\u0000- \u007f]/.test(url) &&
+    (parsed.port === null || (parsed.port >= 1 && parsed.port <= 65535));
+  return valid
+    ? null
+    : "Use an HTTPS URL without credentials, query or fragment.";
 }
+
+type ServiceFormErrors = Partial<
+  Record<"name" | "envVarName" | "targetPath" | "oauthServerUrl", string>
+>;
+
+/** Problems with the target of each type; only filled-in values are checked. */
+const TARGET_CHECKS: Partial<
+  Record<
+    CredentialServiceType,
+    (form: CredentialServiceForm) => ServiceFormErrors
+  >
+> = {
+  env: ({ envVarName }) =>
+    envVarName.trim() && !ENV_VAR.test(envVarName.trim().toUpperCase())
+      ? {
+          envVarName:
+            "Use letters, digits and underscores, starting with a letter, e.g. GITHUB_TOKEN.",
+        }
+      : {},
+  file: ({ targetPath }) => {
+    const error = targetPath.trim() ? targetPathError(targetPath) : null;
+    return error ? { targetPath: error } : {};
+  },
+  mcp_oauth: ({ oauthServerUrl }) => {
+    const error = oauthServerUrl.trim()
+      ? oauthServerUrlError(oauthServerUrl)
+      : null;
+    return error ? { oauthServerUrl: error } : {};
+  },
+};
 
 /** Validation problems keyed by field; empty required fields only block saving. */
 export function validateServiceForm(
   form: CredentialServiceForm,
-): Partial<
-  Record<"name" | "envVarName" | "targetPath" | "oauthServerUrl", string>
-> {
-  const errors: Partial<
-    Record<"name" | "envVarName" | "targetPath" | "oauthServerUrl", string>
-  > = {};
-  if (form.name.trim() && !slugify(form.name))
-    errors.name = "Use letters or digits in the name.";
-  if (form.type === "env" && form.envVarName.trim()) {
-    if (!ENV_VAR.test(form.envVarName.trim().toUpperCase()))
-      errors.envVarName =
-        "Use letters, digits and underscores, starting with a letter, e.g. GITHUB_TOKEN.";
-  }
-  if (form.type === "file" && form.targetPath.trim()) {
-    const error = targetPathError(form.targetPath);
-    if (error) errors.targetPath = error;
-  }
-  if (form.type === "mcp_oauth" && form.oauthServerUrl.trim()) {
-    const error = oauthServerUrlError(form.oauthServerUrl);
-    if (error) errors.oauthServerUrl = error;
-  }
-  return errors;
+): ServiceFormErrors {
+  return {
+    ...(form.name.trim() && !slugify(form.name)
+      ? { name: "Use letters or digits in the name." }
+      : {}),
+    ...TARGET_CHECKS[form.type]?.(form),
+  };
 }
 
 /** Whether the form can be created: required fields filled and nothing invalid. */

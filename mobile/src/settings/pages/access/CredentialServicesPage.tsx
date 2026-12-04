@@ -1,13 +1,12 @@
 import React, { useState } from "react";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
 import { showToast } from "../../../ui/toast";
-import { useResource } from "../../resources";
 import { errorMessage } from "../../../state/errors";
 import { loadFailure, refreshError } from "../../sections";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { serviceSubtitle } from "./credentialServices";
-import { ORGANIZATION_SERVICES } from "./resources";
+import { invalidateActiveServices, useOrganizationServices } from "./resources";
 
 /**
  * Credential services of the organization (admins): which services accept
@@ -16,9 +15,7 @@ import { ORGANIZATION_SERVICES } from "./resources";
 export function CredentialServicesPage(): React.JSX.Element {
   const { client, resources } = useSettings();
   const navigation = useSettingsNavigation();
-  const services = useResource(resources, ORGANIZATION_SERVICES, () =>
-    client.credentialServices.list(),
-  );
+  const services = useOrganizationServices();
   const [busy, setBusy] = useState<string | null>(null);
 
   const toggle = async (id: string, active: boolean) => {
@@ -29,7 +26,7 @@ export function CredentialServicesPage(): React.JSX.Element {
         (current ?? []).map((entry) => (entry.id === saved.id ? saved : entry)),
       );
       // The service list of new credentials changes too.
-      resources.invalidate("credential-services:available");
+      invalidateActiveServices(resources);
     } catch (cause) {
       showToast({
         title: "Failed to toggle service activation",
