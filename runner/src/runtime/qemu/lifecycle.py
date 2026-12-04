@@ -33,6 +33,7 @@ from .host import (
     start_with_fresh_nvram,
     workspace_status,
 )
+from .host_commands import run_tool
 from .inventory import QemuInventory
 from .storage import storage_mutation, workspace_mutation
 
@@ -80,17 +81,10 @@ def _set_resources(root: ET.Element, *, vcpus: int, memory_mb: int) -> None:
 
 async def _grow_disk(disk_path: str, size_gb: int) -> None:
     """Grow a shut-off guest's disk to *size_gb*; never shrink it."""
-    info_proc = await asyncio.create_subprocess_exec(
-        "qemu-img",
-        "info",
-        "--output=json",
-        disk_path,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+    info_stdout = await run_tool(
+        ["qemu-img", "info", "--output=json", disk_path],
+        failure="Failed to inspect disk image",
     )
-    info_stdout, info_stderr = await info_proc.communicate()
-    if info_proc.returncode != 0:
-        raise RuntimeError(f"Failed to inspect disk image: {info_stderr.decode()}")
     disk_info = json.loads(info_stdout.decode() or "{}")
     current_virtual_size = int(disk_info.get("virtual-size", 0))
     requested_size_bytes = size_gb * 1024 * 1024 * 1024
@@ -99,17 +93,10 @@ async def _grow_disk(disk_path: str, size_gb: int) -> None:
         raise RuntimeError("Reducing QEMU disk size is not supported")
     if requested_size_bytes == current_virtual_size:
         return
-    resize_proc = await asyncio.create_subprocess_exec(
-        "qemu-img",
-        "resize",
-        disk_path,
-        f"{size_gb}G",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+    await run_tool(
+        ["qemu-img", "resize", disk_path, f"{size_gb}G"],
+        failure="Failed to resize disk image",
     )
-    _, resize_stderr = await resize_proc.communicate()
-    if resize_proc.returncode != 0:
-        raise RuntimeError(f"Failed to resize disk image: {resize_stderr.decode()}")
 
 
 class QemuLifecycle(QemuDisplay, QemuDisks, QemuInventory):

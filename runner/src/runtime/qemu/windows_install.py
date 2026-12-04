@@ -7,6 +7,7 @@ import contextlib
 import os
 import uuid
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import libvirt
@@ -28,7 +29,9 @@ from .host import (
     DomainSpec,
     build_domain_xml,
     start_with_fresh_nvram,
+    wait_shut_off,
 )
+from .host_commands import run_tool
 from .lifecycle import QemuLifecycle
 from .storage import FILE_MODE, storage_mutation
 from .windows_media import (
@@ -40,6 +43,47 @@ from .windows_media import (
 )
 
 logger = structlog.get_logger(__name__)
+
+
+def serial_lines(path: Path, prefix: str) -> list[str]:
+    """Return the printable COM1 lines that start with ``prefix``."""
+    try:
+        text = path.read_bytes().decode("utf-8", errors="replace")
+    except FileNotFoundError:
+        return []
+    lines: list[str] = []
+    for raw in text.replace("\r", "\n").split("\n"):
+        line = "".join(ch for ch in raw if ch.isprintable()).strip()
+        if prefix in line:
+            lines.append(line[line.index(prefix) + len(prefix) :] if prefix else line)
+    return lines
+
+
+@dataclass
+class _InstallProgress:
+    """Relay the installer's serial progress lines and a periodic heartbeat."""
+
+    serial: Path
+    callback: ProgressCallback
+    started: float
+    reported: int = 0
+    heartbeat_interval: float = 300
+    next_heartbeat: float = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.next_heartbeat = self.started + self.heartbeat_interval
+
+    async def report(self) -> None:
+        """Send new setup lines, and a heartbeat every few minutes."""
+        lines = await asyncio.to_thread(serial_lines, self.serial, "opencuria-setup: ")
+        for line in lines[self.reported :]:
+            await self.callback(line)
+        now = asyncio.get_running_loop().time()
+        if now >= self.next_heartbeat:
+            minutes = int((now - self.started) // 60)
+            await self.callback(f"Windows installation running ({minutes} min)")
+            self.next_heartbeat += self.heartbeat_interval
+        self.reported = len(lines)
 
 
 class QemuWindowsInstall(QemuLifecycle):
@@ -175,22 +219,10 @@ class QemuWindowsInstall(QemuLifecycle):
     ) -> None:
         """Define a guest that boots the installer onto an empty system disk."""
         guest = guest_for("windows")
-        proc = await asyncio.create_subprocess_exec(
-            "qemu-img",
-            "create",
-            "-q",
-            "-f",
-            "qcow2",
-            str(disk),
-            f"{BASE_DISK_GB}G",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        await run_tool(
+            ["qemu-img", "create", "-q", "-f", "qcow2", str(disk), f"{BASE_DISK_GB}G"],
+            failure="Failed to create the Windows system disk",
         )
-        _, stderr = await proc.communicate()
-        if proc.returncode != 0:
-            raise RuntimeError(
-                f"Failed to create the Windows system disk: {stderr.decode()}"
-            )
         await asyncio.to_thread(disk.chmod, FILE_MODE)
         guest_network = await self._create_workspace_network(instance_id, dhcp=True)
         seed = await self._create_cloud_init_iso(
@@ -261,32 +293,23 @@ class QemuWindowsInstall(QemuLifecycle):
         timeout = getattr(self._settings, "qemu_windows_install_timeout", 14400)
         deadline = loop.time() + timeout
         serial = self._serial_log_path(instance_id)
-        reported = 0
-        started = loop.time()
-        next_heartbeat = started + 300
-        while (await asyncio.to_thread(domain.state))[0] != libvirt.VIR_DOMAIN_SHUTOFF:
-            if loop.time() > deadline:
-                with contextlib.suppress(libvirt.libvirtError):
-                    await asyncio.to_thread(domain.destroy)
-                raise OperationError(
-                    BUILD_SCRIPT_TIMEOUT,
-                    f"Windows installation exceeded its {timeout:g}s limit",
-                )
-            lines = await asyncio.to_thread(
-                self._serial_lines, serial, "opencuria-setup: "
-            )
-            if progress_callback is not None:
-                for line in lines[reported:]:
-                    await progress_callback(line)
-                if loop.time() >= next_heartbeat:
-                    minutes = int((loop.time() - started) // 60)
-                    await progress_callback(
-                        f"Windows installation running ({minutes} min)"
-                    )
-                    next_heartbeat += 300
-            reported = len(lines)
-            await asyncio.sleep(10)
-        log = await asyncio.to_thread(self._serial_lines, serial, "")
+        overdue = OperationError(
+            BUILD_SCRIPT_TIMEOUT,
+            f"Windows installation exceeded its {timeout:g}s limit",
+        )
+        progress = (
+            _InstallProgress(serial, progress_callback, started=loop.time())
+            if progress_callback is not None
+            else None
+        )
+        await wait_shut_off(
+            domain,
+            deadline,
+            overdue,
+            interval=10,
+            on_poll=progress.report if progress is not None else None,
+        )
+        log = await asyncio.to_thread(serial_lines, serial, "")
         if not any("OPENCURIA_SETUP_OK" in line for line in log):
             failure = next(
                 (line for line in log if "OPENCURIA_SETUP_FAILED" in line),
@@ -296,19 +319,3 @@ class QemuWindowsInstall(QemuLifecycle):
                 BUILD_SCRIPT_FAILED,
                 f"Windows base installation failed: {failure[-300:]}",
             )
-
-    @staticmethod
-    def _serial_lines(path: Path, prefix: str) -> list[str]:
-        """Return the printable COM1 lines that start with ``prefix``."""
-        try:
-            text = path.read_bytes().decode("utf-8", errors="replace")
-        except FileNotFoundError:
-            return []
-        lines: list[str] = []
-        for raw in text.replace("\r", "\n").split("\n"):
-            line = "".join(ch for ch in raw if ch.isprintable()).strip()
-            if prefix in line:
-                lines.append(
-                    line[line.index(prefix) + len(prefix) :] if prefix else line
-                )
-        return lines

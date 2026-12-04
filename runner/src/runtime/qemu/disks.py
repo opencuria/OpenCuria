@@ -23,7 +23,7 @@ from src.runtime.diagnostics import (
 from .downloads import download
 from .guest_os import LINUX, GuestOS, SeedSpec, guest_for
 from .host import QemuHost
-from .host_commands import host_program, run_host_program
+from .host_commands import host_program, run_host_program, run_tool
 from .storage import FILE_MODE, IMAGE_FILE_MODE
 
 logger = structlog.get_logger(__name__)
@@ -83,26 +83,21 @@ class QemuDisks(QemuHost):
                 f"Requested QEMU disk size is smaller than image minimum {minimum} GiB",
             )
         temp = disk.with_name(disk.name + ".tmp-" + uuid.uuid4().hex)
-        cmd = [
-            "qemu-img",
-            "create",
-            "-f",
-            "qcow2",
-            "-F",
-            "qcow2",
-            "-b",
-            backing,
-            str(temp),
-            str(disk_size_bytes),
-        ]
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        await run_tool(
+            [
+                "qemu-img",
+                "create",
+                "-f",
+                "qcow2",
+                "-F",
+                "qcow2",
+                "-b",
+                backing,
+                str(temp),
+                str(disk_size_bytes),
+            ],
+            failure="Failed to create overlay disk",
         )
-        _, stderr = await proc.communicate()
-        if proc.returncode != 0:
-            raise RuntimeError(f"Failed to create overlay disk: {stderr.decode()}")
 
         def commit_overlay() -> None:
             # Exclusive publication also protects against another runner process
@@ -253,26 +248,19 @@ class QemuDisks(QemuHost):
         # Use genisoimage or mkisofs to create the ISO
         for tool in ("genisoimage", "mkisofs"):
             if shutil.which(tool):
-                cmd = [
-                    tool,
-                    "-output",
-                    str(iso_path),
-                    "-volid",
-                    "cidata",
-                    "-joliet",
-                    "-rock",
-                    *files_to_include,
-                ]
-                proc = await asyncio.create_subprocess_exec(
-                    *cmd,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
+                await run_tool(
+                    [
+                        tool,
+                        "-output",
+                        str(iso_path),
+                        "-volid",
+                        "cidata",
+                        "-joliet",
+                        "-rock",
+                        *files_to_include,
+                    ],
+                    failure="Failed to create cloud-init ISO",
                 )
-                _, stderr = await proc.communicate()
-                if proc.returncode != 0:
-                    raise RuntimeError(
-                        f"Failed to create cloud-init ISO: {stderr.decode()}"
-                    )
                 break
         else:
             raise RuntimeError(

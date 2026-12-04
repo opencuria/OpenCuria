@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import io
 import tarfile
 import uuid
@@ -12,7 +11,6 @@ from functools import cached_property
 from pathlib import Path
 
 import asyncssh
-import libvirt
 import structlog
 
 from src.runtime.base import ImageBuild, ProgressCallback
@@ -28,6 +26,7 @@ from src.runtime.guest_paths import GUEST_TMP
 from src.runtime.json_values import JsonObject
 
 from .guest_os import LINUX, GuestOS, guest_for_distro
+from .host import wait_shut_off
 from .lifecycle import GuestLaunch
 from .publication import QemuPublication
 from .storage import drain_cancellation, storage_mutation, workspace_mutation
@@ -146,15 +145,10 @@ class QemuImageBuilds(QemuWindowsInstall, QemuPublication):
         domain = await asyncio.to_thread(self._get_domain, instance_id)
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
-        while (await asyncio.to_thread(domain.state))[0] != libvirt.VIR_DOMAIN_SHUTOFF:
-            if loop.time() > deadline:
-                with contextlib.suppress(libvirt.libvirtError):
-                    await asyncio.to_thread(domain.destroy)
-                raise OperationError(
-                    GENERALIZE_FAILED,
-                    f"Guest did not finish generalizing within {timeout:g}s",
-                )
-            await asyncio.sleep(5)
+        overdue = OperationError(
+            GENERALIZE_FAILED, f"Guest did not finish generalizing within {timeout:g}s"
+        )
+        await wait_shut_off(domain, deadline, overdue, interval=5)
 
         def verdict() -> str:
             try:

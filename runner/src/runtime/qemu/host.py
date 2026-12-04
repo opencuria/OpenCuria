@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
 import stat
 import threading
 import xml.etree.ElementTree as ET
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -74,6 +76,30 @@ def start_with_fresh_nvram(conn: libvirt.virConnect, domain: libvirt.virDomain) 
         domain.createWithFlags(flag)
     else:
         domain.create()
+
+
+async def wait_shut_off(
+    domain: libvirt.virDomain,
+    deadline: float,
+    overdue: Exception,
+    *,
+    interval: float,
+    on_poll: Callable[[], Awaitable[None]] | None = None,
+) -> None:
+    """Poll until *domain* is shut off; past *deadline* destroy it, raise *overdue*.
+
+    *deadline* is a time of the running event loop's clock. *on_poll* runs
+    after every poll that found the guest still running.
+    """
+    loop = asyncio.get_running_loop()
+    while (await asyncio.to_thread(domain.state))[0] != libvirt.VIR_DOMAIN_SHUTOFF:
+        if loop.time() > deadline:
+            with contextlib.suppress(libvirt.libvirtError):
+                await asyncio.to_thread(domain.destroy)
+            raise overdue
+        if on_poll is not None:
+            await on_poll()
+        await asyncio.sleep(interval)
 
 
 @dataclass(frozen=True)

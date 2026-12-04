@@ -1,12 +1,13 @@
 """Host programs the QEMU runtime runs (qemu-img, ssh-keygen, nft, ip, ...).
 
-The one place that starts a blocking host process: an argv list, never a
-shell; the program resolved to an absolute path; always bounded by a
-timeout; output captured as text.
+The one place that starts a host process: an argv list, never a shell.
+Blocking runs resolve the program to an absolute path, are always bounded by
+a timeout and capture text; asynchronous tool runs capture bytes.
 """
 
 from __future__ import annotations
 
+import asyncio
 import errno
 import shutil
 import subprocess
@@ -42,3 +43,20 @@ def run_host_program(
         check=True,
         timeout=timeout,
     )
+
+
+async def run_tool(argv: Sequence[str], *, failure: str) -> bytes:
+    """Run a host tool without blocking the event loop; return its stdout.
+
+    A nonzero exit raises ``RuntimeError`` with *failure* and the tool's
+    standard error.
+    """
+    proc = await asyncio.create_subprocess_exec(
+        *argv,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await proc.communicate()
+    if proc.returncode != 0:
+        raise RuntimeError(f"{failure}: {stderr.decode()}")
+    return stdout

@@ -41,6 +41,7 @@ from src.runtime.qemu.host import (
 from src.runtime.qemu.lifecycle import GuestLaunch
 from src.runtime.qemu.network_filter import GuestNetwork
 from src.runtime.qemu.runtime import QemuRuntime
+from src.runtime.qemu.windows_install import serial_lines
 
 _NS = f"{{{METADATA_NS}}}"
 
@@ -382,11 +383,11 @@ def test_serial_lines_strip_control_characters(tmp_path) -> None:
         b"\x1b[2Jopencuria-setup: installing MSYS2\r\n"
         b"noise\r\nopencuria-setup: done\r\n"
     )
-    assert QemuRuntime._serial_lines(log, "opencuria-setup: ") == [
+    assert serial_lines(log, "opencuria-setup: ") == [
         "installing MSYS2",
         "done",
     ]
-    assert QemuRuntime._serial_lines(tmp_path / "missing.log", "") == []
+    assert serial_lines(tmp_path / "missing.log", "") == []
 
 
 def _capture_runtime(tmp_path: Path, guest: str) -> QemuRuntime:
