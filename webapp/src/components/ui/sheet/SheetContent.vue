@@ -1,13 +1,11 @@
 <script setup lang="ts">
-import { XIcon } from '@lucide/vue'
-
 import type { DialogContentEmits, DialogContentProps } from 'reka-ui'
 import type { HTMLAttributes } from 'vue'
 import { reactiveOmit } from '@vueuse/core'
-import { DialogClose, DialogContent, DialogPortal, useForwardPropsEmits } from 'reka-ui'
+import { DialogContent, DialogPortal, useForwardPropsEmits } from 'reka-ui'
 import { cn, definedProps } from '@/lib/utils'
-import { Button } from '@/components/ui/button'
-import SheetOverlay from './SheetOverlay.vue'
+import DialogCloseButton from '@/components/ui/dialog/DialogCloseButton.vue'
+import DialogOverlay from '@/components/ui/dialog/DialogOverlay.vue'
 
 interface SheetContentProps extends DialogContentProps {
   class?: HTMLAttributes['class']
@@ -33,7 +31,7 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
 
 <template>
   <DialogPortal>
-    <SheetOverlay />
+    <DialogOverlay data-slot="sheet-overlay" />
     <DialogContent
       data-slot="sheet-content"
       :data-side="side"
@@ -47,12 +45,7 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
     >
       <slot />
 
-      <DialogClose v-if="showCloseButton" data-slot="sheet-close" as-child>
-        <Button variant="ghost" class="absolute top-4 right-4" size="icon-sm">
-          <XIcon />
-          <span class="sr-only">Close</span>
-        </Button>
-      </DialogClose>
+      <DialogCloseButton v-if="showCloseButton" data-slot="sheet-close" />
     </DialogContent>
   </DialogPortal>
 </template>

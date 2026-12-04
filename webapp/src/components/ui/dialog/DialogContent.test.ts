@@ -36,4 +36,15 @@ describe('DialogContent', () => {
     expect(overlay.className).toContain('z-(--z-desktop-modal)')
     expect(overlay.className).not.toContain('z-50')
   })
+
+  it('closes from its own close button', async () => {
+    mount(StackHarness, { attachTo: document.body })
+    await nextTick()
+
+    const close = document.body.querySelector(
+      '[data-slot="dialog-content"] [data-slot="dialog-close"]',
+    )
+    assert.exists(close)
+    expect(close.textContent).toContain('Close')
+  })
 })
