@@ -12,8 +12,12 @@ import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from .agent_env import ProcessProfile
-from .managed_process import TOKEN_PROBE_CODE, managed_close_argv, validate_guest_token
+from .managed_process import (
+    TOKEN_PROBE_CODE,
+    ProcessLaunch,
+    managed_close_argv,
+    validate_guest_token,
+)
 
 #: Output limits of guest commands (stdout and stderr together, bytes). Guest
 #: binaries are untrusted: every caller states how much output it can use, and
@@ -97,8 +101,20 @@ class ProcessHandle:
 
     instance_id: str
     handle: object
-    metadata: dict = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict[str, object])
     closed: bool = field(default=False, init=False)
+
+
+@dataclass(frozen=True)
+class PtyLaunch:
+    """An interactive terminal to open: window size, command and environment."""
+
+    cols: int = 80
+    rows: int = 24
+    workdir: str | None = None
+    env: dict[str, str] | None = None
+    #: argv of the terminal program; a login shell when ``None``.
+    command: list[str] | None = None
 
 
 @dataclass
@@ -114,7 +130,7 @@ class PtyHandle:
 
     instance_id: str
     handle: object
-    metadata: dict = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict[str, object])
     closed: bool = field(default=False, init=False)
 
 
@@ -142,8 +158,8 @@ class StorageResource:
     resource_id: str
     kind: str
     managed: bool
-    aliases: list[str] = field(default_factory=list)
-    dependencies: list[str] = field(default_factory=list)
+    aliases: list[str] = field(default_factory=list[str])
+    dependencies: list[str] = field(default_factory=list[str])
     state: str = "unknown"
     allocated_bytes: int | None = None
     logical_bytes: int | None = None
@@ -151,7 +167,7 @@ class StorageResource:
     shared_bytes: int | None = None
     reclaimable_bytes: int | None = None
     provenance: str = "inspection"
-    metadata: dict = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict[str, object])
 
 
 @dataclass
@@ -162,9 +178,13 @@ class RuntimeInventory:
     collected_at: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
-    resources: list[StorageResource] = field(default_factory=list)
-    errors: list[str] = field(default_factory=list)
-    filesystems: list[dict] = field(default_factory=list)
+    resources: list[StorageResource] = field(default_factory=list[StorageResource])
+    errors: list[str] = field(default_factory=list[str])
+    #: Capacity of each host filesystem holding runtime storage: id and path
+    #: (str), capacity, available and used bytes (int).
+    filesystems: list[dict[str, str | int]] = field(
+        default_factory=list[dict[str, str | int]]
+    )
     foreign_resource_count: int = 0
 
 
@@ -226,6 +246,7 @@ class RuntimeBackend(abc.ABC):
         Raise ``OperationRejectedError`` for values ``reconfigure_workspace`` would
         reject; the default accepts everything.
         """
+        del instance_id, qemu_vcpus, qemu_memory_mb, qemu_disk_size_gb
 
     async def inventory(self) -> RuntimeInventory:
         """Return a full physical graph or explicit incomplete inspection."""
@@ -316,32 +337,18 @@ class RuntimeBackend(abc.ABC):
         return validate_guest_token(json.loads(output))
 
     async def spawn_process(
-        self,
-        instance_id: str,
-        command: list[str],
-        workdir: str | None = None,
-        env: dict[str, str] | None = None,
-        *,
-        control_path: str | None = None,
-        expected_token: dict[str, str] | None = None,
-        process_profile: ProcessProfile | None = None,
-        isolated_home: str | None = None,
+        self, instance_id: str, launch: ProcessLaunch
     ) -> ProcessHandle:
         """Spawn a non-TTY bidirectional process inside the workspace.
 
-        Args:
-            instance_id: Runtime-specific instance identifier.
-            command: argv list (never shell-joined by the caller).
-            control_path: Optional runner-selected durable guest control directory.
-                Managed callers must persist this identity before spawning.
-            expected_token: Immutable guest incarnation token sampled before
-                the managed intent commit; never supplied by an external RPC.
-            workdir: Working directory inside the workspace.
-            env: Extra environment for the child only (least privilege:
-                persistent workspace credentials are NOT sourced).
-            process_profile: Optional isolated agent or credential-free helper
-                environment, independent of the managed process owner.
-            isolated_home: Runner-selected temporary home for isolated profiles.
+        ``launch`` names the argv (never shell-joined by the caller), its
+        working directory and child-only environment (least privilege:
+        persistent workspace credentials are NOT sourced). Managed launches
+        carry the runner-selected durable guest control directory, persisted
+        before spawning, and the guest incarnation token sampled before the
+        managed intent commit (never supplied by an external RPC); isolated
+        launches name the agent or helper profile and the runner-selected
+        temporary home.
 
         Returns a ``ProcessHandle`` with split stdout/stderr streams.
         """
@@ -427,13 +434,7 @@ class RuntimeBackend(abc.ABC):
 
     @abc.abstractmethod
     async def exec_pty(
-        self,
-        instance_id: str,
-        cols: int = 80,
-        rows: int = 24,
-        workdir: str | None = None,
-        env: dict[str, str] | None = None,
-        command: list[str] | None = None,
+        self, instance_id: str, launch: PtyLaunch | None = None
     ) -> PtyHandle:
         """Create an interactive PTY shell inside the workspace.
 

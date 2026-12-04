@@ -19,10 +19,10 @@ class FakeStreamRuntime:
     def __init__(self) -> None:
         self.spawned: list[dict] = []
 
-    async def spawn_process(self, instance_id, command, workdir=None, env=None):
+    async def spawn_process(self, instance_id, launch):
         from src.runtime.base import ProcessHandle
 
-        self.spawned.append({"command": list(command)})
+        self.spawned.append({"command": list(launch.command)})
         return ProcessHandle(instance_id=instance_id, handle=object())
 
     async def process_read(self, handle, stream="stdout", size=65536):

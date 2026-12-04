@@ -16,7 +16,7 @@ from src.runtime.agent_env import (
     isolated_agent_env,
     isolated_agent_env_preamble,
 )
-from src.runtime.managed_process import managed_isolated_argv
+from src.runtime.managed_process import ProcessLaunch, managed_isolated_argv
 from src.services.sessions.streams.manager import StreamManager
 from tests.support.streams import ManagedProcessRuntime, current_token
 
@@ -233,13 +233,19 @@ async def test_guest_supervisor_rejects_missing_or_enabled_fork_subagent(
     marker = tmp_path / "child-ran"
     home = "/tmp/opencuria-agent-home-" + uuid.uuid4().hex
     argv = managed_isolated_argv(
-        str(tmp_path / "control"),
-        str(tmp_path),
-        [sys.executable, "-c", f"open({str(marker)!r}, 'w').write('executed')"],
-        env=_claude_env(str(config)),
+        ProcessLaunch(
+            command=[
+                sys.executable,
+                "-c",
+                f"open({str(marker)!r}, 'w').write('executed')",
+            ],
+            workdir=str(tmp_path),
+            env=_claude_env(str(config)),
+            control_path=str(tmp_path / "control"),
+            expected_token=current_token(),
+            isolated_home=home,
+        ),
         config_root=str(config_root),
-        isolated_home=home,
-        expected_token=current_token(),
     )
     payload = json.dumps(env).encode()
     proc = await asyncio.create_subprocess_exec(
@@ -271,13 +277,15 @@ async def test_guest_supervisor_forwards_fixed_fork_subagent_setting(tmp_path):
     ]
     proc = await asyncio.create_subprocess_exec(
         *managed_isolated_argv(
-            str(tmp_path / "control"),
-            str(tmp_path),
-            command,
-            env=env,
+            ProcessLaunch(
+                command=command,
+                workdir=str(tmp_path),
+                env=env,
+                control_path=str(tmp_path / "control"),
+                expected_token=current_token(),
+                isolated_home="/tmp/opencuria-agent-home-" + uuid.uuid4().hex,
+            ),
             config_root=str(config_root),
-            isolated_home="/tmp/opencuria-agent-home-" + uuid.uuid4().hex,
-            expected_token=current_token(),
         ),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
@@ -327,13 +335,15 @@ async def test_isolated_agents_pass_display_to_native_shell_children(
     display = process = None
     try:
         argv = managed_isolated_argv(
-            str(tmp_path / "control"),
-            str(tmp_path),
-            [sys.executable, "-c", script],
-            env=env,
+            ProcessLaunch(
+                command=[sys.executable, "-c", script],
+                workdir=str(tmp_path),
+                env=env,
+                control_path=str(tmp_path / "control"),
+                expected_token=current_token(),
+                isolated_home=home,
+            ),
             config_root=str(config_root),
-            isolated_home=home,
-            expected_token=current_token(),
         )
         process = await asyncio.create_subprocess_exec(
             *argv,

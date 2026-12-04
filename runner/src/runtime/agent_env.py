@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import json
 import re
+import struct
+from collections.abc import Mapping
 from typing import Literal
+
+from .json_values import is_dict
 
 ProcessProfile = Literal["agent", "helper"]
 
@@ -156,7 +160,7 @@ def _validate_agent_config_dir(value: object, config_root: str) -> str:
 
 
 def _config_root_for_env(
-    env: dict[str, str] | None, config_root: str = ISOLATED_AGENT_CONFIG_ROOT
+    env: Mapping[str, object] | None, config_root: str = ISOLATED_AGENT_CONFIG_ROOT
 ) -> str:
     """Require the explicit config dir to be below the runner-selected root."""
     config_root = validate_config_root(config_root)
@@ -166,7 +170,7 @@ def _config_root_for_env(
 
 
 def isolated_agent_profile(
-    env: dict[str, str] | None,
+    env: Mapping[str, object] | None,
     config_root: str = ISOLATED_AGENT_CONFIG_ROOT,
     *,
     process_profile: ProcessProfile = "agent",
@@ -200,7 +204,7 @@ def _validate_codex_config_dir(value: object, root: str) -> str:
 
 
 def isolated_agent_env(
-    env: dict[str, str] | None,
+    env: object,
     *,
     config_root: str = ISOLATED_AGENT_CONFIG_ROOT,
     process_profile: ProcessProfile = "agent",
@@ -208,13 +212,7 @@ def isolated_agent_env(
     """Validate the engine's child environment without accepting HOME/PATH."""
     if process_profile not in ("agent", "helper"):
         raise ValueError("Invalid process profile")
-    if env is not None and not isinstance(env, dict):
-        raise TypeError("Invalid isolated agent environment")
-    explicit = env or {}
-    if not isinstance(config_root, str) or not isinstance(explicit, dict):
-        raise TypeError("Invalid isolated agent environment")
-    if any(not isinstance(key, str) for key in explicit):
-        raise TypeError("Invalid isolated agent environment")
+    explicit = _explicit_env(env)
     desktop_keys = set(explicit) & _AGENT_DESKTOP_ENV.keys()
     if desktop_keys and (
         desktop_keys != _AGENT_DESKTOP_ENV.keys()
@@ -225,45 +223,72 @@ def isolated_agent_env(
         isolated_agent_profile(explicit, config_root, process_profile=process_profile)
         return {}
     if "CODEX_HOME" in explicit:
-        _, root = isolated_agent_profile(explicit, config_root)
-        if set(explicit) - {
-            "CODEX_HOME",
-            "OPENCURIA_CODEX_API_KEY",
-            *_AGENT_DESKTOP_ENV,
-        }:
-            raise ValueError("Unsupported environment variable for isolated agent")
-        for value in explicit.values():
-            if not isinstance(value, str) or len(value) > 8192 or "\x00" in value:
-                raise ValueError("Invalid isolated agent environment")
-        _validate_codex_config_dir(explicit["CODEX_HOME"], root)
-        if (
-            "OPENCURIA_CODEX_API_KEY" in explicit
-            and not explicit["OPENCURIA_CODEX_API_KEY"].strip()
-        ):
-            raise ValueError("Codex authentication value must not be empty")
-        return dict(explicit)
+        return _codex_env(explicit, config_root)
+    return _claude_env(explicit, config_root)
+
+
+def _explicit_env(env: object) -> dict[str, object]:
+    """Return a backend-supplied environment whose keys are all strings."""
+    if env is None:
+        return {}
+    if not is_dict(env):
+        raise TypeError("Invalid isolated agent environment")
+    explicit: dict[str, object] = {}
+    for key, value in env.items():
+        if not isinstance(key, str):
+            raise TypeError("Invalid isolated agent environment")
+        explicit[key] = value
+    return explicit
+
+
+def _env_value(value: object) -> str:
+    """Return a bounded, NUL-free string value or raise ``ValueError``."""
+    if not isinstance(value, str) or len(value) > 8192 or "\x00" in value:
+        raise ValueError("Invalid isolated agent environment")
+    return value
+
+
+def _codex_env(explicit: dict[str, object], config_root: str) -> dict[str, str]:
+    """Validate a Codex child environment (config home and API key only)."""
+    _, root = isolated_agent_profile(explicit, config_root)
+    if set(explicit) - {"CODEX_HOME", "OPENCURIA_CODEX_API_KEY", *_AGENT_DESKTOP_ENV}:
+        raise ValueError("Unsupported environment variable for isolated agent")
+    values = {key: _env_value(value) for key, value in explicit.items()}
+    _validate_codex_config_dir(values["CODEX_HOME"], root)
+    if (
+        "OPENCURIA_CODEX_API_KEY" in values
+        and not values["OPENCURIA_CODEX_API_KEY"].strip()
+    ):
+        raise ValueError("Codex authentication value must not be empty")
+    return values
+
+
+def _claude_env(explicit: dict[str, object], config_root: str) -> dict[str, str]:
+    """Validate a Claude SDK child environment against its allowlist."""
     if set(explicit) - (_AGENT_ENV_ALLOWLIST | _AGENT_DESKTOP_ENV.keys()):
         raise ValueError("Unsupported environment variable for isolated agent")
+    values: dict[str, str] = {}
     for key, value in explicit.items():
-        if (
-            not isinstance(value, str)
-            or len(value) > 8192
-            or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", key)
-            or "\x00" in value
-        ):
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", key):
             raise ValueError("Invalid isolated agent environment")
-    auth_keys = set(explicit) & _AGENT_AUTH_ENV
+        values[key] = _env_value(value)
+    auth_keys = set(values) & _AGENT_AUTH_ENV
     if len(auth_keys) != 1:
         raise ValueError("Exactly one Claude authentication variable is required")
-    if any(not explicit.get(key, "").strip() for key in auth_keys):
+    if any(not values[key].strip() for key in auth_keys):
         raise ValueError("Claude authentication value must not be empty")
-    if "CLAUDE_CONFIG_DIR" not in explicit:
+    if "CLAUDE_CONFIG_DIR" not in values:
         raise ValueError("Claude config directory is required")
-    _validate_agent_config_dir(explicit["CLAUDE_CONFIG_DIR"], config_root)
-    if any(explicit.get(key) != value for key, value in _AGENT_FIXED_ENV.items()):
+    _validate_agent_config_dir(values["CLAUDE_CONFIG_DIR"], config_root)
+    if any(values.get(key) != value for key, value in _AGENT_FIXED_ENV.items()):
         raise ValueError("Invalid fixed Claude SDK environment")
-    result: dict[str, str] = {}
-    for key, value in explicit.items():
+    _check_claude_settings(values)
+    return values
+
+
+def _check_claude_settings(values: dict[str, str]) -> None:
+    """Feature flags are 0 or 1; agent limits are small integers."""
+    for key, value in values.items():
         if (
             key in _AGENT_FLAG_ENV
             and key not in _AGENT_FIXED_ENV
@@ -274,8 +299,6 @@ def isolated_agent_env(
             not value.isdigit() or len(value) > 3 or int(value) > 128
         ):
             raise ValueError("Invalid Claude agent limit")
-        result[key] = value
-    return result
 
 
 def isolated_agent_env_preamble(
@@ -285,8 +308,6 @@ def isolated_agent_env_preamble(
     process_profile: ProcessProfile = "agent",
 ) -> bytes:
     """Encode explicit credentials into a bounded, length-framed stdin payload."""
-    import struct
-
     payload = json.dumps(
         isolated_agent_env(
             env, config_root=config_root, process_profile=process_profile

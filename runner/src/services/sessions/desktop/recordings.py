@@ -11,7 +11,7 @@ from typing import Any
 
 import structlog
 
-from src.runtime.managed_process import validate_guest_token
+from src.runtime.managed_process import ProcessLaunch, validate_guest_token
 from src.services.workspace_helpers import sanitize_path as _sanitize_path
 
 from .process import DESKTOP_DISPLAY, DesktopProcesses
@@ -121,11 +121,13 @@ class DesktopRecordings(DesktopProcesses):
             try:
                 handle = await runtime.spawn_process(
                     owner["instance_id"],
-                    ["sh", "-lc", command],
-                    workdir="/workspace",
-                    env=self._desktop_env(),
-                    control_path=control_path,
-                    expected_token=guest_token,
+                    ProcessLaunch(
+                        command=["sh", "-lc", command],
+                        workdir="/workspace",
+                        env=self._desktop_env(),
+                        control_path=control_path,
+                        expected_token=guest_token,
+                    ),
                 )
                 self._recording_handles[recording_id] = (runtime, handle)
                 self._recording_waiters[recording_id] = asyncio.create_task(

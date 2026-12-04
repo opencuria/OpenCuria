@@ -1,7 +1,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock, PropertyMock
 
 import asyncssh
 import pytest
@@ -37,6 +37,17 @@ class _ExitStatus:
         return self._status
 
 
+def _guest_process(status: int | Exception | None, **attributes: object) -> MagicMock:
+    """An SSH process double whose exit status is known, unknown or unreadable."""
+    process = MagicMock(spec=asyncssh.SSHClientProcess, **attributes)
+    type(process).exit_status = (
+        PropertyMock(side_effect=status)
+        if isinstance(status, Exception)
+        else PropertyMock(return_value=status)
+    )
+    return process
+
+
 def _runtime_with_ssh(ssh: SimpleNamespace) -> QemuRuntime:
     runtime = object.__new__(QemuRuntime)
     runtime._get_ssh = AsyncMock(return_value=ssh)
@@ -45,10 +56,7 @@ def _runtime_with_ssh(ssh: SimpleNamespace) -> QemuRuntime:
 
 @pytest.mark.parametrize("exit_status", [0, 19])
 async def test_process_wait_preserves_known_exit_status(exit_status: int) -> None:
-    process = SimpleNamespace(
-        wait_closed=AsyncMock(),
-        exit_status=exit_status,
-    )
+    process = _guest_process(exit_status, wait_closed=AsyncMock())
     runtime = object.__new__(QemuRuntime)
 
     assert await runtime.process_wait(ProcessHandle("vm", process)) == exit_status
@@ -56,7 +64,7 @@ async def test_process_wait_preserves_known_exit_status(exit_status: int) -> Non
 
 
 async def test_process_wait_returns_none_for_missing_exit_status() -> None:
-    process = _ExitStatus(None, wait_closed=AsyncMock())
+    process = _guest_process(None, wait_closed=AsyncMock())
     runtime = object.__new__(QemuRuntime)
 
     assert await runtime.process_wait(ProcessHandle("vm", process)) is None
@@ -69,7 +77,7 @@ async def test_process_wait_returns_none_for_missing_exit_status() -> None:
 async def test_process_wait_returns_none_when_exit_status_cannot_be_read(
     status_error: Exception,
 ) -> None:
-    process = _ExitStatus(status_error, wait_closed=AsyncMock())
+    process = _guest_process(status_error, wait_closed=AsyncMock())
     runtime = object.__new__(QemuRuntime)
 
     assert await runtime.process_wait(ProcessHandle("vm", process)) is None
@@ -85,16 +93,14 @@ async def test_process_wait_returns_none_when_exit_status_cannot_be_read(
 async def test_process_wait_keeps_known_status_after_wait_error(
     wait_error: Exception, exit_status: int
 ) -> None:
-    process = SimpleNamespace(
-        wait_closed=AsyncMock(side_effect=wait_error), exit_status=exit_status
-    )
+    process = _guest_process(exit_status, wait_closed=AsyncMock(side_effect=wait_error))
     runtime = object.__new__(QemuRuntime)
 
     assert await runtime.process_wait(ProcessHandle("vm", process)) == exit_status
 
 
 async def test_process_wait_returns_none_for_closed_handle_without_waiting() -> None:
-    process = SimpleNamespace(wait_closed=AsyncMock(), exit_status=0)
+    process = _guest_process(0, wait_closed=AsyncMock())
     handle = ProcessHandle("vm", process)
     handle.closed = True
     runtime = object.__new__(QemuRuntime)
@@ -110,19 +116,15 @@ async def test_process_wait_returns_none_for_closed_handle_without_waiting() -> 
 async def test_process_wait_swallows_transport_wait_error_and_returns_unknown(
     wait_error: Exception,
 ) -> None:
-    process = SimpleNamespace(
-        wait_closed=AsyncMock(side_effect=wait_error),
-        exit_status=None,
-    )
+    process = _guest_process(None, wait_closed=AsyncMock(side_effect=wait_error))
     runtime = object.__new__(QemuRuntime)
 
     assert await runtime.process_wait(ProcessHandle("vm", process)) is None
 
 
 async def test_process_wait_propagates_cancellation() -> None:
-    process = SimpleNamespace(
-        wait_closed=AsyncMock(side_effect=asyncio.CancelledError()),
-        exit_status=None,
+    process = _guest_process(
+        None, wait_closed=AsyncMock(side_effect=asyncio.CancelledError())
     )
     runtime = object.__new__(QemuRuntime)
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import io
 import os
 import shlex
@@ -17,7 +18,7 @@ import pytest
 
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
-from src.runtime.base import PtyHandle, WorkspaceConfig
+from src.runtime.base import PtyHandle, PtyLaunch, WorkspaceConfig
 from src.service import WorkspaceService
 from src.services.credentials import (
     WORKSPACE_CREDENTIAL_DIR,
@@ -91,8 +92,13 @@ class _FakePtyRuntime:
     async def workspace_exists(self, instance_id: str) -> bool:
         return True
 
-    async def exec_pty(self, instance_id: str, **kwargs) -> PtyHandle:
-        self.exec_kwargs = {"instance_id": instance_id, **kwargs}
+    async def exec_pty(
+        self, instance_id: str, launch: PtyLaunch | None = None
+    ) -> PtyHandle:
+        self.exec_kwargs = {
+            "instance_id": instance_id,
+            **dataclasses.asdict(launch or PtyLaunch()),
+        }
         return PtyHandle(instance_id=instance_id, handle=object())
 
     async def pty_read(self, handle: PtyHandle, size: int = 4096) -> bytes:
@@ -468,7 +474,7 @@ async def test_start_terminal_sources_persistent_env() -> None:
     runtime.exec_pty.assert_awaited_once()
     call = runtime.exec_pty.await_args
     assert call.args[0] == "instance-1"
-    command = call.kwargs["command"]
-    assert command[0] == "/bin/bash"
-    assert WORKSPACE_CREDENTIAL_ENV_FILE in command[2]
-    assert "TERM" in call.kwargs["env"]
+    launch = call.kwargs["launch"]
+    assert launch.command[0] == "/bin/bash"
+    assert WORKSPACE_CREDENTIAL_ENV_FILE in launch.command[2]
+    assert "TERM" in launch.env

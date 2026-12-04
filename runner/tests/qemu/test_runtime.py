@@ -12,6 +12,7 @@ import libvirt
 import pytest
 
 from src.runtime.base import WorkspaceConfig
+from src.runtime.managed_process import ProcessLaunch
 from src.runtime.qemu.network_filter import GuestNetwork
 from src.runtime.qemu.runtime import QemuRuntime
 
@@ -374,13 +375,15 @@ class QemuRuntimeAgentStdinTests(unittest.IsolatedAsyncioTestCase):
 
         await runtime.spawn_process(
             "instance",
-            ["/usr/bin/claude", "--input-format", "stream-json"],
-            workdir="/workspace",
-            env=env,
-            control_path="/var/lib/opencuria/streams/test",
-            expected_token={"boot_id": "boot", "init_starttime": "1"},
-            process_profile="agent",
-            isolated_home="/tmp/opencuria-agent-home-0123456789abcdef0123456789abcdef",
+            ProcessLaunch(
+                command=["/usr/bin/claude", "--input-format", "stream-json"],
+                workdir="/workspace",
+                env=env,
+                control_path="/var/lib/opencuria/streams/test",
+                expected_token={"boot_id": "boot", "init_starttime": "1"},
+                process_profile="agent",
+                isolated_home="/tmp/opencuria-agent-home-0123456789abcdef0123456789abcdef",
+            ),
         )
 
         stdin.write.assert_called_once_with(isolated_agent_env_preamble(env))

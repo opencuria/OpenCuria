@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 import structlog
 
 from src.models import WorkspaceInfo
-from src.runtime.base import PtyHandle, RuntimeBackend
+from src.runtime.base import PtyHandle, PtyLaunch, RuntimeBackend
 from src.runtime.fencing import live_interaction
 from src.services.capture_fence import CaptureFence
 from src.services.credentials import WORKSPACE_CREDENTIAL_ENV_FILE
@@ -129,11 +129,13 @@ class TerminalManager:
 
         handle = await runtime.exec_pty(
             info.instance_id,
-            cols=cols,
-            rows=rows,
-            workdir="/workspace",
-            env={"TERM": "xterm-256color"},
-            command=terminal_command,
+            launch=PtyLaunch(
+                cols=cols,
+                rows=rows,
+                workdir="/workspace",
+                env={"TERM": "xterm-256color"},
+                command=terminal_command,
+            ),
         )
 
         terminal_id = str(uuid.uuid4())

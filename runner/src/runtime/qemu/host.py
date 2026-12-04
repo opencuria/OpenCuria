@@ -14,6 +14,7 @@ import libvirt
 import structlog
 
 from src.config import RunnerSettings
+from src.runtime.base import RuntimeBackend
 from src.runtime.diagnostics import IMAGE_INVALID, OperationRejectedError
 
 from .guest_os import (
@@ -163,8 +164,12 @@ def _drop_libvirt_error_report(_context: object, _error: object) -> None:
     """Replace libvirt's default error report on stderr; the error still raises."""
 
 
-class QemuHost:
-    """Own the libvirt connection, host storage layout and guest OS records."""
+class QemuHost(RuntimeBackend):
+    """Own the libvirt connection, host storage layout and guest OS records.
+
+    The root of the QEMU runtime's responsibilities (``QemuRuntime`` composes
+    them); each builds on the runtime contract of ``RuntimeBackend``.
+    """
 
     #: Published image builds; created on first publication, not at boot.
     #: Publication path sent by the control plane; distinct from the cloud

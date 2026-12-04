@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.runtime.managed_process import (
+    ProcessLaunch,
     managed_argv,
 )
 from src.services.sessions.streams.manager import StreamManager
@@ -29,11 +30,13 @@ def local_control_root(tmp_path, monkeypatch):
 async def launch(path, code):
     return await asyncio.create_subprocess_exec(
         *managed_argv(
-            str(path),
-            None,
-            {},
-            [sys.executable, "-c", code],
-            expected_token=current_token(),
+            ProcessLaunch(
+                command=[sys.executable, "-c", code],
+                workdir=None,
+                env={},
+                control_path=str(path),
+                expected_token=current_token(),
+            )
         ),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -385,11 +388,13 @@ async def test_failed_child_launch_identity_not_false_live(tmp_path):
     path = tmp_path / "failed-child"
     proc = await asyncio.create_subprocess_exec(
         *managed_argv(
-            str(path),
-            None,
-            {},
-            ["/definitely/not/an/executable"],
-            expected_token=current_token(),
+            ProcessLaunch(
+                command=["/definitely/not/an/executable"],
+                workdir=None,
+                env={},
+                control_path=str(path),
+                expected_token=current_token(),
+            )
         ),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -407,19 +412,21 @@ async def test_supervisor_drops_stdin_while_descendant_lives(tmp_path):
     path = tmp_path / "stdin"
     proc = await asyncio.create_subprocess_exec(
         *managed_argv(
-            str(path),
-            None,
-            {},
-            [
-                sys.executable,
-                "-c",
-                (
-                    "import subprocess,sys; subprocess.Popen([sys.executable,'-c',"
-                    "'import time; time.sleep(90)'],stdin=subprocess.DEVNULL); "
-                    "print('ready',flush=True)"
-                ),
-            ],
-            expected_token=current_token(),
+            ProcessLaunch(
+                command=[
+                    sys.executable,
+                    "-c",
+                    (
+                        "import subprocess,sys; subprocess.Popen([sys.executable,'-c',"
+                        "'import time; time.sleep(90)'],stdin=subprocess.DEVNULL); "
+                        "print('ready',flush=True)"
+                    ),
+                ],
+                workdir=None,
+                env={},
+                control_path=str(path),
+                expected_token=current_token(),
+            )
         ),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
@@ -585,15 +592,17 @@ async def test_prepared_deferred_launch_rejects_old_guest_token(tmp_path, field)
     path = tmp_path / "deferred"
     marker = tmp_path / "must-not-run"
     argv = managed_argv(
-        str(path),
-        None,
-        {},
-        [
-            sys.executable,
-            "-c",
-            f"from pathlib import Path; Path({str(marker)!r}).touch()",
-        ],
-        expected_token=token,
+        ProcessLaunch(
+            command=[
+                sys.executable,
+                "-c",
+                f"from pathlib import Path; Path({str(marker)!r}).touch()",
+            ],
+            workdir=None,
+            env={},
+            control_path=str(path),
+            expected_token=token,
+        )
     )
     # Transport executes an argv prepared for an earlier incarnation.
     await asyncio.sleep(0.01)
@@ -609,26 +618,14 @@ async def test_token_persisted_before_runtime_spawn(tmp_path):
     owner = {"lease_id": str(uuid.uuid4()), "epoch": str(uuid.uuid4())}
 
     class CheckingRuntime(ManagedProcessRuntime):
-        async def spawn_process(
-            self,
-            instance_id,
-            command,
-            workdir=None,
-            env=None,
-            *,
-            control_path=None,
-            expected_token=None,
-        ):
+        async def spawn_process(self, instance_id, launch: ProcessLaunch):
             row = await m.stream_record("token-stream")
-            assert json.loads(row["guest_token"]) == expected_token == current_token()
-            return await super().spawn_process(
-                instance_id,
-                command,
-                workdir,
-                env,
-                control_path=control_path,
-                expected_token=expected_token,
+            assert (
+                json.loads(row["guest_token"])
+                == launch.expected_token
+                == current_token()
             )
+            return await super().spawn_process(instance_id, launch)
 
     m = manager(
         tmp_path,

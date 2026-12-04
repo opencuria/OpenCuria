@@ -191,6 +191,7 @@ layers = [
   "base",
   "managed_process",
   "agent_env | diagnostics | display_stream | fencing | recovery | stream_wrapper",
+  "guest_paths | json_values",
 ]
 
 [[tool.importlinter.contracts]]

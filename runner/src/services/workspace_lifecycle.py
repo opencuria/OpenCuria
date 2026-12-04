@@ -13,7 +13,7 @@ import inspect
 import uuid
 from collections.abc import Awaitable, Callable
 from functools import wraps
-from typing import Any
+from typing import Any, TypeVar
 
 import structlog
 
@@ -25,7 +25,6 @@ from src.runtime.diagnostics import (
     INVALID_RESOURCES,
     OperationRejectedError,
 )
-from src.runtime.fencing import Method
 
 from .capture_fence import CaptureFence
 from .sessions.desktop.process import WorkspaceEndedEvidence
@@ -36,6 +35,8 @@ logger = structlog.get_logger(__name__)
 
 #: Tail of a failed clone's output kept in the runner log, after redaction.
 _CLONE_LOG_CHARS = 4096
+
+Method = TypeVar("Method", bound=Callable[..., Any])
 
 
 def coordinated(method: Method) -> Method:

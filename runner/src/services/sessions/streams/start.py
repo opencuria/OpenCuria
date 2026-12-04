@@ -11,6 +11,7 @@ import uuid
 from src.runtime.agent_env import ProcessProfile
 from src.runtime.base import ProcessHandle
 from src.runtime.fencing import live_interaction
+from src.runtime.managed_process import ProcessLaunch
 from src.services.workspace_helpers import sanitize_exec_workdir
 
 from .session import (
@@ -165,21 +166,16 @@ class StreamStarts(StreamSessions):
             self._streams[conn_id] = reserved
 
         async def spawn() -> ProcessHandle:
-            kwargs = (
-                {"control_path": control_path, "expected_token": expected_token}
-                if owner
-                else {}
-            )
-            if isolated_profile is not None:
-                kwargs["process_profile"] = isolated_profile
-                kwargs["isolated_home"] = isolated_home
-            return await runtime.spawn_process(
-                info.instance_id,
+            launch = ProcessLaunch(
                 command=argv,
                 workdir=safe_workdir,
                 env=clean_env,
-                **kwargs,
+                control_path=control_path if owner else None,
+                expected_token=expected_token if owner else None,
+                process_profile=isolated_profile,
+                isolated_home=isolated_home,
             )
+            return await runtime.spawn_process(info.instance_id, launch)
 
         task = asyncio.create_task(spawn())
         try:
@@ -260,9 +256,7 @@ class StreamStarts(StreamSessions):
         try:
             handle = await runtime.spawn_process(
                 info.instance_id,
-                command=relay_argv,
-                workdir="/workspace",
-                env={},
+                ProcessLaunch(command=relay_argv, workdir="/workspace", env={}),
             )
         except Exception as exc:
             async with self._streams_guard:

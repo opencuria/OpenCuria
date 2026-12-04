@@ -15,8 +15,7 @@ class DesktopRecordingLeaseTests(DesktopLeaseTestCase):
         row = (await self.store.recordings("one"))[0]
         runtime.spawn_process.assert_awaited_once()
         assert (
-            runtime.spawn_process.call_args.kwargs["control_path"]
-            == row["control_path"]
+            runtime.spawn_process.call_args.args[1].control_path == row["control_path"]
         )
         restarted = self.manager()
         restarted.epoch = "restart"
@@ -105,10 +104,10 @@ class DesktopRecordingLeaseTests(DesktopLeaseTestCase):
         token = {"boot_id": "immutable-boot", "init_starttime": "987"}
         runtime.probe_managed_token.return_value = token
 
-        async def spawn(*args, **kwargs):
+        async def spawn(instance_id, launch):
             row = (await self.store.recordings("one"))[0]
             assert json.loads(row["guest_token"]) == token
-            assert kwargs["expected_token"] == token
+            assert launch.expected_token == token
             return object()
 
         runtime.spawn_process.side_effect = spawn
