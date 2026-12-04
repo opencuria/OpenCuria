@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 
 from django.db import transaction
-from django.db.models import Count, Q, QuerySet
+from django.db.models import Count, Max, Q, QuerySet
 from django.db.models.functions import Length
 from django.utils import timezone
 
@@ -19,8 +19,13 @@ from apps.runners.models.images import (
     ImageInstance,
 )
 from apps.runners.models.inventory import InventoryResource
+from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Task
 from apps.runners.repositories.locking import lock_runner
+from common.exceptions import ConflictError
+
+#: Assignment states of a removal in progress or done; no build may start.
+ASSIGNMENT_REMOVAL_STATES = ["pending_deletion", "deleting", "deleted", "delete_failed"]
 
 
 @dataclass(frozen=True)
@@ -45,8 +50,6 @@ class ImageInstanceRepository:
         virtual size: only known, managed resources associated by inventory's
         identity validation can supply this bound.
         """
-        from django.db.models import Max
-
         virtual = (
             InventoryResource.objects.filter(
                 image=image,
@@ -133,19 +136,20 @@ class ImageDefinitionRepository:
     """Data access for image definition records."""
 
     @staticmethod
-    def create(**fields):
+    def create(**fields: object) -> ImageDefinition:
+        """Create an image definition from model field values."""
         return ImageDefinition.objects.create(**fields)
 
     @staticmethod
-    def has_versions(definition_id) -> bool:
-        """Whether any image version was ever allocated for this definition."""
+    def has_versions(definition_id: uuid.UUID) -> bool:
+        """Tell whether any image version was ever allocated for this definition."""
         return ImageInstance.objects.filter(origin_definition_id=definition_id).exists()
 
     @staticmethod
-    def update_recipe(definition_id, values):
+    def update_recipe(
+        definition_id: uuid.UUID, values: Mapping[str, object]
+    ) -> ImageDefinition:
         """Serialize edits with generation rendering/allocation; never auto-build."""
-        from common.exceptions import ConflictError
-
         with transaction.atomic():
             definition = ImageDefinition.objects.select_for_update().get(
                 id=definition_id
@@ -159,7 +163,8 @@ class ImageDefinitionRepository:
             return definition
 
     @staticmethod
-    def copy_name(base_name, org_id):
+    def copy_name(base_name: str | None, org_id: uuid.UUID) -> str:
+        """Return the first free ``<name> (Copy[ n])`` in an organization."""
         base = ((base_name or "").strip() or "image")[:255]
         candidate = base
         index = 1
@@ -173,6 +178,7 @@ class ImageDefinitionRepository:
 
     @staticmethod
     def list_by_org(organization_id: uuid.UUID) -> QuerySet[ImageDefinition]:
+        """List the global and organization recipes with build summaries."""
         return ImageDefinitionRepository.annotate_build_summaries(
             ImageDefinition.objects.filter(
                 Q(organization__isnull=True) | Q(organization_id=organization_id)
@@ -266,6 +272,7 @@ class ImageDefinitionRepository:
 
     @staticmethod
     def get_by_id(image_definition_id: uuid.UUID) -> ImageDefinition | None:
+        """Fetch an image definition by primary key."""
         return ImageDefinition.objects.filter(id=image_definition_id).first()
 
     @staticmethod
@@ -285,8 +292,6 @@ class ImageDefinitionRepository:
     @staticmethod
     def activate(definition_id: uuid.UUID) -> None:
         """Re-activate only when no durable deletion request still owns retirement."""
-        from common.exceptions import ConflictError
-
         if (
             ImageDeletionRequest.objects.filter(
                 target_type="definition", target_id=definition_id
@@ -316,11 +321,10 @@ class ImageBuildJobRepository:
     """Data access for runner image build records."""
 
     @staticmethod
-    def activate(job_id):
+    def activate(job_id: uuid.UUID) -> ImageBuildJob | None:
+        """Make an assignment selectable again unless it is being removed."""
         job = ImageBuildJob.objects.get(pk=job_id)
-        from common.exceptions import ConflictError
-
-        if job.status in ["pending_deletion", "deleting", "deleted", "delete_failed"]:
+        if job.status in ASSIGNMENT_REMOVAL_STATES:
             raise ConflictError("Image assignment is being removed")
         ImageBuildJob.objects.filter(id=job_id).update(
             status="active", deactivated_at=None
@@ -328,22 +332,15 @@ class ImageBuildJobRepository:
         return ImageBuildJobRepository.get_by_id(job_id)
 
     @staticmethod
-    def ensure_inactive(definition, runner):
+    def ensure_inactive(definition: ImageDefinition, runner: Runner) -> ImageBuildJob:
         """Create or deactivate an assignment without requesting a build."""
-        from common.exceptions import ConflictError
-
         with transaction.atomic():
             lock_runner(runner.id)
             job, _ = ImageBuildJob.objects.get_or_create(
                 image_definition=definition, runner=runner
             )
             job = ImageBuildJob.objects.select_for_update().get(pk=job.id)
-            if job.status in [
-                "pending_deletion",
-                "deleting",
-                "deleted",
-                "delete_failed",
-            ]:
+            if job.status in ASSIGNMENT_REMOVAL_STATES:
                 raise ConflictError("Image assignment is being removed")
             job.status = "deactivated"
             job.save(update_fields=["status", "updated_at"])
@@ -481,12 +478,7 @@ class ImageAssignmentRepository:
             return
         if job.pending_generation_id == image.id:
             job.pending_generation = None
-        if job.status not in {
-            "pending_deletion",
-            "deleting",
-            "deleted",
-            "delete_failed",
-        }:
+        if job.status not in ASSIGNMENT_REMOVAL_STATES:
             if task.status == TaskStatus.COMPLETED and image.status == "ready":
                 job.current_generation = image
                 job.built_at = task.completed_at
