@@ -14,10 +14,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from typing_extensions import override
 
 from src.runtime.artifacts import computer_use_artifact as package
 from src.runtime.artifacts.manager import RuntimeArtifactManager
 from src.runtime.artifacts.spec import ArtifactProvisionError, ArtifactRequestError
+from src.runtime.base import GuestCommand
+from tests.support.runtime import FakeRuntime, running, runtime_of
 
 
 @pytest.mark.parametrize(
@@ -48,23 +51,42 @@ def test_shipped_bundle_hash_and_layout():
     assert package.sha_file(package.ASSET) == spec["sha256"]
     hashes = package.inspect_bundle(package.ASSET)
     with tarfile.open(package.ASSET, "r:gz") as archive:
-        manifest = json.load(archive.extractfile("manifest.json"))
+        manifest_file = archive.extractfile("manifest.json")
+        assert manifest_file is not None
+        manifest = json.load(manifest_file)
     assert manifest["version"] == package.VERSION
     assert {k: v for k, v in hashes.items() if k != "manifest.json"} == manifest[
         "files"
     ]
 
 
+class _PlatformGuest(FakeRuntime):
+    """A guest that answers every command with its platform name."""
+
+    def __init__(self, platform: str) -> None:
+        self.platform = platform
+        self.commands: list[list[str]] = []
+        self.archives: list[str] = []
+
+    @override
+    async def _run_command(
+        self, instance_id: str, command: GuestCommand
+    ) -> tuple[int, str]:
+        self.commands.append(command.argv)
+        return 0, self.platform + "\n"
+
+    @override
+    async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
+        self.archives.append(path)
+
+
 async def test_windows_guests_are_refused_before_any_download(tmp_path):
-    runtime = SimpleNamespace(
-        exec_command_wait=AsyncMock(return_value=(0, "win32-x64\n")),
-        put_archive=AsyncMock(),
-    )
-    info = SimpleNamespace(instance_id="windows-guest")
+    runtime = _PlatformGuest("win32-x64")
     manager = RuntimeArtifactManager(
-        lambda _: info, lambda _: runtime, tmp_path / "state"
+        running("windows-guest"), runtime_of(runtime), tmp_path / "state"
     )
-    manager._download = AsyncMock()
+    download = AsyncMock()
+    manager._download = download
 
     with pytest.raises(
         ArtifactRequestError, match=r"^Computer Use requires a Linux workspace$"
@@ -73,10 +95,10 @@ async def test_windows_guests_are_refused_before_any_download(tmp_path):
             uuid.uuid4(), "computer-use", package.VERSION
         )
 
-    runtime.exec_command_wait.assert_awaited_once()  # Only the platform probe.
-    assert "uname -s" in runtime.exec_command_wait.await_args.args[1][2]
-    manager._download.assert_not_awaited()
-    runtime.put_archive.assert_not_awaited()
+    (probe,) = runtime.commands  # Only the platform probe.
+    assert "uname -s" in probe[2]
+    download.assert_not_awaited()
+    assert runtime.archives == []
     assert not (tmp_path / "state").exists()
 
 
@@ -102,41 +124,51 @@ def test_rejects_archive_traversal_or_links(tmp_path, name, kind):
 async def test_real_manager_guest_install_cache_and_tampering(tmp_path):
     """Use real subprocesses and package bytes through the shared manager."""
 
-    class Guest:
+    class Guest(FakeRuntime):
         uploads = 0
 
-        async def exec_command_wait(self, instance, command, *, max_output: int):
+        @override
+        async def _run_command(
+            self, instance_id: str, command: GuestCommand
+        ) -> tuple[int, str]:
+            assert command.workdir is None
+            assert command.env is None
             process = await asyncio.create_subprocess_exec(
-                *command,
+                *command.argv,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
             )
             stdout, _ = await process.communicate()
+            assert process.returncode is not None
             return process.returncode, stdout.decode()
 
-        async def put_archive(self, instance, directory, payload):
+        @override
+        async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
             self.uploads += 1
-            with tarfile.open(fileobj=io.BytesIO(payload)) as archive:
+            with tarfile.open(fileobj=io.BytesIO(data)) as archive:
                 for member in archive:
                     assert "/" not in member.name
                     assert member.isfile()
+                    content = archive.extractfile(member)
+                    assert content is not None
                     await asyncio.to_thread(
-                        Path(directory, member.name).write_bytes,
-                        archive.extractfile(member).read(),
+                        Path(path, member.name).write_bytes, content.read()
                     )
 
     guest = Guest()
     manager = RuntimeArtifactManager(
-        lambda _: SimpleNamespace(instance_id="guest"),
-        lambda _: guest,
+        running("guest"),
+        runtime_of(guest),
         tmp_path / "cache",
         guest_runtime_root=str(tmp_path / "runtimes"),
     )
 
-    async def download(url, size, digest, destination):
+    async def download(
+        url: str, expected_size: int, expected_digest: str, destination: Path
+    ) -> None:
         source = Path(os.environ["CUA_TEST_NODE_ARCHIVE"])
-        assert (await asyncio.to_thread(source.stat)).st_size == size
-        assert package.sha_file(source) == digest
+        assert (await asyncio.to_thread(source.stat)).st_size == expected_size
+        assert package.sha_file(source) == expected_digest
         shutil.copyfile(source, destination)
 
     manager._download = download

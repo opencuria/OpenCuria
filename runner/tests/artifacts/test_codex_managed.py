@@ -22,7 +22,14 @@ from src.runtime.agent_env import (
 from src.runtime.guest_paths import guest_temp_path
 from src.runtime.managed_process import ProcessLaunch, managed_isolated_argv
 from src.services.sessions.streams.manager import StreamManager
-from tests.support.streams import ManagedProcessRuntime, current_token
+from tests.support.local_runtime import pipes
+from tests.support.runtime import running, runtime_of
+from tests.support.streams import (
+    ManagedProcessRuntime,
+    current_token,
+    intents,
+    session_process,
+)
 
 #: A fixed session id: parametrize ids must be equal in every xdist worker.
 SESSION = "7102957c-b99e-497e-a345-0815176dea51"
@@ -144,8 +151,8 @@ async def test_codex_agent_owner_stream_minimal_env_private_stdin_and_cleanup(
             }
 
     manager = StreamManager(
-        get_cached=lambda _: SimpleNamespace(instance_id="instance"),
-        get_runtime=lambda _: runtime,
+        get_cached=running("instance"),
+        get_runtime=runtime_of(runtime),
         state_dir=tmp_path,
         lease_store=AgentLease(),
         epoch=epoch,
@@ -166,13 +173,14 @@ async def test_codex_agent_owner_stream_minimal_env_private_stdin_and_cleanup(
         env=env,
         owner={"lease_id": lease_id, "epoch": epoch},
     )
-    process = session.handle.handle
+    process = session_process(session)
+    process_pipes = pipes(process)
     # Subscription access token arrives only after start, via ordinary app-server stdin.
-    process.stdin.write(
+    process_pipes.stdin.write(
         b'{"method":"account/login/start","accessToken":"private-chatgpt"}\n'
     )
-    await process.stdin.drain()
-    output = json.loads(await asyncio.wait_for(process.stdout.readline(), 5))
+    await process_pipes.stdin.drain()
+    output = json.loads(await asyncio.wait_for(process_pipes.stdout.readline(), 5))
     child_env = output["env"]
     # CPython may add LC_CTYPE to an otherwise minimal environment.
     assert set(child_env) <= {
@@ -188,19 +196,16 @@ async def test_codex_agent_owner_stream_minimal_env_private_stdin_and_cleanup(
     assert "private-chatgpt" in output["first"]
     home = Path(child_env["HOME"])
     assert await asyncio.to_thread(home.is_dir)
-    assert "private-openrouter" not in " ".join(runtime.last_argv)
+    assert "private-openrouter" not in " ".join(runtime.last_argv or [])
     for path in (tmp_path / "control").rglob("*"):
         if path.is_file():
             assert "private-openrouter" not in path.read_text()
             assert "private-chatgpt" not in path.read_text()
-    assert "private-chatgpt" not in manager.intent_store.path.read_bytes().decode(
-        errors="replace"
-    )
-    assert "private-openrouter" not in manager.intent_store.path.read_bytes().decode(
-        errors="replace"
-    )
-    process.stdin.write(b"exit\n")
-    await process.stdin.drain()
+    stored = intents(manager).path.read_bytes().decode(errors="replace")
+    assert "private-chatgpt" not in stored
+    assert "private-openrouter" not in stored
+    process_pipes.stdin.write(b"exit\n")
+    await process_pipes.stdin.drain()
     assert await asyncio.wait_for(process.wait(), 5) == 0
     assert not await asyncio.to_thread(home.exists)
     await manager.stream_close("codex")

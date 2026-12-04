@@ -16,41 +16,64 @@ import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TypedDict
 from unittest.mock import AsyncMock
 
 import pytest
+from typing_extensions import override
 
 from src.config import RunnerSettings
+from src.models import WorkspaceInfo
 from src.runtime.artifacts import manager as artifact_manager
 from src.runtime.artifacts import spec as artifacts
 from src.runtime.artifacts import transfer as artifact_transfer
 from src.runtime.artifacts.manager import RuntimeArtifactManager
 from src.runtime.artifacts.spec import ArtifactProvisionError
+from src.runtime.base import GuestCommand
 from src.runtime.guest_paths import guest_temp_path
 from tests.support.interface import make_interface
 from tests.support.local_runtime import run_guest_command_sync
+from tests.support.runtime import (
+    FakeRuntime,
+    no_runtime,
+    no_workspace,
+    running,
+    runtime_of,
+)
 
 
-class FakeArtifactRuntime:
+class FakeArtifactRuntime(FakeRuntime):
     """Runtime fake for fast unit coverage; guest commands are canned."""
 
-    def __init__(self, platform="linux-x64"):
+    def __init__(self, platform: str = "linux-x64") -> None:
         self.platform = platform
-        self.exec_command_wait = AsyncMock(side_effect=self._exec)
-        self.put_archive = AsyncMock()
+        #: Awaited with ``(instance_id, argv)`` for every guest command.
+        self.commands = AsyncMock(side_effect=self._exec)
+        #: Awaited with ``(instance_id, path, data)`` for every upload.
+        self.archives = AsyncMock()
         self.install_rc = 0
         self.output = "2.1.321\n"
+        self.platform_probe_failure = False
 
-    async def _exec(
-        self, instance_id, command, workdir=None, env=None, *, max_output: int
-    ):
+    async def _exec(self, instance_id: str, command: list[str]) -> tuple[int, str]:
         if command[0] == "sh" and command[1] == "-c":
             if "uname" in command[2]:
-                if getattr(self, "platform_probe_failure", False):
+                if self.platform_probe_failure:
                     return (0, "")
                 return (0, self.platform + "\n")
             return (self.install_rc, self.output)
         raise AssertionError(command)
+
+    @override
+    async def _run_command(
+        self, instance_id: str, command: GuestCommand
+    ) -> tuple[int, str]:
+        assert command.workdir is None
+        return await self.commands(instance_id, command.argv)
+
+    @override
+    async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
+        await self.archives(instance_id, path, data)
 
 
 def _fixture_manifest(tmp_path, payload: bytes, monkeypatch):
@@ -80,10 +103,10 @@ def setup_manager(tmp_path, monkeypatch):
     payload = b"small verified fixture binary"
     manifest_path, digest = _fixture_manifest(tmp_path, payload, monkeypatch)
     runtime = FakeArtifactRuntime()
-    info = SimpleNamespace(instance_id="container-1")
+    info = WorkspaceInfo(uuid.uuid4(), "container-1", "running")
     manager = RuntimeArtifactManager(
         lambda _: info,
-        lambda _: runtime,
+        runtime_of(runtime),
         tmp_path / "runner-state",
         manifest_path=manifest_path,
         guest_runtime_root=str(tmp_path / "guest" / "runtimes"),
@@ -119,8 +142,8 @@ async def test_ensure_downloads_once_caches_hash_and_returns_pinned_path(setup_m
     }
     assert second == first
     manager._download.assert_awaited_once()
-    assert runtime.put_archive.await_count == 2
-    archive = runtime.put_archive.await_args.args[2]
+    assert runtime.archives.await_count == 2
+    archive = runtime.archives.await_args_list[-1].args[2]
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         assert len(tar.getnames()) == 1
         assert tar.getnames()[0].startswith(f"opencuria-claude-agent-{digest}-")
@@ -217,7 +240,7 @@ async def test_rejects_stale_claude_version_before_provisioning(setup_manager):
     with pytest.raises(ValueError, match="Unapproved runtime artifact or version"):
         await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.316")
 
-    runtime.exec_command_wait.assert_not_awaited()
+    runtime.commands.assert_not_awaited()
     manager._download.assert_not_awaited()
 
 
@@ -231,10 +254,9 @@ async def test_all_pinned_sizes_fit_and_are_accepted_by_provisioning(
     assert size <= artifacts.ARTIFACT_MAX_DOWNLOAD_SIZE
 
     runtime = FakeArtifactRuntime(platform=platform)
-    info = SimpleNamespace(instance_id="container-1")
     manager = RuntimeArtifactManager(
-        lambda _: info,
-        lambda _: runtime,
+        running("container-1"),
+        runtime_of(runtime),
         tmp_path / "runner-state",
         guest_runtime_root=str(tmp_path / "guest" / "runtimes"),
     )
@@ -243,7 +265,8 @@ async def test_all_pinned_sizes_fit_and_are_accepted_by_provisioning(
         cached_binary.truncate(size)
     monkeypatch.setattr(manager, "_hash_file", lambda _path: digest)
     monkeypatch.setattr(manager, "_make_archive", lambda *_args: b"local archive")
-    manager._download = AsyncMock(side_effect=AssertionError("unexpected download"))
+    download = AsyncMock(side_effect=AssertionError("unexpected download"))
+    manager._download = download
 
     result = await manager.ensure_runtime_artifact(
         uuid.uuid4(), "claude-agent", "2.1.321"
@@ -256,26 +279,30 @@ async def test_all_pinned_sizes_fit_and_are_accepted_by_provisioning(
     assert result["path"] == (
         f"{manager._guest_runtime_root}/claude-agent/2.1.321/{binary}"
     )
-    install, verify = (
-        call.args[1] for call in runtime.exec_command_wait.await_args_list[1:]
-    )
+    install, verify = (call.args[1] for call in runtime.commands.await_args_list[1:])
     assert install[3] == "opencuria-artifact-installer"
     assert install[-1] == binary
     assert verify[3] == "opencuria-artifact-verify"
     assert verify[-1] == binary
-    manager._download.assert_not_awaited()
-    assert runtime.put_archive.await_count == 1
+    download.assert_not_awaited()
+    assert runtime.archives.await_count == 1
 
 
 # Entries of the signed 2.1.321 release manifest (sha256 pinned in artifacts.py).
-CLAUDE_RELEASE_WIN32_X64 = {
+class _ReleaseEntry(TypedDict):
+    binary: str
+    checksum: str
+    size: int
+
+
+CLAUDE_RELEASE_WIN32_X64: _ReleaseEntry = {
     "binary": "claude.exe",
     "checksum": "e6dae5fc45902b15751f2591a02f51760351c4788c5fd8291b3f1443d40c13a4",
     "size": 346487456,
 }
 
 
-def _canonical_claude_spec_hash(manifest: dict) -> str:
+def _canonical_claude_spec_hash(manifest: dict[str, object]) -> str:
     canonical = json.loads(json.dumps(manifest))
     canonical["artifacts"]["claude-agent"]["manifest_sha256"] = "x"
     return hashlib.sha256((json.dumps(canonical, indent=2) + "\n").encode()).hexdigest()
@@ -298,7 +325,7 @@ def test_shipped_claude_manifest_pins_win32_x64_release_entry(tmp_path):
     assert _canonical_claude_spec_hash(manifest) == entry["manifest_sha256"]
     assert entry["manifest_sha256"] == artifacts.CLAUDE_ARTIFACT_SPEC_SHA256
     RuntimeArtifactManager(
-        lambda _: None, lambda _: None, tmp_path / "state"
+        no_workspace, no_runtime, tmp_path / "state"
     )  # The shipped manifest passes the integrity check.
 
 
@@ -322,7 +349,7 @@ def test_claude_win32_manifest_tampering_fails_integrity(tmp_path, change):
     path.write_text(json.dumps(manifest, indent=2) + "\n")
     with pytest.raises(RuntimeError, match="integrity"):
         RuntimeArtifactManager(
-            lambda _: None, lambda _: None, tmp_path / "state", manifest_path=path
+            no_workspace, no_runtime, tmp_path / "state", manifest_path=path
         )
 
 
@@ -433,8 +460,8 @@ def test_guest_scripts_reject_unexpected_binary_names(tmp_path, binary):
 @pytest.mark.asyncio
 async def test_oversized_download_is_rejected_before_network(tmp_path, monkeypatch):
     manager = RuntimeArtifactManager(
-        lambda _: SimpleNamespace(instance_id="container-1"),
-        lambda _: None,
+        running("container-1"),
+        no_runtime,
         tmp_path / "runner-state",
     )
     monkeypatch.setattr(
@@ -457,7 +484,7 @@ async def test_oversized_download_is_rejected_before_network(tmp_path, monkeypat
 @pytest.mark.asyncio
 async def test_provision_failure_is_sanitized(setup_manager):
     manager, runtime, _info, _payload, _digest = setup_manager
-    runtime.put_archive.side_effect = RuntimeError("secret stdout or env")
+    runtime.archives.side_effect = RuntimeError("secret stdout or env")
 
     with pytest.raises(
         ArtifactProvisionError, match="Runtime artifact provisioning failed"
@@ -479,7 +506,7 @@ async def test_cancelled_archive_upload_is_settled_then_temp_is_removed(setup_ma
         entered.set()
         await finish_upload.wait()
 
-    async def cleanup(_instance, command, workdir=None, env=None, *, max_output):
+    async def cleanup(_instance: str, command: list[str]) -> tuple[int, str]:
         assert command[0:2] == ["sh", "-c"]
         if "uname -s" in command[2]:
             return 0, "linux-x64\n"
@@ -487,16 +514,14 @@ async def test_cancelled_archive_upload_is_settled_then_temp_is_removed(setup_ma
         return 0, ""
 
     runtime.platform = "linux-x64"
-    runtime.put_archive.side_effect = upload
+    runtime.archives.side_effect = upload
 
-    async def platform_exec(_instance, command, workdir=None, env=None, *, max_output):
+    async def platform_exec(_instance: str, command: list[str]) -> tuple[int, str]:
         if "uname" in command[2]:
             return 0, "linux-x64\n"
-        return await cleanup(
-            _instance, command, workdir=workdir, env=env, max_output=max_output
-        )
+        return await cleanup(_instance, command)
 
-    runtime.exec_command_wait.side_effect = platform_exec
+    runtime.commands.side_effect = platform_exec
     request = asyncio.create_task(
         manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.321")
     )
@@ -584,10 +609,9 @@ class _LocalClaudeGuest:
             self.uploaded_names.append(member.name)
             destination = self.root / "tmp" / member.name
             destination.parent.mkdir(parents=True, exist_ok=True)
-            with (
-                archive_file.extractfile(member) as contents,
-                destination.open("wb") as output,
-            ):
+            source = archive_file.extractfile(member)
+            assert source is not None
+            with source as contents, destination.open("wb") as output:
                 shutil.copyfileobj(contents, output, length=1024 * 1024)
             destination.chmod(0o600)
 
@@ -603,15 +627,7 @@ class _LocalClaudeGuest:
             self.GUEST_ROOT, local_root
         )
 
-    async def exec(
-        self,
-        _instance: str,
-        command: list[str],
-        workdir: str | None = None,
-        env: dict[str, str] | None = None,
-        *,
-        max_output: int,
-    ) -> tuple[int, str]:
+    async def exec(self, _instance: str, command: list[str]) -> tuple[int, str]:
         if "uname -s" in command[2]:
             return 0, "linux-x64\n"
         archive_source = guest_temp_path(self.uploaded_names[-1])
@@ -636,7 +652,7 @@ class _LocalClaudeGuest:
         output = (stdout + stderr).decode()
         if completed.returncode:
             pytest.fail(f"guest script failed {completed.returncode}: {output[-1000:]}")
-        return completed.returncode, output
+        return 0, output
 
 
 def _assert_pinned_install(
@@ -666,19 +682,15 @@ async def test_real_pinned_claude_binary_install_cache_and_corruption(
     expected, size = artifacts.CLAUDE_PLATFORM_PINS["linux-x64"]
     assert (await asyncio.to_thread(source.stat)).st_size == size
     assert (
-        await asyncio.to_thread(
-            lambda: hashlib.file_digest(source.open("rb"), "sha256").hexdigest()
-        )
-        == expected
+        await asyncio.to_thread(RuntimeArtifactManager._hash_file, source) == expected
     )
 
     root = tmp_path / "guest"
     root.mkdir()
     runtime = FakeArtifactRuntime()
-    info = SimpleNamespace(instance_id="local-guest")
     manager = RuntimeArtifactManager(
-        lambda _: info,
-        lambda _: runtime,
+        running("local-guest"),
+        runtime_of(runtime),
         tmp_path / "runner-state",
         manifest_path=artifacts.ARTIFACT_MANIFEST_PATH,
         guest_runtime_root=_LocalClaudeGuest.GUEST_ROOT,
@@ -689,8 +701,8 @@ async def test_real_pinned_claude_binary_install_cache_and_corruption(
         functools.partial(_ReleaseSession, source, size),
     )
     guest = _LocalClaudeGuest(root, expected)
-    runtime.put_archive = AsyncMock(side_effect=guest.put_archive)
-    runtime.exec_command_wait = AsyncMock(side_effect=guest.exec)
+    runtime.archives.side_effect = guest.put_archive
+    runtime.commands.side_effect = guest.exec
     workspace_id = uuid.uuid4()
     result = await manager.ensure_runtime_artifact(
         workspace_id, "claude-agent", "2.1.321"
@@ -714,9 +726,7 @@ async def test_real_pinned_claude_binary_install_cache_and_corruption(
 
     installed.chmod(0o755)
     installed.write_bytes(b"tampered")
-    runtime.exec_command_wait = AsyncMock(
-        side_effect=RuntimeError("corrupt guest executable")
-    )
+    runtime.commands.side_effect = RuntimeError("corrupt guest executable")
     with pytest.raises(ArtifactProvisionError):
         await manager.ensure_runtime_artifact(workspace_id, "claude-agent", "2.1.321")
 
@@ -741,7 +751,8 @@ class ArtifactEnsureHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.interface = make_interface(
             self.service, RunnerSettings(state_dir=tempfile.mkdtemp())
         )
-        self.interface._sio.emit = AsyncMock()
+        self.emit = AsyncMock()
+        self.interface._sio.emit = self.emit
         self.handler = self.interface._sio.handlers["/"]["workspace:artifact_ensure"]
         self.workspace_id = str(uuid.uuid4())
 
@@ -759,9 +770,7 @@ class ArtifactEnsureHandlerTests(unittest.IsolatedAsyncioTestCase):
         assert result["ok"]
         assert result["workspace_id"] == self.workspace_id
         assert result["request_id"] == "agent-1"
-        self.interface._sio.emit.assert_awaited_once_with(
-            "workspace:artifact_ensure_result", result
-        )
+        self.emit.assert_awaited_once_with("workspace:artifact_ensure_result", result)
 
     async def test_failure_reply_does_not_leak_runtime_output(self):
         self.service.runtime_artifacts.ensure_runtime_artifact.side_effect = (
@@ -780,6 +789,4 @@ class ArtifactEnsureHandlerTests(unittest.IsolatedAsyncioTestCase):
         assert not result["ok"]
         assert result["error"] == "Runtime artifact provisioning failed"
         assert "PRIVATE" not in str(result)
-        self.interface._sio.emit.assert_awaited_once_with(
-            "workspace:artifact_ensure_result", result
-        )
+        self.emit.assert_awaited_once_with("workspace:artifact_ensure_result", result)
