@@ -14,6 +14,16 @@ export interface SubagentHeader {
   backTitle: string;
 }
 
+/** The top-level chat when it is neither the parent nor the session itself. */
+function rootAbove(
+  lineage: readonly HarnessSession[],
+  parentId: string,
+  sessionId: string,
+): string | null {
+  const root = lineage[0];
+  return root && root.id !== parentId && root.id !== sessionId ? root.id : null;
+}
+
 /**
  * Header of a subagent conversation; `null` for top-level chats.
  * `lineage` runs from the top-level chat to `session`.
@@ -25,14 +35,12 @@ export function subagentHeader(
   const parentId = session?.parent_id;
   if (!session || !parentId) return null;
   const parent = lineage.find((row) => row.id === parentId);
-  const root = lineage[0];
   const agent = formatSubagentType(session.agent_name) ?? "Subagent";
   return {
     parentId,
-    rootId:
-      root && root.id !== parentId && root.id !== session.id ? root.id : null,
+    rootId: rootAbove(lineage, parentId, session.id),
     title: session.title.trim() || agent,
     subtitle: session.status === "busy" ? `${agent} · Working…` : agent,
-    backTitle: parent?.title.trim() || "parent chat",
+    backTitle: (parent?.title.trim() ?? "") || "parent chat",
   };
 }

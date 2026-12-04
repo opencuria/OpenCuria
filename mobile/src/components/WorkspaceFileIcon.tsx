@@ -6,6 +6,9 @@ import {
 } from "@opencuria/chat-core/fileIcons";
 import { FILE_ICON_SVGS } from "./fileIconSvgs.generated";
 
+/** The generic file icon, for names without an icon of their own. */
+const DEFAULT_XML = FILE_ICON_SVGS[DEFAULT_FILE_ICON] ?? "";
+
 export interface WorkspaceFileIconProps {
   path: string;
   kind?: "file" | "directory";
@@ -25,7 +28,7 @@ export const WorkspaceFileIcon = memo(function WorkspaceFileIcon({
     directory: kind === "directory",
     expanded,
   });
-  const xml = FILE_ICON_SVGS[key] ?? FILE_ICON_SVGS[DEFAULT_FILE_ICON]!;
+  const xml = FILE_ICON_SVGS[key] ?? DEFAULT_XML;
   return (
     <SvgXml
       xml={xml}

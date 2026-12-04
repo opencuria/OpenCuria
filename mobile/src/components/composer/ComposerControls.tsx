@@ -142,8 +142,8 @@ export function ComposerToolbar({
   const settingsButton =
     settings && onSettings ? (
       <PickerPill
-        value={settings.model || "Choose model"}
-        detail={settings.effort || undefined}
+        value={(settings.model ?? "") || "Choose model"}
+        detail={(settings.effort ?? "") || undefined}
         prefix={settings.mode === "plan" ? "Plan · " : undefined}
         // Bound the native label beside the attachment and send targets.
         maxWidth={Math.max(64, windowWidth - 186)}

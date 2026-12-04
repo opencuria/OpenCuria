@@ -38,6 +38,7 @@ export function claimAnchor(
   armed = null;
   if (!current || now - current.at > ARM_TTL_MS) return null;
   claims.set(key, { anchor: current.anchor, at: now });
-  if (claims.size > CLAIM_LIMIT) claims.delete(claims.keys().next().value!);
+  const oldest = claims.keys().next();
+  if (claims.size > CLAIM_LIMIT && !oldest.done) claims.delete(oldest.value);
   return current.anchor;
 }

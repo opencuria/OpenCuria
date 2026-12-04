@@ -85,15 +85,26 @@ export function isSafeExternalUrl(value: string): boolean {
  */
 export function splitMarkdownMedia(markdown: string): MarkdownPiece[] {
   const source = markdown.replace(/\r\n?/g, "\n");
-  if (!source.includes("![") && !/<img\b/i.test(source))
-    return source ? [{ kind: "markdown", text: source }] : [];
-  let tokens: unknown[];
-  try {
-    tokens = marked.lexer(source);
-  } catch {
-    return [{ kind: "markdown", text: source }];
-  }
+  const whole: MarkdownPiece[] = source
+    ? [{ kind: "markdown", text: source }]
+    : [];
+  if (!source.includes("![") && !/<img\b/i.test(source)) return whole;
+  const tokens = lex(source);
+  const replacements = tokens ? sourceReplacements(source, tokens) : [];
+  return replacements.length ? replacedPieces(source, replacements) : whole;
+}
 
+/** marked's top-level tokens, or `null` when it cannot lex the source. */
+function lex(source: string): unknown[] | null {
+  try {
+    return marked.lexer(source);
+  } catch {
+    return null;
+  }
+}
+
+/** The media replacements of every top-level token, in source order. */
+function sourceReplacements(source: string, tokens: unknown[]): Replacement[] {
   const replacements: Replacement[] = [];
   let offset = 0;
   for (const value of tokens) {
@@ -112,8 +123,14 @@ export function splitMarkdownMedia(markdown: string): MarkdownPiece[] {
         : blockReplacements(source, token, start, end)),
     );
   }
-  if (!replacements.length) return [{ kind: "markdown", text: source }];
+  return replacements;
+}
 
+/** The source with each replacement's pieces in place of its range. */
+function replacedPieces(
+  source: string,
+  replacements: Replacement[],
+): MarkdownPiece[] {
   const pieces: MarkdownPiece[] = [];
   let cursor = 0;
   for (const replacement of replacements) {
@@ -198,40 +215,58 @@ function tableReplacements(
   ];
 }
 
+const skip = (_token: LexToken, raw: string): Operation => ({
+  kind: "skip",
+  raw,
+});
+
+/** Operations of tokens whose children are never searched. */
+const LEAF_OPERATIONS = new Map<
+  string,
+  (token: LexToken, raw: string) => Operation
+>([
+  [
+    "image",
+    (token, raw) => ({
+      kind: "unit",
+      raw,
+      references: [imageReference(token)],
+      keepText: false,
+    }),
+  ],
+  [
+    "html",
+    (_token, raw) => {
+      const references = htmlReferences(raw);
+      return references.length
+        ? { kind: "unit", raw, references, keepText: false }
+        : { kind: "skip", raw };
+    },
+  ],
+  ["code", skip],
+  ["codespan", skip],
+]);
+
+/** A link or emphasis holding media, as one unit; `null` otherwise. */
+function wrapperOperation(token: LexToken, raw: string): Operation | null {
+  if (!token.type || !INLINE_WRAPPERS.has(token.type) || !raw) return null;
+  const references: Reference[] = [];
+  collectReferences(token, references);
+  return references.length
+    ? { kind: "unit", raw, references, keepText: !onlyMedia(token) }
+    : null;
+}
+
 /** Document-order image units plus code anchors that guard the search. */
 function collect(node: unknown, out: Operation[]): void {
   const token = asToken(node);
   if (!token) return;
   const raw = typeof token.raw === "string" ? token.raw : "";
-  if (token.type === "image") {
-    out.push({
-      kind: "unit",
-      raw,
-      references: [imageReference(token)],
-      keepText: false,
-    });
+  const leaf = token.type ? LEAF_OPERATIONS.get(token.type) : undefined;
+  const operation = leaf ? leaf(token, raw) : wrapperOperation(token, raw);
+  if (operation) {
+    out.push(operation);
     return;
-  }
-  if (token.type === "html") {
-    const references = htmlReferences(raw);
-    out.push(
-      references.length
-        ? { kind: "unit", raw, references, keepText: false }
-        : { kind: "skip", raw },
-    );
-    return;
-  }
-  if (token.type === "code" || token.type === "codespan") {
-    out.push({ kind: "skip", raw });
-    return;
-  }
-  if (token.type && INLINE_WRAPPERS.has(token.type) && raw) {
-    const references: Reference[] = [];
-    collectReferences(token, references);
-    if (references.length) {
-      out.push({ kind: "unit", raw, references, keepText: !onlyMedia(token) });
-      return;
-    }
   }
   forEachChild(token, (child) => {
     collect(child, out);
@@ -266,12 +301,20 @@ function forEachChild(token: LexToken, visit: (child: unknown) => void): void {
     if (Array.isArray(value)) walk(value);
 }
 
+const blank = (token: LexToken) => !(token.text ?? "").trim();
+
+/** Whether a token without children counts as media only. */
+const MEDIA_LEAVES = new Map<string, (token: LexToken) => boolean>([
+  ["image", () => true],
+  ["html", (token) => htmlReferences(token.raw ?? "").length > 0],
+  ["text", blank],
+  ["br", blank],
+]);
+
 /** True when a wrapper holds media and whitespace only, e.g. a linked image. */
 function onlyMedia(token: LexToken): boolean {
-  if (token.type === "image") return true;
-  if (token.type === "html") return htmlReferences(token.raw ?? "").length > 0;
-  if (token.type === "text" || token.type === "br")
-    return !(token.text ?? "").trim();
+  const leaf = token.type ? MEDIA_LEAVES.get(token.type) : undefined;
+  if (leaf) return leaf(token);
   if (!token.type || !INLINE_WRAPPERS.has(token.type)) return false;
   const children = Array.isArray(token.tokens) ? token.tokens : [];
   return (
@@ -425,27 +468,29 @@ function tidyPieces(pieces: MarkdownPiece[]): MarkdownPiece[] {
   return tidy;
 }
 
+/** Leading spaces and tabs of a line. */
+function indentOf(line: string): number {
+  return line.length - line.replace(/^[ \t]+/, "").length;
+}
+
+/**
+ * Markdown right after a media piece: its first line loses the indent and
+ * the indented (or blank) lines that follow lose their common indent.
+ */
 function dedentContinuation(text: string): string {
-  const lines = text.split("\n");
-  lines[0] = lines[0]!.replace(/^[ \t]+/, "");
-  let end = 1;
-  while (
-    end < lines.length &&
-    (!lines[end]!.trim() || /^[ \t]/.test(lines[end]!))
-  )
-    end += 1;
-  const indents = lines
-    .slice(1, end)
-    .filter((line) => line.trim())
-    .map((line) => /^[ \t]*/.exec(line)![0].length);
-  if (indents.length) {
-    const indent = Math.min(...indents);
-    for (let index = 1; index < end; index += 1)
-      lines[index] = lines[index]!.slice(
-        Math.min(indent, lines[index]!.length),
-      );
-  }
-  return lines.join("\n");
+  const [first = "", ...rest] = text.split("\n");
+  const blockEnd = rest.findIndex(
+    (line) => line.trim() !== "" && !/^[ \t]/.test(line),
+  );
+  const end = blockEnd < 0 ? rest.length : blockEnd;
+  const block = rest.slice(0, end);
+  const indents = block.filter((line) => line.trim()).map(indentOf);
+  const indent = indents.length ? Math.min(...indents) : 0;
+  return [
+    first.replace(/^[ \t]+/, ""),
+    ...block.map((line) => line.slice(Math.min(indent, line.length))),
+    ...rest.slice(end),
+  ].join("\n");
 }
 
 function hasVisibleContent(text: string): boolean {

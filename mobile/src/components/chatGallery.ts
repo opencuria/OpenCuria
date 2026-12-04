@@ -46,9 +46,9 @@ function messageImages(message: HarnessMessage): MarkdownMedia[] {
           .sort((left, right) => (left.position ?? 0) - (right.position ?? 0))
           .flatMap((part) =>
             part.type === "text"
-              ? markdownImages(part.output ?? "")
+              ? markdownImages(part.output)
               : part.type === "steer"
-                ? promptImages(part.output ?? "")
+                ? promptImages(part.output)
                 : [],
           );
   messageCache.set(message, images);

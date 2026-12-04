@@ -86,7 +86,7 @@ export function BlockView({
     return (
       <View testID={`chat-part-${block.part.id}`} style={styles.textBlock}>
         <ChatMarkdown
-          markdown={block.part.output ?? ""}
+          markdown={block.part.output}
           streaming={streaming}
           mediaVisible={mediaVisible}
           mediaScopeKey={mediaScopeKey}
@@ -98,8 +98,11 @@ export function BlockView({
   if (block.kind === "question") return <QuestionCard part={block.part} />;
   if (block.kind === "todos")
     return todos?.length ? <TodoCard todos={todos} /> : null;
+  const [first] = block.parts;
+  if (!first) return null;
   return (
     <ActivityGroup
+      first={first}
       parts={block.parts}
       onOpenSubtask={onOpenSubtask}
       onRequestPartDetail={onRequestPartDetail}
@@ -216,10 +219,13 @@ function usePartDetail(
  * or compaction expands straight to its text.
  */
 function ActivityGroup({
+  first,
   parts,
   onOpenSubtask,
   ...detailProps
 }: {
+  /** The first of `parts`; a group always has one. */
+  first: HarnessPart;
   parts: HarnessPart[];
   onOpenSubtask?: OpenSubtask | undefined;
 } & PartDetailProps): React.JSX.Element {
@@ -228,7 +234,6 @@ function ActivityGroup({
   const [shown, setShown] = useState(HARNESS_PAGE_SIZE);
   const summary = summarizeActivity(parts);
   const hidden = parts.length - shown;
-  const first = parts[0]!;
   const lone =
     parts.length === 1 &&
     (first.type === "reasoning" || first.type === "compaction");
@@ -329,6 +334,22 @@ function ActivityStep({
   );
 }
 
+/** What a subtask step reads: its title, agent and state. */
+function subtaskSummary(part: HarnessPart) {
+  const named = part.meta?.["agent"] ?? part.display?.agent;
+  const status =
+    part.state === "running"
+      ? "Working"
+      : part.state === "error"
+        ? "Failed"
+        : "Completed";
+  return {
+    title: part.title || "Subtask",
+    agent: typeof named === "string" ? named : "Agent",
+    status,
+  };
+}
+
 function SubtaskStep({
   part,
   onOpenSubtask,
@@ -338,17 +359,11 @@ function SubtaskStep({
 }): React.JSX.Element {
   const { theme } = useTheme();
   const child = resolveChildSessionId(part) ?? "";
-  const agent = String(part.meta?.["agent"] ?? part.display?.agent ?? "Agent");
-  const status =
-    part.state === "running"
-      ? "Working"
-      : part.state === "error"
-        ? "Failed"
-        : "Completed";
+  const { title, agent, status } = subtaskSummary(part);
   return (
     <NativeAction
       accessibilityRole="button"
-      accessibilityLabel={`${part.title || "Subtask"}, ${agent}, ${status}${child ? ", open subtask conversation" : ""}`}
+      accessibilityLabel={`${title}, ${agent}, ${status}${child ? ", open subtask conversation" : ""}`}
       disabled={!child}
       onPress={() => onOpenSubtask?.(child)}
       testID={`chat-subtask-${part.id}`}
@@ -359,7 +374,7 @@ function SubtaskStep({
           numberOfLines={1}
           style={[styles.stepText, { flex: 1, color: theme.mutedText }]}
         >
-          {part.title || "Subtask"}
+          {title}
           <Text style={{ color: theme.subtleText }}>
             {`\u2002${agent} · ${status}`}
           </Text>
@@ -370,12 +385,67 @@ function SubtaskStep({
   );
 }
 
-function PartDetail({
-  state,
+const DIFF_MARKS = { add: "+", del: "−" } as const;
+
+/** A patch's diff: its output, else the preview lines, else a note. */
+function patchText(part: HarnessPart): string {
+  const preview = (part.display?.preview ?? [])
+    .map(
+      (line) =>
+        `${line.type === "add" || line.type === "del" ? DIFF_MARKS[line.type] : " "}${line.content}`,
+    )
+    .join("\n");
+  return part.output.trimEnd() || preview || "No diff preview available.";
+}
+
+/** A tool's input, a step's output (a compaction's summary) and attachments. */
+function partContent(part: HarnessPart) {
+  return {
+    input: part.type === "tool" ? toolInput(part) : "",
+    output:
+      part.output ||
+      (part.type === "compaction" ? (part.display?.summary ?? "") : ""),
+    attachments: toolAttachments(part),
+  };
+}
+
+/** A step's input, output and attachments, or a note that there are none. */
+function PartDetailBody({
+  current,
   resolveMedia,
   onOpenFile,
   mediaVisible = true,
   mediaScopeKey,
+}: { current: HarnessPart } & PartDetailProps): React.JSX.Element {
+  const { theme } = useTheme();
+  const { input, output, attachments } = partContent(current);
+  if (!input && !output && !attachments.length)
+    return (
+      <Text style={[styles.detailNote, { color: theme.subtleText }]}>
+        No additional details.
+      </Text>
+    );
+  const media = { resolveMedia, mediaVisible, mediaScopeKey, onOpenFile };
+  return (
+    <View style={styles.partDetail}>
+      {input ? <CodePanel title="Input" value={input} /> : null}
+      {output ? (
+        <ChatMarkdown markdown={output} variant="quiet" {...media} />
+      ) : null}
+      {attachments.map((attachment, index) => (
+        <ToolAttachmentCard
+          key={`${attachment.filename ?? "attachment"}-${String(index)}`}
+          attachment={attachment}
+          {...media}
+        />
+      ))}
+    </View>
+  );
+}
+
+function PartDetail({
+  state,
+  ...detailProps
 }: { state: PartDetailState } & PartDetailProps): React.JSX.Element {
   const { theme } = useTheme();
   const { current, loading, error, load } = state;
@@ -400,53 +470,9 @@ function PartDetail({
     return (
       <View style={[styles.diff, { backgroundColor: theme.codeBackground }]}>
         <Text selectable style={[styles.diffText, { color: theme.mutedText }]}>
-          {current.output.trimEnd() ||
-            (current.display?.preview ?? [])
-              .map(
-                (line) =>
-                  `${line.type === "add" ? "+" : line.type === "del" ? "−" : " "}${line.content}`,
-              )
-              .join("\n") ||
-            "No diff preview available."}
+          {patchText(current)}
         </Text>
       </View>
     );
-  const input = current.type === "tool" ? toolInput(current) : "";
-  const output =
-    current.output ||
-    (current.type === "compaction"
-      ? String(current.display?.summary ?? "")
-      : "");
-  const attachments = toolAttachments(current);
-  if (!input && !output && !attachments.length)
-    return (
-      <Text style={[styles.detailNote, { color: theme.subtleText }]}>
-        No additional details.
-      </Text>
-    );
-  return (
-    <View style={styles.partDetail}>
-      {input ? <CodePanel title="Input" value={input} /> : null}
-      {output ? (
-        <ChatMarkdown
-          markdown={output}
-          variant="quiet"
-          mediaVisible={mediaVisible}
-          mediaScopeKey={mediaScopeKey}
-          resolveMedia={resolveMedia}
-          onOpenFile={onOpenFile}
-        />
-      ) : null}
-      {attachments.map((attachment, index) => (
-        <ToolAttachmentCard
-          key={`${attachment.filename ?? "attachment"}-${String(index)}`}
-          attachment={attachment}
-          onOpenFile={onOpenFile}
-          resolveMedia={resolveMedia}
-          mediaVisible={mediaVisible}
-          mediaScopeKey={mediaScopeKey}
-        />
-      ))}
-    </View>
-  );
+  return <PartDetailBody current={current} {...detailProps} />;
 }

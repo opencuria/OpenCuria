@@ -187,7 +187,7 @@ export function SidebarRow({
       testID={testID}
       style={({ pressed }) => [
         styles.row,
-        (selected || (pressed && Platform.OS === "ios")) && {
+        (selected === true || (pressed && Platform.OS === "ios")) && {
           backgroundColor: theme.controlFill,
         },
       ]}
@@ -215,6 +215,39 @@ export function SidebarRow({
   );
 }
 
+/**
+ * What a workspace header shows: whether something runs there, its
+ * operation or Offline, and whether a new chat can start. Offline (saved
+ * chats only) shows none of it.
+ */
+function groupState(
+  group: WorkspaceConversationGroup<Workspace>,
+  offline: boolean,
+): { busy: boolean; status: string; startable: boolean } {
+  const workspace = group.workspace;
+  if (offline || !workspace)
+    return {
+      busy:
+        !offline && group.conversations.some((row) => row.status === "busy"),
+      status: offline || group.online ? "" : "Offline",
+      startable: false,
+    };
+  const operating = isOperatingWorkspace(workspace);
+  const operation = workspace.active_operation;
+  return {
+    busy:
+      workspace.has_active_session ||
+      operating ||
+      group.conversations.some((row) => row.status === "busy"),
+    status: operation
+      ? operation.replaceAll("_", " ")
+      : group.online
+        ? ""
+        : "Offline",
+    startable: isWorkspaceReadyForChat(workspace, operating),
+  };
+}
+
 /** Smaller workspace label that collapses its chats; the pen starts a chat there. */
 export function WorkspaceHeader({
   group,
@@ -233,25 +266,7 @@ export function WorkspaceHeader({
   onCreate: () => void;
 }): React.JSX.Element {
   const { theme } = useTheme();
-  const workspace = group.workspace;
-  const operating = Boolean(workspace && isOperatingWorkspace(workspace));
-  const busy =
-    !offline &&
-    Boolean(
-      workspace?.has_active_session ||
-      operating ||
-      group.conversations.some((row) => row.status === "busy"),
-    );
-  const status = offline
-    ? ""
-    : workspace?.active_operation
-      ? workspace.active_operation.replaceAll("_", " ")
-      : group.online
-        ? ""
-        : "Offline";
-  const startable = Boolean(
-    workspace && isWorkspaceReadyForChat(workspace, operating),
-  );
+  const { busy, status, startable } = groupState(group, offline);
   const Chevron = expanded ? ChevronDown : ChevronRight;
   return (
     <View style={styles.groupHeader}>
