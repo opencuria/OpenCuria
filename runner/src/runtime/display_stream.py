@@ -14,7 +14,6 @@ import hashlib
 import tarfile
 from functools import cache
 from pathlib import Path, PurePosixPath
-from typing import Any
 
 import aiohttp
 
@@ -56,7 +55,7 @@ class _Message:
 
     __slots__ = ("data", "type")
 
-    def __init__(self, type_: aiohttp.WSMsgType, data: Any) -> None:
+    def __init__(self, type_: aiohttp.WSMsgType, data: bytes | None) -> None:
         self.type = type_
         self.data = data
 
@@ -77,6 +76,7 @@ class DisplayStream:
 
     @property
     def closed(self) -> bool:
+        """Whether the display socket is closed or closing."""
         return self._writer.is_closing()
 
     def __aiter__(self) -> DisplayStream:
@@ -95,15 +95,17 @@ class DisplayStream:
         return _Message(aiohttp.WSMsgType.BINARY, chunk)
 
     async def send_bytes(self, data: bytes) -> None:
+        """Forward viewer bytes to the display."""
         self._writer.write(data)
         await self._writer.drain()
 
     async def send_str(self, text: str) -> None:
-        # RFB is binary; a text frame is a client error and closes the stream.
+        """Close the stream: RFB is binary, a text frame is a client error."""
         del text
         await self.close()
 
     async def close(self) -> bool:
+        """Close the display socket (normal closure)."""
         if self.close_code is None:
             self.close_code = 1000
         self._writer.close()

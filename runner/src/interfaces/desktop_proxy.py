@@ -15,10 +15,10 @@ import asyncio
 import base64
 import contextlib
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from typing import Any, Protocol, TypeVar
+from typing import Protocol, TypeVar
 
 import aiohttp
 import structlog
@@ -122,6 +122,74 @@ class DesktopProxyEvents(Protocol):
         ...
 
 
+class UpstreamFrame(Protocol):
+    """One upstream WebSocket message (aiohttp's or a display stream's)."""
+
+    @property
+    def type(self) -> aiohttp.WSMsgType:
+        """The WebSocket message type."""
+        ...
+
+    @property
+    def data(self) -> object:
+        """Bytes of a binary frame, text of a text frame."""
+        ...
+
+
+class UpstreamSocket(Protocol):
+    """The WebSocket surface a tunnel forwards: aiohttp's or a display stream."""
+
+    @property
+    def closed(self) -> bool:
+        """Whether the upstream connection is closed."""
+        ...
+
+    @property
+    def close_code(self) -> int | None:
+        """The close code once the upstream closed."""
+        ...
+
+    def __aiter__(self) -> AsyncIterator[UpstreamFrame]:
+        """Iterate over upstream frames until the connection closes."""
+        ...
+
+    async def send_bytes(self, data: bytes, /) -> None:
+        """Send one binary frame upstream."""
+        ...
+
+    async def send_str(self, data: str, /) -> None:
+        """Send one text frame upstream."""
+        ...
+
+    async def close(self) -> bool:
+        """Close the upstream connection."""
+        ...
+
+
+@dataclass(frozen=True)
+class DesktopLookups:
+    """Desktop observations supplied by the control interface."""
+
+    #: The guest address of a workspace's desktop listener.
+    guest_ip: Callable[[uuid.UUID], str]
+    #: The workspace's current desktop session, if any.
+    session: Callable[[uuid.UUID], DesktopSession | None]
+
+
+@dataclass(frozen=True)
+class QemuDisplays:
+    """Desktops whose display QEMU serves (Windows guests have no web server).
+
+    ``kind`` reports ``qemu`` for such a workspace; ``open`` then opens its
+    display as a WebSocket-like byte stream and ``file`` supplies the runner's
+    pinned viewer files.
+    """
+
+    kind: Callable[[uuid.UUID], Awaitable[str]]
+    open: Callable[[uuid.UUID], Awaitable[UpstreamSocket]]
+    file: Callable[[str], bytes | None]
+
+
 class _NoSession:
     """Stands in for the HTTP session a guest WebSocket upstream owns."""
 
@@ -134,7 +202,7 @@ class _Tunnel:
     """Resources owned by one desktop WebSocket tunnel."""
 
     session: aiohttp.ClientSession | _NoSession
-    websocket: Any  # aiohttp WebSocket or a display stream with the same surface
+    websocket: UpstreamSocket
     reader_task: asyncio.Task[None]
     workspace_id: uuid.UUID
     desktop_generation: int | None = None
@@ -155,43 +223,37 @@ class DesktopProxy:
 
     def __init__(
         self,
-        get_guest_ip: Callable[[uuid.UUID], str],
-        get_session: Callable[[uuid.UUID], DesktopSession | None],
+        lookups: DesktopLookups,
         events: DesktopProxyEvents,
         capture_fence: CaptureFence | None = None,
         *,
         max_frame_bytes: int,
-        upstream_port: int = DESKTOP_UPSTREAM_PORT,
-        desktop_kind: Callable[[uuid.UUID], Awaitable[str]] | None = None,
-        open_display: Callable[[uuid.UUID], Awaitable[Any]] | None = None,
-        display_file: Callable[[str], bytes | None] | None = None,
+        displays: QemuDisplays | None = None,
     ) -> None:
         """Inject desktop observations, outbound transport and capture admission.
 
-        ``desktop_kind`` reports ``qemu`` for workspaces whose display QEMU
-        serves (Windows); ``open_display`` then opens that display as a
-        WebSocket-like byte stream and ``display_file`` supplies the runner's
-        pinned viewer files, because such a guest has no web server.
+        ``displays`` serves the desktops QEMU displays itself.
         ``max_frame_bytes`` bounds guest WebSocket frames to what one event
         to the backend can carry; a larger frame closes the tunnel.
         """
         self._max_frame_bytes = max_frame_bytes
-        self._desktop_kind = desktop_kind
-        self._open_display = open_display
-        self._display_file = display_file
-        self._get_guest_ip = get_guest_ip
-        self._get_session = get_session
+        self._displays = displays
+        self._get_guest_ip = lookups.guest_ip
+        self._get_session = lookups.session
         self._events = events
         self._capture_fence = capture_fence
-        self._port = upstream_port
+        self._port = DESKTOP_UPSTREAM_PORT
         self._tunnels: dict[str, _Tunnel] = {}
         self._opening: dict[str, _OpeningTunnel] = {}
 
-    def _client_session(self, guest_ip: str, **options: Any) -> aiohttp.ClientSession:
+    def _client_session(
+        self, guest_ip: str, timeout: aiohttp.ClientTimeout | None = None
+    ) -> aiohttp.ClientSession:
         """Open a session that can reach only this guest's desktop listener."""
-        return aiohttp.ClientSession(
-            middlewares=(_pinned_upstream(guest_ip, self._port),), **options
-        )
+        middlewares = (_pinned_upstream(guest_ip, self._port),)
+        if timeout is None:
+            return aiohttp.ClientSession(middlewares=middlewares)
+        return aiohttp.ClientSession(middlewares=middlewares, timeout=timeout)
 
     def _interaction(
         self, workspace_id: uuid.UUID | None
@@ -212,8 +274,8 @@ class DesktopProxy:
         """
         if not _is_plain_path(rest_path):
             return _bad_gateway()
-        if await self._serves_display(workspace_id):
-            body = self._display_file(rest_path) if self._display_file else None
+        if self._displays is not None and await self._serves_display(workspace_id):
+            body = self._displays.file(rest_path)
             if body is None:
                 return {
                     "status": 404,
@@ -265,13 +327,13 @@ class DesktopProxy:
     async def _read(
         self,
         tunnel_id: str,
-        websocket: aiohttp.ClientWebSocketResponse,
+        websocket: UpstreamSocket,
     ) -> None:
         """Forward upstream desktop WebSocket frames back to the backend."""
         close_code = 1000
         try:
             async for msg in websocket:
-                if msg.type == aiohttp.WSMsgType.BINARY:
+                if msg.type == aiohttp.WSMsgType.BINARY and isinstance(msg.data, bytes):
                     await self._events.emit(
                         protocol.DESKTOP_PROXY_WS_FRAME,
                         {
@@ -280,7 +342,7 @@ class DesktopProxy:
                             "encoding": "base64",
                         },
                     )
-                elif msg.type == aiohttp.WSMsgType.TEXT:
+                elif msg.type == aiohttp.WSMsgType.TEXT and isinstance(msg.data, str):
                     await self._events.emit(
                         protocol.DESKTOP_PROXY_WS_FRAME,
                         {"tunnel_id": tunnel_id, "text": msg.data},
@@ -329,7 +391,7 @@ class DesktopProxy:
                 display = await self._display_stream(workspace_id)
                 if display is not None:
                     session: aiohttp.ClientSession | _NoSession = _NoSession()
-                    websocket: Any = display
+                    websocket: UpstreamSocket = display
                 else:
                     guest_ip = self._get_guest_ip(workspace_id)
                     upstream_url = f"ws://{guest_ip}:{self._port}/websockify"
@@ -338,7 +400,7 @@ class DesktopProxy:
                     opening.session = session
                     websocket = await session.ws_connect(
                         upstream_url,
-                        protocols=["binary"] if chosen_protocol else None,
+                        protocols=("binary",) if chosen_protocol else (),
                         max_msg_size=self._max_frame_bytes,
                         headers={"Origin": upstream_origin},
                     )
@@ -370,16 +432,15 @@ class DesktopProxy:
 
     async def _serves_display(self, workspace_id: uuid.UUID) -> bool:
         """Whether QEMU serves this desktop (viewer files come from the runner)."""
-        if self._desktop_kind is None or self._open_display is None:
+        if self._displays is None:
             return False
-        return await self._desktop_kind(workspace_id) == "qemu"
+        return await self._displays.kind(workspace_id) == "qemu"
 
-    async def _display_stream(self, workspace_id: uuid.UUID) -> Any | None:
+    async def _display_stream(self, workspace_id: uuid.UUID) -> UpstreamSocket | None:
         """Open the QEMU display of a workspace that has one."""
-        if not await self._serves_display(workspace_id):
+        if self._displays is None or not await self._serves_display(workspace_id):
             return None
-        assert self._open_display is not None
-        return await self._open_display(workspace_id)
+        return await self._displays.open(workspace_id)
 
     async def close_workspace(
         self,

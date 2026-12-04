@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
+from collections.abc import Callable, Coroutine
 from functools import partial
 from typing import Any
 
@@ -25,6 +26,15 @@ from .streams import StreamHandlers
 from .terminals import TerminalHandlers
 
 logger = structlog.get_logger(__name__)
+
+
+def _running(
+    task: asyncio.Task[None] | None, loop: Callable[[], Coroutine[Any, Any, None]]
+) -> asyncio.Task[None]:
+    """Return *task* while it runs, otherwise a new task running *loop*."""
+    if task is None or task.done():
+        return asyncio.create_task(loop())
+    return task
 
 
 class WebSocketInterface(
@@ -63,7 +73,7 @@ class WebSocketInterface(
     async def _collect_inventory(self) -> None:
         """Full scans have their own monotonic sequence; heartbeats are not scans."""
         collector = getattr(self._service, "inventory_for_runner", None)
-        snapshot = (
+        scan: dict[str, object] = (
             await collector()
             if collector
             else {
@@ -74,10 +84,11 @@ class WebSocketInterface(
             }
         )
         self._inventory_sequence += 1
-        snapshot.update(
-            inventory_epoch=self._inventory_epoch,
-            inventory_sequence=self._inventory_sequence,
-        )
+        snapshot = {
+            **scan,
+            "inventory_epoch": self._inventory_epoch,
+            "inventory_sequence": self._inventory_sequence,
+        }
         self._last_inventory_at = time.monotonic()
         if self._sio.connected:
             await self._emit_checked(protocol.RUNNER_INVENTORY, snapshot)
@@ -85,7 +96,7 @@ class WebSocketInterface(
     # -- heartbeat -------------------------------------------------------------
 
     async def _heartbeat_loop(
-        self, initial_workspaces: list[dict] | None = None
+        self, initial_workspaces: list[dict[str, Any]] | None = None
     ) -> None:
         """Transport health never awaits runtime scans, guest probes or recovery."""
         if initial_workspaces is not None:
@@ -105,12 +116,11 @@ class WebSocketInterface(
                         },
                     )
                     await self._operations.heartbeat()
-                await asyncio.sleep(self._settings.heartbeat_interval)
             except asyncio.CancelledError:
                 break
             except Exception:
                 logger.exception("heartbeat_failed")
-                await asyncio.sleep(self._settings.heartbeat_interval)
+            await asyncio.sleep(self._settings.heartbeat_interval)
 
     async def _delivery_loop(self) -> None:
         """Retry durable results independently of runtime scans and health ticks."""
@@ -128,71 +138,69 @@ class WebSocketInterface(
         """Collect slow observations separately from transport health."""
         while True:
             try:
-                await self._service.registry.sync_from_runtime()
-                desktop = getattr(self._service, "desktop", None)
-                registry = self._service.registry
-                previous_desktops = (
-                    {
-                        workspace_id: (
-                            desktop.get_desktop_session(workspace_id),
-                            self._desktop_lifecycle_payload(workspace_id),
-                        )
-                        for workspace_id in registry.cached_workspaces()
-                    }
-                    if desktop is not None
-                    else {}
-                )
-                await self._service.recover_desktop_sessions_from_runtime()
-                for workspace_id, (before, previous) in previous_desktops.items():
-                    current = self._desktop_lifecycle_payload(workspace_id)
-                    if previous != current and self._sio.connected:
-                        await self._announce_desktop_change(
-                            workspace_id,
-                            before,
-                            {
-                                "stopped": current is None,
-                                "generation": (
-                                    current.get("generation")
-                                    if current is not None
-                                    else desktop.get_desktop_generation(workspace_id)
-                                ),
-                                "epoch": self._desktop_epoch,
-                            },
-                        )
-                await self._service.refresh_credential_presence()
-                workspaces = await registry.get_workspace_heartbeat_statuses()
-                self._cached_heartbeat_workspaces = workspaces
-                if self._sio.connected:
-                    await self._emit_checked(
-                        protocol.RUNNER_HEARTBEAT,
-                        {
-                            "workspaces": workspaces,
-                            "workspace_states_observed": True,
-                            "snapshot_complete": False,
-                            "desktop_epoch": self._desktop_epoch,
-                        },
-                    )
-                    for workspace in workspaces:
-                        desktop = workspace.get("desktop")
-                        if desktop:
-                            await self._emit_checked(
-                                protocol.DESKTOP_PROCESS,
-                                {
-                                    "workspace_id": workspace["workspace_id"],
-                                    **desktop,
-                                },
-                            )
-                    await self._operations.replay()
-                if (
-                    time.monotonic() - self._last_inventory_at
-                    >= self._settings.inventory_interval
-                ):
-                    await self._send_inventory()
+                await self._observe()
             except asyncio.CancelledError:
                 break
             except Exception:
                 logger.exception("observation_failed")
             await asyncio.sleep(self._settings.heartbeat_interval)
+
+    async def _observe(self) -> None:
+        """Sync the registry, desktops and credentials; report what was seen."""
+        await self._service.registry.sync_from_runtime()
+        await self._recover_desktops()
+        await self._service.refresh_credential_presence()
+        workspaces = await self._service.registry.get_workspace_heartbeat_statuses()
+        self._cached_heartbeat_workspaces = workspaces
+        if self._sio.connected:
+            await self._report_observed_workspaces(workspaces)
+            await self._operations.replay()
+        if (
+            time.monotonic() - self._last_inventory_at
+            >= self._settings.inventory_interval
+        ):
+            await self._send_inventory()
+
+    async def _recover_desktops(self) -> None:
+        """Recover desktop sessions from the runtime; announce changed ones."""
+        desktop = getattr(self._service, "desktop", None)
+        previous_desktops = (
+            {
+                workspace_id: (
+                    desktop.get_desktop_session(workspace_id),
+                    self._desktop_lifecycle_payload(workspace_id),
+                )
+                for workspace_id in self._service.registry.cached_workspaces()
+            }
+            if desktop is not None
+            else {}
+        )
+        await self._service.recover_desktop_sessions_from_runtime()
+        for workspace_id, (before, previous) in previous_desktops.items():
+            current = self._desktop_lifecycle_payload(workspace_id)
+            if previous != current and self._sio.connected:
+                await self._announce_observed_change(workspace_id, before, current)
+
+    async def _report_observed_workspaces(
+        self, workspaces: list[dict[str, Any]]
+    ) -> None:
+        """Send observed workspace states and each live desktop process."""
+        await self._emit_checked(
+            protocol.RUNNER_HEARTBEAT,
+            {
+                "workspaces": workspaces,
+                "workspace_states_observed": True,
+                "snapshot_complete": False,
+                "desktop_epoch": self._desktop_epoch,
+            },
+        )
+        for workspace in workspaces:
+            desktop = workspace.get("desktop")
+            if desktop:
+                await self._emit_checked(
+                    protocol.DESKTOP_PROCESS,
+                    {"workspace_id": workspace["workspace_id"], **desktop},
+                )
 
     # -- system metrics loop ---------------------------------------------------
 
@@ -226,68 +234,23 @@ class WebSocketInterface(
     def _setup_handlers(self) -> None:
         sio = self._sio
 
-        async def dispatch(event: str, data: object) -> dict[str, Any] | None:
-            return await self._operations.execute(event, data)
-
         # Register command entry points once, before delivery. The executor owns
         # admission/effects/results; Socket.IO owns only inbound/outbound delivery.
         for event in COMMANDS:
-            self._on(event)(partial(dispatch, event))
+            self._on(event)(partial(self._dispatch, event))
         self._on(protocol.OPERATION_ACK)(self._operations.acknowledge)
         self._on(protocol.OPERATION_INSPECT)(self._operations.inspect)
         self._on(protocol.OPERATION_SEAL)(self._operations.seal)
         self._on(protocol.OPERATION_INSPECT_REQUEST)(self._operations.inspect_request)
-
-        @self._on(protocol.INVENTORY_REFRESH)
-        async def refresh_inventory(data=None) -> None:
-            await self._send_inventory()
+        self._on(protocol.INVENTORY_REFRESH)(self._on_inventory_refresh)
 
         @sio.event
         async def connect() -> None:
-            logger.info("websocket_connected", url=self._settings.backend_url)
-            # Register immediately on reconnect; cached state is not fresh evidence.
-            await self._emit(
-                protocol.RUNNER_REGISTER,
-                {
-                    "status": "ready",
-                    "inventory_epoch": self._inventory_epoch,
-                    "desktop_leases": {"epoch": self._desktop_epoch},
-                },
-            )
-            if self._heartbeat_task is None or self._heartbeat_task.done():
-                self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
-            if self._delivery_task is None or self._delivery_task.done():
-                self._delivery_task = asyncio.create_task(self._delivery_loop())
-            if self._observation_task is None or self._observation_task.done():
-                self._observation_task = asyncio.create_task(self._observation_loop())
-            if self._desktop_lease_task is None or self._desktop_lease_task.done():
-                if getattr(self._service, "configure_desktop_leases", None) is not None:
-                    self._desktop_lease_task = asyncio.create_task(
-                        self._desktop_lease_loop()
-                    )
-            if self._terminal_sweep_task is None or self._terminal_sweep_task.done():
-                self._terminal_sweep_task = asyncio.create_task(
-                    self._terminal_sweep_loop()
-                )
-            # Start system metrics loop
-            if self._metrics_task is None or self._metrics_task.done():
-                self._metrics_task = asyncio.create_task(self._metrics_loop())
+            await self._connected()
 
         @sio.event
         async def disconnect() -> None:
-            logger.warning("websocket_disconnected")
-            # Connection loss is not runtime shutdown authority. Keep lifecycle
-            # handlers and execution streams alive; journal results for replay.
-            # Continue offline inventory collection; never infer absent resources
-            # from transport disconnect. Reconnect reuses this scan loop.
-            # Stop metrics loop on disconnect
-            if self._metrics_task and not self._metrics_task.done():
-                self._metrics_task.cancel()
-            self._metrics_task = None
-            await self._desktop_proxy.close_all()
-            # Backend waiters are gone after reconnect; partial uploads expire
-            # with this connection rather than being reused by new requests.
-            self._uploads.clear()
+            await self._disconnected()
 
         @sio.event
         async def connect_error(data: object) -> None:
@@ -299,6 +262,54 @@ class WebSocketInterface(
         self._register_harness_handlers()
         self._register_file_handlers()
         self._register_git_handlers()
+
+    async def _dispatch(self, event: str, data: object) -> dict[str, Any] | None:
+        return await self._operations.execute(event, data)
+
+    async def _on_inventory_refresh(self, _data: object = None) -> None:
+        await self._send_inventory()
+
+    async def _connected(self) -> None:
+        """Register immediately on reconnect; cached state is not fresh evidence."""
+        logger.info("websocket_connected", url=self._settings.backend_url)
+        await self._emit(
+            protocol.RUNNER_REGISTER,
+            {
+                "status": "ready",
+                "inventory_epoch": self._inventory_epoch,
+                "desktop_leases": {"epoch": self._desktop_epoch},
+            },
+        )
+        self._heartbeat_task = _running(self._heartbeat_task, self._heartbeat_loop)
+        self._delivery_task = _running(self._delivery_task, self._delivery_loop)
+        self._observation_task = _running(
+            self._observation_task, self._observation_loop
+        )
+        if getattr(self._service, "configure_desktop_leases", None) is not None:
+            self._desktop_lease_task = _running(
+                self._desktop_lease_task, self._desktop_lease_loop
+            )
+        self._terminal_sweep_task = _running(
+            self._terminal_sweep_task, self._terminal_sweep_loop
+        )
+        self._metrics_task = _running(self._metrics_task, self._metrics_loop)
+
+    async def _disconnected(self) -> None:
+        """Stop the metrics loop and drop tunnels and uploads of the connection.
+
+        Connection loss is not runtime shutdown authority. Keep lifecycle
+        handlers and execution streams alive; journal results for replay.
+        Continue offline inventory collection; never infer absent resources
+        from transport disconnect. Reconnect reuses this scan loop.
+        """
+        logger.warning("websocket_disconnected")
+        if self._metrics_task and not self._metrics_task.done():
+            self._metrics_task.cancel()
+        self._metrics_task = None
+        await self._desktop_proxy.close_all()
+        # Backend waiters are gone after reconnect; partial uploads expire
+        # with this connection rather than being reused by new requests.
+        self._uploads.clear()
 
     async def start(self) -> None:
         """Keep connecting through startup outages and failed reconnect loops."""

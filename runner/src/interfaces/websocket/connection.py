@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
 
@@ -14,11 +15,12 @@ from typing_extensions import override
 from src.config import RunnerSettings
 from src.generated import realtime_runner as protocol
 from src.interfaces.base import Interface
-from src.interfaces.desktop_proxy import DesktopProxy
+from src.interfaces.desktop_proxy import DesktopLookups, DesktopProxy, QemuDisplays
 from src.interfaces.file_transfers import UploadTransfers
+from src.models import DesktopSession
 from src.operations.executor import OperationExecutor
 from src.realtime import PayloadContractError, conform
-from src.runtime.display_stream import novnc_file
+from src.runtime.display_stream import DisplayStream, novnc_file
 from src.service import WorkspaceService
 from src.services.system_metrics import SystemMetricsCollector
 
@@ -123,7 +125,7 @@ class Connection(Interface):
         self._operations = operations
         self._inventory_epoch = inventory_epoch
         self._desktop_epoch = self._inventory_epoch
-        self._inventory_sequence = 0
+        self._inventory_sequence: int = 0
         self._stopping = asyncio.Event()
         self._last_inventory_at = 0.0
         self._running_tasks: dict[str, asyncio.Task[None]] = {}
@@ -131,31 +133,42 @@ class Connection(Interface):
         self._terminal_sweep_task: asyncio.Task[None] | None = None
         self._observation_task: asyncio.Task[None] | None = None
         self._inventory_lock = asyncio.Lock()
-        self._cached_heartbeat_workspaces: list[dict] = []
+        self._cached_heartbeat_workspaces: list[dict[str, Any]] = []
         self._heartbeat_task: asyncio.Task[None] | None = None
         self._delivery_task: asyncio.Task[None] | None = None
         self._metrics_task: asyncio.Task[None] | None = None
         self._system_metrics = SystemMetricsCollector(settings)
         self._desktop_proxy = DesktopProxy(
-            get_guest_ip=lambda workspace_id: service.desktop.get_desktop_guest_ip(
-                workspace_id
-            ),
-            get_session=lambda workspace_id: service.desktop.get_desktop_session(
-                workspace_id
+            DesktopLookups(
+                guest_ip=self._desktop_guest_ip, session=self._desktop_session
             ),
             events=self._sio,
             capture_fence=getattr(service, "capture_fence", None),
-            desktop_kind=lambda workspace_id: service.desktop.desktop_kind(
-                workspace_id
+            displays=QemuDisplays(
+                kind=self._desktop_kind, open=self._open_display, file=novnc_file
             ),
-            open_display=lambda workspace_id: service.desktop.open_display(
-                workspace_id
-            ),
-            display_file=novnc_file,
             # Each guest frame travels base64-encoded in one event.
             max_frame_bytes=MAX_RAW_BYTES_PER_FRAME,
         )
         self._uploads = UploadTransfers()
+
+    # Desktop lookups resolve the service's desktop manager on every call.
+
+    def _desktop_guest_ip(self, workspace_id: uuid.UUID) -> str:
+        """Return the guest address of the workspace's desktop listener."""
+        return self._service.desktop.get_desktop_guest_ip(workspace_id)
+
+    def _desktop_session(self, workspace_id: uuid.UUID) -> DesktopSession | None:
+        """Return the workspace's current desktop session, if any."""
+        return self._service.desktop.get_desktop_session(workspace_id)
+
+    async def _desktop_kind(self, workspace_id: uuid.UUID) -> str:
+        """Return who serves the workspace's display (``qemu`` or the guest)."""
+        return await self._service.desktop.desktop_kind(workspace_id)
+
+    async def _open_display(self, workspace_id: uuid.UUID) -> DisplayStream:
+        """Open the QEMU display of the workspace as a byte stream."""
+        return await self._service.desktop.open_display(workspace_id)
 
     async def _emit(
         self,

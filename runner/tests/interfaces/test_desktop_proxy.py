@@ -17,7 +17,11 @@ import aiohttp
 import pytest
 from aiohttp import web
 
-from src.interfaces.desktop_proxy import DesktopProxy, DesktopUpstreamError
+from src.interfaces.desktop_proxy import (
+    DesktopLookups,
+    DesktopProxy,
+    DesktopUpstreamError,
+)
 from src.services.capture_fence import CaptureFence
 
 ProxyFixture = tuple[DesktopProxy, asyncio.Queue[tuple[str, dict]]]
@@ -37,8 +41,7 @@ async def proxy() -> AsyncIterator[ProxyFixture]:
     )
     events = SimpleNamespace(connected=True, emit=AsyncMock(side_effect=emit))
     client = DesktopProxy(
-        desktop.get_desktop_guest_ip,
-        desktop.get_desktop_session,
+        DesktopLookups(desktop.get_desktop_guest_ip, desktop.get_desktop_session),
         events,
         CaptureFence(),
         max_frame_bytes=8 * 1024 * 1024,
@@ -230,10 +233,8 @@ async def test_websocket_refuses_redirected_handshake(
 
 async def test_pinned_session_refuses_other_hosts_and_ports() -> None:
     proxy = DesktopProxy(
-        lambda _: "127.0.0.1",
-        lambda _: None,
+        DesktopLookups(lambda _: "127.0.0.1", lambda _: None),
         SimpleNamespace(connected=False, emit=AsyncMock()),
-        upstream_port=6901,
         max_frame_bytes=8 * 1024 * 1024,
     )
     async with proxy._client_session("127.0.0.1") as session:

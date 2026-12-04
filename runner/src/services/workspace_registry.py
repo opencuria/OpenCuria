@@ -218,11 +218,11 @@ class WorkspaceRegistry:
         """Return True when *workspace_id* is present in the cache."""
         return workspace_id in self._cache
 
-    async def get_workspace_heartbeat_statuses(self) -> list[dict]:
+    async def get_workspace_heartbeat_statuses(self) -> list[dict[str, Any]]:
         """Return workspace heartbeat payload including live desktop sessions."""
         sessions = self.desktop_sessions if self.desktop_sessions is not None else {}
         entries = self.background_entries if self.background_entries is not None else {}
-        payload: list[dict] = []
+        payload: list[dict[str, Any]] = []
         for info in list(self._cache.values()):
             workspace_id = info.workspace_id
             item = {

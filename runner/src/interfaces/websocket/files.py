@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 import structlog
@@ -16,28 +18,57 @@ from .connection import Connection
 
 logger = structlog.get_logger(__name__)
 
+#: Upload kind of harness file writes in the shared upload registry.
+_HARNESS_WRITE = "harness-write"
 
-def _file_request_echo(
-    data: object, *, default_path: str = "/workspace"
-) -> tuple[str, str, str]:
-    """Return best-effort ``(workspace_id, request_id, path)`` echo fields.
 
-    Never raises: malformed payloads echo raw strings so the error
-    result stays correlatable. Callers must parse/validate inside
-    their ``try`` and answer with a small structured error instead
-    of letting ``uuid.UUID``/``KeyError`` escape unanswered. The
-    workspace echo is always the raw string, never ``str()`` of an
-    unparsed UUID object.
+@dataclass(frozen=True)
+class _FileEcho:
+    """Best-effort ``workspace_id``, ``request_id`` and ``path`` echo fields.
+
+    Malformed payloads echo raw strings so the error result stays
+    correlatable. Handlers parse and validate inside their ``try`` and answer
+    with a small structured error instead of letting ``uuid.UUID`` or
+    ``KeyError`` escape unanswered. The workspace echo is always the raw
+    string, never ``str()`` of an unparsed UUID object.
     """
-    raw = json_object(data) or {}
-    ws = raw.get("workspace_id", "")
-    req = raw.get("request_id", "")
-    path = raw.get("path", default_path)
-    return (
-        ws if isinstance(ws, str) else "",
-        req if isinstance(req, str) else "",
-        path if isinstance(path, str) else default_path,
-    )
+
+    workspace_id: str
+    request_id: str
+    path: str
+
+    @classmethod
+    def of(cls, data: object, *, default_path: str = "/workspace") -> _FileEcho:
+        """Read the echo fields of *data*; never raises."""
+        raw = json_object(data) or {}
+        workspace_id = raw.get("workspace_id", "")
+        request_id = raw.get("request_id", "")
+        path = raw.get("path", default_path)
+        return cls(
+            workspace_id if isinstance(workspace_id, str) else "",
+            request_id if isinstance(request_id, str) else "",
+            path if isinstance(path, str) else default_path,
+        )
+
+    def write_failure(self, exc: Exception) -> protocol.HarnessWriteFileResult:
+        """Return the error result of a harness file write."""
+        return {
+            "workspace_id": self.workspace_id,
+            "request_id": self.request_id,
+            "path": self.path,
+            "error": str(exc),
+        }
+
+
+def _file_mode(announcement: Mapping[str, Any]) -> int:
+    """Return the upload's permission mode (default 0o644), at most 0o777."""
+    try:
+        mode = int(announcement.get("mode", 0o644))
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid file mode: {announcement.get('mode')!r}") from exc
+    if mode < 0 or mode > 0o777:
+        raise ValueError(f"Invalid file mode: {mode!r}")
+    return mode
 
 
 class FileHandlers(Connection):
@@ -45,280 +76,256 @@ class FileHandlers(Connection):
 
     def _register_file_handlers(self) -> None:
         """Register harness file transfers and file explorer events."""
+        self._on(protocol.HARNESS_READ_FILE)(self._on_harness_read_file)
+        self._on(protocol.HARNESS_WRITE_FILE_START)(self._on_harness_write_start)
+        self._on(protocol.HARNESS_WRITE_FILE_CHUNK)(self._on_harness_write_chunk)
+        self._on(protocol.HARNESS_WRITE_FILE_FINISH)(self._on_harness_write_finish)
+        self._on(protocol.HARNESS_LIST)(self._on_harness_list)
+        self._on(protocol.FILES_LIST)(self._on_files_list)
+        self._on(protocol.FILES_FIND)(self._on_files_find)
+        self._on(protocol.FILES_EDITOR_READ)(self._on_editor_read)
+        self._on(protocol.FILES_EDITOR_WRITE)(self._on_editor_write)
 
-        @self._on(protocol.HARNESS_READ_FILE)
-        async def on_harness_read_file(data: dict[str, Any]) -> None:
-            ws_echo, request_id, path = _file_request_echo(data)
-            try:
-                workspace_id = uuid.UUID(ws_echo)
-                result = await self._service.files.read_file(
-                    workspace_id,
-                    path,
-                    max_size=data.get("max_size"),
-                    allow_external=True,
-                )
-                await emit_chunked_read(
-                    self._emit,
-                    {
-                        "workspace_id": str(workspace_id),
-                        "request_id": request_id,
-                        "path": path,
-                        "size": result.get("size", 0),
-                        "truncated": result.get("truncated", False),
-                        "mime_type": result.get("mime_type", ""),
-                    },
-                    str(result.get("content", "")),
-                )
-            except Exception as exc:
-                await self._emit(
-                    protocol.HARNESS_READ_FILE_RESULT,
-                    {
-                        "workspace_id": ws_echo,
-                        "request_id": request_id,
-                        "path": path,
-                        "error": str(exc),
-                    },
-                )
-                if isinstance(exc, FileNotFoundError):
-                    # Context file probes (AGENTS.md, CLAUDE.md) miss routinely.
-                    logger.debug("harness_read_file_missing", path=path)
-                else:
-                    logger.exception("harness_read_file_failed")
-
-        @self._on(protocol.HARNESS_WRITE_FILE_START)
-        async def on_harness_write_file_start(data: dict[str, Any]) -> None:
-            ws_echo, request_id, path = _file_request_echo(data)
-            try:
-                workspace_id = uuid.UUID(ws_echo)
-                total = self._uploads.parse_total_chunks(data.get("total_chunks", -1))
-                if not request_id:
-                    raise ValueError("request_id must not be empty")
-                FileManager._file_path(path, allow_external=True)
-                try:
-                    mode = int(data.get("mode", 0o644))
-                except (TypeError, ValueError) as exc:
-                    raise ValueError(
-                        f"Invalid file mode: {data.get('mode')!r}"
-                    ) from exc
-                if mode < 0 or mode > 0o777:
-                    raise ValueError(f"Invalid file mode: {mode!r}")
-                self._uploads.prune()
-                self._uploads.start(
-                    "harness-write",
-                    request_id,
-                    target=UploadTarget(
-                        workspace_id=str(workspace_id), path=path, mode=mode
-                    ),
-                    total_chunks=total,
-                    max_size=FILE_UPLOAD_MAX_SIZE,
-                )
-            except Exception as exc:
-                await self._emit(
-                    protocol.HARNESS_WRITE_FILE_RESULT,
-                    {
-                        "workspace_id": ws_echo,
-                        "request_id": request_id,
-                        "path": path,
-                        "error": str(exc),
-                    },
-                )
-                logger.exception("harness_write_file_start_failed")
-
-        @self._on(protocol.HARNESS_WRITE_FILE_CHUNK)
-        async def on_harness_write_file_chunk(data: dict[str, Any]) -> None:
-            ws_echo, request_id, path = _file_request_echo(data)
-            if not isinstance(request_id, str) or not request_id:
-                logger.warning("harness_write_file_chunk_missing_request_id")
-                return
-            try:
-                workspace_id = uuid.UUID(ws_echo)
-                self._uploads.prune()
-                self._uploads.append(
-                    "harness-write",
-                    request_id,
-                    workspace_id=str(workspace_id),
-                    path=path,
-                    index=data.get("index", -1),
-                    total_chunks=data.get("total_chunks", -1),
-                    content=data.get("content", ""),
-                )
-            except Exception as exc:
-                self._uploads.discard("harness-write", request_id)
-                await self._emit(
-                    protocol.HARNESS_WRITE_FILE_RESULT,
-                    {
-                        "workspace_id": ws_echo,
-                        "request_id": request_id,
-                        "path": path,
-                        "error": str(exc),
-                    },
-                )
-                logger.exception("harness_write_file_chunk_failed")
-
-        @self._on(protocol.HARNESS_WRITE_FILE_FINISH)
-        async def on_harness_write_file_finish(data: dict[str, Any]) -> None:
-            ws_echo, request_id, path = _file_request_echo(data)
-            if not isinstance(request_id, str) or not request_id:
-                logger.warning("harness_write_file_finish_missing_request_id")
-                return
-            try:
-                workspace_id = uuid.UUID(ws_echo)
-                target, content = self._uploads.finish(
-                    "harness-write",
-                    request_id,
-                    workspace_id=str(workspace_id),
-                    path=path,
-                    announcement=data,
-                )
-                await self._service.files.write_file_content(
-                    workspace_id,
-                    path,
-                    content,
-                    mode=target.mode,
-                    allow_external=True,
-                )
-                await self._emit(
-                    protocol.HARNESS_WRITE_FILE_RESULT,
-                    {
-                        "workspace_id": str(workspace_id),
-                        "request_id": request_id,
-                        "path": path,
-                        "ok": True,
-                    },
-                )
-            except Exception as exc:
-                self._uploads.discard("harness-write", request_id)
-                await self._emit(
-                    protocol.HARNESS_WRITE_FILE_RESULT,
-                    {
-                        "workspace_id": ws_echo,
-                        "request_id": request_id,
-                        "path": path,
-                        "error": str(exc),
-                    },
-                )
-                logger.exception("harness_write_file_finish_failed")
-
-        @self._on(protocol.HARNESS_LIST)
-        async def on_harness_list(data: dict[str, Any]) -> None:
-            ws_echo, request_id, path = _file_request_echo(data)
-            try:
-                workspace_id = uuid.UUID(ws_echo)
-                raw_entries = await self._service.files.list_files(
-                    workspace_id, path, allow_external=True
-                )
-                entries: list[protocol.HarnessListEntry] = [
-                    {
-                        "name": entry.get("name", ""),
-                        "path": entry.get("path", ""),
-                        "is_dir": entry.get("type") == "directory",
-                        "size": entry.get("size", 0),
-                    }
-                    for entry in raw_entries
-                ]
-                await self._emit(
-                    protocol.HARNESS_LIST_RESULT,
-                    {
-                        "workspace_id": str(workspace_id),
-                        "request_id": request_id,
-                        "path": path,
-                        "entries": entries,
-                    },
-                )
-            except Exception as exc:
-                await self._emit(
-                    protocol.HARNESS_LIST_RESULT,
-                    {
-                        "workspace_id": ws_echo,
-                        "request_id": request_id,
-                        "path": path,
-                        "entries": [],
-                        "error": str(exc),
-                    },
-                )
-                logger.exception("harness_list_failed")
-
-        @self._on(protocol.FILES_LIST)
-        async def on_files_list(data: dict[str, Any]) -> None:
-            ws_echo, request_id, path = _file_request_echo(data)
-            try:
-                workspace_id = uuid.UUID(ws_echo)
-                entries = await self._service.files.list_files(workspace_id, path)
-                listing: dict[str, object] = {
+    async def _on_harness_read_file(self, data: dict[str, Any]) -> None:
+        echo = _FileEcho.of(data)
+        try:
+            workspace_id = uuid.UUID(echo.workspace_id)
+            result = await self._service.files.read_file(
+                workspace_id,
+                echo.path,
+                max_size=data.get("max_size"),
+                allow_external=True,
+            )
+            await emit_chunked_read(
+                self._emit,
+                {
                     "workspace_id": str(workspace_id),
-                    "request_id": request_id,
-                    "path": path,
-                    "entries": entries,
+                    "request_id": echo.request_id,
+                    "path": echo.path,
+                    "size": result.get("size", 0),
+                    "truncated": result.get("truncated", False),
+                    "mime_type": result.get("mime_type", ""),
+                },
+                str(result.get("content", "")),
+            )
+        except Exception as exc:
+            await self._emit(
+                protocol.HARNESS_READ_FILE_RESULT,
+                {
+                    "workspace_id": echo.workspace_id,
+                    "request_id": echo.request_id,
+                    "path": echo.path,
+                    "error": str(exc),
+                },
+            )
+            if isinstance(exc, FileNotFoundError):
+                # Context file probes (AGENTS.md, CLAUDE.md) miss routinely.
+                logger.debug("harness_read_file_missing", path=echo.path)
+            else:
+                logger.exception("harness_read_file_failed")
+
+    async def _on_harness_write_start(self, data: dict[str, Any]) -> None:
+        echo = _FileEcho.of(data)
+        try:
+            workspace_id = uuid.UUID(echo.workspace_id)
+            total = self._uploads.parse_total_chunks(data.get("total_chunks", -1))
+            if not echo.request_id:
+                raise ValueError("request_id must not be empty")
+            FileManager.normalize_file_path(echo.path, allow_external=True)
+            mode = _file_mode(data)
+            self._uploads.prune()
+            self._uploads.start(
+                _HARNESS_WRITE,
+                echo.request_id,
+                target=UploadTarget(
+                    workspace_id=str(workspace_id), path=echo.path, mode=mode
+                ),
+                total_chunks=total,
+                max_size=FILE_UPLOAD_MAX_SIZE,
+            )
+        except Exception as exc:
+            await self._emit(
+                protocol.HARNESS_WRITE_FILE_RESULT, echo.write_failure(exc)
+            )
+            logger.exception("harness_write_file_start_failed")
+
+    async def _on_harness_write_chunk(self, data: dict[str, Any]) -> None:
+        echo = _FileEcho.of(data)
+        if not echo.request_id:
+            logger.warning("harness_write_file_chunk_missing_request_id")
+            return
+        try:
+            workspace_id = uuid.UUID(echo.workspace_id)
+            self._uploads.prune()
+            self._uploads.append(
+                _HARNESS_WRITE,
+                echo.request_id,
+                workspace_id=str(workspace_id),
+                path=echo.path,
+                index=data.get("index", -1),
+                total_chunks=data.get("total_chunks", -1),
+                content=data.get("content", ""),
+            )
+        except Exception as exc:
+            await self._abort_write(echo, exc)
+            logger.exception("harness_write_file_chunk_failed")
+
+    async def _on_harness_write_finish(self, data: dict[str, Any]) -> None:
+        echo = _FileEcho.of(data)
+        if not echo.request_id:
+            logger.warning("harness_write_file_finish_missing_request_id")
+            return
+        try:
+            workspace_id = uuid.UUID(echo.workspace_id)
+            target, content = self._uploads.finish(
+                _HARNESS_WRITE,
+                echo.request_id,
+                workspace_id=str(workspace_id),
+                path=echo.path,
+                announcement=data,
+            )
+            await self._service.files.write_file_content(
+                workspace_id,
+                echo.path,
+                content,
+                mode=target.mode,
+                allow_external=True,
+            )
+            await self._emit(
+                protocol.HARNESS_WRITE_FILE_RESULT,
+                {
+                    "workspace_id": str(workspace_id),
+                    "request_id": echo.request_id,
+                    "path": echo.path,
+                    "ok": True,
+                },
+            )
+        except Exception as exc:
+            await self._abort_write(echo, exc)
+            logger.exception("harness_write_file_finish_failed")
+
+    async def _abort_write(self, echo: _FileEcho, exc: Exception) -> None:
+        """Drop a failed upload and answer its request with the error."""
+        self._uploads.discard(_HARNESS_WRITE, echo.request_id)
+        await self._emit(protocol.HARNESS_WRITE_FILE_RESULT, echo.write_failure(exc))
+
+    async def _on_harness_list(self, data: dict[str, Any]) -> None:
+        echo = _FileEcho.of(data)
+        try:
+            workspace_id = uuid.UUID(echo.workspace_id)
+            raw_entries = await self._service.files.list_files(
+                workspace_id, echo.path, allow_external=True
+            )
+            entries: list[protocol.HarnessListEntry] = [
+                {
+                    "name": entry.get("name", ""),
+                    "path": entry.get("path", ""),
+                    "is_dir": entry.get("type") == "directory",
+                    "size": entry.get("size", 0),
                 }
-                await self._emit(
-                    protocol.FILES_LIST_RESULT,
-                    conform(protocol.FILES_LIST_RESULT, listing),
-                )
-            except Exception as exc:
-                await self._emit(
-                    protocol.FILES_LIST_RESULT,
-                    {
-                        "workspace_id": ws_echo,
-                        "request_id": request_id,
-                        "path": path,
-                        "entries": [],
-                        "error": str(exc),
-                    },
-                )
-                logger.exception("files_list_failed")
+                for entry in raw_entries
+            ]
+            await self._emit(
+                protocol.HARNESS_LIST_RESULT,
+                {
+                    "workspace_id": str(workspace_id),
+                    "request_id": echo.request_id,
+                    "path": echo.path,
+                    "entries": entries,
+                },
+            )
+        except Exception as exc:
+            await self._emit(
+                protocol.HARNESS_LIST_RESULT,
+                {
+                    "workspace_id": echo.workspace_id,
+                    "request_id": echo.request_id,
+                    "path": echo.path,
+                    "entries": [],
+                    "error": str(exc),
+                },
+            )
+            logger.exception("harness_list_failed")
 
-        @self._on(protocol.FILES_FIND)
-        async def on_files_find(data: object) -> None:
-            ws_echo, request_id, _path = _file_request_echo(data)
-            raw = json_object(data) or {}
-            query = raw.get("query", "")
-            limit = raw.get("limit", 50)
-            try:
-                workspace_id = uuid.UUID(ws_echo)
-                result = await self._service.files.find_files(
-                    workspace_id, query=query, limit=limit
-                )
-                await self._emit(
-                    protocol.FILES_FIND_RESULT,
-                    {
-                        "workspace_id": str(workspace_id),
-                        "request_id": request_id,
-                        "query": query,
-                        "paths": result.get("paths", []),
-                        "truncated": result.get("truncated", False),
-                    },
-                )
-            except Exception as exc:
-                await self._emit(
-                    protocol.FILES_FIND_RESULT,
-                    {
-                        "workspace_id": ws_echo,
-                        "request_id": request_id,
-                        "query": query if isinstance(query, str) else "",
-                        "paths": [],
-                        "truncated": False,
-                        "error": str(exc),
-                    },
-                )
-                logger.exception("files_find_failed")
+    async def _on_files_list(self, data: dict[str, Any]) -> None:
+        echo = _FileEcho.of(data)
+        try:
+            workspace_id = uuid.UUID(echo.workspace_id)
+            entries = await self._service.files.list_files(workspace_id, echo.path)
+            listing: dict[str, object] = {
+                "workspace_id": str(workspace_id),
+                "request_id": echo.request_id,
+                "path": echo.path,
+                "entries": entries,
+            }
+            await self._emit(
+                protocol.FILES_LIST_RESULT,
+                conform(protocol.FILES_LIST_RESULT, listing),
+            )
+        except Exception as exc:
+            await self._emit(
+                protocol.FILES_LIST_RESULT,
+                {
+                    "workspace_id": echo.workspace_id,
+                    "request_id": echo.request_id,
+                    "path": echo.path,
+                    "entries": [],
+                    "error": str(exc),
+                },
+            )
+            logger.exception("files_list_failed")
 
-        @self._on(protocol.FILES_EDITOR_READ)
-        async def on_editor_read(data: dict[str, Any]) -> dict:
-            try:
-                return await self._service.files.read_editor_file(
-                    uuid.UUID(data["workspace_id"]), data["path"]
-                )
-            except Exception as exc:
-                return {"ok": False, "code": "file_read_failed", "message": str(exc)}
+    async def _on_files_find(self, data: object) -> None:
+        echo = _FileEcho.of(data)
+        raw = json_object(data) or {}
+        query = raw.get("query", "")
+        limit = raw.get("limit", 50)
+        try:
+            workspace_id = uuid.UUID(echo.workspace_id)
+            result = await self._service.files.find_files(
+                workspace_id, query=query, limit=limit
+            )
+            await self._emit(
+                protocol.FILES_FIND_RESULT,
+                {
+                    "workspace_id": str(workspace_id),
+                    "request_id": echo.request_id,
+                    "query": query,
+                    "paths": result.get("paths", []),
+                    "truncated": result.get("truncated", False),
+                },
+            )
+        except Exception as exc:
+            await self._emit(
+                protocol.FILES_FIND_RESULT,
+                {
+                    "workspace_id": echo.workspace_id,
+                    "request_id": echo.request_id,
+                    "query": query if isinstance(query, str) else "",
+                    "paths": [],
+                    "truncated": False,
+                    "error": str(exc),
+                },
+            )
+            logger.exception("files_find_failed")
 
-        @self._on(protocol.FILES_EDITOR_WRITE)
-        async def on_editor_write(data: dict[str, Any]) -> dict:
-            try:
-                return await self._service.files.save_editor_file(
-                    uuid.UUID(data["workspace_id"]),
-                    data["path"],
-                    data["content"],
-                    data["expected_revision"],
-                )
-            except Exception as exc:
-                return {"ok": False, "code": "file_write_failed", "message": str(exc)}
+    async def _on_editor_read(self, data: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return await self._service.files.read_editor_file(
+                uuid.UUID(data["workspace_id"]), data["path"]
+            )
+        except Exception as exc:
+            logger.exception("files_editor_read_failed")
+            return {"ok": False, "code": "file_read_failed", "message": str(exc)}
+
+    async def _on_editor_write(self, data: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return await self._service.files.save_editor_file(
+                uuid.UUID(data["workspace_id"]),
+                data["path"],
+                data["content"],
+                data["expected_revision"],
+            )
+        except Exception as exc:
+            logger.exception("files_editor_write_failed")
+            return {"ok": False, "code": "file_write_failed", "message": str(exc)}

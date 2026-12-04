@@ -17,6 +17,7 @@ import shlex
 import tarfile
 import uuid
 from collections.abc import Callable
+from typing import Any
 
 import structlog
 
@@ -174,9 +175,11 @@ class FileManager:
         self._editor_write_lock = asyncio.Lock()
 
     @live_interaction
-    async def read_editor_file(self, workspace_id: uuid.UUID, path: str) -> dict:
+    async def read_editor_file(
+        self, workspace_id: uuid.UUID, path: str
+    ) -> dict[str, Any]:
         """Read complete UTF-8 text and its revision for an editor document."""
-        safe_path = self._file_path(path, allow_external=False)
+        safe_path = self.normalize_file_path(path, allow_external=False)
         assert self._get_cached is not None
         assert self._get_runtime is not None
         info = self._get_cached(workspace_id)
@@ -210,9 +213,9 @@ class FileManager:
         path: str,
         content: str,
         expected_revision: str,
-    ) -> dict:
+    ) -> dict[str, Any]:
         """Atomically save complete text after checking the on-disk revision."""
-        safe_path = self._file_path(path, allow_external=False)
+        safe_path = self.normalize_file_path(path, allow_external=False)
         if not isinstance(content, str) or "\x00" in content:
             raise ValueError("Expected UTF-8 text")
         decoded = content.encode("utf-8")
@@ -267,7 +270,7 @@ class FileManager:
                 )
 
     @staticmethod
-    def _file_path(path: str, *, allow_external: bool) -> str:
+    def normalize_file_path(path: str, *, allow_external: bool) -> str:
         """Normalize a guest path; only harness RPCs may leave /workspace."""
         if not allow_external:
             return _sanitize_path(path)
@@ -329,12 +332,12 @@ class FileManager:
         path: str,
         *,
         allow_external: bool = False,
-    ) -> list[dict]:
+    ) -> list[dict[str, Any]]:
         """List files and directories at *path* inside the workspace.
 
         Returns a list of dicts with ``name``, ``path``, ``type``, ``size``.
         """
-        safe_path = self._file_path(path, allow_external=allow_external)
+        safe_path = self.normalize_file_path(path, allow_external=allow_external)
         assert self._get_cached is not None
         assert self._get_runtime is not None
         info = self._get_cached(workspace_id)
@@ -389,7 +392,7 @@ class FileManager:
         workspace_id: uuid.UUID,
         query: str = "",
         limit: int = FIND_FILES_DEFAULT_LIMIT,
-    ) -> dict:
+    ) -> dict[str, Any]:
         """Search workspace files for mention autocomplete.
 
         Returns ``{"paths": [{"path", "name"}], "truncated": bool}``. Results
@@ -441,7 +444,7 @@ class FileManager:
         max_size: int | None = None,
         *,
         allow_external: bool = False,
-    ) -> dict:
+    ) -> dict[str, Any]:
         """Read a file from the workspace VM.
 
         Returns a dict with ``content`` (base64), ``size``, ``truncated``,
@@ -451,7 +454,7 @@ class FileManager:
         avoid exceeding the SSH server's MaxSessions limit when many images
         are fetched simultaneously.
         """
-        safe_path = self._file_path(path, allow_external=allow_external)
+        safe_path = self.normalize_file_path(path, allow_external=allow_external)
         assert self._get_cached is not None
         assert self._get_runtime is not None
         info = self._get_cached(workspace_id)
@@ -559,7 +562,7 @@ class FileManager:
             content_b64: Base64-encoded file content.
             mode: File permission bits applied after the write.
         """
-        safe_path = self._file_path(path, allow_external=allow_external)
+        safe_path = self.normalize_file_path(path, allow_external=allow_external)
         assert self._get_cached is not None
         assert self._get_runtime is not None
         info = self._get_cached(workspace_id)

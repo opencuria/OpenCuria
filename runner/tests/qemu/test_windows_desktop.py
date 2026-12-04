@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.config import RunnerSettings
-from src.interfaces.desktop_proxy import DesktopProxy
+from src.interfaces.desktop_proxy import DesktopLookups, DesktopProxy, QemuDisplays
 from src.models import WorkspaceInfo
 from src.runtime.display_stream import DisplayStream, novnc_file
 from src.runtime.qemu.display import RFBClient, RFBError
@@ -113,13 +113,15 @@ async def test_proxy_forwards_viewer_bytes_to_the_qemu_display() -> None:
 
     events = SimpleNamespace(connected=True, emit=AsyncMock(side_effect=emit))
     proxy = DesktopProxy(
-        lambda _: pytest.fail("Windows desktops never dial the guest"),
-        lambda _: SimpleNamespace(generation=3),
+        DesktopLookups(
+            lambda _: pytest.fail("Windows desktops never dial the guest"),
+            lambda _: SimpleNamespace(generation=3),
+        ),
         events,
         CaptureFence(),
-        desktop_kind=AsyncMock(return_value="qemu"),
-        open_display=open_display,
-        display_file=novnc_file,
+        displays=QemuDisplays(
+            kind=AsyncMock(return_value="qemu"), open=open_display, file=novnc_file
+        ),
         max_frame_bytes=8 * 1024 * 1024,
     )
     workspace = uuid.uuid4()
@@ -149,12 +151,13 @@ async def test_proxy_forwards_viewer_bytes_to_the_qemu_display() -> None:
 
 async def test_guest_desktops_keep_their_upstream_and_files() -> None:
     proxy = DesktopProxy(
-        lambda _: "10.0.0.5",
-        lambda _: None,
+        DesktopLookups(lambda _: "10.0.0.5", lambda _: None),
         SimpleNamespace(connected=False, emit=AsyncMock()),
-        desktop_kind=AsyncMock(return_value="guest"),
-        open_display=AsyncMock(side_effect=AssertionError("no QEMU display")),
-        display_file=novnc_file,
+        displays=QemuDisplays(
+            kind=AsyncMock(return_value="guest"),
+            open=AsyncMock(side_effect=AssertionError("no QEMU display")),
+            file=novnc_file,
+        ),
         max_frame_bytes=8 * 1024 * 1024,
     )
     assert await proxy._display_stream(uuid.uuid4()) is None
