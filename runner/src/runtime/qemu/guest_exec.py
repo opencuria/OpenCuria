@@ -13,10 +13,12 @@ from typing import TypeGuard
 import asyncssh
 import structlog
 from asyncssh.constants import PTY_IUTF8
+from typing_extensions import override
 
 from src.runtime.agent_env import isolated_agent_env_preamble
 from src.runtime.base import (
     CommandOutputLimitError,
+    GuestCommand,
     ProcessHandle,
     PtyHandle,
     PtyLaunch,
@@ -103,28 +105,24 @@ _UPLOAD_SCRIPT = (
 class QemuGuestExec(QemuSSH):
     """Run bounded commands, terminals and process streams in guests."""
 
-    async def exec_command_wait(
-        self,
-        instance_id: str,
-        command: list[str],
-        workdir: str | None = None,
-        env: dict[str, str] | None = None,
-        *,
-        max_output: int,
+    @override
+    async def _run_command(
+        self, instance_id: str, command: GuestCommand
     ) -> tuple[int, str]:
-        """Execute a command and wait for completion; stdin is closed.
+        """Run a command over SSH with stdin closed.
 
-        Output beyond *max_output* bytes and cancellation of the caller close
+        Output beyond ``max_output`` bytes and cancellation of the caller close
         the SSH channel, which ends the guest command with SIGPIPE/SIGHUP.
         """
         ssh = await self._get_ssh(instance_id)
         cmd_str = await self._guest_command(
-            instance_id, self._build_shell_command(command, workdir, env)
+            instance_id,
+            self._build_shell_command(command.argv, command.workdir, command.env),
         )
         process = await ssh.create_process(cmd_str, encoding=None)
         try:
             process.stdin.write_eof()
-            stdout, stderr = await _read_bounded(process, max_output)
+            stdout, stderr = await _read_bounded(process, command.max_output)
             await process.wait_closed()
         finally:
             process.close()

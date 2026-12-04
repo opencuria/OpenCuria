@@ -111,6 +111,17 @@ ProgressCallback = Callable[[str], Awaitable[None]]
 
 
 @dataclass(frozen=True)
+class GuestCommand:
+    """A command to run to completion in a guest, with stdin closed."""
+
+    argv: list[str]
+    #: Output bytes after which the command's channel closes.
+    max_output: int
+    workdir: str | None = None
+    env: dict[str, str] | None = None
+
+
+@dataclass(frozen=True)
 class ImageBuild:
     """An image definition to build in a disposable guest, and its target."""
 
@@ -291,7 +302,6 @@ class RuntimeBackend(abc.ABC):
 
     # --- Execution ------------------------------------------------------------
 
-    @abc.abstractmethod
     async def exec_command_wait(
         self,
         instance_id: str,
@@ -308,6 +318,15 @@ class RuntimeBackend(abc.ABC):
         :class:`CommandOutputLimitError`; so does cancelling the caller (without
         the error), so a deadline around the call also ends the command.
         """
+        return await self._run_command(
+            instance_id, GuestCommand(command, max_output, workdir, env)
+        )
+
+    @abc.abstractmethod
+    async def _run_command(
+        self, instance_id: str, command: GuestCommand
+    ) -> tuple[int, str]:
+        """Run *command* as :meth:`exec_command_wait` describes."""
 
     async def exec_with_input(
         self,
