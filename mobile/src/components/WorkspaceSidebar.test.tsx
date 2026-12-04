@@ -70,8 +70,9 @@ function setup(
     props,
     onConversation,
     onAllWorkspaces,
-    update: (changes: Partial<typeof props>) =>
-      result.rerender(tree({ ...props, ...changes })),
+    update: (changes: Partial<typeof props>) => {
+      result.rerender(tree({ ...props, ...changes }));
+    },
   };
 }
 

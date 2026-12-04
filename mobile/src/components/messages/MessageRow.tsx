@@ -137,7 +137,9 @@ export const MessageRow = memo(function MessageRow({
     !disabled &&
     !message.id.startsWith("local-user-") &&
     onEdit
-      ? () => onEdit(message)
+      ? () => {
+          onEdit(message);
+        }
       : undefined;
 
   return (
@@ -269,14 +271,18 @@ export const MessageRow = memo(function MessageRow({
             tone="quiet"
             size={ACTION_SIZE}
             label="Message details"
-            onPress={() => setActionsOpen(true)}
+            onPress={() => {
+              setActionsOpen(true);
+            }}
             testID={`chat-message-menu-${message.id}`}
           />
         </View>
       ) : null}
       <NativeModal
         visible={actionsOpen}
-        onClose={() => setActionsOpen(false)}
+        onClose={() => {
+          setActionsOpen(false);
+        }}
         title={isUser ? "Message" : "OpenCuria"}
         testID={`chat-message-actions-${message.id}`}
       >

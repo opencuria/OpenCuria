@@ -79,9 +79,9 @@ export function VoiceWaveform({
       testID="voice-waveform"
       importantForAccessibility="no-hide-descendants"
       accessibilityElementsHidden
-      onLayout={(event: LayoutChangeEvent) =>
-        setWidth(Math.round(event.nativeEvent.layout.width))
-      }
+      onLayout={(event: LayoutChangeEvent) => {
+        setWidth(Math.round(event.nativeEvent.layout.width));
+      }}
       style={styles.waveform}
     >
       {voiceWaveformBars(levels, count).map((level, index) => (
@@ -117,7 +117,9 @@ export function RecordingLight({
       return;
     }
     opacity.value = withRepeat(withTiming(0.25, { duration: 700 }), -1, true);
-    return () => cancelAnimation(opacity);
+    return () => {
+      cancelAnimation(opacity);
+    };
   }, [active, opacity, reduceMotion]);
   const animated = useAnimatedStyle(() => ({ opacity: opacity.value }));
   return (
@@ -195,7 +197,9 @@ export function VoiceRecordingBar({
         iconSize={13}
         filledIcon
         disabled={!live}
-        onPress={() => onFinish(false)}
+        onPress={() => {
+          onFinish(false);
+        }}
         testID="voice-stop"
       />
       <ComposerAction
@@ -204,7 +208,9 @@ export function VoiceRecordingBar({
         primary
         iconSize={22}
         disabled={!live}
-        onPress={() => onFinish(true)}
+        onPress={() => {
+          onFinish(true);
+        }}
         testID="voice-send"
       />
     </View>
@@ -302,7 +308,9 @@ export function VoiceClipRows({
                 icon={<RotateCcw size={18} color={theme.mutedText} />}
                 label="Try again"
                 tone="quiet"
-                onPress={() => onRetry(clip.id)}
+                onPress={() => {
+                  onRetry(clip.id);
+                }}
                 testID={`voice-clip-retry-${clip.id}`}
               />
             ) : null}
@@ -311,8 +319,7 @@ export function VoiceClipRows({
               icon={<X size={18} color={theme.mutedText} />}
               label="Discard recording"
               tone="quiet"
-              onPress={() =>
-                // The recording exists only here; never lose it to a stray tap.
+              onPress={() => {
                 Alert.alert(
                   "Discard recording?",
                   "Its text has not reached your message yet.",
@@ -321,11 +328,13 @@ export function VoiceClipRows({
                     {
                       text: "Discard",
                       style: "destructive",
-                      onPress: () => onDiscard(clip.id),
+                      onPress: () => {
+                        onDiscard(clip.id);
+                      },
                     },
                   ],
-                )
-              }
+                );
+              }}
               testID={`voice-clip-discard-${clip.id}`}
             />
           </View>

@@ -38,11 +38,18 @@ function Transcript({
       <Text testID="keyboard-offset">{keyboardOffset}</Text>
       <Text
         testID="send"
-        onPress={() => dismissKeyboard({ revealLatest: true })}
+        onPress={() => {
+          dismissKeyboard({ revealLatest: true });
+        }}
       >
         Send
       </Text>
-      <Text testID="close" onPress={() => dismissKeyboard()}>
+      <Text
+        testID="close"
+        onPress={() => {
+          dismissKeyboard();
+        }}
+      >
         Close
       </Text>
     </View>
@@ -96,7 +103,9 @@ describe("ChatLayout", () => {
     hidden.value = 240;
     // The transcript ends above the visible edge, and the dock rises to it
     // without the layout changing.
-    await waitFor(() => expect(layout!.dockHeight.value).toBe(378));
+    await waitFor(() => {
+      expect(layout!.dockHeight.value).toBe(378);
+    });
     expect(layout!.dockOffset).toBe(138);
     expect(screen.getByTestId("chat-dock")).toHaveAnimatedStyle({
       transform: [{ translateY: -240 }],
@@ -131,7 +140,9 @@ describe("ChatLayout", () => {
 
     fireEvent.press(screen.getByTestId("send"));
 
-    await waitFor(() => expect(scrollToEnd).toHaveBeenCalledTimes(1));
+    await waitFor(() => {
+      expect(scrollToEnd).toHaveBeenCalledTimes(1);
+    });
     expect(order).toEqual(["dismiss", "scroll"]);
   });
 });

@@ -34,7 +34,9 @@ export function permissionSections(
           label: "Full access",
           value: form.full,
           disabled: options.disabled,
-          onChange: (full) => onChange(setFullAccess(form, full, available)),
+          onChange: (full) => {
+            onChange(setFullAccess(form, full, available));
+          },
         },
       ],
     },
@@ -53,8 +55,9 @@ export function permissionSections(
               options.disabled ||
               (form.selected.length === 1 &&
                 form.selected[0] === permission.value),
-            onChange: (on: boolean) =>
-              onChange(togglePermission(form, permission.value, on)),
+            onChange: (on: boolean) => {
+              onChange(togglePermission(form, permission.value, on));
+            },
           })),
         }))),
   ];

@@ -288,10 +288,12 @@ function CompanionWorkspace({
   const { setDetent } = sheet;
   useEffect(() => {
     if (!sheet.open) return;
-    const subscription = KeyboardEvents.addListener("keyboardWillShow", () =>
-      setDetent("full"),
-    );
-    return () => subscription.remove();
+    const subscription = KeyboardEvents.addListener("keyboardWillShow", () => {
+      setDetent("full");
+    });
+    return () => {
+      subscription.remove();
+    };
   }, [setDetent, sheet.open]);
 
   const windowSize = useWindowDimensions();

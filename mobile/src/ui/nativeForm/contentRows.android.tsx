@@ -56,7 +56,11 @@ export function LinkRow({
         }),
         ...(row.disabled || !navigation
           ? []
-          : [clickable(() => navigation.push(row.route))]),
+          : [
+              clickable(() => {
+                navigation.push(row.route);
+              }),
+            ]),
       ]}
     >
       {icon ? (
@@ -224,7 +228,9 @@ export function CardRow({
         <DropdownMenu
           expanded={open}
           color={theme.raised}
-          onDismissRequest={() => setOpen(false)}
+          onDismissRequest={() => {
+            setOpen(false);
+          }}
         >
           <DropdownMenu.Trigger>{button}</DropdownMenu.Trigger>
           <DropdownMenu.Items>

@@ -30,7 +30,9 @@ import { NavigationTitle } from "./NavigationTitle";
 import { SlideDrawer } from "./SlideDrawer";
 import { useTheme } from "./theme";
 
-type Routes = { chat: undefined };
+interface Routes {
+  chat: undefined;
+}
 const Stack = createNativeStackNavigator<Routes>();
 /** iOS 26 bar items float as liquid glass above content; older systems blur the bar. */
 const LIQUID_GLASS = Number.parseInt(String(Platform.Version), 10) >= 26;
@@ -77,7 +79,9 @@ function ChatStack(props: DrawerProps): React.JSX.Element {
           type: "button",
           label: "Open sidebar",
           icon: { type: "sfSymbol", name: "line.3.horizontal" },
-          onPress: () => latest.current.onOpen(),
+          onPress: () => {
+            latest.current.onOpen();
+          },
         },
   ];
 
@@ -87,14 +91,18 @@ function ChatStack(props: DrawerProps): React.JSX.Element {
       label: "New chat",
       icon: { type: "sfSymbol", name: "plus.bubble" },
       disabled: !props.canCreate,
-      onPress: () => latest.current.onCreate(),
+      onPress: () => {
+        latest.current.onCreate();
+      },
     },
     {
       type: "button",
       label: "Git, Desktop, Terminal & Files",
       icon: { type: "sfSymbol", name: "arrow.triangle.branch" },
       disabled: !props.canOpenTools,
-      onPress: () => latest.current.onTools(),
+      onPress: () => {
+        latest.current.onTools();
+      },
     },
   ];
 
@@ -125,7 +133,9 @@ function ChatStack(props: DrawerProps): React.JSX.Element {
                   : undefined,
                 destructive: action.destructive,
                 disabled: action.disabled,
-                onPress: () => latest.current.onMenuAction(action.id),
+                onPress: () => {
+                  latest.current.onMenuAction(action.id);
+                },
               })),
             },
           },
@@ -188,12 +198,12 @@ function SplitDrawer(props: DrawerProps): React.JSX.Element {
       <NavigationSplitView
         columnVisibility={props.visible ? "all" : "detailOnly"}
         preferredCompactColumn={props.visible ? "sidebar" : "detail"}
-        onColumnVisibilityChange={(visibility) =>
-          visibility === "detailOnly" ? props.onClose() : props.onOpen()
-        }
-        onPreferredCompactColumnChange={(column) =>
-          column === "sidebar" ? props.onOpen() : props.onClose()
-        }
+        onColumnVisibilityChange={(visibility) => {
+          visibility === "detailOnly" ? props.onClose() : props.onOpen();
+        }}
+        onPreferredCompactColumnChange={(column) => {
+          column === "sidebar" ? props.onOpen() : props.onClose();
+        }}
       >
         <NavigationSplitView.Sidebar>
           <Toolbar
@@ -283,7 +293,9 @@ function SplitDrawer(props: DrawerProps): React.JSX.Element {
                         systemImage={action.symbol as NativeSymbol | undefined}
                         role={action.destructive ? "destructive" : undefined}
                         modifiers={[disabled(Boolean(action.disabled))]}
-                        onPress={() => props.onMenuAction(action.id)}
+                        onPress={() => {
+                          props.onMenuAction(action.id);
+                        }}
                       />
                     ))}
                   </Menu>

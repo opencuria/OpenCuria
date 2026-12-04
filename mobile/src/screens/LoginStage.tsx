@@ -124,7 +124,12 @@ export function LoginStage({
       if (finished) cancelAnimation(clock);
     });
   }, [working, reduceMotion, clock, work]);
-  useEffect(() => () => cancelAnimation(clock), [clock]);
+  useEffect(
+    () => () => {
+      cancelAnimation(clock);
+    },
+    [clock],
+  );
 
   // The lattice shrinks around the mark when the form needs the room (the
   // keyboard, an error, the server field) instead of cropping it.

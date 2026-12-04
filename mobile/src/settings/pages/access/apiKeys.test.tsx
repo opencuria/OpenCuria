@@ -65,9 +65,9 @@ describe("API keys", () => {
     expect(screen.getByText("Server unavailable")).toBeTruthy();
     expect(screen.getByTestId("key-k1")).toBeTruthy();
     expect(screen.queryByText("Couldn’t load API keys")).toBeNull();
-    await act(async () =>
-      fireEvent.press(screen.getByRole("button", { name: "Retry" })),
-    );
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+    });
     expect(list).toHaveBeenCalledTimes(3);
     expect(screen.queryByText("Server unavailable")).toBeNull();
   });
@@ -95,13 +95,13 @@ describe("API keys", () => {
     fireEvent.press(screen.getByRole("switch", { name: "skills:write" }));
     expect(screen.getByRole("switch", { name: "skills:read" })).toBeDisabled();
     fireEvent.press(screen.getByTestId("create-api-key"));
-    await waitFor(() =>
+    await waitFor(() => {
       expect(create).toHaveBeenCalledWith({
         name: "n8n",
         expires_at: null,
         permissions: ["skills:read"],
-      }),
-    );
+      });
+    });
     expect(navigation.replace).toHaveBeenCalledWith("api-key-created:k1");
     unmount();
 
@@ -131,9 +131,9 @@ describe("API keys", () => {
     expect(full.props.accessibilityState.checked).toBe(true);
     fireEvent.press(full);
     fireEvent.press(screen.getByRole("switch", { name: "skills:write" }));
-    await waitFor(() =>
-      expect(updatePermissions).toHaveBeenCalledWith("k1", ["skills:read"]),
-    );
+    await waitFor(() => {
+      expect(updatePermissions).toHaveBeenCalledWith("k1", ["skills:read"]);
+    });
     const alert = confirmAlert("Revoke");
     fireEvent.press(screen.getByRole("button", { name: "Revoke key" }));
     await alert.press();

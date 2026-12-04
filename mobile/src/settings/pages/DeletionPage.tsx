@@ -154,7 +154,7 @@ export function DeletionPage({
       () => client.deletions.request(target, "deferred"),
       "Deletion requested",
     );
-  const requestForce = () =>
+  const requestForce = () => {
     Alert.alert(
       "Delete permanently?",
       `${graph?.counts.images ?? 0} images and ${graph?.counts.workspaces ?? 0} workspaces will be removed, including other owners' data. This cannot be undone.`,
@@ -173,6 +173,7 @@ export function DeletionPage({
         },
       ],
     );
+  };
   const cancel = (pending: DeletionRequest) =>
     void run(
       "cancel",
@@ -218,7 +219,9 @@ export function DeletionPage({
                       symbol: "xmark.circle.fill" as const,
                       busy: busy === "cancel",
                       disabled: Boolean(busy),
-                      onPress: () => cancel(request),
+                      onPress: () => {
+                        cancel(request);
+                      },
                     },
                   ]
                 : []),

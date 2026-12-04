@@ -71,7 +71,9 @@ export function RunnerOperationPage({
     destructive: action === "acknowledge_interrupted",
     busy: busy === action,
     disabled: Boolean(busy),
-    onPress: () => choose(action),
+    onPress: () => {
+      choose(action);
+    },
   });
   // Closing the operation is destructive: it stands alone, last.
   const closable = data?.permitted_actions.includes("acknowledge_interrupted");

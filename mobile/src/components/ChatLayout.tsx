@@ -359,7 +359,9 @@ export function ComposerDismissArea({
 }): React.JSX.Element {
   const { dismissKeyboard, keyboardHeight } = useChatLayout();
   const start = useSharedValue({ x: 0, y: 0, time: 0 });
-  const dismiss = useCallback(() => dismissKeyboard(), [dismissKeyboard]);
+  const dismiss = useCallback(() => {
+    dismissKeyboard();
+  }, [dismissKeyboard]);
   const pull = useMemo(
     () =>
       Gesture.Pan()

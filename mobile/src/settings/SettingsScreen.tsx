@@ -130,19 +130,28 @@ export function SettingsScreen(
     } else setPath(JSON.parse(initialPath) as string[]);
   }, [visible, initialPath]);
 
-  const close = useCallback(() => onClose(), [onClose]);
+  const close = useCallback(() => {
+    onClose();
+  }, [onClose]);
   // Choice pages keep their options and callback here, keyed by route.
   const choices = useRef(new Map<string, SettingsChoice>());
   const nextChoice = useRef(0);
   const navigation = useMemo<SettingsNavigation>(
     () => ({
-      push: (next) =>
+      push: (next) => {
         setPath((current) =>
           current[current.length - 1] === next ? current : [...current, next],
-        ),
-      pop: () => setPath((current) => current.slice(0, -1)),
-      replace: (next) => setPath((current) => [...current.slice(0, -1), next]),
-      popToRoot: () => setPath([]),
+        );
+      },
+      pop: () => {
+        setPath((current) => current.slice(0, -1));
+      },
+      replace: (next) => {
+        setPath((current) => [...current.slice(0, -1), next]);
+      },
+      popToRoot: () => {
+        setPath([]);
+      },
       close,
       choose: (choice) => {
         const id = String(++nextChoice.current);
@@ -202,9 +211,9 @@ export function SettingsScreen(
       presentationStyle="pageSheet"
       allowSwipeDismissal
       // A swipe down closes the sheet on iOS; Back goes back one page on Android.
-      onRequestClose={() =>
-        Platform.OS === "android" && path.length ? navigation.pop() : close()
-      }
+      onRequestClose={() => {
+        Platform.OS === "android" && path.length ? navigation.pop() : close();
+      }}
     >
       <SettingsEnvironmentContext.Provider value={environment}>
         <SettingsNavigationContext.Provider value={navigation}>

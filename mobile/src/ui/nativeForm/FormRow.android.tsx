@@ -70,7 +70,11 @@ export function FormRow({
             }),
             ...(row.disabled
               ? []
-              : [clickable(() => row.onChange(!row.value))]),
+              : [
+                  clickable(() => {
+                    row.onChange(!row.value);
+                  }),
+                ]),
           ]}
         >
           {row.symbol ? (
@@ -145,9 +149,9 @@ export function FormRow({
               <FilledTonalIconButton
                 enabled={!row.disabled && row.value > row.min}
                 colors={stepColors}
-                onClick={() =>
-                  row.onChange(Math.max(row.min, row.value - row.step))
-                }
+                onClick={() => {
+                  row.onChange(Math.max(row.min, row.value - row.step));
+                }}
                 modifiers={[
                   semantics({ contentDescription: `Decrease ${row.label}` }),
                 ]}
@@ -157,9 +161,9 @@ export function FormRow({
               <FilledTonalIconButton
                 enabled={!row.disabled && row.value < row.max}
                 colors={stepColors}
-                onClick={() =>
-                  row.onChange(Math.min(row.max, row.value + row.step))
-                }
+                onClick={() => {
+                  row.onChange(Math.min(row.max, row.value + row.step));
+                }}
                 modifiers={[
                   semantics({ contentDescription: `Increase ${row.label}` }),
                 ]}

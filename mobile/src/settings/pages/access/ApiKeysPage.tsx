@@ -34,7 +34,9 @@ export function ApiKeysPage(): React.JSX.Element {
                   ? keySubtitle(key, permissions.data)
                   : `${status} · ${key.key_prefix}…`,
               subtitleTone: status === "Active" ? "muted" : "danger",
-              onPress: () => navigation.push(route("api-key", key.id)),
+              onPress: () => {
+                navigation.push(route("api-key", key.id));
+              },
             };
           }),
         },
@@ -44,7 +46,9 @@ export function ApiKeysPage(): React.JSX.Element {
   const create = {
     title: "New API key",
     symbol: "plus" as const,
-    onPress: () => navigation.push("api-key-new"),
+    onPress: () => {
+      navigation.push("api-key-new");
+    },
   };
   return (
     <SettingsPage

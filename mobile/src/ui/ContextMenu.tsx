@@ -69,7 +69,9 @@ export function NativeContextMenu({
                 systemImage={action.symbol as NativeSymbol | undefined}
                 role={action.destructive ? "destructive" : undefined}
                 modifiers={[disabled(Boolean(action.disabled))]}
-                onPress={() => onSelect(action.id)}
+                onPress={() => {
+                  onSelect(action.id);
+                }}
               />
             ))}
           </Section>

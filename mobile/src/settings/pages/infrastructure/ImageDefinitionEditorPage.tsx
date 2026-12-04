@@ -44,8 +44,9 @@ export function ImageDefinitionEditorPage({
     if (definition && !form) setForm(imageDefinitionForm(definition));
   }, [definition, form]);
   const [busy, setBusy] = useState(false);
-  const edit = (next: Partial<ImageDefinitionForm>) =>
+  const edit = (next: Partial<ImageDefinitionForm>) => {
     setForm((current) => (current ? { ...current, ...next } : current));
+  };
 
   const save = async () => {
     if (!form || !isImageDefinitionFormValid(form)) return;
@@ -100,7 +101,9 @@ export function ImageDefinitionEditorPage({
               placeholder: "Python Dev Environment",
               value: form.name,
               autoFocus: !definition,
-              onChange: (name) => edit({ name }),
+              onChange: (name) => {
+                edit({ name });
+              },
             },
             {
               kind: "text",
@@ -111,7 +114,9 @@ export function ImageDefinitionEditorPage({
               multiline: true,
               prose: true,
               lines: [2, 4],
-              onChange: (description) => edit({ description }),
+              onChange: (description) => {
+                edit({ description });
+              },
             },
             {
               kind: "picker",
@@ -129,7 +134,9 @@ export function ImageDefinitionEditorPage({
                   ],
                 },
               ],
-              onChange: (baseDistroPreset) => edit({ baseDistroPreset }),
+              onChange: (baseDistroPreset) => {
+                edit({ baseDistroPreset });
+              },
             },
             ...(form.baseDistroPreset === "custom"
               ? [
@@ -140,8 +147,9 @@ export function ImageDefinitionEditorPage({
                     placeholder: "e.g. ubuntu:22.04",
                     monospace: true,
                     value: form.customBaseDistro,
-                    onChange: (customBaseDistro: string) =>
-                      edit({ customBaseDistro }),
+                    onChange: (customBaseDistro: string) => {
+                      edit({ customBaseDistro });
+                    },
                   },
                 ]
               : []),
@@ -161,7 +169,9 @@ export function ImageDefinitionEditorPage({
               label: "Pre-installed packages",
               placeholder: hints.packages,
               value: form.packages,
-              onChange: (packages) => edit({ packages }),
+              onChange: (packages) => {
+                edit({ packages });
+              },
             },
             {
               kind: "text",
@@ -172,7 +182,9 @@ export function ImageDefinitionEditorPage({
               monospace: true,
               lines: [3, 8],
               value: form.envVars,
-              onChange: (envVars) => edit({ envVars }),
+              onChange: (envVars) => {
+                edit({ envVars });
+              },
             },
           ],
         },
@@ -190,7 +202,9 @@ export function ImageDefinitionEditorPage({
               monospace: true,
               lines: [4, 14],
               value: form.customInitScript,
-              onChange: (customInitScript) => edit({ customInitScript }),
+              onChange: (customInitScript) => {
+                edit({ customInitScript });
+              },
             },
           ],
         },

@@ -81,10 +81,13 @@ function combined(autosaves: Autosave[]): Autosave {
   return {
     status,
     error: autosaves.find((item) => item.error)?.error ?? null,
-    retry: () =>
+    retry: () => {
       autosaves
         .filter((item) => item.status === "error")
-        .forEach((item) => item.retry()),
+        .forEach((item) => {
+          item.retry();
+        });
+    },
   };
 }
 
@@ -176,12 +179,13 @@ export function AgentsPage(): React.JSX.Element {
   );
 
   const catalog = native.data ?? [];
-  const setAgent = (agent: AgentConfigId, next: Partial<AgentState>) =>
+  const setAgent = (agent: AgentConfigId, next: Partial<AgentState>) => {
     setStates((current) =>
       current
         ? { ...current, [agent]: { ...current[agent], ...next } }
         : current,
     );
+  };
 
   const agentRows = (agent: AgentConfigId): NativeFormRow[] => {
     const state = states![agent];
@@ -212,7 +216,7 @@ export function AgentsPage(): React.JSX.Element {
               ? "Inherit"
               : modelLabel(catalog, state.model, "Select a model"),
             tone: primary && !state.model ? "warning" : "muted",
-            onPress: () =>
+            onPress: () => {
               navigation.choose(
                 modelChoice({
                   title: `${name} model`,
@@ -221,7 +225,8 @@ export function AgentsPage(): React.JSX.Element {
                   onSelect: select,
                   none: primary ? undefined : "Inherit",
                 }),
-              ),
+              );
+            },
           }
         : {
             kind: "text",
@@ -240,10 +245,11 @@ export function AgentsPage(): React.JSX.Element {
             label: "Effort",
             value: state.strategy,
             groups: [{ options: INHERITED_EFFORT_OPTIONS }],
-            onChange: (value) =>
+            onChange: (value) => {
               setAgent(agent, {
                 strategy: (value || "inherit") as EffortStrategy,
-              }),
+              });
+            },
           }
         : {
             kind: "picker",
@@ -252,7 +258,9 @@ export function AgentsPage(): React.JSX.Element {
             value: state.effort,
             disabled: !model?.reasoning_efforts.length,
             groups: effortGroups(model),
-            onChange: (effort) => setAgent(agent, { effort }),
+            onChange: (effort) => {
+              setAgent(agent, { effort });
+            },
           },
     ];
   };
@@ -318,7 +326,9 @@ export function AgentsPage(): React.JSX.Element {
               placeholder: "Step limit (1–1000)",
               keyboard: "number",
               value: cu.maxSteps,
-              onChange: (maxSteps) => setCu({ ...cu, maxSteps }),
+              onChange: (maxSteps) => {
+                setCu({ ...cu, maxSteps });
+              },
             },
             {
               kind: "text",
@@ -327,7 +337,9 @@ export function AgentsPage(): React.JSX.Element {
               placeholder: "Pixels (320–7680)",
               keyboard: "number",
               value: cu.screenshot,
-              onChange: (screenshot) => setCu({ ...cu, screenshot }),
+              onChange: (screenshot) => {
+                setCu({ ...cu, screenshot });
+              },
             },
             {
               kind: "toggle",
@@ -335,7 +347,9 @@ export function AgentsPage(): React.JSX.Element {
               label: "Record desktop sessions",
               subtitle: "Save a video of automated desktop activity.",
               value: cu.recording,
-              onChange: (recording) => setCu({ ...cu, recording }),
+              onChange: (recording) => {
+                setCu({ ...cu, recording });
+              },
             },
           ],
         },

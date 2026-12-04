@@ -196,7 +196,9 @@ export function WorkspaceSidebar({
         closeSearch();
         onConversation(row);
       }}
-      onAction={(action) => onConversationAction(row, action)}
+      onAction={(action) => {
+        onConversationAction(row, action);
+      }}
     />
   );
 
@@ -226,7 +228,9 @@ export function WorkspaceSidebar({
             <SidebarIconButton
               symbol="magnifyingglass"
               label="Search chats"
-              onPress={() => setSearching(true)}
+              onPress={() => {
+                setSearching(true);
+              }}
               testID="sidebar-search"
             />
           </>
@@ -344,12 +348,12 @@ export function WorkspaceSidebar({
                 expanded={expanded}
                 offline={offline}
                 active={activeWorkspaceId === group.workspaceId}
-                onToggle={() =>
+                onToggle={() => {
                   setCollapsed((current) => ({
                     ...current,
                     [group.workspaceId]: expanded,
-                  }))
-                }
+                  }));
+                }}
                 onCreate={() => {
                   if (group.workspace) onWorkspace(group.workspace);
                 }}
@@ -366,13 +370,13 @@ export function WorkspaceSidebar({
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={`Show ${next} more ${next === 1 ? "chat" : "chats"} in ${group.name}`}
-                      onPress={() =>
+                      onPress={() => {
                         setVisibleCounts((current) => ({
                           ...current,
                           [group.workspaceId]:
                             count + WORKSPACE_CONVERSATION_PAGE_SIZE,
-                        }))
-                      }
+                        }));
+                      }}
                       style={({ pressed }) => [
                         styles.more,
                         pressed && { opacity: 0.5 },

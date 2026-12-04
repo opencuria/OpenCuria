@@ -118,11 +118,12 @@ export function CredentialPage({
     message: string,
     button: string,
     action: () => void,
-  ) =>
+  ) => {
     Alert.alert(title, message, [
       { text: "Cancel", style: "cancel" },
       { text: button, style: "destructive", onPress: action },
     ]);
+  };
 
   const details: NativeFormRow[] = [
     {
@@ -275,7 +276,7 @@ export function CredentialPage({
                 destructive: true,
                 busy: busy === "disconnect",
                 disabled: Boolean(busy),
-                onPress: () =>
+                onPress: () => {
                   confirm(
                     `Disconnect ${credential.name}?`,
                     "This removes the provider connection. Workspace associations are preserved.",
@@ -287,7 +288,8 @@ export function CredentialPage({
                         "OAuth disconnected",
                         "Disconnect failed",
                       ),
-                  ),
+                  );
+                },
               },
             ]
           : []),
@@ -301,7 +303,7 @@ export function CredentialPage({
                 destructive: true,
                 busy: busy === "delete",
                 disabled: Boolean(busy),
-                onPress: () =>
+                onPress: () => {
                   confirm(
                     `Delete ${credential.name}?`,
                     "Deletion may be blocked while a workspace or required plugin depends on this credential.",
@@ -314,7 +316,8 @@ export function CredentialPage({
                         "Deletion failed",
                         true,
                       ),
-                  ),
+                  );
+                },
               },
             ]
           : []),

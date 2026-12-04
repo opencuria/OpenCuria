@@ -46,7 +46,7 @@ export function NewCredentialPage({
   const needsValue = type === "env" || type === "file";
   const valid = Boolean(usable) && (!needsValue || Boolean(value.trim()));
 
-  const choose = () =>
+  const choose = () => {
     navigation.choose({
       title: "Service",
       value: serviceId,
@@ -67,6 +67,7 @@ export function NewCredentialPage({
         setShared(false);
       },
     });
+  };
 
   const save = async () => {
     if (!usable || !valid) return;

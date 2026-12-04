@@ -60,12 +60,15 @@ export class ResourceStore {
       generation,
     };
     entry.flight = loader().then(
-      (data) => this.settle(key, generation, { data, error: null }),
-      (cause: unknown) =>
+      (data) => {
+        this.settle(key, generation, { data, error: null });
+      },
+      (cause: unknown) => {
         this.settle(key, generation, {
           data: current?.data,
           error: errorMessage(cause, "Could not load these settings."),
-        }),
+        });
+      },
     );
     this.write(key, entry);
     return entry.flight;
@@ -113,7 +116,9 @@ export class ResourceStore {
 
   private write(key: string, entry: Entry<unknown>) {
     this.entries.set(key, entry);
-    this.listeners.get(key)?.forEach((listener) => listener());
+    this.listeners.get(key)?.forEach((listener) => {
+      listener();
+    });
   }
 }
 
@@ -147,7 +152,9 @@ export function useResource<T>(
     [store, key],
   );
   const set = useCallback(
-    (update: T | ((previous: T | undefined) => T)) => store.set(key, update),
+    (update: T | ((previous: T | undefined) => T)) => {
+      store.set(key, update);
+    },
     [store, key],
   );
   return { ...state, reload, set };

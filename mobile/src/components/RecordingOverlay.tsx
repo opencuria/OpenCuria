@@ -51,7 +51,9 @@ export function RecordingOverlay({
       modes={Boolean(recording.surface?.pointable)}
       onModeChange={setRecordingMode}
       onCancel={cancelRecording}
-      onFinish={() => finishRecording(false)}
+      onFinish={() => {
+        finishRecording(false);
+      }}
       atTop={atTop}
       onAtTopChange={setAtTop}
       hint={recordingHint(recording.surface)}

@@ -107,7 +107,10 @@ export function PromptFlight({
     };
     const fly = (composer: number, y: number) => {
       const dy = composer - y;
-      if (Math.abs(dy) < 1) return show();
+      if (Math.abs(dy) < 1) {
+        show();
+        return;
+      }
       settle();
       translateY.setValue(dy);
       // The text leaves the composer: it shows from the first frame on.
@@ -132,18 +135,30 @@ export function PromptFlight({
     // Both positions are read at once; the row may still wait for its place.
     const measure = (): void => {
       const target = row.current;
-      if (!target) return show();
+      if (!target) {
+        show();
+        return;
+      }
       let composer: number | null | undefined;
       let own: number | undefined;
       const settled = () => {
         if (composer === undefined || own === undefined || shown.current)
           return;
-        if (composer === null) return show();
+        if (composer === null) {
+          show();
+          return;
+        }
         // Until the list places the row it sits far outside the window.
         const height = Dimensions.get("window").height;
-        if (own > -height && own < height * 2) return fly(composer, own);
+        if (own > -height && own < height * 2) {
+          fly(composer, own);
+          return;
+        }
         attempts += 1;
-        if (attempts > 10) return show();
+        if (attempts > 10) {
+          show();
+          return;
+        }
         frame = requestAnimationFrame(measure);
       };
       from((y) => {
@@ -157,14 +172,22 @@ export function PromptFlight({
     };
     // Measure once the transcript scrolled to its new end.
     frame = requestAnimationFrame(measure);
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+    };
   }, [from, laidOut, opacity, ready, translateY]);
 
   return (
     <Animated.View
       ref={row}
       testID={testID}
-      onLayout={from !== null && !laidOut ? () => setLaidOut(true) : undefined}
+      onLayout={
+        from !== null && !laidOut
+          ? () => {
+              setLaidOut(true);
+            }
+          : undefined
+      }
       style={[style, from !== null && { opacity, transform: [{ translateY }] }]}
     >
       {children}

@@ -68,7 +68,9 @@ function renderComposer(
     onSend,
     rerenderComposer: (
       overrides: Partial<React.ComponentProps<typeof ChatComposer>>,
-    ) => view.rerender(<ControlledComposer overrides={overrides} />),
+    ) => {
+      view.rerender(<ControlledComposer overrides={overrides} />);
+    },
   };
 }
 
@@ -115,7 +117,9 @@ describe("ChatComposer", () => {
     fireEvent.press(screen.getByTestId("chat-composer-send"));
     fireEvent.press(picker);
     expect(screen.getByRole("button", { name: "Docs" })).toBeDisabled();
-    await act(async () => finishSend());
+    await act(async () => {
+      finishSend();
+    });
 
     rerenderComposer({});
     expect(screen.queryByTestId("chat-composer-workspace")).toBeNull();
@@ -153,13 +157,13 @@ describe("ChatComposer", () => {
     const { onSend } = renderComposer({ attachments: [attachment] });
     expect(screen.getByTestId("chat-composer-send")).toBeEnabled();
     fireEvent.press(screen.getByTestId("chat-composer-send"));
-    await waitFor(() =>
+    await waitFor(() => {
       expect(onSend).toHaveBeenCalledWith({
         text: "",
         skillIds: [],
         attachments: [attachment],
-      }),
-    );
+      });
+    });
   });
 
   it("lets attachments leave with the text and gives them back when sending fails", async () => {
@@ -200,7 +204,9 @@ describe("ChatComposer", () => {
     expect(screen.queryByText("photo.jpg")).toBeNull();
     expect(shownText(screen.getByTestId("chat-composer-input"))).toBe("");
 
-    await act(async () => fail(new Error("upload failed")));
+    await act(async () => {
+      fail(new Error("upload failed"));
+    });
     expect(screen.getByText("photo.jpg")).toBeTruthy();
     expect(shownText(screen.getByTestId("chat-composer-input"))).toBe(
       "What is this?",
@@ -213,7 +219,9 @@ describe("ChatComposer", () => {
 
     fireEvent.press(screen.getByTestId("chat-composer-stop"));
 
-    await waitFor(() => expect(onStop).toHaveBeenCalledTimes(1));
+    await waitFor(() => {
+      expect(onStop).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("inserts an @ candidate without controlling native typing selection", async () => {
@@ -292,7 +300,9 @@ describe("ChatComposer", () => {
       "Editing message",
     );
     // The keyboard opens with the caret after the prompt.
-    await waitFor(() => expect(setSelection).toHaveBeenLastCalledWith(15, 15));
+    await waitFor(() => {
+      expect(setSelection).toHaveBeenLastCalledWith(15, 15);
+    });
     expect(focus).toHaveBeenCalled();
 
     fireEvent.changeText(
@@ -332,9 +342,9 @@ describe("ChatComposer", () => {
       attachments: [],
     });
     finishSend();
-    await waitFor(() =>
-      expect(screen.getByTestId("chat-composer-send")).toBeTruthy(),
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId("chat-composer-send")).toBeTruthy();
+    });
     expect(screen.queryByTestId("chat-composer-error")).toBeNull();
   });
 
@@ -349,9 +359,9 @@ describe("ChatComposer", () => {
     const cleared = screen.getByTestId("chat-composer-input");
     expect(cleared).not.toBe(input);
     expect(shownText(cleared)).toBe("");
-    await waitFor(() =>
-      expect(screen.getByTestId("chat-composer-send")).toBeTruthy(),
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId("chat-composer-send")).toBeTruthy();
+    });
     expect(screen.getByTestId("chat-composer-input")).toBe(cleared);
   });
 
@@ -389,7 +399,9 @@ describe("ChatComposer", () => {
       { id: "late", uri: "file:///late.png", name: "late.png", kind: "image" },
     ]);
 
-    await waitFor(() => expect(onChoosePhotos).toHaveBeenCalledTimes(1));
+    await waitFor(() => {
+      expect(onChoosePhotos).toHaveBeenCalledTimes(1);
+    });
     expect(onAttachmentsChange).not.toHaveBeenCalled();
   });
 });
@@ -438,11 +450,11 @@ describe("ChatComposer steering and send later", () => {
     fireEvent.press(screen.getByTestId("chat-composer-stop"));
     expect(onStop).toHaveBeenCalledTimes(1);
     fireEvent.press(screen.getByTestId("chat-composer-send"));
-    await waitFor(() =>
+    await waitFor(() => {
       expect(onSend).toHaveBeenCalledWith(
         expect.objectContaining({ text: "Use pnpm" }),
-      ),
-    );
+      );
+    });
 
     // A send that is still on its way cannot be followed up yet.
     rerenderComposer({ busy: true, steering: false, onStop });
@@ -459,12 +471,12 @@ describe("ChatComposer steering and send later", () => {
     fireEvent(screen.getByTestId("chat-composer-send"), "longPress");
     fireEvent.press(screen.getByRole("button", { name: /^Tomorrow, / }));
 
-    await waitFor(() =>
+    await waitFor(() => {
       expect(onSchedule).toHaveBeenCalledWith(
         expect.objectContaining({ text: "Check CI" }),
         expect.any(Date),
-      ),
-    );
+      );
+    });
     const sendAt = (onSchedule.mock.calls[0] as unknown[])[1] as Date;
     expect([sendAt.getHours(), sendAt.getMinutes()]).toEqual([9, 0]);
     expect(onSend).not.toHaveBeenCalled();
@@ -508,12 +520,12 @@ describe("ChatComposer steering and send later", () => {
     fireEvent.changeText(screen.getByTestId("send-later-time"), "10:30");
     fireEvent.press(screen.getByTestId("send-later-confirm"));
 
-    await waitFor(() =>
+    await waitFor(() => {
       expect(outgoing.onReschedule).toHaveBeenCalledWith(
         "later-1",
         expect.any(Date),
-      ),
-    );
+      );
+    });
     const sendAt = (
       outgoing.onReschedule.mock.calls[0] as unknown[]
     )[1] as Date;
@@ -567,20 +579,24 @@ describe("ChatComposer dictation", () => {
       draft: "Look at this:",
     });
     expect(receivers).toHaveLength(1);
-    act(() => receivers[0]!("The login fails.", false));
+    act(() => {
+      receivers[0]!("The login fails.", false);
+    });
     expect(onDraftChange).toHaveBeenLastCalledWith(
       "Look at this:\nThe login fails.",
       { start: 30, end: 30 },
     );
     expect(onSend).not.toHaveBeenCalled();
 
-    act(() => receivers[0]!("Please fix it.", true));
-    await waitFor(() =>
+    act(() => {
+      receivers[0]!("Please fix it.", true);
+    });
+    await waitFor(() => {
       expect(onSend).toHaveBeenCalledWith(
         expect.objectContaining({
           text: "Look at this:\nThe login fails.\nPlease fix it.",
         }),
-      ),
-    );
+      );
+    });
   });
 });

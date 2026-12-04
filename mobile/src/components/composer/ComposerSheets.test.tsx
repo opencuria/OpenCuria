@@ -72,7 +72,9 @@ function Composer({
   return (
     <ChatComposer
       draft={draft}
-      onDraftChange={(value) => setDraft(value)}
+      onDraftChange={(value) => {
+        setDraft(value);
+      }}
       onSend={jest.fn()}
       proposals={proposals}
       gates={pending}
@@ -91,12 +93,13 @@ function renderComposer(
   );
   return {
     ...view,
-    rerenderGates: (next: ComposerGates) =>
+    rerenderGates: (next: ComposerGates) => {
       view.rerender(
         <ThemeProvider>
           <Composer gates={next} proposals={proposals} />
         </ThemeProvider>,
-      ),
+      );
+    },
   };
 }
 
@@ -122,11 +125,11 @@ describe("ComposerSheetStack", () => {
     );
     fireEvent.press(screen.getByRole("button", { name: "Continue" }));
 
-    await waitFor(() =>
+    await waitFor(() => {
       expect(onSubmitQuestion).toHaveBeenCalledWith("question-1", [
         `Text${NUL}Images${NUL}Audio`,
-      ]),
-    );
+      ]);
+    });
   });
 
   it("continues only with an answer; own text replaces a single choice", async () => {
@@ -164,11 +167,11 @@ describe("ComposerSheetStack", () => {
     ).toMatchObject({ checked: false });
     fireEvent.press(screen.getByRole("button", { name: "Continue" }));
 
-    await waitFor(() =>
+    await waitFor(() => {
       expect(onSubmitQuestion).toHaveBeenCalledWith("question-1", [
         "Write tests",
-      ]),
-    );
+      ]);
+    });
   });
 
   it("resolves permissions and stays open after a failed decision", async () => {
@@ -180,17 +183,17 @@ describe("ComposerSheetStack", () => {
 
     expect(screen.getByText("pwd")).toBeTruthy();
     fireEvent.press(screen.getByRole("button", { name: "Approve once" }));
-    await waitFor(() =>
-      expect(onResolvePermission).toHaveBeenCalledWith("permission-1", "once"),
-    );
+    await waitFor(() => {
+      expect(onResolvePermission).toHaveBeenCalledWith("permission-1", "once");
+    });
 
     fireEvent.press(screen.getByRole("button", { name: "Always allow" }));
-    await waitFor(() =>
+    await waitFor(() => {
       expect(onResolvePermission).toHaveBeenLastCalledWith(
         "permission-1",
         "always",
-      ),
-    );
+      );
+    });
   });
 });
 
@@ -209,7 +212,9 @@ describe("ComposerSheetStack in the chat layout", () => {
     );
     const view = render(tree(pending));
     return {
-      rerenderGates: (next: ComposerGates) => view.rerender(tree(next)),
+      rerenderGates: (next: ComposerGates) => {
+        view.rerender(tree(next));
+      },
     };
   }
 
@@ -307,20 +312,22 @@ describe("ComposerSheetStack outgoing messages", () => {
     renderQueue(queue);
 
     fireEvent.press(screen.getByTestId("composer-queue-withdraw"));
-    await waitFor(() =>
-      expect(queue.onWithdrawSteer).toHaveBeenCalledWith("steer-1"),
-    );
+    await waitFor(() => {
+      expect(queue.onWithdrawSteer).toHaveBeenCalledWith("steer-1");
+    });
 
     fireEvent.press(screen.getByTestId("composer-scheduled-menu-later-1"));
     expect(screen.getByRole("button", { name: "Send now" })).toBeDisabled();
     fireEvent.press(screen.getByRole("button", { name: "Edit" }));
-    await waitFor(() => expect(queue.onEdit).toHaveBeenCalledWith("later-1"));
+    await waitFor(() => {
+      expect(queue.onEdit).toHaveBeenCalledWith("later-1");
+    });
 
     fireEvent.press(screen.getByTestId("composer-scheduled-menu-failed-1"));
     fireEvent.press(screen.getByRole("button", { name: "Delete" }));
-    await waitFor(() =>
-      expect(queue.onDelete).toHaveBeenCalledWith("failed-1"),
-    );
+    await waitFor(() => {
+      expect(queue.onDelete).toHaveBeenCalledWith("failed-1");
+    });
   });
 
   it("retries a failed message now when the chat can take it", async () => {
@@ -328,9 +335,9 @@ describe("ComposerSheetStack outgoing messages", () => {
     renderQueue(queue);
     fireEvent.press(screen.getByTestId("composer-scheduled-menu-failed-1"));
     fireEvent.press(screen.getByRole("button", { name: "Try again now" }));
-    await waitFor(() =>
-      expect(queue.onSendNow).toHaveBeenCalledWith("failed-1"),
-    );
+    await waitFor(() => {
+      expect(queue.onSendNow).toHaveBeenCalledWith("failed-1");
+    });
   });
 });
 
@@ -368,8 +375,12 @@ describe("ComposerSheetStack run notice", () => {
 
     // A failed dismissal leaves the notice for another try.
     fireEvent.press(screen.getByRole("button", { name: "Dismiss" }));
-    await waitFor(() => expect(onDismiss).toHaveBeenCalledWith("msg-1"));
+    await waitFor(() => {
+      expect(onDismiss).toHaveBeenCalledWith("msg-1");
+    });
     fireEvent.press(screen.getByRole("button", { name: "Dismiss" }));
-    await waitFor(() => expect(onDismiss).toHaveBeenCalledTimes(2));
+    await waitFor(() => {
+      expect(onDismiss).toHaveBeenCalledTimes(2);
+    });
   });
 });

@@ -87,11 +87,15 @@ function ListRow({ row }: { row: NativeListRow }): React.JSX.Element {
             <DropdownMenu
               expanded={expanded}
               color={theme.raised}
-              onDismissRequest={() => setExpanded(false)}
+              onDismissRequest={() => {
+                setExpanded(false);
+              }}
             >
               <DropdownMenu.Trigger>
                 <IconButton
-                  onClick={() => setExpanded(true)}
+                  onClick={() => {
+                    setExpanded(true);
+                  }}
                   colors={iconButtonColors(theme)}
                   modifiers={[
                     semantics({

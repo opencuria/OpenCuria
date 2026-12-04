@@ -37,7 +37,9 @@ export function PluginsPage(): React.JSX.Element {
         title: plugin.name,
         subtitle: summary.text || undefined,
         subtitleTone: summary.tone,
-        onPress: () => navigation.push(route("plugin", plugin.id)),
+        onPress: () => {
+          navigation.push(route("plugin", plugin.id));
+        },
       };
     }),
   })).filter((section) => section.rows.length);
@@ -47,7 +49,9 @@ export function PluginsPage(): React.JSX.Element {
   const create = {
     title: "New plugin",
     symbol: "plus" as const,
-    onPress: () => openPluginEditor(resources, navigation, null),
+    onPress: () => {
+      openPluginEditor(resources, navigation, null);
+    },
   };
   return (
     <SettingsPage

@@ -39,7 +39,9 @@ export function SkillChips({
             accessibilityRole="button"
             accessibilityLabel={`Remove ${skill.name} skill`}
             hitSlop={6}
-            onPress={() => onRemove(skill.id)}
+            onPress={() => {
+              onRemove(skill.id);
+            }}
             style={styles.chipRemove}
           >
             <X size={14} color={theme.mutedText} />
@@ -96,7 +98,9 @@ export function AttachmentChips({
           <NativeAction
             accessibilityRole="button"
             accessibilityLabel={`Remove ${attachment.name}`}
-            onPress={() => onRemove(attachment.id)}
+            onPress={() => {
+              onRemove(attachment.id);
+            }}
             style={styles.chipRemove}
           >
             <X size={14} color={theme.mutedText} />

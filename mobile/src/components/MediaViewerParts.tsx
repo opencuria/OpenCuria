@@ -85,7 +85,9 @@ export function ViewerPage({
             contentFit="contain"
             style={styles.fill}
             accessibilityLabel={item.label}
-            onLoad={({ source }) => onSize(source.width, source.height)}
+            onLoad={({ source }) => {
+              onSize(source.width, source.height);
+            }}
             onError={item.path ? onDisplayError : undefined}
           />
         </Animated.View>
@@ -167,8 +169,9 @@ export function ThumbnailStrip({
     [inset, items.length, onRangeChange, width],
   );
   const onScroll = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) =>
-      reportRange(event.nativeEvent.contentOffset.x),
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      reportRange(event.nativeEvent.contentOffset.x);
+    },
     [reportRange],
   );
   return (
@@ -215,7 +218,9 @@ export function ThumbnailStrip({
               accessibilityRole="button"
               accessibilityLabel={`Show image ${position + 1} of ${items.length}${item.label ? `, ${item.label}` : ""}`}
               accessibilityState={{ selected }}
-              onPress={() => onSelect(position)}
+              onPress={() => {
+                onSelect(position);
+              }}
               style={styles.thumbButton}
             >
               <View

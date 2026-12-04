@@ -66,7 +66,9 @@ export function CredentialServicesPage(): React.JSX.Element {
   const create = {
     title: "New service",
     symbol: "plus" as const,
-    onPress: () => navigation.push("credential-service-new"),
+    onPress: () => {
+      navigation.push("credential-service-new");
+    },
   };
 
   return (

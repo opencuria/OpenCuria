@@ -124,7 +124,9 @@ export function PluginEditorPage({
           label: "Name",
           value: form.name,
           autoFocus: !pluginId,
-          onChange: (name) => update((current) => ({ ...current, name })),
+          onChange: (name) => {
+            update((current) => ({ ...current, name }));
+          },
         },
         {
           kind: "text",
@@ -134,8 +136,9 @@ export function PluginEditorPage({
           multiline: true,
           prose: true,
           lines: [2, 5],
-          onChange: (description) =>
-            update((current) => ({ ...current, description })),
+          onChange: (description) => {
+            update((current) => ({ ...current, description }));
+          },
         },
       ],
     },
@@ -165,7 +168,7 @@ export function PluginEditorPage({
                     ],
                   },
                 ],
-                onChange: (scope: string) =>
+                onChange: (scope: string) => {
                   update((current) =>
                     // Organization plugins share organization credentials only.
                     keepUsableCredentials(
@@ -181,7 +184,8 @@ export function PluginEditorPage({
                             credential.scope === "organization",
                         ),
                     ),
-                  ),
+                  );
+                },
               },
             ],
           },
@@ -253,7 +257,9 @@ export function PluginEditorPage({
           id: "paste-servers",
           title: "Paste configuration",
           symbol: "doc.on.clipboard",
-          onPress: () => navigation.push(route("plugin-mcp-import", draftKey)),
+          onPress: () => {
+            navigation.push(route("plugin-mcp-import", draftKey));
+          },
         },
       ],
     },

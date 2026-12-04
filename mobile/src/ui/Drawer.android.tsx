@@ -31,7 +31,9 @@ export function Drawer(props: DrawerProps): React.JSX.Element {
       latestDetail.current?.onBack();
       return true;
     });
-    return () => handler.remove();
+    return () => {
+      handler.remove();
+    };
   }, [inDetail, props.visible]);
 
   // An empty menu (offline) is left out.

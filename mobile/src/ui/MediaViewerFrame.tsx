@@ -60,7 +60,9 @@ export function MediaViewerFrame({
                   type: "button",
                   label: "Back",
                   icon: { type: "sfSymbol", name: "chevron.left" },
-                  onPress: () => latest.current.onBack(),
+                  onPress: () => {
+                    latest.current.onBack();
+                  },
                 },
               ],
               unstable_headerRightItems: () => [
@@ -69,7 +71,9 @@ export function MediaViewerFrame({
                   label: "Share",
                   icon: { type: "sfSymbol", name: "square.and.arrow.up" },
                   disabled: shareDisabled,
-                  onPress: () => latest.current.onShare(),
+                  onPress: () => {
+                    latest.current.onShare();
+                  },
                 },
               ],
             }}

@@ -93,12 +93,12 @@ describe("composer display", () => {
 
   it("never lets typed text change or break a mention", () => {
     // Typed against the end of the name: a separator keeps the path.
-    expect(applyDisplayEdit(`${FILE}`, "main.tsx")).toEqual({
+    expect(applyDisplayEdit(FILE, "main.tsx")).toEqual({
       draft: `${FILE} x`,
       cursor: FILE.length + 2,
     });
     // Punctuation that ends a mention stays attached.
-    expect(applyDisplayEdit(`${FILE}`, "main.ts,").draft).toBe(`${FILE},`);
+    expect(applyDisplayEdit(FILE, "main.ts,").draft).toBe(`${FILE},`);
     // Typed against the start of a mention.
     expect(applyDisplayEdit(`${FILE} now`, "Xmain.ts now")).toEqual({
       draft: `X ${FILE} now`,

@@ -69,7 +69,9 @@ export function NativeContextMenu({
             <DropdownMenu
               expanded
               color={theme.raised}
-              onDismissRequest={() => setOpen(false)}
+              onDismissRequest={() => {
+                setOpen(false);
+              }}
             >
               <DropdownMenu.Trigger>
                 <Box modifiers={[fillMaxSize()]} />

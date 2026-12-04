@@ -66,7 +66,13 @@ export function PromptParagraph({
         ) : (
           <Text
             key={`text:${index}`}
-            onPress={run.href ? () => openLink(run.href!) : undefined}
+            onPress={
+              run.href
+                ? () => {
+                    openLink(run.href!);
+                  }
+                : undefined
+            }
             style={[
               run.strong && styles.strong,
               run.em && styles.em,
@@ -123,7 +129,9 @@ function MentionChip({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`Open file ${workspaceRelativePath(token.path)}`}
-      onPress={() => onOpenFile(token.path)}
+      onPress={() => {
+        onOpenFile(token.path);
+      }}
       style={({ pressed }) => [style, pressed && styles.pressed]}
       testID="prompt-mention-file"
     >
@@ -193,11 +201,11 @@ export function PromptImages({
               key={item.path}
               accessibilityRole="button"
               accessibilityLabel={`Open image preview ${item.label}`}
-              onPress={() =>
+              onPress={() => {
                 openChatGallery
                   ? openChatGallery(item, items)
-                  : setGallery(galleryFor(item, [], items))
-              }
+                  : setGallery(galleryFor(item, [], items));
+              }}
               style={frame}
             >
               <Image
@@ -205,7 +213,9 @@ export function PromptImages({
                 contentFit="cover"
                 style={styles.thumbnailImage}
                 accessibilityLabel={item.label}
-                onError={() => reportDisplayError(item.path!)}
+                onError={() => {
+                  reportDisplayError(item.path!);
+                }}
               />
             </NativeAction>
           );
@@ -219,7 +229,9 @@ export function PromptImages({
               label={item.label}
               fit="cover"
               compact
-              onLoad={() => request(item.path!)}
+              onLoad={() => {
+                request(item.path!);
+              }}
               style={frame}
             />
           );
@@ -229,7 +241,9 @@ export function PromptImages({
               key={item.path}
               accessibilityRole="button"
               accessibilityLabel={`Retry loading ${item.label}`}
-              onPress={() => retry(item.path!)}
+              onPress={() => {
+                retry(item.path!);
+              }}
               style={[frame, styles.thumbnailFallback]}
             >
               <WorkspaceFileIcon path={item.path!} size={16} />
@@ -268,7 +282,9 @@ export function PromptImages({
           gallery={gallery}
           resolveMedia={resolveMedia}
           scope={scope}
-          onClose={() => setGallery(null)}
+          onClose={() => {
+            setGallery(null);
+          }}
         />
       ) : null}
     </View>

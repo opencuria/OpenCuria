@@ -70,7 +70,7 @@ export function ApiKeyPage({ keyId }: { keyId: string }): React.JSX.Element {
       />
     );
 
-  const revoke = () =>
+  const revoke = () => {
     Alert.alert(
       `Revoke ${key.name}?`,
       `Any integration using ${key.key_prefix}… will immediately lose access. This cannot be undone.`,
@@ -106,6 +106,7 @@ export function ApiKeyPage({ keyId }: { keyId: string }): React.JSX.Element {
         },
       ],
     );
+  };
 
   const sections: NativeFormSection[] = [
     {

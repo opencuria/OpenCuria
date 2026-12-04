@@ -72,12 +72,14 @@ export function ComposerSheetStack({
     maxHeight: sheetMaxHeight.value,
   }));
 
-  const onLayout = (event: LayoutChangeEvent) =>
+  const onLayout = (event: LayoutChangeEvent) => {
     onSheetsHeight(
       top ? Math.max(0, event.nativeEvent.layout.height - OVERLAP) : 0,
     );
-  const toggleCollapsed = () =>
+  };
+  const toggleCollapsed = () => {
     setCollapsedKey((current) => (current === key ? null : key));
+  };
 
   let content: React.ReactNode = null;
   if (top?.kind === "mention" && top.mention)
@@ -126,7 +128,12 @@ export function ComposerSheetStack({
   useEffect(() => {
     if (!shown) onSheetsHeight(0);
   }, [onSheetsHeight, shown]);
-  useEffect(() => () => onSheetsHeight(0), [onSheetsHeight]);
+  useEffect(
+    () => () => {
+      onSheetsHeight(0);
+    },
+    [onSheetsHeight],
+  );
 
   return (
     <View
@@ -218,7 +225,9 @@ function MentionSheet({
             key={`${candidate.kind}:${candidate.insert}`}
             accessibilityRole="button"
             accessibilityLabel={`Add ${candidate.label}`}
-            onPress={() => onSelect(candidate)}
+            onPress={() => {
+              onSelect(candidate);
+            }}
             style={({ pressed }) => [
               styles.mentionItem,
               {

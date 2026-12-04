@@ -73,10 +73,11 @@ export function ProviderAccountsPage({
                 ? () => void select(account.id)
                 : undefined,
             onInfo: account.can_manage
-              ? () =>
+              ? () => {
                   navigation.push(
                     route("provider-account", provider.id, account.id),
-                  )
+                  );
+                }
               : undefined,
             infoLabel: `Edit ${account.label}`,
           })),
@@ -101,8 +102,9 @@ export function ProviderAccountsPage({
   const add = {
     title: "Add account",
     symbol: "plus" as const,
-    onPress: () =>
-      navigation.push(route("provider-account", provider.id, "new")),
+    onPress: () => {
+      navigation.push(route("provider-account", provider.id, "new"));
+    },
   };
 
   return (

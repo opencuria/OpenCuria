@@ -33,23 +33,23 @@ it("selects the initial ready workspace, creates a new chat and accepts the firs
     </ThemeProvider>,
   );
 
-  await waitFor(() =>
-    expect(mockController.newChat).toHaveBeenCalledWith(runningWorkspace.id),
-  );
+  await waitFor(() => {
+    expect(mockController.newChat).toHaveBeenCalledWith(runningWorkspace.id);
+  });
   expect(screen.getByTestId("composer-workspace")).toHaveTextContent(
     runningWorkspace.name,
   );
   expect(client.harness.listEngineModels).not.toHaveBeenCalledWith("claude");
   expect(client.harness.listEngineModels).toHaveBeenCalledWith("native");
   expect(client.harness.listAgentConfigs).toHaveBeenCalled();
-  await waitFor(() =>
+  await waitFor(() => {
     expect(screen.getByTestId("chat-settings").props.children).toMatch(
       /^Native model/,
-    ),
-  );
+    );
+  });
 
   fireEvent.press(screen.getByTestId("test-send"));
-  await waitFor(() =>
+  await waitFor(() => {
     expect(mockController.send).toHaveBeenCalledWith(
       "hello from mobile",
       expect.objectContaining({
@@ -59,8 +59,8 @@ it("selects the initial ready workspace, creates a new chat and accepts the firs
         reasoningEffort: "medium",
         skillIds: [],
       }),
-    ),
-  );
+    );
+  });
   tree.unmount();
 });
 
@@ -80,7 +80,9 @@ it.each([
       <MainScreen />
     </ThemeProvider>,
   );
-  await waitFor(() => expect(mockController.openWorkspace).toHaveBeenCalled());
+  await waitFor(() => {
+    expect(mockController.openWorkspace).toHaveBeenCalled();
+  });
   await act(async () => {
     publishSnapshot({ workspaceId: runningWorkspace.id });
   });
@@ -115,7 +117,9 @@ it("guides through setup in place of the empty chat while there is no workspace"
       <MainScreen />
     </ThemeProvider>,
   );
-  await waitFor(() => expect(mockTranscript.props?.emptyContent).toBeDefined());
+  await waitFor(() => {
+    expect(mockTranscript.props?.emptyContent).toBeDefined();
+  });
   const guide = mockTranscript.props!.emptyContent!;
   expect(guide.props.providerConnected).toBe(false);
   // Members (no admin role here) only get the steps they can take.
@@ -134,9 +138,9 @@ it("says why the workspace list is empty after a failed load and retries", async
       <MainScreen />
     </ThemeProvider>,
   );
-  await waitFor(() =>
-    expect(screen.getByText("Network request failed")).toBeTruthy(),
-  );
+  await waitFor(() => {
+    expect(screen.getByText("Network request failed")).toBeTruthy();
+  });
   fireEvent.press(screen.getByTestId("main-menu"));
   fireEvent.press(
     within(screen.getByTestId("conversation-drawer")).getByTestId(
@@ -146,12 +150,12 @@ it("says why the workspace list is empty after a failed load and retries", async
   const sheet = within(screen.getByTestId("workspace-picker-sheet"));
   expect(sheet.getByText("Couldn’t load workspaces")).toBeTruthy();
   expect(sheet.queryByText("No workspaces yet")).toBeNull();
-  await act(async () =>
-    fireEvent.press(sheet.getByRole("button", { name: "Retry" })),
-  );
-  await waitFor(() =>
-    expect(sheet.getByTestId("form-section-running")).toBeTruthy(),
-  );
+  await act(async () => {
+    fireEvent.press(sheet.getByRole("button", { name: "Retry" }));
+  });
+  await waitFor(() => {
+    expect(sheet.getByTestId("form-section-running")).toBeTruthy();
+  });
   expect(sheet.queryByText("Couldn’t load workspaces")).toBeNull();
   tree.unmount();
 });
@@ -170,12 +174,12 @@ it("opens a cold-start notification after checking workspace and session access"
       <MainScreen />
     </ThemeProvider>,
   );
-  await waitFor(() =>
+  await waitFor(() => {
     expect(mockController.openWorkspace).toHaveBeenCalledWith(
       runningWorkspace.id,
       "notified-session",
-    ),
-  );
+    );
+  });
   expect(client.workspaces.get).toHaveBeenCalledWith(runningWorkspace.id);
   expect(client.harness.listSessions).toHaveBeenCalledWith(runningWorkspace.id);
   expect(mockConsumeTarget).toHaveBeenCalled();
@@ -197,7 +201,9 @@ it("rejects a deleted notification target without navigating", async () => {
       <MainScreen />
     </ThemeProvider>,
   );
-  await waitFor(() => expect(mockConsumeTarget).toHaveBeenCalled());
+  await waitFor(() => {
+    expect(mockConsumeTarget).toHaveBeenCalled();
+  });
   expect(mockController.openWorkspace).not.toHaveBeenCalled();
   expect(
     screen.getByText(
@@ -221,7 +227,9 @@ it("ignores notification targets outside the selected organization", async () =>
       <MainScreen />
     </ThemeProvider>,
   );
-  await waitFor(() => expect(mockController.newChat).toHaveBeenCalled());
+  await waitFor(() => {
+    expect(mockController.newChat).toHaveBeenCalled();
+  });
   expect(client.workspaces.get).not.toHaveBeenCalled();
   expect(mockController.openWorkspace).not.toHaveBeenCalled();
   expect(mockConsumeTarget).not.toHaveBeenCalled();
@@ -238,13 +246,15 @@ it("keeps a ready workspace and sendable chat if the engine catalog fails", asyn
     </ThemeProvider>,
   );
 
-  await waitFor(() =>
-    expect(mockController.newChat).toHaveBeenCalledWith(runningWorkspace.id),
-  );
+  await waitFor(() => {
+    expect(mockController.newChat).toHaveBeenCalledWith(runningWorkspace.id);
+  });
   expect(screen.getByTestId("new-chat")).toBeEnabled();
   expect(screen.queryByTestId("catalog-warning")).toBeNull();
   fireEvent.press(screen.getByTestId("test-send"));
-  await waitFor(() => expect(mockController.send).toHaveBeenCalled());
+  await waitFor(() => {
+    expect(mockController.send).toHaveBeenCalled();
+  });
   tree.unmount();
 });
 
@@ -256,7 +266,9 @@ it("opens Git, Desktop, Terminal and Files by pulling up at the end or from the 
       <MainScreen />
     </ThemeProvider>,
   );
-  await waitFor(() => expect(mockController.newChat).toHaveBeenCalled());
+  await waitFor(() => {
+    expect(mockController.newChat).toHaveBeenCalled();
+  });
   expect(screen.queryByTestId("workspace-tools-sheet")).toBeNull();
 
   fireEvent.press(screen.getByTestId("test-pull-up"));
@@ -268,11 +280,11 @@ it("opens Git, Desktop, Terminal and Files by pulling up at the end or from the 
       <MainScreen />
     </ThemeProvider>,
   );
-  await waitFor(() =>
+  await waitFor(() => {
     expect(screen.getByTestId("composer-state")).toHaveTextContent(
       "Ask OpenCuria|ready",
-    ),
-  );
+    );
+  });
   fireEvent.press(screen.getByTestId("workspace-tools"));
   expect(screen.getByTestId("workspace-tools-sheet")).toBeTruthy();
   reopened.unmount();
@@ -299,11 +311,11 @@ it("hides the previous chat during navigation and preserves the new transcript w
       <MainScreen />
     </ThemeProvider>,
   );
-  await waitFor(() =>
+  await waitFor(() => {
     expect(screen.getByTestId("composer-state")).toHaveTextContent(
       "Ask OpenCuria|ready",
-    ),
-  );
+    );
+  });
   act(() => {
     publishSnapshot({
       activeSessionId: "old-chat",
@@ -354,9 +366,9 @@ it("opens chat file links in the explorer viewer and closes back to chat", async
       <MainScreen />
     </ThemeProvider>,
   );
-  await waitFor(() =>
-    expect(mockController.newChat).toHaveBeenCalledWith(runningWorkspace.id),
-  );
+  await waitFor(() => {
+    expect(mockController.newChat).toHaveBeenCalledWith(runningWorkspace.id);
+  });
   fireEvent.press(screen.getByTestId("test-file-link"));
   await screen.findByTestId("file-source");
   expect(screen.getByTestId("file-viewer")).toBeTruthy();

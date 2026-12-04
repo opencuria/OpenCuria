@@ -12,6 +12,8 @@ export function useForegroundReload(reload: () => unknown): void {
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "active") void latest.current();
     });
-    return () => subscription.remove();
+    return () => {
+      subscription.remove();
+    };
   }, []);
 }

@@ -280,9 +280,9 @@ export function createViewerGesture(
               ? -1
               : 1;
           fade.value = withTiming(0, FADE);
-          dismissY.value = withTiming(direction * height.value, FADE, () =>
-            runOnJS(close)(),
-          );
+          dismissY.value = withTiming(direction * height.value, FADE, () => {
+            runOnJS(close)();
+          });
         } else {
           dismissY.value = withSpring(0, PAGE_SPRING);
         }

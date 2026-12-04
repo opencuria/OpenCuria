@@ -90,7 +90,9 @@ export function SlideDrawer({
       latest.current.onClose();
       return true;
     });
-    return () => handler.remove();
+    return () => {
+      handler.remove();
+    };
   }, [open]);
 
   const pan = useMemo(

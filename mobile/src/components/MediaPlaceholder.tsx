@@ -75,8 +75,12 @@ export function MediaPlaceholder({
           cachePolicy="memory"
           contentFit={fit}
           style={StyleSheet.absoluteFill}
-          onLoad={() => setShown(thumbnail)}
-          onError={() => setFailed(thumbnail)}
+          onLoad={() => {
+            setShown(thumbnail);
+          }}
+          onError={() => {
+            setFailed(thumbnail);
+          }}
         />
       ) : null}
       {mode === "too_large" ? (

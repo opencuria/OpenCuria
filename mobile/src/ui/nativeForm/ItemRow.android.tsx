@@ -87,7 +87,11 @@ export function ItemRow({
           ? [
               combinedClickable({
                 onClick: row.onPress,
-                onLongClick: menu.length ? () => setMenuOpen(true) : undefined,
+                onLongClick: menu.length
+                  ? () => {
+                      setMenuOpen(true);
+                    }
+                  : undefined,
               }),
             ]
           : []),
@@ -229,11 +233,15 @@ export function ItemRow({
               <DropdownMenu
                 expanded={menuOpen}
                 color={theme.raised}
-                onDismissRequest={() => setMenuOpen(false)}
+                onDismissRequest={() => {
+                  setMenuOpen(false);
+                }}
               >
                 <DropdownMenu.Trigger>
                   <IconButton
-                    onClick={() => setMenuOpen(true)}
+                    onClick={() => {
+                      setMenuOpen(true);
+                    }}
                     colors={{ contentColor: theme.text }}
                     modifiers={[
                       semantics({
@@ -346,7 +354,9 @@ export function HeaderRow({
               modifiers={[width(64)]}
             >
               <FilledTonalIconButton
-                onClick={() => row.onAction(action.id)}
+                onClick={() => {
+                  row.onAction(action.id);
+                }}
                 enabled={!action.disabled}
                 colors={{
                   containerColor: theme.card,

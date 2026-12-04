@@ -87,7 +87,9 @@ it("ignores a short pull and a drag that started while momentum still moved the 
   fireEvent(list, "scrollEndDrag", at(20));
   expect(onPullUpAtEnd).not.toHaveBeenCalled();
 
-  act(() => jest.advanceTimersByTime(1000));
+  act(() => {
+    jest.advanceTimersByTime(1000);
+  });
   fireEvent(list, "momentumScrollBegin", at(0));
   fireEvent.scroll(list, at(0));
   fireEvent(list, "momentumScrollEnd", at(0));
@@ -102,13 +104,17 @@ it("needs the transcript to rest a moment, so quick repeated flicks never open",
   fireEvent(list, "scrollBeginDrag", at(0));
   fireEvent.scroll(list, at(10));
   fireEvent(list, "scrollEndDrag", at(10));
-  act(() => jest.advanceTimersByTime(300));
+  act(() => {
+    jest.advanceTimersByTime(300);
+  });
   fireEvent(list, "scrollBeginDrag", at(0));
   fireEvent.scroll(list, at(60));
   fireEvent(list, "scrollEndDrag", at(60, 1.5));
   expect(onPullUpAtEnd).not.toHaveBeenCalled();
 
-  act(() => jest.advanceTimersByTime(600));
+  act(() => {
+    jest.advanceTimersByTime(600);
+  });
   fireEvent(list, "scrollBeginDrag", at(0));
   fireEvent.scroll(list, at(60));
   fireEvent(list, "scrollEndDrag", at(60));

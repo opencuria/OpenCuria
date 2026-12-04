@@ -28,7 +28,9 @@ describe("steering and send later", () => {
         <MainScreen />
       </ThemeProvider>,
     );
-    await waitFor(() => expect(mockController.newChat).toHaveBeenCalled());
+    await waitFor(() => {
+      expect(mockController.newChat).toHaveBeenCalled();
+    });
     await act(async () => {
       publishSnapshot({
         activeSessionId: "session-a",
@@ -59,21 +61,21 @@ describe("steering and send later", () => {
     );
 
     fireEvent.press(screen.getByTestId("test-send"));
-    await waitFor(() =>
+    await waitFor(() => {
       expect(mockController.steer).toHaveBeenCalledWith(
         "hello from mobile",
         expect.objectContaining({ harnessId: "native", skillIds: [] }),
-      ),
-    );
+      );
+    });
     expect(mockController.send).not.toHaveBeenCalled();
 
     mockController.stop.mockResolvedValueOnce(["Use pnpm", "Add tests"]);
     fireEvent.press(screen.getByTestId("test-stop"));
-    await waitFor(() =>
+    await waitFor(() => {
       expect(screen.getByTestId("composer-draft")).toHaveTextContent(
         "Use pnpm Add tests",
-      ),
-    );
+      );
+    });
     tree.unmount();
   });
 
@@ -82,13 +84,13 @@ describe("steering and send later", () => {
     expect(screen.getByTestId("composer-steering")).toHaveTextContent("idle");
 
     fireEvent.press(screen.getByTestId("test-schedule"));
-    await waitFor(() =>
+    await waitFor(() => {
       expect(mockController.schedule).toHaveBeenCalledWith(
         "later please",
         new Date("2099-01-02T08:00:00.000Z"),
         expect.objectContaining({ harnessId: "native", mode: "build" }),
-      ),
-    );
+      );
+    });
 
     mockController.withdrawScheduled.mockResolvedValueOnce({
       id: "later-1",
@@ -96,11 +98,11 @@ describe("steering and send later", () => {
       skill_ids: [],
     });
     fireEvent.press(screen.getByTestId("test-queue-edit"));
-    await waitFor(() =>
+    await waitFor(() => {
       expect(screen.getByTestId("composer-draft")).toHaveTextContent(
         "Check the deploy",
-      ),
-    );
+      );
+    });
     expect(mockController.withdrawScheduled).toHaveBeenCalledWith("later-1");
     tree.unmount();
   });

@@ -137,13 +137,14 @@ export function PluginRequirementPage({
   );
   const service = available.find((entry) => entry.id === requirement.serviceId);
   const problems = entryErrors(errors, requirementLabel(requirement, index));
-  const edit = (next: Partial<PluginRequirementForm>) =>
+  const edit = (next: Partial<PluginRequirementForm>) => {
     update((form) =>
       updateEntry(form, "requirements", uid, (entry) => ({
         ...entry,
         ...next,
       })),
     );
+  };
   const placeholder = `{{credential.${requirement.reqKey.trim() || "KEY"}}}`;
   const ofService = usable.filter(
     (credential) => credential.service_id === requirement.serviceId,
@@ -158,7 +159,7 @@ export function PluginRequirementPage({
       id: "requirement-service",
       label: "Credential service",
       value: service?.name ?? "Choose",
-      onPress: () =>
+      onPress: () => {
         navigation.choose({
           title: "Credential service",
           value: requirement.serviceId,
@@ -177,7 +178,8 @@ export function PluginRequirementPage({
             if (chosen)
               update((form) => setRequirementService(form, uid, chosen));
           },
-        }),
+        });
+      },
     },
     {
       kind: "value",
@@ -187,7 +189,7 @@ export function PluginRequirementPage({
         ? (linked?.name ?? "Chosen credential")
         : "Each workspace adds its own",
       onPress: requirement.serviceId
-        ? () =>
+        ? () => {
             navigation.choose({
               title: "Credential",
               value: requirement.credentialId || EACH_WORKSPACE,
@@ -212,11 +214,13 @@ export function PluginRequirementPage({
                     ]
                   : []),
               ],
-              onSelect: (value) =>
+              onSelect: (value) => {
                 edit({
                   credentialId: value === EACH_WORKSPACE ? "" : value,
-                }),
-            })
+                });
+              },
+            });
+          }
         : undefined,
     },
     {
@@ -225,7 +229,9 @@ export function PluginRequirementPage({
       label: "Key",
       monospace: true,
       value: requirement.reqKey,
-      onChange: (reqKey) => edit({ reqKey }),
+      onChange: (reqKey) => {
+        edit({ reqKey });
+      },
     },
     {
       kind: "text",
@@ -233,14 +239,18 @@ export function PluginRequirementPage({
       label: "Description",
       prose: true,
       value: requirement.description,
-      onChange: (description) => edit({ description }),
+      onChange: (description) => {
+        edit({ description });
+      },
     },
     {
       kind: "toggle",
       id: "requirement-required",
       label: "Required",
       value: requirement.required,
-      onChange: (required) => edit({ required }),
+      onChange: (required) => {
+        edit({ required });
+      },
     },
   ];
   return (

@@ -81,7 +81,9 @@ export function showToast({
 export function armToast(id: number): void {
   if (!current || current.id !== id || armedId === id) return;
   armedId = id;
-  timer = setTimeout(() => dismissToast(id), current.duration);
+  timer = setTimeout(() => {
+    dismissToast(id);
+  }, current.duration);
 }
 
 /** Hides the toast (only the given one, when an id is passed). */

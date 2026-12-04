@@ -212,7 +212,9 @@ export function ModelSheet({
                   title: "All models",
                   subtitle: `${models.length} available`,
                   symbol: "magnifyingglass" as const,
-                  onPress: () => setShowAll(true),
+                  onPress: () => {
+                    setShowAll(true);
+                  },
                 },
               ]
             : []),
@@ -245,9 +247,9 @@ export function ModelSheet({
                   value,
                   label: MODE_LABELS[value],
                 }))}
-                onChange={(value) =>
-                  onAgentChange(engine, value as HarnessSessionMode)
-                }
+                onChange={(value) => {
+                  onAgentChange(engine, value as HarnessSessionMode);
+                }}
                 testID="model-sheet-mode"
               />
             </View>

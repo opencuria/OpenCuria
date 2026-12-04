@@ -74,9 +74,9 @@ describe("credentials", () => {
     expect(screen.getByTestId("save-credential")).toBeDisabled();
     fireEvent.changeText(screen.getByLabelText("New value"), "ghp_new");
     fireEvent.press(screen.getByTestId("save-credential"));
-    await waitFor(() =>
-      expect(update).toHaveBeenCalledWith("cred-1", { value: "ghp_new" }),
-    );
+    await waitFor(() => {
+      expect(update).toHaveBeenCalledWith("cred-1", { value: "ghp_new" });
+    });
     // Destructive actions stand alone in the last section.
     const sections = screen.getAllByTestId(/^form-section-/);
     expect(sections.at(-1)!.props.testID).toBe("form-section-danger");
@@ -175,20 +175,22 @@ describe("credentials", () => {
     expect(choice.groups[0]!.options.map((option) => option.label)).toEqual([
       "GitHub",
     ]);
-    act(() => choice.onSelect("svc-env"));
+    act(() => {
+      choice.onSelect("svc-env");
+    });
     expect(screen.getByTestId("save-new-credential")).toBeDisabled();
     fireEvent.changeText(screen.getByLabelText("Value"), "ghp_secret");
     fireEvent.press(
       screen.getByRole("switch", { name: "Share with entire organization" }),
     );
     fireEvent.press(screen.getByTestId("save-new-credential"));
-    await waitFor(() =>
+    await waitFor(() => {
       expect(create).toHaveBeenCalledWith({
         service_id: "svc-env",
         name: undefined,
         value: "ghp_secret",
         organization_credential: true,
-      }),
-    );
+      });
+    });
   });
 });

@@ -38,8 +38,9 @@ export function PluginSkillPage({
   if (!skill)
     return <SettingsPage title="Skill" sections={[]} empty={REMOVED} />;
 
-  const edit = (change: (entry: PluginSkillForm) => PluginSkillForm) =>
+  const edit = (change: (entry: PluginSkillForm) => PluginSkillForm) => {
     update((form) => updateEntry(form, "skills", uid, change));
+  };
   const problems = entryErrors(errors, skillLabel(index));
   return (
     <SettingsPage
@@ -56,7 +57,9 @@ export function PluginSkillPage({
               label: "Name",
               value: skill.name,
               autoFocus: !skill.id && !skill.name,
-              onChange: (name) => edit((entry) => ({ ...entry, name })),
+              onChange: (name) => {
+                edit((entry) => ({ ...entry, name }));
+              },
             },
             {
               kind: "text",
@@ -66,8 +69,9 @@ export function PluginSkillPage({
               multiline: true,
               prose: true,
               lines: [2, 4],
-              onChange: (description) =>
-                edit((entry) => ({ ...entry, description })),
+              onChange: (description) => {
+                edit((entry) => ({ ...entry, description }));
+              },
             },
           ],
         },
@@ -84,14 +88,15 @@ export function PluginSkillPage({
               multiline: true,
               prose: true,
               lines: [8, 20],
-              onChange: (body) =>
+              onChange: (body) => {
                 edit((entry) => {
                   // Only a real SKILL.md header; a leading "---" rule stays text.
                   const document = parseSkillMarkdown(body);
                   return document.name || document.description
                     ? applySkillMarkdown(entry, body)
                     : { ...entry, body };
-                }),
+                });
+              },
             },
           ],
         },

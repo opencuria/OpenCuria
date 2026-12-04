@@ -232,7 +232,9 @@ function collect(node: unknown, out: Operation[]): void {
       return;
     }
   }
-  forEachChild(token, (child) => collect(child, out));
+  forEachChild(token, (child) => {
+    collect(child, out);
+  });
 }
 
 function collectReferences(node: unknown, out: Reference[]): void {
@@ -247,7 +249,9 @@ function collectReferences(node: unknown, out: Reference[]): void {
     return;
   }
   if (token.type === "code" || token.type === "codespan") return;
-  forEachChild(token, (child) => collectReferences(child, out));
+  forEachChild(token, (child) => {
+    collectReferences(child, out);
+  });
 }
 
 /** Children live in `tokens`, `items`, table `header` cells and `rows`. */

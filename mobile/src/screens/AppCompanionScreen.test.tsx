@@ -256,28 +256,29 @@ describe("AppCompanionScreen", () => {
     expect(rows).toHaveLength(2);
     fireEvent.press(screen.getByTestId("chat-1"));
     expect(mockChat.openConversation).toHaveBeenCalledWith(conversations[0]);
-    await waitFor(() =>
-      expect(screen.queryByTestId("companion-chat-list")).toBeNull(),
-    );
+    await waitFor(() => {
+      expect(screen.queryByTestId("companion-chat-list")).toBeNull();
+    });
     expect(screen.getByTestId("workspace-chat")).toBeTruthy();
   });
 
   it("follows the pages on Android Back: chat, chat list, then away", async () => {
     const listen = jest.spyOn(BackHandler, "addEventListener");
-    const pressBack = () =>
+    const pressBack = () => {
       act(() => {
         const handler = listen.mock.calls.at(-1)![1];
         expect(handler()).toBe(true);
       });
+    };
     renderCompanion();
     await screen.findByTestId("workspace-chat");
     pressBack();
     expect(await screen.findByTestId("companion-chat-list")).toBeTruthy();
     pressBack();
     // The sheet slides away and hands every touch back to the app.
-    await waitFor(() =>
-      expect(mockNative.setCompanionTouchMode).toHaveBeenLastCalledWith("none"),
-    );
+    await waitFor(() => {
+      expect(mockNative.setCompanionTouchMode).toHaveBeenLastCalledWith("none");
+    });
     expect(mockNative.closeOpenAppFromCompanion).not.toHaveBeenCalled();
     listen.mockRestore();
   });
@@ -285,7 +286,9 @@ describe("AppCompanionScreen", () => {
   it("records into the chat on screen and hands every other touch to the app", async () => {
     const view = renderCompanion();
     fireEvent.press(await screen.findByTestId("companion-record"));
-    await waitFor(() => expect(mockChat.voice.record).toHaveBeenCalled());
+    await waitFor(() => {
+      expect(mockChat.voice.record).toHaveBeenCalled();
+    });
     // Recordings over an app keep its sounds playing.
     expect(mockOptions[0]).toMatchObject({ overApp: true });
     // The sheet slides away and the recording bar takes over at once.
@@ -326,9 +329,9 @@ describe("AppCompanionScreen", () => {
     await screen.findByTestId("workspace-chat");
     fireEvent.press(screen.getByTestId("companion-menu"));
     fireEvent.press(await screen.findByLabelText("Open by shaking"));
-    await waitFor(() =>
-      expect(mockNative.setMenuTrigger).toHaveBeenCalledWith("shake", false),
-    );
+    await waitFor(() => {
+      expect(mockNative.setMenuTrigger).toHaveBeenCalledWith("shake", false);
+    });
     fireEvent.press(screen.getByTestId("companion-menu"));
     fireEvent.press(await screen.findByLabelText("Reload app"));
     expect(mockNative.reloadOpenApp).toHaveBeenCalled();

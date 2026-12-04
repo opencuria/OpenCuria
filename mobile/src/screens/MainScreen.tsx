@@ -73,7 +73,9 @@ export function MainScreen(): React.JSX.Element {
   const chat = useWorkspaceChat({
     offlineSheets: OFFLINE_SHEETS,
     navigationBlocked: Boolean(notifications.state.target),
-    onRetryNavigation: () => setNotificationRetry((revision) => revision + 1),
+    onRetryNavigation: () => {
+      setNotificationRetry((revision) => revision + 1);
+    },
     onNavigationRequest: (request) => {
       if (!request.notificationTarget)
         notifications.controller?.consumeTarget();
@@ -83,8 +85,12 @@ export function MainScreen(): React.JSX.Element {
         notifications.controller?.consumeTarget(request.notificationTarget);
     },
     onForegroundRefresh: () => schedules.refresh(),
-    onScheduledTask: (task) => schedules.upsert(task),
-    onOpenSettings: (path) => openSettings(path),
+    onScheduledTask: (task) => {
+      schedules.upsert(task);
+    },
+    onOpenSettings: (path) => {
+      openSettings(path);
+    },
   });
   const {
     client,
@@ -132,7 +138,9 @@ export function MainScreen(): React.JSX.Element {
 
   useEffect(() => {
     setViewedNotificationSession(chat.chat.activeSessionId);
-    return () => setViewedNotificationSession(null);
+    return () => {
+      setViewedNotificationSession(null);
+    };
   }, [chat.chat.activeSessionId]);
 
   // The home screen widget's More tile shows every app.
@@ -398,14 +406,18 @@ export function MainScreen(): React.JSX.Element {
     <View style={styles.root}>
       <Drawer
         visible={sheet === "drawer"}
-        onOpen={() => setSheet("drawer")}
-        onClose={() =>
-          setSheet((current) => (current === "drawer" ? null : current))
-        }
+        onOpen={() => {
+          setSheet("drawer");
+        }}
+        onClose={() => {
+          setSheet((current) => (current === "drawer" ? null : current));
+        }}
         title={workspace?.name ?? "OpenCuria"}
         onCreate={chat.newChat}
         canCreate={chat.ready}
-        onTools={() => openSheet("tools")}
+        onTools={() => {
+          openSheet("tools");
+        }}
         canOpenTools={toolsAvailable}
         menuActions={chatMenuActions}
         onMenuAction={chatMenuAction}
@@ -415,7 +427,9 @@ export function MainScreen(): React.JSX.Element {
                 title: subagent.title,
                 subtitle: subagent.subtitle,
                 backTitle: subagent.backTitle,
-                onBack: () => chat.openRelatedChat(subagent.parentId),
+                onBack: () => {
+                  chat.openRelatedChat(subagent.parentId);
+                },
               }
             : undefined
         }
@@ -438,14 +452,28 @@ export function MainScreen(): React.JSX.Element {
                     void markAllRead();
                   }
             }
-            onAllWorkspaces={offline ? undefined : () => setSheet("workspaces")}
+            onAllWorkspaces={
+              offline
+                ? undefined
+                : () => {
+                    setSheet("workspaces");
+                  }
+            }
             scheduledTasks={{
               count: activeTaskCount(schedules.tasks),
               running: schedules.tasks.some((task) => task.is_running),
             }}
-            onScheduledTasks={offline ? undefined : () => setSheet("schedules")}
+            onScheduledTasks={
+              offline
+                ? undefined
+                : () => {
+                    setSheet("schedules");
+                  }
+            }
             pendingApps={pendingAppCount(apps.rows)}
-            onApps={() => setSheet("apps")}
+            onApps={() => {
+              setSheet("apps");
+            }}
             onConversationAction={(row, action) => {
               if (action === "rename") chat.rename(row);
               else if (action === "read") void chat.markConversation(row);
@@ -453,9 +481,13 @@ export function MainScreen(): React.JSX.Element {
             }}
             profileTitle={profileTitle}
             profileInitials={user ? profileInitials(user) : "?"}
-            onProfile={() => setSheet("profile")}
+            onProfile={() => {
+              setSheet("profile");
+            }}
             error={drawerError}
-            onDismissError={() => setDrawerError(null)}
+            onDismissError={() => {
+              setDrawerError(null);
+            }}
           />
         }
       >
@@ -495,7 +527,13 @@ export function MainScreen(): React.JSX.Element {
               />
             ) : undefined
           }
-          onPullUpAtEnd={toolsAvailable ? () => openSheet("tools") : undefined}
+          onPullUpAtEnd={
+            toolsAvailable
+              ? () => {
+                  openSheet("tools");
+                }
+              : undefined
+          }
           pullUpLabel="Git, Desktop, Terminal & Files"
         />
       </Drawer>
@@ -503,7 +541,9 @@ export function MainScreen(): React.JSX.Element {
       {workspace && (toolsAvailable || sheet === "tools") ? (
         <WorkspaceToolsSheet
           visible={sheet === "tools"}
-          onClose={() => chat.closeSheet("tools")}
+          onClose={() => {
+            chat.closeSheet("tools");
+          }}
           client={client}
           workspaceId={workspace.id}
           workspaceName={workspace.name}
@@ -514,7 +554,9 @@ export function MainScreen(): React.JSX.Element {
 
       <WorkspacesSheet
         visible={sheet === "workspaces"}
-        onClose={() => chat.closeSheet("workspaces")}
+        onClose={() => {
+          chat.closeSheet("workspaces");
+        }}
         client={client}
         organizationId={session?.organizationId ?? null}
         workspaces={workspaces}
@@ -527,7 +569,9 @@ export function MainScreen(): React.JSX.Element {
 
       <ScheduledTasksSheet
         visible={sheet === "schedules"}
-        onClose={() => chat.closeSheet("schedules")}
+        onClose={() => {
+          chat.closeSheet("schedules");
+        }}
         client={client}
         schedules={schedules}
         workspaces={workspaces}
@@ -539,7 +583,9 @@ export function MainScreen(): React.JSX.Element {
 
       <AppsSheet
         visible={sheet === "apps"}
-        onClose={() => chat.closeSheet("apps")}
+        onClose={() => {
+          chat.closeSheet("apps");
+        }}
         apps={apps}
       />
 
@@ -559,7 +605,9 @@ export function MainScreen(): React.JSX.Element {
           effort: chat.effort,
           skillIds: chat.skillIds,
         }}
-        onClose={() => chat.closeSheet("schedule-prompt")}
+        onClose={() => {
+          chat.closeSheet("schedule-prompt");
+        }}
         onSaved={schedules.upsert}
         onDeleted={schedules.remove}
         onOpenChat={openRunChat}

@@ -151,7 +151,9 @@ it("offers only appearance and the account while offline", () => {
   const alert = jest.spyOn(Alert, "alert");
   fireEvent.press(screen.getByTestId("sign-out"));
   const buttons = alert.mock.calls[0]![2]!;
-  act(() => buttons.find((button) => button.text === "Sign out")!.onPress!());
+  act(() => {
+    buttons.find((button) => button.text === "Sign out")!.onPress!();
+  });
   expect(props.signOut).toHaveBeenCalled();
   alert.mockRestore();
 });
@@ -189,12 +191,12 @@ describe("workspace policy", () => {
     expect(screen.getByText("All changes saved")).toBeTruthy();
     fireEvent.press(toggle);
     expect(screen.getByText("Inactive workspaces stop after 4h.")).toBeTruthy();
-    await waitFor(() =>
+    await waitFor(() => {
       expect(updateWorkspacePolicy).toHaveBeenCalledWith("org-1", {
         workspace_auto_stop_timeout_minutes: 240,
         image_versions_to_keep: 2,
-      }),
-    );
+      });
+    });
     await screen.findByText("All changes saved");
 
     fireEvent.press(screen.getByRole("button", { name: "Custom" }));
@@ -268,13 +270,13 @@ describe("deletion", () => {
       }),
     });
     // Requesting waits until a pending request is ruled out.
-    await waitFor(() =>
-      expect(screen.getByTestId("request-deletion")).toBeEnabled(),
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId("request-deletion")).toBeEnabled();
+    });
     fireEvent.press(screen.getByTestId("request-deletion"));
-    await waitFor(() =>
-      expect(request).toHaveBeenCalledWith(target, "deferred"),
-    );
+    await waitFor(() => {
+      expect(request).toHaveBeenCalledWith(target, "deferred");
+    });
     expect(
       await screen.findByText("Deletion: Waiting until unused"),
     ).toBeTruthy();
@@ -282,7 +284,9 @@ describe("deletion", () => {
     fireEvent.press(
       screen.getByRole("button", { name: "Cancel pending request" }),
     );
-    await waitFor(() => expect(cancel).toHaveBeenCalledWith("del-1"));
+    await waitFor(() => {
+      expect(cancel).toHaveBeenCalledWith("del-1");
+    });
   });
 
   it("lets admins force exactly the previewed deletion after approval", async () => {
@@ -312,9 +316,9 @@ describe("deletion", () => {
     const alert = jest.spyOn(Alert, "alert");
     fireEvent.press(screen.getByRole("button", { name: "Delete permanently" }));
     const buttons = alert.mock.calls[0]![2]!;
-    await act(async () =>
-      buttons.find((b) => b.style === "destructive")!.onPress!(),
-    );
+    await act(async () => {
+      buttons.find((b) => b.style === "destructive")!.onPress!();
+    });
     expect(request).toHaveBeenCalledWith(target, "force", "fp");
     alert.mockRestore();
   });

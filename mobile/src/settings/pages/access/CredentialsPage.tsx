@@ -39,8 +39,9 @@ export function CredentialsPage(): React.JSX.Element {
                 .join(" · "),
               subtitleTone:
                 oauth && oauth.tone !== "success" ? oauth.tone : "muted",
-              onPress: () =>
-                navigation.push(route("credential", credential.id)),
+              onPress: () => {
+                navigation.push(route("credential", credential.id));
+              },
             };
           }),
         },
@@ -52,7 +53,9 @@ export function CredentialsPage(): React.JSX.Element {
   const add = {
     title: "Add credential",
     symbol: "plus" as const,
-    onPress: () => navigation.push("credential-new"),
+    onPress: () => {
+      navigation.push("credential-new");
+    },
   };
   return (
     <SettingsPage

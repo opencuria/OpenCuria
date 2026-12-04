@@ -80,7 +80,9 @@ export function useAutosave<T>(
   useEffect(() => {
     if (!dirty || !valid || !enabled || state.saving || state.error) return;
     const timer = setTimeout(() => void write(), delay);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+    };
   }, [key, dirty, valid, enabled, delay, state.saving, state.error, write]);
 
   // Leaving the page saves a pending edit unless the last attempt failed.

@@ -89,7 +89,9 @@ export function NewApiKeyPage(): React.JSX.Element {
           label: "Expires",
           value: expiry,
           groups: [{ options: [...EXPIRY_CHOICES] }],
-          onChange: (value) => setExpiry(value as ExpiryChoice),
+          onChange: (value) => {
+            setExpiry(value as ExpiryChoice);
+          },
         },
         ...(expiry === "custom"
           ? [

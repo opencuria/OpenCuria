@@ -287,7 +287,9 @@ export function NativeForm({
             isRefreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);
-              void onRefresh().finally(() => setRefreshing(false));
+              void onRefresh().finally(() => {
+                setRefreshing(false);
+              });
             }}
             indicator={{ color: theme.text, containerColor: theme.raised }}
             modifiers={[fillMaxSize(), background(theme.background)]}

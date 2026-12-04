@@ -75,9 +75,9 @@ function confirmAlert(button: string) {
   return {
     async press() {
       const buttons = alert.mock.calls.at(-1)![2]!;
-      await act(async () =>
-        buttons.find((entry) => entry.text === button)!.onPress!(),
-      );
+      await act(async () => {
+        buttons.find((entry) => entry.text === button)!.onPress!();
+      });
       alert.mockRestore();
     },
   };
@@ -153,24 +153,26 @@ describe("provider & models", () => {
       "OpenRouter",
       "ChatGPT",
     ]);
-    act(() => choice.onSelect("openrouter/gpt-mini"));
+    act(() => {
+      choice.onSelect("openrouter/gpt-mini");
+    });
     expect(
       screen.getByRole("button", { name: "Model, gpt-mini" }),
     ).toBeTruthy();
-    await waitFor(() =>
+    await waitFor(() => {
       expect(saveDefaultConfig).toHaveBeenCalledWith({
         small_model: "openrouter/gpt-mini",
         small_effort: "medium",
         speech_model: "",
         voice_cleanup_model: "",
-      }),
-    );
+      });
+    });
     fireEvent.press(screen.getByRole("button", { name: "High" }));
-    await waitFor(() =>
+    await waitFor(() => {
       expect(saveDefaultConfig).toHaveBeenLastCalledWith(
         expect.objectContaining({ small_effort: "high" }),
-      ),
-    );
+      );
+    });
   });
 });
 
@@ -195,15 +197,17 @@ describe("provider accounts", () => {
     fireEvent.changeText(screen.getByLabelText("Account name"), " Work ");
     fireEvent.changeText(screen.getByLabelText("API key"), "sk-or-secret");
     fireEvent.press(screen.getByTestId("save-provider-account"));
-    await waitFor(() =>
+    await waitFor(() => {
       expect(create).toHaveBeenCalledWith("openrouter", {
         label: "Work",
         shared: false,
         api_key: "sk-or-secret",
         base_url: "https://openrouter.ai/api/v1",
-      }),
-    );
-    await waitFor(() => expect(navigation.pop).toHaveBeenCalled());
+      });
+    });
+    await waitFor(() => {
+      expect(navigation.pop).toHaveBeenCalled();
+    });
   });
 
   it("requires a token for a new Claude Agent account", async () => {
@@ -300,9 +304,9 @@ describe("provider accounts", () => {
     );
     expect(screen.queryByTestId("save-provider-account")).toBeNull();
     fireEvent.changeText(screen.getByLabelText("Account name"), "Plus");
-    await act(async () =>
-      fireEvent.press(screen.getByTestId("connect-chatgpt")),
-    );
+    await act(async () => {
+      fireEvent.press(screen.getByTestId("connect-chatgpt"));
+    });
     expect(startChatGptOAuth).toHaveBeenCalledWith({
       label: "Plus",
       shared: false,
@@ -312,8 +316,12 @@ describe("provider accounts", () => {
       screen.getByRole("button", { name: "Open authorization page" }),
     );
     expect(openURL).toHaveBeenCalledWith("https://auth.openai.com/device");
-    await act(async () => jest.advanceTimersByTime(2000));
-    await act(async () => jest.advanceTimersByTime(2000));
+    await act(async () => {
+      jest.advanceTimersByTime(2000);
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(2000);
+    });
     expect(chatGptOAuthStatus).toHaveBeenCalledTimes(2);
     expect(
       screen.getByText("Authorization was denied. Try again when ready."),
@@ -386,8 +394,10 @@ describe("agents", () => {
     fireEvent.press(await screen.findByTestId("build-model"));
     const choice = navigation.choose.mock.calls[0]![0] as SettingsChoice;
     expect(choice.groups[0]!.title).toBe("OpenRouter");
-    act(() => choice.onSelect("openrouter/gpt-mini"));
-    await waitFor(() =>
+    act(() => {
+      choice.onSelect("openrouter/gpt-mini");
+    });
+    await waitFor(() => {
       expect(saveAgentConfigs).toHaveBeenCalledWith([
         {
           agent: "build",
@@ -396,8 +406,8 @@ describe("agents", () => {
           inherit_model: false,
           effort_strategy: "fixed",
         },
-      ]),
-    );
+      ]);
+    });
     expect(environment.onCatalogChanged).toHaveBeenCalled();
   });
 
@@ -419,11 +429,11 @@ describe("agents", () => {
     fireEvent.press(
       screen.getByRole("switch", { name: "Record desktop sessions" }),
     );
-    await waitFor(() =>
+    await waitFor(() => {
       expect(saveComputerUseConfig).toHaveBeenCalledWith({
         max_steps: 40,
         enable_recording: true,
-      }),
-    );
+      });
+    });
   });
 });

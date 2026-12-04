@@ -74,16 +74,16 @@ describe("LoginScreen", () => {
     fireEvent.changeText(screen.getByTestId("login-email"), " me@example.com ");
     fireEvent.changeText(screen.getByTestId("login-password"), "secret");
     fireEvent.press(screen.getByTestId("login-submit"));
-    await waitFor(() =>
+    await waitFor(() => {
       expect(login).toHaveBeenCalledWith(
         "192.168.1.20:8000",
         " me@example.com ",
         "secret",
-      ),
-    );
-    await waitFor(() =>
-      expect(screen.getByTestId("login-submit")).toBeEnabled(),
-    );
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("login-submit")).toBeEnabled();
+    });
   });
 
   it("reopens a hidden server field when its URL is rejected", () => {
@@ -118,7 +118,9 @@ describe("LoginScreen", () => {
     fireEvent.changeText(screen.getByTestId("login-email"), "me@example.com");
     fireEvent.changeText(screen.getByTestId("login-password"), "wrong");
     fireEvent.press(screen.getByTestId("login-submit"));
-    await waitFor(() => expect(login).toHaveBeenCalled());
+    await waitFor(() => {
+      expect(login).toHaveBeenCalled();
+    });
     mockSession("Invalid email or password.");
     view.rerender(
       <ThemeProvider initialMode="light">

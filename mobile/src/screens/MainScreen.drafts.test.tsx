@@ -91,50 +91,58 @@ describe("drafts", () => {
         <MainScreen />
       </ThemeProvider>,
     );
-    await waitFor(() =>
-      expect(mockController.newChat).toHaveBeenCalledWith(runningWorkspace.id),
-    );
+    await waitFor(() => {
+      expect(mockController.newChat).toHaveBeenCalledWith(runningWorkspace.id);
+    });
     return tree;
   }
 
   async function openChat(id: string) {
     fireEvent.press(screen.getByTestId("main-menu"));
     fireEvent.press(screen.getByTestId(id));
-    await waitFor(() =>
+    await waitFor(() => {
       expect(mockController.openWorkspace).toHaveBeenLastCalledWith(
         runningWorkspace.id,
         id,
-      ),
-    );
+      );
+    });
   }
 
   const shownDraft = () => screen.getByTestId("composer-draft");
-  const type = (text: string) => act(() => mockComposer.onDraftChange!(text));
+  const type = (text: string) => {
+    act(() => {
+      mockComposer.onDraftChange!(text);
+    });
+  };
 
   it("keeps a draft per chat and brings it back, as in the webapp", async () => {
     const tree = await renderWithChats();
     type("New chat idea");
 
     await openChat(claudeChat.id);
-    await waitFor(() => expect(shownDraft()).toHaveTextContent(""));
+    await waitFor(() => {
+      expect(shownDraft()).toHaveTextContent("");
+    });
     type("Answer for Claude");
 
     await openChat(idleChat.id);
-    await waitFor(() => expect(shownDraft()).toHaveTextContent(""));
+    await waitFor(() => {
+      expect(shownDraft()).toHaveTextContent("");
+    });
     type("Answer for the idle chat");
 
     fireEvent.press(screen.getByTestId("new-chat"));
-    await waitFor(() =>
-      expect(shownDraft()).toHaveTextContent("New chat idea"),
-    );
+    await waitFor(() => {
+      expect(shownDraft()).toHaveTextContent("New chat idea");
+    });
     await openChat(claudeChat.id);
-    await waitFor(() =>
-      expect(shownDraft()).toHaveTextContent("Answer for Claude"),
-    );
+    await waitFor(() => {
+      expect(shownDraft()).toHaveTextContent("Answer for Claude");
+    });
 
     // Leaving saves the drafts on the device, keyed like the webapp's.
     tree.unmount();
-    await waitFor(() =>
+    await waitFor(() => {
       expect(mockSavedAccount.saveDrafts).toHaveBeenLastCalledWith(
         expect.arrayContaining([
           expect.objectContaining({
@@ -150,8 +158,8 @@ describe("drafts", () => {
             text: "Answer for the idle chat",
           }),
         ]),
-      ),
-    );
+      );
+    });
     expect(mockSavedAccount.saveDrafts.mock.lastCall?.[0]).toHaveLength(3);
   });
 
@@ -172,14 +180,20 @@ describe("drafts", () => {
     );
     const tree = await renderWithChats();
     fireEvent.press(screen.getByTestId("test-send"));
-    await waitFor(() => expect(mockController.send).toHaveBeenCalled());
+    await waitFor(() => {
+      expect(mockController.send).toHaveBeenCalled();
+    });
     type("Next question");
 
-    await act(async () => created());
+    await act(async () => {
+      created();
+    });
     expect(shownDraft()).toHaveTextContent("Next question");
 
     fireEvent.press(screen.getByTestId("new-chat"));
-    await waitFor(() => expect(shownDraft()).toHaveTextContent(""));
+    await waitFor(() => {
+      expect(shownDraft()).toHaveTextContent("");
+    });
     tree.unmount();
   });
 });
@@ -215,17 +229,19 @@ it.each([
         <MainScreen />
       </ThemeProvider>,
     );
-    await waitFor(() => expect(mockController.newChat).toHaveBeenCalled());
+    await waitFor(() => {
+      expect(mockController.newChat).toHaveBeenCalled();
+    });
     fireEvent.press(screen.getByTestId("main-menu"));
     fireEvent.press(
       screen.getByTestId(`${unread ? "inbox-" : ""}existing-chat`),
     );
-    await waitFor(() =>
+    await waitFor(() => {
       expect(mockController.openWorkspace).toHaveBeenCalledWith(
         workspaceId,
         "existing-chat",
-      ),
-    );
+      );
+    });
     expect(screen.queryByTestId("existing-chat")).toBeNull();
     tree.unmount();
   },

@@ -59,7 +59,9 @@ export function SheetStack({
         >
           <SheetScreen
             page={detail}
-            onBack={() => onDetailShownChange(false)}
+            onBack={() => {
+              onDetailShownChange(false);
+            }}
             onBarHeight={reportBarHeight}
           />
         </Animated.View>

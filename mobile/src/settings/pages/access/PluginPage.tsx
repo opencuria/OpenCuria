@@ -68,7 +68,7 @@ export function PluginPage({
       setBusy(null);
     }
   };
-  const remove = () =>
+  const remove = () => {
     Alert.alert(
       `Delete ${plugin.name}?`,
       "Its skills and MCP servers are removed from every workspace. This cannot be undone.",
@@ -100,6 +100,7 @@ export function PluginPage({
         },
       ],
     );
+  };
 
   const skills = [...(plugin.skills ?? [])].sort(
     (a, b) => a.position - b.position,
@@ -194,10 +195,11 @@ export function PluginPage({
               subtitle: requirementSubtitle(requirement),
               onPress: requirement.credential_id
                 ? undefined
-                : () =>
+                : () => {
                     navigation.push(
                       route("credential-new", requirement.service_id),
-                    ),
+                    );
+                  },
             })),
           },
         ]
@@ -231,7 +233,9 @@ export function PluginPage({
         plugin.editable
           ? {
               title: "Edit",
-              onPress: () => openPluginEditor(resources, navigation, plugin),
+              onPress: () => {
+                openPluginEditor(resources, navigation, plugin);
+              },
               disabled: Boolean(busy),
               testID: "edit-plugin",
             }

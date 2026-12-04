@@ -197,13 +197,15 @@ describe("plugins", () => {
         name: "Available in this organization",
       }),
     );
-    await waitFor(() => expect(setActive).toHaveBeenCalledWith("p1", true));
-    await waitFor(() =>
-      expect(environment.refreshWorkspaces).toHaveBeenCalled(),
-    );
-    await waitFor(() =>
-      expect(screen.getByTestId("edit-plugin")).toBeEnabled(),
-    );
+    await waitFor(() => {
+      expect(setActive).toHaveBeenCalledWith("p1", true);
+    });
+    await waitFor(() => {
+      expect(environment.refreshWorkspaces).toHaveBeenCalled();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("edit-plugin")).toBeEnabled();
+    });
     expect(screen.getByText("Browser automation")).toBeTruthy();
     expect(
       screen.getByRole("link", { name: "Basics, Opens and reads web pages." }),
@@ -302,9 +304,13 @@ describe("plugins", () => {
       }),
     ).toBeTruthy();
     const save = screen.getByTestId("save-plugin");
-    await waitFor(() => expect(save).toBeEnabled());
+    await waitFor(() => {
+      expect(save).toBeEnabled();
+    });
     fireEvent.press(save);
-    await waitFor(() => expect(create).toHaveBeenCalled());
+    await waitFor(() => {
+      expect(create).toHaveBeenCalled();
+    });
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
         name: "Notes",
@@ -318,9 +324,9 @@ describe("plugins", () => {
         ],
       }),
     );
-    await waitFor(() =>
-      expect(editor.navigation.replace).toHaveBeenCalledWith("plugin:p9"),
-    );
+    await waitFor(() => {
+      expect(editor.navigation.replace).toHaveBeenCalledWith("plugin:p9");
+    });
     expect(editor.environment.refreshWorkspaces).toHaveBeenCalled();
   });
 
@@ -339,13 +345,15 @@ describe("plugins", () => {
       screen.getByText("Members can use it once you make it available."),
     ).toBeTruthy();
     const save = screen.getByTestId("save-plugin");
-    await waitFor(() => expect(save).toBeEnabled());
+    await waitFor(() => {
+      expect(save).toBeEnabled();
+    });
     fireEvent.press(save);
-    await waitFor(() =>
+    await waitFor(() => {
       expect(create).toHaveBeenCalledWith(
         expect.objectContaining({ name: "Team", scope: "organization" }),
-      ),
-    );
+      );
+    });
   });
 
   it("saves an edited plugin and keeps saved secrets", async () => {
@@ -384,9 +392,13 @@ describe("plugins", () => {
     );
     expect(screen.queryByText("Available to")).toBeNull();
     const save = screen.getByTestId("save-plugin");
-    await waitFor(() => expect(save).toBeEnabled());
+    await waitFor(() => {
+      expect(save).toBeEnabled();
+    });
     fireEvent.press(save);
-    await waitFor(() => expect(update).toHaveBeenCalled());
+    await waitFor(() => {
+      expect(update).toHaveBeenCalled();
+    });
     const payload = (update.mock.calls[0] as unknown[])[1] as PluginUpdateIn;
     expect(payload.mcp_servers?.[0]).toMatchObject({
       id: "m1",
@@ -411,7 +423,9 @@ describe("plugins", () => {
         credential_id: null,
       },
     ]);
-    await waitFor(() => expect(navigation.pop).toHaveBeenCalled());
+    await waitFor(() => {
+      expect(navigation.pop).toHaveBeenCalled();
+    });
   });
 
   it("edits a URL server's headers and marks secret names", async () => {
@@ -469,7 +483,9 @@ describe("plugins", () => {
       "GitHub token",
       "Team key",
     ]);
-    act(() => choice.onSelect("cred-team"));
+    act(() => {
+      choice.onSelect("cred-team");
+    });
     saved = resources.get<PluginDraft>("plugin-draft:d1").data!.form.mcps[0]!;
     expect(saved.variables[0]).toMatchObject({
       source: "credential",

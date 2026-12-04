@@ -94,14 +94,15 @@ export function RunnerLimitsPage({
                 max: bound === "default" ? range.max : spec.ceiling,
                 step: spec.step,
                 format: (value: number) => formatResource(resource, value),
-                onChange: (value: number) =>
+                onChange: (value: number) => {
                   setForm({
                     ...form,
                     ranges: {
                       ...form.ranges,
                       [resource]: setQemuBound(range, bound, value),
                     },
-                  }),
+                  });
+                },
               })),
             };
           }),
@@ -129,7 +130,7 @@ export function RunnerLimitsPage({
                   id: `${resource}-unlimited`,
                   label: "Unlimited",
                   value: cap === null,
-                  onChange: (unlimited: boolean) =>
+                  onChange: (unlimited: boolean) => {
                     setForm({
                       ...form,
                       caps: {
@@ -138,7 +139,8 @@ export function RunnerLimitsPage({
                           ? null
                           : initialCap(form.ranges[resource], resource),
                       },
-                    }),
+                    });
+                  },
                 },
                 ...(cap === null
                   ? []
@@ -153,11 +155,12 @@ export function RunnerLimitsPage({
                         step: spec.step,
                         format: (value: number) =>
                           formatResource(resource, value),
-                        onChange: (value: number) =>
+                        onChange: (value: number) => {
                           setForm({
                             ...form,
                             caps: { ...form.caps, [resource]: value },
-                          }),
+                          });
+                        },
                       },
                     ]),
               ],

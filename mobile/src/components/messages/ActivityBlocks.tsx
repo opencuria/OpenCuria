@@ -131,7 +131,9 @@ function WorkedForBlock({
         accessibilityRole="button"
         accessibilityLabel={label}
         accessibilityState={{ expanded: open }}
-        onPress={() => setOpen(!open)}
+        onPress={() => {
+          setOpen(!open);
+        }}
         style={styles.activityHeader}
       >
         <Text style={[styles.activityTitle, { color: theme.mutedText }]}>
@@ -152,7 +154,9 @@ function WorkedForBlock({
           {hidden > 0 ? (
             <NativeAction
               accessibilityRole="button"
-              onPress={() => setShown(shown + HARNESS_PAGE_SIZE)}
+              onPress={() => {
+                setShown(shown + HARNESS_PAGE_SIZE);
+              }}
               style={styles.stepRow}
             >
               <Text style={[styles.stepText, { color: theme.subtleText }]}>
@@ -274,7 +278,9 @@ function ActivityGroup({
           {!lone && hidden > 0 ? (
             <NativeAction
               accessibilityRole="button"
-              onPress={() => setShown(shown + HARNESS_PAGE_SIZE)}
+              onPress={() => {
+                setShown(shown + HARNESS_PAGE_SIZE);
+              }}
               style={styles.stepRow}
             >
               <Text style={[styles.stepText, { color: theme.subtleText }]}>

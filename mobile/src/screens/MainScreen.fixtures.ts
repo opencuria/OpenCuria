@@ -119,7 +119,9 @@ export const mockController = {
       activeSessionId: null,
       activeSession: null,
     };
-    listeners.forEach((listener) => listener());
+    listeners.forEach((listener) => {
+      listener();
+    });
   }),
   openWorkspace: jest.fn().mockResolvedValue(undefined),
   openSession: jest.fn().mockResolvedValue(undefined),
@@ -322,7 +324,9 @@ function mockComponents() {
           : null,
         ReactRuntime.createElement(Pressable, {
           testID: "test-file-link",
-          onPress: () => props.onOpenFile("/workspace/index.ts"),
+          onPress: () => {
+            props.onOpenFile("/workspace/index.ts");
+          },
         }),
       );
     },
@@ -471,7 +475,9 @@ export function mockClient() {
 /** Replaces fields of the chat snapshot and notifies its subscribers. */
 export function publishSnapshot(patch: Partial<typeof snapshot>): void {
   snapshot = { ...snapshot, ...patch };
-  listeners.forEach((listener) => listener());
+  listeners.forEach((listener) => {
+    listener();
+  });
 }
 
 /** Restores every double to an empty, connected chat before a test. */
@@ -513,7 +519,9 @@ export function resetMainScreenMocks(): void {
       activeSession: null,
       busy: false,
     };
-    listeners.forEach((listener) => listener());
+    listeners.forEach((listener) => {
+      listener();
+    });
   });
   mockController.send.mockResolvedValue({ mode: "build" });
 }

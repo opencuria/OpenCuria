@@ -171,9 +171,9 @@ export function Row({ row }: { row: NativeFormRow }): React.JSX.Element {
             min={row.min}
             max={row.max}
             step={row.step}
-            onValueChange={(value) =>
-              row.onChange(Math.min(row.max, Math.max(row.min, value)))
-            }
+            onValueChange={(value) => {
+              row.onChange(Math.min(row.max, Math.max(row.min, value)));
+            }}
             modifiers={[
               labelsHidden(),
               disabled(Boolean(row.disabled)),

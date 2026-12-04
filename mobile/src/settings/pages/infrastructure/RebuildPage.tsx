@@ -58,7 +58,9 @@ export function RebuildPage({
               prose: true,
               lines: [2, 5],
               value: message,
-              onChange: (value) => setMessage(value.slice(0, MESSAGE_LIMIT)),
+              onChange: (value) => {
+                setMessage(value.slice(0, MESSAGE_LIMIT));
+              },
             },
           ],
         },

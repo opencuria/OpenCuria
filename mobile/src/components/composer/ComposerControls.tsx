@@ -130,7 +130,9 @@ export function ComposerToolbar({
             ]
           : []),
       ]}
-      onSelect={(id) => onAttach(id as AttachmentSource)}
+      onSelect={(id) => {
+        onAttach(id as AttachmentSource);
+      }}
     >
       <View pointerEvents="none">
         <ComposerActionContent icon={Plus} disabled={attachDisabled} />

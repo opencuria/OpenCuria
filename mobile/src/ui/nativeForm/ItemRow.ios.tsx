@@ -321,7 +321,9 @@ export function HeaderRow({
               return (
                 <Button
                   key={action.id}
-                  onPress={() => row.onAction(action.id)}
+                  onPress={() => {
+                    row.onAction(action.id);
+                  }}
                   testID={`${row.id}-${action.id}`}
                   role={action.destructive ? "destructive" : undefined}
                   modifiers={[

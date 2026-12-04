@@ -105,7 +105,9 @@ export function ChatComposer({
     selectedSkillIds,
     onSelectedSkillIdsChange,
     editingId: editing?.id,
-    clearError: () => setError(null),
+    clearError: () => {
+      setError(null);
+    },
     // Parent reset/prefill is distinct from a native edit: a send in flight
     // no longer owns the draft.
     onParentDraft: () => {
@@ -339,8 +341,13 @@ export function ChatComposer({
     if (!steering && !isEditing)
       armPromptFlight((report) => {
         const input = inputRef.current;
-        if (!input) return report(null);
-        input.measureInWindow((_x, y) => report(y));
+        if (!input) {
+          report(null);
+          return;
+        }
+        input.measureInWindow((_x, y) => {
+          report(y);
+        });
       });
     return submit(
       onSend,
@@ -419,7 +426,9 @@ export function ChatComposer({
         <Banner
           tone="error"
           message={error}
-          onDismiss={() => setError(null)}
+          onDismiss={() => {
+            setError(null);
+          }}
           testID="chat-composer-error"
           style={{ marginBottom: 8 }}
         />
@@ -573,7 +582,13 @@ export function ChatComposer({
                 onSend={() => void send()}
                 schedulable={Boolean(onSchedule)}
                 onSendLater={chooseSendLater}
-                onDictate={voice && !disabled ? () => voice.start() : undefined}
+                onDictate={
+                  voice && !disabled
+                    ? () => {
+                        voice.start();
+                      }
+                    : undefined
+                }
               />
             )}
           </ComposerSurface>
@@ -589,7 +604,9 @@ export function ChatComposer({
         actionTitle={
           timePicker?.kind === "reschedule" ? "Reschedule" : "Schedule"
         }
-        onClose={() => setTimePicker(null)}
+        onClose={() => {
+          setTimePicker(null);
+        }}
         onConfirm={(sendAt) => {
           const picked = timePicker;
           setTimePicker(null);

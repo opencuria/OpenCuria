@@ -150,12 +150,16 @@ export function ImageDefinitionPage({
             }),
           id === "activate" ? "Image activated" : "Image deactivated",
         );
-      case "rebuild":
-        return navigation.push(
+      case "rebuild": {
+        navigation.push(
           route("image-definition-rebuild", definition.id, runner.id),
         );
-      case "view_log":
-        return navigation.push(route("build-log", definition.id, runner.id));
+        return;
+      }
+      case "view_log": {
+        navigation.push(route("build-log", definition.id, runner.id));
+        return;
+      }
       case "remove":
       case "retry_remove":
         if (build)
@@ -209,7 +213,9 @@ export function ImageDefinitionPage({
           destructive: action.kind === "destructive",
           busy: busy === `${runner.id}:${action.id}`,
           disabled: Boolean(busy),
-          onPress: () => runnerAction(runner, build, action.id),
+          onPress: () => {
+            runnerAction(runner, build, action.id);
+          },
         })),
         ...(build?.versions ?? []).map((version) => {
           const deletable = isAdmin && canDeleteVersion(version, !locked);
@@ -243,7 +249,9 @@ export function ImageDefinitionPage({
                   },
                 ]
               : undefined,
-            onAction: () => navigation.push(target),
+            onAction: () => {
+              navigation.push(target);
+            },
           };
         }),
       ],
@@ -352,13 +360,14 @@ export function ImageDefinitionPage({
                 symbol: "trash" as const,
                 destructive: true,
                 disabled: Boolean(busy),
-                onPress: () =>
+                onPress: () => {
                   navigation.push(
                     deletionRoute(
                       { target_type: "definition", target_id: definition.id },
                       definition.name,
                     ),
-                  ),
+                  );
+                },
               },
             ],
           },

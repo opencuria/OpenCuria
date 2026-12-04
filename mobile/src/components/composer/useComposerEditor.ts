@@ -316,7 +316,9 @@ export function useComposerEditor({
       input.focus();
       input.setSelection(end, end);
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+    };
   }, [displayOf, editingId]);
 
   useEffect(() => {

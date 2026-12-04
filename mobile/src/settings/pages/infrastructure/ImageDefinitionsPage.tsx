@@ -55,8 +55,9 @@ export function ImageDefinitionsPage(): React.JSX.Element {
             subtitle: definitionSubtitle(definition),
             subtitleTone: nativeTone(getDefinitionStatus(definition).tone),
             busy: definitionNeedsPolling(definition),
-            onPress: () =>
-              navigation.push(route("image-definition", definition.id)),
+            onPress: () => {
+              navigation.push(route("image-definition", definition.id));
+            },
           })),
         },
       ]
@@ -69,7 +70,9 @@ export function ImageDefinitionsPage(): React.JSX.Element {
     ? {
         title: "New definition",
         symbol: "plus" as const,
-        onPress: () => navigation.push(route("image-definition-editor", "new")),
+        onPress: () => {
+          navigation.push(route("image-definition-editor", "new"));
+        },
       }
     : undefined;
   return (

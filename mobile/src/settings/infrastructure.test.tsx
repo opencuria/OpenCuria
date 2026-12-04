@@ -29,7 +29,9 @@ describe("resources", () => {
     void store.load("skills", loader);
     expect(loader).toHaveBeenCalledTimes(1);
     store.set("skills", "saved");
-    await act(async () => finish("stale"));
+    await act(async () => {
+      finish("stale");
+    });
     expect(store.get("skills").data).toBe("saved");
   });
 
@@ -46,7 +48,9 @@ describe("resources", () => {
     }
     render(<Page />);
     expect(await screen.findByText("version 1")).toBeTruthy();
-    act(() => store.invalidate("credentials"));
+    act(() => {
+      store.invalidate("credentials");
+    });
     expect(await screen.findByText("version 2")).toBeTruthy();
   });
 });

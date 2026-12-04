@@ -25,7 +25,10 @@ import type {
 } from "./SheetStack.types";
 import { useTheme } from "./theme";
 
-type Routes = { root: undefined; detail: undefined };
+interface Routes {
+  root: undefined;
+  detail: undefined;
+}
 type PageKey = keyof Routes;
 const Stack = createNativeStackNavigator<Routes>();
 /** iOS 26 bar items float as liquid glass above content; older systems blur the bar. */
@@ -68,7 +71,9 @@ function menuAction(
     ...(action.selected === undefined
       ? {}
       : { state: action.selected ? ("on" as const) : ("off" as const) }),
-    onPress: () => onSelect(action.id),
+    onPress: () => {
+      onSelect(action.id);
+    },
   };
 }
 
@@ -240,7 +245,9 @@ function SheetScene({
   testID?: string;
 }>): React.JSX.Element {
   const height = useHeaderHeight();
-  useEffect(() => onBarHeight(height), [height, onBarHeight]);
+  useEffect(() => {
+    onBarHeight(height);
+  }, [height, onBarHeight]);
   return (
     <ChromeInsetContext.Provider value={height}>
       <View style={{ flex: 1 }} testID={testID}>

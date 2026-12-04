@@ -121,7 +121,9 @@ describe("captured images", () => {
     expect(choice.groups[0]!.options.map((option) => option.label)).toEqual([
       "api",
     ]);
-    act(() => choice.onSelect("w1"));
+    act(() => {
+      choice.onSelect("w1");
+    });
     expect(navigation.present).toHaveBeenCalledTimes(1);
   });
 
@@ -214,22 +216,22 @@ describe("image definitions", () => {
       },
     );
     fireEvent.press(await screen.findByTestId("r1-deactivate"));
-    await waitFor(() =>
+    await waitFor(() => {
       expect(updateRunnerBuild).toHaveBeenCalledWith("d1", "r1", {
         action: "deactivate",
-      }),
-    );
+      });
+    });
     fireEvent.press(screen.getByTestId("r1-rebuild"));
     expect(navigation.push).toHaveBeenCalledWith(
       "image-definition-rebuild:d1:r1",
     );
     fireEvent.press(screen.getByTestId("r2-build"));
-    await waitFor(() =>
+    await waitFor(() => {
       expect(createRunnerBuild).toHaveBeenCalledWith("d1", {
         runner_id: "r2",
         activate: true,
-      }),
-    );
+      });
+    });
     fireEvent.press(screen.getByTestId("r1-remove"));
     expect(navigation.push).toHaveBeenLastCalledWith(
       "deletion:assignment:b1:Python%20on%20Office",
@@ -284,7 +286,7 @@ describe("image definitions", () => {
       "nodejs, , git",
     );
     fireEvent.press(screen.getByTestId("save-image-definition"));
-    await waitFor(() =>
+    await waitFor(() => {
       expect(createDefinition).toHaveBeenCalledWith({
         name: "Node",
         description: "",
@@ -292,8 +294,8 @@ describe("image definitions", () => {
         packages: ["nodejs", "git"],
         env_vars: { NODE_ENV: "production" },
         custom_init_script: "",
-      }),
-    );
+      });
+    });
     expect(navigation.replace).toHaveBeenCalledWith("image-definition:d3");
   });
 });
@@ -395,18 +397,20 @@ describe("runners", () => {
     fireEvent.press(
       screen.getByRole("button", { name: "Build new generation" }),
     );
-    await waitFor(() =>
+    await waitFor(() => {
       expect(updateRunnerBuild).toHaveBeenCalledWith("d1", "r1", {
         action: "rebuild",
-      }),
-    );
+      });
+    });
     fireEvent.press(
       screen.getByRole("button", {
         name: "Actions for node-dev v1 · Deletion waiting",
       }),
     );
     fireEvent.press(screen.getByRole("button", { name: "Cancel request" }));
-    await waitFor(() => expect(cancel).toHaveBeenCalledWith("del-1"));
+    await waitFor(() => {
+      expect(cancel).toHaveBeenCalledWith("del-1");
+    });
     fireEvent.press(
       screen.getByRole("button", {
         name: "Actions for node-dev v1 · Deletion waiting",
@@ -433,7 +437,9 @@ describe("runners", () => {
     });
     fireEvent.changeText(screen.getByLabelText("Name (optional)"), "lab");
     fireEvent.press(screen.getByTestId("create-runner"));
-    await waitFor(() => expect(create).toHaveBeenCalledWith({ name: "lab" }));
+    await waitFor(() => {
+      expect(create).toHaveBeenCalledWith({ name: "lab" });
+    });
     expect(navigation.replace).toHaveBeenCalledWith("runner-token:r9");
     unmount();
     renderSettingsPage(<RunnerTokenPage runnerId="r9" />, {

@@ -323,9 +323,9 @@ describe("ChatMessages", () => {
     expect(screen.getByTestId("chat-edit-hint-edited")).toHaveTextContent(
       "Editing this message restarts the chat from here.",
     );
-    await waitFor(() =>
-      expect(mockScrollToEnd).toHaveBeenCalledWith({ animated: true }),
-    );
+    await waitFor(() => {
+      expect(mockScrollToEnd).toHaveBeenCalledWith({ animated: true });
+    });
     // Only other prompts can be taken for editing meanwhile.
     fireEvent(screen.getByTestId("chat-message-menu-edited"), "longPress");
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
@@ -373,9 +373,9 @@ describe("ChatMessages", () => {
     expect(onRequestPartDetail).not.toHaveBeenCalled();
     fireEvent.press(screen.getByRole("button", { name: "read" }));
 
-    await waitFor(() =>
-      expect(onRequestPartDetail).toHaveBeenCalledWith("s1", "tool-1"),
-    );
+    await waitFor(() => {
+      expect(onRequestPartDetail).toHaveBeenCalledWith("s1", "tool-1");
+    });
     expect(screen.getByText("Full output")).toBeTruthy();
     expect(onRequestPartDetail).toHaveBeenCalledTimes(1);
   });
@@ -436,7 +436,9 @@ describe("ChatMessages", () => {
     fireEvent.press(
       await screen.findByRole("button", { name: "Load image cat.png, 6.0 MB" }),
     );
-    await waitFor(() => expect(resolveMedia).toHaveBeenCalledWith(image));
+    await waitFor(() => {
+      expect(resolveMedia).toHaveBeenCalledWith(image);
+    });
     fireEvent.press(
       screen.getByRole("button", { name: "Open attachment spec.pdf" }),
     );
@@ -624,53 +626,57 @@ describe("ChatMessages", () => {
     expect(within(bar()).getByText("Start")).toBeTruthy();
 
     // Share hands the shown picture's file to the system share sheet.
-    await waitFor(() =>
+    await waitFor(() => {
       expect(
         within(bar()).getByRole("button", { name: "Share" }),
-      ).not.toBeDisabled(),
-    );
+      ).not.toBeDisabled();
+    });
     fireEvent.press(within(bar()).getByRole("button", { name: "Share" }));
-    await waitFor(() =>
+    await waitFor(() => {
       expect(Sharing.shareAsync).toHaveBeenCalledWith(
         "file:///cache/workspace/start.png",
         { dialogTitle: "Start" },
-      ),
-    );
+      );
+    });
 
     // Swiping left pages on; tapping the picture hides and shows the bars.
-    await act(async () =>
+    await act(async () => {
       fireGestureHandler(getByGestureTestId("image-preview-pan"), [
         { state: State.BEGAN, translationX: 0, velocityX: 0 },
         { state: State.ACTIVE, translationX: -40, velocityX: -900 },
         { state: State.ACTIVE, translationX: -160, velocityX: -900 },
         { state: State.END, translationX: -160, velocityX: -900 },
-      ]),
-    );
-    await waitFor(() => expect(within(bar()).getByText("Login")).toBeTruthy());
-    await act(async () =>
+      ]);
+    });
+    await waitFor(() => {
+      expect(within(bar()).getByText("Login")).toBeTruthy();
+    });
+    await act(async () => {
       fireGestureHandler(getByGestureTestId("image-preview-tap"), [
         { state: State.BEGAN },
         { state: State.ACTIVE },
         { state: State.END },
-      ]),
-    );
-    await waitFor(() =>
-      expect(screen.queryByTestId("media-viewer-bar")).toBeNull(),
-    );
-    await act(async () =>
+      ]);
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("media-viewer-bar")).toBeNull();
+    });
+    await act(async () => {
       fireGestureHandler(getByGestureTestId("image-preview-tap"), [
         { state: State.BEGAN },
         { state: State.ACTIVE },
         { state: State.END },
-      ]),
-    );
-    await waitFor(() => expect(bar()).toBeTruthy());
+      ]);
+    });
+    await waitFor(() => {
+      expect(bar()).toBeTruthy();
+    });
 
     // Back closes the viewer and gives up its files.
     fireEvent.press(within(bar()).getByRole("button", { name: "Back" }));
-    await waitFor(() =>
-      expect(screen.queryByTestId("image-preview")).toBeNull(),
-    );
+    await waitFor(() => {
+      expect(screen.queryByTestId("image-preview")).toBeNull();
+    });
     view.unmount();
     for (const release of releases) expect(release).toHaveBeenCalledTimes(1);
   });

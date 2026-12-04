@@ -99,11 +99,11 @@ describe("offline", () => {
       </ThemeProvider>,
     );
 
-    await waitFor(() =>
+    await waitFor(() => {
       expect(screen.getByTestId("transcript-state")).toHaveTextContent(
         "Saved answer",
-      ),
-    );
+      );
+    });
     expect(mockSavedAccount.loadChat).toHaveBeenCalledWith("saved-chat");
     expect(mockSavedAccount.markOpened).toHaveBeenCalledWith("saved-chat");
     // Nothing asks the server.
@@ -168,12 +168,12 @@ describe("offline", () => {
         <MainScreen />
       </ThemeProvider>,
     );
-    await waitFor(() =>
+    await waitFor(() => {
       expect(mockSavedAccount.saveOverview).toHaveBeenCalledWith(
         [runningWorkspace],
         [savedRow],
-      ),
-    );
+      );
+    });
 
     // Open the chat online: its transcript is saved shortly after.
     fireEvent.press(screen.getByTestId("main-menu"));
@@ -182,12 +182,12 @@ describe("offline", () => {
         "saved-chat",
       ),
     );
-    await waitFor(() =>
+    await waitFor(() => {
       expect(mockController.openWorkspace).toHaveBeenCalledWith(
         runningWorkspace.id,
         "saved-chat",
-      ),
-    );
+      );
+    });
     act(() => {
       publishSnapshot({
         workspaceId: runningWorkspace.id,
@@ -206,14 +206,15 @@ describe("offline", () => {
       });
     });
     await waitFor(
-      () =>
+      () => {
         expect(mockSavedAccount.saveChat).toHaveBeenCalledWith(
           expect.objectContaining({
             session: savedSession,
             messages: [expect.objectContaining({ content: "Live answer" })],
           }),
           savedRow,
-        ),
+        );
+      },
       { timeout: 3000 },
     );
     expect(screen.getByTestId("transcript-state")).toHaveTextContent(
@@ -230,11 +231,11 @@ describe("offline", () => {
         <MainScreen />
       </ThemeProvider>,
     );
-    await waitFor(() =>
+    await waitFor(() => {
       expect(screen.getByTestId("transcript-state")).toHaveTextContent(
         "Saved answer",
-      ),
-    );
+      );
+    });
     expect(screen.getByTestId("offline-notice")).toBeTruthy();
     expect(mockSavedAccount.loadChat).toHaveBeenCalledWith("saved-chat");
 
@@ -246,17 +247,17 @@ describe("offline", () => {
         <MainScreen />
       </ThemeProvider>,
     );
-    await waitFor(() =>
+    await waitFor(() => {
       expect(mockController.openWorkspace).toHaveBeenCalledWith(
         runningWorkspace.id,
         "saved-chat",
-      ),
-    );
-    await waitFor(() =>
+      );
+    });
+    await waitFor(() => {
       expect(screen.getByTestId("transcript-state")).toHaveTextContent(
         "Live answer",
-      ),
-    );
+      );
+    });
     expect(screen.queryByTestId("offline-notice")).toBeNull();
     tree.unmount();
   });

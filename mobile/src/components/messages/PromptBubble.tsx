@@ -125,7 +125,9 @@ export function PromptBubble({
   );
   useEffect(() => {
     if (!selecting) return;
-    const end = () => setSelecting(false);
+    const end = () => {
+      setSelecting(false);
+    };
     const touchedAt: SelectionTouch = (x, y) => {
       bubble.current?.measure((_x, _y, width, height, left, top) => {
         const inside =
@@ -152,10 +154,9 @@ export function PromptBubble({
       else onEdit?.();
     } else if (action === "select") {
       // The text view only keeps its selection once the menu is gone.
-      selectTimer.current = setTimeout(
-        () => setSelecting(true),
-        MENU_DISMISS_MS,
-      );
+      selectTimer.current = setTimeout(() => {
+        setSelecting(true);
+      }, MENU_DISMISS_MS);
     } else if (action === "share" && text)
       void Share.share({ message: text }).catch(() => undefined);
   };
@@ -169,7 +170,9 @@ export function PromptBubble({
   return (
     <View
       style={styles.promptRow}
-      onLayout={(event) => setRowWidth(event.nativeEvent.layout.width)}
+      onLayout={(event) => {
+        setRowWidth(event.nativeEvent.layout.width);
+      }}
     >
       {selecting ? (
         // Out of the menu, so holding the text adjusts the selection.
@@ -179,7 +182,9 @@ export function PromptBubble({
         >
           <SelectedPrompt
             text={shown}
-            onDeselect={() => setSelecting(false)}
+            onDeselect={() => {
+              setSelecting(false);
+            }}
             testID={`chat-select-text-${messageId}`}
           />
         </View>

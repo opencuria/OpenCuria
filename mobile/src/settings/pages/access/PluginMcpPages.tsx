@@ -51,10 +51,11 @@ function variableSections(
   const title = command ? "Environment variables" : "Headers";
   const noun = command ? "Variable" : "Header";
   const rows = mcp.variables;
-  const set = (uid: string, change: (row: VariableRow) => VariableRow) =>
+  const set = (uid: string, change: (row: VariableRow) => VariableRow) => {
     onChange((current) =>
       current.map((row) => (row.uid === uid ? change(row) : row)),
     );
+  };
   const setSource = (uid: string, value: string) => {
     const credential = credentials.find((entry) => entry.id === value);
     const source: SecretSource = credential
@@ -94,20 +95,21 @@ function variableSections(
             placeholder: "Name",
             monospace: true,
             value: row.key,
-            onChange: (key) =>
+            onChange: (key) => {
               set(row.uid, (current) => ({
                 ...current,
                 key,
                 // A name that starts to look secret turns Secret on once.
                 secret: current.secret || (!current.key && looksSecret(key)),
-              })),
+              }));
+            },
           },
           {
             kind: "toggle",
             id: `variable-secret-${row.uid}`,
             label: "Secret",
             value: row.secret,
-            onChange: (secret) =>
+            onChange: (secret) => {
               set(row.uid, (current) => ({
                 ...current,
                 secret,
@@ -116,7 +118,8 @@ function variableSections(
                 credentialId: "",
                 credentialName: "",
                 ...(secret ? {} : { serviceId: "", requirementKey: "" }),
-              })),
+              }));
+            },
           },
           ...(row.secret
             ? [
@@ -125,8 +128,11 @@ function variableSections(
                   id: `variable-source-${row.uid}`,
                   label: "Comes from",
                   value: sourceLabel(row),
-                  onPress: () =>
-                    choose(row, (value) => setSource(row.uid, value)),
+                  onPress: () => {
+                    choose(row, (value) => {
+                      setSource(row.uid, value);
+                    });
+                  },
                 },
               ]
             : []),
@@ -142,8 +148,9 @@ function variableSections(
                   secure: row.secret,
                   monospace: !row.secret,
                   value: row.value,
-                  onChange: (value: string) =>
-                    set(row.uid, (current) => ({ ...current, value })),
+                  onChange: (value: string) => {
+                    set(row.uid, (current) => ({ ...current, value }));
+                  },
                 },
               ]
             : []),
@@ -153,10 +160,11 @@ function variableSections(
             title: `Remove ${row.key.trim() || noun.toLowerCase()}`,
             symbol: "minus.circle.fill",
             destructive: true,
-            onPress: () =>
+            onPress: () => {
               onChange((current) =>
                 current.filter((entry) => entry.uid !== row.uid),
-              ),
+              );
+            },
           },
         ],
       }),
@@ -172,8 +180,9 @@ function variableSections(
           id: "add-variable",
           title: command ? "Add variable" : "Add header",
           symbol: "plus",
-          onPress: () =>
-            onChange((current) => [...current, emptyVariableRow()]),
+          onPress: () => {
+            onChange((current) => [...current, emptyVariableRow()]);
+          },
         },
       ],
     },
@@ -206,10 +215,11 @@ export function PluginMcpPage({
   if (!mcp || !draft)
     return <SettingsPage title="MCP server" sections={[]} empty={REMOVED} />;
 
-  const edit = (next: Partial<PluginMcpForm>) =>
+  const edit = (next: Partial<PluginMcpForm>) => {
     update((form) =>
       updateEntry(form, "mcps", uid, (entry) => ({ ...entry, ...next })),
     );
+  };
   const problems = entryErrors(errors, mcpLabel(mcp, index));
   const oauthRequirements = draft.form.requirements.filter(
     (requirement) =>
@@ -243,7 +253,9 @@ export function PluginMcpPage({
           label: "Name",
           value: mcp.name,
           autoFocus: !mcp.id && !mcp.name,
-          onChange: (name) => edit({ name }),
+          onChange: (name) => {
+            edit({ name });
+          },
         },
         {
           kind: "segmented",
@@ -254,8 +266,9 @@ export function PluginMcpPage({
             { value: "command", label: "Command" },
             { value: "url", label: "URL" },
           ],
-          onChange: (kind) =>
-            update((form) => setMcpKind(form, uid, kind as McpKind)),
+          onChange: (kind) => {
+            update((form) => setMcpKind(form, uid, kind as McpKind));
+          },
         },
       ],
     },
@@ -270,7 +283,9 @@ export function PluginMcpPage({
               label: "Command line",
               monospace: true,
               value: mcp.commandLine,
-              onChange: (commandLine) => edit({ commandLine }),
+              onChange: (commandLine) => {
+                edit({ commandLine });
+              },
             },
           ],
         }
@@ -287,7 +302,9 @@ export function PluginMcpPage({
               label: "Server URL",
               keyboard: "url",
               value: mcp.url,
-              onChange: (url) => edit({ url }),
+              onChange: (url) => {
+                edit({ url });
+              },
             },
             {
               kind: "picker",
@@ -302,8 +319,9 @@ export function PluginMcpPage({
                   ],
                 },
               ],
-              onChange: (transport) =>
-                edit({ transport: transport as McpUrlTransport }),
+              onChange: (transport) => {
+                edit({ transport: transport as McpUrlTransport });
+              },
             },
             ...(oauthRequirements.length || mcp.authType === "oauth"
               ? [
@@ -313,7 +331,7 @@ export function PluginMcpPage({
                     label: "Sign-in",
                     value: signIn,
                     groups: [{ options: signInOptions }],
-                    onChange: (key: string) =>
+                    onChange: (key: string) => {
                       update((form) => {
                         if (!key)
                           return setMcpAuthentication(form, uid, "none");
@@ -326,7 +344,8 @@ export function PluginMcpPage({
                               key,
                               services.data ?? [],
                             );
-                      }),
+                      });
+                    },
                   },
                 ]
               : []),
@@ -335,7 +354,7 @@ export function PluginMcpPage({
     ...variableSections(
       mcp,
       credentials,
-      (row, onSelect) =>
+      (row, onSelect) => {
         navigation.choose({
           title: row.key.trim() || "Secret",
           value:
@@ -365,14 +384,16 @@ export function PluginMcpPage({
               : []),
           ],
           onSelect,
-        }),
-      (change) =>
+        });
+      },
+      (change) => {
         update((form) =>
           updateEntry(form, "mcps", uid, (entry) => ({
             ...entry,
             variables: change(entry.variables),
           })),
-        ),
+        );
+      },
     ),
     removeSection("Remove MCP server", () => {
       navigation.pop();

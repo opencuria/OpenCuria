@@ -152,8 +152,12 @@ export function RecordingBar({
   const live = phase === "recording";
   const [hint, setHint] = useState(true);
   useEffect(() => {
-    const timer = setTimeout(() => setHint(false), HINT_MS);
-    return () => clearTimeout(timer);
+    const timer = setTimeout(() => {
+      setHint(false);
+    }, HINT_MS);
+    return () => {
+      clearTimeout(timer);
+    };
   }, []);
 
   useEffect(() => {

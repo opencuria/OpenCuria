@@ -62,13 +62,14 @@ export function useQuestionDrafts(
     (
       request: HarnessQuestionRequest,
       change: (draft: QuestionDraft) => QuestionDraft,
-    ) =>
+    ) => {
       setDrafts((current) => ({
         ...current,
         [request.request_id]: change(
           current[request.request_id] ?? emptyQuestionDraft(request),
         ),
-      })),
+      }));
+    },
     [],
   );
   return { get, update };
@@ -143,7 +144,9 @@ export function QuestionSheet({
               return (
                 <View
                   key={`${request.request_id}-${index}`}
-                  onLayout={(event) => inView.onQuestionLayout(index, event)}
+                  onLayout={(event) => {
+                    inView.onQuestionLayout(index, event);
+                  }}
                   style={styles.question}
                 >
                   <View style={styles.prompt}>
@@ -177,7 +180,7 @@ export function QuestionSheet({
                             selected={picked}
                             multiple={question.multiple}
                             disabled={submitting}
-                            onPress={() =>
+                            onPress={() => {
                               drafts.update(request, (current) =>
                                 toggleQuestionOption(
                                   current,
@@ -185,8 +188,8 @@ export function QuestionSheet({
                                   index,
                                   option.label,
                                 ),
-                              )
-                            }
+                              );
+                            }}
                           />
                         </ChoiceCard>
                       );
@@ -197,7 +200,7 @@ export function QuestionSheet({
                       value={draft.custom[index] ?? ""}
                       active={isQuestionCustomActive(draft, request, index)}
                       disabled={submitting}
-                      onChangeText={(value) =>
+                      onChangeText={(value) => {
                         drafts.update(request, (current) =>
                           setQuestionCustomAnswer(
                             current,
@@ -205,9 +208,11 @@ export function QuestionSheet({
                             index,
                             value,
                           ),
-                        )
-                      }
-                      onFocus={() => inView.onFocus(index)}
+                        );
+                      }}
+                      onFocus={() => {
+                        inView.onFocus(index);
+                      }}
                       onBlur={inView.onBlur}
                     />
                   </View>
@@ -277,7 +282,9 @@ function useAnswerInView() {
     onFocus: (index: number) => {
       focused.current = index;
       // After the keyboard, which shrinks the sheet, has come up.
-      setTimeout(() => reveal(true), 300);
+      setTimeout(() => {
+        reveal(true);
+      }, 300);
     },
     onBlur: () => {
       focused.current = null;

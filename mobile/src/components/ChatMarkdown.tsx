@@ -120,7 +120,9 @@ export function ChatMarkdown({
   // Markdown file) the pictures of this text page through on their own.
   const openChatGallery = useContext(MediaGalleryContext);
   const [gallery, setGallery] = useState<MediaGallery | null>(null);
-  useEffect(() => setGallery(null), [scope]);
+  useEffect(() => {
+    setGallery(null);
+  }, [scope]);
   const openImage = useCallback(
     (image: MarkdownMedia) => {
       if (openChatGallery) openChatGallery(image, images);
@@ -281,7 +283,9 @@ export function ChatMarkdown({
             }
             resolvable={Boolean(resolveMedia)}
             active={mediaVisible}
-            onOpen={() => openImage(piece.media)}
+            onOpen={() => {
+              openImage(piece.media);
+            }}
             onRetry={() => piece.media.path && retry(piece.media.path)}
             onRequest={() => piece.media.path && request(piece.media.path)}
             onDisplayError={() =>
@@ -295,7 +299,9 @@ export function ChatMarkdown({
           gallery={gallery}
           resolveMedia={resolveMedia}
           scope={scope}
-          onClose={() => setGallery(null)}
+          onClose={() => {
+            setGallery(null);
+          }}
         />
       ) : null}
     </View>

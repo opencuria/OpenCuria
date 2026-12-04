@@ -22,8 +22,8 @@ describe("credential services", () => {
       }),
     });
     fireEvent.press(await screen.findByRole("switch", { name: "GitHub" }));
-    await waitFor(() =>
-      expect(setActive).toHaveBeenCalledWith("svc-env", false),
-    );
+    await waitFor(() => {
+      expect(setActive).toHaveBeenCalledWith("svc-env", false);
+    });
   });
 });

@@ -43,10 +43,11 @@ export function usePluginDraft(key: string): {
   );
   const set = draft.set;
   const update = useCallback(
-    (change: (form: PluginFormModel) => PluginFormModel) =>
+    (change: (form: PluginFormModel) => PluginFormModel) => {
       set((current) =>
         current ? { ...current, form: change(current.form) } : current!,
-      ),
+      );
+    },
     [set],
   );
   return { draft: draft.data, update };

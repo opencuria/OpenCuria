@@ -69,8 +69,9 @@ function SendLaterForm({
                 mode: "date",
                 value: fields.date,
                 minimumDate: today,
-                onChange: (date) =>
-                  setFields((current) => ({ ...current, date })),
+                onChange: (date) => {
+                  setFields((current) => ({ ...current, date }));
+                },
               },
               {
                 kind: "date",
@@ -78,8 +79,9 @@ function SendLaterForm({
                 label: "Time",
                 mode: "time",
                 value: fields.time,
-                onChange: (time) =>
-                  setFields((current) => ({ ...current, time })),
+                onChange: (time) => {
+                  setFields((current) => ({ ...current, time }));
+                },
               },
             ],
             footer:

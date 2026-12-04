@@ -182,7 +182,9 @@ export function TodoCard({
         accessibilityRole="button"
         accessibilityLabel={`To-dos, ${done} of ${todos.length} done`}
         accessibilityState={{ expanded: open }}
-        onPress={() => setOverride(!open)}
+        onPress={() => {
+          setOverride(!open);
+        }}
         style={styles.todoHeader}
       >
         <Text style={[styles.todoText, { color: theme.text }]}>

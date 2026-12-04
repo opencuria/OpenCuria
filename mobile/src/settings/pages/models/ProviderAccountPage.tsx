@@ -61,7 +61,9 @@ function credentialRows(
           "api-key",
           "API key",
           form.apiKey,
-          (apiKey) => edit({ apiKey }),
+          (apiKey) => {
+            edit({ apiKey });
+          },
           savedKey ?? "sk-or-…",
         ),
         {
@@ -71,7 +73,9 @@ function credentialRows(
           keyboard: "url",
           placeholder: DEFAULT_OPENROUTER_BASE_URL,
           value: form.baseUrl,
-          onChange: (baseUrl) => edit({ baseUrl }),
+          onChange: (baseUrl) => {
+            edit({ baseUrl });
+          },
         },
       ];
     case "openai-compatible":
@@ -83,13 +87,17 @@ function credentialRows(
           keyboard: "url",
           placeholder: "https://my-host:8000/v1",
           value: form.baseUrl,
-          onChange: (baseUrl) => edit({ baseUrl }),
+          onChange: (baseUrl) => {
+            edit({ baseUrl });
+          },
         },
         secret(
           "api-key",
           "API key (optional)",
           form.apiKey,
-          (apiKey) => edit({ apiKey }),
+          (apiKey) => {
+            edit({ apiKey });
+          },
           savedKey ?? "Optional API key",
         ),
         {
@@ -101,7 +109,9 @@ function credentialRows(
           monospace: true,
           lines: [3, 8],
           value: form.modelsText,
-          onChange: (modelsText) => edit({ modelsText }),
+          onChange: (modelsText) => {
+            edit({ modelsText });
+          },
         },
       ];
     case "amazon-bedrock":
@@ -115,8 +125,9 @@ function credentialRows(
             { value: "access_keys", label: "Access keys" },
             { value: "bearer", label: "Bearer token" },
           ],
-          onChange: (value) =>
-            edit({ bedrockAuthMethod: value as "access_keys" | "bearer" }),
+          onChange: (value) => {
+            edit({ bedrockAuthMethod: value as "access_keys" | "bearer" });
+          },
         },
         ...(form.bedrockAuthMethod === "bearer"
           ? [
@@ -124,7 +135,9 @@ function credentialRows(
                 "bearer-token",
                 "Bearer token",
                 form.bearerToken,
-                (bearerToken) => edit({ bearerToken }),
+                (bearerToken) => {
+                  edit({ bearerToken });
+                },
                 account ? KEEP_SECRET : "Bearer token",
               ),
             ]
@@ -135,20 +148,26 @@ function credentialRows(
                 label: "Access key ID",
                 placeholder: account ? KEEP_SECRET : "AKIA…",
                 value: form.accessKeyId,
-                onChange: (accessKeyId: string) => edit({ accessKeyId }),
+                onChange: (accessKeyId: string) => {
+                  edit({ accessKeyId });
+                },
               },
               secret(
                 "secret-access-key",
                 "Secret access key",
                 form.secretAccessKey,
-                (secretAccessKey) => edit({ secretAccessKey }),
+                (secretAccessKey) => {
+                  edit({ secretAccessKey });
+                },
                 account ? KEEP_SECRET : "Secret access key",
               ),
               secret(
                 "session-token",
                 "Session token (optional)",
                 form.sessionToken,
-                (sessionToken) => edit({ sessionToken }),
+                (sessionToken) => {
+                  edit({ sessionToken });
+                },
                 account ? KEEP_SECRET : "Session token (optional)",
               ),
             ]),
@@ -158,7 +177,9 @@ function credentialRows(
           label: "Region",
           placeholder: "us-east-1",
           value: form.region,
-          onChange: (region) => edit({ region }),
+          onChange: (region) => {
+            edit({ region });
+          },
         },
       ];
     case "claude-agent": {
@@ -174,10 +195,11 @@ function credentialRows(
             { value: "api_token", label: "API token" },
             { value: "subscription_token", label: "Subscription token" },
           ],
-          onChange: (value) =>
+          onChange: (value) => {
             edit({
               claudeAuthType: value as "api_token" | "subscription_token",
-            }),
+            });
+          },
         },
         secret(
           "claude-token",
@@ -185,7 +207,9 @@ function credentialRows(
             ? "Anthropic subscription token"
             : "Anthropic API token",
           form.claudeToken,
-          (claudeToken) => edit({ claudeToken }),
+          (claudeToken) => {
+            edit({ claudeToken });
+          },
           keep
             ? "Leave blank to keep existing token"
             : "Paste your Anthropic token",
@@ -285,7 +309,7 @@ export function ProviderAccountPage({
     return result.payload;
   };
 
-  const confirmUnshare = (body: ProviderAccountInput) =>
+  const confirmUnshare = (body: ProviderAccountInput) => {
     Alert.alert(
       "Unshare account?",
       "Unsharing transfers this account to you and immediately interrupts other members' responses using it. They will not switch to another account.",
@@ -310,6 +334,7 @@ export function ProviderAccountPage({
         },
       ],
     );
+  };
 
   const save = () => {
     const body = payload();
@@ -335,7 +360,7 @@ export function ProviderAccountPage({
     );
   };
 
-  const remove = () =>
+  const remove = () => {
     Alert.alert(
       `Delete ${account?.label ?? "account"}?`,
       "Deleting this account immediately interrupts responses using it. They will not switch to another account.",
@@ -356,6 +381,7 @@ export function ProviderAccountPage({
         },
       ],
     );
+  };
 
   const connectChatGpt = () => {
     if (!form?.label.trim()) {
@@ -369,8 +395,9 @@ export function ProviderAccountPage({
     });
   };
 
-  const edit = (next: Partial<ProviderAccountForm>) =>
+  const edit = (next: Partial<ProviderAccountForm>) => {
     setForm((current) => (current ? { ...current, ...next } : current));
+  };
   const chatgpt = provider.id === "chatgpt";
   const manageable = !account || account.can_manage;
   const shareable = isAdmin && providerAccountShareable(provider.id);
@@ -393,7 +420,9 @@ export function ProviderAccountPage({
               placeholder: "e.g. Personal or Production",
               value: form.label,
               autoFocus: !account,
-              onChange: (label) => edit({ label }),
+              onChange: (label) => {
+                edit({ label });
+              },
             },
             ...(shareable
               ? [
@@ -402,7 +431,9 @@ export function ProviderAccountPage({
                     id: "shared",
                     label: "Share with this organization",
                     value: form.shared,
-                    onChange: (shared: boolean) => edit({ shared }),
+                    onChange: (shared: boolean) => {
+                      edit({ shared });
+                    },
                   },
                 ]
               : []),

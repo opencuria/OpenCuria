@@ -74,8 +74,9 @@ export function ToastHost(): React.JSX.Element | null {
         onMoveShouldSetPanResponder: (_event, { dx, dy }) =>
           Math.abs(dy) > 4 && Math.abs(dy) > Math.abs(dx),
         // Up follows the finger; down resists.
-        onPanResponderMove: (_event, { dy }) =>
-          drag.setValue(dy < 0 ? dy : dy * 0.15),
+        onPanResponderMove: (_event, { dy }) => {
+          drag.setValue(dy < 0 ? dy : dy * 0.15);
+        },
         onPanResponderRelease: (_event, { dx, dy, vy }) => {
           const tap = Math.abs(dx) < 6 && Math.abs(dy) < 6;
           if (tap || dy < -18 || vy < -0.35) dismissToast(id);
@@ -87,7 +88,9 @@ export function ToastHost(): React.JSX.Element | null {
               useNativeDriver: true,
             }).start();
         },
-        onPanResponderTerminate: () => drag.setValue(0),
+        onPanResponderTerminate: () => {
+          drag.setValue(0);
+        },
       }),
     [drag, id],
   );
@@ -106,7 +109,9 @@ export function ToastHost(): React.JSX.Element | null {
           .join(", ")}
         accessibilityHint="Dismisses the message"
         accessibilityActions={[{ name: "activate" }]}
-        onAccessibilityAction={() => dismissToast(shown.id)}
+        onAccessibilityAction={() => {
+          dismissToast(shown.id);
+        }}
         testID="toast"
         style={[
           styles.toast,

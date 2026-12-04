@@ -139,7 +139,9 @@ export function PickerRow({
     <DropdownMenu
       expanded={open}
       color={theme.raised}
-      onDismissRequest={() => setOpen(false)}
+      onDismissRequest={() => {
+        setOpen(false);
+      }}
       modifiers={[fillMaxWidth()]}
     >
       <DropdownMenu.Trigger>
@@ -151,7 +153,13 @@ export function PickerRow({
             semantics({
               contentDescription: `${row.label}, ${selected?.label ?? ""}`,
             }),
-            ...(row.disabled ? [] : [clickable(() => setOpen(true))]),
+            ...(row.disabled
+              ? []
+              : [
+                  clickable(() => {
+                    setOpen(true);
+                  }),
+                ]),
           ]}
         >
           {row.symbol ? (
@@ -340,7 +348,9 @@ export function WeekdaysRow({
                   : [
                       toggleable(
                         on,
-                        () => row.onChange(toggleWeekday(row.value, day.value)),
+                        () => {
+                          row.onChange(toggleWeekday(row.value, day.value));
+                        },
                         { role: "checkbox" },
                       ),
                     ]),
@@ -380,7 +390,9 @@ export function DateRow({
   const { theme } = useTheme();
   const [open, setOpen] = useState(false);
   const shown = formatWallClock(row.mode, row.value);
-  const close = () => setOpen(false);
+  const close = () => {
+    setOpen(false);
+  };
   return (
     <>
       <ListItem
@@ -389,7 +401,13 @@ export function DateRow({
           fillMaxWidth(),
           composeTestID(row.testID ?? row.id),
           semantics({ contentDescription: `${row.label}, ${shown}` }),
-          ...(row.disabled ? [] : [clickable(() => setOpen(true))]),
+          ...(row.disabled
+            ? []
+            : [
+                clickable(() => {
+                  setOpen(true);
+                }),
+              ]),
         ]}
       >
         <ListItem.HeadlineContent>

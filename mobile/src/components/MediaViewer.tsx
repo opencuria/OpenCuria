@@ -335,7 +335,9 @@ export function MediaViewer({
     [original, shownRect, surface],
   );
   const pointed = useCallback<PointerOverlayEvent>(
-    (event, x, y) => pointAt(event, x, y, "point"),
+    (event, x, y) => {
+      pointAt(event, x, y, "point");
+    },
     [pointAt],
   );
   /** A tap on the picture (Use) marks a spot; it also toggles the bars. */
@@ -344,10 +346,9 @@ export function MediaViewer({
     pointAt("down", x, y, "use");
     pointAt("up", x, y, "use");
   };
-  const tapped = useCallback(
-    (x: number, y: number) => tapRef.current(x, y),
-    [],
-  );
+  const tapped = useCallback((x: number, y: number) => {
+    tapRef.current(x, y);
+  }, []);
 
   // The system fades the modal in and out; a swipe fades it away itself.
   const close = useCallback(() => {
@@ -355,7 +356,9 @@ export function MediaViewer({
     closing.current = true;
     onClose();
   }, [onClose]);
-  const toggleChrome = useCallback(() => setChrome((shown) => !shown), []);
+  const toggleChrome = useCallback(() => {
+    setChrome((shown) => !shown);
+  }, []);
   const show = useCallback(
     (position: number) => {
       if (position >= 0 && position < count) setIndex(position);
@@ -576,9 +579,9 @@ export function MediaViewer({
                         width={size.width}
                         height={size.height}
                         zoom={zoom}
-                        onSize={(naturalWidth, naturalHeight) =>
-                          rememberSize(key, naturalWidth, naturalHeight)
-                        }
+                        onSize={(naturalWidth, naturalHeight) => {
+                          rememberSize(key, naturalWidth, naturalHeight);
+                        }}
                         onRetry={() => item.path && retry(item.path)}
                         onDisplayError={() =>
                           item.path && reportDisplayError(item.path)

@@ -59,7 +59,9 @@ export function RunnersPage(): React.JSX.Element {
               symbol: "server.rack",
               tile: true,
               status: runner.status === "online" ? "positive" : "neutral",
-              onPress: () => navigation.push(route("runner", runner.id)),
+              onPress: () => {
+                navigation.push(route("runner", runner.id));
+              },
             };
           }),
         },
@@ -69,7 +71,9 @@ export function RunnersPage(): React.JSX.Element {
   const register = {
     title: "Register runner",
     symbol: "plus" as const,
-    onPress: () => navigation.push("runner-new"),
+    onPress: () => {
+      navigation.push("runner-new");
+    },
   };
 
   return (

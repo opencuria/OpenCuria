@@ -90,8 +90,9 @@ export function WorkspacePolicyPage(): React.JSX.Element {
     },
   );
 
-  const edit = (next: Partial<PolicyForm>) =>
+  const edit = (next: Partial<PolicyForm>) => {
     setForm((current) => (current ? { ...current, ...next } : current));
+  };
   const name = policy.data?.name ?? organization?.name;
   const timeoutRows: NativeFormRow[] =
     form?.stopInactive && form
@@ -126,7 +127,9 @@ export function WorkspacePolicyPage(): React.JSX.Element {
                   placeholder: "Minutes (1–10080)",
                   keyboard: "number" as const,
                   value: form.minutes,
-                  onChange: (value: string) => edit({ minutes: value }),
+                  onChange: (value: string) => {
+                    edit({ minutes: value });
+                  },
                 },
               ]
             : []),
@@ -155,7 +158,9 @@ export function WorkspacePolicyPage(): React.JSX.Element {
                   : undefined
                 : "Inactive workspaces keep running until someone stops them.",
               value: form.stopInactive,
-              onChange: (value) => edit({ stopInactive: value }),
+              onChange: (value) => {
+                edit({ stopInactive: value });
+              },
             },
             ...timeoutRows,
           ],
@@ -175,7 +180,9 @@ export function WorkspacePolicyPage(): React.JSX.Element {
               max: 20,
               step: 1,
               format: (value) => String(value),
-              onChange: (value) => edit({ versions: value }),
+              onChange: (value) => {
+                edit({ versions: value });
+              },
             },
           ],
         },

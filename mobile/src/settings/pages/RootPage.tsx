@@ -51,7 +51,7 @@ export function RootPage(): React.JSX.Element {
     .filter(Boolean)
     .join(" ");
 
-  const signOut = () =>
+  const signOut = () => {
     Alert.alert(
       "Sign out?",
       "Your secure sign-in token will be removed from this device.",
@@ -60,6 +60,7 @@ export function RootPage(): React.JSX.Element {
         { text: "Sign out", style: "destructive", onPress: settings.signOut },
       ],
     );
+  };
 
   const profile: NativeFormSection = {
     id: "profile",
@@ -87,7 +88,9 @@ export function RootPage(): React.JSX.Element {
         ],
       },
     ],
-    onChange: (value) => setMode(value as ThemeMode),
+    onChange: (value) => {
+      setMode(value as ThemeMode);
+    },
   } satisfies NativeFormSection["rows"][number];
   const account: NativeFormSection = {
     id: "account",

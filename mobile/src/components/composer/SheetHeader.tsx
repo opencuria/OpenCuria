@@ -13,7 +13,9 @@ import { useTheme } from "../../ui/theme";
 /** Pages through requests of one kind; resets when the first request changes. */
 export function usePage(firstId: string | undefined, total: number) {
   const [page, setPage] = useState(0);
-  useEffect(() => setPage(0), [firstId]);
+  useEffect(() => {
+    setPage(0);
+  }, [firstId]);
   return [Math.min(page, Math.max(total - 1, 0)), setPage] as const;
 }
 
@@ -72,7 +74,9 @@ export function SheetHeader({
             label={`Previous ${noun}`}
             size={40}
             disabled={busy || page === 0}
-            onPress={() => onPage(Math.max(0, page - 1))}
+            onPress={() => {
+              onPage(Math.max(0, page - 1));
+            }}
             testID={`composer-${noun}-previous`}
           />
           <Text style={[styles.pageLabel, { color: theme.mutedText }]}>
@@ -84,7 +88,9 @@ export function SheetHeader({
             label={`Next ${noun}`}
             size={40}
             disabled={busy || page >= total - 1}
-            onPress={() => onPage(Math.min(total - 1, page + 1))}
+            onPress={() => {
+              onPage(Math.min(total - 1, page + 1));
+            }}
             testID={`composer-${noun}-next`}
           />
         </>

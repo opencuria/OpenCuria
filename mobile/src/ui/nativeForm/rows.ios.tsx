@@ -353,7 +353,9 @@ export function WeekdaysRow({
             <Button
               key={day.value}
               testID={`${row.testID ?? row.id}-${day.value}`}
-              onPress={() => row.onChange(toggleWeekday(row.value, day.value))}
+              onPress={() => {
+                row.onChange(toggleWeekday(row.value, day.value));
+              }}
               // Plain buttons keep each toggle its own tap target in a row.
               modifiers={[
                 buttonStyle("plain"),

@@ -204,24 +204,26 @@ export function ChatMessages({
     const frame = requestAnimationFrame(() => {
       void listRef.current?.scrollToEnd({ animated: true });
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+    };
   }, [editingMessageId]);
   // A tapped picture opens in a gallery of every picture in the chat, read
   // from the messages so it also reaches rows that are not rendered.
   const orderedRef = useRef(ordered);
   orderedRef.current = ordered;
   const [gallery, setGallery] = useState<MediaGallery | null>(null);
-  const openGallery = useCallback<OpenMediaGallery>(
-    (media, siblings) =>
-      setGallery(galleryFor(media, chatImages(orderedRef.current), siblings)),
-    [],
-  );
+  const openGallery = useCallback<OpenMediaGallery>((media, siblings) => {
+    setGallery(galleryFor(media, chatImages(orderedRef.current), siblings));
+  }, []);
   const viewer = gallery ? (
     <MediaViewer
       gallery={gallery}
       resolveMedia={resolveMedia}
       scope={String(mediaScopeKey ?? "")}
-      onClose={() => setGallery(null)}
+      onClose={() => {
+        setGallery(null);
+      }}
     />
   ) : null;
   // `todos` is a fresh clone per snapshot; its content decides the to-do card.
@@ -298,7 +300,9 @@ export function ChatMessages({
   // A list mounting with its first rows hides them until they are placed.
   const [listReady, setListReady] = useState(false);
   if (!hasMessages && listReady) setListReady(false);
-  const onListReady = useCallback(() => setListReady(true), []);
+  const onListReady = useCallback(() => {
+    setListReady(true);
+  }, []);
   /**
    * The pull arms at the end with a little slack: the list's own flag is
    * exact to a point, while insets and fractional offsets keep a resting list

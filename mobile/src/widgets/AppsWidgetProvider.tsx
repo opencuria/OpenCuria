@@ -61,7 +61,9 @@ export function AppsWidgetProvider({
   const [link, setLink] = useState<AppLink | null>(null);
 
   useEffect(() => widgetSync().start(), []);
-  useEffect(() => widgetSync().setScope(scope), [scope]);
+  useEffect(() => {
+    widgetSync().setScope(scope);
+  }, [scope]);
 
   useEffect(() => {
     const receive = (url: string | null) => {
@@ -75,10 +77,12 @@ export function AppsWidgetProvider({
     // a recreated activity can still report its predecessor's intent to
     // React Native's `getInitialURL`.
     receive(Linking.getLinkingURL());
-    const subscription = Linking.addEventListener("url", ({ url }) =>
-      receive(url),
-    );
-    return () => subscription.remove();
+    const subscription = Linking.addEventListener("url", ({ url }) => {
+      receive(url);
+    });
+    return () => {
+      subscription.remove();
+    };
   }, []);
 
   useEffect(() => {
@@ -104,10 +108,9 @@ export function AppsWidgetProvider({
     if (link?.kind === "apps") void closeOpenApp().catch(() => undefined);
   }, [link]);
 
-  const consumeAppsRequest = useCallback(
-    () => setLink((current) => (current?.kind === "apps" ? null : current)),
-    [],
-  );
+  const consumeAppsRequest = useCallback(() => {
+    setLink((current) => (current?.kind === "apps" ? null : current));
+  }, []);
   const value = useMemo(
     () => ({ appsRequested: link?.kind === "apps", consumeAppsRequest }),
     [link, consumeAppsRequest],

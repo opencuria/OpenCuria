@@ -28,7 +28,7 @@ export function CapturedImagesPage(): React.JSX.Element {
   const capturable = workspaces.filter(
     (workspace) => getWorkspaceActionAvailability(workspace).capture,
   );
-  const capture = () =>
+  const capture = () => {
     navigation.choose({
       title: "Capture workspace",
       value: "",
@@ -51,7 +51,9 @@ export function CapturedImagesPage(): React.JSX.Element {
         navigation.present(
           <CaptureOverlay
             workspace={workspace}
-            onClose={() => navigation.present(null)}
+            onClose={() => {
+              navigation.present(null);
+            }}
             onCaptured={async () => {
               navigation.present(null);
               showToast({
@@ -65,6 +67,7 @@ export function CapturedImagesPage(): React.JSX.Element {
         );
       },
     });
+  };
 
   const sections: NativeFormSection[] = images.data?.length
     ? [
@@ -85,7 +88,9 @@ export function CapturedImagesPage(): React.JSX.Element {
             busy: image.versions.some(
               (version) => version.status === "capturing",
             ),
-            onPress: () => navigation.push(route("captured-image", image.id)),
+            onPress: () => {
+              navigation.push(route("captured-image", image.id));
+            },
           })),
         },
       ]

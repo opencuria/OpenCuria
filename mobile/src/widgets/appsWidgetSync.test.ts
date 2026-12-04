@@ -113,7 +113,9 @@ describe("AppsWidgetSync", () => {
     installer.installed.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          release = () => resolve([...installer.apps]);
+          release = () => {
+            resolve([...installer.apps]);
+          };
         }),
     );
     sync.setScope(SCOPE);

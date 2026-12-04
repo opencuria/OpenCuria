@@ -50,11 +50,13 @@ export function CapturedImagePage({
   const latest = image.versions.find(
     (version) => version.id === image.latest_id,
   );
-  const newWorkspace = () =>
+  const newWorkspace = () => {
     navigation.present(
       <CreateWorkspaceOverlay
         imageValue={`captured:${latest!.id}`}
-        onClose={() => navigation.present(null)}
+        onClose={() => {
+          navigation.present(null);
+        }}
         onCreated={async () => {
           navigation.present(null);
           showToast({
@@ -66,6 +68,7 @@ export function CapturedImagePage({
         }}
       />,
     );
+  };
 
   const sections: NativeFormSection[] = [
     {
@@ -136,7 +139,9 @@ export function CapturedImagePage({
                 },
               ]
             : undefined,
-          onAction: () => navigation.push(target),
+          onAction: () => {
+            navigation.push(target);
+          },
         };
       }),
     },
@@ -149,13 +154,14 @@ export function CapturedImagePage({
           title: "Delete image",
           symbol: "trash",
           destructive: true,
-          onPress: () =>
+          onPress: () => {
             navigation.push(
               deletionRoute(
                 { target_type: "captured_image", target_id: image.id },
                 image.name,
               ),
-            ),
+            );
+          },
         },
       ],
     },

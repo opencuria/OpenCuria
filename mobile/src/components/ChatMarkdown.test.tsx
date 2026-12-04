@@ -75,7 +75,9 @@ function StreamingFixture({
       <ChatMarkdown markdown={markdown} streaming resolveMedia={resolver} />
       <Pressable
         testID="append-stream-token"
-        onPress={() => setMarkdown((current) => `${current} token`)}
+        onPress={() => {
+          setMarkdown((current) => `${current} token`);
+        }}
       >
         <Text>Append token</Text>
       </Pressable>
@@ -103,7 +105,9 @@ describe("ChatMarkdown media handling", () => {
     const update = screen.getByTestId("append-stream-token");
 
     for (let index = 0; index < 20; index += 1) fireEvent.press(update);
-    await waitFor(() => expect(resolver).toHaveBeenCalledTimes(1));
+    await waitFor(() => {
+      expect(resolver).toHaveBeenCalledTimes(1);
+    });
 
     await act(async () => {
       resolveImage("file:///private/image.png");

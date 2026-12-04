@@ -51,7 +51,9 @@ export function NativeMenu({
       title={label}
       themeVariant={theme.scheme}
       shouldOpenOnLongPress={longPress}
-      onPressAction={({ nativeEvent }) => onSelect(nativeEvent.event)}
+      onPressAction={({ nativeEvent }) => {
+        onSelect(nativeEvent.event);
+      }}
       actions={actions.map(
         ({ id, title, subtitle, symbol, destructive, disabled, selected }) => ({
           id,

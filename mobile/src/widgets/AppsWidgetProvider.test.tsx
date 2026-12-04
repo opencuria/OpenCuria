@@ -60,7 +60,9 @@ const session = {
   userId: 7,
 };
 const SCOPE = appScope("https://curia.test", "org", 7);
-const sendUrl = (url: string) => mockSendUrl(url);
+const sendUrl = (url: string) => {
+  mockSendUrl(url);
+};
 
 function Requests() {
   const { appsRequested, consumeAppsRequest } = useAppsWidgetRequests();
@@ -90,11 +92,13 @@ beforeEach(() => {
 describe("AppsWidgetProvider", () => {
   it("opens the app a widget tile links to", async () => {
     renderProvider();
-    act(() => sendUrl("opencuria:///?app=notes"));
+    act(() => {
+      sendUrl("opencuria:///?app=notes");
+    });
 
-    await waitFor(() =>
-      expect(mockOpenApp).toHaveBeenCalledWith(client, SCOPE, "notes"),
-    );
+    await waitFor(() => {
+      expect(mockOpenApp).toHaveBeenCalledWith(client, SCOPE, "notes");
+    });
     expect(mockToast).not.toHaveBeenCalled();
   });
 
@@ -112,9 +116,9 @@ describe("AppsWidgetProvider", () => {
       </AppsWidgetProvider>,
     );
 
-    await waitFor(() =>
-      expect(mockOpenApp).toHaveBeenCalledWith(client, SCOPE, "notes"),
-    );
+    await waitFor(() => {
+      expect(mockOpenApp).toHaveBeenCalledWith(client, SCOPE, "notes");
+    });
     expect(mockOpenApp).toHaveBeenCalledTimes(1);
   });
 
@@ -122,7 +126,9 @@ describe("AppsWidgetProvider", () => {
     renderProvider();
     expect(screen.getByTestId("apps-requested")).toHaveTextContent("no");
 
-    act(() => sendUrl("opencuria:///?apps"));
+    act(() => {
+      sendUrl("opencuria:///?apps");
+    });
 
     expect(screen.getByTestId("apps-requested")).toHaveTextContent("yes");
     expect(mockCloseOpenApp).toHaveBeenCalledTimes(1);
@@ -132,7 +138,9 @@ describe("AppsWidgetProvider", () => {
   it("opens a link once, even when OpenCuria mounts again", async () => {
     mockLinkingUrl = "opencuria:///?app=notes";
     const first = renderProvider();
-    await waitFor(() => expect(mockOpenApp).toHaveBeenCalledTimes(1));
+    await waitFor(() => {
+      expect(mockOpenApp).toHaveBeenCalledTimes(1);
+    });
     first.unmount();
 
     renderProvider();

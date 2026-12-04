@@ -93,8 +93,9 @@ export function ProvidersPage(): React.JSX.Element {
   );
 
   const catalog = native.data ?? [];
-  const edit = (next: Partial<DefaultsForm>) =>
+  const edit = (next: Partial<DefaultsForm>) => {
     setForm((current) => (current ? { ...current, ...next } : current));
+  };
   const all = accounts.data ?? [];
   const connected = all.some(
     (account) => account.is_active && account.connected,
@@ -136,7 +137,7 @@ export function ProvidersPage(): React.JSX.Element {
           id,
           label,
           value: modelLabel(options, value, none),
-          onPress: () =>
+          onPress: () => {
             navigation.choose(
               modelChoice({
                 title: label,
@@ -145,7 +146,8 @@ export function ProvidersPage(): React.JSX.Element {
                 onSelect,
                 none,
               }),
-            ),
+            );
+          },
         }
       : {
           kind: "text",
@@ -206,8 +208,9 @@ export function ProvidersPage(): React.JSX.Element {
                     label: "Effort",
                     value: form.small_effort,
                     groups: effortGroups(small),
-                    onChange: (effort: string) =>
-                      edit({ small_effort: effort }),
+                    onChange: (effort: string) => {
+                      edit({ small_effort: effort });
+                    },
                   },
                 ]
               : []),
@@ -232,7 +235,9 @@ export function ProvidersPage(): React.JSX.Element {
               "Speech recognition",
               form.speech_model,
               "Automatic",
-              (model) => edit({ speech_model: model }),
+              (model) => {
+                edit({ speech_model: model });
+              },
               (voice.data?.models ?? []).map((model) => ({
                 ...model,
                 provider: model.id.split("/")[0] ?? "",
@@ -248,7 +253,9 @@ export function ProvidersPage(): React.JSX.Element {
               "Text cleanup",
               form.voice_cleanup_model,
               "Small model / Build default",
-              (model) => edit({ voice_cleanup_model: model }),
+              (model) => {
+                edit({ voice_cleanup_model: model });
+              },
             ),
           ],
         },

@@ -73,7 +73,9 @@ export function LoginScreen(): React.JSX.Element {
     const shown = KeyboardEvents.addListener("keyboardDidShow", () =>
       scroll.current?.scrollToEnd({ animated: true }),
     );
-    return () => shown.remove();
+    return () => {
+      shown.remove();
+    };
   }, []);
 
   // A rejected sign-in shakes the fields, like a wrong passcode, and brings
@@ -249,7 +251,9 @@ export function LoginScreen(): React.JSX.Element {
                       trailingAction={{
                         symbol: showPassword ? "eye.slash" : "eye",
                         label: showPassword ? "Hide password" : "Show password",
-                        onPress: () => setShowPassword((visible) => !visible),
+                        onPress: () => {
+                          setShowPassword((visible) => !visible);
+                        },
                         testID: "login-password-toggle",
                       }}
                     />

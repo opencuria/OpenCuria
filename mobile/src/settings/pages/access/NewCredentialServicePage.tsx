@@ -26,8 +26,9 @@ export function NewCredentialServicePage(): React.JSX.Element {
   const [form, setForm] = useState<CredentialServiceForm>(emptyServiceForm);
   const [busy, setBusy] = useState(false);
   const errors = validateServiceForm(form);
-  const edit = (next: Partial<CredentialServiceForm>) =>
+  const edit = (next: Partial<CredentialServiceForm>) => {
     setForm((current) => ({ ...current, ...next }));
+  };
 
   const create = async () => {
     if (!isServiceFormValid(form)) return;
@@ -66,8 +67,9 @@ export function NewCredentialServicePage(): React.JSX.Element {
               placeholder: "GITHUB_TOKEN",
               monospace: true,
               value: form.envVarName,
-              onChange: (envVarName) =>
-                edit({ envVarName: envVarName.toUpperCase() }),
+              onChange: (envVarName) => {
+                edit({ envVarName: envVarName.toUpperCase() });
+              },
             },
           ],
         }
@@ -84,7 +86,9 @@ export function NewCredentialServicePage(): React.JSX.Element {
                 placeholder: "~/.config/auth.json",
                 monospace: true,
                 value: form.targetPath,
-                onChange: (targetPath) => edit({ targetPath }),
+                onChange: (targetPath) => {
+                  edit({ targetPath });
+                },
               },
             ],
           }
@@ -103,7 +107,9 @@ export function NewCredentialServicePage(): React.JSX.Element {
                   placeholder: "https://mcp.example.com/mcp",
                   keyboard: "url",
                   value: form.oauthServerUrl,
-                  onChange: (oauthServerUrl) => edit({ oauthServerUrl }),
+                  onChange: (oauthServerUrl) => {
+                    edit({ oauthServerUrl });
+                  },
                 },
               ],
             }
@@ -126,7 +132,9 @@ export function NewCredentialServicePage(): React.JSX.Element {
           placeholder: "GitHub Enterprise",
           value: form.name,
           autoFocus: true,
-          onChange: (name) => edit({ name }),
+          onChange: (name) => {
+            edit({ name });
+          },
         },
         {
           kind: "picker",
@@ -134,7 +142,9 @@ export function NewCredentialServicePage(): React.JSX.Element {
           label: "Type",
           value: form.type,
           groups: [{ options: SERVICE_TYPES }],
-          onChange: (type) => edit({ type: type as CredentialServiceType }),
+          onChange: (type) => {
+            edit({ type: type as CredentialServiceType });
+          },
         },
       ],
     },
@@ -149,7 +159,9 @@ export function NewCredentialServicePage(): React.JSX.Element {
           label: "Label (optional)",
           placeholder: "API token",
           value: form.label,
-          onChange: (label) => edit({ label }),
+          onChange: (label) => {
+            edit({ label });
+          },
         },
         {
           kind: "text",
@@ -160,7 +172,9 @@ export function NewCredentialServicePage(): React.JSX.Element {
           multiline: true,
           prose: true,
           lines: [2, 4],
-          onChange: (description) => edit({ description }),
+          onChange: (description) => {
+            edit({ description });
+          },
         },
       ],
     },
