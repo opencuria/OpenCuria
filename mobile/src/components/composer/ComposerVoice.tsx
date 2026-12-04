@@ -231,6 +231,121 @@ function clipStatusText(status: VoiceClipStatus): string {
   }
 }
 
+type ClipStatus = ComposerVoiceClip["status"];
+
+function ClipIcon({ status }: { status: ClipStatus }): React.JSX.Element {
+  const { theme } = useTheme();
+  const working = status.kind === "queued" || status.kind === "transcribing";
+  return (
+    <View style={[styles.clipIcon, { backgroundColor: theme.controlFill }]}>
+      {working ? (
+        <ActivityIndicator size="small" color={theme.mutedText} />
+      ) : status.kind === "failed" ? (
+        <CircleAlert size={17} color={theme.danger} />
+      ) : (
+        <CloudOff size={17} color={theme.mutedText} />
+      )}
+    </View>
+  );
+}
+
+/** "Recording · 0:12" and what happens to it. */
+function ClipText({ clip }: { clip: ComposerVoiceClip }): React.JSX.Element {
+  const { theme } = useTheme();
+  const { status } = clip;
+  const duration = formatVoiceDuration(clip.durationMs);
+  return (
+    <View
+      style={styles.clipText}
+      accessible
+      accessibilityRole="text"
+      accessibilityLabel={`Voice recording, ${duration}. ${clipStatusText(status)}`}
+    >
+      <View style={styles.clipTitleRow}>
+        <Text
+          numberOfLines={1}
+          style={[styles.clipTitle, styles.clipName, { color: theme.text }]}
+        >
+          Recording
+        </Text>
+        {/* The length always shows; only the name gives way. */}
+        <Text style={[styles.clipTitle, { color: theme.text }]}>
+          {` · ${duration}`}
+        </Text>
+      </View>
+      <Text
+        testID={`voice-clip-status-${clip.id}`}
+        numberOfLines={2}
+        style={[
+          styles.clipStatus,
+          { color: status.kind === "failed" ? theme.danger : theme.mutedText },
+        ]}
+      >
+        {clipStatusText(status)}
+      </Text>
+    </View>
+  );
+}
+
+/** Asks before discarding a recording whose text has not arrived. */
+function confirmDiscard(discard: () => void): void {
+  Alert.alert(
+    "Discard recording?",
+    "Its text has not reached your message yet.",
+    [
+      { text: "Keep", style: "cancel" },
+      { text: "Discard", style: "destructive", onPress: discard },
+    ],
+  );
+}
+
+function VoiceClipRow({
+  clip,
+  onRetry,
+  onDiscard,
+}: {
+  clip: ComposerVoiceClip;
+  onRetry: (id: string) => void;
+  onDiscard: (id: string) => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const { status } = clip;
+  const retryable = status.kind === "failed" || status.kind === "waiting";
+  return (
+    <View
+      testID={`voice-clip-${clip.id}`}
+      style={[styles.clip, { backgroundColor: theme.controlFill }]}
+    >
+      <ClipIcon status={status} />
+      <ClipText clip={clip} />
+      {retryable ? (
+        <IconButton
+          symbol="arrow.clockwise"
+          icon={<RotateCcw size={18} color={theme.mutedText} />}
+          label="Try again"
+          tone="quiet"
+          onPress={() => {
+            onRetry(clip.id);
+          }}
+          testID={`voice-clip-retry-${clip.id}`}
+        />
+      ) : null}
+      <IconButton
+        symbol="xmark"
+        icon={<X size={18} color={theme.mutedText} />}
+        label="Discard recording"
+        tone="quiet"
+        onPress={() => {
+          confirmDiscard(() => {
+            onDiscard(clip.id);
+          });
+        }}
+        testID={`voice-clip-discard-${clip.id}`}
+      />
+    </View>
+  );
+}
+
 /**
  * Recordings of this chat that wait for their text, above the editor like
  * attachments. They are saved on the device, so nothing is lost offline.
@@ -244,102 +359,16 @@ export function VoiceClipRows({
   onRetry: (id: string) => void;
   onDiscard: (id: string) => void;
 }): React.JSX.Element {
-  const { theme } = useTheme();
   return (
     <View style={styles.clips}>
-      {clips.map((clip) => {
-        const { status } = clip;
-        const failed = status.kind === "failed";
-        const working =
-          status.kind === "queued" || status.kind === "transcribing";
-        return (
-          <View
-            key={clip.id}
-            testID={`voice-clip-${clip.id}`}
-            style={[styles.clip, { backgroundColor: theme.controlFill }]}
-          >
-            <View
-              style={[styles.clipIcon, { backgroundColor: theme.controlFill }]}
-            >
-              {working ? (
-                <ActivityIndicator size="small" color={theme.mutedText} />
-              ) : failed ? (
-                <CircleAlert size={17} color={theme.danger} />
-              ) : (
-                <CloudOff size={17} color={theme.mutedText} />
-              )}
-            </View>
-            <View
-              style={styles.clipText}
-              accessible
-              accessibilityRole="text"
-              accessibilityLabel={`Voice recording, ${formatVoiceDuration(clip.durationMs)}. ${clipStatusText(status)}`}
-            >
-              <View style={styles.clipTitleRow}>
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.clipTitle,
-                    styles.clipName,
-                    { color: theme.text },
-                  ]}
-                >
-                  Recording
-                </Text>
-                {/* The length always shows; only the name gives way. */}
-                <Text style={[styles.clipTitle, { color: theme.text }]}>
-                  {` · ${formatVoiceDuration(clip.durationMs)}`}
-                </Text>
-              </View>
-              <Text
-                testID={`voice-clip-status-${clip.id}`}
-                numberOfLines={2}
-                style={[
-                  styles.clipStatus,
-                  { color: failed ? theme.danger : theme.mutedText },
-                ]}
-              >
-                {clipStatusText(status)}
-              </Text>
-            </View>
-            {failed || status.kind === "waiting" ? (
-              <IconButton
-                symbol="arrow.clockwise"
-                icon={<RotateCcw size={18} color={theme.mutedText} />}
-                label="Try again"
-                tone="quiet"
-                onPress={() => {
-                  onRetry(clip.id);
-                }}
-                testID={`voice-clip-retry-${clip.id}`}
-              />
-            ) : null}
-            <IconButton
-              symbol="xmark"
-              icon={<X size={18} color={theme.mutedText} />}
-              label="Discard recording"
-              tone="quiet"
-              onPress={() => {
-                Alert.alert(
-                  "Discard recording?",
-                  "Its text has not reached your message yet.",
-                  [
-                    { text: "Keep", style: "cancel" },
-                    {
-                      text: "Discard",
-                      style: "destructive",
-                      onPress: () => {
-                        onDiscard(clip.id);
-                      },
-                    },
-                  ],
-                );
-              }}
-              testID={`voice-clip-discard-${clip.id}`}
-            />
-          </View>
-        );
-      })}
+      {clips.map((clip) => (
+        <VoiceClipRow
+          key={clip.id}
+          clip={clip}
+          onRetry={onRetry}
+          onDiscard={onDiscard}
+        />
+      ))}
     </View>
   );
 }

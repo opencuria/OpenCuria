@@ -21,7 +21,7 @@ import type {
   HarnessSteer,
 } from "@opencuria/chat-core/harness";
 import { formatSendTime } from "@opencuria/chat-core/sendLater";
-import { NativeMenu } from "../../ui/NativeMenu";
+import { NativeMenu, type NativeMenuAction } from "../../ui/NativeMenu";
 import { IconButton } from "../../ui/controls";
 import { useTheme } from "../../ui/theme";
 
@@ -92,6 +92,50 @@ export function QueueSheet({
   );
 }
 
+function scheduledCaption(message: HarnessScheduledMessage): string {
+  const when = formatSendTime(message.send_at);
+  if (message.status === "sending") return "Sending…";
+  return message.status === "failed"
+    ? `Not sent · ${message.error || when}`
+    : when;
+}
+
+function ScheduledIcon({
+  status,
+}: {
+  status: HarnessScheduledMessage["status"];
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  if (status === "sending")
+    return <ActivityIndicator size="small" color={theme.mutedText} />;
+  return status === "failed" ? (
+    <CircleAlert size={17} color={theme.danger} />
+  ) : (
+    <CalendarClock size={17} color={theme.mutedText} />
+  );
+}
+
+/** Send now (or try again), change the time, edit or delete a message. */
+function scheduledActions(
+  message: HarnessScheduledMessage,
+  queue: ComposerQueue,
+  timeChangeable: boolean,
+): NativeMenuAction[] {
+  return [
+    {
+      id: "send",
+      title: message.status === "failed" ? "Try again now" : "Send now",
+      symbol: "paperplane",
+      disabled: queue.canSendNow === false,
+    },
+    ...(timeChangeable
+      ? [{ id: "time", title: "Change time", symbol: "clock" }]
+      : []),
+    { id: "edit", title: "Edit", symbol: "pencil" },
+    { id: "delete", title: "Delete", symbol: "trash", destructive: true },
+  ];
+}
+
 function ScheduledRow({
   message,
   queue,
@@ -104,22 +148,10 @@ function ScheduledRow({
   const { theme } = useTheme();
   const sending = message.status === "sending";
   const failed = message.status === "failed";
-  const when = formatSendTime(message.send_at);
-  const caption = sending
-    ? "Sending…"
-    : failed
-      ? `Not sent · ${message.error || when}`
-      : when;
-  const icon = sending ? (
-    <ActivityIndicator size="small" color={theme.mutedText} />
-  ) : failed ? (
-    <CircleAlert size={17} color={theme.danger} />
-  ) : (
-    <CalendarClock size={17} color={theme.mutedText} />
-  );
+  const caption = scheduledCaption(message);
   const content = (
     <View testID="composer-scheduled-row" style={styles.queueRow}>
-      {icon}
+      <ScheduledIcon status={message.status} />
       <QueueText
         caption={caption}
         captionColor={failed ? theme.danger : undefined}
@@ -133,29 +165,22 @@ function ScheduledRow({
     </View>
   );
   if (sending) return content;
+  const handlers: Record<string, () => void> = {
+    send: () => void settle(() => queue.onSendNow(message.id)),
+    time: () => onChangeTime?.(message),
+    edit: () => void settle(() => queue.onEdit(message.id)),
+    delete: () => void settle(() => queue.onDelete(message.id)),
+  };
   return (
     <NativeMenu
-      label={failed ? "Not sent" : `Scheduled · ${when}`}
+      label={
+        failed ? "Not sent" : `Scheduled · ${formatSendTime(message.send_at)}`
+      }
       accessibilityLabel={`${caption}: ${preview(message.content)}`}
       testID={`composer-scheduled-menu-${message.id}`}
-      actions={[
-        {
-          id: "send",
-          title: failed ? "Try again now" : "Send now",
-          symbol: "paperplane",
-          disabled: queue.canSendNow === false,
-        },
-        ...(onChangeTime
-          ? [{ id: "time", title: "Change time", symbol: "clock" }]
-          : []),
-        { id: "edit", title: "Edit", symbol: "pencil" },
-        { id: "delete", title: "Delete", symbol: "trash", destructive: true },
-      ]}
+      actions={scheduledActions(message, queue, Boolean(onChangeTime))}
       onSelect={(id) => {
-        if (id === "send") void settle(() => queue.onSendNow(message.id));
-        else if (id === "time") onChangeTime?.(message);
-        else if (id === "edit") void settle(() => queue.onEdit(message.id));
-        else if (id === "delete") void settle(() => queue.onDelete(message.id));
+        handlers[id]?.();
       }}
     >
       {content}

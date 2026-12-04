@@ -30,6 +30,13 @@ export function SendLaterSheet(
   return <SendLaterForm {...props} />;
 }
 
+/** When the message goes out, or what is wrong with the chosen time. */
+function sendLaterFooter(at: Date | null, error: string | null): string {
+  // sendLaterError reports a missing time, so `at` is set without an error.
+  if (error !== null || !at) return error ?? "Choose a date and time.";
+  return `Sends ${formatSendTime(at)}. A busy agent receives it while it works.`;
+}
+
 function SendLaterForm({
   initial,
   actionTitle = "Schedule",
@@ -84,9 +91,7 @@ function SendLaterForm({
                 },
               },
             ],
-            footer:
-              error ??
-              `Sends ${formatSendTime(at!)}. A busy agent receives it while it works.`,
+            footer: sendLaterFooter(at, error),
             footerTone: error ? "danger" : undefined,
           },
         ],

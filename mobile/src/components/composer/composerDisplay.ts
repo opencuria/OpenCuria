@@ -128,6 +128,72 @@ export function displayOffset(
   return display.text.length;
 }
 
+/** The changed range of the shown text: unchanged prefix and suffix lengths. */
+function changedRange(
+  before: string,
+  shown: string,
+  caret: number | undefined,
+): { prefix: number; suffix: number } {
+  let prefix = 0;
+  const limit = Math.min(before.length, shown.length);
+  while (prefix < limit && before[prefix] === shown[prefix]) prefix += 1;
+  if (caret !== undefined) prefix = Math.min(prefix, Math.max(0, caret));
+  let suffix = 0;
+  while (
+    suffix < limit - prefix &&
+    before[before.length - 1 - suffix] === shown[shown.length - 1 - suffix]
+  )
+    suffix += 1;
+  return { prefix, suffix };
+}
+
+/** The edit and a mention it touches: separated by a space, so both stay. */
+interface SplicedEdit {
+  draft: string;
+  from: number;
+  to: number;
+  inserted: string;
+  segments: ComposerSegment[];
+}
+
+/**
+ * A mention right before or after inserted text keeps its exact token: a
+ * space goes between them when the insertion would change the mention.
+ */
+function keepMentions({
+  draft,
+  from,
+  to,
+  inserted,
+  segments,
+}: SplicedEdit): DisplayEdit {
+  const next = draft.slice(0, from) + inserted + draft.slice(to);
+  const cursor = from + inserted.length;
+  if (!inserted) return { draft: next, cursor };
+  const kept = parseComposerSegments(next);
+  const intact = (segment: ComposerSegment, shift: number) =>
+    kept.some(
+      (other) =>
+        other.kind === segment.kind &&
+        other.start === segment.start + shift &&
+        other.end === segment.end + shift,
+    );
+  for (const segment of segments) {
+    if (segment.kind === "text") continue;
+    if (segment.end === from && !intact(segment, 0))
+      return {
+        draft: `${draft.slice(0, from)} ${inserted}${draft.slice(to)}`,
+        cursor: cursor + 1,
+      };
+    if (segment.start === to && !intact(segment, inserted.length - (to - from)))
+      return {
+        draft: `${draft.slice(0, from)}${inserted} ${draft.slice(to)}`,
+        cursor,
+      };
+  }
+  return { draft: next, cursor };
+}
+
 /**
  * Apply an edit of the shown text to the draft. Deleting into a mention
  * deletes all of it, as backspacing a chip does; text typed against a mention
@@ -142,51 +208,18 @@ export function applyDisplayEdit(
   const display = composerDisplay(draft);
   const before = display.text;
   if (shown === before) return { draft, cursor: draft.length };
-  let prefix = 0;
-  const limit = Math.min(before.length, shown.length);
-  while (prefix < limit && before[prefix] === shown[prefix]) prefix += 1;
-  if (caret !== undefined) prefix = Math.min(prefix, Math.max(0, caret));
-  let suffix = 0;
-  while (
-    suffix < limit - prefix &&
-    before[before.length - 1 - suffix] === shown[shown.length - 1 - suffix]
-  )
-    suffix += 1;
+  const { prefix, suffix } = changedRange(before, shown, caret);
   const removedEnd = before.length - suffix;
-  const inserted = shown.slice(prefix, shown.length - suffix);
-  const from =
-    removedEnd === prefix
-      ? draftOffset(display, prefix)
-      : draftOffset(display, prefix, "start");
-  const to =
-    removedEnd === prefix ? from : draftOffset(display, removedEnd, "end");
-  let next = draft.slice(0, from) + inserted + draft.slice(to);
-  let cursor = from + inserted.length;
-  if (inserted) {
-    // A mention touching the inserted text keeps its exact token.
-    const kept = parseComposerSegments(next);
-    const intact = (segment: ComposerSegment, shift: number) =>
-      kept.some(
-        (other) =>
-          other.kind === segment.kind &&
-          other.start === segment.start + shift &&
-          other.end === segment.end + shift,
-      );
-    for (const { segment } of display.pieces) {
-      if (segment.kind === "text") continue;
-      if (segment.end === from && !intact(segment, 0)) {
-        next = `${draft.slice(0, from)} ${inserted}${draft.slice(to)}`;
-        cursor += 1;
-        break;
-      }
-      if (
-        segment.start === to &&
-        !intact(segment, inserted.length - (to - from))
-      ) {
-        next = `${draft.slice(0, from)}${inserted} ${draft.slice(to)}`;
-        break;
-      }
-    }
-  }
-  return { draft: next, cursor };
+  const insertion = removedEnd === prefix;
+  const from = insertion
+    ? draftOffset(display, prefix)
+    : draftOffset(display, prefix, "start");
+  const to = insertion ? from : draftOffset(display, removedEnd, "end");
+  return keepMentions({
+    draft,
+    from,
+    to,
+    inserted: shown.slice(prefix, shown.length - suffix),
+    segments: display.pieces.map((piece) => piece.segment),
+  });
 }

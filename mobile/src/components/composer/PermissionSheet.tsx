@@ -11,7 +11,110 @@ import { Button } from "../../ui/controls";
 import { useTheme } from "../../ui/theme";
 
 import type { ComposerGates } from "./ComposerSheets.types";
-import { SheetHeader, settle, sheetStyles, usePage } from "./SheetHeader";
+import {
+  SheetHeader,
+  settle,
+  sheetStyles,
+  useRequestPage,
+} from "./SheetHeader";
+
+/** Who asks, the tool and its title, and the command pattern if any. */
+function PermissionBody({
+  request,
+}: {
+  request: HarnessPermissionRequest;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const source = gateSourceLabel(request.agent_name);
+  return (
+    <ScrollView
+      style={styles.shrink}
+      contentContainerStyle={styles.body}
+      nestedScrollEnabled
+      scrollsToTop={false}
+    >
+      <Text style={[styles.hint, { color: theme.mutedText }]}>
+        {source
+          ? `The ${source} wants to run a tool that needs approval.`
+          : "The agent wants to run a tool that needs approval."}
+      </Text>
+      <View style={styles.permissionTitle}>
+        <Text
+          style={[
+            styles.tool,
+            { color: theme.text, backgroundColor: theme.surfaceMuted },
+          ]}
+        >
+          {request.tool}
+        </Text>
+        <Text
+          style={[
+            sheetStyles.questionText,
+            styles.spacer,
+            { color: theme.text },
+          ]}
+        >
+          {request.title}
+        </Text>
+      </View>
+      {request.pattern ? (
+        <View style={[styles.code, { backgroundColor: theme.codeBackground }]}>
+          <Text selectable style={[styles.codeText, { color: theme.text }]}>
+            {request.pattern}
+          </Text>
+        </View>
+      ) : null}
+    </ScrollView>
+  );
+}
+
+/** Reject, Approve once and, on its own, Always allow. */
+function PermissionActions({
+  resolving,
+  resolve,
+}: {
+  resolving: boolean;
+  resolve: (response: HarnessPermissionResponse) => void;
+}): React.JSX.Element {
+  return (
+    <>
+      <View style={sheetStyles.actions}>
+        <Button
+          title="Reject"
+          shape="capsule"
+          variant="outline"
+          disabled={resolving}
+          onPress={() => {
+            resolve("reject");
+          }}
+          style={sheetStyles.action}
+        />
+        <Button
+          title="Approve once"
+          shape="capsule"
+          variant="secondary"
+          disabled={resolving}
+          onPress={() => {
+            resolve("once");
+          }}
+          style={sheetStyles.action}
+        />
+      </View>
+      <View style={sheetStyles.actions}>
+        <Button
+          title="Always allow"
+          shape="capsule"
+          variant="primary"
+          busy={resolving}
+          onPress={() => {
+            resolve("always");
+          }}
+          style={sheetStyles.action}
+        />
+      </View>
+    </>
+  );
+}
 
 export function PermissionSheet({
   requests,
@@ -27,15 +130,11 @@ export function PermissionSheet({
   onToggleCollapsed: () => void;
 }): React.JSX.Element | null {
   const { theme } = useTheme();
-  const [page, setPage] = usePage(requests[0]?.request_id, requests.length);
-  const request = requests[page];
+  const { page, setPage, request } = useRequestPage(requests);
   if (!request) return null;
-  const source = gateSourceLabel(request.agent_name);
-
   const resolve = (response: HarnessPermissionResponse) => {
     if (!resolving) void settle(() => onResolve(request.request_id, response));
   };
-
   return (
     <View testID="composer-permission-sheet" style={styles.shrink}>
       <SheetHeader
@@ -51,83 +150,8 @@ export function PermissionSheet({
       />
       {collapsed ? null : (
         <>
-          <ScrollView
-            style={styles.shrink}
-            contentContainerStyle={styles.body}
-            nestedScrollEnabled
-            scrollsToTop={false}
-          >
-            <Text style={[styles.hint, { color: theme.mutedText }]}>
-              {source
-                ? `The ${source} wants to run a tool that needs approval.`
-                : "The agent wants to run a tool that needs approval."}
-            </Text>
-            <View style={styles.permissionTitle}>
-              <Text
-                style={[
-                  styles.tool,
-                  { color: theme.text, backgroundColor: theme.surfaceMuted },
-                ]}
-              >
-                {request.tool}
-              </Text>
-              <Text
-                style={[
-                  sheetStyles.questionText,
-                  styles.spacer,
-                  { color: theme.text },
-                ]}
-              >
-                {request.title}
-              </Text>
-            </View>
-            {request.pattern ? (
-              <View
-                style={[styles.code, { backgroundColor: theme.codeBackground }]}
-              >
-                <Text
-                  selectable
-                  style={[styles.codeText, { color: theme.text }]}
-                >
-                  {request.pattern}
-                </Text>
-              </View>
-            ) : null}
-          </ScrollView>
-          <View style={sheetStyles.actions}>
-            <Button
-              title="Reject"
-              shape="capsule"
-              variant="outline"
-              disabled={resolving}
-              onPress={() => {
-                resolve("reject");
-              }}
-              style={sheetStyles.action}
-            />
-            <Button
-              title="Approve once"
-              shape="capsule"
-              variant="secondary"
-              disabled={resolving}
-              onPress={() => {
-                resolve("once");
-              }}
-              style={sheetStyles.action}
-            />
-          </View>
-          <View style={sheetStyles.actions}>
-            <Button
-              title="Always allow"
-              shape="capsule"
-              variant="primary"
-              busy={resolving}
-              onPress={() => {
-                resolve("always");
-              }}
-              style={sheetStyles.action}
-            />
-          </View>
+          <PermissionBody request={request} />
+          <PermissionActions resolving={resolving} resolve={resolve} />
         </>
       )}
     </View>

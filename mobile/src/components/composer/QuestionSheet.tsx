@@ -1,5 +1,5 @@
 /** Pending questions of the agent: choices, custom answers and drafts. */
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import {
   ScrollView,
   StyleSheet,
@@ -25,7 +25,12 @@ import { NativeOption, OPTION_ROW } from "../../ui/selection";
 import { useTheme } from "../../ui/theme";
 
 import type { ComposerGates } from "./ComposerSheets.types";
-import { SheetHeader, settle, sheetStyles, usePage } from "./SheetHeader";
+import {
+  SheetHeader,
+  settle,
+  sheetStyles,
+  useRequestPage,
+} from "./SheetHeader";
 
 interface QuestionDrafts {
   get: (request: HarnessQuestionRequest) => QuestionDraft;
@@ -42,17 +47,23 @@ interface QuestionDrafts {
 export function useQuestionDrafts(
   requests: HarnessQuestionRequest[],
 ): QuestionDrafts {
-  const [drafts, setDrafts] = useState<Record<string, QuestionDraft>>({});
   const ids = requests.map((request) => request.request_id).join("\n");
-  useEffect(() => {
+  const [state, setState] = useState<{
+    ids: string;
+    drafts: Record<string, QuestionDraft>;
+  }>({ ids, drafts: {} });
+  if (state.ids !== ids) {
     const pending = new Set(ids.split("\n"));
-    setDrafts((current) => {
-      const kept = Object.entries(current).filter(([id]) => pending.has(id));
-      return kept.length === Object.keys(current).length
-        ? current
-        : Object.fromEntries(kept);
+    const kept = Object.entries(state.drafts).filter(([id]) => pending.has(id));
+    setState({
+      ids,
+      drafts:
+        kept.length === Object.keys(state.drafts).length
+          ? state.drafts
+          : Object.fromEntries(kept),
     });
-  }, [ids]);
+  }
+  const { drafts } = state;
   const get = useCallback(
     (request: HarnessQuestionRequest) =>
       drafts[request.request_id] ?? emptyQuestionDraft(request),
@@ -63,16 +74,162 @@ export function useQuestionDrafts(
       request: HarnessQuestionRequest,
       change: (draft: QuestionDraft) => QuestionDraft,
     ) => {
-      setDrafts((current) => ({
+      setState((current) => ({
         ...current,
-        [request.request_id]: change(
-          current[request.request_id] ?? emptyQuestionDraft(request),
-        ),
+        drafts: {
+          ...current.drafts,
+          [request.request_id]: change(
+            current.drafts[request.request_id] ?? emptyQuestionDraft(request),
+          ),
+        },
       }));
     },
-    [],
+    // Stable; listed because the drafts are also pruned while rendering.
+    [setState],
   );
   return { get, update };
+}
+
+type InView = ReturnType<typeof useAnswerInView>;
+
+interface QuestionView {
+  request: HarnessQuestionRequest;
+  question: HarnessQuestionRequest["questions"][number];
+  index: number;
+  draft: QuestionDraft;
+  drafts: QuestionDrafts;
+  submitting: boolean;
+  inView: InView;
+}
+
+/** The options of a question and its free-text answer. */
+function QuestionChoices({
+  request,
+  question,
+  index,
+  draft,
+  drafts,
+  submitting,
+  inView,
+}: QuestionView): React.JSX.Element {
+  const selected = selectedQuestionOptions(draft, index);
+  return (
+    <View style={styles.choices}>
+      {question.options?.map((option) => {
+        const picked = selected.includes(option.label);
+        return (
+          <ChoiceCard key={option.label} active={picked}>
+            <NativeOption
+              label={option.label}
+              description={option.description}
+              selected={picked}
+              multiple={question.multiple}
+              disabled={submitting}
+              onPress={() => {
+                drafts.update(request, (current) =>
+                  toggleQuestionOption(current, request, index, option.label),
+                );
+              }}
+            />
+          </ChoiceCard>
+        );
+      })}
+      <CustomAnswer
+        question={question.question}
+        hasOptions={Boolean(question.options?.length)}
+        value={draft.custom[index] ?? ""}
+        active={isQuestionCustomActive(draft, request, index)}
+        disabled={submitting}
+        onChangeText={(value) => {
+          drafts.update(request, (current) =>
+            setQuestionCustomAnswer(current, request, index, value),
+          );
+        }}
+        onFocus={() => {
+          inView.onFocus(index);
+        }}
+        onBlur={inView.onBlur}
+      />
+    </View>
+  );
+}
+
+/** One question: its caption and text, the choices and a free answer. */
+function QuestionCard(props: QuestionView): React.JSX.Element {
+  const { request, question, index, inView } = props;
+  const { theme } = useTheme();
+  const hasOptions = Boolean(question.options?.length);
+  const caption = [
+    question.header,
+    hasOptions && question.multiple ? "Select all that apply" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <View
+      onLayout={(event) => {
+        inView.onQuestionLayout(index, event);
+      }}
+      style={styles.question}
+    >
+      <View style={styles.prompt}>
+        {caption ? (
+          <Text style={[styles.caption, { color: theme.mutedText }]}>
+            {caption}
+          </Text>
+        ) : null}
+        <Text
+          accessibilityRole="header"
+          style={[sheetStyles.questionText, { color: theme.text }]}
+        >
+          {request.questions.length > 1 ? (
+            <Text style={{ color: theme.subtleText }}>{index + 1}. </Text>
+          ) : null}
+          {question.question}
+        </Text>
+      </View>
+      <QuestionChoices {...props} />
+    </View>
+  );
+}
+
+/** Skip, and Continue once something is answered. */
+function QuestionActions({
+  submitting,
+  answers,
+  onSkip,
+  onContinue,
+}: {
+  submitting: boolean;
+  answers: string[];
+  onSkip: () => void;
+  onContinue: () => void;
+}): React.JSX.Element {
+  // Nothing to send yet: Skip is the way out.
+  const answered = answers.some((answer) => answer.trim().length > 0);
+  return (
+    <View style={sheetStyles.actions}>
+      <Button
+        title="Skip"
+        variant="secondary"
+        shape="capsule"
+        disabled={submitting}
+        onPress={onSkip}
+        style={sheetStyles.action}
+        testID="composer-question-skip"
+      />
+      <Button
+        title="Continue"
+        variant="primary"
+        shape="capsule"
+        busy={submitting}
+        disabled={!answered}
+        onPress={onContinue}
+        style={sheetStyles.action}
+        testID="composer-question-submit"
+      />
+    </View>
+  );
 }
 
 export function QuestionSheet({
@@ -93,16 +250,12 @@ export function QuestionSheet({
   onToggleCollapsed: () => void;
 }): React.JSX.Element | null {
   const { theme } = useTheme();
-  const [page, setPage] = usePage(requests[0]?.request_id, requests.length);
-  const inView = useAnswerInView();
-  const request = requests[page];
+  const { page, setPage, request } = useRequestPage(requests);
+  const scroll = useRef<ScrollView>(null);
+  const inView = useAnswerInView(scroll);
   if (!request) return null;
   const draft = drafts.get(request);
-  const numbered = request.questions.length > 1;
   const answers = collectQuestionAnswers(request, draft);
-  // Nothing to send yet: Skip is the way out.
-  const answered = answers.some((answer) => answer.trim().length > 0);
-
   const run = (action: () => void | Promise<void>) => {
     if (!submitting) void settle(action);
   };
@@ -124,7 +277,7 @@ export function QuestionSheet({
       {collapsed ? null : (
         <>
           <ScrollView
-            ref={inView.scroll}
+            ref={scroll}
             onLayout={inView.onViewportLayout}
             style={styles.shrink}
             contentContainerStyle={styles.questions}
@@ -132,119 +285,29 @@ export function QuestionSheet({
             nestedScrollEnabled
             scrollsToTop={false}
           >
-            {request.questions.map((question, index) => {
-              const selected = selectedQuestionOptions(draft, index);
-              const hasOptions = Boolean(question.options?.length);
-              const caption = [
-                question.header,
-                hasOptions && question.multiple ? "Select all that apply" : "",
-              ]
-                .filter(Boolean)
-                .join(" · ");
-              return (
-                <View
-                  key={`${request.request_id}-${String(index)}`}
-                  onLayout={(event) => {
-                    inView.onQuestionLayout(index, event);
-                  }}
-                  style={styles.question}
-                >
-                  <View style={styles.prompt}>
-                    {caption ? (
-                      <Text
-                        style={[styles.caption, { color: theme.mutedText }]}
-                      >
-                        {caption}
-                      </Text>
-                    ) : null}
-                    <Text
-                      accessibilityRole="header"
-                      style={[sheetStyles.questionText, { color: theme.text }]}
-                    >
-                      {numbered ? (
-                        <Text style={{ color: theme.subtleText }}>
-                          {index + 1}.{" "}
-                        </Text>
-                      ) : null}
-                      {question.question}
-                    </Text>
-                  </View>
-                  <View style={styles.choices}>
-                    {question.options?.map((option) => {
-                      const picked = selected.includes(option.label);
-                      return (
-                        <ChoiceCard key={option.label} active={picked}>
-                          <NativeOption
-                            label={option.label}
-                            description={option.description}
-                            selected={picked}
-                            multiple={question.multiple}
-                            disabled={submitting}
-                            onPress={() => {
-                              drafts.update(request, (current) =>
-                                toggleQuestionOption(
-                                  current,
-                                  request,
-                                  index,
-                                  option.label,
-                                ),
-                              );
-                            }}
-                          />
-                        </ChoiceCard>
-                      );
-                    })}
-                    <CustomAnswer
-                      question={question.question}
-                      hasOptions={hasOptions}
-                      value={draft.custom[index] ?? ""}
-                      active={isQuestionCustomActive(draft, request, index)}
-                      disabled={submitting}
-                      onChangeText={(value) => {
-                        drafts.update(request, (current) =>
-                          setQuestionCustomAnswer(
-                            current,
-                            request,
-                            index,
-                            value,
-                          ),
-                        );
-                      }}
-                      onFocus={() => {
-                        inView.onFocus(index);
-                      }}
-                      onBlur={inView.onBlur}
-                    />
-                  </View>
-                </View>
-              );
-            })}
+            {request.questions.map((question, index) => (
+              <QuestionCard
+                key={`${request.request_id}-${String(index)}`}
+                request={request}
+                question={question}
+                index={index}
+                draft={draft}
+                drafts={drafts}
+                submitting={submitting}
+                inView={inView}
+              />
+            ))}
           </ScrollView>
-          <View style={sheetStyles.actions}>
-            <Button
-              title="Skip"
-              variant="secondary"
-              shape="capsule"
-              disabled={submitting}
-              onPress={() => {
-                run(() => onSkip(request.request_id));
-              }}
-              style={sheetStyles.action}
-              testID="composer-question-skip"
-            />
-            <Button
-              title="Continue"
-              variant="primary"
-              shape="capsule"
-              busy={submitting}
-              disabled={!answered}
-              onPress={() => {
-                run(() => onSubmit(request.request_id, answers));
-              }}
-              style={sheetStyles.action}
-              testID="composer-question-submit"
-            />
-          </View>
+          <QuestionActions
+            submitting={submitting}
+            answers={answers}
+            onSkip={() => {
+              run(() => onSkip(request.request_id));
+            }}
+            onContinue={() => {
+              run(() => onSubmit(request.request_id, answers));
+            }}
+          />
         </>
       )}
     </View>
@@ -256,22 +319,25 @@ export function QuestionSheet({
  * keyboard. The answer row ends its question, so the question's lower edge
  * stays at the bottom of the visible area, also as the sheet keeps resizing.
  */
-function useAnswerInView() {
-  const scroll = useRef<ScrollView>(null);
+function useAnswerInView(scroll: React.RefObject<ScrollView | null>) {
   const questions = useRef<{ y: number; height: number }[]>([]);
   const viewport = useRef(0);
   const focused = useRef<number | null>(null);
-  const reveal = useCallback((animated: boolean) => {
-    const frame =
-      focused.current === null ? undefined : questions.current[focused.current];
-    if (!frame) return;
-    scroll.current?.scrollTo({
-      y: Math.max(0, frame.y + frame.height - viewport.current),
-      animated,
-    });
-  }, []);
+  const reveal = useCallback(
+    (animated: boolean) => {
+      const frame =
+        focused.current === null
+          ? undefined
+          : questions.current[focused.current];
+      if (!frame) return;
+      scroll.current?.scrollTo({
+        y: Math.max(0, frame.y + frame.height - viewport.current),
+        animated,
+      });
+    },
+    [scroll],
+  );
   return {
-    scroll,
     onViewportLayout: (event: LayoutChangeEvent) => {
       viewport.current = event.nativeEvent.layout.height;
       reveal(false);

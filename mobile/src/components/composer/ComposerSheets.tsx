@@ -44,53 +44,23 @@ function peekInset(depth: number): number {
 }
 const NO_QUESTIONS: HarnessQuestionRequest[] = [];
 
-/**
- * Sheet stack above the composer: tucked behind its top as in the webapp, or
- * a floating glass card where the composer is liquid glass. The top sheet is
- * interactive, lower ones peek out above it. The stack reports its height to
- * the chat layout, so the transcript stays scrollable above it, and it
- * shrinks with the keyboard. Question and permission sheets fold into their
- * header to free the transcript; a new request unfolds them.
- */
-export function ComposerSheetStack({
-  sheets,
-  gates,
-  queue,
-  onDismissNotice,
-  onChangeTime,
-  onSelectCandidate,
-  testID = "composer-sheet-stack",
-}: ComposerSheetStackProps): React.JSX.Element {
-  const { onSheetsHeight, sheetMaxHeight } = useChatLayout();
-  const top = sheets[0];
-  const peeks = Math.max(0, Math.min(sheets.length - 1, MAX_PEEKS));
-  const key = top ? sheetKey(top) : null;
-  const [collapsedKey, setCollapsedKey] = useState<string | null>(null);
-  const collapsed = key !== null && collapsedKey === key;
-  const drafts = useQuestionDrafts(gates?.questions ?? NO_QUESTIONS);
-  const sizeStyle = useAnimatedStyle(() => ({
-    maxHeight: sheetMaxHeight.value,
-  }));
+/** What the top sheet needs from the stack. */
+interface SheetContext {
+  props: ComposerSheetStackProps;
+  drafts: ReturnType<typeof useQuestionDrafts>;
+  collapsed: boolean;
+  toggleCollapsed: () => void;
+}
 
-  const onLayout = (event: LayoutChangeEvent) => {
-    onSheetsHeight(
-      top ? Math.max(0, event.nativeEvent.layout.height - OVERLAP) : 0,
-    );
-  };
-  const toggleCollapsed = () => {
-    setCollapsedKey((current) => (current === key ? null : key));
-  };
-
-  let content: React.ReactNode = null;
-  if (top?.kind === "mention" && top.mention)
-    content = (
-      <MentionSheet
-        candidates={top.mention.candidates}
-        onSelect={onSelectCandidate}
-      />
-    );
-  else if (top?.kind === "question" && top.questions && gates)
-    content = (
+/** Question and permission sheets, which need the host's gates. */
+function gateContent(
+  top: ComposerSheet,
+  { props, drafts, collapsed, toggleCollapsed }: SheetContext,
+): React.ReactNode {
+  const { gates } = props;
+  if (!gates) return null;
+  if (top.kind === "question" && top.questions)
+    return (
       <QuestionSheet
         requests={top.questions}
         drafts={drafts}
@@ -101,8 +71,8 @@ export function ComposerSheetStack({
         onToggleCollapsed={toggleCollapsed}
       />
     );
-  else if (top?.kind === "permission" && top.permissions && gates)
-    content = (
+  if (top.kind === "permission" && top.permissions)
+    return (
       <PermissionSheet
         requests={top.permissions}
         resolving={Boolean(gates.resolving)}
@@ -111,20 +81,91 @@ export function ComposerSheetStack({
         onToggleCollapsed={toggleCollapsed}
       />
     );
-  else if (top?.kind === "queue" && queue)
-    content = (
+  return null;
+}
+
+type SheetRenderer = (
+  top: ComposerSheet,
+  context: SheetContext,
+) => React.ReactNode;
+
+/** The top sheet of each kind; a sheet without its data shows nothing. */
+const SHEET_CONTENT: Partial<Record<ComposerSheet["kind"], SheetRenderer>> = {
+  mention: (top, { props }) =>
+    top.mention ? (
+      <MentionSheet
+        candidates={top.mention.candidates}
+        onSelect={props.onSelectCandidate}
+      />
+    ) : null,
+  queue: (top, { props }) =>
+    props.queue ? (
       <QueueSheet
         steers={top.queue ?? []}
         scheduled={top.scheduled ?? []}
-        queue={queue}
-        onChangeTime={onChangeTime}
+        queue={props.queue}
+        onChangeTime={props.onChangeTime}
       />
-    );
-  else if (top?.kind === "notice" && top.notice)
-    content = <NoticeSheet notice={top.notice} onDismiss={onDismissNotice} />;
+    ) : null,
+  notice: (top, { props }) =>
+    top.notice ? (
+      <NoticeSheet notice={top.notice} onDismiss={props.onDismissNotice} />
+    ) : null,
+  question: gateContent,
+  permission: gateContent,
+};
 
-  const shown = content !== null;
-  // Without sheets the stack adds nothing, also before its next layout pass.
+/** The interactive top sheet; `null` when it cannot be shown. */
+function sheetContent(
+  top: ComposerSheet | undefined,
+  context: SheetContext,
+): React.ReactNode {
+  return top ? (SHEET_CONTENT[top.kind]?.(top, context) ?? null) : null;
+}
+
+/** The edges of the sheets waiting beneath the top one, farthest first. */
+function SheetPeeks({
+  sheets,
+  peeks,
+}: {
+  sheets: ComposerSheet[];
+  peeks: number;
+}): React.JSX.Element {
+  return (
+    <>
+      {sheets
+        .slice(1, 1 + peeks)
+        .map((sheet, index) => ({ sheet, depth: index + 1 }))
+        .reverse()
+        .map(({ sheet, depth }) => (
+          <View
+            key={sheet.kind}
+            pointerEvents="none"
+            testID="composer-sheet-peek"
+            style={[
+              styles.peekSlot,
+              {
+                top: (peeks - depth) * PEEK,
+                left: peekInset(depth),
+                right: peekInset(depth),
+                // Glass shows what lies beneath it: only the edge stays.
+                height: composerSheetsFloat ? PEEK : PEEK_HEIGHT,
+              },
+            ]}
+          >
+            <ComposerSheetPeek style={styles.peek} />
+          </View>
+        ))}
+    </>
+  );
+}
+
+/**
+ * Reports the stack's height to the chat layout; without sheets (also
+ * before the next layout pass) and once gone, it adds nothing.
+ */
+function useSheetsHeight(hasTop: boolean, shown: boolean) {
+  const { onSheetsHeight } = useChatLayout();
   useEffect(() => {
     if (!shown) onSheetsHeight(0);
   }, [onSheetsHeight, shown]);
@@ -134,6 +175,43 @@ export function ComposerSheetStack({
     },
     [onSheetsHeight],
   );
+  return (event: LayoutChangeEvent) => {
+    onSheetsHeight(
+      hasTop ? Math.max(0, event.nativeEvent.layout.height - OVERLAP) : 0,
+    );
+  };
+}
+
+/**
+ * Sheet stack above the composer: tucked behind its top as in the webapp, or
+ * a floating glass card where the composer is liquid glass. The top sheet is
+ * interactive, lower ones peek out above it. The stack reports its height to
+ * the chat layout, so the transcript stays scrollable above it, and it
+ * shrinks with the keyboard. Question and permission sheets fold into their
+ * header to free the transcript; a new request unfolds them.
+ */
+export function ComposerSheetStack(
+  props: ComposerSheetStackProps,
+): React.JSX.Element {
+  const { sheets, testID = "composer-sheet-stack" } = props;
+  const { sheetMaxHeight } = useChatLayout();
+  const top = sheets[0];
+  const peeks = Math.max(0, Math.min(sheets.length - 1, MAX_PEEKS));
+  const key = top ? sheetKey(top) : null;
+  const [collapsedKey, setCollapsedKey] = useState<string | null>(null);
+  const drafts = useQuestionDrafts(props.gates?.questions ?? NO_QUESTIONS);
+  const sizeStyle = useAnimatedStyle(() => ({
+    maxHeight: sheetMaxHeight.value,
+  }));
+  const content = sheetContent(top, {
+    props,
+    drafts,
+    collapsed: key !== null && collapsedKey === key,
+    toggleCollapsed: () => {
+      setCollapsedKey((current) => (current === key ? null : key));
+    },
+  });
+  const onLayout = useSheetsHeight(Boolean(top), content !== null);
 
   return (
     <View
@@ -145,30 +223,7 @@ export function ComposerSheetStack({
     >
       {content ? (
         <>
-          {/* Farthest first, so nearer edges cover it. */}
-          {sheets
-            .slice(1, 1 + peeks)
-            .map((sheet, index) => ({ sheet, depth: index + 1 }))
-            .reverse()
-            .map(({ sheet, depth }) => (
-              <View
-                key={sheet.kind}
-                pointerEvents="none"
-                testID="composer-sheet-peek"
-                style={[
-                  styles.peekSlot,
-                  {
-                    top: (peeks - depth) * PEEK,
-                    left: peekInset(depth),
-                    right: peekInset(depth),
-                    // Glass shows what lies beneath it: only the edge stays.
-                    height: composerSheetsFloat ? PEEK : PEEK_HEIGHT,
-                  },
-                ]}
-              >
-                <ComposerSheetPeek style={styles.peek} />
-              </View>
-            ))}
+          <SheetPeeks sheets={sheets} peeks={peeks} />
           <Reanimated.View style={[styles.top, sizeStyle]}>
             <ComposerSheetSurface style={styles.shrink}>
               <View

@@ -1,5 +1,5 @@
 /** Parts every composer sheet shares: the header with its pager, settling and styles. */
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import {
   ChevronDown,
@@ -10,13 +10,96 @@ import {
 import { IconButton } from "../../ui/controls";
 import { useTheme } from "../../ui/theme";
 
-/** Pages through requests of one kind; resets when the first request changes. */
-export function usePage(firstId: string | undefined, total: number) {
-  const [page, setPage] = useState(0);
-  useEffect(() => {
-    setPage(0);
-  }, [firstId]);
-  return [Math.min(page, Math.max(total - 1, 0)), setPage] as const;
+/**
+ * Pages through requests of one kind and returns the shown one; the pager
+ * starts over when the first request changes.
+ */
+export function useRequestPage<T extends { request_id: string }>(
+  requests: T[],
+) {
+  const firstId = requests[0]?.request_id;
+  const [state, setState] = useState({ firstId, page: 0 });
+  if (state.firstId !== firstId) setState({ firstId, page: 0 });
+  const stored = state.firstId === firstId ? state.page : 0;
+  const page = Math.min(stored, Math.max(requests.length - 1, 0));
+  const setPage = useCallback((next: number) => {
+    setState((current) => ({ ...current, page: next }));
+  }, []);
+  return { page, setPage, request: requests[page] };
+}
+
+/** "‹ 2 of 3 ›" for more than one request. */
+function Pager({
+  noun,
+  page,
+  total,
+  onPage,
+  busy,
+}: {
+  noun: string;
+  page: number;
+  total: number;
+  onPage: (page: number) => void;
+  busy: boolean;
+}): React.JSX.Element | null {
+  const { theme } = useTheme();
+  if (total <= 1) return null;
+  return (
+    <>
+      <IconButton
+        symbol="chevron.left"
+        icon={<ChevronLeft size={18} color={theme.text} />}
+        label={`Previous ${noun}`}
+        size={40}
+        disabled={busy || page === 0}
+        onPress={() => {
+          onPage(Math.max(0, page - 1));
+        }}
+        testID={`composer-${noun}-previous`}
+      />
+      <Text style={[styles.pageLabel, { color: theme.mutedText }]}>
+        {page + 1} of {total}
+      </Text>
+      <IconButton
+        symbol="chevron.right"
+        icon={<ChevronRight size={18} color={theme.text} />}
+        label={`Next ${noun}`}
+        size={40}
+        disabled={busy || page >= total - 1}
+        onPress={() => {
+          onPage(Math.min(total - 1, page + 1));
+        }}
+        testID={`composer-${noun}-next`}
+      />
+    </>
+  );
+}
+
+/** Folds the sheet into its header, or unfolds it. */
+function CollapseButton({
+  title,
+  noun,
+  collapsed,
+  onToggle,
+}: {
+  title: string;
+  noun: string;
+  collapsed: boolean;
+  onToggle: () => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const Chevron = collapsed ? ChevronUp : ChevronDown;
+  return (
+    <IconButton
+      symbol={collapsed ? "chevron.up" : "chevron.down"}
+      icon={<Chevron size={18} color={theme.mutedText} />}
+      label={`${collapsed ? "Show" : "Hide"} ${title.toLowerCase()}`}
+      tone="quiet"
+      size={40}
+      onPress={onToggle}
+      testID={`composer-${noun}-collapse`}
+    />
+  );
 }
 
 export function SheetHeader({
@@ -66,53 +149,18 @@ export function SheetHeader({
         </Text>
       ) : null}
       <View style={styles.spacer} />
-      {total > 1 ? (
-        <>
-          <IconButton
-            symbol="chevron.left"
-            icon={<ChevronLeft size={18} color={theme.text} />}
-            label={`Previous ${noun}`}
-            size={40}
-            disabled={busy || page === 0}
-            onPress={() => {
-              onPage(Math.max(0, page - 1));
-            }}
-            testID={`composer-${noun}-previous`}
-          />
-          <Text style={[styles.pageLabel, { color: theme.mutedText }]}>
-            {page + 1} of {total}
-          </Text>
-          <IconButton
-            symbol="chevron.right"
-            icon={<ChevronRight size={18} color={theme.text} />}
-            label={`Next ${noun}`}
-            size={40}
-            disabled={busy || page >= total - 1}
-            onPress={() => {
-              onPage(Math.min(total - 1, page + 1));
-            }}
-            testID={`composer-${noun}-next`}
-          />
-        </>
-      ) : null}
-      <IconButton
-        symbol={collapsed ? "chevron.up" : "chevron.down"}
-        icon={
-          collapsed ? (
-            <ChevronUp size={18} color={theme.mutedText} />
-          ) : (
-            <ChevronDown size={18} color={theme.mutedText} />
-          )
-        }
-        label={
-          collapsed
-            ? `Show ${title.toLowerCase()}`
-            : `Hide ${title.toLowerCase()}`
-        }
-        tone="quiet"
-        size={40}
-        onPress={onToggleCollapsed}
-        testID={`composer-${noun}-collapse`}
+      <Pager
+        noun={noun}
+        page={page}
+        total={total}
+        onPage={onPage}
+        busy={busy}
+      />
+      <CollapseButton
+        title={title}
+        noun={noun}
+        collapsed={collapsed}
+        onToggle={onToggleCollapsed}
       />
     </View>
   );
