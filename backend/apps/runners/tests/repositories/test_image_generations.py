@@ -1,10 +1,12 @@
 """Immutable generation contracts; no runner filesystem changes are involved."""
 
 import uuid
+from dataclasses import replace
 
 import pytest
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 
+from apps.runners.domain.image_results import BuildResult, CaptureResult
 from apps.runners.models.images import (
     ImageInstance,
 )
@@ -70,28 +72,36 @@ def test_latest_requested_wins_out_of_order(definition, runner, user):
 def test_callback_wrong_task_runner_target_and_deleting(definition, runner, user):
     job, image, task = request_build(definition, runner, user)
     assert not Generations.finish(
-        task_id=str(task.id),
-        build_job_id=str(job.id),
-        runner_id=str(uuid.uuid4()),
-        runner_ref=image.runner_ref,
+        BuildResult(
+            task_id=str(task.id),
+            build_job_id=str(job.id),
+            runner_id=str(uuid.uuid4()),
+            runner_ref=image.runner_ref,
+        )
     )
     assert not Generations.finish(
-        task_id=str(uuid.uuid4()),
-        build_job_id=str(job.id),
-        runner_id=str(runner.id),
-        runner_ref=image.runner_ref,
+        BuildResult(
+            task_id=str(uuid.uuid4()),
+            build_job_id=str(job.id),
+            runner_id=str(runner.id),
+            runner_ref=image.runner_ref,
+        )
     )
     assert not Generations.finish(
-        task_id=str(task.id),
-        build_job_id=str(job.id),
-        runner_id=str(runner.id),
-        runner_ref="wrong target",
+        BuildResult(
+            task_id=str(task.id),
+            build_job_id=str(job.id),
+            runner_id=str(runner.id),
+            runner_ref="wrong target",
+        )
     )
     assert not Generations.finish(
-        task_id=str(task.id),
-        build_job_id=str(uuid.uuid4()),
-        runner_id=str(runner.id),
-        runner_ref=image.runner_ref,
+        BuildResult(
+            task_id=str(task.id),
+            build_job_id=str(uuid.uuid4()),
+            runner_id=str(runner.id),
+            runner_ref=image.runner_ref,
+        )
     )
     task.type = "delete_image"
     task.save()
@@ -113,11 +123,11 @@ def test_local_constraints_and_creator_preservation(definition, runner, user):
         ImageInstance.objects.filter(id=image.id).update(size_bytes=-1)
     with pytest.raises(IntegrityError), transaction.atomic():
         ImageInstance.objects.create(runner=runner, name="invalid capture")
-    from django.db import connection
-
-    with pytest.raises(IntegrityError), transaction.atomic():
+    with transaction.atomic():
         ImageInstance.objects.filter(id=image.id).update(creating_task_id=uuid.uuid4())
-        connection.check_constraints()
+        with pytest.raises(IntegrityError):
+            connection.check_constraints()
+        transaction.set_rollback(True)
     user.delete()
     image.refresh_from_db()
     assert image.created_by_id is None
@@ -132,13 +142,13 @@ def test_capture_no_fallback_wrong_workspace_and_no_revival(runner, user):
     task = Task.objects.create(
         runner=runner, workspace=ws, type="create_image_instance"
     )
-    kwargs = {
-        "task_id": task.id,
-        "workspace_id": ws.id,
-        "runner_id": runner.id,
-        "runner_ref": "/capture.qcow2",
-    }
-    assert not Generations.capture_result(**kwargs)  # Never invent an image.
+    report = CaptureResult(
+        task_id=task.id,
+        workspace_id=ws.id,
+        runner_id=runner.id,
+        runner_ref="/capture.qcow2",
+    )
+    assert not Generations.capture_result(report)  # Never invent an image.
     image = ImageInstance.objects.create(
         runner=runner,
         origin_workspace=ws,
@@ -147,14 +157,14 @@ def test_capture_no_fallback_wrong_workspace_and_no_revival(runner, user):
         creating_task=task,
         **capture_version_fields(runner, user),
     )
-    assert not Generations.capture_result(**{**kwargs, "workspace_id": uuid.uuid4()})
+    assert not Generations.capture_result(replace(report, workspace_id=uuid.uuid4()))
     image.status = "deleting"
     image.save()
-    assert not Generations.capture_result(**kwargs)
+    assert not Generations.capture_result(report)
     image.status = "capturing"
     image.save()
-    assert Generations.capture_result(**kwargs)
-    assert not Generations.capture_result(**{**kwargs, "error": "late failure"})
+    assert Generations.capture_result(report)
+    assert not Generations.capture_result(replace(report, error="late failure"))
     image.refresh_from_db()
     assert image.status == "ready"
 
@@ -184,9 +194,9 @@ def test_deletion_callback_exact_attempt_target(runner, user):
         is None
     )
     assert Generations.delete_result(task_id=task.id, runner_id=uuid.uuid4()) is None
-    assert (
-        Generations.delete_result(task_id=task.id, runner_id=runner.id).id == image.id
-    )
+    deleted = Generations.delete_result(task_id=task.id, runner_id=runner.id)
+    assert deleted is not None
+    assert deleted.id == image.id
     assert (
         Generations.delete_result(
             task_id=task.id, runner_id=runner.id, error="late failure"

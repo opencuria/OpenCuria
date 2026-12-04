@@ -10,6 +10,7 @@ import structlog
 from asgiref.sync import sync_to_async
 
 from apps.runners.domain.guest_os import is_supported_base_distro
+from apps.runners.domain.image_results import BuildResult, CaptureResult
 from apps.runners.exceptions import WorkspaceNotFoundError
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.image_recipes import render_init_script
@@ -222,11 +223,13 @@ class ImageLifecycleService:
         )
 
         ImageGenerationRepository.finish(
-            task_id=task_id,
-            build_job_id=build_job_id,
-            runner_id=runner_id,
-            runner_ref=image_path,
-            min_disk_size_gb=min_disk_size_gb,
+            BuildResult(
+                task_id=task_id,
+                build_job_id=build_job_id,
+                runner_id=runner_id,
+                runner_ref=image_path,
+                min_disk_size_gb=min_disk_size_gb,
+            )
         )
 
     def handle_image_build_failed(
@@ -243,10 +246,12 @@ class ImageLifecycleService:
         )
 
         ImageGenerationRepository.finish(
-            task_id=task_id,
-            build_job_id=build_job_id,
-            runner_id=runner_id,
-            error=error,
+            BuildResult(
+                task_id=task_id,
+                build_job_id=build_job_id,
+                runner_id=runner_id,
+                error=error,
+            )
         )
 
     async def create_image_instance(
@@ -294,12 +299,14 @@ class ImageLifecycleService:
         )
 
         if not ImageGenerationRepository.capture_result(
-            task_id=task_id,
-            workspace_id=workspace_id,
-            runner_id=runner_id,
-            runner_ref=runner_ref,
-            size_bytes=size_bytes,
-            min_disk_size_gb=min_disk_size_gb,
+            CaptureResult(
+                task_id=task_id,
+                workspace_id=workspace_id,
+                runner_id=runner_id,
+                runner_ref=runner_ref,
+                size_bytes=size_bytes,
+                min_disk_size_gb=min_disk_size_gb,
+            )
         ):
             return
 
@@ -322,10 +329,12 @@ class ImageLifecycleService:
         )
 
         if not ImageGenerationRepository.capture_result(
-            task_id=task_id,
-            workspace_id=workspace_id,
-            runner_id=runner_id,
-            error=error,
+            CaptureResult(
+                task_id=task_id,
+                workspace_id=workspace_id,
+                runner_id=runner_id,
+                error=error,
+            )
         ):
             return
 

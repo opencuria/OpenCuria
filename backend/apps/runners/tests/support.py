@@ -15,6 +15,7 @@ from django.utils import timezone
 
 from apps.credentials.services.credentials import CredentialSvc
 from apps.runners.domain.deletion import DeletionTarget
+from apps.runners.domain.image_results import BuildResult
 from apps.runners.enums import TaskType
 from apps.runners.models.images import ImageDefinition, ImageInstance
 from apps.runners.models.inventory import InventorySnapshot
@@ -130,11 +131,13 @@ def request_build(
 def finish_build(job: Any, image: ImageInstance, task: Task, **kwargs: Any):
     """Publish a build result for ``image`` as reported by the job's runner."""
     return ImageGenerationRepository.finish(
-        build_job_id=str(job.id),
-        task_id=str(task.id),
-        runner_id=str(job.runner_id),
-        runner_ref=image.runner_ref,
-        **kwargs,
+        BuildResult(
+            build_job_id=str(job.id),
+            task_id=str(task.id),
+            runner_id=str(job.runner_id),
+            runner_ref=image.runner_ref,
+            **kwargs,
+        )
     )
 
 

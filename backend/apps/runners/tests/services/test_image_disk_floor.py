@@ -7,6 +7,7 @@ import uuid
 import pytest
 from django.db import transaction
 
+from apps.runners.domain.image_results import BuildResult
 from apps.runners.models.images import (
     ImageDefinition,
     ImageInstance,
@@ -162,11 +163,13 @@ def test_invalid_build_disk_bound_is_not_published(runner, user, minimum):
         definition=definition, runner=runner, created_by=user, rendered_input={}
     )
     assert not Generations.finish(
-        task_id=task.id,
-        build_job_id=job.id,
-        runner_id=str(runner.id),
-        runner_ref=image.runner_ref,
-        min_disk_size_gb=minimum,
+        BuildResult(
+            task_id=task.id,
+            build_job_id=job.id,
+            runner_id=str(runner.id),
+            runner_ref=image.runner_ref,
+            min_disk_size_gb=minimum,
+        )
     )
     image.refresh_from_db()
     assert image.status == "building"

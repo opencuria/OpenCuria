@@ -55,6 +55,11 @@ class DeletionRequestView(TypedDict):
     approval: DeletionGraph
 
 
+def can_cancel(plan: ImageDeletionRequest) -> bool:
+    """Tell whether a request can still be undone: nothing released, not finished."""
+    return not plan.released_at and not plan.children and plan.phase not in DONE
+
+
 def _retry_failed_children(old: ImageDeletionRequest) -> None:
     """Reopen the failed leaves of a request that failed after its retries.
 
@@ -240,9 +245,7 @@ class DeletionRepository:
             "phase": plan.phase,
             "diagnostic": plan.diagnostic,
             "fingerprint": plan.fingerprint,
-            "can_cancel": not plan.released_at
-            and not plan.children
-            and plan.phase not in DONE,
+            "can_cancel": can_cancel(plan),
             "released_at": plan.released_at,
             "created_at": plan.created_at,
             "updated_at": plan.updated_at,

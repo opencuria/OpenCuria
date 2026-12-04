@@ -15,6 +15,7 @@ from django.db import connection, connections, transaction
 from django.utils import timezone
 
 from apps.runners.domain.deletion import DeletionTarget
+from apps.runners.domain.image_results import BuildResult
 from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
@@ -161,10 +162,12 @@ def test_current_generation_promotion(runner, user):
     assert sorted(b[1].generation for b in builds) == [1, 2]
     callbacks = [
         lambda b=b: Generations.finish(
-            task_id=str(b[2].id),
-            build_job_id=str(b[0].id),
-            runner_id=str(runner.id),
-            runner_ref=b[1].runner_ref,
+            BuildResult(
+                task_id=str(b[2].id),
+                build_job_id=str(b[0].id),
+                runner_id=str(runner.id),
+                runner_ref=b[1].runner_ref,
+            )
         )
         for b in builds
     ]
@@ -191,10 +194,12 @@ def test_cancel_and_build_completion_reconcile_under_runner_lock(runner, user):
         runner,
         lambda: DeletionRepository.cancel(runner.organization_id, plan["id"]),
         lambda: Generations.finish(
-            task_id=task.id,
-            build_job_id=job.id,
-            runner_id=runner.id,
-            runner_ref=image.runner_ref,
+            BuildResult(
+                task_id=task.id,
+                build_job_id=job.id,
+                runner_id=runner.id,
+                runner_ref=image.runner_ref,
+            )
         ),
     )
     assert results[0]["phase"] == "cancelled"

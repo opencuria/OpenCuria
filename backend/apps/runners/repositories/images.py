@@ -26,6 +26,14 @@ from common.exceptions import ConflictError
 
 #: Assignment states of a removal in progress or done; no build may start.
 ASSIGNMENT_REMOVAL_STATES = ["pending_deletion", "deleting", "deleted", "delete_failed"]
+#: Relations read with every runner image build.
+BUILD_JOB_RELATIONS = (
+    "runner",
+    "image_definition",
+    "build_task",
+    "current_generation",
+    "pending_generation",
+)
 
 
 @dataclass(frozen=True)
@@ -394,27 +402,22 @@ class ImageBuildJobRepository:
                 Q(image_definition__organization_id=organization_id)
                 | Q(image_definition__organization__isnull=True)
             )
-        return queryset.select_related(
-            "runner",
-            "image_definition",
-            "build_task",
-            "current_generation",
-            "pending_generation",
-        ).first()
+        return queryset.select_related(*BUILD_JOB_RELATIONS).first()
 
     @staticmethod
     def get_by_id(build_job_id: uuid.UUID) -> ImageBuildJob | None:
         """Fetch one runner image build by primary key."""
         return (
             ImageBuildJob.objects.filter(id=build_job_id)
-            .select_related(
-                "runner",
-                "image_definition",
-                "build_task",
-                "current_generation",
-                "pending_generation",
-            )
+            .select_related(*BUILD_JOB_RELATIONS)
             .first()
+        )
+
+    @staticmethod
+    def require(build_job_id: uuid.UUID) -> ImageBuildJob:
+        """Fetch one runner image build that must exist, with its relations."""
+        return ImageBuildJob.objects.select_related(*BUILD_JOB_RELATIONS).get(
+            id=build_job_id
         )
 
     @staticmethod

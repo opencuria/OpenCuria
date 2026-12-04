@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import uuid
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from django.db import transaction
-from django.db.models import Q, Value
+from django.db.models import Max, Q, Value
+from django.db.models.functions import Concat, Right
 from django.utils import timezone
 
 from apps.runners.domain.guest_os import guest_os_for_distro
+from apps.runners.domain.image_results import BuildResult, CaptureResult, ReportedId
 from apps.runners.enums import TaskStatus, TaskType
 from apps.runners.models.images import (
     CapturedImage,
@@ -17,18 +23,24 @@ from apps.runners.models.images import (
     ImageInstance,
     ImageRevision,
 )
+from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Task, Workspace
 from apps.runners.repositories.locking import lock_runner
+from common.exceptions import ConflictError
 from common.generated import realtime_runner as runner_events
 
 from .image_lines import ImageLineRepository
 from .images import (
+    ASSIGNMENT_REMOVAL_STATES,
     ImageAssignmentRepository,
     ImageBuildJobRepository,
     ImageInstanceRepository,
 )
 from .lifecycle import OperationRepository, TaskRepository
 from .workspaces import WorkspaceRepository
+
+if TYPE_CHECKING:
+    from apps.accounts.models import User
 
 
 class ImageGenerationRepository:
@@ -43,16 +55,14 @@ class ImageGenerationRepository:
 
     @staticmethod
     def request(
-        *, definition, runner, rendered_input: dict, created_by=None, message: str = ""
-    ):
+        *,
+        definition: ImageDefinition,
+        runner: Runner,
+        rendered_input: dict[str, str],
+        created_by: User | None = None,
+        message: str = "",
+    ) -> tuple[ImageBuildJob, ImageInstance, Task]:
         """Allocate a fresh generation without touching any previous image."""
-        import hashlib
-        import json
-
-        from django.db.models import Max
-
-        from common.exceptions import ConflictError
-
         expected_recipe = {
             key: getattr(definition, key)
             for key in ImageGenerationRepository.RECIPE_FIELDS
@@ -73,12 +83,7 @@ class ImageGenerationRepository:
                 image_definition=definition, runner=runner
             )
             job = ImageBuildJob.objects.select_for_update().get(id=job.id)
-            if job.status in {
-                "pending_deletion",
-                "deleting",
-                "deleted",
-                "delete_failed",
-            }:
+            if job.status in ASSIGNMENT_REMOVAL_STATES:
                 raise ConflictError("Image assignment is being removed")
             recipe = {
                 key: getattr(definition, key)
@@ -135,81 +140,33 @@ class ImageGenerationRepository:
             OperationRepository.prepare(
                 str(task.id), runner_events.TASK_BUILD_IMAGE, payload
             )
-            return ImageBuildJobRepository.get_by_id(job.id), image, task
+            return ImageBuildJobRepository.require(job.id), image, task
 
     @staticmethod
-    def finish(
-        *,
-        task_id: str,
-        build_job_id: str,
-        runner_id: str | None,
-        runner_ref: str = "",
-        error: str | None = None,
-        min_disk_size_gb: int | None = None,
-    ) -> bool:
+    def finish(result: BuildResult) -> bool:
         """Accept only the exact live creation task and immutable runner target."""
-        try:
-            task_id, build_job_id = (
-                uuid.UUID(str(task_id)),
-                uuid.UUID(str(build_job_id)),
-            )
-        except (ValueError, TypeError):
+        ids = _parse_ids(result.task_id, result.build_job_id)
+        if ids is None:
             return False
+        task_id, build_job_id = ids
         with transaction.atomic():
-            identity = Task.objects.filter(id=task_id).values("runner_id").first()
-            if identity is None:
+            attempt = _lock_build_attempt(task_id, build_job_id)
+            if attempt is None or not _accepts_build(attempt, result):
                 return False
-            lock_runner(identity["runner_id"])
-            job = (
-                ImageBuildJob.objects.select_for_update()
-                .filter(id=build_job_id)
-                .first()
-            )
-            task = Task.objects.filter(id=task_id).first()
-            image = (
-                ImageInstance.objects.select_for_update()
-                .filter(build_job_id=build_job_id, creating_task_id=task_id)
-                .first()
-            )
-            if task:
-                task = Task.objects.select_for_update().get(pk=task.id)
-            if not job or not task or not image:
-                return False
-            if (
-                task.type != TaskType.BUILD_IMAGE
-                or task.runner_id != job.runner_id
-                or image.runner_id != job.runner_id
-                or (runner_id is not None and str(job.runner_id) != str(runner_id))
-                or task.status not in {TaskStatus.PENDING, TaskStatus.IN_PROGRESS}
-                or image.status
-                not in [
-                    ImageInstance.Status.BUILDING,
-                    ImageInstance.Status.PENDING_DELETION,
-                ]
-            ):
-                return False
-            if error is None and (not runner_ref or runner_ref != image.runner_ref):
-                return False
-            if min_disk_size_gb is not None and (
-                type(min_disk_size_gb) is not int or min_disk_size_gb <= 0
-            ):
-                return False
-            retiring = image.status == "pending_deletion"
+            image = attempt.image
+            retiring = image.status == ImageInstance.Status.PENDING_DELETION
             image.status = (
                 "pending_deletion"
                 if retiring
-                else ("ready" if error is None else "failed")
+                else ("ready" if result.error is None else "failed")
             )
-            if error is None and min_disk_size_gb is not None:
+            if result.error is None and result.min_disk_size_gb is not None:
                 image.min_disk_size_gb = max(
-                    image.min_disk_size_gb or 0, min_disk_size_gb
+                    image.min_disk_size_gb or 0, result.min_disk_size_gb
                 )
             image.save(update_fields=["status", "min_disk_size_gb", "updated_at"])
-            if error is None:
-                TaskRepository.complete(task)
-            else:
-                TaskRepository.fail(task, error)
-            ImageGenerationRepository.reconcile_assignment(job)
+            _finish_task(attempt.task, result.error)
+            ImageGenerationRepository.reconcile_assignment(attempt.job)
             return True
 
     @staticmethod
@@ -220,8 +177,6 @@ class ImageGenerationRepository:
     @staticmethod
     def validate_selection(image_id: uuid.UUID) -> ImageInstance:
         """Lock and revalidate a selection in the workspace creation transaction."""
-        from common.exceptions import ConflictError
-
         image = ImageInstance.objects.get(id=image_id)
         # Match allocation, retirement and callbacks: runner precedes graph rows.
         lock_runner(image.runner_id)
@@ -256,19 +211,24 @@ class ImageGenerationRepository:
         return image
 
     @staticmethod
-    def progress(*, build_job_id, task_id, runner_id, line, max_chars) -> None:
+    def progress(
+        *,
+        build_job_id: ReportedId,
+        task_id: ReportedId | None,
+        runner_id: str | None,
+        line: str,
+        max_chars: int,
+    ) -> None:
         """Progress is bound to the latest live attempt, never a completed job."""
-        from django.db.models.functions import Concat, Right
-
-        try:
-            job_id, task_id = uuid.UUID(str(build_job_id)), uuid.UUID(str(task_id))
-        except (ValueError, TypeError):
+        ids = _parse_ids(build_job_id, task_id)
+        if ids is None:
             return
+        job_id, task_uuid = ids
         cleaned = (line or "").replace("\x00", "").rstrip("\n")[:8000] + "\n"
         queryset = ImageBuildJob.objects.filter(
             id=job_id,
-            build_task_id=task_id,
-            pending_generation__creating_task_id=task_id,
+            build_task_id=task_uuid,
+            pending_generation__creating_task_id=task_uuid,
             pending_generation__status="building",
             build_task__status__in=["pending", "in_progress"],
         )
@@ -280,142 +240,221 @@ class ImageGenerationRepository:
         )
 
     @staticmethod
-    def capture_result(
-        *,
-        task_id,
-        workspace_id,
-        runner_id,
-        runner_ref="",
-        size_bytes=None,
-        error=None,
-        min_disk_size_gb=None,
-    ) -> bool:
+    def capture_result(result: CaptureResult) -> bool:
         """Serialize capture callbacks against deletion and terminal task state."""
-        try:
-            task_id = uuid.UUID(str(task_id))
-        except (TypeError, ValueError):
+        ids = _parse_ids(result.task_id)
+        if ids is None:
             return False
         with transaction.atomic():
-            identity = (
-                Task.objects.filter(id=task_id)
-                .values("runner_id", "workspace_id")
-                .first()
+            attempt = _lock_task_attempt(
+                ids[0], creating_task_id=ids[0], origin_type="workspace_capture"
             )
-            if identity is None:
-                return None
-            lock_runner(identity["runner_id"])
-            if identity["workspace_id"]:
-                Workspace.objects.select_for_update().get(pk=identity["workspace_id"])
-            task = Task.objects.filter(id=task_id).first()
-            image = (
-                ImageInstance.objects.select_for_update()
-                .filter(creating_task_id=task_id, origin_type="workspace_capture")
-                .first()
-            )
-            if task:
-                task = Task.objects.select_for_update().get(pk=task.id)
-            if (
-                not task
-                or not image
-                or task.type != TaskType.CREATE_IMAGE_INSTANCE
-                or str(task.workspace_id) != str(workspace_id)
-                or task.runner_id != image.runner_id
-                or (runner_id is not None and str(task.runner_id) != str(runner_id))
-                or task.status not in {"pending", "in_progress"}
-                or image.status not in ["capturing", "pending_deletion"]
-            ):
+            if attempt is None or not _accepts_capture(attempt, result):
                 return False
-            if error is None:
-                if not runner_ref or (size_bytes is not None and size_bytes < 0):
-                    return False
-                if min_disk_size_gb is not None and (
-                    type(min_disk_size_gb) is not int or min_disk_size_gb <= 0
-                ):
-                    return False
-                image.runner_ref = runner_ref
-                image.size_bytes = size_bytes
-                if min_disk_size_gb is not None:
-                    image.min_disk_size_gb = max(
-                        image.min_disk_size_gb or 0, min_disk_size_gb
-                    )
-                    Workspace.objects.filter(pk=task.workspace_id).filter(
-                        Q(qemu_disk_size_gb__lt=min_disk_size_gb)
-                        | Q(qemu_disk_size_gb__isnull=True)
-                    ).update(
-                        qemu_disk_size_gb=min_disk_size_gb, updated_at=timezone.now()
-                    )
-                image.status = (
-                    "pending_deletion"
-                    if image.status == "pending_deletion"
-                    else "ready"
-                )
-                image.save(
-                    update_fields=[
-                        "runner_ref",
-                        "size_bytes",
-                        "status",
-                        "min_disk_size_gb",
-                    ]
-                )
-                TaskRepository.complete(task)
-            else:
+            task, image = attempt.task, attempt.image
+            if result.error is not None:
                 image.status = (
                     "pending_deletion"
                     if image.status == "pending_deletion"
                     else "failed"
                 )
                 image.save(update_fields=["status"])
-                TaskRepository.fail(task, error)
+                TaskRepository.fail(task, result.error)
+            elif _valid_capture(result):
+                _complete_capture(task, image, result)
+            else:
+                return False
             if task.workspace:
                 WorkspaceRepository.update_active_operation(task.workspace, None)
             return True
 
     @staticmethod
     def delete_result(
-        *, task_id, runner_id, image_id="", runner_ref="", error=None
+        *,
+        task_id: ReportedId,
+        runner_id: ReportedId | None,
+        image_id: ReportedId = "",
+        runner_ref: str = "",
+        error: str | None = None,
     ) -> ImageInstance | None:
         """Never correlate deletion by naked runner ref or a creation task."""
-        try:
-            task_id = uuid.UUID(str(task_id))
-        except (TypeError, ValueError):
+        ids = _parse_ids(task_id)
+        if ids is None:
             return None
         with transaction.atomic():
-            identity = (
-                Task.objects.filter(id=task_id)
-                .values("runner_id", "workspace_id")
-                .first()
+            attempt = _lock_task_attempt(
+                ids[0],
+                deleting_task_id=ids[0],
+                status__in=["deleting", "pending_deletion"],
             )
-            if identity is None:
+            if attempt is None:
                 return None
-            lock_runner(identity["runner_id"])
-            if identity["workspace_id"]:
-                Workspace.objects.select_for_update().get(pk=identity["workspace_id"])
-            task = Task.objects.filter(id=task_id).first()
-            image = (
-                ImageInstance.objects.select_for_update()
-                .filter(
-                    deleting_task_id=task_id,
-                    status__in=["deleting", "pending_deletion"],
-                )
-                .first()
-            )
-            if task:
-                task = Task.objects.select_for_update().get(pk=task.id)
-            if (
-                not task
-                or not image
-                or task.type != TaskType.DELETE_IMAGE
-                or task.runner_id != image.runner_id
-                or task.status not in {"pending", "in_progress"}
-                or (runner_id is not None and str(task.runner_id) != str(runner_id))
-                or (image_id and str(image.id) != str(image_id))
-                or (runner_ref and runner_ref != image.runner_ref)
+            task, image = attempt.task, attempt.image
+            if task.type != TaskType.DELETE_IMAGE or not _live_on_image_runner(
+                task, image, runner_id
+            ):
+                return None
+            if (image_id and str(image.id) != str(image_id)) or (
+                runner_ref and runner_ref != image.runner_ref
             ):
                 return None
             if error is None:
                 ImageInstanceRepository.mark_deleted(image.id)
-                TaskRepository.complete(task)
             else:
                 ImageInstanceRepository.mark_delete_failed(image.id, error=error)
-                TaskRepository.fail(task, error)
+            _finish_task(task, error)
             return image
+
+
+#: Task states in which a runner report still counts.
+_LIVE_TASK_STATUSES = frozenset({TaskStatus.PENDING, TaskStatus.IN_PROGRESS})
+
+
+@dataclass(frozen=True)
+class _Attempt:
+    """The locked rows one runner report is about."""
+
+    task: Task
+    image: ImageInstance
+
+
+@dataclass(frozen=True)
+class _BuildAttempt(_Attempt):
+    """The locked rows of a build report, with the build's assignment."""
+
+    job: ImageBuildJob
+
+
+def _parse_ids(*values: ReportedId | None) -> list[uuid.UUID] | None:
+    """Parse reported ids; None when any of them is not a UUID."""
+    try:
+        return [uuid.UUID(str(value)) for value in values]
+    except (ValueError, TypeError):
+        return None
+
+
+def _reported_by(runner_id: ReportedId | None, owner_id: uuid.UUID) -> bool:
+    """Tell whether a report without a runner id or from the owner may apply."""
+    return runner_id is None or str(owner_id) == str(runner_id)
+
+
+def _valid_disk_floor(min_disk_size_gb: int | None) -> bool:
+    """Tell whether a reported disk floor is absent or a positive integer."""
+    return min_disk_size_gb is None or (
+        type(min_disk_size_gb) is int and min_disk_size_gb > 0
+    )
+
+
+def _finish_task(task: Task, error: str | None) -> None:
+    """Complete the task of a successful report, fail it with the error otherwise."""
+    if error is None:
+        TaskRepository.complete(task)
+    else:
+        TaskRepository.fail(task, error)
+
+
+def _lock_build_attempt(
+    task_id: uuid.UUID, build_job_id: uuid.UUID
+) -> _BuildAttempt | None:
+    """Lock the runner, assignment, image and task of a build report."""
+    identity = Task.objects.filter(id=task_id).values("runner_id").first()
+    if identity is None:
+        return None
+    lock_runner(identity["runner_id"])
+    job = ImageBuildJob.objects.select_for_update().filter(id=build_job_id).first()
+    task = Task.objects.filter(id=task_id).first()
+    image = (
+        ImageInstance.objects.select_for_update()
+        .filter(build_job_id=build_job_id, creating_task_id=task_id)
+        .first()
+    )
+    if task:
+        task = Task.objects.select_for_update().get(pk=task.id)
+    if not job or not task or not image:
+        return None
+    return _BuildAttempt(task, image, job)
+
+
+def _lock_task_attempt(task_id: uuid.UUID, **image_filter: object) -> _Attempt | None:
+    """Lock the runner and workspace of a task, then its image and the task."""
+    identity = (
+        Task.objects.filter(id=task_id).values("runner_id", "workspace_id").first()
+    )
+    if identity is None:
+        return None
+    lock_runner(identity["runner_id"])
+    if identity["workspace_id"]:
+        Workspace.objects.select_for_update().get(pk=identity["workspace_id"])
+    task = Task.objects.filter(id=task_id).first()
+    image = ImageInstance.objects.select_for_update().filter(**image_filter).first()
+    if task:
+        task = Task.objects.select_for_update().get(pk=task.id)
+    if not task or not image:
+        return None
+    return _Attempt(task, image)
+
+
+def _live_on_image_runner(
+    task: Task, image: ImageInstance, runner_id: ReportedId | None
+) -> bool:
+    """Tell whether a live task of the image's runner sent the report."""
+    return (
+        task.runner_id == image.runner_id
+        and _reported_by(runner_id, task.runner_id)
+        and task.status in _LIVE_TASK_STATUSES
+    )
+
+
+def _accepts_build(attempt: _BuildAttempt, result: BuildResult) -> bool:
+    """Tell whether a build report matches its live attempt and target."""
+    task, image, job = attempt.task, attempt.image, attempt.job
+    if (
+        task.type != TaskType.BUILD_IMAGE
+        or job.runner_id != task.runner_id
+        or not _live_on_image_runner(task, image, result.runner_id)
+        or image.status
+        not in (ImageInstance.Status.BUILDING, ImageInstance.Status.PENDING_DELETION)
+    ):
+        return False
+    if result.error is None and (
+        not result.runner_ref or result.runner_ref != image.runner_ref
+    ):
+        return False
+    return _valid_disk_floor(result.min_disk_size_gb)
+
+
+def _accepts_capture(attempt: _Attempt, result: CaptureResult) -> bool:
+    """Tell whether a capture report matches its live capture task."""
+    task, image = attempt.task, attempt.image
+    return (
+        task.type == TaskType.CREATE_IMAGE_INSTANCE
+        and str(task.workspace_id) == str(result.workspace_id)
+        and _live_on_image_runner(task, image, result.runner_id)
+        and image.status in ("capturing", "pending_deletion")
+    )
+
+
+def _valid_capture(result: CaptureResult) -> bool:
+    """Tell whether a successful capture names its image and plausible sizes."""
+    return (
+        bool(result.runner_ref)
+        and (result.size_bytes is None or result.size_bytes >= 0)
+        and _valid_disk_floor(result.min_disk_size_gb)
+    )
+
+
+def _complete_capture(task: Task, image: ImageInstance, result: CaptureResult) -> None:
+    """Store the captured image and raise the workspace's disk to its floor."""
+    image.runner_ref = result.runner_ref
+    image.size_bytes = result.size_bytes
+    if result.min_disk_size_gb is not None:
+        image.min_disk_size_gb = max(
+            image.min_disk_size_gb or 0, result.min_disk_size_gb
+        )
+        Workspace.objects.filter(pk=task.workspace_id).filter(
+            Q(qemu_disk_size_gb__lt=result.min_disk_size_gb)
+            | Q(qemu_disk_size_gb__isnull=True)
+        ).update(qemu_disk_size_gb=result.min_disk_size_gb, updated_at=timezone.now())
+    image.status = "pending_deletion" if image.status == "pending_deletion" else "ready"
+    image.save(update_fields=["runner_ref", "size_bytes", "status", "min_disk_size_gb"])
+    TaskRepository.complete(task)

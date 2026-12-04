@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from apps.runners.domain.deletion import DeletionTarget
+from apps.runners.domain.image_results import BuildResult
 from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
@@ -135,10 +136,12 @@ def test_cancel_reconciles_latest_build(runner, user, target, rebuild, failed):
     old_default = None
     if rebuild:
         assert Generations.finish(
-            task_id=task.id,
-            build_job_id=job.id,
-            runner_id=runner.id,
-            runner_ref=first.runner_ref,
+            BuildResult(
+                task_id=task.id,
+                build_job_id=job.id,
+                runner_id=runner.id,
+                runner_ref=first.runner_ref,
+            )
         )
         old_default = first.id
         job, latest, task = allocate()
@@ -149,11 +152,13 @@ def test_cancel_reconciles_latest_build(runner, user, target, rebuild, failed):
     ]
     plan = Repo.request(DeletionTarget(runner.organization_id, target, identity), user)
     assert Generations.finish(
-        task_id=task.id,
-        build_job_id=job.id,
-        runner_id=runner.id,
-        runner_ref=latest.runner_ref,
-        error="failed" if failed else None,
+        BuildResult(
+            task_id=task.id,
+            build_job_id=job.id,
+            runner_id=runner.id,
+            runner_ref=latest.runner_ref,
+            error="failed" if failed else None,
+        )
     )
     job.refresh_from_db()
     assert job.current_generation_id == old_default
@@ -197,21 +202,25 @@ def test_cancel_preserves_deactivation_and_superseded_build(
         user,
     )
     assert Generations.finish(
-        task_id=task.id,
-        build_job_id=job.id,
-        runner_id=runner.id,
-        runner_ref=latest.runner_ref,
-        error="failed" if failed else None,
+        BuildResult(
+            task_id=task.id,
+            build_job_id=job.id,
+            runner_id=runner.id,
+            runner_ref=latest.runner_ref,
+            error="failed" if failed else None,
+        )
     )
     Repo.cancel(runner.organization_id, plan["id"])
     job.refresh_from_db()
     assert job.status == "deactivated"
     assert job.current_generation_id == (None if failed else latest.id)
     assert Generations.finish(
-        task_id=old_task.id,
-        build_job_id=job.id,
-        runner_id=runner.id,
-        runner_ref=older.runner_ref,
+        BuildResult(
+            task_id=old_task.id,
+            build_job_id=job.id,
+            runner_id=runner.id,
+            runner_ref=older.runner_ref,
+        )
     )
     job.refresh_from_db()
     assert job.current_generation_id == (None if failed else latest.id)
@@ -247,20 +256,24 @@ def test_cancel_then_independent_generation_retirement(runner, user, target):
         DeletionTarget(runner.organization_id, "image", latest.id), user
     )
     assert Generations.finish(
-        task_id=task.id,
-        build_job_id=job.id,
-        runner_id=runner.id,
-        runner_ref=latest.runner_ref,
+        BuildResult(
+            task_id=task.id,
+            build_job_id=job.id,
+            runner_id=runner.id,
+            runner_ref=latest.runner_ref,
+        )
     )
     # Replaying cancellation must not undo the independent retirement.
     Repo.cancel(runner.organization_id, plan["id"])
     job.refresh_from_db()
     assert job.current_generation_id is None
     assert Generations.finish(
-        task_id=old_task.id,
-        build_job_id=job.id,
-        runner_id=runner.id,
-        runner_ref=older.runner_ref,
+        BuildResult(
+            task_id=old_task.id,
+            build_job_id=job.id,
+            runner_id=runner.id,
+            runner_ref=older.runner_ref,
+        )
     )
     job.refresh_from_db()
     assert job.current_generation_id is None
