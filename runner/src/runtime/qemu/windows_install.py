@@ -23,7 +23,12 @@ from src.runtime.diagnostics import (
 )
 
 from .guest_os import WINDOWS_STATE_DIR, guest_for
-from .host import LIBVIRT_QEMU_VDAGENT, build_domain_xml, start_with_fresh_nvram
+from .host import (
+    LIBVIRT_QEMU_VDAGENT,
+    DomainSpec,
+    build_domain_xml,
+    start_with_fresh_nvram,
+)
 from .lifecycle import QemuLifecycle
 from .storage import FILE_MODE, storage_mutation
 from .windows_media import (
@@ -172,15 +177,19 @@ class QemuWindowsInstall(QemuLifecycle):
         )
         root = parse_xml(
             build_domain_xml(
-                name=self._domain_name(instance_id),
-                vcpus=max(self._settings.qemu_build_vcpus, guest.min_vcpus),
-                memory_mb=max(self._settings.qemu_build_memory_mb, guest.min_memory_mb),
-                disk_path=str(disk),
-                cloud_init_iso=str(seed),
-                network=guest_network,
-                guest=guest,
-                serial_log=str(self._serial_log_path(instance_id)),
-                vdagent=await self._libvirt_at_least(LIBVIRT_QEMU_VDAGENT),
+                DomainSpec(
+                    name=self._domain_name(instance_id),
+                    vcpus=max(self._settings.qemu_build_vcpus, guest.min_vcpus),
+                    memory_mb=max(
+                        self._settings.qemu_build_memory_mb, guest.min_memory_mb
+                    ),
+                    disk_path=str(disk),
+                    cloud_init_iso=str(seed),
+                    network=guest_network,
+                    guest=guest,
+                    serial_log=str(self._serial_log_path(instance_id)),
+                    vdagent=await self._libvirt_at_least(LIBVIRT_QEMU_VDAGENT),
+                )
             )
         )
         # Boot the installer once; afterwards the installed disk boots first.

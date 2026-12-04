@@ -9,6 +9,8 @@ import re
 import stat
 import threading
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 import libvirt
@@ -18,6 +20,7 @@ from defusedxml.ElementTree import fromstring as parse_xml
 from src.config import RunnerSettings
 from src.runtime.base import RuntimeBackend
 from src.runtime.diagnostics import IMAGE_INVALID, OperationRejectedError
+from src.runtime.json_values import JsonObject, is_json_object
 
 from .guest_os import (
     GUEST_OS_VALUES,
@@ -69,18 +72,23 @@ def start_with_fresh_nvram(conn: libvirt.virConnect, domain: libvirt.virDomain) 
         domain.create()
 
 
-def build_domain_xml(
-    name: str,
-    vcpus: int,
-    memory_mb: int,
-    disk_path: str,
-    cloud_init_iso: str,
-    network: GuestNetwork | None,
-    *,
-    guest: GuestOS | None = None,
-    serial_log: str | None = None,
-    vdagent: bool = True,
-) -> str:
+@dataclass(frozen=True)
+class DomainSpec:
+    """What a workspace domain consists of (see ``build_domain_xml``)."""
+
+    name: str
+    vcpus: int
+    memory_mb: int
+    disk_path: str
+    cloud_init_iso: str
+    #: The guest's isolated network; ``None`` defines a guest without NIC.
+    network: GuestNetwork | None
+    guest: GuestOS | None = None
+    serial_log: str | None = None
+    vdagent: bool = True
+
+
+def build_domain_xml(spec: DomainSpec) -> str:
     """Build a libvirt domain XML definition.
 
     Each VM is connected to its own dedicated isolated network (created by
@@ -90,31 +98,32 @@ def build_domain_xml(
     guests lease the same address via DHCP. Guest-specific firmware and
     devices come from ``guest``; a Linux definition is unchanged.
     """
-    xml = _base_domain_xml(name, vcpus, memory_mb, disk_path, cloud_init_iso, network)
+    xml = _base_domain_xml(spec)
+    guest = spec.guest
     if guest is None or guest.name == LINUX:
         return xml
     root = parse_xml(xml)
     guest.customize_domain(
-        root, vcpus=vcpus, serial_log=serial_log or "", vdagent=vdagent
+        root, vcpus=spec.vcpus, serial_log=spec.serial_log or "", vdagent=spec.vdagent
     )
     owner = root.find(f"./metadata/{{{METADATA_NS}}}workspace")
-    assert owner is not None
+    if owner is None:
+        raise RuntimeError("Domain definition lacks its workspace metadata")
     ET.SubElement(owner, f"{{{METADATA_NS}}}guest-os").text = guest.name
     ET.register_namespace("opencuria", METADATA_NS)
     return ET.tostring(root, encoding="unicode")
 
 
-def _base_domain_xml(
-    name: str,
-    vcpus: int,
-    memory_mb: int,
-    disk_path: str,
-    cloud_init_iso: str,
-    network: GuestNetwork | None,
-) -> str:
+def _base_domain_xml(spec: DomainSpec) -> str:
     """Return the guest-independent domain definition."""
-    memory_kb = memory_mb * 1024
-    interface = interface_xml(network) if network else ""
+    name, vcpus, disk_path, cloud_init_iso = (
+        spec.name,
+        spec.vcpus,
+        spec.disk_path,
+        spec.cloud_init_iso,
+    )
+    memory_kb = spec.memory_mb * 1024
+    interface = interface_xml(spec.network) if spec.network else ""
     workspace_id = name.replace("opencuria-workspace-", "")
     return f"""\
 <domain type='kvm'>
@@ -180,7 +189,7 @@ class QemuHost(RuntimeBackend):
     _build_image_dir: Path = Path("/var/lib/opencuria/base-images")
 
     def __init__(self, settings: RunnerSettings) -> None:
-        self._publication_hash_cache: dict[str, tuple[tuple, str]] = {}
+        self._publication_hash_cache: dict[str, tuple[tuple[int, ...], str]] = {}
         self._publication_hash_lock = threading.Lock()
         self._settings = settings
         self._conn: libvirt.virConnect | None = None
@@ -289,21 +298,15 @@ class QemuHost(RuntimeBackend):
         """Path to the cloud-init ISO for a workspace."""
         return self._disk_dir / f"{instance_id}-cloud-init.iso"
 
-    @property
+    @cached_property
     def _guest_cache(self) -> dict[str, str]:
         """instance_id -> guest OS recorded in the domain metadata."""
-        cache = self.__dict__.get("_guest_names")
-        if cache is None:
-            cache = self.__dict__["_guest_names"] = {}
-        return cache
+        return {}
 
-    @property
+    @cached_property
     def _windows(self) -> WindowsMedia:
         """Windows installation media of this runner."""
-        media = self.__dict__.get("_windows_media")
-        if media is None:
-            media = self.__dict__["_windows_media"] = WindowsMedia(self._settings)
-        return media
+        return WindowsMedia(self._settings)
 
     def _serial_log_path(self, instance_id: str) -> Path:
         """Path of the guest's COM1 log (Windows bootstrap and generalize results)."""
@@ -328,6 +331,9 @@ class QemuHost(RuntimeBackend):
         try:
             return self._guest_name_of(self._get_domain(instance_id))
         except Exception:
+            logger.warning(
+                "qemu_guest_os_unreadable", instance_id=instance_id, exc_info=True
+            )
             return None
 
     @staticmethod
@@ -335,7 +341,7 @@ class QemuHost(RuntimeBackend):
         """Return a domain's recorded guest OS; domains without one are Linux."""
         try:
             root = parse_xml(domain.XMLDesc(0))
-        except Exception:
+        except (libvirt.libvirtError, ET.ParseError, TypeError, ValueError):
             return None
         name = root.findtext(
             f"./metadata/{{{METADATA_NS}}}workspace/{{{METADATA_NS}}}guest-os"
@@ -352,10 +358,7 @@ class QemuHost(RuntimeBackend):
         """
         cached = self._guest_cache.get(instance_id)
         if cached is None:
-            try:
-                name = await asyncio.to_thread(self._read_guest_name, instance_id)
-            except Exception:
-                name = None
+            name = await asyncio.to_thread(self._read_guest_name, instance_id)
             if name not in GUEST_OS_VALUES:
                 return guest_for(LINUX)
             cached = self._guest_cache[instance_id] = name
@@ -433,7 +436,7 @@ class QemuHost(RuntimeBackend):
             self._publication_hash_cache[key] = (signature, digest)
             return digest
 
-    def _verify_publication(self, path: Path, info: dict) -> dict | None:
+    def _verify_publication(self, path: Path, info: JsonObject) -> JsonObject | None:
         """Return the manifest of a publication that matches its marker exactly.
 
         ``None`` means *path* has no marker (cloud images, workspace disks).
@@ -448,7 +451,7 @@ class QemuHost(RuntimeBackend):
         if not marker.exists():
             return None
         manifest = json.loads(marker.read_text())
-        if not isinstance(manifest, dict):
+        if not is_json_object(manifest):
             raise ValueError("Publication marker is malformed")
         if manifest.get("image_path") != str(path.absolute()):
             raise ValueError("Publication marker names another image")
@@ -502,7 +505,7 @@ class QemuHost(RuntimeBackend):
             raise ValueError("Symlink image path refused")
         return path.absolute()
 
-    async def _image_info(self, path: Path) -> dict:
+    async def _image_info(self, path: Path) -> JsonObject:
         proc = await asyncio.create_subprocess_exec(
             "qemu-img",
             "info",

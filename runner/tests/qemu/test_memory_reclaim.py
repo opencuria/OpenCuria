@@ -10,7 +10,7 @@ import libvirt
 import pytest
 
 from src.runtime.qemu import lifecycle
-from src.runtime.qemu.host import build_domain_xml
+from src.runtime.qemu.host import DomainSpec, build_domain_xml
 from src.runtime.qemu.network_filter import GuestNetwork
 from src.runtime.qemu.runtime import QemuRuntime
 
@@ -57,12 +57,14 @@ def runtime() -> tuple[QemuRuntime, MagicMock]:
 def test_new_domains_report_free_pages_without_reducing_guest_memory() -> None:
     root = ET.fromstring(
         build_domain_xml(
-            name="opencuria-workspace-new",
-            vcpus=4,
-            memory_mb=8192,
-            disk_path="/tmp/new.qcow2",
-            cloud_init_iso="/tmp/new.iso",
-            network=GuestNetwork("workspace-new", "10.100.0.1", "10.100.0.2"),
+            DomainSpec(
+                name="opencuria-workspace-new",
+                vcpus=4,
+                memory_mb=8192,
+                disk_path="/tmp/new.qcow2",
+                cloud_init_iso="/tmp/new.iso",
+                network=GuestNetwork("workspace-new", "10.100.0.1", "10.100.0.2"),
+            )
         )
     )
 

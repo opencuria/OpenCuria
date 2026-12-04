@@ -27,6 +27,7 @@ from .display import QemuDisplay
 from .guest_os import GUEST_OS_VALUES, LINUX, GuestOS
 from .host import (
     LIBVIRT_QEMU_VDAGENT,
+    DomainSpec,
     build_domain_xml,
     start_with_fresh_nvram,
     workspace_status,
@@ -160,20 +161,24 @@ class QemuLifecycle(QemuDisplay, QemuDisks):
             action=seed_action,
         )
         domain_xml = build_domain_xml(
-            name=self._domain_name(instance_id),
-            vcpus=vcpus,
-            memory_mb=memory_mb,
-            disk_path=str(disk),
-            cloud_init_iso=str(cloud_init_iso),
-            network=guest_network,
-            guest=guest,
-            serial_log=(
-                None if guest.name == LINUX else str(self._serial_log_path(instance_id))
-            ),
-            vdagent=(
-                guest.name != LINUX
-                and await self._libvirt_at_least(LIBVIRT_QEMU_VDAGENT)
-            ),
+            DomainSpec(
+                name=self._domain_name(instance_id),
+                vcpus=vcpus,
+                memory_mb=memory_mb,
+                disk_path=str(disk),
+                cloud_init_iso=str(cloud_init_iso),
+                network=guest_network,
+                guest=guest,
+                serial_log=(
+                    None
+                    if guest.name == LINUX
+                    else str(self._serial_log_path(instance_id))
+                ),
+                vdagent=(
+                    guest.name != LINUX
+                    and await self._libvirt_at_least(LIBVIRT_QEMU_VDAGENT)
+                ),
+            )
         )
 
         def _define_and_start() -> None:

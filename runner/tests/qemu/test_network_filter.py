@@ -11,7 +11,7 @@ import pytest
 from pydantic import ValidationError
 
 from src.config import RunnerSettings, parse_allowed_networks
-from src.runtime.qemu.host import build_domain_xml
+from src.runtime.qemu.host import DomainSpec, build_domain_xml
 from src.runtime.qemu.network_filter import (
     BLOCKED_NETWORKS,
     WORKSPACE_FILTER,
@@ -154,12 +154,14 @@ def test_filter_builds_on_clean_traffic_with_a_stable_identity() -> None:
 def test_guest_interface_references_the_filter_with_its_addresses() -> None:
     root = ET.fromstring(
         build_domain_xml(
-            name="opencuria-workspace-1",
-            vcpus=1,
-            memory_mb=512,
-            disk_path="/d.qcow2",
-            cloud_init_iso="/s.iso",
-            network=NETWORK,
+            DomainSpec(
+                name="opencuria-workspace-1",
+                vcpus=1,
+                memory_mb=512,
+                disk_path="/d.qcow2",
+                cloud_init_iso="/s.iso",
+                network=NETWORK,
+            )
         )
     )
     interface = root.find("./devices/interface")

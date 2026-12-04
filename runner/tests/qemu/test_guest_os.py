@@ -33,7 +33,11 @@ from src.runtime.qemu.guest_os import (
     guest_for_distro,
     validate_guest_os,
 )
-from src.runtime.qemu.host import build_domain_xml, start_with_fresh_nvram
+from src.runtime.qemu.host import (
+    DomainSpec,
+    build_domain_xml,
+    start_with_fresh_nvram,
+)
 from src.runtime.qemu.network_filter import GuestNetwork
 from src.runtime.qemu.runtime import QemuRuntime
 
@@ -51,37 +55,43 @@ def _xml(
 ) -> ET.Element:
     return ET.fromstring(
         build_domain_xml(
-            name="opencuria-workspace-ws",
-            vcpus=vcpus,
-            memory_mb=4096,
-            disk_path="/disks/ws.qcow2",
-            cloud_init_iso="/disks/ws-cloud-init.iso",
-            network=network,
-            guest=guest,
-            serial_log="/disks/ws-serial.log",
-            vdagent=vdagent,
+            DomainSpec(
+                name="opencuria-workspace-ws",
+                vcpus=vcpus,
+                memory_mb=4096,
+                disk_path="/disks/ws.qcow2",
+                cloud_init_iso="/disks/ws-cloud-init.iso",
+                network=network,
+                guest=guest,
+                serial_log="/disks/ws-serial.log",
+                vdagent=vdagent,
+            )
         )
     )
 
 
 def test_linux_definition_is_unchanged_by_the_strategy() -> None:
     plain = build_domain_xml(
-        name="opencuria-workspace-ws",
-        vcpus=2,
-        memory_mb=2048,
-        disk_path="/d.qcow2",
-        cloud_init_iso="/s.iso",
-        network=NET0,
+        DomainSpec(
+            name="opencuria-workspace-ws",
+            vcpus=2,
+            memory_mb=2048,
+            disk_path="/d.qcow2",
+            cloud_init_iso="/s.iso",
+            network=NET0,
+        )
     )
     assert plain == build_domain_xml(
-        name="opencuria-workspace-ws",
-        vcpus=2,
-        memory_mb=2048,
-        disk_path="/d.qcow2",
-        cloud_init_iso="/s.iso",
-        network=NET0,
-        guest=guest_for(LINUX),
-        serial_log="/ignored.log",
+        DomainSpec(
+            name="opencuria-workspace-ws",
+            vcpus=2,
+            memory_mb=2048,
+            disk_path="/d.qcow2",
+            cloud_init_iso="/s.iso",
+            network=NET0,
+            guest=guest_for(LINUX),
+            serial_log="/ignored.log",
+        )
     )
     root = ET.fromstring(plain)
     assert root.find("./os/firmware") is None
