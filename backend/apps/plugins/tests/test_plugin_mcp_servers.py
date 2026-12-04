@@ -30,7 +30,10 @@ from apps.plugins.tests.personal_support import (
     make_workspace,
     plugin_body,
 )
-from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
+from apps.runners.services.workspace_configuration import (
+    WorkspaceChanges,
+    WorkspaceConfigurationService,
+)
 from common.utils import decrypt_value
 
 # ---------------------------------------------------------------------------
@@ -140,11 +143,10 @@ def test_plugin_credentials_link_a_service_and_optionally_a_credential(client: C
     with pytest.raises(plugin_runtime.PluginCredentialConfigError):
         plaintexts()
     WorkspaceConfigurationService().update(
-        workspace_id=workspace.id,
+        workspace.id,
+        WorkspaceChanges(credentials=[credential], plugin_ids=[plugin_id]),
         user=owner.user,
         organization_id=owner.org.id,
-        credentials=[credential],
-        plugin_ids=[plugin_id],
     )
     assert plaintexts() == {"acme_key": "sk-new"}
 

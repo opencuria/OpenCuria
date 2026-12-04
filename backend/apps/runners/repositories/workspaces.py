@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from django.db import connection, transaction
 from django.db.models import F, OuterRef, QuerySet, Subquery, Value
@@ -23,6 +24,32 @@ from apps.runners.repositories.locking import lock_runner
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
 
 from .workspace_operations import WorkspaceOperationRepository
+
+if TYPE_CHECKING:
+    from apps.accounts.models import User
+    from apps.credentials.models import Credential
+
+#: QEMU resources of a workspace: vCPUs, memory (MiB) and disk size (GiB).
+QemuResources = tuple[int, int, int]
+#: Desktop framebuffer geometry: width and height in pixels.
+DesktopGeometry = tuple[int, int]
+
+
+@dataclass(frozen=True)
+class NewWorkspace:
+    """A workspace row to create on a runner from one image version."""
+
+    workspace_id: uuid.UUID
+    runner: Runner
+    name: str
+    base_image_instance: ImageInstance
+    qemu_vcpus: int
+    qemu_memory_mb: int
+    qemu_disk_size_gb: int
+    desktop_width: int = DEFAULT_DESKTOP_WIDTH
+    desktop_height: int = DEFAULT_DESKTOP_HEIGHT
+    repos: list[str] = field(default_factory=list[str])
+    created_by: User | None = None
 
 
 class WorkspaceLaunchState(NamedTuple):
@@ -143,7 +170,7 @@ class WorkspaceRepository:
         *,
         runner_id: uuid.UUID | None = None,
         organization_id: uuid.UUID | None = None,
-        user: Any = None,
+        user: User | None = None,
         exclude_statuses: tuple[str, ...] = (),
     ) -> list[Workspace]:
         """Read workspaces with optional owner/status filters, newest first.
@@ -166,46 +193,29 @@ class WorkspaceRepository:
         return list(query)
 
     @staticmethod
-    def create(
-        *,
-        workspace_id: uuid.UUID,
-        runner: Runner,
-        name: str,
-        base_image_instance: ImageInstance,
-        qemu_vcpus: int,
-        qemu_memory_mb: int,
-        qemu_disk_size_gb: int,
-        desktop_width: int | None = None,
-        desktop_height: int | None = None,
-        repos: list[str] | None = None,
-        created_by=None,
-    ) -> Workspace:
+    def create(new: NewWorkspace) -> Workspace:
         """Create a new workspace record."""
         workspace = Workspace.objects.create(
-            id=workspace_id,
-            runner=runner,
-            name=name,
-            qemu_vcpus=qemu_vcpus,
-            qemu_memory_mb=qemu_memory_mb,
-            qemu_disk_size_gb=qemu_disk_size_gb,
-            desktop_width=(
-                DEFAULT_DESKTOP_WIDTH if desktop_width is None else desktop_width
-            ),
-            desktop_height=(
-                DEFAULT_DESKTOP_HEIGHT if desktop_height is None else desktop_height
-            ),
-            base_image_instance=base_image_instance,
-            repos=list(repos or []),
+            id=new.workspace_id,
+            runner=new.runner,
+            name=new.name,
+            qemu_vcpus=new.qemu_vcpus,
+            qemu_memory_mb=new.qemu_memory_mb,
+            qemu_disk_size_gb=new.qemu_disk_size_gb,
+            desktop_width=new.desktop_width,
+            desktop_height=new.desktop_height,
+            base_image_instance=new.base_image_instance,
+            repos=list(new.repos),
             status=WorkspaceStatus.CREATING,
             active_operation=WorkspaceOperation.CREATING,
-            created_by=created_by,
+            created_by=new.created_by,
         )
         workspace.last_activity_at = workspace.created_at
         workspace.save(update_fields=["last_activity_at"])
         return workspace
 
     @staticmethod
-    def list_attached_credentials(workspace_id: uuid.UUID) -> list[Any]:
+    def list_attached_credentials(workspace_id: uuid.UUID) -> list[Credential]:
         """Return workspace credential rows with their service metadata."""
         workspace = Workspace.objects.filter(id=workspace_id).first()
         if workspace is None:
@@ -213,7 +223,9 @@ class WorkspaceRepository:
         return list(workspace.credentials.all().select_related("service"))
 
     @staticmethod
-    def set_credentials(workspace: Workspace, credentials: list) -> Workspace:
+    def set_credentials(
+        workspace: Workspace, credentials: list[Credential]
+    ) -> Workspace:
         """Replace the attachment relation without claiming on-disk state."""
         workspace.credentials.set(credentials)
         workspace.save(update_fields=["updated_at"])
@@ -227,9 +239,9 @@ class WorkspaceRepository:
         workspace: Workspace,
         *,
         name: str | None,
-        credentials: list | None,
-        qemu_values: tuple | None = None,
-        desktop_values: tuple | None = None,
+        credentials: list[Credential] | None,
+        qemu_values: QemuResources | None = None,
+        desktop_values: DesktopGeometry | None = None,
     ) -> None:
         """Write workspace-owned configuration after service validation."""
         if name is not None:
@@ -269,7 +281,7 @@ class WorkspaceRepository:
     def touch_activity(
         workspace: Workspace,
         *,
-        at=None,
+        at: datetime | None = None,
     ) -> Workspace:
         """Update the workspace activity timestamp without changing its status."""
         activity_at = at or timezone.now()
@@ -349,7 +361,7 @@ class WorkspaceRepository:
                     pk=workspace.runner_id, sid=runner_sid
                 ).values("pk"),
             ).update(status=status, updated_at=now)
-            if changed and status == WorkspaceStatus.DELETED:
+            if changed and status == WorkspaceStatus.DELETED.value:
                 # The runner observed the VM gone: its Windows license is free.
                 WindowsWorkspaceLicenseRepository.release(workspace.id)
         if changed:
@@ -388,12 +400,9 @@ class WorkspaceRepository:
         )
 
     @staticmethod
-    def update_credentials_present(
-        workspace: Workspace,
-        credentials_present: bool,
-    ) -> Workspace:
+    def update_credentials_present(workspace: Workspace, *, present: bool) -> Workspace:
         """Persist whether credential material is currently on workspace disk."""
-        workspace.credentials_present = credentials_present
+        workspace.credentials_present = present
         workspace.save(update_fields=["credentials_present", "updated_at"])
         return workspace
 
@@ -451,18 +460,11 @@ class WorkspaceRepository:
                 .first()
             )
             has_busy_session = has_busy_agent(workspace_id)
-            if (
-                workspace.status != WorkspaceStatus.RUNNING
-                or workspace.active_operation is not None
-                or workspace.current_task_id is not None
-                or has_busy_session
-                or runner_status != RunnerStatus.ONLINE
-                or workspace.last_activity_at is None
-                or workspace.last_activity_at > idle_before
-                or timeout != expected_timeout_minutes
-                or timeout is None
-                or timeout <= 0
-            ):
+            if not _idle_since(workspace, idle_before) or has_busy_session:
+                return None
+            if runner_status != RunnerStatus.ONLINE:
+                return None
+            if timeout is None or timeout <= 0 or timeout != expected_timeout_minutes:
                 return None
             workspace.active_operation = WorkspaceOperation.STOPPING
             workspace.save(update_fields=["active_operation", "updated_at"])
@@ -574,3 +576,14 @@ class WorkspaceRepository:
             active_operation=None,
             delete_last_error=error,
         )
+
+
+def _idle_since(workspace: Workspace, idle_before: datetime) -> bool:
+    """Tell whether a running workspace has been idle and unclaimed since a time."""
+    return (
+        workspace.status == WorkspaceStatus.RUNNING
+        and workspace.active_operation is None
+        and workspace.current_task_id is None
+        and workspace.last_activity_at is not None
+        and workspace.last_activity_at <= idle_before
+    )

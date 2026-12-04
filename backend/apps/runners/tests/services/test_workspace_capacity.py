@@ -22,10 +22,15 @@ from apps.runners.repositories.lifecycle import (
     OperationRepository,
     TaskRepository,
 )
+from apps.runners.repositories.workspaces import NewWorkspace
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.recreate import RecreateService
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService
-from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
+from apps.runners.services.workspace_configuration import (
+    WorkspaceChanges,
+    WorkspaceConfigurationService,
+    WorkspaceSelection,
+)
 from apps.runners.tests.factories import create_image, create_workspace
 from apps.runners.tests.support import has_busy_agent
 from common.exceptions import ConflictError
@@ -35,24 +40,22 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 def create(runner, user, **resources):
     workspace_id = uuid.uuid4()
+    defaults = {
+        f"qemu_{name}": getattr(runner, f"qemu_default_{name}")
+        for name in ("vcpus", "memory_mb", "disk_size_gb")
+    }
     return WorkspaceConfigurationService().create(
-        workspace_fields={
-            "workspace_id": workspace_id,
-            "runner": runner,
-            "name": "Capacity admission",
-            "created_by": user,
-            "base_image_instance": create_image(runner, user),
-            **{
-                f"qemu_{name}": getattr(runner, f"qemu_default_{name}")
-                for name in ("vcpus", "memory_mb", "disk_size_gb")
-            },
-            **resources,
-        },
-        runner=runner,
-        user=user,
-        organization_id=runner.organization_id,
-        credentials=[],
-        plugin_ids=[],
+        NewWorkspace(
+            workspace_id=workspace_id,
+            runner=runner,
+            name="Capacity admission",
+            created_by=user,
+            base_image_instance=create_image(runner, user),
+            **{**defaults, **resources},
+        ),
+        WorkspaceSelection(
+            organization_id=runner.organization_id, credentials=[], plugin_ids=[]
+        ),
         task_id=uuid.uuid4(),
         operation_payload={"workspace_id": str(workspace_id)},
     )
@@ -125,12 +128,10 @@ def test_parallel_admission_reserves_capacity(runner, user, dimension, operation
         values[["vcpus", "memory_mb", "disk_size_gb"].index(dimension)] *= 2
         actions = [
             lambda ws=ws: WorkspaceConfigurationService().update(
-                workspace_id=ws.id,
+                ws.id,
+                WorkspaceChanges(qemu_values=(values[0], values[1], values[2])),
                 user=user,
                 organization_id=runner.organization_id,
-                credentials=None,
-                plugin_ids=None,
-                qemu_values=tuple(values),
             )
             for ws in running
         ]
@@ -225,19 +226,19 @@ def test_downsize_releases_capacity_only_after_successful_confirmation(
     runner.save()
     workspace.qemu_vcpus = 4
     workspace.save()
-    updated = WorkspaceConfigurationService().update(
-        workspace_id=workspace.id,
+    _, task = WorkspaceConfigurationService().update(
+        workspace.id,
+        WorkspaceChanges(
+            qemu_values=(
+                2,
+                runner.qemu_default_memory_mb,
+                runner.qemu_default_disk_size_gb,
+            )
+        ),
         user=user,
         organization_id=runner.organization_id,
-        credentials=None,
-        plugin_ids=None,
-        qemu_values=(
-            2,
-            runner.qemu_default_memory_mb,
-            runner.qemu_default_disk_size_gb,
-        ),
     )
-    task = updated._lifecycle_task
+    assert task is not None
     command = LifecycleCommand.objects.get(task=task)
     assert command.payload["_previous_qemu_resources"]["vcpus"] == 4
     # Backend bookkeeping (previous sizes, observations) never reaches runners.
@@ -267,17 +268,16 @@ def test_second_update_preserves_previous_failed_resource_floor(
     workspace.save()
     service = WorkspaceConfigurationService()
     for desired in [4, 2]:
-        updated = service.update(
-            workspace_id=workspace.id,
+        _, task = service.update(
+            workspace.id,
+            WorkspaceChanges(qemu_values=(desired, 4096, 50)),
             user=user,
             organization_id=runner.organization_id,
-            credentials=None,
-            plugin_ids=None,
-            qemu_values=(desired, 4096, 50),
         )
-        command = LifecycleCommand.objects.get(task=updated._lifecycle_task)
+        assert task is not None
+        command = LifecycleCommand.objects.get(task=task)
         assert command.payload["_previous_qemu_resources"]["vcpus"] == 8
-        TaskRepository.fail(updated._lifecycle_task, "Update failed")
+        TaskRepository.fail(task, "Update failed")
     with pytest.raises(ConflictError, match="vCPU limit exceeded"):
         create(runner, user, qemu_vcpus=1)
 
@@ -456,21 +456,23 @@ def test_stopped_settings_reserve_disk_without_compute(
         runner.qemu_default_disk_size_gb,
     ]
     values[["vcpus", "memory_mb", "disk_size_gb"].index(dimension)] *= 2
-    kwargs = {
-        "workspace_id": stopped_workspace.id,
-        "user": user,
-        "organization_id": runner.organization_id,
-        "credentials": None,
-        "plugin_ids": None,
-        "qemu_values": tuple(values),
-    }
+    vcpus, memory_mb, disk_size_gb = values
+
+    def update() -> tuple[Workspace, Task | None]:
+        return WorkspaceConfigurationService().update(
+            stopped_workspace.id,
+            WorkspaceChanges(qemu_values=(vcpus, memory_mb, disk_size_gb)),
+            user=user,
+            organization_id=runner.organization_id,
+        )
+
     if dimension == "disk_size_gb":
         with pytest.raises(ConflictError, match="disk limit exceeded"):
-            WorkspaceConfigurationService().update(**kwargs)
+            update()
         stopped_workspace.refresh_from_db()
         assert stopped_workspace.qemu_disk_size_gb == runner.qemu_default_disk_size_gb
     else:
-        updated = WorkspaceConfigurationService().update(**kwargs)
+        updated, _ = update()
         assert (
             getattr(updated, f"qemu_{dimension}")
             == values[["vcpus", "memory_mb", "disk_size_gb"].index(dimension)]
@@ -521,12 +523,10 @@ def test_disk_settings_cannot_shrink_retained_volume(runner, workspace, user, st
     )
     with pytest.raises(ConflictError, match="cannot be reduced"):
         WorkspaceConfigurationService().update(
-            workspace_id=workspace.id,
+            workspace.id,
+            WorkspaceChanges(qemu_values=(2, 4096, 20)),
             user=user,
             organization_id=runner.organization_id,
-            credentials=None,
-            plugin_ids=None,
-            qemu_values=(2, 4096, 20),
         )
     workspace.refresh_from_db()
     assert workspace.qemu_disk_size_gb == 50

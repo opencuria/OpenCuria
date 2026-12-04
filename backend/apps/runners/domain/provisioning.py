@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, TypeAlias
+from typing import Any, TypeAlias, overload
 from urllib.parse import urlsplit
 
 from apps.runners.domain.guest_os import image_minimums
@@ -84,7 +84,15 @@ def clones_image_instance(image) -> bool:
     return image.origin_type == "workspace_capture"
 
 
-def disk_size_for(requested_gb: int | None, image) -> int | None:
+@overload
+def disk_size_for(requested_gb: int, image: object) -> int: ...
+
+
+@overload
+def disk_size_for(requested_gb: int | None, image: object) -> int | None: ...
+
+
+def disk_size_for(requested_gb: int | None, image: object) -> int | None:
     """A workspace disk must hold its image's virtual disk and fit its guest OS.
 
     Without a request the image's virtual disk size (if known) is returned and

@@ -30,8 +30,12 @@ from apps.runners.models.workspaces import (
     WorkspaceProcess,
 )
 from apps.runners.repositories.lifecycle import NewTask, TaskRepository
-from apps.runners.repositories.workspaces import WorkspaceRepository
-from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
+from apps.runners.repositories.workspaces import NewWorkspace, WorkspaceRepository
+from apps.runners.services.workspace_configuration import (
+    WorkspaceChanges,
+    WorkspaceConfigurationService,
+    WorkspaceSelection,
+)
 from common.exceptions import ConflictError, NotFoundError
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -88,24 +92,24 @@ def _create(
     """Create a fully configured workspace through the public service."""
     image, credential, plugin = selection
     return service.create(
-        workspace_fields={
-            "workspace_id": workspace_id,
-            "runner": runner,
-            "name": "Configured",
-            "created_by": user,
-            "base_image_instance": image,
-            "qemu_vcpus": runner.qemu_default_vcpus,
-            "qemu_memory_mb": runner.qemu_default_memory_mb,
-            "qemu_disk_size_gb": runner.qemu_default_disk_size_gb,
-        },
-        runner=runner,
-        user=user,
-        organization_id=runner.organization_id,
-        credentials=[credential],
-        plugin_ids=[plugin.id, plugin.id],
+        NewWorkspace(
+            workspace_id=workspace_id,
+            runner=runner,
+            name="Configured",
+            created_by=user,
+            base_image_instance=image,
+            qemu_vcpus=runner.qemu_default_vcpus,
+            qemu_memory_mb=runner.qemu_default_memory_mb,
+            qemu_disk_size_gb=runner.qemu_default_disk_size_gb,
+        ),
+        WorkspaceSelection(
+            organization_id=runner.organization_id,
+            credentials=[credential],
+            plugin_ids=[plugin.id, plugin.id],
+            credentials_present=True,
+        ),
         task_id=uuid.uuid4(),
         operation_payload={"workspace_id": str(workspace_id)},
-        credentials_present=True,
     )
 
 
@@ -162,14 +166,16 @@ def test_late_task_failure_rolls_back_all_configuration(
         else:
             _, credential, plugin = selection
             service.update(
-                workspace_id=workspace.id,
+                workspace.id,
+                WorkspaceChanges(
+                    name="Changed",
+                    credentials=[credential],
+                    plugin_ids=[plugin.id],
+                    qemu_values=(4, 4096, 60),
+                    desktop_values=(1280, 720),
+                ),
                 user=user,
                 organization_id=runner.organization_id,
-                credentials=[credential],
-                plugin_ids=[plugin.id],
-                name="Changed",
-                qemu_values=(4, 4096, 60),
-                desktop_values=(1280, 720),
             )
 
     assert not Task.objects.filter(workspace_id=workspace_id).exists()
@@ -224,14 +230,16 @@ def test_plugin_write_failure_rolls_back_workspace_and_selections(
             _create(service, runner, user, selection, workspace_id)
         else:
             service.update(
-                workspace_id=workspace_id,
+                workspace_id,
+                WorkspaceChanges(
+                    name="Changed",
+                    credentials=[credential],
+                    plugin_ids=[],
+                    qemu_values=(4, 4096, 60),
+                    desktop_values=(1280, 720),
+                ),
                 user=user,
                 organization_id=runner.organization_id,
-                credentials=[credential],
-                plugin_ids=[],
-                name="Changed",
-                qemu_values=(4, 4096, 60),
-                desktop_values=(1280, 720),
             )
 
     assert not Task.objects.filter(workspace_id=workspace_id).exists()
@@ -276,12 +284,11 @@ def test_plugin_only_update_preserves_patch_and_attribution_semantics(
         "clear": [],
         "replace": [plugin.id, plugin.id],
     }[selection_change]
-    updated = WorkspaceConfigurationService().update(
-        workspace_id=workspace.id,
+    updated, _ = WorkspaceConfigurationService().update(
+        workspace.id,
+        WorkspaceChanges(plugin_ids=plugin_ids),
         user=user,
         organization_id=runner.organization_id,
-        credentials=None,
-        plugin_ids=plugin_ids,
     )
     rows = list(WorkspacePluginActivation.objects.filter(workspace=workspace))
     if selection_change == "omitted":
@@ -325,12 +332,10 @@ def test_update_rejects_inaccessible_or_reserved_workspace(
 
     with pytest.raises(expected):
         WorkspaceConfigurationService().update(
-            workspace_id=workspace.id,
+            workspace.id,
+            WorkspaceChanges(name="Forbidden"),
             user=user,
             organization_id=org_id,
-            credentials=None,
-            plugin_ids=None,
-            name="Forbidden",
         )
     workspace.refresh_from_db()
     assert workspace.name == "Fixture Workspace"
@@ -362,12 +367,10 @@ def test_update_rechecks_workspace_after_acquiring_runner_lock(
     error = NotFoundError if change == "disappeared" else ConflictError
     with pytest.raises(error):
         WorkspaceConfigurationService().update(
-            workspace_id=workspace.id,
+            workspace.id,
+            WorkspaceChanges(name="Stale write"),
             user=user,
             organization_id=runner.organization_id,
-            credentials=None,
-            plugin_ids=None,
-            name="Stale write",
         )
     workspace.refresh_from_db()
     assert workspace.name == "Fixture Workspace"

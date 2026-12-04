@@ -21,6 +21,7 @@ from apps.plugins.tests.api_support import (
 )
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
+from apps.runners.repositories.workspaces import NewWorkspace
 from apps.runners.tests.factories import create_image
 from common.utils import hash_token
 
@@ -60,6 +61,7 @@ def test_workspace_selection_create_validation_is_atomic(client: Client):
     from apps.runners.models.workspaces import Task
     from apps.runners.services.workspace_configuration import (
         WorkspaceConfigurationService,
+        WorkspaceSelection,
     )
 
     ctx = api_context()
@@ -73,12 +75,21 @@ def test_workspace_selection_create_validation_is_atomic(client: Client):
     counts = (Workspace.objects.count(), Task.objects.count())
     with pytest.raises(PluginSelectionError) as error:
         WorkspaceConfigurationService().create(
-            workspace_fields={"base_image_instance": base},
-            runner=runner,
-            user=ctx["user"],
-            organization_id=ctx["org"].id,
-            credentials=[],
-            plugin_ids=[uuid.UUID(plugin["id"])],
+            NewWorkspace(
+                base_image_instance=base,
+                workspace_id=uuid.uuid4(),
+                runner=runner,
+                name="Workspace",
+                created_by=ctx["user"],
+                qemu_vcpus=runner.qemu_default_vcpus,
+                qemu_memory_mb=runner.qemu_default_memory_mb,
+                qemu_disk_size_gb=runner.qemu_default_disk_size_gb,
+            ),
+            WorkspaceSelection(
+                organization_id=ctx["org"].id,
+                credentials=[],
+                plugin_ids=[uuid.UUID(plugin["id"])],
+            ),
             task_id=uuid.uuid4(),
         )
     assert error.value.gaps[0]["service_id"] == plugin["service_id"]

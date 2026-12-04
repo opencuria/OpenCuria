@@ -17,6 +17,7 @@ from apps.runners.models.workspaces import (
 from apps.runners.repositories.image_generations import (
     ImageGenerationRepository as Generations,
 )
+from apps.runners.repositories.workspaces import NewWorkspace
 from apps.runners.tests.factories import capture_version_fields, create_workspace
 from apps.runners.tests.support import finish_build, request_build
 
@@ -209,6 +210,7 @@ def test_deletion_callback_exact_attempt_target(runner, user):
 def test_selection_revalidated_under_workspace_transaction(definition, runner, user):
     from apps.runners.services.workspace_configuration import (
         WorkspaceConfigurationService,
+        WorkspaceSelection,
     )
     from common.exceptions import ConflictError
 
@@ -218,12 +220,19 @@ def test_selection_revalidated_under_workspace_transaction(definition, runner, u
     image.save()
     with pytest.raises(ConflictError, match="ready"):
         WorkspaceConfigurationService().create(
-            workspace_fields={"base_image_instance": image},
-            runner=runner,
-            user=user,
-            organization_id=runner.organization_id,
-            credentials=[],
-            plugin_ids=[],
+            NewWorkspace(
+                base_image_instance=image,
+                workspace_id=uuid.uuid4(),
+                runner=runner,
+                name="Workspace",
+                created_by=user,
+                qemu_vcpus=runner.qemu_default_vcpus,
+                qemu_memory_mb=runner.qemu_default_memory_mb,
+                qemu_disk_size_gb=runner.qemu_default_disk_size_gb,
+            ),
+            WorkspaceSelection(
+                organization_id=runner.organization_id, credentials=[], plugin_ids=[]
+            ),
             task_id=uuid.uuid4(),
         )
     assert not Workspace.objects.filter(base_image_instance=image).exists()

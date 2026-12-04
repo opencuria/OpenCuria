@@ -285,7 +285,7 @@ class CredentialSyncService:
 
         if workspace:
             self.workspaces.update_credentials_present(
-                workspace, bool(credentials_present)
+                workspace, present=bool(credentials_present)
             )
             self.pending_inject.discard((str(workspace.runner_id), str(workspace.id)))
             self.frontend_bus.forward_workspace_status(workspace, task_id=task_id)

@@ -86,16 +86,16 @@ def _org_credential(org_ctx, service_id: uuid.UUID, value: str) -> Credential:
 def _enable_with_credential(org_ctx, plugin_id, credential: Credential) -> None:
     """Attach *credential* to the test workspace and enable *plugin_id* there."""
     from apps.runners.services.workspace_configuration import (
+        WorkspaceChanges,
         WorkspaceConfigurationService,
     )
 
     org_ctx["workspace"].credentials.add(credential)
     WorkspaceConfigurationService().update(
-        workspace_id=org_ctx["workspace"].id,
+        org_ctx["workspace"].id,
+        WorkspaceChanges(credentials=[credential], plugin_ids=[plugin_id]),
         user=org_ctx["user"],
         organization_id=org_ctx["org"].id,
-        credentials=[credential],
-        plugin_ids=[plugin_id],
     )
 
 
@@ -630,6 +630,7 @@ def test_seeded_servers_carry_their_windows_deviations(org_ctx):
     )
     from apps.plugins.services.runtime_snapshot import McpServerUnavailableError
     from apps.runners.services.workspace_configuration import (
+        WorkspaceChanges,
         WorkspaceConfigurationService,
     )
 
@@ -656,11 +657,10 @@ def test_seeded_servers_carry_their_windows_deviations(org_ctx):
             plugin_id, org_id=org.id, user=user, active=True
         )
     WorkspaceConfigurationService().update(
-        workspace_id=org_ctx["workspace"].id,
+        org_ctx["workspace"].id,
+        WorkspaceChanges(credentials=[], plugin_ids=plugin_ids),
         user=user,
         organization_id=org.id,
-        credentials=[],
-        plugin_ids=plugin_ids,
     )
     snapshot = plugin_runtime.build_workspace_plugin_snapshot(
         workspace=org_ctx["workspace"], org_id=org.id

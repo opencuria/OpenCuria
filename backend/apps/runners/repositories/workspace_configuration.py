@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING
 
 from django.db import transaction
 from django.db.models import prefetch_related_objects
@@ -18,7 +18,14 @@ from common.exceptions import NotFoundError
 
 from .image_generations import ImageGenerationRepository
 from .processes import WorkspaceProcessRepository
-from .workspaces import WorkspaceRepository
+from .workspaces import NewWorkspace, WorkspaceRepository
+
+if TYPE_CHECKING:
+    from apps.credentials.models import Credential
+
+
+#: Marks a read whose query did not annotate the runner's liveness.
+_NOT_ANNOTATED = object()
 
 
 class WorkspaceConfigurationRepository:
@@ -54,23 +61,22 @@ class WorkspaceConfigurationRepository:
 
     @staticmethod
     def initialize(
+        new: NewWorkspace,
         *,
-        workspace_fields: dict[str, Any],
-        user: Any,
-        credentials: list,
+        credentials: list[Credential],
         credentials_present: bool,
     ) -> Workspace:
         """Persist workspace-owned state inside the creation scope."""
-        workspace = WorkspaceRepository.create(**workspace_fields)
+        workspace = WorkspaceRepository.create(new)
         WorkspaceProcessRepository.restore_definitions(
             workspace,
-            workspace_fields["base_image_instance"].process_definitions,
-            created_by=user,
+            new.base_image_instance.process_definitions,
+            created_by=new.created_by,
         )
         WorkspaceRepository.set_credentials(workspace, credentials)
         if credentials_present:
-            WorkspaceRepository.update_credentials_present(workspace, True)
-            workspace = WorkspaceRepository.get_by_id(workspace.id)
+            WorkspaceRepository.update_credentials_present(workspace, present=True)
+            return WorkspaceRepository.get_by_id(workspace.id) or workspace
         return workspace
 
 
@@ -114,11 +120,11 @@ class WorkspaceReadRepository:
         organization = getattr(runner, "organization", None)
         base_image = getattr(workspace, "base_image_instance", None)
         definition = getattr(base_image, "origin_definition", None)
+        # Only list queries annotate the runner's liveness.
+        online = getattr(workspace, "runner_is_online", _NOT_ANNOTATED)
         return WorkspaceReadRelations(
             annotated_runner_online=(
-                bool(workspace.runner_is_online)
-                if hasattr(workspace, "runner_is_online")
-                else None
+                None if online is _NOT_ANNOTATED else bool(online)
             ),
             runner_status=runner.status if runner is not None else None,
             auto_stop_timeout_minutes=(

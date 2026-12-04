@@ -17,6 +17,10 @@ from apps.mcp_app.registry import ToolSpec, registrar
 from apps.mcp_app.results import compact, paginate
 from apps.mcp_app.schema import OFFSET, enum, integer, limit, obj, string, string_list
 from apps.runners.services.composition import get_runner_service
+from apps.runners.services.domains.workspace_provisioning import (
+    Attachments,
+    WorkspaceRequest,
+)
 from common.workspace_lifecycle import WorkspaceStatus
 
 from .workspace_views import (
@@ -262,17 +266,18 @@ async def workspace_create(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
         workspace,
         _task,
     ) = await get_runner_service().workspace_provisioning.create_workspace(
-        name=args["name"].strip(),
-        repos=args.get("repos") or [],
-        qemu_vcpus=args.get("vcpus"),
-        qemu_memory_mb=args.get("memory_mb"),
-        qemu_disk_size_gb=args.get("disk_gb"),
-        credential_ids=prepared["credential_ids"],
-        runner_id=prepared["target"]["runner_id"],
-        image_instance_id=prepared["target"]["image_instance_id"],
+        WorkspaceRequest(
+            image_instance_id=prepared["target"]["image_instance_id"],
+            name=args["name"].strip(),
+            repos=args.get("repos") or [],
+            runner_id=prepared["target"]["runner_id"],
+            qemu_vcpus=args.get("vcpus"),
+            qemu_memory_mb=args.get("memory_mb"),
+            qemu_disk_size_gb=args.get("disk_gb"),
+            attachments=Attachments(prepared["credential_ids"], prepared["plugin_ids"]),
+        ),
         user=ctx.user,
         organization_id=ctx.organization_id,
-        plugin_ids=prepared["plugin_ids"],
     )
     data = await _status_result(
         ctx,

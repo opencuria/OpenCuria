@@ -28,6 +28,7 @@ from apps.runners.schemas.images import (
 )
 from apps.runners.services.composition import get_runner_service
 from apps.runners.services.deletion import DeletionService
+from apps.runners.services.domains.workspace_provisioning import Attachments
 from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.request_context import get_organization_id
@@ -206,12 +207,11 @@ async def create_workspace_from_captured_image(
         )
         provisioning = service.workspace_provisioning
         workspace, task = await provisioning.create_workspace_from_image_instance(
-            image_instance_id=latest.id,
+            latest.id,
             name=payload.name,
-            credential_ids=payload.credential_ids,
-            user=request.user,
+            attachments=Attachments(payload.credential_ids, payload.plugin_ids),
+            user=authenticated_user(request),
             organization_id=org_id,
-            plugin_ids=payload.plugin_ids,
         )
         plugin_ids = await sync_to_async(
             WorkspacePluginService().list_workspace_plugin_ids_many

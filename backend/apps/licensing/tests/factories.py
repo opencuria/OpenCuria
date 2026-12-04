@@ -10,8 +10,12 @@ from apps.runners.enums import TaskType
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
+from apps.runners.repositories.workspaces import NewWorkspace
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService
-from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
+from apps.runners.services.workspace_configuration import (
+    WorkspaceConfigurationService,
+    WorkspaceSelection,
+)
 from apps.runners.tests.factories import create_image
 from common.guest_os import WINDOWS
 
@@ -45,24 +49,22 @@ def create(
     """Create (or clone) a workspace through the transactional create service."""
     workspace_id = uuid.uuid4()
     workspace, _ = WorkspaceConfigurationService().create(
-        workspace_fields={
-            "workspace_id": workspace_id,
-            "runner": runner,
-            "name": "Licensed workspace",
-            "created_by": owner,
-            "base_image_instance": image(runner, owner, guest_os),
-            "qemu_vcpus": runner.qemu_default_vcpus,
-            "qemu_memory_mb": runner.qemu_default_memory_mb,
-            "qemu_disk_size_gb": 64,
-        },
-        runner=runner,
-        user=owner,
-        organization_id=runner.organization.id,
-        credentials=[],
-        plugin_ids=[],
+        NewWorkspace(
+            workspace_id=workspace_id,
+            runner=runner,
+            name="Licensed workspace",
+            created_by=owner,
+            base_image_instance=image(runner, owner, guest_os),
+            qemu_vcpus=runner.qemu_default_vcpus,
+            qemu_memory_mb=runner.qemu_default_memory_mb,
+            qemu_disk_size_gb=64,
+        ),
+        WorkspaceSelection(
+            organization_id=runner.organization.id, credentials=[], plugin_ids=[]
+        ),
         task_id=uuid.uuid4(),
-        operation_payload={"workspace_id": str(workspace_id)},
         task_type=task_type,
+        operation_payload={"workspace_id": str(workspace_id)},
     )
     return workspace
 

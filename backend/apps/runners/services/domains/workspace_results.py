@@ -111,7 +111,7 @@ class WorkspaceResultService:
         self.workspaces.update_active_operation(workspace, None)
         if credentials_present is not None:
             self.workspaces.update_credentials_present(
-                workspace, bool(credentials_present)
+                workspace, present=bool(credentials_present)
             )
         if windows_activation_result is not None:
             WindowsLicenseAdmission().record_activation(
@@ -142,7 +142,7 @@ class WorkspaceResultService:
             self.workspaces.update_status(workspace, WorkspaceStatus.STOPPED)
             self.workspaces.update_active_operation(workspace, None)
             if credentials_present is False:
-                self.workspaces.update_credentials_present(workspace, False)
+                self.workspaces.update_credentials_present(workspace, present=False)
             self.credential_sync.pending_inject.discard(
                 (str(workspace.runner_id), str(workspace.id))
             )
@@ -178,7 +178,7 @@ class WorkspaceResultService:
             self.workspaces.update_active_operation(workspace, None)
             if credentials_present is not None:
                 self.workspaces.update_credentials_present(
-                    workspace, credentials_present
+                    workspace, present=credentials_present
                 )
             if windows_activation_result is not None:
                 WindowsLicenseAdmission().record_activation(
@@ -276,7 +276,7 @@ class WorkspaceResultService:
                 self.workspaces.update_status(workspace, status)
             if isinstance(credentials_present, bool):
                 self.workspaces.update_credentials_present(
-                    workspace, credentials_present
+                    workspace, present=credentials_present
                 )
 
         self.tasks.fail(task, error)

@@ -12,6 +12,10 @@ from apps.runners.models.workspaces import CaptureRequest, Workspace, WorkspaceP
 from apps.runners.repositories.lifecycle import TaskRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.composition import RunnerService
+from apps.runners.services.domains.workspace_provisioning import (
+    Attachments,
+    WorkspaceRequest,
+)
 from apps.runners.tests.factories import create_workspace
 from apps.runners.tests.support import has_busy_agent
 from common.exceptions import ConflictError
@@ -115,12 +119,11 @@ async def test_new_workspaces_restore_the_snapshot_as_fresh_exited_processes(
     service = RunnerService(sio_server=sio)
 
     workspace, _ = await service.workspace_provisioning.create_workspace(
-        name="Restored",
-        repos=[],
-        image_instance_id=image.id,
+        WorkspaceRequest(
+            image.id, name="Restored", attachments=Attachments(credential_ids=[])
+        ),
         user=user,
         organization_id=runner.organization_id,
-        credential_ids=[],
     )
 
     restored = list(WorkspaceProcess.objects.filter(workspace=workspace))

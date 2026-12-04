@@ -28,7 +28,10 @@ from apps.runners.services.qemu_resources import (
 from apps.runners.services.recreate import RecreateService
 from apps.runners.services.windows_activation import windows_activation_payload
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService
-from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
+from apps.runners.services.workspace_configuration import (
+    WorkspaceChanges,
+    WorkspaceConfigurationService,
+)
 from common.exceptions import ConflictError, NotFoundError
 from common.generated import realtime_frontend as frontend_events
 from common.generated import realtime_runner as runner_events
@@ -225,25 +228,26 @@ class WorkspaceLifecycleService:
                 workspace.desktop_height if desktop_height is None else desktop_height,
             )
 
-        workspace = await sync_to_async(
+        workspace, task = await sync_to_async(
             WorkspaceConfigurationService().update, thread_sensitive=True
         )(
-            workspace_id=workspace_id,
+            workspace_id,
+            WorkspaceChanges(
+                name=trimmed_name,
+                credentials=credential_records,
+                plugin_ids=plugin_ids,
+                qemu_values=qemu_values if qemu_changed else None,
+                desktop_values=desktop_values,
+            ),
             user=user,
             organization_id=organization_id,
-            credentials=credential_records,
-            plugin_ids=plugin_ids,
-            name=trimmed_name,
-            qemu_values=qemu_values if qemu_changed else None,
-            desktop_values=desktop_values,
         )
 
         # Side effects occur only after the final DB configuration is committed.
-        if qemu_changed and workspace.status == WorkspaceStatus.RUNNING:
+        if task is not None and qemu_values is not None:
             await sync_to_async(self.process_state.mark_processes_killed)(
                 str(workspace_id), reason="workspace_reconfigured"
             )
-            task = workspace._lifecycle_task
             task_id = task.id
             await self.task_dispatch.dispatch_workspace_task(
                 runner=workspace.runner,

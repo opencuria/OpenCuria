@@ -39,7 +39,10 @@ from apps.plugins.tests.personal_support import (
     make_workspace,
     plugin_body,
 )
-from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
+from apps.runners.services.workspace_configuration import (
+    WorkspaceChanges,
+    WorkspaceConfigurationService,
+)
 from common.exceptions import ConflictError, NotFoundError
 
 # ---------------------------------------------------------------------------
@@ -311,11 +314,10 @@ def test_personal_plugin_credentials_guard_uses_the_workspace_owner():
     )
     workspace = make_workspace(owner)
     WorkspaceConfigurationService().update(
-        workspace_id=workspace.id,
+        workspace.id,
+        WorkspaceChanges(credentials=[credential], plugin_ids=[plugin["id"]]),
         user=owner.user,
         organization_id=org.id,
-        credentials=[credential],
-        plugin_ids=[plugin["id"]],
     )
 
     plugins = WorkspacePluginService()

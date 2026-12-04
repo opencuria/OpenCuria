@@ -8,7 +8,7 @@ from asgiref.sync import sync_to_async
 from django.http import HttpRequest
 from ninja import Router, Status
 
-from apps.accounts.api_auth import check_api_key_permission
+from apps.accounts.api_auth import authenticated_user, check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.credentials.services.credentials import CredentialSvc
 from apps.organizations.services import OrganizationService
@@ -25,6 +25,10 @@ from apps.runners.schemas.workspaces import (
     WorkspaceUpdateOut,
 )
 from apps.runners.services.composition import get_runner_service
+from apps.runners.services.domains.workspace_provisioning import (
+    Attachments,
+    WorkspaceRequest,
+)
 from apps.runners.services.workspace_reads import WorkspaceReadService
 from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import ConflictError, NotFoundError
@@ -96,19 +100,20 @@ async def create_workspace(request: HttpRequest, payload: WorkspaceCreateIn):
                 ),
             )
         workspace, task = await service.workspace_provisioning.create_workspace(
-            name=payload.name,
-            repos=payload.repos,
-            qemu_vcpus=payload.qemu_vcpus,
-            qemu_memory_mb=payload.qemu_memory_mb,
-            qemu_disk_size_gb=payload.qemu_disk_size_gb,
-            desktop_width=payload.desktop_width,
-            desktop_height=payload.desktop_height,
-            credential_ids=payload.credential_ids,
-            runner_id=payload.runner_id,
-            image_instance_id=payload.image_instance_id,
-            user=request.user,
+            WorkspaceRequest(
+                image_instance_id=payload.image_instance_id,
+                name=payload.name,
+                repos=payload.repos,
+                runner_id=payload.runner_id,
+                qemu_vcpus=payload.qemu_vcpus,
+                qemu_memory_mb=payload.qemu_memory_mb,
+                qemu_disk_size_gb=payload.qemu_disk_size_gb,
+                desktop_width=payload.desktop_width,
+                desktop_height=payload.desktop_height,
+                attachments=Attachments(payload.credential_ids, payload.plugin_ids),
+            ),
+            user=authenticated_user(request),
             organization_id=org_id,
-            plugin_ids=payload.plugin_ids,
         )
         plugin_ids = await sync_to_async(
             WorkspacePluginService().list_workspace_plugin_ids_many

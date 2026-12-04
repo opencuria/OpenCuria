@@ -11,6 +11,10 @@ from apps.runners.enums import TaskStatus, TaskType
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.workspaces import LifecycleCommand, Task, Workspace
 from apps.runners.schemas.workspaces import WorkspaceCreateIn
+from apps.runners.services.domains.workspace_provisioning import (
+    Attachments,
+    WorkspaceRequest,
+)
 from apps.runners.tests.factories import (
     capture_version_fields,
     create_built_image,
@@ -56,14 +60,11 @@ def test_repositories_accept_https_and_ssh_addresses():
 
 async def _create(service, runner, user, image_id, **fields):
     return await service.workspace_provisioning.create_workspace(
-        **{
-            "name": "New workspace",
-            "repos": [],
-            "image_instance_id": image_id,
-            "user": user,
-            "organization_id": runner.organization_id,
-            **fields,
-        }
+        WorkspaceRequest(
+            **{"image_instance_id": image_id, "name": "New workspace", **fields}
+        ),
+        user=user,
+        organization_id=runner.organization_id,
     )
 
 
@@ -181,10 +182,11 @@ async def test_credentials_need_a_user_and_organization(service, runner, user):
 
     with pytest.raises(ConflictError, match="User and organization"):
         await service.workspace_provisioning.create_workspace(
-            name="Missing context",
-            repos=[],
-            image_instance_id=create_image(runner, user).id,
-            credential_ids=[credential.id],
+            WorkspaceRequest(
+                image_instance_id=create_image(runner, user).id,
+                name="Missing context",
+                attachments=Attachments(credential_ids=[credential.id]),
+            )
         )
 
 
@@ -215,7 +217,7 @@ async def test_captured_images_outlive_their_source_workspace(
             workspace,
             task,
         ) = await service.workspace_provisioning.create_workspace_from_image_instance(
-            image_instance_id=image.id,
+            image.id,
             name="Clone",
             user=user,
             organization_id=runner.organization_id,
@@ -248,7 +250,7 @@ async def test_clone_never_restores_credentials_from_the_source(
         workspace,
         _,
     ) = await service.workspace_provisioning.create_workspace_from_image_instance(
-        image_instance_id=image.id,
+        image.id,
         name="Clone",
         user=user,
         organization_id=runner.organization_id,
@@ -299,12 +301,11 @@ async def test_clone_with_missing_plugin_credentials_rolls_back_everything(
 
     with pytest.raises(PluginSelectionError):
         await service.workspace_provisioning.create_workspace_from_image_instance(
-            image_instance_id=image.id,
+            image.id,
             name="Atomic clone",
-            credential_ids=[],
+            attachments=Attachments(credential_ids=[], plugin_ids=[plugin.id]),
             user=user,
             organization_id=runner.organization_id,
-            plugin_ids=[plugin.id],
         )
 
     assert (Workspace.objects.count(), Task.objects.count()) == before

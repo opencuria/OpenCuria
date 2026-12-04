@@ -11,7 +11,11 @@ import pytest
 from apps.credentials.services.credentials import CredentialSvc, ResolvedCredentials
 from apps.runners.repositories import workspace_configuration
 from apps.runners.services.composition import RunnerRepositories, RunnerService
-from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
+from apps.runners.services.workspace_configuration import (
+    WorkspaceChanges,
+    WorkspaceConfigurationService,
+)
+from apps.runners.tests.factories import create_user
 from common.exceptions import ConflictError, NotFoundError
 from common.workspace_lifecycle import WorkspaceStatus
 
@@ -40,20 +44,17 @@ def test_configuration_rechecks_capture_hold_after_stale_preflight(
     )
     resolve = Mock()
     monkeypatch.setattr(service, "_resolve_final_credentials", resolve)
-    kwargs = {"credentials": None, "plugin_ids": None}
-    kwargs.update(
-        {
-            "name": {"name": "Changed"},
-            "credentials": {"credentials": []},
-            "plugins": {"plugin_ids": []},
-        }[selection]
-    )
+    changes = {
+        "name": WorkspaceChanges(name="Changed"),
+        "credentials": WorkspaceChanges(credentials=[]),
+        "plugins": WorkspaceChanges(plugin_ids=[]),
+    }[selection]
     with pytest.raises(ConflictError, match="lifecycle outcome unresolved"):
         service.update(
-            workspace_id=workspace.id,
+            workspace.id,
+            changes,
             user=user,
             organization_id=workspace.runner.organization_id,
-            **kwargs,
         )
     resolve.assert_not_called()
     workspace.refresh_from_db()
@@ -68,16 +69,14 @@ def test_configuration_capture_guard_preserves_authorization(workspace, user, fo
     workspace.save(update_fields=["active_operation"])
     with pytest.raises(NotFoundError):
         WorkspaceConfigurationService().update(
-            workspace_id=workspace.id,
-            user=SimpleNamespace(id=uuid.uuid4()) if foreign == "user" else user,
+            workspace.id,
+            WorkspaceChanges(name="Unauthorized"),
+            user=create_user("stranger") if foreign == "user" else user,
             organization_id=(
                 uuid.uuid4()
                 if foreign == "organization"
                 else workspace.runner.organization_id
             ),
-            credentials=None,
-            plugin_ids=None,
-            name="Unauthorized",
         )
     workspace.refresh_from_db()
     assert workspace.name == "Fixture Workspace"
@@ -85,13 +84,11 @@ def test_configuration_capture_guard_preserves_authorization(workspace, user, fo
 
 @pytest.mark.django_db
 def test_configuration_updates_after_capture_releases_hold(workspace, user):
-    updated = WorkspaceConfigurationService().update(
-        workspace_id=workspace.id,
+    updated, _ = WorkspaceConfigurationService().update(
+        workspace.id,
+        WorkspaceChanges(name="After capture", credentials=[], plugin_ids=[]),
         user=user,
         organization_id=workspace.runner.organization_id,
-        credentials=[],
-        plugin_ids=[],
-        name="After capture",
     )
     assert updated.name == "After capture"
 

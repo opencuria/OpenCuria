@@ -23,10 +23,14 @@ from apps.runners.repositories.image_generations import (
 )
 from apps.runners.repositories.inventory import InventoryRepository
 from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
+from apps.runners.repositories.workspaces import NewWorkspace
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService
-from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
+from apps.runners.services.workspace_configuration import (
+    WorkspaceConfigurationService,
+    WorkspaceSelection,
+)
 from apps.runners.tests.support import has_busy_agent, scan
 from common.exceptions import ConflictError
 
@@ -52,21 +56,19 @@ def build(runner, user, minimum=None):
 def create(runner, user, image, requested=20):
     workspace_id = uuid.uuid4()
     return WorkspaceConfigurationService().create(
-        workspace_fields={
-            "workspace_id": workspace_id,
-            "runner": runner,
-            "name": "Sized guest",
-            "created_by": user,
-            "base_image_instance": image,
-            "qemu_vcpus": runner.qemu_default_vcpus,
-            "qemu_memory_mb": runner.qemu_default_memory_mb,
-            "qemu_disk_size_gb": requested,
-        },
-        runner=runner,
-        user=user,
-        organization_id=runner.organization_id,
-        credentials=[],
-        plugin_ids=[],
+        NewWorkspace(
+            workspace_id=workspace_id,
+            runner=runner,
+            name="Sized guest",
+            created_by=user,
+            base_image_instance=image,
+            qemu_vcpus=runner.qemu_default_vcpus,
+            qemu_memory_mb=runner.qemu_default_memory_mb,
+            qemu_disk_size_gb=requested,
+        ),
+        WorkspaceSelection(
+            organization_id=runner.organization_id, credentials=[], plugin_ids=[]
+        ),
         task_id=uuid.uuid4(),
         operation_payload={
             "workspace_id": str(workspace_id),
