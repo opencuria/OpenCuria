@@ -13,6 +13,7 @@ import aiohttp
 import structlog
 
 from src.generated import realtime_runner as protocol
+from src.interfaces.desktop_proxy import DesktopHttpAnswer
 from src.models import DesktopSession
 from src.realtime import conform, json_object
 
@@ -376,7 +377,7 @@ class DesktopHandlers(Connection):
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "text": text}
 
-    async def _on_proxy_http_request(self, data: dict[str, Any]) -> dict[str, object]:
+    async def _on_proxy_http_request(self, data: dict[str, Any]) -> DesktopHttpAnswer:
         workspace_id = uuid.UUID(data["workspace_id"])
         rest_path = str(data.get("path", "/"))
         return await self._desktop_proxy.fetch_http(workspace_id, rest_path)
