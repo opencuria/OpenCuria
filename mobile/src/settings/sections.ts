@@ -5,6 +5,16 @@ import type {
 } from "../ui/NativeForm.types";
 import { autosaveText, type Autosave } from "./useAutosave";
 
+/** The sections with `footer` below the last one; none stay none. */
+export function withFooter(
+  sections: NativeFormSection[],
+  footer: string | undefined,
+): NativeFormSection[] {
+  const last = sections.at(-1);
+  if (!last || !footer) return sections;
+  return [...sections.slice(0, -1), { ...last, footer }];
+}
+
 /**
  * The centered state of a page whose data could not load while it has
  * nothing to show: "Couldn’t load <things>", the reason and Retry. Pages

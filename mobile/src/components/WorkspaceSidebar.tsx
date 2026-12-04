@@ -291,7 +291,9 @@ export function WorkspaceSidebar({
             icon={<LayoutGrid size={20} color={theme.text} />}
             meta={pendingApps ? String(pendingApps) : undefined}
             accessibilityLabel={
-              pendingApps ? `Apps, ${String(pendingApps)} to install or update` : "Apps"
+              pendingApps
+                ? `Apps, ${String(pendingApps)} to install or update`
+                : "Apps"
             }
             onPress={onApps}
             testID="apps"

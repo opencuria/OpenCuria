@@ -34,7 +34,9 @@ const DELETING = new Set(["pending_deletion", "deleting", "deleted"]);
 /** "node-dev · v3" for a generation. */
 function generationTitle(generation: RunnerStorageGeneration): string {
   const name = generation.line_name || generation.name;
-  return generation.generation ? `${name} · v${String(generation.generation)}` : name;
+  return generation.generation
+    ? `${name} · v${String(generation.generation)}`
+    : name;
 }
 
 /** Whether the latest complete inventory arrived after a scan was requested. */

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import type { NativeFormSection } from "../../ui/NativeForm.types";
+import { withFooter } from "../sections";
 import { useSettingsNavigation, type SettingsChoice } from "../SettingsContext";
 import { SettingsPage } from "../SettingsPage";
 
@@ -12,7 +13,7 @@ export function ChoicePage({
   const navigation = useSettingsNavigation();
   const [query, setQuery] = useState("");
   const term = query.trim().toLowerCase();
-  const sections: NativeFormSection[] = choice.groups
+  const groups: NativeFormSection[] = choice.groups
     .map((group, index) => ({
       id: `group-${String(index)}`,
       title: group.title,
@@ -38,11 +39,7 @@ export function ChoicePage({
         })),
     }))
     .filter((section) => section.rows.length);
-  if (sections.length && choice.footer)
-    sections[sections.length - 1] = {
-      ...sections[sections.length - 1]!,
-      footer: choice.footer,
-    };
+  const sections = withFooter(groups, choice.footer);
   return (
     <SettingsPage
       title={choice.title}
