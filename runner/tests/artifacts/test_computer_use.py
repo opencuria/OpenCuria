@@ -62,7 +62,7 @@ async def test_windows_guests_are_refused_before_any_download(tmp_path):
     )
     info = SimpleNamespace(instance_id="windows-guest")
     manager = RuntimeArtifactManager(
-        runtime, lambda _: info, lambda _: runtime, tmp_path / "state"
+        lambda _: info, lambda _: runtime, tmp_path / "state"
     )
     manager._download = AsyncMock()
 
@@ -126,7 +126,6 @@ async def test_real_manager_guest_install_cache_and_tampering(tmp_path):
 
     guest = Guest()
     manager = RuntimeArtifactManager(
-        guest,
         lambda _: SimpleNamespace(instance_id="guest"),
         lambda _: guest,
         tmp_path / "cache",

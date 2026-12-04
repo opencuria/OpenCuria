@@ -173,7 +173,7 @@ def test_codex_manifest_poison_rejected(tmp_path, key):
     path.write_text(json.dumps(manifest))
     with pytest.raises(RuntimeError, match="integrity"):
         RuntimeArtifactManager(
-            {}, lambda _: None, lambda _: None, tmp_path / "state", manifest_path=path
+            lambda _: None, lambda _: None, tmp_path / "state", manifest_path=path
         )
 
 
@@ -264,7 +264,6 @@ async def test_real_codex_package_local_installer_contract(tmp_path):
     runtime = LocalPackageRuntime()
     info = SimpleNamespace(instance_id="real-local-guest")
     manager = RuntimeArtifactManager(
-        runtime,
         lambda _: info,
         lambda _: runtime,
         tmp_path / "state",
@@ -409,7 +408,6 @@ def test_adding_codex_does_not_relax_claude_manifest_trust(tmp_path, field, valu
     path.write_text(json.dumps(manifest))
     with pytest.raises(RuntimeError, match="integrity"):
         RuntimeArtifactManager(
-            {},
             lambda _: None,
             lambda _: None,
             tmp_path / "state",

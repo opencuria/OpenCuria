@@ -79,7 +79,6 @@ def setup_manager(tmp_path, monkeypatch):
     runtime = FakeArtifactRuntime()
     info = SimpleNamespace(instance_id="container-1")
     manager = RuntimeArtifactManager(
-        runtime,
         lambda _: info,
         lambda _: runtime,
         tmp_path / "runner-state",
@@ -234,7 +233,6 @@ async def test_all_pinned_sizes_fit_and_are_accepted_by_provisioning(
     runtime = FakeArtifactRuntime(platform=platform)
     info = SimpleNamespace(instance_id="container-1")
     manager = RuntimeArtifactManager(
-        runtime,
         lambda _: info,
         lambda _: runtime,
         tmp_path / "runner-state",
@@ -300,7 +298,7 @@ def test_shipped_claude_manifest_pins_win32_x64_release_entry(tmp_path):
     assert _canonical_claude_spec_hash(manifest) == entry["manifest_sha256"]
     assert entry["manifest_sha256"] == artifacts.CLAUDE_ARTIFACT_SPEC_SHA256
     RuntimeArtifactManager(
-        {}, lambda _: None, lambda _: None, tmp_path / "state"
+        lambda _: None, lambda _: None, tmp_path / "state"
     )  # The shipped manifest passes the integrity check.
 
 
@@ -324,7 +322,7 @@ def test_claude_win32_manifest_tampering_fails_integrity(tmp_path, change):
     path.write_text(json.dumps(manifest, indent=2) + "\n")
     with pytest.raises(RuntimeError, match="integrity"):
         RuntimeArtifactManager(
-            {}, lambda _: None, lambda _: None, tmp_path / "state", manifest_path=path
+            lambda _: None, lambda _: None, tmp_path / "state", manifest_path=path
         )
 
 
@@ -440,7 +438,6 @@ def test_guest_scripts_reject_unexpected_binary_names(tmp_path, binary):
 @pytest.mark.asyncio
 async def test_oversized_download_is_rejected_before_network(tmp_path, monkeypatch):
     manager = RuntimeArtifactManager(
-        FakeArtifactRuntime(),
         lambda _: SimpleNamespace(instance_id="container-1"),
         lambda _: None,
         tmp_path / "runner-state",
@@ -545,7 +542,6 @@ async def test_real_pinned_claude_binary_install_cache_and_corruption(
     runtime = FakeArtifactRuntime()
     info = SimpleNamespace(instance_id="local-guest")
     manager = RuntimeArtifactManager(
-        runtime,
         lambda _: info,
         lambda _: runtime,
         tmp_path / "runner-state",

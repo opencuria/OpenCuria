@@ -140,7 +140,7 @@ async def test_codex_download_cap_is_per_target(
         else codex.TARGETS[size_target].size
     )
     manager = RuntimeArtifactManager(
-        {}, lambda _: None, lambda _: None, tmp_path / "state"
+        lambda _: None, lambda _: None, tmp_path / "state"
     )
     reached = []
 

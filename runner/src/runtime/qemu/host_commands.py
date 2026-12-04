@@ -8,7 +8,6 @@ timeout; output captured as text.
 from __future__ import annotations
 
 import errno
-import os
 import shutil
 import subprocess
 from collections.abc import Sequence
@@ -17,18 +16,13 @@ from collections.abc import Sequence
 def host_program(name: str, *, search_path: str | None = None) -> str:
     """Return the absolute path of host program *name* on ``PATH``.
 
-    ``search_path`` replaces ``PATH`` (for example to add sbin directories).
+    ``search_path`` replaces ``PATH``.
     A missing program raises ``FileNotFoundError``, like starting it would.
     """
     found = shutil.which(name, path=search_path)
     if found is None:
         raise FileNotFoundError(errno.ENOENT, f"Host program not found: {name}", name)
     return found
-
-
-def host_search_path(*extra_dirs: str) -> str:
-    """Return ``PATH`` extended by *extra_dirs* for ``host_program``."""
-    return os.pathsep.join([os.environ.get("PATH", ""), *extra_dirs])
 
 
 def run_host_program(

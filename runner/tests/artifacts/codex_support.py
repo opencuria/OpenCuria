@@ -137,7 +137,6 @@ def make_codex_setup(tmp_path, monkeypatch, platform="linux-x64"):
     runtime = LocalPackageRuntime(platform)
     info = SimpleNamespace(instance_id="local-guest")
     manager = RuntimeArtifactManager(
-        runtime,
         lambda _: info,
         lambda _: runtime,
         tmp_path / "state",

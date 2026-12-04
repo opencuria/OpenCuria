@@ -13,15 +13,16 @@ import stat
 import tarfile
 import tempfile
 import uuid
-from collections.abc import Callable
-from contextlib import asynccontextmanager, suppress
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import urlparse
 
 import aiohttp
 import structlog
 
+from src.models import WorkspaceInfo
 from src.runtime.base import PROBE_OUTPUT_LIMIT, RuntimeBackend
 from src.runtime.fencing import InteractionFence
 
@@ -42,73 +43,144 @@ from .spec import (
 
 logger = structlog.get_logger(__name__)
 
+_Result = TypeVar("_Result")
+
+#: Fingerprint of the key that signs Claude Code release manifests.
+_CLAUDE_SIGNING_FINGERPRINT = "31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"
+_CLAUDE_RELEASES = "https://downloads.claude.ai/claude-code-releases/2.1.321/"
+#: The release signature's digest.
+_CLAUDE_SIGNATURE_SHA256 = (
+    "0270d98c48cb12c9f956e55d3b0cbae10d7e239f1362bf0ccfaf16c59b20e8a6"
+)
+
+
+def _valid_guest_root(root: str) -> bool:
+    """Whether *root* is a plain absolute guest path without dot segments."""
+    return (
+        root.startswith("/")
+        and not any(part in {"", ".", ".."} for part in root.split("/")[1:])
+        and all(char.isalnum() or char in "/_-" for char in root)
+    )
+
+
+def _load_manifest(path: Path) -> dict[str, Any]:
+    """Read the shipped artifact manifest and check its pinned entries."""
+    try:
+        manifest: dict[str, Any] = json.loads(path.read_bytes().decode("utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError("Runtime artifact manifest unavailable") from exc
+    if manifest.get("schema_version") != 1:
+        raise RuntimeError("Unsupported runtime artifact manifest")
+    if (
+        manifest.get("artifacts", {}).get("codex-agent")
+        != codex_artifact.manifest_entry()
+    ):
+        raise RuntimeError("Codex artifact manifest integrity check failed")
+    if not _claude_entry_pinned(manifest):
+        raise RuntimeError("Runtime artifact manifest integrity check failed")
+    return manifest
+
+
+def _claude_entry_pinned(manifest: dict[str, Any]) -> bool:
+    """Whether the Claude entry is the pinned, signed 2.1.321 release."""
+    entry = manifest.get("artifacts", {}).get("claude-agent", {})
+    canonical = copy.deepcopy(manifest)
+    canonical["artifacts"]["claude-agent"]["manifest_sha256"] = "x"
+    canonical_bytes = (json.dumps(canonical, indent=2) + "\n").encode()
+    expected = {
+        "manifest_sha256": CLAUDE_ARTIFACT_SPEC_SHA256,
+        "release_manifest_sha256": CLAUDE_RELEASE_MANIFEST_SHA256,
+        "signing_fingerprint": _CLAUDE_SIGNING_FINGERPRINT,
+        "version": "2.1.321",
+        "manifest_url": _CLAUDE_RELEASES + "manifest.json",
+        "signature_url": _CLAUDE_RELEASES + "manifest.json.sig",
+        "signature_sha256": _CLAUDE_SIGNATURE_SHA256,
+    }
+    return (
+        hashlib.sha256(canonical_bytes).hexdigest() == CLAUDE_ARTIFACT_SPEC_SHA256
+        and all(entry.get(key) == value for key, value in expected.items())
+        and set(entry.get("platforms", {})) == set(CLAUDE_PLATFORM_PINS)
+    )
+
+
+def _approve_source(url: str, expected_size: int) -> bool:
+    """Check a download against the pinned sources; return whether it is Codex."""
+    codex_limits = codex_artifact.archive_size_limits()
+    node_urls = {
+        spec["url"]
+        for spec in computer_use_artifact.manifest_entry()["platforms"].values()
+    }
+    if (
+        not url.startswith("https://downloads.claude.ai/claude-code-releases/")
+        and url not in codex_limits
+        and url not in node_urls
+    ):
+        raise ArtifactProvisionError("Artifact source is not approved")
+    if url in codex_limits and expected_size > codex_limits[url]:
+        raise ArtifactProvisionError("Artifact size is outside the allowed limit")
+    if expected_size <= 0 or expected_size > ARTIFACT_MAX_DOWNLOAD_SIZE:
+        raise ArtifactProvisionError("Artifact size is outside the allowed limit")
+    return url in codex_limits
+
+
+def _failure_name(task: asyncio.Future[Any]) -> str | None:
+    """Return the exception type a finished task ended with, if any."""
+    if task.cancelled():
+        return None
+    error = task.exception()
+    return None if error is None else type(error).__name__
+
+
+def _fsync_directory(path: Path) -> None:
+    """Persist the entries of directory *path*."""
+    dir_fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
+def _try_lock(lock_path: Path) -> int | None:
+    """Return a descriptor holding the exclusive cache lock, if it is free."""
+    fd = os.open(
+        lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600
+    )
+    try:
+        os.fchmod(fd, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
 
 class ArtifactTransfers:
     """Download pinned artifacts once and stage them in guests safely."""
 
     def __init__(
         self,
-        runtime: RuntimeBackend,
-        get_cached: Callable[[uuid.UUID], Any],
+        get_cached: Callable[[uuid.UUID], WorkspaceInfo],
         get_runtime: Callable[[uuid.UUID], RuntimeBackend],
         state_dir: str | Path,
         *,
         manifest_path: str | Path | None = None,
         guest_runtime_root: str = ARTIFACT_GUEST_ROOT,
     ) -> None:
-        self._runtime = runtime
         self._get_cached = get_cached
         self._get_runtime = get_runtime
         self._state_dir = Path(state_dir).expanduser()
-        if (
-            not isinstance(guest_runtime_root, str)
-            or not guest_runtime_root.startswith("/")
-            or any(
-                part in {"", ".", ".."} for part in guest_runtime_root.split("/")[1:]
-            )
-            or not all(char.isalnum() or char in "/_-" for char in guest_runtime_root)
-        ):
+        if not _valid_guest_root(guest_runtime_root):
             raise ValueError("Invalid guest runtime root")
         self._guest_runtime_root = guest_runtime_root
         self._manifest_path = Path(manifest_path or ARTIFACT_MANIFEST_PATH)
         self.capture_fence: InteractionFence | None = None
         self._locks: dict[tuple[str, str, str], asyncio.Lock] = {}
         self._locks_guard = asyncio.Lock()
-        self._background_guest_tasks: set[asyncio.Task] = set()
-        try:
-            raw_manifest = self._manifest_path.read_bytes()
-            self._manifest = json.loads(raw_manifest.decode("utf-8"))
-        except (OSError, ValueError) as exc:
-            raise RuntimeError("Runtime artifact manifest unavailable") from exc
-        if self._manifest.get("schema_version") != 1:
-            raise RuntimeError("Unsupported runtime artifact manifest")
-        if (
-            self._manifest.get("artifacts", {}).get("codex-agent")
-            != codex_artifact.manifest_entry()
-        ):
-            raise RuntimeError("Codex artifact manifest integrity check failed")
-        manifest_entry = self._manifest.get("artifacts", {}).get("claude-agent", {})
-        canonical_manifest = copy.deepcopy(self._manifest)
-        canonical_manifest["artifacts"]["claude-agent"]["manifest_sha256"] = "x"
-        canonical_bytes = (json.dumps(canonical_manifest, indent=2) + "\n").encode()
-        if (
-            hashlib.sha256(canonical_bytes).hexdigest() != CLAUDE_ARTIFACT_SPEC_SHA256
-            or manifest_entry.get("manifest_sha256") != CLAUDE_ARTIFACT_SPEC_SHA256
-            or manifest_entry.get("release_manifest_sha256")
-            != CLAUDE_RELEASE_MANIFEST_SHA256
-            or manifest_entry.get("signing_fingerprint")
-            != "31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"
-            or manifest_entry.get("version") != "2.1.321"
-            or manifest_entry.get("manifest_url")
-            != "https://downloads.claude.ai/claude-code-releases/2.1.321/manifest.json"
-            or manifest_entry.get("signature_url")
-            != "https://downloads.claude.ai/claude-code-releases/2.1.321/manifest.json.sig"
-            or manifest_entry.get("signature_sha256")
-            != "0270d98c48cb12c9f956e55d3b0cbae10d7e239f1362bf0ccfaf16c59b20e8a6"
-            or set(manifest_entry.get("platforms", {})) != set(CLAUDE_PLATFORM_PINS)
-        ):
-            raise RuntimeError("Runtime artifact manifest integrity check failed")
-
+        self._background_guest_tasks: set[asyncio.Task[Any]] = set()
+        self._manifest = _load_manifest(self._manifest_path)
         self._manifest["artifacts"]["computer-use"] = (
             computer_use_artifact.manifest_entry()
         )
@@ -172,81 +244,68 @@ class ArtifactTransfers:
                 except FileExistsError:
                     mode = current.lstat().st_mode
                     if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
-                        raise ArtifactProvisionError("Artifact cache path is unsafe")
+                        raise ArtifactProvisionError(
+                            "Artifact cache path is unsafe"
+                        ) from None
         return current
 
     async def _download(
         self, url: str, expected_size: int, expected_digest: str, destination: Path
     ) -> None:
         """Stream one fixed URL to an atomic, checksum-verified cache file."""
-        codex_limits = codex_artifact.archive_size_limits()
-        if (
-            not url.startswith("https://downloads.claude.ai/claude-code-releases/")
-            and url not in codex_limits
-            and url
-            not in {
-                s["url"]
-                for s in computer_use_artifact.manifest_entry()["platforms"].values()
-            }
-        ):
-            raise ArtifactProvisionError("Artifact source is not approved")
-        if url in codex_limits and expected_size > codex_limits[url]:
-            raise ArtifactProvisionError("Artifact size is outside the allowed limit")
-        if expected_size <= 0 or expected_size > ARTIFACT_MAX_DOWNLOAD_SIZE:
-            raise ArtifactProvisionError("Artifact size is outside the allowed limit")
+        codex = _approve_source(url, expected_size)
         fd, temp_name = tempfile.mkstemp(prefix=".download-", dir=destination.parent)
         temp_path = Path(temp_name)
-        digest = hashlib.sha256()
-        received = 0
         try:
             with os.fdopen(fd, "wb") as output:
                 async with (
                     aiohttp.ClientSession(timeout=ARTIFACT_DOWNLOAD_TIMEOUT) as session,
-                    self._download_response(
-                        session, url, url in codex_limits
-                    ) as response,
+                    self._download_response(session, url, codex=codex) as response,
                 ):
-                    if response.status != 200:
-                        raise ArtifactProvisionError("Artifact download failed")
-                    length = response.headers.get("Content-Length")
-                    if length is not None and int(length) != expected_size:
-                        raise ArtifactProvisionError("Artifact download size mismatch")
-                    async for chunk in response.content.iter_chunked(
-                        ARTIFACT_DOWNLOAD_CHUNK_SIZE
-                    ):
-                        received += len(chunk)
-                        if received > expected_size:
-                            raise ArtifactProvisionError(
-                                "Artifact download exceeded its size limit"
-                            )
-                        digest.update(chunk)
-                        output.write(chunk)
+                    digest = await self._receive(response, output, expected_size)
                 output.flush()
                 os.fsync(output.fileno())
-            if received != expected_size:
-                raise ArtifactProvisionError("Artifact download was incomplete")
-            if digest.hexdigest() != expected_digest:
+            if digest != expected_digest:
                 raise ArtifactProvisionError("Artifact checksum mismatch")
             os.chmod(temp_path, 0o600)
             os.replace(temp_path, destination)
-            dir_fd = os.open(
-                destination.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-            )
-            try:
-                os.fsync(dir_fd)
-            finally:
-                os.close(dir_fd)
+            _fsync_directory(destination.parent)
         except ArtifactProvisionError:
             raise
         except Exception as exc:
             raise ArtifactProvisionError("Artifact download failed") from exc
         finally:
-            with suppress(FileNotFoundError):
-                temp_path.unlink()
+            await asyncio.to_thread(temp_path.unlink, missing_ok=True)
+
+    @staticmethod
+    async def _receive(
+        response: aiohttp.ClientResponse, output: io.BufferedWriter, expected_size: int
+    ) -> str:
+        """Write exactly *expected_size* body bytes; return their SHA-256."""
+        if response.status != 200:
+            raise ArtifactProvisionError("Artifact download failed")
+        length = response.headers.get("Content-Length")
+        if length is not None and int(length) != expected_size:
+            raise ArtifactProvisionError("Artifact download size mismatch")
+        digest = hashlib.sha256()
+        received = 0
+        async for chunk in response.content.iter_chunked(ARTIFACT_DOWNLOAD_CHUNK_SIZE):
+            received += len(chunk)
+            if received > expected_size:
+                raise ArtifactProvisionError(
+                    "Artifact download exceeded its size limit"
+                )
+            digest.update(chunk)
+            output.write(chunk)
+        if received != expected_size:
+            raise ArtifactProvisionError("Artifact download was incomplete")
+        return digest.hexdigest()
 
     @staticmethod
     @asynccontextmanager
-    async def _download_response(session, url: str, codex: bool):
+    async def _download_response(
+        session: aiohttp.ClientSession, url: str, *, codex: bool
+    ) -> AsyncGenerator[aiohttp.ClientResponse, None]:
         """Allow only GitHub's fixed HTTPS release-asset redirect for Codex."""
         async with session.get(url, allow_redirects=False) as response:
             if not codex or response.status != 302:
@@ -291,58 +350,54 @@ class ArtifactTransfers:
             tar.addfile(info, source)
         return archive.getvalue()
 
-    async def _complete_guest_operation(self, awaitable, timeout: float):
+    async def _complete_guest_operation(
+        self, awaitable: Awaitable[_Result], timeout: float
+    ) -> _Result:
         """Settle a guest-side-effect command before cancellation can orphan it."""
-        operation = asyncio.create_task(awaitable)
+        operation = asyncio.ensure_future(awaitable)
 
         async def settle() -> None:
-            try:
-                await asyncio.shield(asyncio.wait_for(operation, timeout=timeout))
-            except Exception as exc:
+            await asyncio.shield(asyncio.wait({operation}, timeout=timeout))
+            if not operation.done():
+                operation.cancel()
                 logger.warning(
                     "runtime_artifact_guest_operation_failed",
-                    error_type=type(exc).__name__,
+                    error_type="TimeoutError",
+                )
+            elif failure := _failure_name(operation):
+                logger.warning(
+                    "runtime_artifact_guest_operation_failed", error_type=failure
                 )
 
         try:
             return await asyncio.wait_for(asyncio.shield(operation), timeout=timeout)
-        except asyncio.CancelledError:
-            settlement = asyncio.create_task(settle())
-            self._retain_background_task(settlement)
-            raise
-        except asyncio.TimeoutError:
+        except (asyncio.CancelledError, asyncio.TimeoutError):
             settlement = asyncio.create_task(settle())
             self._retain_background_task(settlement)
             raise
 
     async def _settle_cancelled_upload(
         self,
-        upload: asyncio.Task,
+        upload: asyncio.Task[object],
         runtime: RuntimeBackend,
         instance_id: str,
         source: str,
     ) -> None:
         """Wait for an upload to settle, then remove its unique guest archive."""
-        try:
-            await asyncio.shield(upload)
-        except Exception as exc:
-            logger.warning(
-                "runtime_artifact_upload_failed", error_type=type(exc).__name__
-            )
+        await asyncio.wait({upload})
+        if failure := _failure_name(upload):
+            logger.warning("runtime_artifact_upload_failed", error_type=failure)
         await self._cleanup_guest_archive(runtime, instance_id, source)
 
-    def _retain_background_task(self, task: asyncio.Task) -> None:
+    def _retain_background_task(self, task: asyncio.Task[Any]) -> None:
         """Keep cancellation cleanup alive and report failures without secrets."""
         self._background_guest_tasks.add(task)
 
-        def completed(done: asyncio.Task) -> None:
+        def completed(done: asyncio.Task[Any]) -> None:
             self._background_guest_tasks.discard(done)
-            try:
-                done.result()
-            except Exception as exc:
+            if failure := _failure_name(done):
                 logger.warning(
-                    "runtime_artifact_background_cleanup_failed",
-                    error_type=type(exc).__name__,
+                    "runtime_artifact_background_cleanup_failed", error_type=failure
                 )
 
         task.add_done_callback(completed)
@@ -364,7 +419,7 @@ class ArtifactTransfers:
             logger.warning("runtime_artifact_temp_cleanup_unverified")
 
     @asynccontextmanager
-    async def _locked(self, key: tuple[str, str, str]):
+    async def _locked(self, key: tuple[str, str, str]) -> AsyncGenerator[None, None]:
         """Serialize cache publication across tasks and runner processes."""
         async with self._locks_guard:
             lock = self._locks.setdefault(key, asyncio.Lock())
@@ -376,27 +431,9 @@ class ArtifactTransfers:
                 key[1],
             )
             lock_path = cache_dir.parent / (cache_dir.name + ".lock")
-
-            def try_acquire() -> int | None:
-                fd = os.open(
-                    lock_path,
-                    os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
-                    0o600,
-                )
-                try:
-                    os.fchmod(fd, 0o600)
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    return fd
-                except BlockingIOError:
-                    os.close(fd)
-                    return None
-                except BaseException:
-                    os.close(fd)
-                    raise
-
             fd = None
             while fd is None:
-                fd = await asyncio.to_thread(try_acquire)
+                fd = await asyncio.to_thread(_try_lock, lock_path)
                 if fd is None:
                     await asyncio.sleep(0.05)
             try:

@@ -117,7 +117,7 @@ class WorkspaceService:
         self.registry.desktop_manager = self.desktop
         self.capture_fence = CaptureFence(self.registry)
         self.runtime_artifacts = RuntimeArtifactManager(
-            runtime, get_cached, get_runtime, settings.state_dir
+            get_cached, get_runtime, settings.state_dir
         )
         for manager in (
             self.images,

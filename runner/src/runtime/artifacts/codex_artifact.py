@@ -8,6 +8,7 @@ import errno
 import fcntl
 import gzip
 import hashlib
+import io
 import json
 import os
 import re
@@ -19,13 +20,28 @@ import tarfile
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import IO, Any, TypedDict
 
 VERSION = "0.166.0"
 RELEASE_URL = "https://github.com/openai/codex/releases/download/rust-v0.166.0/"
 DIRECTORIES = frozenset({"bin", "codex-path", "codex-resources"})
 RENAME_NOREPLACE = 1
 _MIB = 1024 * 1024
+
+
+class PlatformPackage(TypedDict):
+    """The pinned download of one guest platform."""
+
+    url: str
+    sha256: str
+    size: int
+
+
+class ManifestEntry(TypedDict):
+    """The artifact manifest entry of a native runtime."""
+
+    version: str
+    platforms: dict[str, PlatformPackage]
 
 
 @dataclass(frozen=True)
@@ -120,7 +136,7 @@ def target_for_platform(platform: str) -> str:
 
 
 def package_url(target: str) -> str:
-    """Fixed release asset URL of a target package."""
+    """Return the fixed release asset URL of a target package."""
     target_spec(target)
     return RELEASE_URL + f"codex-app-server-package-{target}.tar.gz"
 
@@ -130,8 +146,8 @@ def archive_size_limits() -> dict[str, int]:
     return {package_url(t): spec.max_archive_size for t, spec in TARGETS.items()}
 
 
-def package_metadata(target: str) -> dict:
-    """The exact ``codex-package.json`` an official target package carries."""
+def package_metadata(target: str) -> dict[str, object]:
+    """Return the exact ``codex-package.json`` an official target package carries."""
     spec = target_spec(target)
     return {
         "layoutVersion": 1,
@@ -145,9 +161,9 @@ def package_metadata(target: str) -> dict:
     }
 
 
-def manifest_entry() -> dict:
+def manifest_entry() -> ManifestEntry:
     """Return the pinned official standalone app-server package specification."""
-    platforms = {}
+    platforms: dict[str, PlatformPackage] = {}
     for platform, target in PLATFORM_TARGETS.items():
         spec = TARGETS[target]
         platforms[platform] = {
@@ -184,15 +200,17 @@ def sha_file(path: Path) -> str:
         return digest.hexdigest()
 
 
-class _BoundedPackageStream:
+class _BoundedPackageStream(io.RawIOBase):
     """Bound all decompressed TAR bytes, including metadata and padding."""
 
     def __init__(self, stream: gzip.GzipFile, limit: int) -> None:
+        super().__init__()
         self.stream = stream
         self.limit = limit
         self.received = 0
 
-    def read(self, size: int = -1) -> bytes:
+    def read(self, size: int = -1, /) -> bytes:
+        """Return at most *size* (1 MiB) decompressed bytes within the limit."""
         # TAR payload reads are streamed; oversized PAX/header allocations fail.
         if size < 0 or size > _MIB:
             raise ValueError("Oversized Codex archive metadata")
@@ -201,6 +219,36 @@ class _BoundedPackageStream:
         if self.received > self.limit + _MIB:
             raise ValueError("Codex archive exceeds decompression limit")
         return data
+
+
+def _hash_member(stream: IO[bytes], *, keep: bool) -> tuple[str, bytes]:
+    """Hash one archive member; also return its bytes when *keep* is set."""
+    digest = hashlib.sha256()
+    kept = bytearray()
+    for block in iter(lambda: stream.read(_MIB), b""):
+        digest.update(block)
+        if keep:
+            kept.extend(block)
+    return digest.hexdigest(), bytes(kept)
+
+
+def _check_member(member: tarfile.TarInfo, found: set[str], spec: CodexTarget) -> bool:
+    """Reject unexpected entries; return whether *member* is a package file."""
+    name = member.name
+    if (
+        name in found
+        or set(member.pax_headers) - {"mtime"}
+        or member.sparse is not None
+    ):
+        raise ValueError("Unexpected Codex archive entry")
+    found.add(name)
+    if name in DIRECTORIES and member.isdir() and member.size == 0:
+        return False
+    if name not in spec.files or not member.isfile() or member.size <= 0:
+        raise ValueError("Unexpected Codex archive entry")
+    if name == "codex-package.json" and member.size > 4096:
+        raise ValueError("Invalid Codex package metadata")
+    return True
 
 
 def inspect_package(path: Path, target: str) -> dict[str, str]:
@@ -212,8 +260,8 @@ def inspect_package(path: Path, target: str) -> dict[str, str]:
         or path.stat().st_size > spec.max_archive_size
     ):
         raise ValueError("Unsafe Codex archive")
-    found = set()
-    hashes = {}
+    found: set[str] = set()
+    hashes: dict[str, str] = {}
     total = 0
     with (
         gzip.open(path, "rb") as compressed,
@@ -222,36 +270,19 @@ def inspect_package(path: Path, target: str) -> dict[str, str]:
         ) as archive,
     ):
         for member in archive:
-            name = member.name
-            if (
-                name in found
-                or set(member.pax_headers) - {"mtime"}
-                or member.sparse is not None
-            ):
-                raise ValueError("Unexpected Codex archive entry")
-            found.add(name)
-            if name in DIRECTORIES and member.isdir() and member.size == 0:
+            if not _check_member(member, found, spec):
                 continue
-            if name not in spec.files or not member.isfile() or member.size <= 0:
-                raise ValueError("Unexpected Codex archive entry")
             total += member.size
             if total > spec.max_package_size:
                 raise ValueError("Codex package exceeds size limit")
-            if name == "codex-package.json" and member.size > 4096:
-                raise ValueError("Invalid Codex package metadata")
             stream = archive.extractfile(member)
-            digest = hashlib.sha256()
-            metadata = bytearray()
-            for block in iter(lambda stream=stream: stream.read(1024 * 1024), b""):
-                digest.update(block)
-                if name == "codex-package.json":
-                    metadata.extend(block)
-            hashes[name] = digest.hexdigest()
-            if name == "codex-package.json" and json.loads(
-                metadata
-            ) != package_metadata(target):
+            if stream is None:
+                raise ValueError("Unexpected Codex archive entry")
+            is_metadata = member.name == "codex-package.json"
+            hashes[member.name], metadata = _hash_member(stream, keep=is_metadata)
+            if is_metadata and json.loads(metadata) != package_metadata(target):
                 raise ValueError("Invalid Codex package metadata")
-    if found != spec.files | DIRECTORIES:
+    if frozenset(found) != spec.files | DIRECTORIES:
         raise ValueError("Incomplete Codex package")
     return hashes
 
@@ -271,6 +302,25 @@ def safe_directory(path: Path, *, create: bool = False) -> None:
             raise ValueError("Unsafe Codex directory")
 
 
+def _installed_file_intact(
+    path: Path, relative: str, hashes: dict[str, str], *, posix_modes: bool
+) -> bool:
+    """Whether an installed file is a single-link, read-only copy of its hash."""
+    status = path.lstat()
+    mode = status.st_mode
+    if (
+        relative not in hashes
+        or not stat.S_ISREG(mode)
+        or status.st_nlink != 1
+        or mode & 0o222
+    ):
+        return False
+    expected_mode = 0o444 if relative.endswith(".json") else 0o555
+    if posix_modes and stat.S_IMODE(mode) != expected_mode:
+        return False
+    return sha_file(path) == hashes[relative]
+
+
 def verify_tree(root: Path, hashes: dict[str, str]) -> None:
     """Reject missing, extra, linked, mutable or changed installed package bytes.
 
@@ -279,11 +329,11 @@ def verify_tree(root: Path, hashes: dict[str, str]) -> None:
     names, so there only the read-only state of files is checked. Entry set,
     types, link counts and bytes stay exact everywhere.
     """
-    if not any(set(hashes) == spec.files for spec in TARGETS.values()):
+    if not any(frozenset(hashes) == spec.files for spec in TARGETS.values()):
         raise ValueError("Incomplete Codex package hashes")
     posix_modes = not cygwin_runtime()
     safe_directory(root)
-    seen = set()
+    seen: set[str] = set()
     for directory, dirs, files in os.walk(root, followlinks=False):
         for name in dirs + files:
             path = Path(directory) / name
@@ -293,20 +343,11 @@ def verify_tree(root: Path, hashes: dict[str, str]) -> None:
             if relative in DIRECTORIES:
                 if not stat.S_ISDIR(mode) or (posix_modes and mode & 0o222):
                     raise ValueError("Unsafe installed Codex directory")
-            elif (
-                relative not in hashes
-                or not stat.S_ISREG(mode)
-                or path.lstat().st_nlink != 1
-                or mode & 0o222
-                or sha_file(path) != hashes[relative]
-                or (
-                    posix_modes
-                    and stat.S_IMODE(mode)
-                    != (0o444 if relative.endswith(".json") else 0o555)
-                )
+            elif not _installed_file_intact(
+                path, relative, hashes, posix_modes=posix_modes
             ):
                 raise ValueError("Changed installed Codex package")
-    if seen != set(hashes) | DIRECTORIES or (
+    if frozenset(seen) != frozenset(hashes) | DIRECTORIES or (
         posix_modes and root.stat().st_mode & 0o222
     ):
         raise ValueError("Incomplete installed Codex package")
@@ -319,10 +360,8 @@ def _renameat2() -> tuple[Any, int]:
     # dlopen(NULL) only exposes the Python executable on Cygwin; the runtime
     # DLL itself exports renameat2.
     for name in ("msys-2.0.dll", "cygwin1.dll"):
-        try:
+        with contextlib.suppress(OSError, AttributeError):
             return ctypes.CDLL(name, use_errno=True).renameat2, -2
-        except (OSError, AttributeError):
-            continue
     raise OSError(errno.ENOSYS, "renameat2 is unavailable")
 
 
@@ -353,87 +392,153 @@ def publish_directory(stage: Path, final: Path) -> None:
         raise OSError(error, "Codex atomic publication failed")
 
 
-def guest_main() -> None:
-    """Install with no-replace publication under a guest lock, or reverify."""
-    action, source_name, digest, root_name, target, encoded_hashes = sys.argv[1:]
-    root = Path(root_name)
-    source = Path(source_name)
+@dataclass(frozen=True)
+class _GuestRequest:
+    """An install or verify request, as the runner sends it in argv."""
+
+    action: str
+    source: Path
+    digest: str
+    root: Path
+    target: str
+    hashes: dict[str, str]
+
+    @property
+    def spec(self) -> CodexTarget:
+        """The pinned package description of the requested target."""
+        return target_spec(self.target)
+
+
+def _guest_request(argv: list[str]) -> _GuestRequest:
+    """Parse and validate the runner's installer arguments."""
+    action, source_name, digest, root_name, target, encoded_hashes = argv
     hashes = json.loads(encoded_hashes)
-    spec = target_spec(target)
     if (
         action not in {"install", "verify"}
-        or set(hashes) != spec.files
+        or frozenset(hashes) != target_spec(target).files
         or not re.fullmatch(r"[0-9a-f]{64}", digest)
         or not all(re.fullmatch(r"[0-9a-f]{64}", v) for v in hashes.values())
     ):
         raise ValueError("Invalid Codex installation request")
-    safe_directory(root, create=action == "install")
-    parent = root / "codex-agent"
-    safe_directory(parent, create=action == "install")
+    return _GuestRequest(
+        action, Path(source_name), digest, Path(root_name), target, hashes
+    )
+
+
+def _check_archive(request: _GuestRequest) -> None:
+    """Require the uploaded archive to be the pinned, inspected package."""
+    source = request.source
+    if (
+        source.is_symlink()
+        or not source.is_file()
+        or source.stat().st_size > request.spec.max_archive_size
+        or sha_file(source) != request.digest
+        or inspect_package(source, request.target) != request.hashes
+    ):
+        raise ValueError("Changed Codex archive")
+
+
+def _fill_stage(stage: Path, request: _GuestRequest) -> None:
+    """Extract every package file into *stage* and make the tree read-only."""
+    with tarfile.open(request.source, "r:gz") as archive:
+        for directory in DIRECTORIES:
+            (stage / directory).mkdir(mode=0o755)
+        for name in sorted(request.spec.files):
+            member = archive.extractfile(name)
+            if member is None:
+                raise ValueError("Changed Codex archive")
+            with member as src, (stage / name).open("xb") as dst:
+                shutil.copyfileobj(src, dst)
+                dst.flush()
+                os.fsync(dst.fileno())
+            (stage / name).chmod(0o444 if name.endswith(".json") else 0o555)
+    for directory in DIRECTORIES:
+        (stage / directory).chmod(0o555)
+    stage.chmod(0o555)
+    verify_tree(stage, request.hashes)
+
+
+def _remove_stage(stage: Path) -> None:
+    """Delete an unpublished stage (its directories are read-only)."""
+    for directory in [stage, *(stage / d for d in DIRECTORIES)]:
+        if directory.exists():
+            directory.chmod(0o755)
+    shutil.rmtree(stage)
+
+
+def _fsync_directory(path: Path) -> None:
+    """Persist the entries of directory *path*."""
+    fd = os.open(path, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _app_server_version(final: Path, target: str, home: str) -> bytes:
+    """Return the ``--version`` output of the installed app-server.
+
+    It runs from the verified package root, so argv holds no runtime path;
+    Windows packages name the program with ``.exe``.
+    """
+    env = version_environment(target, home)
+    if target_spec(target).executable_suffix:
+        return subprocess.check_output(
+            ["./bin/codex-app-server.exe", "--version"],
+            cwd=final,
+            env=env,
+            stderr=subprocess.DEVNULL,
+            timeout=20,
+        )
+    return subprocess.check_output(
+        ["./bin/codex-app-server", "--version"],
+        cwd=final,
+        env=env,
+        stderr=subprocess.DEVNULL,
+        timeout=20,
+    )
+
+
+def _check_version(final: Path, target: str) -> None:
+    """Require the installed app-server to report the pinned version."""
+    with tempfile.TemporaryDirectory(prefix="opencuria-codex-version-") as home:
+        output = _app_server_version(final, target, home)
+    if output.strip() != f"codex-app-server {VERSION}".encode():
+        raise ValueError("Invalid Codex executable version")
+
+
+def guest_main() -> None:
+    """Install with no-replace publication under a guest lock, or reverify."""
+    request = _guest_request(sys.argv[1:])
+    install = request.action == "install"
+    safe_directory(request.root, create=install)
+    parent = request.root / "codex-agent"
+    safe_directory(parent, create=install)
     final = parent / VERSION
     lock_fd = os.open(
         parent / ".install-lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
     )
     stage = None
     try:
-        if (
-            not stat.S_ISREG(os.fstat(lock_fd).st_mode)
-            or os.fstat(lock_fd).st_nlink != 1
-        ):
+        lock = os.fstat(lock_fd)
+        if not stat.S_ISREG(lock.st_mode) or lock.st_nlink != 1:
             raise ValueError("Unsafe Codex installation lock")
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
-        if action == "install" and not os.path.lexists(final):
-            if (
-                source.is_symlink()
-                or not source.is_file()
-                or source.stat().st_size > spec.max_archive_size
-                or sha_file(source) != digest
-                or inspect_package(source, target) != hashes
-            ):
-                raise ValueError("Changed Codex archive")
+        if install and not os.path.lexists(final):
+            _check_archive(request)
             stage = Path(tempfile.mkdtemp(prefix=".codex-stage-", dir=parent))
-            with tarfile.open(source, "r:gz") as archive:
-                for directory in DIRECTORIES:
-                    (stage / directory).mkdir(mode=0o755)
-                for name in sorted(spec.files):
-                    with (
-                        archive.extractfile(name) as src,
-                        (stage / name).open("xb") as dst,
-                    ):
-                        shutil.copyfileobj(src, dst)
-                        dst.flush()
-                        os.fsync(dst.fileno())
-                    (stage / name).chmod(0o444 if name.endswith(".json") else 0o555)
-            for directory in DIRECTORIES:
-                (stage / directory).chmod(0o555)
-            stage.chmod(0o555)
-            verify_tree(stage, hashes)
+            _fill_stage(stage, request)
             publish_directory(stage, final)
             stage = None
-            fd = os.open(parent, os.O_DIRECTORY)
-            try:
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-        verify_tree(final, hashes)
-        with tempfile.TemporaryDirectory(prefix="opencuria-codex-version-") as home:
-            output = subprocess.check_output(
-                [str(final / spec.entrypoint), "--version"],
-                env=version_environment(target, home),
-                stderr=subprocess.DEVNULL,
-                timeout=20,
-            )
-        if output.strip() != f"codex-app-server {VERSION}".encode():
-            raise ValueError("Invalid Codex executable version")
+            _fsync_directory(parent)
+        verify_tree(final, request.hashes)
+        _check_version(final, request.target)
         sys.stdout.write(VERSION + "\n")
     finally:
         if stage is not None:
-            for directory in [stage, *(stage / d for d in DIRECTORIES)]:
-                if directory.exists():
-                    directory.chmod(0o755)
-            shutil.rmtree(stage)
-        if action == "install":
-            source.unlink(missing_ok=True)
+            _remove_stage(stage)
+        if install:
+            request.source.unlink(missing_ok=True)
         os.close(lock_fd)
 
 

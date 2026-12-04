@@ -15,7 +15,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TypedDict
 
 VERSION = "0.3.10"
 NODE_VERSION = "22.23.2"
@@ -29,29 +31,31 @@ NODE_PINS = {
         30246708,
     ),
 }
-FILES = {
-    "server.js",
-    "worker.js",
-    # The Linux driver: entry point linux.py and its flat modules.
-    "linux.py",
-    "actions.py",
-    "atspi.py",
-    "common.py",
-    "context.py",
-    "driver.py",
-    "elements.py",
-    "files.py",
-    "input_events.py",
-    "observation.py",
-    "popups.py",
-    "presentation.py",
-    "tree.py",
-    "windows.py",
-    "manifest.json",
-    "NOTICES.txt",
-    "node",
-    "opencuria-cua",
-}
+FILES = frozenset(
+    {
+        "server.js",
+        "worker.js",
+        # The Linux driver: entry point linux.py and its flat modules.
+        "linux.py",
+        "actions.py",
+        "atspi.py",
+        "common.py",
+        "context.py",
+        "driver.py",
+        "elements.py",
+        "files.py",
+        "input_events.py",
+        "observation.py",
+        "popups.py",
+        "presentation.py",
+        "tree.py",
+        "windows.py",
+        "manifest.json",
+        "NOTICES.txt",
+        "node",
+        "opencuria-cua",
+    }
+)
 ASSET = (
     Path(__file__).parents[1] / "assets" / f"computer-use-{VERSION}.tar.gz"
     if "__file__" in globals()
@@ -59,7 +63,26 @@ ASSET = (
 )
 
 
-def manifest_entry() -> dict:
+class PlatformPackage(TypedDict):
+    """The pinned Node archive of one guest platform."""
+
+    sha256: str
+    size: int
+    url: str
+
+
+class ManifestEntry(TypedDict):
+    """The artifact manifest entry of the Computer Use runtime."""
+
+    version: str
+    platforms: dict[str, PlatformPackage]
+
+
+#: Bundle files the runner ships; ``node`` and the launcher come separately.
+BUNDLE_FILES = frozenset(FILES - {"node", "opencuria-cua"})
+
+
+def manifest_entry() -> ManifestEntry:
     """Return the official, immutable Node archives used by this package."""
     return {
         "version": VERSION,
@@ -85,7 +108,7 @@ def sha_file(path: Path) -> str:
         return digest.hexdigest()
 
 
-def safe_directory(path: Path, create: bool = False) -> None:
+def safe_directory(path: Path, *, create: bool = False) -> None:
     """Reject symbolic links in every directory component."""
     if not path.is_absolute() or ".." in path.parts:
         raise ValueError("Unsafe runtime path")
@@ -102,41 +125,43 @@ def safe_directory(path: Path, create: bool = False) -> None:
 def verify(root: Path, hashes: dict[str, str]) -> None:
     """Verify the complete immutable installed runtime before starting it."""
     safe_directory(root)
-    if {p.name for p in root.iterdir()} != FILES or root.stat().st_mode & 0o222:
+    if (
+        frozenset(p.name for p in root.iterdir()) != FILES
+        or root.stat().st_mode & 0o222
+    ):
         raise ValueError("Changed runtime installation")
     for name, digest in hashes.items():
         path = root / name
-        mode = path.lstat().st_mode
+        status = path.lstat()
         if (
-            not stat.S_ISREG(mode)
-            or mode & 0o222
-            or path.lstat().st_nlink != 1
+            not stat.S_ISREG(status.st_mode)
+            or status.st_mode & 0o222
+            or status.st_nlink != 1
             or sha_file(path) != digest
         ):
             raise ValueError("Changed runtime bytes")
 
 
+def _plain_file(member: tarfile.TarInfo) -> bool:
+    """Whether a bundle member is a non-empty regular file without PAX data."""
+    return member.isfile() and not member.pax_headers and member.size >= 1
+
+
 def inspect_bundle(path: Path) -> dict[str, str]:
     """Validate fixed bundle files, rejecting extra or linked entries."""
-    expected = FILES - {"node", "opencuria-cua"}
-    hashes = {}
+    hashes: dict[str, str] = {}
     total = 0
     with tarfile.open(path, "r:gz") as archive:
         for member in archive:
             total += member.size
-            if (
-                member.name not in expected
-                or member.name in hashes
-                or not member.isfile()
-                or member.pax_headers
-                or member.size < 1
-                or total > 4 * 1024 * 1024
-            ):
+            unexpected = member.name not in BUNDLE_FILES or member.name in hashes
+            if unexpected or not _plain_file(member) or total > 4 * 1024 * 1024:
                 raise ValueError("Invalid Computer Use bundle")
-            hashes[member.name] = hashlib.sha256(
-                archive.extractfile(member).read()
-            ).hexdigest()
-    if set(hashes) != expected:
+            stream = archive.extractfile(member)
+            if stream is None:
+                raise ValueError("Invalid Computer Use bundle")
+            hashes[member.name] = hashlib.sha256(stream.read()).hexdigest()
+    if frozenset(hashes) != BUNDLE_FILES:
         raise ValueError("Incomplete Computer Use bundle")
     return hashes
 
@@ -144,7 +169,7 @@ def inspect_bundle(path: Path) -> dict[str, str]:
 def node_member(archive: tarfile.TarFile, platform: str) -> tarfile.TarInfo:
     """Select the official interpreter, never extracting archive paths."""
     name = f"node-v{NODE_VERSION}-{platform}/bin/node"
-    matches = []
+    matches: list[tarfile.TarInfo] = []
     for index, member in enumerate(archive):
         if index > 10000:
             raise ValueError("Oversized Node archive")
@@ -172,7 +197,13 @@ def desktop_bridges_available() -> bool:
     if not shutil.which("gdbus"):
         return False
     result = subprocess.run(
-        ["dpkg-query", "-W", "-f=${Status}\\n", "libatk-adaptor", "libgail-common"],
+        [
+            "/usr/bin/dpkg-query",
+            "-W",
+            "-f=${Status}\\n",
+            "libatk-adaptor",
+            "libgail-common",
+        ],
         check=False,
         capture_output=True,
         text=True,
@@ -184,8 +215,21 @@ def desktop_bridges_available() -> bool:
     ]
 
 
-def guest_main() -> None:
-    """Install under a guest lock, atomically publish, and reverify."""
+@dataclass(frozen=True)
+class _GuestRequest:
+    """An install or verify request, as the runner sends it in argv."""
+
+    action: str
+    root: Path
+    node_source: Path
+    bundle_source: Path
+    platform: str
+    bundle_digest: str
+    hashes: dict[str, str]
+
+
+def _guest_request(argv: list[str]) -> _GuestRequest:
+    """Parse and validate the runner's installer arguments."""
     (
         action,
         root_name,
@@ -194,150 +238,197 @@ def guest_main() -> None:
         platform,
         bundle_digest,
         encoded_hashes,
-    ) = sys.argv[1:]
+    ) = argv
     if action not in {"install", "verify"} or platform not in NODE_PINS:
         raise ValueError("Unapproved Computer Use runtime")
-    root = Path(root_name)
     hashes = json.loads(encoded_hashes)
-    if set(hashes) != FILES or any(
+    if frozenset(hashes) != FILES or any(
         len(v) != 64 or set(v) - set("0123456789abcdef") for v in hashes.values()
     ):
         raise ValueError("Invalid runtime hashes")
-    safe_directory(root, create=action == "install")
-    parent = root / "computer-use"
-    safe_directory(parent, create=action == "install")
+    return _GuestRequest(
+        action,
+        Path(root_name),
+        Path(node_source),
+        Path(bundle_source),
+        platform,
+        bundle_digest,
+        hashes,
+    )
+
+
+def _extract(
+    archive: tarfile.TarFile, member: str | tarfile.TarInfo, dst: Path
+) -> None:
+    """Copy one archive member into a new file *dst*."""
+    source = archive.extractfile(member)
+    if source is None:
+        raise ValueError("Changed runtime package")
+    with source as src, dst.open("xb") as out:
+        shutil.copyfileobj(src, out)
+
+
+def _fill_stage(stage: Path, final: Path, request: _GuestRequest) -> None:
+    """Stage the verified interpreter, bundle and launcher read-only."""
+    if (
+        sha_file(request.node_source) != NODE_PINS[request.platform][0]
+        or sha_file(request.bundle_source) != request.bundle_digest
+        or inspect_bundle(request.bundle_source)
+        != {k: request.hashes[k] for k in BUNDLE_FILES}
+    ):
+        raise ValueError("Changed runtime package")
+    with tarfile.open(request.node_source, "r:xz") as archive:
+        _extract(archive, node_member(archive, request.platform), stage / "node")
+    with tarfile.open(request.bundle_source, "r:gz") as archive:
+        for name in BUNDLE_FILES:
+            _extract(archive, name, stage / name)
+    (stage / "opencuria-cua").write_bytes(launcher(final))
+    for path in stage.iterdir():
+        path.chmod(0o555 if path.name in {"node", "opencuria-cua"} else 0o444)
+        with path.open("rb") as stream:
+            os.fsync(stream.fileno())
+    stage.chmod(0o555)
+    verify(stage, request.hashes)
+
+
+def _publish(stage: Path, final: Path) -> None:
+    """Rename the stage into place without replacing an existing tree.
+
+    Publication is serialized by the guest lock; renameat2(RENAME_NOREPLACE)
+    also refuses a tree that appeared meanwhile.
+    """
+    if os.path.lexists(final):
+        raise ValueError("Runtime installation already exists")
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    rename.argtypes = [
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint,
+    ]
+    rename.restype = ctypes.c_int
+    if rename(-100, os.fsencode(stage), -100, os.fsencode(final), 1) != 0:
+        error = ctypes.get_errno()
+        if error == errno.EEXIST:
+            raise ValueError("Runtime installation already exists")
+        raise OSError(error, "Runtime publication failed")
+    parent_fd = os.open(final.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(parent_fd)
+    finally:
+        os.close(parent_fd)
+
+
+def _bridges_importable() -> bool:
+    """Whether the guest Python can import the desktop driver's libraries."""
+    check = subprocess.run(
+        [
+            "/usr/bin/python3",
+            "-c",
+            (
+                "import Xlib, PIL, structlog, gi; gi.require_version('Atspi', '2.0'); "
+                "from gi.repository import Atspi"
+            ),
+        ],
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return check.returncode == 0
+
+
+def _install_desktop_packages() -> None:
+    """Install missing desktop dependencies from distribution packages."""
+    env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
+    subprocess.run(
+        ["/usr/bin/apt-get", "update", "-qq"],
+        env=env,
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=300,
+    )
+    subprocess.run(
+        [
+            "/usr/bin/apt-get",
+            "install",
+            "-y",
+            "--no-install-recommends",
+            "python3-xlib",
+            "python3-pil",
+            "python3-structlog",
+            "python3-gi",
+            "gir1.2-atspi-2.0",
+            "at-spi2-core",
+            "libatk-adaptor",
+            "libgail-common",
+            "libglib2.0-bin",
+            "xclip",
+        ],
+        env=env,
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=300,
+    )
+
+
+def _check_runtime(final: Path, *, install: bool) -> None:
+    """Run the installed Node and require the desktop bridges and clipboard."""
+    # Run from the verified runtime root, so argv holds no runtime path.
+    subprocess.run(
+        ["./node", "--version"],
+        cwd=final,
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=10,
+    )
+    importable = _bridges_importable()
+    if install and (not importable or not desktop_bridges_available()):
+        _install_desktop_packages()
+        importable = _bridges_importable()
+    if not importable:
+        raise RuntimeError("Desktop driver libraries are not importable")
+    if not desktop_bridges_available():
+        raise ValueError("Missing accessibility bridge dependencies")
+    if not shutil.which("xclip"):
+        raise ValueError("Missing clipboard helper")
+
+
+def guest_main() -> None:
+    """Install under a guest lock, atomically publish, and reverify."""
+    request = _guest_request(sys.argv[1:])
+    install = request.action == "install"
+    safe_directory(request.root, create=install)
+    parent = request.root / "computer-use"
+    safe_directory(parent, create=install)
     final = parent / VERSION
     fd = os.open(
         parent / ".install-lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
     )
     stage = None
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode) or os.fstat(fd).st_nlink != 1:
+        lock = os.fstat(fd)
+        if not stat.S_ISREG(lock.st_mode) or lock.st_nlink != 1:
             raise ValueError("Unsafe runtime lock")
         fcntl.flock(fd, fcntl.LOCK_EX)
-        if action == "install" and not os.path.lexists(final):
-            node_path, bundle_path = Path(node_source), Path(bundle_source)
-            if (
-                sha_file(node_path) != NODE_PINS[platform][0]
-                or sha_file(bundle_path) != bundle_digest
-                or inspect_bundle(bundle_path)
-                != {k: hashes[k] for k in FILES - {"node", "opencuria-cua"}}
-            ):
-                raise ValueError("Changed runtime package")
+        if install and not os.path.lexists(final):
             stage = Path(tempfile.mkdtemp(prefix=".cua-stage-", dir=parent))
-            with (
-                tarfile.open(node_path, "r:xz") as archive,
-                archive.extractfile(node_member(archive, platform)) as src,
-                (stage / "node").open("xb") as dst,
-            ):
-                shutil.copyfileobj(src, dst)
-            with tarfile.open(bundle_path, "r:gz") as archive:
-                for name in FILES - {"node", "opencuria-cua"}:
-                    with (
-                        archive.extractfile(name) as src,
-                        (stage / name).open("xb") as dst,
-                    ):
-                        shutil.copyfileobj(src, dst)
-            (stage / "opencuria-cua").write_bytes(launcher(final))
-            for path in stage.iterdir():
-                path.chmod(0o555 if path.name in {"node", "opencuria-cua"} else 0o444)
-                with path.open("rb") as stream:
-                    os.fsync(stream.fileno())
-            stage.chmod(0o555)
-            verify(stage, hashes)
-            # Publication is serialized by the guest lock; do not replace an
-            # existing tree.
-            if os.path.lexists(final):
-                raise ValueError("Runtime installation already exists")
-            rename = ctypes.CDLL(None, use_errno=True).renameat2
-            rename.argtypes = [
-                ctypes.c_int,
-                ctypes.c_char_p,
-                ctypes.c_int,
-                ctypes.c_char_p,
-                ctypes.c_uint,
-            ]
-            rename.restype = ctypes.c_int
-            if rename(-100, os.fsencode(stage), -100, os.fsencode(final), 1) != 0:
-                error = ctypes.get_errno()
-                if error == errno.EEXIST:
-                    raise ValueError("Runtime installation already exists")
-                raise OSError(error, "Runtime publication failed")
+            _fill_stage(stage, final, request)
+            _publish(stage, final)
             stage = None
-            parent_fd = os.open(parent, os.O_DIRECTORY)
-            try:
-                os.fsync(parent_fd)
-            finally:
-                os.close(parent_fd)
-        verify(final, hashes)
-        subprocess.run(
-            [str(final / "node"), "--version"],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=10,
-        )
-        probe = (
-            "import Xlib, PIL, structlog, gi; gi.require_version('Atspi', '2.0'); "
-            "from gi.repository import Atspi"
-        )
-        check = subprocess.run(
-            ["/usr/bin/python3", "-c", probe],
-            check=False,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        if action == "install" and (
-            check.returncode or not desktop_bridges_available()
-        ):
-            # Install missing desktop dependencies from distribution packages.
-            env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
-            for command in (
-                ["apt-get", "update", "-qq"],
-                [
-                    "apt-get",
-                    "install",
-                    "-y",
-                    "--no-install-recommends",
-                    "python3-xlib",
-                    "python3-pil",
-                    "python3-structlog",
-                    "python3-gi",
-                    "gir1.2-atspi-2.0",
-                    "at-spi2-core",
-                    "libatk-adaptor",
-                    "libgail-common",
-                    "libglib2.0-bin",
-                    "xclip",
-                ],
-            ):
-                subprocess.run(
-                    command,
-                    env=env,
-                    check=True,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=300,
-                )
-            check = subprocess.run(
-                ["/usr/bin/python3", "-c", probe],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        check.check_returncode()
-        if not desktop_bridges_available():
-            raise ValueError("Missing accessibility bridge dependencies")
-        if not shutil.which("xclip"):
-            raise ValueError("Missing clipboard helper")
+        verify(final, request.hashes)
+        _check_runtime(final, install=install)
         sys.stdout.write(VERSION + "\n")
     finally:
         if stage is not None:
             stage.chmod(0o755)
             shutil.rmtree(stage)
-        if action == "install":
-            Path(node_source).unlink(missing_ok=True)
-            Path(bundle_source).unlink(missing_ok=True)
+        if install:
+            request.node_source.unlink(missing_ok=True)
+            request.bundle_source.unlink(missing_ok=True)
         os.close(fd)
 
 
