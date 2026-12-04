@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import CredentialsPanel from './CredentialsPanel.vue'
 import type { Credential } from '@opencuria/client/types/credentials'
+import { Dialog } from '@/components/ui/dialog'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
 import { buildCredential } from '@opencuria/client/types/credentials.fixtures'
 
@@ -135,9 +136,9 @@ describe('CredentialsPanel OAuth credential controls', () => {
     expect(wrapper.find('[data-testid="oauth-error"]').text()).toContain(
       'could not be disconnected',
     )
-    expect(
-      (wrapper.vm as unknown as { disconnectingCredential: Credential }).disconnectingCredential.id,
-    ).toBe('oauth-1')
+    // The confirmation stays open on the credential it asked about.
+    expect(wrapper.findComponent(Dialog).attributes('open')).toBe('true')
+    expect(wrapper.get('strong').text()).toBe('Notion Work')
   })
 
   it('keeps multiple account rows independent and enforces organization ownership for members', async () => {

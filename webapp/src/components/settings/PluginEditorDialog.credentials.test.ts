@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
 
 import { Select, SelectItem } from '@/components/ui/select'
+import type { PluginRequirementForm } from '@opencuria/chat-core/pluginForms'
+import PluginRequirementEditor from './PluginRequirementEditor.vue'
 import {
   credential,
   makePlugin,
@@ -38,12 +40,9 @@ vi.mock('@/stores/credentials', () => import('./PluginEditorDialog.stores.fixtur
 beforeEach(resetEditorMocks)
 
 describe('PluginEditorDialog credentials', () => {
-  type EditorForm = ReturnType<
-    (typeof import('@opencuria/chat-core/pluginForms'))['emptyPluginForm']
-  >
-
-  function editorForm(wrapper: VueWrapper): EditorForm {
-    return (wrapper.vm as unknown as { form: EditorForm }).form
+  /** The requirement the dialog hands to its first requirement editor. */
+  function firstRequirement(wrapper: VueWrapper): PluginRequirementForm {
+    return wrapper.findComponent(PluginRequirementEditor).props('modelValue')
   }
 
   it('links a secret variable to an existing credential and sends its service', async () => {
@@ -207,7 +206,7 @@ describe('PluginEditorDialog credentials', () => {
 
     await addRequirement(wrapper)
     await choose(wrapper, 'plugin-requirement-service-0', 'oauth-service')
-    expect(editorForm(wrapper).requirements[0]).toMatchObject({
+    expect(firstRequirement(wrapper)).toMatchObject({
       serviceId: 'oauth-service',
       credentialType: 'mcp_oauth',
       reqKey: 'notion_oauth',
@@ -245,14 +244,14 @@ describe('PluginEditorDialog credentials', () => {
     await requirement.get('[aria-label="Key"]').setValue('token')
 
     await choose(wrapper, 'plugin-requirement-service-0', 'svc-1')
-    expect(editorForm(wrapper).requirements[0]).toMatchObject({
+    expect(firstRequirement(wrapper)).toMatchObject({
       serviceId: 'svc-1',
       credentialType: 'env',
       reqKey: 'token',
     })
 
     await choose(wrapper, 'plugin-requirement-service-0', 'missing')
-    expect(editorForm(wrapper).requirements[0]).toMatchObject({
+    expect(firstRequirement(wrapper)).toMatchObject({
       serviceId: 'missing',
       reqKey: 'token',
     })

@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { setActivePinia, createPinia } from 'pinia'
 import CreateWorkspaceFromImageInstanceDialog from './CreateWorkspaceFromImageInstanceDialog.vue'
+import WorkspaceDraftAccess from './WorkspaceDraftAccess.vue'
+import { Dialog } from '@/components/ui/dialog'
 import type { ImageInstance } from '@opencuria/client/types/images'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
 import { buildImageInstance } from '@opencuria/client/types/images.fixtures'
@@ -70,26 +72,42 @@ beforeEach(() => {
   mocks.clone.mockResolvedValue('new-workspace')
 })
 
+function mountDialog() {
+  return mount(CreateWorkspaceFromImageInstanceDialog, {
+    props: { imageInstance, capturedImageId: 'image-1' },
+    global: { stubs },
+  })
+}
+
+/** Open the dialog and fill its form the way a user does. */
+async function fillForm(
+  wrapper: VueWrapper,
+  form: { name: string; selectionValid: boolean; pluginIds?: string[]; credentialIds?: string[] },
+): Promise<void> {
+  wrapper.findComponent(Dialog).vm.$emit('update:open', true)
+  await wrapper.get('input[placeholder="e.g. feature-x"]').setValue(form.name)
+  const access = wrapper.findComponent(WorkspaceDraftAccess)
+  if (form.pluginIds) access.vm.$emit('update:pluginIds', form.pluginIds)
+  if (form.credentialIds) access.vm.$emit('update:credentialIds', form.credentialIds)
+  access.vm.$emit('validity-change', form.selectionValid)
+  await flushPromises()
+}
+
+async function submit(wrapper: VueWrapper): Promise<void> {
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+}
+
 describe('CreateWorkspaceFromImageInstanceDialog', () => {
   it('submits selected plugin and credential IDs to the versioned image API without inheriting associations from the captured workspace', async () => {
-    const wrapper = mount(CreateWorkspaceFromImageInstanceDialog, {
-      props: { imageInstance, capturedImageId: 'image-1' },
-      global: { stubs },
+    const wrapper = mountDialog()
+    await fillForm(wrapper, {
+      name: 'Image clone',
+      selectionValid: true,
+      pluginIds: ['plugin-1'],
+      credentialIds: ['credential-1'],
     })
-    const vm = wrapper.vm as unknown as {
-      open: boolean
-      name: string
-      selectedCredentialIds: string[]
-      selectedPluginIds: string[]
-      pluginSelectionValid: boolean
-      handleSubmit: () => Promise<void>
-    }
-    vm.open = true
-    vm.name = 'Image clone'
-    vm.selectedCredentialIds = ['credential-1']
-    vm.selectedPluginIds = ['plugin-1']
-    vm.pluginSelectionValid = true
-    await vm.handleSubmit()
+    await submit(wrapper)
     expect(mocks.clone).toHaveBeenCalledWith('image-1', {
       name: 'Image clone',
       credential_ids: ['credential-1'],
@@ -99,21 +117,9 @@ describe('CreateWorkspaceFromImageInstanceDialog', () => {
   })
 
   it('does not dispatch clone creation while required dependencies are missing', async () => {
-    const wrapper = mount(CreateWorkspaceFromImageInstanceDialog, {
-      props: { imageInstance, capturedImageId: 'image-1' },
-      global: { stubs },
-    })
-    const vm = wrapper.vm as unknown as {
-      open: boolean
-      name: string
-      pluginSelectionValid: boolean
-      handleSubmit: () => Promise<void>
-    }
-    vm.open = true
-    vm.name = 'Blocked clone'
-    vm.pluginSelectionValid = false
-    await vm.handleSubmit()
-    await flushPromises()
+    const wrapper = mountDialog()
+    await fillForm(wrapper, { name: 'Blocked clone', selectionValid: false })
+    await submit(wrapper)
     expect(mocks.clone).not.toHaveBeenCalled()
   })
 })
