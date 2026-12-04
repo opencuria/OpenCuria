@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import logging
 import uuid
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, TypeAlias, TypeVar, overload
 
+import structlog
 from asgiref.sync import sync_to_async
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from apps.runners.services.infra.ownership import OwnershipService
     from apps.runners.services.ports import HarnessGateway, LifecycleEvent
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 P = TypeVar("P")
 
@@ -120,22 +120,22 @@ class RunnerTransportService:
             try:
                 await self.sio.emit(event, envelope, to=sid)
             except Exception:
-                logger.warning("Lifecycle delivery deferred: %s", envelope["task_id"])
+                logger.warning(
+                    "lifecycle_delivery_deferred", task_id=envelope["task_id"]
+                )
             return
         if self.sio is None:
-            logger.error("No Socket.IO server configured — cannot emit events")
+            logger.error("runner_emit_without_server")
             raise RuntimeError("Socket.IO server is not configured")
 
         if not runner.sid:
             logger.error(
-                "Runner %s has no SID — cannot send event %s",
-                runner.id,
-                event,
+                "runner_emit_without_sid", runner_id=str(runner.id), event_name=event
             )
             raise RunnerOfflineError(str(runner.id))
 
         await self.sio.emit(event, data, to=runner.sid)
-        logger.debug("Emitted %s to runner %s", event, runner.id)
+        logger.debug("runner_event_emitted", event_name=event, runner_id=str(runner.id))
 
     async def _prepare_lifecycle_delivery(
         self, runner: Runner, event: str, data: LifecycleRequest
@@ -246,9 +246,10 @@ class RunnerTransportService:
                 workspace_id_uuid = uuid.UUID(workspace_id)
             except (ValueError, TypeError, AttributeError):
                 logger.warning(
-                    "%s rejected: invalid workspace_id %s",
-                    event,
-                    workspace_id,
+                    "runner_chunk_rejected",
+                    event_name=event,
+                    reason="invalid workspace_id",
+                    workspace_id=workspace_id,
                 )
                 return False
             if not self.ownership.validate_harness_workspace_runner(
@@ -259,9 +260,10 @@ class RunnerTransportService:
             event, data if isinstance(data, dict) else {}
         ):
             logger.warning(
-                "%s rejected: invalid chunk payload for workspace %s",
-                event,
-                workspace_id,
+                "runner_chunk_rejected",
+                event_name=event,
+                reason="invalid chunk payload",
+                workspace_id=workspace_id,
             )
             return False
         harness = self.harness()

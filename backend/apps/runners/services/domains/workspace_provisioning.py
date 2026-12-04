@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import logging
 import re
 import uuid
 from typing import TYPE_CHECKING
 
+import structlog
 from asgiref.sync import sync_to_async
 
 from apps.licensing.services.admission import WindowsLicenseAdmission
@@ -46,7 +46,7 @@ if TYPE_CHECKING:
 
     from .credential_sync import CredentialSyncService
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class WorkspaceProvisioningService:
@@ -277,10 +277,10 @@ class WorkspaceProvisioningService:
             },
         )
         logger.info(
-            "Dispatched create_workspace to runner %s (workspace=%s, task=%s)",
-            runner.id,
-            workspace_id,
-            task_id,
+            "create_workspace_dispatched",
+            runner_id=str(runner.id),
+            workspace_id=workspace_id,
+            task_id=task_id,
         )
         return workspace, task
 
@@ -428,10 +428,9 @@ class WorkspaceProvisioningService:
             },
         )
         logger.info(
-            "Dispatched create_workspace_from_image_instance "
-            "(workspace=%s, image=%s, task=%s)",
-            workspace_id,
-            image_instance_id,
-            task_id,
+            "create_workspace_from_image_instance_dispatched",
+            workspace_id=workspace_id,
+            image_instance_id=image_instance_id,
+            task_id=task_id,
         )
         return workspace, task

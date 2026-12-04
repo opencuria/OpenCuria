@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import logging
 import uuid
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+import structlog
 from asgiref.sync import sync_to_async
 
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from apps.runners.repositories.workspaces import WorkspaceRepository
     from apps.runners.services.session_state import InteractiveSessionState
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class OwnershipService:
@@ -80,10 +80,11 @@ class OwnershipService:
             return True
         if str(task.runner_id) != runner_id:
             logger.warning(
-                "Event rejected: task %s belongs to runner %s, not %s",
-                task.id,
-                task.runner_id,
-                runner_id,
+                "runner_event_rejected",
+                reason="task of another runner",
+                task_id=str(task.id),
+                owner_runner_id=str(task.runner_id),
+                runner_id=runner_id,
             )
             return False
         return True
@@ -102,46 +103,51 @@ class OwnershipService:
         """
         if not runner_id or not workspace_id:
             logger.warning(
-                "desktop event rejected: missing workspace_id or runner_id",
+                "desktop_event_rejected", reason="missing workspace_id or runner_id"
             )
             return False
         try:
             workspace_uuid = uuid.UUID(str(workspace_id))
         except (ValueError, TypeError, AttributeError):
             logger.warning(
-                "desktop event rejected: invalid workspace_id %s",
-                workspace_id,
+                "desktop_event_rejected",
+                reason="invalid workspace_id",
+                workspace_id=workspace_id,
             )
             return False
         try:
             claimed_runner_id = uuid.UUID(str(runner_id))
         except (ValueError, TypeError, AttributeError):
             logger.warning(
-                "desktop event rejected: invalid runner_id %s",
-                runner_id,
+                "desktop_event_rejected",
+                reason="invalid runner_id",
+                runner_id=runner_id,
             )
             return False
         cached = self.state.desktop_runners.get(workspace_id)
         if cached is not None and cached != runner_id:
             logger.warning(
-                "desktop event rejected: workspace %s is owned by runner %s, not %s",
-                workspace_id,
-                cached,
-                runner_id,
+                "desktop_event_rejected",
+                reason="workspace of another runner",
+                workspace_id=workspace_id,
+                owner_runner_id=cached,
+                runner_id=runner_id,
             )
             return False
         owner_id = await sync_to_async(self.workspaces.get_runner_id)(workspace_uuid)
         if owner_id is None:
             logger.warning(
-                "desktop event rejected: workspace %s not found",
-                workspace_id,
+                "desktop_event_rejected",
+                reason="workspace not found",
+                workspace_id=workspace_id,
             )
             return False
         if owner_id != claimed_runner_id:
             logger.warning(
-                "desktop event rejected: workspace %s not owned by %s",
-                workspace_id,
-                runner_id,
+                "desktop_event_rejected",
+                reason="workspace not owned",
+                workspace_id=workspace_id,
+                runner_id=runner_id,
             )
             return False
         return True
@@ -216,22 +222,25 @@ class OwnershipService:
             claimed_runner_id = uuid.UUID(str(runner_id))
         except (ValueError, TypeError, AttributeError):
             logger.warning(
-                "harness reply rejected: invalid runner_id %s",
-                runner_id,
+                "harness_reply_rejected",
+                reason="invalid runner_id",
+                runner_id=runner_id,
             )
             return False
         owner_id = self.workspaces.get_runner_id(workspace_id)
         if owner_id is None:
             logger.warning(
-                "harness reply rejected: workspace %s not found",
-                workspace_id,
+                "harness_reply_rejected",
+                reason="workspace not found",
+                workspace_id=workspace_id,
             )
             return False
         if owner_id != claimed_runner_id:
             logger.warning(
-                "harness reply rejected: workspace %s not owned by %s",
-                workspace_id,
-                runner_id,
+                "harness_reply_rejected",
+                reason="workspace not owned",
+                workspace_id=workspace_id,
+                runner_id=runner_id,
             )
             return False
         return True

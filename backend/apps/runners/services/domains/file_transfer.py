@@ -6,10 +6,10 @@ relays listing/search requests and the revision-checked editor RPCs.
 
 from __future__ import annotations
 
-import logging
 import uuid
 from typing import TYPE_CHECKING, Any
 
+import structlog
 from asgiref.sync import sync_to_async
 
 from common import realtime
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from apps.runners.services.infra.ownership import OwnershipService
     from apps.runners.services.ports import RunnerTransport
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class FileTransferService:
@@ -227,15 +227,21 @@ class FileTransferService:
         try:
             workspace_uuid = uuid.UUID(workspace_id)
         except ValueError:
-            logger.warning("%s rejected: invalid workspace_id %s", event, workspace_id)
+            logger.warning(
+                "file_transfer_rejected",
+                event_name=event,
+                reason="invalid workspace_id",
+                workspace_id=workspace_id,
+            )
             return False
         owner = await sync_to_async(self.workspaces.get_runner_id)(workspace_uuid)
         if owner is None or str(owner) != runner_id:
             logger.warning(
-                "%s rejected: workspace %s does not belong to runner %s",
-                event,
-                workspace_id,
-                runner_id,
+                "file_transfer_rejected",
+                event_name=event,
+                reason="workspace of another runner",
+                workspace_id=workspace_id,
+                runner_id=runner_id,
             )
             return False
         return True

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import logging
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
+import structlog
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
@@ -50,7 +50,7 @@ if TYPE_CHECKING:
     from .credential_sync import CredentialSyncService
     from .process_state import ProcessStateService
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 def task_workspace_operation(task_type: TaskType) -> WorkspaceOperation | None:
@@ -290,7 +290,7 @@ class WorkspaceLifecycleService:
                         )
                 except Exception:
                     logger.exception(
-                        "Credential sync failed for workspace %s", workspace_id
+                        "credential_sync_failed", workspace_id=workspace_id
                     )
                     workspace = await sync_to_async(self.workspaces.get_by_id)(
                         workspace_id
@@ -527,10 +527,10 @@ class WorkspaceLifecycleService:
             str(workspace_id), workspace.active_operation
         )
         logger.info(
-            "Recreate requested (workspace=%s, image=%s, task=%s)",
-            workspace_id,
-            image_id,
-            task.id,
+            "recreate_requested",
+            workspace_id=workspace_id,
+            image_id=image_id,
+            task_id=str(task.id),
         )
         return workspace, task
 

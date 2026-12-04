@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import logging
 import math
 import uuid
 from collections.abc import Callable
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+import structlog
 from django.utils import timezone
 
 from apps.organizations.services import OrganizationService
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from apps.runners.services.infra.session_store import SessionStoreService
     from apps.runners.services.ports import HarnessGateway
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 #: Runners report every 60 s; faster samples are dropped.
 METRICS_MIN_INTERVAL = timedelta(seconds=30)
@@ -124,7 +124,7 @@ class RunnerLifecycleService:
         runner, previous_sid = self.runners.replace_token(runner_id, hash_token(token))
         if previous_sid:
             self._runner_went_offline(runner)
-        logger.info("Runner token rotated: %s", runner.id)
+        logger.info("runner_token_rotated", runner_id=str(runner.id))
         return runner, token, previous_sid
 
     def delete_runner(self, runner_id: uuid.UUID) -> str:
@@ -134,7 +134,7 @@ class RunnerLifecycleService:
         Raises ``ConflictError`` while workspaces reference the runner.
         """
         previous_sid = self.runners.delete_unused(runner_id)
-        logger.info("Runner deleted: %s", runner_id)
+        logger.info("runner_deleted", runner_id=runner_id)
         return previous_sid
 
     def authenticate_runner(self, token: str) -> Runner:
@@ -168,10 +168,7 @@ class RunnerLifecycleService:
             sid=sid,
         )
         self.session_store.set_runner_desktop_epoch(str(runner.id), desktop_epoch)
-        logger.info(
-            "Runner registered: %s",
-            runner.id,
-        )
+        logger.info("runner_registered", runner_id=str(runner.id))
         return runner
 
     def unregister_runner(self, sid: str) -> str | None:
@@ -182,11 +179,11 @@ class RunnerLifecycleService:
         """
         runner = self.runners.get_online_by_sid(sid)
         if runner is None:
-            logger.warning("Disconnect from unknown SID: %s", sid)
+            logger.warning("runner_disconnect_unknown_sid", sid=sid)
             return None
 
         self.runners.set_offline(runner)
-        logger.info("Runner unregistered: %s", runner.id)
+        logger.info("runner_unregistered", runner_id=str(runner.id))
         self._runner_went_offline(runner)
         return str(runner.id)
 
@@ -197,7 +194,7 @@ class RunnerLifecycleService:
         try:
             self.stream_transport.fail_streams_for_runner(str(runner.id))
         except Exception:
-            logger.exception("Failed failing streams for runner %s", runner.id)
+            logger.exception("runner_stream_failure_failed", runner_id=str(runner.id))
         self.frontend_bus.forward_runner_status_to_frontend(runner, "offline")
 
     def is_current_runner_session(

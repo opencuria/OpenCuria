@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import logging
 import uuid
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
+import structlog
 from asgiref.sync import async_to_sync, sync_to_async
 from django.utils import timezone
 
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from apps.runners.services.infra.frontend_bus import FrontendBusService
     from apps.runners.services.infra.session_store import SessionStoreService
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class HeartbeatReconcilerService:
@@ -127,16 +127,15 @@ class HeartbeatReconcilerService:
                 )
             except (ConflictError, RunnerOfflineError, WorkspaceStateError) as exc:
                 logger.info(
-                    "Skipped auto-stop for workspace %s: %s",
-                    workspace.id,
-                    exc,
+                    "inactivity_auto_stop_skipped",
+                    workspace_id=str(workspace.id),
+                    reason=str(exc),
                 )
                 continue
             if task is None:
                 continue
             logger.info(
-                "Dispatched inactivity auto-stop for workspace %s",
-                workspace.id,
+                "inactivity_auto_stop_dispatched", workspace_id=str(workspace.id)
             )
             dispatched.append(task)
 
@@ -263,10 +262,10 @@ class HeartbeatReconcilerService:
                 ):
                     continue
                 logger.info(
-                    "Heartbeat: workspace %s status %s -> %s",
-                    ws_id_str,
-                    ws.status,
-                    new_status,
+                    "heartbeat_status_changed",
+                    workspace_id=ws_id_str,
+                    old_status=ws.status,
+                    new_status=new_status,
                 )
                 if not self.workspaces.reconcile_heartbeat_status(
                     ws, new_status, runner_sid=runner.sid
@@ -285,10 +284,7 @@ class HeartbeatReconcilerService:
                             ws_id_str, reason="workspace_stopped"
                         )
                     except Exception:
-                        logger.exception(
-                            "Failed killing processes for workspace %s",
-                            ws_id_str,
-                        )
+                        logger.exception("process_kill_failed", workspace_id=ws_id_str)
                 continue
 
             credentials_resolved = False
@@ -299,8 +295,7 @@ class HeartbeatReconcilerService:
                 credentials_resolved = True
             except Exception:
                 logger.exception(
-                    "Failed to resolve attached credential material for workspace %s",
-                    ws_id_str,
+                    "credential_material_resolution_failed", workspace_id=ws_id_str
                 )
             if (
                 credentials_resolved
@@ -332,10 +327,7 @@ class HeartbeatReconcilerService:
                     if vanished:
                         pending_vanished.setdefault(ws_id_str, []).extend(vanished)
                 except Exception:
-                    logger.exception(
-                        "Failed reconciling processes for workspace %s",
-                        ws_id_str,
-                    )
+                    logger.exception("process_reconcile_failed", workspace_id=ws_id_str)
 
             if "desktop" in runner_payload:
                 self.session_store.sync_desktop_state_from_heartbeat(
@@ -414,8 +406,7 @@ class HeartbeatReconcilerService:
                 )
             except Exception:
                 logger.exception(
-                    "Failed verifying vanished processes for workspace %s",
-                    ws_id_str,
+                    "vanished_process_verification_failed", workspace_id=ws_id_str
                 )
         return changed
 

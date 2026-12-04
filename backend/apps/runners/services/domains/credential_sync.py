@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import logging
 import uuid
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+import structlog
 from asgiref.sync import sync_to_async
 
 from apps.credentials.services.credentials import CredentialSvc, ResolvedCredentials
@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from apps.runners.services.infra.ownership import OwnershipService
     from apps.runners.services.ports import CredentialResolver, RunnerTransport
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 #: ACK timeout for blocking credential-inject calls (seconds).
 _CREDENTIAL_INJECT_TIMEOUT_SECONDS = 30
@@ -250,8 +250,7 @@ class CredentialSyncService:
                 await self.dispatch_credential_inject(workspace, wait=False)
             except Exception:
                 logger.exception(
-                    "Failed to reconcile credentials for workspace %s",
-                    workspace_id,
+                    "credential_reconcile_failed", workspace_id=workspace_id
                 )
 
     def handle_credentials_injected(
@@ -264,10 +263,7 @@ class CredentialSyncService:
         """Handle workspace:credentials_injected event from a runner."""
         task = self.tasks.get_by_id(uuid.UUID(task_id))
         if task is None:
-            logger.warning(
-                "Received workspace:credentials_injected for unknown task: %s",
-                task_id,
-            )
+            logger.warning("credentials_injected_unknown_task", task_id=task_id)
             return
 
         if not self.ownership.validate_task_runner(task, runner_id):
@@ -292,7 +288,7 @@ class CredentialSyncService:
             self.frontend_bus.forward_workspace_status(workspace, task_id=task_id)
         self.tasks.complete(task)
         logger.info(
-            "Workspace credentials injected: %s present=%s",
-            workspace_id,
-            credentials_present,
+            "workspace_credentials_injected",
+            workspace_id=workspace_id,
+            credentials_present=credentials_present,
         )

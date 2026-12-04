@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import uuid
 from typing import TYPE_CHECKING
 
+import structlog
 from asgiref.sync import sync_to_async
 
 from apps.runners.domain.git_validation import (
@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from apps.runners.services.infra.rpc_registry import RpcRegistryService
     from apps.runners.services.ports import RunnerTransport
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class GitOperationsService:
@@ -146,50 +146,55 @@ class GitOperationsService:
         if event != runner_events.GIT_OPERATION_RESULT:
             return False
         if not isinstance(data, dict):
-            logger.warning("git:operation_result rejected: malformed payload")
+            logger.warning("git_operation_result_rejected", reason="malformed payload")
             return False
         raw_request_id = data.get("request_id", "")
         request_id = str(raw_request_id or "")
         if not request_id:
-            logger.warning("git:operation_result rejected: missing request_id")
+            logger.warning("git_operation_result_rejected", reason="missing request_id")
             return False
         pending = self.rpc_registry.git_pending.get(request_id)
         if pending is None:
-            logger.warning("git reply for unknown request_id %s", request_id)
+            logger.warning("git_reply_unknown_request", request_id=request_id)
             return False
         raw_workspace_id = data.get("workspace_id", "")
         workspace_id = str(raw_workspace_id or "")
         if not workspace_id:
             logger.warning(
-                "git:operation_result rejected: missing workspace_id (request %s)",
-                request_id,
+                "git_operation_result_rejected",
+                reason="missing workspace_id",
+                request_id=request_id,
             )
             return False
         try:
             workspace_uuid = uuid.UUID(workspace_id)
         except (ValueError, TypeError, AttributeError):
             logger.warning(
-                "git:operation_result rejected: invalid workspace_id %s",
-                workspace_id,
+                "git_operation_result_rejected",
+                reason="invalid workspace_id",
+                workspace_id=workspace_id,
             )
             return False
         if workspace_id != pending.workspace_id:
             logger.warning(
-                "git:operation_result rejected: workspace_id mismatch (request %s)",
-                request_id,
+                "git_operation_result_rejected",
+                reason="workspace_id mismatch",
+                request_id=request_id,
             )
             return False
         raw_operation = data.get("operation")
         if not isinstance(raw_operation, str) or not raw_operation:
             logger.warning(
-                "git:operation_result rejected: missing operation (request %s)",
-                request_id,
+                "git_operation_result_rejected",
+                reason="missing operation",
+                request_id=request_id,
             )
             return False
         if raw_operation != pending.operation:
             logger.warning(
-                "git:operation_result rejected: operation mismatch (request %s)",
-                request_id,
+                "git_operation_result_rejected",
+                reason="operation mismatch",
+                request_id=request_id,
             )
             return False
         if runner_id:
@@ -203,8 +208,9 @@ class GitOperationsService:
             # for a garbage UUID can never resolve a waiter.
             if self.workspaces.get_runner_id(workspace_uuid) is None:
                 logger.warning(
-                    "git:operation_result rejected: workspace %s not found",
-                    workspace_id,
+                    "git_operation_result_rejected",
+                    reason="workspace not found",
+                    workspace_id=workspace_id,
                 )
                 return False
         return self.rpc_registry.resolve_git_future(request_id, data)

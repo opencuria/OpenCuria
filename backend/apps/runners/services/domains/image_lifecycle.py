@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import logging
 import uuid
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+import structlog
 from asgiref.sync import sync_to_async
 
 from apps.runners.domain.guest_os import is_supported_base_distro
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from apps.runners.services.infra.frontend_bus import FrontendBusService
     from apps.runners.services.ports import HarnessGateway, RunnerTransport
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class ImageLifecycleService:
@@ -304,9 +304,7 @@ class ImageLifecycleService:
             return
 
         logger.info(
-            "Image instance created: workspace=%s, runner_ref=%s",
-            workspace_id,
-            runner_ref,
+            "image_instance_created", workspace_id=workspace_id, runner_ref=runner_ref
         )
 
         self.frontend_bus.forward_workspace_operation(workspace_id, None)
@@ -332,10 +330,10 @@ class ImageLifecycleService:
             return
 
         logger.warning(
-            "Image instance creation failed: workspace=%s, task=%s, error=%s",
-            workspace_id,
-            task_id,
-            error,
+            "image_instance_creation_failed",
+            workspace_id=workspace_id,
+            task_id=task_id,
+            error=error,
         )
 
         self.frontend_bus.forward_workspace_operation(workspace_id, None)
@@ -434,4 +432,4 @@ class ImageLifecycleService:
                     "Cannot restore while runner image removal is still in progress"
                 )
         await sync_to_async(self.image_definitions.activate)(definition_id)
-        logger.info("Image definition activated: %s", definition_id)
+        logger.info("image_definition_activated", definition_id=definition_id)

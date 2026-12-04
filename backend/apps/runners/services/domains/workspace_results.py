@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import logging
 import uuid
 from typing import TYPE_CHECKING
+
+import structlog
 
 from apps.licensing.services.admission import WindowsLicenseAdmission
 from apps.runners.enums import TaskStatus, TaskType
@@ -25,7 +26,7 @@ if TYPE_CHECKING:
     from .credential_sync import CredentialSyncService
     from .process_state import ProcessStateService
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class WorkspaceResultService:
@@ -62,7 +63,9 @@ class WorkspaceResultService:
         """Return the open task a workspace result settles, or None to ignore it."""
         task = self.tasks.get_by_id(uuid.UUID(task_id))
         if task is None:
-            logger.warning("Received %s for unknown task: %s", event, task_id)
+            logger.warning(
+                "workspace_result_unknown_task", event_name=event, task_id=task_id
+            )
             return None
         if (
             task.type not in task_types
@@ -101,7 +104,7 @@ class WorkspaceResultService:
 
         workspace = task.workspace
         if workspace is None:
-            logger.warning("Task %s has no associated workspace", task_id)
+            logger.warning("workspace_result_without_workspace", task_id=task_id)
             return
 
         self.workspaces.update_status(workspace, WorkspaceStatus.RUNNING)
@@ -115,7 +118,7 @@ class WorkspaceResultService:
                 workspace.id, windows_activation_result
             )
         self.tasks.complete(task)
-        logger.info("Workspace created: %s", workspace_id)
+        logger.info("workspace_created", workspace_id=workspace_id)
 
         self.frontend_bus.forward_workspace_status(workspace, task_id=task_id)
         self.frontend_bus.forward_workspace_operation(workspace_id, None)
@@ -148,7 +151,7 @@ class WorkspaceResultService:
             )
         self.session_store.cleanup_desktop_state(workspace_id)
         self.tasks.complete(task)
-        logger.info("Workspace stopped: %s", workspace_id)
+        logger.info("workspace_stopped", workspace_id=workspace_id)
 
         if workspace:
             self.frontend_bus.forward_workspace_status(workspace, task_id=task_id)
@@ -182,7 +185,7 @@ class WorkspaceResultService:
                     workspace.id, windows_activation_result
                 )
         self.tasks.complete(task)
-        logger.info("Workspace resumed: %s", workspace_id)
+        logger.info("workspace_resumed", workspace_id=workspace_id)
 
         if workspace:
             self.frontend_bus.forward_workspace_status(workspace, task_id=task_id)
@@ -202,7 +205,7 @@ class WorkspaceResultService:
         if workspace:
             self.workspaces.update_active_operation(workspace, None)
         self.tasks.complete(task)
-        logger.info("Workspace updated: %s", workspace_id)
+        logger.info("workspace_updated", workspace_id=workspace_id)
         self.frontend_bus.forward_workspace_operation(workspace_id, None)
 
     def handle_workspace_rpc_error(
@@ -228,7 +231,7 @@ class WorkspaceResultService:
         """Handle workspace:error event from a runner."""
         task = self.tasks.get_by_id(uuid.UUID(task_id))
         if task is None:
-            logger.warning("Received workspace:error for unknown task: %s", task_id)
+            logger.warning("workspace_error_unknown_task", task_id=task_id)
             return
 
         if task.status not in {TaskStatus.PENDING, TaskStatus.IN_PROGRESS}:
@@ -277,7 +280,7 @@ class WorkspaceResultService:
                 )
 
         self.tasks.fail(task, error)
-        logger.error("Workspace error (task=%s): %s", task_id, error)
+        logger.error("workspace_error", task_id=task_id, error=error)
 
         if workspace_id:
             if workspace and observed_status is not None:
@@ -322,9 +325,9 @@ class WorkspaceResultService:
                 self.workspaces.mark_delete_failed(task.workspace.id, error=error)
             self.tasks.fail(task, error)
             logger.warning(
-                "Workspace delete failed confirmation: %s (%s)",
-                workspace_id,
-                delete_result,
+                "workspace_delete_unconfirmed",
+                workspace_id=workspace_id,
+                result=delete_result,
             )
             return
 
@@ -341,11 +344,11 @@ class WorkspaceResultService:
 
         self.tasks.complete(task)
         logger.info(
-            "Workspace removed: %s (result=%s already_absent=%s recreating=%s)",
-            workspace_id,
-            delete_result,
-            already_absent,
-            recreating,
+            "workspace_removed",
+            workspace_id=workspace_id,
+            result=delete_result,
+            already_absent=already_absent,
+            recreating=recreating,
         )
 
         if recreating:

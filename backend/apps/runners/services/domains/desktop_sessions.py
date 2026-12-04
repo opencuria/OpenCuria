@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Literal, TypedDict
 
+import structlog
 from asgiref.sync import sync_to_async
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
     from .workspace_access import WorkspaceAccessService
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class ViewerIdentity(TypedDict):
@@ -279,10 +279,10 @@ class DesktopSessionsService:
 
         await sync_to_async(self.tasks.mark_in_progress)(task)
         logger.info(
-            "Dispatched start_desktop to runner %s (workspace=%s, task=%s)",
-            runner.id,
-            workspace_id,
-            task_id,
+            "start_desktop_dispatched",
+            runner_id=str(runner.id),
+            workspace_id=workspace_id,
+            task_id=task_id,
         )
         await sync_to_async(self.workspaces.touch_activity)(workspace)
         return task
@@ -330,10 +330,10 @@ class DesktopSessionsService:
 
         await sync_to_async(self.tasks.mark_in_progress)(task)
         logger.info(
-            "Dispatched stop_desktop to runner %s (workspace=%s, task=%s)",
-            runner.id,
-            workspace_id,
-            task_id,
+            "stop_desktop_dispatched",
+            runner_id=str(runner.id),
+            workspace_id=workspace_id,
+            task_id=task_id,
         )
         return task
 

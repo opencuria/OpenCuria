@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from dataclasses import dataclass
 from typing import Literal
 
-logger = logging.getLogger(__name__)
+import structlog
+
+logger = structlog.get_logger(__name__)
 
 
 @dataclass
@@ -63,7 +64,7 @@ class RpcRegistryService:
         """
         pending = self.process_pending.get(request_id)
         if pending is None or pending.future.done():
-            logger.warning("process reply for unknown request_id %s", request_id)
+            logger.warning("process_reply_unknown_request", request_id=request_id)
             return False
         future = pending.future
 
@@ -100,11 +101,11 @@ class RpcRegistryService:
         """
         pending = self.git_pending.get(request_id)
         if pending is None:
-            logger.warning("git reply for unknown request_id %s", request_id)
+            logger.warning("git_reply_unknown_request", request_id=request_id)
             return False
         future = pending.future
         if future.done():
-            logger.warning("git reply for unknown request_id %s", request_id)
+            logger.warning("git_reply_unknown_request", request_id=request_id)
             return False
 
         def _set() -> None:

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import logging
 import uuid
 from typing import TYPE_CHECKING
 
+import structlog
 from asgiref.sync import sync_to_async
 
 from common import realtime
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from apps.runners.services.ports import RunnerTransport
     from apps.runners.services.session_state import InteractiveSessionState
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class DesktopEventsService:
@@ -71,10 +71,10 @@ class DesktopEventsService:
             active=active,
         ):
             logger.info(
-                "Ignoring stale desktop event: workspace=%s generation=%s epoch=%s",
-                workspace_id,
-                generation,
-                epoch,
+                "desktop_event_stale",
+                workspace_id=workspace_id,
+                generation=generation,
+                epoch=epoch,
             )
             return False
         return True
@@ -129,10 +129,7 @@ class DesktopEventsService:
             await sync_to_async(self.tasks.complete)(task)
 
         logger.info(
-            "Desktop started: workspace=%s, port=%s, ip=%s",
-            workspace_id,
-            port,
-            guest_ip,
+            "desktop_started", workspace_id=workspace_id, port=port, guest_ip=guest_ip
         )
 
         if not task_id:
@@ -200,10 +197,10 @@ class DesktopEventsService:
             return
         updated = self.session_store.get_desktop_info(workspace_id) or {}
         logger.info(
-            "Desktop process announced: workspace=%s, viewer=%s, computer_use=%s",
-            workspace_id,
-            updated.get("viewer", False),
-            updated.get("computer_use", False),
+            "desktop_process_announced",
+            workspace_id=workspace_id,
+            viewer=updated.get("viewer", False),
+            computer_use=updated.get("computer_use", False),
         )
         await realtime.emit_to_frontend(
             frontend_events.DESKTOP_STARTED,
@@ -273,9 +270,9 @@ class DesktopEventsService:
                 return
 
         logger.info(
-            "Desktop viewer released: workspace=%s, computer_use=%s",
-            workspace_id,
-            computer_use_active,
+            "desktop_viewer_released",
+            workspace_id=workspace_id,
+            computer_use=computer_use_active,
         )
         await realtime.emit_to_frontend(
             frontend_events.DESKTOP_VIEWER_RELEASED,
@@ -324,8 +321,9 @@ class DesktopEventsService:
                 task_uuid = uuid.UUID(str(task_id))
             except (ValueError, TypeError, AttributeError):
                 logger.warning(
-                    "desktop:stopped rejected: invalid task_id %s",
-                    task_id,
+                    "desktop_stopped_rejected",
+                    reason="invalid task_id",
+                    task_id=task_id,
                 )
                 return
             task = await sync_to_async(self.tasks.get_by_id)(task_uuid)
@@ -355,7 +353,7 @@ class DesktopEventsService:
         self.state.desktops.pop(workspace_id, None)
         self.state.desktop_runners.pop(workspace_id, None)
 
-        logger.info("Desktop stopped: workspace=%s", workspace_id)
+        logger.info("desktop_stopped", workspace_id=workspace_id)
 
         await realtime.emit_to_frontend(
             frontend_events.DESKTOP_STOPPED,
