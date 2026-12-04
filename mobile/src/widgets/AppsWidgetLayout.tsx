@@ -35,6 +35,7 @@ import type { AppsWidgetApp, AppsWidgetSnapshot } from "./appsWidgetSnapshot";
  * into Expo's widget extension, where only its arguments and the imported
  * components exist: every helper lives inside.
  */
+// eslint-disable-next-line max-lines-per-function -- expo-widgets compiles only this function's body into the widget extension, so its helpers must live inside it
 function layout(
   props: Partial<AppsWidgetSnapshot>,
   environment: WidgetEnvironment,
@@ -42,13 +43,15 @@ function layout(
   "widget";
   const family = environment.widgetFamily;
   const large = family === "systemLarge" || family === "systemExtraLarge";
-  const columns =
-    family === "systemSmall" ? 2 : family === "systemExtraLarge" ? 8 : 4;
-  const rows = large ? 4 : 2;
+  const columnsByFamily: Partial<Record<string, number>> = {
+    systemSmall: 2,
+    systemExtraLarge: 8,
+  };
+  const columns = columnsByFamily[family] ?? 4;
   // Home screen icons: about 60 pt, continuous corners of 22.4 %.
-  const iconMax = large ? 62 : 60;
-  const radius = large ? 13 : 11.5;
-  const labelSize = large ? 12 : 11;
+  const { rows, iconMax, radius, labelSize } = large
+    ? { rows: 4, iconMax: 62, radius: 13, labelSize: 12 }
+    : { rows: 2, iconMax: 60, radius: 11.5, labelSize: 11 };
   const appsUrl = props.appsUrl ?? "opencuria:///";
   const label = PlatformColor("label");
   const secondaryLabel = PlatformColor("secondaryLabel");
@@ -234,22 +237,28 @@ function layout(
   );
 
   const slots = columns * rows;
-  // Before OpenCuria first wrote the widget (e.g. in the widget gallery).
-  if (!props.status)
-    return grid(Array.from({ length: slots }, () => placeholder()));
-  if (props.status === "signedOut")
-    return message("Sign in to see your apps", null);
-  const apps = props.apps ?? [];
-  if (!apps.length)
-    return message("No apps yet", "Apps you install in OpenCuria appear here.");
   // The most recently used apps that fit, in a stable alphabetical order.
-  const overflow = apps.length > slots;
-  const shown = apps
-    .slice(0, overflow ? slots - 1 : slots)
-    .sort((a, b) => a.order - b.order);
-  const cells = shown.map((app) => tile(app));
-  if (overflow) cells.push(more(apps.slice(slots - 1)));
-  return grid(cells);
+  const appCells = (apps: AppsWidgetApp[]) => {
+    const overflow = apps.length > slots;
+    const cells = apps
+      .slice(0, overflow ? slots - 1 : slots)
+      .sort((a, b) => a.order - b.order)
+      .map((app) => tile(app));
+    if (overflow) cells.push(more(apps.slice(slots - 1)));
+    return cells;
+  };
+  const content = () => {
+    // Before OpenCuria first wrote the widget (e.g. in the widget gallery).
+    if (!props.status)
+      return grid(Array.from({ length: slots }, () => placeholder()));
+    if (props.status === "signedOut")
+      return message("Sign in to see your apps", null);
+    const apps = props.apps ?? [];
+    return apps.length
+      ? grid(appCells(apps))
+      : message("No apps yet", "Apps you install in OpenCuria appear here.");
+  };
+  return content();
 }
 
 export const AppsWidget = createWidget<Partial<AppsWidgetSnapshot>>(

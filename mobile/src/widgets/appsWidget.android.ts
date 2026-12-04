@@ -7,7 +7,7 @@ import type { AppsWidgetTarget } from "./appsWidget.types";
 export const appsWidget: AppsWidgetTarget = {
   available: Platform.OS === "android" && isAppsWidgetAvailable(),
   // The widget runs in OpenCuria's process and reads its files directly.
-  iconDirectory: async () =>
-    new Directory(Paths.document, "opencuria-widget-icons"),
+  iconDirectory: () =>
+    Promise.resolve(new Directory(Paths.document, "opencuria-widget-icons")),
   publish: (snapshot) => updateAppsWidget(JSON.stringify(snapshot)),
 };

@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import * as Linking from "expo-linking";
@@ -85,9 +86,12 @@ export function AppsWidgetProvider({
     };
   }, []);
 
+  // An app link is handled once, as soon as the account is known.
+  const handled = useRef<AppLink | null>(null);
   useEffect(() => {
     if (link?.kind !== "app" || scope === undefined) return;
-    setLink(null);
+    if (handled.current === link) return;
+    handled.current = link;
     // Signed out, OpenCuria opens on the sign-in screen.
     if (scope === null) return;
     // Offline, the app opens at once instead of waiting for a route.

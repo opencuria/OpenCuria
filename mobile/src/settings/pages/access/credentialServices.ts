@@ -79,6 +79,15 @@ function targetPathError(value: string): string | null {
   return null;
 }
 
+/** Spaces, control characters and DEL, which the backend rejects in URLs. */
+function hasControlOrSpace(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code <= 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
 /** The authority and port of an HTTPS URL without query or fragment. */
 function httpsAuthority(
   url: string,
@@ -102,8 +111,7 @@ function oauthServerUrlError(value: string): string | null {
   const valid =
     parsed !== null &&
     !parsed.authority.includes("@") &&
-    // eslint-disable-next-line no-control-regex -- the backend rejects everything below "!"
-    !/[\u0000- \u007f]/.test(url) &&
+    !hasControlOrSpace(url) &&
     (parsed.port === null || (parsed.port >= 1 && parsed.port <= 65535));
   return valid
     ? null
