@@ -16,7 +16,7 @@ import { useRunnerStore } from '@/stores/runners'
 import { getRunnerMetricsLatest } from '@/services/runners.api'
 import RunnerLimitRange from './RunnerLimitRange.vue'
 import RunnerTotalLimit from './RunnerTotalLimit.vue'
-import { isLimitRangeValid, useLimitRange } from './useLimitRange'
+import { isLimitRangeValid, useLimitRange, type LimitRange } from './useLimitRange'
 
 const props = defineProps<{
   runner: Runner
@@ -31,9 +31,33 @@ const loadingMetrics = ref(false)
 const RAM_STEP = 256
 const DISK_STEP = 5
 
-const vcpus = useLimitRange(null)
-const memoryMb = useLimitRange(RAM_STEP)
-const diskSizeGb = useLimitRange(DISK_STEP)
+function vcpuLimits(runner: Runner): LimitRange {
+  return {
+    min: runner.qemu_min_vcpus,
+    standard: runner.qemu_default_vcpus,
+    max: runner.qemu_max_vcpus,
+  }
+}
+
+function memoryLimits(runner: Runner): LimitRange {
+  return {
+    min: runner.qemu_min_memory_mb,
+    standard: runner.qemu_default_memory_mb,
+    max: runner.qemu_max_memory_mb,
+  }
+}
+
+function diskLimits(runner: Runner): LimitRange {
+  return {
+    min: runner.qemu_min_disk_size_gb,
+    standard: runner.qemu_default_disk_size_gb,
+    max: runner.qemu_max_disk_size_gb,
+  }
+}
+
+const vcpus = useLimitRange(null, vcpuLimits(props.runner))
+const memoryMb = useLimitRange(RAM_STEP, memoryLimits(props.runner))
+const diskSizeGb = useLimitRange(DISK_STEP, diskLimits(props.runner))
 const maxActiveVcpus = ref(8)
 const maxActiveMemoryMb = ref(4096)
 const maxActiveDiskSizeGb = ref(50)
@@ -72,21 +96,9 @@ async function loadHostMetrics(): Promise<void> {
 }
 
 function resetForm(runner: Runner = props.runner): void {
-  Object.assign(vcpus, {
-    min: runner.qemu_min_vcpus,
-    standard: runner.qemu_default_vcpus,
-    max: runner.qemu_max_vcpus,
-  })
-  Object.assign(memoryMb, {
-    min: runner.qemu_min_memory_mb,
-    standard: runner.qemu_default_memory_mb,
-    max: runner.qemu_max_memory_mb,
-  })
-  Object.assign(diskSizeGb, {
-    min: runner.qemu_min_disk_size_gb,
-    standard: runner.qemu_default_disk_size_gb,
-    max: runner.qemu_max_disk_size_gb,
-  })
+  Object.assign(vcpus, vcpuLimits(runner))
+  Object.assign(memoryMb, memoryLimits(runner))
+  Object.assign(diskSizeGb, diskLimits(runner))
   resetTotals(runner)
   formError.value = null
 }

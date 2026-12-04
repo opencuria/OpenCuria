@@ -23,9 +23,13 @@ function usable(value: number): boolean {
   return Number.isFinite(value) && value > 0
 }
 
-/** `snapStep` null keeps values as typed (vCPU counts). */
-export function useLimitRange(snapStep: number | null): LimitRange {
-  const range = reactive<LimitRange>({ min: 1, standard: 1, max: 1 })
+/**
+ * `snapStep` null keeps values as typed (vCPU counts). The range starts at
+ * `initial` as given: only values that change later are snapped and ordered,
+ * so stored limits off the step show as stored until they change.
+ */
+export function useLimitRange(snapStep: number | null, initial: LimitRange): LimitRange {
+  const range = reactive<LimitRange>({ ...initial })
   const fit = (value: number): number => (snapStep === null ? value : snap(value, snapStep))
 
   watch(

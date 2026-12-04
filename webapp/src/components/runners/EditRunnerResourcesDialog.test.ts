@@ -1,11 +1,14 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { enableAutoUnmount, flushPromises, shallowMount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, shallowMount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import EditRunnerResourcesDialog from './EditRunnerResourcesDialog.vue'
+import RunnerLimitRange from './RunnerLimitRange.vue'
+import { Button } from '@/components/ui/button'
+import { Dialog } from '@/components/ui/dialog'
+import { present } from '@/components/queries.fixtures'
 import type { Runner } from '@opencuria/client/types/runners'
 import { buildRunner } from '@opencuria/client/types/runners.fixtures'
-import type { LimitRange } from './useLimitRange'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.useRealTimers())
@@ -51,16 +54,51 @@ function makeRunner(overrides: Partial<Runner> = {}): Runner {
   })
 }
 
-type DialogVm = typeof EditRunnerResourcesDialog extends never
-  ? never
-  : {
-      isValid: boolean
-      vcpus: LimitRange
-      open: boolean
-      handleSubmit: () => Promise<void>
-      setOpen: (value: boolean) => void
-      formError: string | null
-    }
+function mountDialog(overrides: Partial<Runner> = {}): VueWrapper {
+  return shallowMount(EditRunnerResourcesDialog, {
+    props: { runner: makeRunner(overrides) },
+    global: { renderStubDefaultSlot: true },
+  })
+}
+
+function limitRange(wrapper: VueWrapper, title: string) {
+  const ranges = wrapper.findAllComponents(RunnerLimitRange)
+  return present(
+    ranges.find((range) => range.props('title') === title),
+    `${title} range`,
+  )
+}
+
+/** Stubs render their attributes as strings. */
+function saveEnabled(wrapper: VueWrapper): boolean {
+  const buttons = wrapper.findAllComponents(Button)
+  const save = present(
+    buttons.find((button) => button.text() === 'Save'),
+    'Save button',
+  )
+  return save.attributes('disabled') === 'false'
+}
+
+function dialogOpen(wrapper: VueWrapper): unknown {
+  return wrapper.findComponent(Dialog).props('open')
+}
+
+async function openDialog(wrapper: VueWrapper): Promise<void> {
+  wrapper.findComponent(Dialog).vm.$emit('update:open', true)
+  await flushPromises()
+}
+
+async function setVcpus(wrapper: VueWrapper, bound: 'min' | 'max', value: number): Promise<void> {
+  const range = limitRange(wrapper, 'vCPU')
+  if (bound === 'min') range.vm.$emit('update:min', value)
+  else range.vm.$emit('update:max', value)
+  await flushPromises()
+}
+
+async function save(wrapper: VueWrapper): Promise<void> {
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+}
 
 describe('EditRunnerResourcesDialog', () => {
   beforeEach(() => {
@@ -72,21 +110,16 @@ describe('EditRunnerResourcesDialog', () => {
   })
 
   it('is valid with the runner defaults and submits unlimited totals as null', async () => {
-    const wrapper = shallowMount(EditRunnerResourcesDialog, {
-      props: { runner: makeRunner() },
-    })
-    const vm = wrapper.vm as unknown as DialogVm
+    const wrapper = mountDialog()
 
-    expect(vm.isValid).toBe(true)
+    expect(saveEnabled(wrapper)).toBe(true)
 
-    vm.open = true
-    await wrapper.vm.$nextTick()
-    vm.vcpus.min = 2
-    await wrapper.vm.$nextTick()
+    await openDialog(wrapper)
+    await setVcpus(wrapper, 'min', 2)
     await vi.advanceTimersByTimeAsync(500)
     await flushPromises()
     expect(updateRunner).not.toHaveBeenCalled()
-    await vm.handleSubmit()
+    await save(wrapper)
 
     expect(updateRunner).toHaveBeenCalledWith(
       'runner-1',
@@ -102,36 +135,57 @@ describe('EditRunnerResourcesDialog', () => {
   })
 
   it('is invalid when a minimum is not positive', async () => {
-    const wrapper = shallowMount(EditRunnerResourcesDialog, {
-      props: { runner: makeRunner() },
-    })
-    const vm = wrapper.vm as unknown as DialogVm
+    const wrapper = mountDialog()
 
-    vm.open = true
-    await wrapper.vm.$nextTick()
-    vm.vcpus.min = 0
-    await wrapper.vm.$nextTick()
+    await openDialog(wrapper)
+    await setVcpus(wrapper, 'min', 0)
 
-    expect(vm.isValid).toBe(false)
+    expect(saveEnabled(wrapper)).toBe(false)
 
-    await vm.handleSubmit()
+    await save(wrapper)
     expect(updateRunner).not.toHaveBeenCalled()
   })
 
   it('keeps the limits dialog open after a failed Save', async () => {
     updateRunner.mockResolvedValueOnce(false)
-    const wrapper = shallowMount(EditRunnerResourcesDialog, { props: { runner: makeRunner() } })
-    const vm = wrapper.vm as unknown as DialogVm
-    vm.setOpen(true)
-    await wrapper.vm.$nextTick()
-    vm.vcpus.min = 3
-    await wrapper.vm.$nextTick()
-    await vm.handleSubmit()
-    expect(vm.open).toBe(true)
-    expect(vm.formError).toContain('Failed to update')
-    expect(vm.vcpus.min).toBe(3)
-    await vm.handleSubmit()
-    expect(vm.open).toBe(false)
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
+    await setVcpus(wrapper, 'min', 3)
+    await save(wrapper)
+    expect(dialogOpen(wrapper)).toBe(true)
+    expect(wrapper.get('[role="alert"]').text()).toContain('Failed to update')
+    expect(limitRange(wrapper, 'vCPU').props('min')).toBe(3)
+    await save(wrapper)
+    expect(dialogOpen(wrapper)).toBe(false)
     expect(updateRunner).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows and saves stored limits off the step as stored', async () => {
+    const wrapper = mountDialog({
+      qemu_min_memory_mb: 1000,
+      qemu_default_memory_mb: 3000,
+      qemu_max_memory_mb: 16000,
+      qemu_min_disk_size_gb: 21,
+    })
+    await flushPromises()
+    const memory = limitRange(wrapper, 'RAM (MiB)')
+    expect([memory.props('min'), memory.props('standard'), memory.props('max')]).toEqual([
+      1000, 3000, 16000,
+    ])
+
+    await openDialog(wrapper)
+    await setVcpus(wrapper, 'max', 6)
+    await save(wrapper)
+
+    expect(updateRunner).toHaveBeenCalledWith(
+      'runner-1',
+      expect.objectContaining({
+        qemu_max_vcpus: 6,
+        qemu_min_memory_mb: 1000,
+        qemu_default_memory_mb: 3000,
+        qemu_max_memory_mb: 16000,
+        qemu_min_disk_size_gb: 21,
+      }),
+    )
   })
 })
