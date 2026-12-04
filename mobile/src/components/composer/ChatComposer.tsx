@@ -1,28 +1,30 @@
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import React, { useCallback, useMemo } from "react";
 import { Pencil, X } from "lucide-react-native";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View, type TextInput } from "react-native";
 import { buildComposerSheets } from "@opencuria/chat-core/composerSheets";
-import type { HarnessScheduledMessage } from "@opencuria/chat-core/harness";
-import { sendLaterOptions } from "@opencuria/chat-core/sendLater";
-import { appendDictation } from "@opencuria/chat-core/voiceInput";
+import type { ComposerAttachment } from "../../platform/pickers";
 import { Banner } from "../../ui/primitives";
 import { IconButton } from "../../ui/controls";
 import { ComposerSurface } from "../../ui/ComposerSurface";
 import { ComposerEditor } from "./ComposerEditor";
 import { armPromptFlight } from "../PromptFlight";
 import { ComposerSheetStack } from "./ComposerSheets";
-import type {
-  ChatComposerProps,
-  ComposerSubmission,
-} from "./ChatComposer.types";
+import type { ChatComposerProps, ComposerSkill } from "./ChatComposer.types";
 import { SendLaterSheet } from "./SendLaterSheet";
 import { INPUT_MAX_HEIGHT, useComposerEditor } from "./useComposerEditor";
+import {
+  useAttachmentList,
+  useAttachmentPicking,
+  useComposerOperations,
+  useContextReset,
+  useDictation,
+  useSendLater,
+  useStopRun,
+  useSubmit,
+  type AttachmentList,
+  type SubmitDeps,
+  type TimePicker,
+} from "./useComposerActions";
 import { AttachmentChips, SkillChips } from "./ComposerChips";
 import {
   ComposerToolbar,
@@ -37,315 +39,283 @@ import {
 } from "../ChatLayout";
 import { useTheme } from "../../ui/theme";
 
-/**
- * Controlled native composer. Native editing keeps its own caret; the parent
- * receives the best synchronous selection estimate and native selection events
- * correct it. Only candidate insertion explicitly moves the caret. Network,
- * picker, context reset, and transport lifecycle are owned by the host.
- */
-export function ChatComposer({
-  draft,
-  onDraftChange,
-  onSend,
-  onSchedule,
-  onStop,
-  busy = false,
-  steering = false,
-  disabled = false,
-  canSend = true,
-  missingModel = false,
-  placeholder = "Ask OpenCuria",
-  workspace,
-  settings,
-  onSettings,
-  skills = [],
-  selectedSkillIds = [],
-  onSelectedSkillIdsChange,
-  attachments = [],
-  onAttachmentsChange,
-  onSearchMentions,
-  proposals,
-  contextKey,
-  onTakePhoto,
-  onChoosePhotos,
-  onChooseFiles,
-  gates,
-  queue,
-  notice,
-  editing,
+const NO_SKILLS: string[] = [];
+const NO_SKILL_LIST: ComposerSkill[] = [];
+const NO_ATTACHMENTS: ComposerAttachment[] = [];
+
+/** The send error and the dictation notice above the composer. */
+function ComposerBanners({
+  error,
+  onDismissError,
   voice,
-  testID = "chat-composer",
-}: ChatComposerProps): React.JSX.Element {
+}: {
+  error: string | null;
+  onDismissError: () => void;
+  voice: ChatComposerProps["voice"];
+}): React.JSX.Element {
+  const notice = voice?.notice;
+  return (
+    <>
+      {error ? (
+        <Banner
+          tone="error"
+          message={error}
+          onDismiss={onDismissError}
+          testID="chat-composer-error"
+          style={{ marginBottom: 8 }}
+        />
+      ) : null}
+      {notice ? (
+        <Banner
+          tone={notice.tone === "error" ? "error" : "neutral"}
+          message={notice.message}
+          actionLabel={notice.action?.label}
+          onAction={notice.action?.onPress}
+          onDismiss={voice.dismissNotice}
+          testID="chat-composer-voice-notice"
+          style={{ marginBottom: 8 }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** "Editing message" with a cancel button, above the field. */
+function EditingBanner({
+  onCancel,
+}: {
+  onCancel: () => void;
+}): React.JSX.Element {
   const { theme } = useTheme();
-  const { dismissKeyboard, onComposerLayout } = useChatLayout();
-  const [sending, setSending] = useState(false);
-  const {
-    inputRef,
-    display,
-    query,
-    candidates,
-    editorKey,
-    inputScrolls,
-    setInputScrolls,
-    draftRef,
-    selectionRef,
-    changeText,
-    selectCandidate,
-    onSelectionChange,
-    replaceDraft,
-    clearQuery,
-    resetForContext,
-  } = useComposerEditor({
-    draft,
-    onDraftChange,
-    onSearchMentions,
-    proposals,
-    skills,
-    steering,
-    selectedSkillIds,
-    onSelectedSkillIdsChange,
-    editingId: editing?.id,
-    clearError: () => {
-      setError(null);
-    },
-    // Parent reset/prefill is distinct from a native edit: a send in flight
-    // no longer owns the draft.
-    onParentDraft: () => {
-      operationGeneration.current += 1;
-      sendingRef.current = false;
-      setSending(false);
-    },
-  });
-  const [stopping, setStopping] = useState(false);
-  const sendingRef = useRef(false);
-  const stopInFlight = useRef(false);
-  const [error, setError] = useState<string | null>(null);
-  const attachmentsRef = useRef(attachments);
-  const pickerInFlight = useRef(false);
-  const operationGeneration = useRef(0);
-  const mounted = useRef(true);
-  const contextKeyRef = useRef(contextKey);
-  // The draft or a scheduled message waiting for a custom send time.
-  const [timePicker, setTimePicker] = useState<
-    | { kind: "draft" }
-    | { kind: "reschedule"; message: HarnessScheduledMessage }
-    | null
-  >(null);
+  return (
+    <View
+      testID="chat-composer-editing"
+      style={[styles.editing, { backgroundColor: theme.controlFill }]}
+    >
+      <Pencil size={18} strokeWidth={1.8} color={theme.mutedText} />
+      <Text
+        numberOfLines={1}
+        style={[styles.editingLabel, { color: theme.mutedText }]}
+      >
+        Editing message
+      </Text>
+      <IconButton
+        symbol="xmark"
+        icon={<X size={18} color={theme.mutedText} />}
+        label="Cancel editing"
+        tone="quiet"
+        onPress={onCancel}
+        testID="chat-composer-cancel-edit"
+      />
+    </View>
+  );
+}
 
-  attachmentsRef.current = attachments;
+type ComposerEditorState = Omit<
+  ReturnType<typeof useComposerEditor>,
+  "inputRef"
+>;
 
+/** The native field: file mentions show by name on a tinted chip. */
+function ComposerField({
+  inputRef,
+  editor,
+  disabled,
+  placeholder,
+}: {
+  inputRef: React.RefObject<TextInput | null>;
+  editor: ComposerEditorState;
+  disabled: boolean;
+  placeholder: string;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const { setInputScrolls } = editor;
+  return (
+    <ComposerEditor
+      key={`message-input-${String(editor.editorKey)}`}
+      ref={inputRef}
+      onChangeText={editor.changeText}
+      onSelectionChange={editor.onSelectionChange}
+      onContentSizeChange={({ nativeEvent }) => {
+        const scrolls = nativeEvent.contentSize.height > INPUT_MAX_HEIGHT;
+        setInputScrolls((shown) => (shown === scrolls ? shown : scrolls));
+      }}
+      nativeID={COMPOSER_INPUT_NATIVE_ID}
+      multiline
+      editable={!disabled}
+      placeholder={placeholder}
+      placeholderTextColor={theme.subtleText}
+      accessibilityLabel="Chat message"
+      testID="chat-composer-input"
+      returnKeyType="default"
+      submitBehavior="newline"
+      textAlignVertical="top"
+      style={[styles.input, { color: theme.text }]}
+    >
+      {editor.display.pieces.map((piece, index) =>
+        piece.segment.kind === "text" ? (
+          piece.text
+        ) : (
+          <Text
+            key={`mention:${String(index)}`}
+            style={[
+              styles.mention,
+              {
+                color: theme.primary,
+                backgroundColor: mentionTint(theme.primary),
+              },
+            ]}
+          >
+            {piece.text}
+          </Text>
+        ),
+      )}
+    </ComposerEditor>
+  );
+}
+
+/** Chips of the active skills, attachments and voice clips. */
+function ComposerExtras({
+  composer,
+  attachments,
+}: {
+  composer: ChatComposerProps;
+  attachments: AttachmentList;
+}): React.JSX.Element {
+  const { skills = [], selectedSkillIds = [], voice } = composer;
   const activeSkills = useMemo(
     () =>
-      selectedSkillIds.map((id) => {
-        const skill = skills.find((item) => item.id === id);
-        return skill ?? { id, name: id };
-      }),
+      selectedSkillIds.map(
+        (id) => skills.find((item) => item.id === id) ?? { id, name: id },
+      ),
     [selectedSkillIds, skills],
   );
-
-  const sheets = useMemo(
-    () =>
-      buildComposerSheets({
-        mention:
-          query && candidates.length
-            ? { candidates: candidates.slice(0, 10), activeIndex: -1 }
-            : null,
-        questions: gates?.questions ?? [],
-        permissions: gates?.permissions ?? [],
-        queue: queue?.steers ?? [],
-        scheduled: queue?.scheduled ?? [],
-        notice: notice?.notice ?? null,
-      }),
-    [
-      candidates,
-      gates?.permissions,
-      gates?.questions,
-      notice?.notice,
-      query,
-      queue?.scheduled,
-      queue?.steers,
-    ],
-  );
-
-  useEffect(() => {
-    if (contextKeyRef.current === contextKey) return;
-    contextKeyRef.current = contextKey;
-    resetForContext();
-    operationGeneration.current += 1;
-    sendingRef.current = false;
-    stopInFlight.current = false;
-    setSending(false);
-    setStopping(false);
-    setError(null);
-    setTimePicker(null);
-  }, [contextKey, resetForContext]);
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      operationGeneration.current += 1;
-      sendingRef.current = false;
-      stopInFlight.current = false;
-    };
-  }, []);
-
-  const addAttachments = useCallback(
-    async (
-      picker?:
-        | ChatComposerProps["onTakePhoto"]
-        | ChatComposerProps["onChoosePhotos"]
-        | ChatComposerProps["onChooseFiles"],
-    ) => {
-      if (!picker || disabled || !canSend || pickerInFlight.current) return;
-      const generation = operationGeneration.current;
-      pickerInFlight.current = true;
-      const context = contextKeyRef.current;
-      setError(null);
-      try {
-        const picked = await picker();
-        if (
-          !mounted.current ||
-          generation !== operationGeneration.current ||
-          context !== contextKeyRef.current ||
-          !picked
-        )
-          return;
-        if (!Array.isArray(picked) && !picked.uri)
-          throw new Error("Picker returned no local file URI.");
-        if (Array.isArray(picked) && picked.some((file) => !file.uri))
-          throw new Error("Picker returned no local file URI.");
-        const next = [
-          ...attachmentsRef.current,
-          ...(Array.isArray(picked) ? picked : [picked]),
-        ];
-        attachmentsRef.current = next;
-        onAttachmentsChange?.(next);
-      } catch {
-        if (mounted.current && generation === operationGeneration.current)
-          setError("Could not add the selected attachment. Please try again.");
-      } finally {
-        pickerInFlight.current = false;
-      }
-    },
-    [canSend, disabled, onAttachmentsChange],
-  );
-
-  // Stop is an independent control, not a variant of sending. It must work
-  // even when the draft is empty or the host has temporarily disabled input.
-  const stop = useCallback(async () => {
-    if (!onStop || stopInFlight.current) return;
-    const generation = operationGeneration.current;
-    stopInFlight.current = true;
-    setStopping(true);
-    setError(null);
-    try {
-      await onStop();
-    } catch {
-      if (mounted.current && generation === operationGeneration.current)
-        setError("Could not stop the current run. Please try again.");
-    } finally {
-      stopInFlight.current = false;
-      if (mounted.current && generation === operationGeneration.current)
-        setStopping(false);
-    }
-  }, [onStop]);
-
-  /** Hands the draft to `deliver`; a failure gives the draft back. */
-  const submit = useCallback(
-    async (
-      deliver: (value: ComposerSubmission) => void | Promise<void>,
-      failure: string,
-    ) => {
-      if (sendingRef.current) return;
-      const originalDraft = draftRef.current;
-      const text = originalDraft.trim();
-      const currentAttachments = [...attachmentsRef.current];
-      if (
-        disabled ||
-        !canSend ||
-        missingModel ||
-        (busy && !steering) ||
-        pickerInFlight.current ||
-        (!text && currentAttachments.length === 0)
-      )
-        return;
-      const generation = operationGeneration.current;
-      const originalSelection = selectionRef.current;
-      dismissKeyboard({ revealLatest: true });
-      sendingRef.current = true;
-      setSending(true);
-      setError(null);
-      // Clear at once, as messengers do; a failed send restores the draft.
-      clearQuery();
-      replaceDraft("", { start: 0, end: 0 });
-      // Attachments leave with the text; a failed send gives both back.
-      if (currentAttachments.length) {
-        attachmentsRef.current = [];
-        onAttachmentsChange?.([]);
-      }
-      try {
-        await deliver({
-          text,
-          skillIds: [...selectedSkillIds],
-          attachments: currentAttachments,
-        });
-      } catch {
-        if (
-          mounted.current &&
-          generation === operationGeneration.current &&
-          (draftRef.current === "" || draftRef.current === originalDraft)
-        ) {
-          const restoredSelection = {
-            start: Math.min(originalSelection.start, originalDraft.length),
-            end: Math.min(originalSelection.end, originalDraft.length),
-          };
-          replaceDraft(originalDraft, restoredSelection);
-          // Keep anything picked meanwhile.
-          const missing = currentAttachments.filter(
-            (file) =>
-              !attachmentsRef.current.some((item) => item.id === file.id),
-          );
-          if (missing.length) {
-            const next = [...missing, ...attachmentsRef.current];
-            attachmentsRef.current = next;
-            onAttachmentsChange?.(next);
+  return (
+    <>
+      {activeSkills.length ? (
+        <SkillChips
+          skills={activeSkills}
+          onRemove={(skillId) =>
+            composer.onSelectedSkillIdsChange?.(
+              selectedSkillIds.filter((id) => id !== skillId),
+            )
           }
-          setError(failure);
-        }
-      } finally {
-        if (generation === operationGeneration.current)
-          sendingRef.current = false;
-        if (mounted.current && generation === operationGeneration.current)
-          setSending(false);
-      }
-    },
-    [
-      busy,
-      canSend,
-      missingModel,
-      clearQuery,
-      disabled,
-      dismissKeyboard,
-      onAttachmentsChange,
-      replaceDraft,
-      selectedSkillIds,
-      steering,
-    ],
+        />
+      ) : null}
+      {composer.attachments?.length ? (
+        <AttachmentChips
+          attachments={composer.attachments}
+          onRemove={(attachmentId) => {
+            attachments.setAttachments(
+              attachments.attachmentsRef.current.filter(
+                (item) => item.id !== attachmentId,
+              ),
+            );
+          }}
+        />
+      ) : null}
+      {voice?.clips.length ? (
+        <VoiceClipRows
+          clips={voice.clips}
+          onRetry={voice.retry}
+          onDiscard={voice.discard}
+        />
+      ) : null}
+    </>
   );
+}
 
-  const isEditing = Boolean(editing);
+/** The sheets above the composer: mentions, gates, queue and notice. */
+function useComposerSheets(
+  props: ChatComposerProps,
+  editor: Pick<ComposerEditorState, "query" | "candidates">,
+) {
+  const { query, candidates } = editor;
+  const { gates, queue, notice } = props;
+  return useMemo(() => {
+    const mention =
+      query && candidates.length
+        ? { candidates: candidates.slice(0, 10), activeIndex: -1 }
+        : null;
+    return buildComposerSheets({
+      mention,
+      ...gateSheets(gates),
+      ...queueSheets(queue),
+      notice: notice?.notice ?? null,
+    });
+  }, [candidates, gates, notice, query, queue]);
+}
+
+/** Open questions and permissions, for the sheet stack. */
+function gateSheets(gates: ChatComposerProps["gates"]) {
+  return {
+    questions: gates?.questions ?? [],
+    permissions: gates?.permissions ?? [],
+  };
+}
+
+/** Queued steers and scheduled messages, for the sheet stack. */
+function queueSheets(queue: ChatComposerProps["queue"]) {
+  return { queue: queue?.steers ?? [], scheduled: queue?.scheduled ?? [] };
+}
+
+/** The time picker of "Send later" and of rescheduling a queued message. */
+function ComposerTimePicker({
+  picker,
+  onClose,
+  onSchedule,
+  onReschedule,
+}: {
+  picker: TimePicker;
+  onClose: () => void;
+  onSchedule: (sendAt: Date) => void;
+  onReschedule: ((messageId: string, sendAt: Date) => unknown) | undefined;
+}): React.JSX.Element {
+  const rescheduling = picker?.kind === "reschedule" ? picker.message : null;
+  return (
+    <SendLaterSheet
+      visible={picker !== null}
+      initial={rescheduling ? new Date(rescheduling.send_at) : null}
+      actionTitle={rescheduling ? "Reschedule" : "Schedule"}
+      onClose={onClose}
+      onConfirm={(sendAt) => {
+        onClose();
+        if (rescheduling)
+          void Promise.resolve(onReschedule?.(rescheduling.id, sendAt)).catch(
+            () => undefined,
+          );
+        else onSchedule(sendAt);
+      }}
+    />
+  );
+}
+
+/** Sending and scheduling, with their failure messages. */
+function useComposerSubmits(
+  props: ChatComposerProps,
+  deps: Omit<SubmitDeps, "state"> & {
+    inputRef: React.RefObject<TextInput | null>;
+  },
+) {
+  const { editing, onSend, onSchedule } = props;
+  const flags = composerFlags(props);
+  const { steering } = flags;
+  const submit = useSubmit({
+    ...deps,
+    state: { ...flags, selectedSkillIds: props.selectedSkillIds ?? NO_SKILLS },
+  });
+  const { inputRef } = deps;
+  const editingMessage = Boolean(editing);
   const send = useCallback(() => {
     // A prompt's bubble rises from where its text is now; a steer goes to the
     // queue above the composer instead, and an edit replaces its prompt.
-    if (!steering && !isEditing)
+    if (!steering && !editingMessage)
       armPromptFlight((report) => {
-        const input = inputRef.current;
-        if (!input) {
+        if (!inputRef.current) {
           report(null);
           return;
         }
-        input.measureInWindow((_x, y) => {
+        inputRef.current.measureInWindow((_x, y) => {
           report(y);
         });
       });
@@ -353,33 +323,7 @@ export function ChatComposer({
       onSend,
       "Your message could not be sent. Your draft is still here. Please try again.",
     );
-  }, [isEditing, onSend, steering, submit]);
-
-  // Dictation arrives at the end of the draft; "Stop and send" sends it.
-  const sendRef = useRef(send);
-  sendRef.current = send;
-  const replaceDraftRef = useRef(replaceDraft);
-  replaceDraftRef.current = replaceDraft;
-  const receiveVoice = voice?.receive;
-  useEffect(() => {
-    if (!receiveVoice) return;
-    return receiveVoice((text, sendNow, recording) => {
-      const next = appendDictation(
-        draftRef.current,
-        text,
-        recording?.path,
-        recording?.kind,
-      );
-      setError(null);
-      replaceDraftRef.current(next, { start: next.length, end: next.length });
-      // After the draft reached the host and the field shows it.
-      if (sendNow)
-        requestAnimationFrame(() => {
-          if (mounted.current) void sendRef.current();
-        });
-    });
-  }, [receiveVoice]);
-
+  }, [editingMessage, inputRef, onSend, steering, submit]);
   const schedule = useCallback(
     (sendAt: Date) => {
       if (!onSchedule) return;
@@ -390,232 +334,242 @@ export function ChatComposer({
     },
     [onSchedule, submit],
   );
+  return { send, schedule };
+}
 
-  const chooseSendLater = useCallback(
-    (id: string) => {
-      if (id === "custom") {
-        dismissKeyboard();
-        setTimePicker({ kind: "draft" });
-        return;
-      }
-      // Recomputed on selection, so "In 1 hour" counts from now.
-      const option = sendLaterOptions().find((item) => item.id === id);
-      if (option) schedule(option.at);
-    },
-    [dismissKeyboard, schedule],
-  );
-
-  const hasDraft = draft.trim().length > 0 || attachments.length > 0;
-  // While the agent works a draft steers it; a send still on its way blocks.
-  const canSubmit =
-    !disabled && canSend && !missingModel && hasDraft && (!busy || steering);
-  const sources: AttachmentSource[] = [
-    ...(onTakePhoto ? (["camera"] as const) : []),
-    ...(onChoosePhotos ? (["photos"] as const) : []),
-    ...(onChooseFiles ? (["files"] as const) : []),
-  ];
+/** Pickers by source, for the sources the host offers. */
+function attachmentSources(props: ChatComposerProps) {
   const pickers = {
-    camera: onTakePhoto,
-    photos: onChoosePhotos,
-    files: onChooseFiles,
+    camera: props.onTakePhoto,
+    photos: props.onChoosePhotos,
+    files: props.onChooseFiles,
   };
+  const sources = (Object.keys(pickers) as AttachmentSource[]).filter(
+    (source) => pickers[source],
+  );
+  return { pickers, sources };
+}
 
+/** The composer's editor, operations and the actions of its controls. */
+function useChatComposer(props: ChatComposerProps) {
+  const { dismissKeyboard } = useChatLayout();
+  const operations = useComposerOperations(props.contextKey);
+  const { setError, setTimePicker } = operations;
+  const { inputRef, ...editor } = useComposerEditor({
+    ...props,
+    skills: props.skills ?? NO_SKILL_LIST,
+    selectedSkillIds: props.selectedSkillIds ?? NO_SKILLS,
+    steering: props.steering ?? false,
+    editingId: props.editing?.id,
+    clearError: () => {
+      setError(null);
+    },
+    onParentDraft: operations.disown,
+  });
+  useContextReset(props.contextKey, operations, editor.resetForContext);
+  const attachments = useAttachmentList(
+    props.attachments ?? NO_ATTACHMENTS,
+    props.onAttachmentsChange,
+  );
+  const pick = useAttachmentPicking({
+    operations,
+    attachments,
+    enabled: canAttach(composerFlags(props)),
+  });
+  const stop = useStopRun(operations, props.onStop);
+  const { send, schedule } = useComposerSubmits(props, {
+    operations,
+    attachments,
+    model: editor.model,
+    replaceDraft: editor.replaceDraft,
+    clearQuery: editor.clearQuery,
+    dismissKeyboard,
+    inputRef,
+  });
+  useDictation({
+    receive: props.voice?.receive,
+    model: editor.model,
+    replaceDraft: editor.replaceDraft,
+    send,
+    operations,
+  });
+  const sendLater = useSendLater({ schedule, dismissKeyboard, setTimePicker });
+  const sheets = useComposerSheets(props, editor);
+  return {
+    inputRef,
+    editor,
+    operations,
+    attachments,
+    pick,
+    stop,
+    send,
+    schedule,
+    sendLater,
+    sheets,
+    dismissKeyboard,
+  };
+}
+
+/** The composer's switches with their defaults. */
+function composerFlags(props: ChatComposerProps) {
+  return {
+    busy: props.busy ?? false,
+    steering: props.steering ?? false,
+    disabled: props.disabled ?? false,
+    canSend: props.canSend ?? true,
+    missingModel: props.missingModel ?? false,
+  };
+}
+
+type ComposerFlags = ReturnType<typeof composerFlags>;
+
+/** Whether the draft can go now: while the agent works a draft steers it. */
+function submittable(flags: ComposerFlags, hasDraft: boolean): boolean {
+  if (flags.disabled || !flags.canSend || flags.missingModel) return false;
+  return hasDraft && (!flags.busy || flags.steering);
+}
+
+function canAttach(flags: ComposerFlags): boolean {
+  return !flags.disabled && flags.canSend;
+}
+
+function hasDraftOf(props: ChatComposerProps): boolean {
+  return props.draft.trim().length > 0 || (props.attachments?.length ?? 0) > 0;
+}
+
+/** The dictation start, while voice is offered and the field enabled. */
+function dictation(
+  voice: ChatComposerProps["voice"],
+  disabled: boolean,
+): (() => void) | undefined {
+  if (!voice || disabled) return undefined;
+  return () => {
+    voice.start();
+  };
+}
+
+/** The toolbar below the field, or the bar of a running voice recording. */
+function ComposerBottom({
+  composer,
+  actions,
+}: {
+  composer: ChatComposerProps;
+  actions: ReturnType<typeof useChatComposer>;
+}): React.JSX.Element {
+  const { voice } = composer;
+  const flags = composerFlags(composer);
+  const { operations, pick, stop, send, sendLater } = actions;
+  const hasDraft = hasDraftOf(composer);
+  const { pickers, sources } = attachmentSources(composer);
+  if (voice?.recording)
+    return (
+      <VoiceRecordingBar
+        recording={voice.recording}
+        onCancel={voice.cancel}
+        onFinish={voice.finish}
+      />
+    );
   return (
-    <View testID={testID} pointerEvents="box-none" style={styles.root}>
-      {error ? (
-        <Banner
-          tone="error"
-          message={error}
-          onDismiss={() => {
-            setError(null);
-          }}
-          testID="chat-composer-error"
-          style={{ marginBottom: 8 }}
-        />
-      ) : null}
-      {voice?.notice ? (
-        <Banner
-          tone={voice.notice.tone === "error" ? "error" : "neutral"}
-          message={voice.notice.message}
-          actionLabel={voice.notice.action?.label}
-          onAction={voice.notice.action?.onPress}
-          onDismiss={voice.dismissNotice}
-          testID="chat-composer-voice-notice"
-          style={{ marginBottom: 8 }}
-        />
-      ) : null}
+    <ComposerToolbar
+      sources={sources}
+      attachDisabled={!canAttach(flags)}
+      onAttach={(source) => void pick(pickers[source])}
+      settings={composer.settings}
+      onSettings={composer.onSettings}
+      busy={flags.busy}
+      steering={flags.steering}
+      hasDraft={hasDraft}
+      stopping={operations.stopping}
+      onStop={composer.onStop ? () => void stop() : undefined}
+      sendDisabled={!submittable(flags, hasDraft) || operations.sending}
+      missingModel={flags.missingModel}
+      onSend={() => void send()}
+      schedulable={Boolean(composer.onSchedule)}
+      onSendLater={sendLater}
+      onDictate={dictation(voice, flags.disabled)}
+    />
+  );
+}
+
+/** Editing banner, workspace, chips, the field and the controls on glass. */
+function ComposerCore({
+  composer,
+  actions,
+}: {
+  composer: ChatComposerProps;
+  actions: ReturnType<typeof useChatComposer>;
+}): React.JSX.Element {
+  const { onComposerLayout } = useChatLayout();
+  const { inputRef, editor, operations, attachments } = actions;
+  return (
+    <ComposerDismissArea enabled={!editor.inputScrolls}>
+      <View collapsable={false} onLayout={onComposerLayout} style={styles.core}>
+        <ComposerSurface>
+          {composer.editing ? (
+            <EditingBanner onCancel={composer.editing.onCancel} />
+          ) : null}
+          {composer.workspace ? (
+            <WorkspacePicker
+              workspace={composer.workspace}
+              sending={operations.sending}
+            />
+          ) : null}
+          <ComposerExtras composer={composer} attachments={attachments} />
+          <ComposerField
+            inputRef={inputRef}
+            editor={editor}
+            disabled={composer.disabled ?? false}
+            placeholder={composer.placeholder ?? "Ask OpenCuria"}
+          />
+          <ComposerBottom composer={composer} actions={actions} />
+        </ComposerSurface>
+      </View>
+    </ComposerDismissArea>
+  );
+}
+
+/**
+ * Controlled native composer. Native editing keeps its own caret; the parent
+ * receives the best synchronous selection estimate and native selection events
+ * correct it. Only candidate insertion explicitly moves the caret. Network,
+ * picker, context reset, and transport lifecycle are owned by the host.
+ */
+export function ChatComposer(props: ChatComposerProps): React.JSX.Element {
+  const actions = useChatComposer(props);
+  const { operations, editor, dismissKeyboard } = actions;
+  const { setError, setTimePicker } = operations;
+  return (
+    <View
+      testID={props.testID ?? "chat-composer"}
+      pointerEvents="box-none"
+      style={styles.root}
+    >
+      <ComposerBanners
+        error={operations.error}
+        onDismissError={() => {
+          setError(null);
+        }}
+        voice={props.voice}
+      />
       <ComposerSheetStack
-        sheets={sheets}
-        gates={gates}
-        queue={queue}
-        onDismissNotice={notice?.onDismiss}
+        sheets={actions.sheets}
+        gates={props.gates}
+        queue={props.queue}
+        onDismissNotice={props.notice?.onDismiss}
         onChangeTime={(message) => {
           dismissKeyboard();
           setTimePicker({ kind: "reschedule", message });
         }}
-        onSelectCandidate={selectCandidate}
+        onSelectCandidate={editor.selectCandidate}
       />
-      <ComposerDismissArea enabled={!inputScrolls}>
-        <View
-          collapsable={false}
-          onLayout={onComposerLayout}
-          style={styles.core}
-        >
-          <ComposerSurface>
-            {editing ? (
-              <View
-                testID="chat-composer-editing"
-                style={[styles.editing, { backgroundColor: theme.controlFill }]}
-              >
-                <Pencil size={18} strokeWidth={1.8} color={theme.mutedText} />
-                <Text
-                  numberOfLines={1}
-                  style={[styles.editingLabel, { color: theme.mutedText }]}
-                >
-                  Editing message
-                </Text>
-                <IconButton
-                  symbol="xmark"
-                  icon={<X size={18} color={theme.mutedText} />}
-                  label="Cancel editing"
-                  tone="quiet"
-                  onPress={editing.onCancel}
-                  testID="chat-composer-cancel-edit"
-                />
-              </View>
-            ) : null}
-            {workspace ? (
-              <WorkspacePicker workspace={workspace} sending={sending} />
-            ) : null}
-            {activeSkills.length ? (
-              <SkillChips
-                skills={activeSkills}
-                onRemove={(skillId) =>
-                  onSelectedSkillIdsChange?.(
-                    selectedSkillIds.filter((id) => id !== skillId),
-                  )
-                }
-              />
-            ) : null}
-            {attachments.length ? (
-              <AttachmentChips
-                attachments={attachments}
-                onRemove={(attachmentId) => {
-                  const next = attachmentsRef.current.filter(
-                    (item) => item.id !== attachmentId,
-                  );
-                  attachmentsRef.current = next;
-                  onAttachmentsChange?.(next);
-                }}
-              />
-            ) : null}
-            {voice?.clips.length ? (
-              <VoiceClipRows
-                clips={voice.clips}
-                onRetry={voice.retry}
-                onDiscard={voice.discard}
-              />
-            ) : null}
-            <ComposerEditor
-              key={`message-input-${editorKey}`}
-              ref={inputRef}
-              onChangeText={changeText}
-              onSelectionChange={onSelectionChange}
-              onContentSizeChange={({ nativeEvent }) => {
-                const scrolls =
-                  nativeEvent.contentSize.height > INPUT_MAX_HEIGHT;
-                setInputScrolls((current) =>
-                  current === scrolls ? current : scrolls,
-                );
-              }}
-              nativeID={COMPOSER_INPUT_NATIVE_ID}
-              multiline
-              editable={!disabled}
-              placeholder={placeholder}
-              placeholderTextColor={theme.subtleText}
-              accessibilityLabel="Chat message"
-              testID="chat-composer-input"
-              returnKeyType="default"
-              blurOnSubmit={false}
-              textAlignVertical="top"
-              style={[styles.input, { color: theme.text }]}
-            >
-              {display.pieces.map((piece, index) =>
-                piece.segment.kind === "text" ? (
-                  piece.text
-                ) : (
-                  <Text
-                    key={`mention:${index}`}
-                    style={[
-                      styles.mention,
-                      {
-                        color: theme.primary,
-                        backgroundColor: mentionTint(theme.primary),
-                      },
-                    ]}
-                  >
-                    {piece.text}
-                  </Text>
-                ),
-              )}
-            </ComposerEditor>
-            {voice?.recording ? (
-              <VoiceRecordingBar
-                recording={voice.recording}
-                onCancel={voice.cancel}
-                onFinish={voice.finish}
-              />
-            ) : (
-              <ComposerToolbar
-                sources={sources}
-                attachDisabled={disabled || !canSend}
-                onAttach={(source) => void addAttachments(pickers[source])}
-                settings={settings}
-                onSettings={onSettings}
-                busy={busy}
-                steering={steering}
-                hasDraft={hasDraft}
-                stopping={stopping}
-                onStop={onStop ? () => void stop() : undefined}
-                sendDisabled={!canSubmit || sending}
-                missingModel={missingModel}
-                onSend={() => void send()}
-                schedulable={Boolean(onSchedule)}
-                onSendLater={chooseSendLater}
-                onDictate={
-                  voice && !disabled
-                    ? () => {
-                        voice.start();
-                      }
-                    : undefined
-                }
-              />
-            )}
-          </ComposerSurface>
-        </View>
-      </ComposerDismissArea>
-      <SendLaterSheet
-        visible={timePicker !== null}
-        initial={
-          timePicker?.kind === "reschedule"
-            ? new Date(timePicker.message.send_at)
-            : null
-        }
-        actionTitle={
-          timePicker?.kind === "reschedule" ? "Reschedule" : "Schedule"
-        }
+      <ComposerCore composer={props} actions={actions} />
+      <ComposerTimePicker
+        picker={operations.timePicker}
         onClose={() => {
           setTimePicker(null);
         }}
-        onConfirm={(sendAt) => {
-          const picked = timePicker;
-          setTimePicker(null);
-          if (picked?.kind === "reschedule")
-            void Promise.resolve(
-              queue?.onReschedule(picked.message.id, sendAt),
-            ).catch(() => undefined);
-          else schedule(sendAt);
-        }}
+        onSchedule={actions.schedule}
+        onReschedule={props.queue?.onReschedule}
       />
     </View>
   );
@@ -626,7 +580,7 @@ function mentionTint(color: string): string {
   const hex = /^#([0-9a-f]{6})$/i.exec(color)?.[1];
   if (!hex) return "transparent";
   const value = parseInt(hex, 16);
-  return `rgba(${value >> 16}, ${(value >> 8) & 255}, ${value & 255}, 0.16)`;
+  return `rgba(${String(value >> 16)}, ${String((value >> 8) & 255)}, ${String(value & 255)}, 0.16)`;
 }
 
 const styles = StyleSheet.create({

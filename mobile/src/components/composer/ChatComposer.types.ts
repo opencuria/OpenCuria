@@ -15,7 +15,8 @@ export interface ComposerSkill {
 }
 export interface ComposerSettingsSummary {
   harness?: string;
-  mode?: "plan" | "build" | string;
+  /** "plan" or "build" for the built-in modes; engines may name others. */
+  mode?: string;
   model?: string;
   effort?: string;
 }
