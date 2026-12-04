@@ -35,12 +35,18 @@ export const HANDLE_SLOP = 16;
 /** Reports a touch on the transcript, in page coordinates. */
 export type SelectionTouch = (pageX: number, pageY: number) => void;
 /**
- * The prompt selected in place, if any. It ends its selection when the
- * transcript is touched elsewhere, as tapping beside selected text does.
+ * The prompt selected in place, if any, listens to touches on the
+ * transcript: it ends its selection when the transcript is touched
+ * elsewhere, as tapping beside selected text does.
  */
-export const PromptSelectionContext = React.createContext<{
-  current: SelectionTouch | null;
-}>({ current: null });
+export interface PromptSelection {
+  /** Starts listening; the returned function stops it. */
+  listen: (touch: SelectionTouch) => () => void;
+}
+
+export const PromptSelectionContext = React.createContext<PromptSelection>({
+  listen: () => () => undefined,
+});
 function formatData(value: Record<string, unknown>): string {
   try {
     return JSON.stringify(value, null, 2);

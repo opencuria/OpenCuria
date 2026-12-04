@@ -47,9 +47,33 @@ interface LexToken {
 /** Unterminated or fenced code keeps its mentions as typed. */
 const INLINE_CODE = /(`+)[\s\S]*?\1/g;
 
+/** marked's tokens, or `null` when it cannot lex the prompt. */
+function lexPrompt(markdown: string): LexToken[] | null {
+  try {
+    return marked.lexer(markdown);
+  } catch {
+    return null;
+  }
+}
+
+/** The runs of a paragraph that mentions something, else `null`. */
+function mentionParagraph(token: LexToken): PromptRun[] | null {
+  if (token.type !== "paragraph" || hasImage(token.tokens ?? [])) return null;
+  const runs = inlineRuns(token.tokens ?? [], {});
+  return runs.some((run) => run.kind === "mention") ? runs : null;
+}
+
+/** A token's source for native Markdown; prose gets its file links. */
+function markdownSource(token: LexToken, images: ComposerFileToken[]): string {
+  return token.type === "code" || token.type === "html"
+    ? (token.raw ?? "")
+    : linkMentions(token.raw ?? "", images);
+}
+
 /** Lay out a sent prompt: mention chips in paragraphs, Markdown elsewhere. */
 export function promptLayout(markdown: string): PromptLayout {
-  if (!markdown.includes("@")) return { blocks: plain(markdown), images: [] };
+  const tokens = markdown.includes("@") ? lexPrompt(markdown) : null;
+  if (!tokens) return { blocks: plain(markdown), images: [] };
   const blocks: PromptBlock[] = [];
   const images: ComposerFileToken[] = [];
   let pending = "";
@@ -57,27 +81,16 @@ export function promptLayout(markdown: string): PromptLayout {
     if (pending.trim()) blocks.push({ kind: "markdown", markdown: pending });
     pending = "";
   };
-  let tokens: LexToken[];
-  try {
-    tokens = marked.lexer(markdown);
-  } catch {
-    return { blocks: plain(markdown), images: [] };
-  }
   for (const token of tokens) {
-    if (token.type === "paragraph" && !hasImage(token.tokens ?? [])) {
-      const runs = inlineRuns(token.tokens ?? [], {});
-      if (runs.some((run) => run.kind === "mention")) {
-        flush();
-        blocks.push({ kind: "paragraph", runs });
-        for (const run of runs)
-          if (run.kind === "mention") addImage(images, run.token);
-        continue;
-      }
+    const runs = mentionParagraph(token);
+    if (!runs) {
+      pending += markdownSource(token, images);
+      continue;
     }
-    pending +=
-      token.type === "code" || token.type === "html"
-        ? (token.raw ?? "")
-        : linkMentions(token.raw ?? "", images);
+    flush();
+    blocks.push({ kind: "paragraph", runs });
+    for (const run of runs)
+      if (run.kind === "mention") addImage(images, run.token);
   }
   flush();
   return { blocks, images };
@@ -102,61 +115,56 @@ function addImage(images: ComposerFileToken[], token: ComposerToken): void {
     images.push(token);
 }
 
+/** Plain text with its mentions; a soft break reads as a space. */
+function textRuns(text: string, style: PromptRunStyle): PromptRun[] {
+  return parseComposerSegments(text.replace(/\n/g, " ")).map((segment) =>
+    segment.kind === "text"
+      ? { kind: "text", text: segment.text, ...style }
+      : { kind: "mention", token: segment },
+  );
+}
+
+type TokenRuns = (token: LexToken, style: PromptRunStyle) => PromptRun[];
+
+/** A wrapper token styles the runs inside it. */
+function wrapped(
+  restyle: (style: PromptRunStyle, token: LexToken) => PromptRunStyle,
+): TokenRuns {
+  return (token, style) =>
+    inlineRuns(token.tokens ?? [], restyle(style, token));
+}
+
+const textToken: TokenRuns = (token, style) =>
+  token.tokens?.length
+    ? inlineRuns(token.tokens, style)
+    : textRuns(token.text ?? "", style);
+
+/** The runs of each inline token type; others show their source. */
+const TOKEN_RUNS = new Map<string, TokenRuns>([
+  ["text", textToken],
+  ["escape", textToken],
+  ["strong", wrapped((style) => ({ ...style, strong: true }))],
+  ["em", wrapped((style) => ({ ...style, em: true }))],
+  ["del", wrapped((style) => ({ ...style, strike: true }))],
+  ["link", wrapped((style, token) => ({ ...style, href: token.href }))],
+  [
+    "codespan",
+    (token, style) => [
+      { kind: "text", text: token.text ?? "", ...style, code: true },
+    ],
+  ],
+  ["br", (_token, style) => [{ kind: "text", text: "\n", ...style }]],
+]);
+
+function tokenRuns(token: LexToken, style: PromptRunStyle): PromptRun[] {
+  const runs = TOKEN_RUNS.get(token.type ?? "");
+  return runs
+    ? runs(token, style)
+    : [{ kind: "text", text: token.raw ?? "", ...style }];
+}
+
 function inlineRuns(tokens: LexToken[], style: PromptRunStyle): PromptRun[] {
-  const runs: PromptRun[] = [];
-  for (const token of tokens) {
-    switch (token.type) {
-      case "text":
-      case "escape":
-        if (token.tokens?.length) {
-          runs.push(...inlineRuns(token.tokens, style));
-          break;
-        }
-        // A soft break reads as a space, as in native Markdown.
-        for (const segment of parseComposerSegments(
-          (token.text ?? "").replace(/\n/g, " "),
-        )) {
-          runs.push(
-            segment.kind === "text"
-              ? { kind: "text", text: segment.text, ...style }
-              : { kind: "mention", token: segment },
-          );
-        }
-        break;
-      case "strong":
-        runs.push(
-          ...inlineRuns(token.tokens ?? [], { ...style, strong: true }),
-        );
-        break;
-      case "em":
-        runs.push(...inlineRuns(token.tokens ?? [], { ...style, em: true }));
-        break;
-      case "del":
-        runs.push(
-          ...inlineRuns(token.tokens ?? [], { ...style, strike: true }),
-        );
-        break;
-      case "link":
-        runs.push(
-          ...inlineRuns(token.tokens ?? [], { ...style, href: token.href }),
-        );
-        break;
-      case "codespan":
-        runs.push({
-          kind: "text",
-          text: token.text ?? "",
-          ...style,
-          code: true,
-        });
-        break;
-      case "br":
-        runs.push({ kind: "text", text: "\n", ...style });
-        break;
-      default:
-        runs.push({ kind: "text", text: token.raw ?? "", ...style });
-    }
-  }
-  return runs;
+  return tokens.flatMap((token) => tokenRuns(token, style));
 }
 
 /** File mentions in native Markdown become links that open the file. */

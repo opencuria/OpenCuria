@@ -25,7 +25,6 @@ import {
   HANDLE_SLOP,
   MENU_DISMISS_MS,
   PromptSelectionContext,
-  SelectionTouch,
   USER_BUBBLE_RADIUS,
   USER_BUBBLE_SHARE,
   styles,
@@ -86,18 +85,87 @@ export function UserMessageContent({
   );
 }
 
+/** Whether a page point lies on a frame or within reach of its handles. */
+function nearFrame(
+  point: { x: number; y: number },
+  frame: { left: number; top: number; width: number; height: number },
+): boolean {
+  return (
+    point.x >= frame.left - HANDLE_SLOP &&
+    point.x <= frame.left + frame.width + HANDLE_SLOP &&
+    point.y >= frame.top - HANDLE_SLOP &&
+    point.y <= frame.top + frame.height + HANDLE_SLOP
+  );
+}
+
 /**
- * A sent prompt's bubble. Holding it lifts it with a haptic tick and opens
- * its actions under the time it was sent, as in native messengers.
+ * The prompt's text selected in place: it ends when the transcript is
+ * touched beside the bubble or the keyboard comes up.
  */
-export function PromptBubble({
-  messageId,
-  text,
-  sentAt,
-  onCopy,
-  onEdit,
-  children,
-}: React.PropsWithChildren<{
+function useInPlaceSelection(bubble: React.RefObject<View | null>) {
+  const [selecting, setSelecting] = useState(false);
+  const selection = useContext(PromptSelectionContext);
+  useEffect(() => {
+    if (!selecting) return;
+    const end = () => {
+      setSelecting(false);
+    };
+    // `measure` reports x, y, width, height, then the page offset.
+    const stop = selection.listen((x, y) => {
+      bubble.current?.measure((...frame: number[]) => {
+        const [, , width = 0, height = 0, left = 0, top = 0] = frame;
+        if (!nearFrame({ x, y }, { left, top, width, height })) end();
+      });
+    });
+    const keyboard = Keyboard.addListener("keyboardWillShow", end);
+    return () => {
+      keyboard.remove();
+      stop();
+    };
+  }, [selection, selecting, bubble]);
+  return { selecting, setSelecting };
+}
+
+/** Runs a menu action once the iOS menu is gone; cleared on unmount. */
+function useAfterMenu() {
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
+  return (run: () => void) => {
+    timer.current = setTimeout(run, MENU_DISMISS_MS);
+  };
+}
+
+/** Copy, Edit (when allowed), Select text (iOS only) and Share. */
+function promptActions(hasText: boolean, editable: boolean) {
+  return [
+    { id: "copy", title: "Copy", symbol: "doc.on.doc", disabled: !hasText },
+    ...(editable ? [{ id: "edit", title: "Edit", symbol: "pencil" }] : []),
+    // Android cannot select a text view's text for the user.
+    ...(Platform.OS === "ios"
+      ? [
+          {
+            id: "select",
+            title: "Select text",
+            symbol: "selection.pin.in.out",
+            disabled: !hasText,
+          },
+        ]
+      : []),
+    {
+      id: "share",
+      title: "Share",
+      symbol: "square.and.arrow.up",
+      disabled: !hasText,
+    },
+  ];
+}
+
+interface PromptBubbleProps {
   messageId: string;
   /** The prompt as sent: copied, shared and offered for selection. */
   text: string | null;
@@ -105,61 +173,48 @@ export function PromptBubble({
   onCopy: () => void;
   /** Hidden when undefined. */
   onEdit?: (() => void) | undefined;
-}>): React.JSX.Element {
+}
+
+/** The bubble's menu actions; editing and selecting wait for the menu. */
+function useMenuSelect(
+  { text, onCopy, onEdit }: PromptBubbleProps,
+  startSelecting: () => void,
+) {
+  const afterMenu = useAfterMenu();
+  return (action: string) => {
+    if (action === "copy") onCopy();
+    else if (action === "edit") {
+      // The composer only takes focus once the iOS menu is gone.
+      if (Platform.OS === "ios") afterMenu(() => onEdit?.());
+      else onEdit?.();
+    } else if (action === "select")
+      // The text view only keeps its selection once the menu is gone.
+      afterMenu(startSelecting);
+    else if (action === "share" && text)
+      void Share.share({ message: text }).catch(() => undefined);
+  };
+}
+
+/**
+ * A sent prompt's bubble. Holding it lifts it with a haptic tick and opens
+ * its actions under the time it was sent, as in native messengers.
+ */
+export function PromptBubble(
+  props: React.PropsWithChildren<PromptBubbleProps>,
+): React.JSX.Element {
+  const { messageId, text, sentAt, onEdit, children } = props;
   const { theme } = useTheme();
   const window = useWindowDimensions();
   // iOS hosts the bubble at its own size, so its width cap is in points:
   // first the window less the transcript padding, then its measured row.
   const [rowWidth, setRowWidth] = useState(() => window.width - 32);
-  const [selecting, setSelecting] = useState(false);
+  const [bubbleWidth, setBubbleWidth] = useState<number | undefined>();
   const bubble = useRef<View>(null);
-  const bubbleWidth = useRef<number | undefined>(undefined);
-  const selectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const activeSelection = useContext(PromptSelectionContext);
+  const { selecting, setSelecting } = useInPlaceSelection(bubble);
+  const select = useMenuSelect(props, () => {
+    setSelecting(true);
+  });
   const shown = useMemo(() => (text ? composerDisplay(text).text : ""), [text]);
-  useEffect(
-    () => () => {
-      if (selectTimer.current) clearTimeout(selectTimer.current);
-    },
-    [],
-  );
-  useEffect(() => {
-    if (!selecting) return;
-    const end = () => {
-      setSelecting(false);
-    };
-    const touchedAt: SelectionTouch = (x, y) => {
-      bubble.current?.measure((_x, _y, width, height, left, top) => {
-        const inside =
-          x >= left - HANDLE_SLOP &&
-          x <= left + width + HANDLE_SLOP &&
-          y >= top - HANDLE_SLOP &&
-          y <= top + height + HANDLE_SLOP;
-        if (!inside) end();
-      });
-    };
-    activeSelection.current = touchedAt;
-    const keyboard = Keyboard.addListener("keyboardWillShow", end);
-    return () => {
-      keyboard.remove();
-      if (activeSelection.current === touchedAt) activeSelection.current = null;
-    };
-  }, [activeSelection, selecting]);
-  const select = (action: string) => {
-    if (action === "copy") onCopy();
-    else if (action === "edit") {
-      // The composer only takes focus once the iOS menu is gone.
-      if (Platform.OS === "ios")
-        selectTimer.current = setTimeout(() => onEdit?.(), MENU_DISMISS_MS);
-      else onEdit?.();
-    } else if (action === "select") {
-      // The text view only keeps its selection once the menu is gone.
-      selectTimer.current = setTimeout(() => {
-        setSelecting(true);
-      }, MENU_DISMISS_MS);
-    } else if (action === "share" && text)
-      void Share.share({ message: text }).catch(() => undefined);
-  };
   const bubbleStyle = [
     styles.userBubble,
     {
@@ -167,6 +222,7 @@ export function PromptBubble({
       maxWidth: Math.floor(rowWidth * USER_BUBBLE_SHARE),
     },
   ];
+  const sentLabel = sentAt ? formatSendTime(sentAt) : "";
   return (
     <View
       style={styles.promptRow}
@@ -176,10 +232,7 @@ export function PromptBubble({
     >
       {selecting ? (
         // Out of the menu, so holding the text adjusts the selection.
-        <View
-          ref={bubble}
-          style={[bubbleStyle, { width: bubbleWidth.current }]}
-        >
+        <View ref={bubble} style={[bubbleStyle, { width: bubbleWidth }]}>
           <SelectedPrompt
             text={shown}
             onDeselect={() => {
@@ -190,37 +243,10 @@ export function PromptBubble({
         </View>
       ) : (
         <NativeContextMenu
-          label={(sentAt && formatSendTime(sentAt)) || "Your message"}
+          label={sentLabel || "Your message"}
           fitContent
           previewRadius={USER_BUBBLE_RADIUS}
-          actions={[
-            {
-              id: "copy",
-              title: "Copy",
-              symbol: "doc.on.doc",
-              disabled: !text,
-            },
-            ...(onEdit
-              ? [{ id: "edit", title: "Edit", symbol: "pencil" }]
-              : []),
-            // Android cannot select a text view's text for the user.
-            ...(Platform.OS === "ios"
-              ? [
-                  {
-                    id: "select",
-                    title: "Select text",
-                    symbol: "selection.pin.in.out",
-                    disabled: !text,
-                  },
-                ]
-              : []),
-            {
-              id: "share",
-              title: "Share",
-              symbol: "square.and.arrow.up",
-              disabled: !text,
-            },
-          ]}
+          actions={promptActions(Boolean(text), Boolean(onEdit))}
           onSelect={select}
         >
           {(showMenu) => (
@@ -230,7 +256,7 @@ export function PromptBubble({
               accessibilityLabel={`Your message: ${text ?? ""}`}
               onLongPress={showMenu}
               onLayout={(event) => {
-                bubbleWidth.current = event.nativeEvent.layout.width;
+                setBubbleWidth(event.nativeEvent.layout.width);
               }}
               style={bubbleStyle}
             >

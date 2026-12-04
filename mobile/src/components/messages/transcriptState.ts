@@ -18,7 +18,7 @@ import {
   type EndPullScrollHandlers,
   type EndPullState,
 } from "../EndPull";
-import type { SelectionTouch } from "./transcriptShared";
+import type { PromptSelection, SelectionTouch } from "./transcriptShared";
 
 /** Ids of the rows on screen; only they load their media. */
 export function useVisibleMessages() {
@@ -154,9 +154,20 @@ export function useTodoAnchor(ordered: HarnessMessage[], todos: HarnessTodo[]) {
 
 /** Lets prompt rows learn where a touch on the transcript landed. */
 export function usePromptSelection() {
-  const promptSelection = useRef<SelectionTouch | null>(null);
+  const listener = useRef<SelectionTouch | null>(null);
+  const promptSelection = useMemo<PromptSelection>(
+    () => ({
+      listen: (touch) => {
+        listener.current = touch;
+        return () => {
+          if (listener.current === touch) listener.current = null;
+        };
+      },
+    }),
+    [],
+  );
   const touchTranscript = useCallback((event: GestureResponderEvent) => {
-    promptSelection.current?.(event.nativeEvent.pageX, event.nativeEvent.pageY);
+    listener.current?.(event.nativeEvent.pageX, event.nativeEvent.pageY);
   }, []);
   return { promptSelection, touchTranscript };
 }

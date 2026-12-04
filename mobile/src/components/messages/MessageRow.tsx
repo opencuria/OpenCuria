@@ -61,30 +61,63 @@ interface MessageRowProps {
   editing: boolean;
 }
 
-export const MessageRow = memo(function MessageRow({
-  message,
-  streaming,
-  disabled,
-  resolveMedia,
-  todos,
-  todoPartId,
-  editing,
-  onEdit,
-  onFork,
-  onCopy,
-  onOpenSubtask,
-  onRequestPartDetail,
-  onOpenFile,
-  mediaVisible,
-  mediaScopeKey,
-}: MessageRowProps): React.JSX.Element {
+/** Copying a message and forking from an answer; failures stay quiet. */
+function useMessageActions(
+  message: HarnessMessage,
+  copyText: string | null,
+  { onCopy, onFork }: Pick<MessageRowProps, "onCopy" | "onFork">,
+) {
+  const fork = useCallback(async () => {
+    try {
+      await onFork?.(message.id);
+    } catch {
+      /* Parent owns the fork workflow and its failure feedback. */
+    }
+  }, [message.id, onFork]);
+  const copy = useCallback(async () => {
+    if (!copyText) return;
+    try {
+      const Clipboard = await import("expo-clipboard");
+      await Clipboard.setStringAsync(copyText);
+      try {
+        await onCopy?.(message, copyText);
+      } catch {
+        /* Clipboard succeeded; parent callback is informational. */
+      }
+    } catch {
+      /* Clipboard can be unavailable on a platform. */
+    }
+  }, [copyText, message, onCopy]);
+  return { copy, fork };
+}
+
+/**
+ * Editing a prompt; a prompt already being edited is not offered again and
+ * a local echo has no server copy to edit yet.
+ */
+function editAction(
+  message: HarnessMessage,
+  {
+    editing,
+    disabled,
+    onEdit,
+  }: Pick<MessageRowProps, "editing" | "disabled" | "onEdit">,
+): (() => void) | undefined {
+  const editable =
+    message.role === "user" &&
+    !editing &&
+    !disabled &&
+    !message.id.startsWith("local-user-");
+  if (!editable || !onEdit) return undefined;
+  return () => {
+    onEdit(message);
+  };
+}
+
+/** The answer's blocks, the to-do card, the thinking cursor and sent apps. */
+function AnswerBody(props: MessageRowProps): React.JSX.Element {
+  const { message, streaming, todos, todoPartId } = props;
   const { theme } = useTheme();
-  const [actionsOpen, setActionsOpen] = useState(false);
-  const isUser = message.role === "user";
-  const prompt = useMemo(
-    () => (isUser ? promptLayout(message.content) : null),
-    [isUser, message.content],
-  );
   const showTodos = Boolean(todos?.length);
   const blocks = useMemo(
     () =>
@@ -101,112 +134,220 @@ export const MessageRow = memo(function MessageRow({
   );
   // Apps the agent sent show below the message, not where it sent them.
   const apps = useMemo(
-    () => (isUser ? [] : messagePublishedApps(message.parts)),
-    [isUser, message.parts],
+    () => messagePublishedApps(message.parts),
+    [message.parts],
   );
   const duration = elapsedMs(message.created_at, message.completed_at);
-  const elapsedLabel = duration === null ? "" : formatElapsed(duration);
-  const copyText = getMessageCopyText(message, streaming);
-  const forkMessage = useCallback(
-    async (messageId: string) => {
-      try {
-        await onFork?.(messageId);
-      } catch {
-        /* Parent owns the fork workflow and its failure feedback. */
-      }
-    },
-    [onFork],
-  );
-  const doCopy = useCallback(async () => {
-    if (!copyText) return;
-    try {
-      const Clipboard = await import("expo-clipboard");
-      await Clipboard.setStringAsync(copyText);
-      try {
-        await onCopy?.(message, copyText);
-      } catch {
-        /* Clipboard succeeded; parent callback is informational. */
-      }
-    } catch {
-      /* Clipboard can be unavailable on a platform. */
-    }
-  }, [copyText, message, onCopy]);
-
-  // A prompt already being edited is not offered again; a local echo has no
-  // server copy to edit yet.
-  const editPrompt =
-    isUser &&
-    !editing &&
-    !disabled &&
-    !message.id.startsWith("local-user-") &&
-    onEdit
-      ? () => {
-          onEdit(message);
-        }
-      : undefined;
-
   return (
-    <MessageFrame message={message}>
-      {isUser ? (
-        <PromptBubble
-          messageId={message.id}
-          text={copyText}
-          sentAt={message.created_at}
-          onCopy={() => {
-            void doCopy();
-          }}
-          onEdit={editPrompt}
+    <View style={styles.assistantBody}>
+      {blocks.map((block, index) => (
+        <BlockView
+          key={blockKey(block, index)}
+          block={block}
+          elapsedLabel={duration === null ? "" : formatElapsed(duration)}
+          streaming={streaming}
+          todos={todos}
+          mediaVisible={props.mediaVisible}
+          mediaScopeKey={props.mediaScopeKey}
+          resolveMedia={props.resolveMedia}
+          onOpenFile={props.onOpenFile}
+          onOpenSubtask={props.onOpenSubtask}
+          onRequestPartDetail={props.onRequestPartDetail}
+        />
+      ))}
+      {todos?.length && todoPartId === null ? <TodoCard todos={todos} /> : null}
+      {streaming ? (
+        <View
+          accessibilityLabel="OpenCuria is responding"
+          style={styles.streamingCursor}
         >
-          <UserMessageContent
-            markdown={message.content}
-            layout={prompt ?? undefined}
-            mediaScopeKey={mediaScopeKey}
-            mediaVisible={mediaVisible}
-            resolveMedia={resolveMedia}
-            onOpenFile={onOpenFile}
-            selectable={false}
-            testID={`chat-message-markdown-${message.id}`}
+          <View
+            style={[styles.cursorBar, { backgroundColor: theme.mutedText }]}
           />
-        </PromptBubble>
-      ) : (
-        <View style={styles.assistantBody}>
-          {blocks.map((block, index) => (
-            <BlockView
-              key={blockKey(block, index)}
-              block={block}
-              elapsedLabel={elapsedLabel}
-              streaming={streaming}
-              todos={todos}
-              mediaVisible={mediaVisible}
-              mediaScopeKey={mediaScopeKey}
-              resolveMedia={resolveMedia}
-              onOpenFile={onOpenFile}
-              onOpenSubtask={onOpenSubtask}
-              onRequestPartDetail={onRequestPartDetail}
-            />
-          ))}
-          {todos?.length && todoPartId === null ? (
-            <TodoCard todos={todos} />
-          ) : null}
-          {streaming ? (
-            <View
-              accessibilityLabel="OpenCuria is responding"
-              style={styles.streamingCursor}
-            >
-              <View
-                style={[styles.cursorBar, { backgroundColor: theme.mutedText }]}
-              />
-              <Text style={{ color: theme.mutedText, fontSize: 13 }}>
-                Thinking
-              </Text>
-            </View>
-          ) : null}
-          {apps.map((app) => (
-            <PublishedAppBlock key={app.appId} app={app} />
-          ))}
+          <Text style={{ color: theme.mutedText, fontSize: 13 }}>Thinking</Text>
         </View>
-      )}
-      {isUser && prompt?.images.length ? (
+      ) : null}
+      {apps.map((app) => (
+        <PublishedAppBlock key={app.appId} app={app} />
+      ))}
+    </View>
+  );
+}
+
+function ActionIcon({ Icon }: { Icon: typeof Copy }): React.JSX.Element {
+  const { theme } = useTheme();
+  return <Icon size={ACTION_ICON} strokeWidth={1.8} color={theme.mutedText} />;
+}
+
+/** Copy, fork and details below a finished answer. */
+function AnswerActions({
+  messageId,
+  canCopy,
+  canFork,
+  onCopy,
+  onFork,
+  onDetails,
+}: {
+  messageId: string;
+  canCopy: boolean;
+  canFork: boolean;
+  onCopy: () => void;
+  onFork: () => void;
+  onDetails: () => void;
+}): React.JSX.Element {
+  return (
+    <View style={styles.messageActions}>
+      <IconButton
+        icon={<ActionIcon Icon={Copy} />}
+        symbol="doc.on.doc"
+        tone="quiet"
+        size={ACTION_SIZE}
+        label="Copy message"
+        onPress={onCopy}
+        disabled={!canCopy}
+        testID={`chat-copy-${messageId}`}
+      />
+      {canFork ? (
+        <IconButton
+          icon={<ActionIcon Icon={GitBranch} />}
+          symbol="arrow.triangle.branch"
+          tone="quiet"
+          size={ACTION_SIZE}
+          label="Fork conversation from this answer"
+          onPress={onFork}
+          testID={`chat-fork-${messageId}`}
+        />
+      ) : null}
+      <IconButton
+        icon={<ActionIcon Icon={EllipsisVertical} />}
+        symbol="info.circle"
+        tone="quiet"
+        size={ACTION_SIZE}
+        label="Message details"
+        onPress={onDetails}
+        testID={`chat-message-menu-${messageId}`}
+      />
+    </View>
+  );
+}
+
+/** Model, time and usage of a message. */
+function MessageFacts({ message }: { message: HarnessMessage }) {
+  const { theme } = useTheme();
+  const usage = formatMessageUsage(resolveMessageUsage(message));
+  return (
+    <>
+      {message.model ? (
+        <Text selectable style={{ color: theme.mutedText, fontSize: 14 }}>
+          {message.model}
+        </Text>
+      ) : null}
+      {message.created_at ? (
+        <Text style={{ color: theme.mutedText, fontSize: 13 }}>
+          {formatTime(message.created_at)}
+        </Text>
+      ) : null}
+      {usage ? (
+        <Text style={{ color: theme.subtleText, fontSize: 13 }}>{usage}</Text>
+      ) : null}
+    </>
+  );
+}
+
+/** The details sheet: copy, edit or fork, then the message's facts. */
+function MessageDetails({
+  message,
+  open,
+  onClose,
+  canCopy,
+  onCopy,
+  onEdit,
+  onFork,
+}: {
+  message: HarnessMessage;
+  open: boolean;
+  onClose: () => void;
+  canCopy: boolean;
+  onCopy: () => void;
+  onEdit: (() => void) | undefined;
+  onFork: (() => void) | undefined;
+}): React.JSX.Element {
+  const isUser = message.role === "user";
+  const then = (action: () => void) => () => {
+    onClose();
+    action();
+  };
+  return (
+    <NativeModal
+      visible={open}
+      onClose={onClose}
+      title={isUser ? "Message" : "OpenCuria"}
+      testID={`chat-message-actions-${message.id}`}
+    >
+      <Button
+        title="Copy message"
+        symbol="doc.on.doc"
+        variant="ghost"
+        disabled={!canCopy}
+        onPress={then(onCopy)}
+        testID={isUser ? `chat-copy-${message.id}` : undefined}
+      />
+      {onEdit ? (
+        <Button
+          symbol="pencil"
+          title="Edit and run again"
+          variant="ghost"
+          onPress={then(onEdit)}
+          testID={`chat-edit-action-${message.id}`}
+        />
+      ) : null}
+      {onFork ? (
+        <Button
+          symbol="arrow.triangle.branch"
+          title="Fork conversation from this answer"
+          variant="ghost"
+          onPress={then(onFork)}
+        />
+      ) : null}
+      <MessageFacts message={message} />
+    </NativeModal>
+  );
+}
+
+/** A prompt: its bubble, its pictures below and the editing hint. */
+function PromptRow(
+  props: MessageRowProps & {
+    copyText: string | null;
+    copy: () => void;
+    onEditPrompt: (() => void) | undefined;
+  },
+): React.JSX.Element {
+  const { message, mediaScopeKey, mediaVisible, resolveMedia } = props;
+  const prompt = useMemo(
+    () => promptLayout(message.content),
+    [message.content],
+  );
+  return (
+    <>
+      <PromptBubble
+        messageId={message.id}
+        text={props.copyText}
+        sentAt={message.created_at}
+        onCopy={props.copy}
+        onEdit={props.onEditPrompt}
+      >
+        <UserMessageContent
+          markdown={message.content}
+          layout={prompt}
+          mediaScopeKey={mediaScopeKey}
+          mediaVisible={mediaVisible}
+          resolveMedia={resolveMedia}
+          onOpenFile={props.onOpenFile}
+          selectable={false}
+          testID={`chat-message-markdown-${message.id}`}
+        />
+      </PromptBubble>
+      {prompt.images.length ? (
         <PromptImages
           images={prompt.images}
           resolveMedia={resolveMedia}
@@ -215,130 +356,70 @@ export const MessageRow = memo(function MessageRow({
           testID={`chat-message-images-${message.id}`}
         />
       ) : null}
-      {editing ? (
-        <Text
-          style={[styles.editHint, { color: theme.mutedText }]}
-          testID={`chat-edit-hint-${message.id}`}
-        >
-          Editing this message restarts the chat from here.
-        </Text>
-      ) : null}
+    </>
+  );
+}
+
+function EditHint({ messageId }: { messageId: string }): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <Text
+      style={[styles.editHint, { color: theme.mutedText }]}
+      testID={`chat-edit-hint-${messageId}`}
+    >
+      Editing this message restarts the chat from here.
+    </Text>
+  );
+}
+
+export const MessageRow = memo(function MessageRow(
+  props: MessageRowProps,
+): React.JSX.Element {
+  const { message, streaming, disabled, editing, onFork } = props;
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const isUser = message.role === "user";
+  const copyText = getMessageCopyText(message, streaming);
+  const actions = useMessageActions(message, copyText, props);
+  const copy = () => void actions.copy();
+  const fork = () => void actions.fork();
+  const editPrompt = editAction(message, props);
+  const forkable = !isUser && !disabled && Boolean(onFork);
+  return (
+    <MessageFrame message={message}>
+      {isUser ? (
+        <PromptRow
+          {...props}
+          copyText={copyText}
+          copy={copy}
+          onEditPrompt={editPrompt}
+        />
+      ) : (
+        <AnswerBody {...props} />
+      )}
+      {editing ? <EditHint messageId={message.id} /> : null}
       {!isUser && !streaming ? (
-        <View style={styles.messageActions}>
-          <IconButton
-            icon={
-              <Copy
-                size={ACTION_ICON}
-                strokeWidth={1.8}
-                color={theme.mutedText}
-              />
-            }
-            symbol="doc.on.doc"
-            tone="quiet"
-            size={ACTION_SIZE}
-            label="Copy message"
-            onPress={() => {
-              void doCopy();
-            }}
-            disabled={!copyText}
-            testID={`chat-copy-${message.id}`}
-          />
-          {!disabled && onFork ? (
-            <IconButton
-              icon={
-                <GitBranch
-                  size={ACTION_ICON}
-                  strokeWidth={1.8}
-                  color={theme.mutedText}
-                />
-              }
-              symbol="arrow.triangle.branch"
-              tone="quiet"
-              size={ACTION_SIZE}
-              label="Fork conversation from this answer"
-              onPress={() => {
-                void forkMessage(message.id);
-              }}
-              testID={`chat-fork-${message.id}`}
-            />
-          ) : null}
-          <IconButton
-            icon={
-              <EllipsisVertical
-                size={ACTION_ICON}
-                strokeWidth={1.8}
-                color={theme.mutedText}
-              />
-            }
-            symbol="info.circle"
-            tone="quiet"
-            size={ACTION_SIZE}
-            label="Message details"
-            onPress={() => {
-              setActionsOpen(true);
-            }}
-            testID={`chat-message-menu-${message.id}`}
-          />
-        </View>
+        <AnswerActions
+          messageId={message.id}
+          canCopy={Boolean(copyText)}
+          canFork={forkable}
+          onCopy={copy}
+          onFork={fork}
+          onDetails={() => {
+            setActionsOpen(true);
+          }}
+        />
       ) : null}
-      <NativeModal
-        visible={actionsOpen}
+      <MessageDetails
+        message={message}
+        open={actionsOpen}
         onClose={() => {
           setActionsOpen(false);
         }}
-        title={isUser ? "Message" : "OpenCuria"}
-        testID={`chat-message-actions-${message.id}`}
-      >
-        <Button
-          title="Copy message"
-          symbol="doc.on.doc"
-          variant="ghost"
-          disabled={!copyText}
-          onPress={() => {
-            void doCopy();
-            setActionsOpen(false);
-          }}
-          testID={isUser ? `chat-copy-${message.id}` : undefined}
-        />
-        {editPrompt ? (
-          <Button
-            symbol="pencil"
-            title="Edit and run again"
-            variant="ghost"
-            onPress={() => {
-              setActionsOpen(false);
-              editPrompt();
-            }}
-            testID={`chat-edit-action-${message.id}`}
-          />
-        ) : null}
-        {!isUser && !disabled && !streaming && onFork ? (
-          <Button
-            symbol="arrow.triangle.branch"
-            title="Fork conversation from this answer"
-            variant="ghost"
-            onPress={() => {
-              setActionsOpen(false);
-              void forkMessage(message.id);
-            }}
-          />
-        ) : null}
-        {message.model ? (
-          <Text selectable style={{ color: theme.mutedText, fontSize: 14 }}>
-            {message.model}
-          </Text>
-        ) : null}
-        {message.created_at ? (
-          <Text style={{ color: theme.mutedText, fontSize: 13 }}>
-            {formatTime(message.created_at)}
-          </Text>
-        ) : null}
-        {formatMessageUsage(resolveMessageUsage(message)) ? (
-          <Text style={{ color: theme.subtleText, fontSize: 13 }}>
-            {formatMessageUsage(resolveMessageUsage(message))}
-          </Text>
-        ) : null}
-      </NativeModal>
+        canCopy={Boolean(copyText)}
+        onCopy={copy}
+        onEdit={editPrompt}
+        onFork={forkable && !streaming ? fork : undefined}
+      />
     </MessageFrame>
   );
 });

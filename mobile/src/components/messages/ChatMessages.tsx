@@ -52,8 +52,8 @@ import {
 } from "./transcriptState";
 import {
   PromptSelectionContext,
+  type PromptSelection,
   PublishedAppContext,
-  SelectionTouch,
   styles,
 } from "./transcriptShared";
 
@@ -220,7 +220,7 @@ function TranscriptContexts({
   openGallery: OpenMediaGallery;
   renderPublishedApp: RenderPublishedApp | undefined;
   listReady: boolean;
-  promptSelection: React.RefObject<SelectionTouch | null>;
+  promptSelection: PromptSelection;
   children: React.ReactNode;
 }): React.JSX.Element {
   return (
