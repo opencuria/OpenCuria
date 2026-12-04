@@ -69,32 +69,8 @@ export interface LoginStageProps {
   style?: StyleProp<ViewStyle>;
 }
 
-/**
- * The sign-in screen's hero: OpenCuria's cube amid a lattice of further cubes
- * (workspaces) on the app icon's ground. Purely decorative.
- */
-export function LoginStage({
-  server,
-  email,
-  password,
-  working,
-  insetTop = 0,
-  insetBottom = 0,
-  style,
-}: LoginStageProps): React.JSX.Element {
-  const window = useWindowDimensions();
-  const reduceMotion = useReducedMotion();
-  const width = window.width;
-  const height = Math.round(Math.max(window.height, window.width) * 0.8);
-  const unit = Math.min(4.6, Math.max(3.3, Math.min(width, 480) / 100));
-  const cx = width / 2;
-  const cy = height / 2;
-
-  const paths = useMemo(
-    () => stagePaths(width, height, unit),
-    [width, height, unit],
-  );
-
+/** The lattice assembles once, unless motion is reduced. */
+function useIntro(reduceMotion: boolean): SharedValue<number> {
   const intro = useSharedValue(reduceMotion ? 1 : 0);
   useEffect(() => {
     if (reduceMotion) return;
@@ -103,11 +79,11 @@ export function LoginStage({
       easing: Easing.out(Easing.cubic),
     });
   }, [intro, reduceMotion]);
+  return intro;
+}
 
-  const top = useLit(server, reduceMotion);
-  const left = useLit(email, reduceMotion);
-  const right = useLit(password, reduceMotion);
-
+/** While working, a clock runs the chase; `work` fades it in and out. */
+function useWorkClock(working: boolean, reduceMotion: boolean) {
   const work = useSharedValue(0);
   const clock = useSharedValue(0);
   useEffect(() => {
@@ -130,11 +106,15 @@ export function LoginStage({
     },
     [clock],
   );
+  return { work, clock };
+}
 
-  // The lattice shrinks around the mark when the form needs the room (the
-  // keyboard, an error, the server field) instead of cropping it.
+/**
+ * The lattice shrinks around the mark when the form needs the room (the
+ * keyboard, an error, the server field) instead of cropping it.
+ */
+function useRoomScale(markHeight: number, reduceMotion: boolean) {
   const room = useSharedValue(0);
-  const markHeight = MARK_HEIGHT * unit;
   const artStyle = useAnimatedStyle(() => ({
     transform: [
       {
@@ -149,8 +129,77 @@ export function LoginStage({
     room.value =
       room.value && !reduceMotion ? withTiming(next, { duration: 140 }) : next;
   };
+  return { artStyle, measureRoom };
+}
 
-  const lit = { top, left, right };
+/** The violet gradients of the mark and the fade into the ground. */
+function StageGradients({
+  cx,
+  cy,
+  radius,
+}: {
+  cx: number;
+  cy: number;
+  radius: number;
+}): React.JSX.Element {
+  return (
+    <Defs>
+      <LinearGradient id="oc-r" x1="0" y1="0" x2="0" y2="1">
+        <Stop offset="0" stopColor="#9A8DFF" />
+        <Stop offset="1" stopColor="#7464F2" />
+      </LinearGradient>
+      <LinearGradient id="oc-br" x1="0" y1="0" x2="1" y2="1">
+        <Stop offset="0" stopColor="#6A5BE8" />
+        <Stop offset="1" stopColor="#4C3FC4" />
+      </LinearGradient>
+      <RadialGradient
+        id="oc-fade"
+        gradientUnits="userSpaceOnUse"
+        cx={cx}
+        cy={cy}
+        r={radius}
+      >
+        <Stop offset="0" stopColor={STAGE_GROUND} stopOpacity={0} />
+        <Stop offset="0.3" stopColor={STAGE_GROUND} stopOpacity={0.05} />
+        <Stop offset="1" stopColor={STAGE_GROUND} stopOpacity={1} />
+      </RadialGradient>
+    </Defs>
+  );
+}
+
+/**
+ * The sign-in screen's hero: OpenCuria's cube amid a lattice of further cubes
+ * (workspaces) on the app icon's ground. Purely decorative.
+ */
+export function LoginStage({
+  server,
+  email,
+  password,
+  working,
+  insetTop = 0,
+  insetBottom = 0,
+  style,
+}: LoginStageProps): React.JSX.Element {
+  const window = useWindowDimensions();
+  const reduceMotion = useReducedMotion();
+  const width = window.width;
+  const height = Math.round(Math.max(window.height, window.width) * 0.8);
+  const unit = Math.min(4.6, Math.max(3.3, Math.min(width, 480) / 100));
+  const paths = useMemo(
+    () => stagePaths(width, height, unit),
+    [width, height, unit],
+  );
+  const intro = useIntro(reduceMotion);
+  const lit = {
+    top: useLit(server, reduceMotion),
+    left: useLit(email, reduceMotion),
+    right: useLit(password, reduceMotion),
+  };
+  const { work, clock } = useWorkClock(working, reduceMotion);
+  const { artStyle, measureRoom } = useRoomScale(
+    MARK_HEIGHT * unit,
+    reduceMotion,
+  );
   return (
     <View
       style={[styles.stage, style]}
@@ -166,31 +215,11 @@ export function LoginStage({
       >
         <Animated.View style={[{ width, height }, artStyle]}>
           <Svg width={width} height={height}>
-            <Defs>
-              <LinearGradient id="oc-r" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0" stopColor="#9A8DFF" />
-                <Stop offset="1" stopColor="#7464F2" />
-              </LinearGradient>
-              <LinearGradient id="oc-br" x1="0" y1="0" x2="1" y2="1">
-                <Stop offset="0" stopColor="#6A5BE8" />
-                <Stop offset="1" stopColor="#4C3FC4" />
-              </LinearGradient>
-              <RadialGradient
-                id="oc-fade"
-                gradientUnits="userSpaceOnUse"
-                cx={cx}
-                cy={cy}
-                r={width * 0.72}
-              >
-                <Stop offset="0" stopColor={STAGE_GROUND} stopOpacity={0} />
-                <Stop
-                  offset="0.3"
-                  stopColor={STAGE_GROUND}
-                  stopOpacity={0.05}
-                />
-                <Stop offset="1" stopColor={STAGE_GROUND} stopOpacity={1} />
-              </RadialGradient>
-            </Defs>
+            <StageGradients
+              cx={width / 2}
+              cy={height / 2}
+              radius={width * 0.72}
+            />
             {paths.rings.map((ring, index) => (
               <Ring
                 key={index}

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   LayoutAnimation,
   ScrollView,
@@ -43,32 +43,66 @@ const SHEET_RADIUS = 32;
 /** Room the stage keeps for the mark however much the form needs. */
 const STAGE_MIN_HEIGHT = 56;
 
-export function LoginScreen(): React.JSX.Element {
-  const { theme } = useTheme();
-  const insets = useSafeAreaInsets();
-  const reduceMotion = useReducedMotion();
-  const { login, error, clearError, booting } = useSession();
+type LoginForm = ReturnType<typeof useLoginForm>;
+
+/**
+ * The sign-in form. The server only needs attention while it is unset or
+ * rejected, so its field opens then.
+ */
+function useLoginForm(markAttempt: () => void) {
+  const { login, error, clearError } = useSession();
   const [serverUrl, setServerUrl] = useState(DEFAULT_SERVER_URL);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const server = tryNormalizeServerUrl(serverUrl);
-  // The server only needs attention while it is unset or rejected.
   const [serverOpen, setServerOpen] = useState(!server);
-  const emailRef = useRef<NativeTextFieldHandle>(null);
-  const passwordRef = useRef<NativeTextFieldHandle>(null);
-  const attempted = useRef(false);
-  const scroll = useRef<ScrollView>(null);
-  const keyboard = useReanimatedKeyboardAnimation();
+  if (error && !server && !serverOpen) setServerOpen(true);
+  const submit = async () => {
+    if (submitting) return;
+    setSubmitting(true);
+    clearError();
+    markAttempt();
+    try {
+      await login(serverUrl, email, password);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+  return {
+    serverUrl,
+    setServerUrl,
+    email,
+    setEmail,
+    password,
+    setPassword,
+    showPassword,
+    setShowPassword,
+    submitting,
+    server,
+    serverOpen,
+    toggleServer: () => {
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+      setServerOpen((open) => !open);
+    },
+    submit,
+  };
+}
+
+/**
+ * The fields close the content: on short screens the keyboard would cover
+ * the last ones, so they scroll fully into view above the action. A rejected
+ * sign-in shakes the fields, like a wrong passcode, and brings its reason
+ * into view.
+ */
+function useLoginFeedback(
+  scroll: React.RefObject<ScrollView | null>,
+  error: string | null,
+) {
+  const reduceMotion = useReducedMotion();
   const shake = useSharedValue(0);
-
-  useEffect(() => {
-    if (error && !server) setServerOpen(true);
-  }, [error, server]);
-
-  // The fields close the content: on short screens the keyboard would cover
-  // the last ones, so they scroll fully into view above the action.
+  const attempted = useRef(false);
   useEffect(() => {
     const shown = KeyboardEvents.addListener("keyboardDidShow", () =>
       scroll.current?.scrollToEnd({ animated: true }),
@@ -76,10 +110,7 @@ export function LoginScreen(): React.JSX.Element {
     return () => {
       shown.remove();
     };
-  }, []);
-
-  // A rejected sign-in shakes the fields, like a wrong passcode, and brings
-  // its reason into view above the keyboard.
+  }, [scroll]);
   useEffect(() => {
     if (!error || !attempted.current) return;
     attempted.current = false;
@@ -95,12 +126,161 @@ export function LoginScreen(): React.JSX.Element {
       withTiming(3, { duration: 60 }),
       withTiming(0, { duration: 50 }),
     );
-  }, [error, reduceMotion, shake]);
-
+  }, [error, reduceMotion, shake, scroll]);
   const fieldsStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: shake.value }],
   }));
-  // Above the home indicator at rest, close above the keyboard while typing.
+  const markAttempt = useCallback(() => {
+    attempted.current = true;
+  }, []);
+  return { fieldsStyle, markAttempt };
+}
+
+/** "to curia.example": shows or hides the server field. */
+function ServerToggle({ form }: { form: LoginForm }): React.JSX.Element {
+  const { theme } = useTheme();
+  const { server, serverOpen } = form;
+  const ServerIcon = server?.serverUrl.startsWith("http://") ? Wifi : Lock;
+  const Chevron = serverOpen ? ChevronUp : ChevronDown;
+  const serverLabel = server
+    ? describeServerUrl(server.serverUrl)
+    : "your server";
+  return (
+    <NativeAction
+      fitContent
+      onPress={form.toggleServer}
+      accessibilityLabel={`Server ${serverLabel}`}
+      accessibilityHint={
+        serverOpen ? "Hides the server field" : "Shows the server field"
+      }
+      testID="login-server-toggle"
+      style={styles.server}
+    >
+      <Text style={[styles.serverText, { color: theme.mutedText }]}>to</Text>
+      {server ? (
+        <ServerIcon size={15} strokeWidth={2.4} color={theme.mutedText} />
+      ) : null}
+      <Text
+        numberOfLines={1}
+        style={[
+          styles.serverText,
+          styles.host,
+          { color: server ? theme.text : theme.mutedText },
+        ]}
+      >
+        {serverLabel}
+      </Text>
+      <Chevron size={17} strokeWidth={2.4} color={theme.subtleText} />
+    </NativeAction>
+  );
+}
+
+/** Server (while open), email and password, one after the other. */
+function LoginFields({ form }: { form: LoginForm }): React.JSX.Element {
+  const { clearError } = useSession();
+  const emailRef = useRef<NativeTextFieldHandle>(null);
+  const passwordRef = useRef<NativeTextFieldHandle>(null);
+  const { showPassword } = form;
+  return (
+    <FieldGroup>
+      {form.serverOpen ? (
+        <NativeTextField
+          grouped
+          label="Server"
+          value={form.serverUrl}
+          onChangeText={form.setServerUrl}
+          onFocus={clearError}
+          keyboardType="url"
+          placeholder="https://curia.example"
+          testID="login-server"
+          returnKeyType="next"
+          onSubmitEditing={() => emailRef.current?.focus()}
+        />
+      ) : null}
+      <NativeTextField
+        grouped
+        ref={emailRef}
+        label="Email"
+        value={form.email}
+        onChangeText={form.setEmail}
+        onFocus={clearError}
+        keyboardType="email-address"
+        placeholder="you@example.com"
+        testID="login-email"
+        returnKeyType="next"
+        onSubmitEditing={() => passwordRef.current?.focus()}
+      />
+      <NativeTextField
+        grouped
+        ref={passwordRef}
+        label="Password"
+        value={form.password}
+        onChangeText={form.setPassword}
+        onFocus={clearError}
+        secureTextEntry={!showPassword}
+        testID="login-password"
+        returnKeyType="go"
+        onSubmitEditing={() => {
+          void form.submit();
+        }}
+        trailingAction={{
+          symbol: showPassword ? "eye.slash" : "eye",
+          label: showPassword ? "Hide password" : "Show password",
+          onPress: () => {
+            form.setShowPassword((visible) => !visible);
+          },
+          testID: "login-password-toggle",
+        }}
+      />
+    </FieldGroup>
+  );
+}
+
+/** The sheet below the stage: title, server, fields and why sign-in failed. */
+function LoginSheet({
+  form,
+  fieldsStyle,
+}: {
+  form: LoginForm;
+  fieldsStyle: ReturnType<typeof useAnimatedStyle>;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const { error } = useSession();
+  return (
+    <View style={[styles.sheet, { backgroundColor: theme.background }]}>
+      <View style={styles.column}>
+        <Text
+          accessibilityRole="header"
+          style={[styles.title, { color: theme.text }]}
+        >
+          Sign in
+        </Text>
+        {/* Completes the title: “Sign in to curia.example”. */}
+        <ServerToggle form={form} />
+        <View style={styles.form}>
+          <Animated.View style={fieldsStyle}>
+            <LoginFields form={form} />
+          </Animated.View>
+          {form.serverOpen ? (
+            <Text style={[styles.note, { color: theme.mutedText }]}>
+              Use http:// only inside your local network.
+            </Text>
+          ) : null}
+          {error ? (
+            <Banner tone="error" message={error} testID="login-error" />
+          ) : null}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/** Sign in, above the home indicator at rest and the keyboard while typing. */
+function LoginFooter({ form }: { form: LoginForm }): React.JSX.Element {
+  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  const { booting } = useSession();
+  const keyboard = useReanimatedKeyboardAnimation();
   const footerStyle = useAnimatedStyle(() => ({
     paddingBottom: interpolate(
       keyboard.progress.value,
@@ -108,31 +288,41 @@ export function LoginScreen(): React.JSX.Element {
       [insets.bottom + 16, 12],
     ),
   }));
+  return (
+    <Animated.View
+      style={[
+        styles.footer,
+        footerStyle,
+        { backgroundColor: theme.background },
+      ]}
+    >
+      <View style={styles.column}>
+        <Button
+          title="Sign in"
+          variant="primary"
+          shape="capsule"
+          onPress={() => {
+            void form.submit();
+          }}
+          busy={form.submitting || booting}
+          disabled={
+            !form.serverUrl.trim() || !form.email.trim() || !form.password
+          }
+          style={styles.submit}
+          testID="login-submit"
+        />
+      </View>
+    </Animated.View>
+  );
+}
 
-  const toggleServer = () => {
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    setServerOpen((open) => !open);
-  };
-
-  const submit = async () => {
-    if (submitting) return;
-    setSubmitting(true);
-    clearError();
-    attempted.current = true;
-    try {
-      await login(serverUrl, email, password);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const local = server?.serverUrl.startsWith("http://") ?? false;
-  const ServerIcon = local ? Wifi : Lock;
-  const Chevron = serverOpen ? ChevronUp : ChevronDown;
-  const serverLabel = server
-    ? describeServerUrl(server.serverUrl)
-    : "your server";
-
+export function LoginScreen(): React.JSX.Element {
+  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  const { error, booting } = useSession();
+  const scroll = useRef<ScrollView>(null);
+  const { fieldsStyle, markAttempt } = useLoginFeedback(scroll, error);
+  const form = useLoginForm(markAttempt);
   return (
     <View style={[styles.root, { backgroundColor: theme.background }]}>
       {/* The stage stays dark in both appearances. */}
@@ -150,10 +340,10 @@ export function LoginScreen(): React.JSX.Element {
           {/* Pulled past the top, the stage continues instead of the canvas. */}
           <View style={styles.stageBleed} />
           <LoginStage
-            server={Boolean(server)}
-            email={Boolean(email.trim())}
-            password={Boolean(password)}
-            working={submitting || booting}
+            server={Boolean(form.server)}
+            email={Boolean(form.email.trim())}
+            password={Boolean(form.password)}
+            working={form.submitting || booting}
             insetTop={insets.top}
             insetBottom={SHEET_RADIUS}
             style={[
@@ -161,139 +351,9 @@ export function LoginScreen(): React.JSX.Element {
               { minHeight: insets.top + SHEET_RADIUS + STAGE_MIN_HEIGHT },
             ]}
           />
-          <View style={[styles.sheet, { backgroundColor: theme.background }]}>
-            <View style={styles.column}>
-              <Text
-                accessibilityRole="header"
-                style={[styles.title, { color: theme.text }]}
-              >
-                Sign in
-              </Text>
-              {/* Completes the title: “Sign in to curia.example”. */}
-              <NativeAction
-                fitContent
-                onPress={toggleServer}
-                accessibilityLabel={`Server ${serverLabel}`}
-                accessibilityHint={
-                  serverOpen
-                    ? "Hides the server field"
-                    : "Shows the server field"
-                }
-                testID="login-server-toggle"
-                style={styles.server}
-              >
-                <Text style={[styles.serverText, { color: theme.mutedText }]}>
-                  to
-                </Text>
-                {server ? (
-                  <ServerIcon
-                    size={15}
-                    strokeWidth={2.4}
-                    color={theme.mutedText}
-                  />
-                ) : null}
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.serverText,
-                    styles.host,
-                    { color: server ? theme.text : theme.mutedText },
-                  ]}
-                >
-                  {serverLabel}
-                </Text>
-                <Chevron size={17} strokeWidth={2.4} color={theme.subtleText} />
-              </NativeAction>
-
-              <View style={styles.form}>
-                <Animated.View style={fieldsStyle}>
-                  <FieldGroup>
-                    {serverOpen ? (
-                      <NativeTextField
-                        grouped
-                        label="Server"
-                        value={serverUrl}
-                        onChangeText={setServerUrl}
-                        onFocus={clearError}
-                        keyboardType="url"
-                        placeholder="https://curia.example"
-                        testID="login-server"
-                        returnKeyType="next"
-                        onSubmitEditing={() => emailRef.current?.focus()}
-                      />
-                    ) : null}
-                    <NativeTextField
-                      grouped
-                      ref={emailRef}
-                      label="Email"
-                      value={email}
-                      onChangeText={setEmail}
-                      onFocus={clearError}
-                      keyboardType="email-address"
-                      placeholder="you@example.com"
-                      testID="login-email"
-                      returnKeyType="next"
-                      onSubmitEditing={() => passwordRef.current?.focus()}
-                    />
-                    <NativeTextField
-                      grouped
-                      ref={passwordRef}
-                      label="Password"
-                      value={password}
-                      onChangeText={setPassword}
-                      onFocus={clearError}
-                      secureTextEntry={!showPassword}
-                      testID="login-password"
-                      returnKeyType="go"
-                      onSubmitEditing={() => {
-                        void submit();
-                      }}
-                      trailingAction={{
-                        symbol: showPassword ? "eye.slash" : "eye",
-                        label: showPassword ? "Hide password" : "Show password",
-                        onPress: () => {
-                          setShowPassword((visible) => !visible);
-                        },
-                        testID: "login-password-toggle",
-                      }}
-                    />
-                  </FieldGroup>
-                </Animated.View>
-                {serverOpen ? (
-                  <Text style={[styles.note, { color: theme.mutedText }]}>
-                    Use http:// only inside your local network.
-                  </Text>
-                ) : null}
-                {error ? (
-                  <Banner tone="error" message={error} testID="login-error" />
-                ) : null}
-              </View>
-            </View>
-          </View>
+          <LoginSheet form={form} fieldsStyle={fieldsStyle} />
         </ScrollView>
-
-        <Animated.View
-          style={[
-            styles.footer,
-            footerStyle,
-            { backgroundColor: theme.background },
-          ]}
-        >
-          <View style={styles.column}>
-            <Button
-              title="Sign in"
-              variant="primary"
-              shape="capsule"
-              onPress={() => {
-                void submit();
-              }}
-              busy={submitting || booting}
-              disabled={!serverUrl.trim() || !email.trim() || !password}
-              style={styles.submit}
-              testID="login-submit"
-            />
-          </View>
-        </Animated.View>
+        <LoginFooter form={form} />
       </KeyboardAvoidingView>
     </View>
   );
