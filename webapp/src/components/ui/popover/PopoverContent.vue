@@ -9,8 +9,20 @@ defineOptions({
   inheritAttrs: false,
 })
 
+// Only these reka-ui props are declared and typed; any other reaches the part as an attribute.
 const props = withDefaults(
-  defineProps<PopoverContentProps & { class?: HTMLAttributes['class'] }>(),
+  defineProps<
+    Pick<
+      PopoverContentProps,
+      | 'side'
+      | 'sideOffset'
+      | 'align'
+      | 'alignOffset'
+      | 'avoidCollisions'
+      | 'collisionPadding'
+      | 'disableOutsidePointerEvents'
+    > & { class?: HTMLAttributes['class'] }
+  >(),
   {
     class: undefined,
     align: 'center',

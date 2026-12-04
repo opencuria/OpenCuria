@@ -9,7 +9,12 @@ defineOptions({
   inheritAttrs: false,
 })
 
-const props = defineProps<ContextMenuContentProps & { class?: HTMLAttributes['class'] }>()
+// Only these reka-ui props are declared and typed; any other reaches the part as an attribute.
+const props = defineProps<
+  Pick<ContextMenuContentProps, 'alignOffset' | 'avoidCollisions' | 'collisionPadding'> & {
+    class?: HTMLAttributes['class']
+  }
+>()
 const emits = defineEmits<ContextMenuContentEmits>()
 
 const delegatedProps = reactiveOmit(props, 'class')

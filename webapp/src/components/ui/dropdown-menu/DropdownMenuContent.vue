@@ -9,8 +9,14 @@ defineOptions({
   inheritAttrs: false,
 })
 
+// Only these reka-ui props are declared and typed; any other reaches the part as an attribute.
 const props = withDefaults(
-  defineProps<DropdownMenuContentProps & { class?: HTMLAttributes['class'] }>(),
+  defineProps<
+    Pick<
+      DropdownMenuContentProps,
+      'side' | 'sideOffset' | 'align' | 'alignOffset' | 'avoidCollisions' | 'collisionPadding'
+    > & { class?: HTMLAttributes['class'] }
+  >(),
   {
     class: undefined,
     align: 'start',

@@ -5,9 +5,10 @@ import { reactiveOmit } from '@vueuse/core'
 import { SwitchRoot, SwitchThumb, useForwardPropsEmits } from 'reka-ui'
 import { cn, definedProps } from '@/lib/utils'
 
+// as/asChild are not declared: the switch renders its own button around the thumb.
 const props = withDefaults(
   defineProps<
-    SwitchRootProps & {
+    Omit<SwitchRootProps, 'as' | 'asChild'> & {
       class?: HTMLAttributes['class']
       size?: 'default' | 'sm'
     }

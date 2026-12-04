@@ -9,8 +9,14 @@ defineOptions({
   inheritAttrs: false,
 })
 
+// Only these reka-ui props are declared and typed; any other reaches the part as an attribute.
 const props = withDefaults(
-  defineProps<TooltipContentProps & { class?: HTMLAttributes['class'] }>(),
+  defineProps<
+    Pick<
+      TooltipContentProps,
+      'side' | 'sideOffset' | 'align' | 'alignOffset' | 'avoidCollisions' | 'collisionPadding'
+    > & { class?: HTMLAttributes['class'] }
+  >(),
   {
     class: undefined,
     sideOffset: 0,

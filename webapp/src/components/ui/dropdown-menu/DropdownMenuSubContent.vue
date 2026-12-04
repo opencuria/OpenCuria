@@ -5,7 +5,13 @@ import { reactiveOmit } from '@vueuse/core'
 import { DropdownMenuSubContent, useForwardPropsEmits } from 'reka-ui'
 import { cn, definedProps } from '@/lib/utils'
 
-const props = defineProps<DropdownMenuSubContentProps & { class?: HTMLAttributes['class'] }>()
+// Only these reka-ui props are declared and typed; any other reaches the part as an attribute.
+const props = defineProps<
+  Pick<
+    DropdownMenuSubContentProps,
+    'sideOffset' | 'alignOffset' | 'avoidCollisions' | 'collisionPadding'
+  > & { class?: HTMLAttributes['class'] }
+>()
 const emits = defineEmits<DropdownMenuSubContentEmits>()
 
 const delegatedProps = reactiveOmit(props, 'class')
