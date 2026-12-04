@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-from types import SimpleNamespace
 
 import pytest
 from socketio import packet
@@ -19,6 +18,7 @@ from src.interfaces.websocket.connection import (
 from src.service import WorkspaceService
 from src.services.files import FILE_READ_ABSOLUTE_MAX_SIZE
 from src.services.harness_exec import HARNESS_STREAM_LIMIT
+from tests.support.runtime import FakeRuntime
 
 
 def _frame_bytes(data: object, event: str = "event") -> int:
@@ -31,7 +31,7 @@ def test_runner_client_uses_the_shared_limit_both_ways(tmp_path) -> None:
     """Inbound aiohttp limit and outbound packet guard share one value."""
     assert SOCKETIO_MAX_FRAME_BYTES == 16 * 1024 * 1024
     settings = RunnerSettings(state_dir=str(tmp_path))
-    service = WorkspaceService(SimpleNamespace(), settings)
+    service = WorkspaceService(FakeRuntime(), settings)
     sio = RunnerApplication(service, settings).interface._sio
     assert sio.packet_class is BoundedPacket
     options = sio.eio.websocket_extra_options

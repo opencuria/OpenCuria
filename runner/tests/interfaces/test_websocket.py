@@ -51,7 +51,7 @@ async def test_observation_leaves_credential_evidence_to_the_service(
     order: list[str] = []
     heartbeat = asyncio.Event()
 
-    async def statuses() -> list[dict]:
+    async def statuses() -> list[dict[str, object]]:
         order.append("heartbeat")
         heartbeat.set()
         return []
@@ -133,7 +133,7 @@ class WebSocketCloneWorkspaceTests(unittest.IsolatedAsyncioTestCase):
 
         task_id = "clone-task-1"
         workspace_id = uuid.uuid4()
-        payload = {
+        payload: dict[str, object] = {
             "task_id": task_id,
             "workspace_id": str(workspace_id),
             "image_ref": str(uuid.uuid4()),
@@ -153,7 +153,7 @@ class WebSocketCloneWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         )
         await handler(payload)
 
-        packet = interface._operations.emit.await_args.args
+        packet = interface._operations.emit.await_args_list[-1].args
         assert packet[0] == "operation:result"
         assert packet[1]["event"] == "workspace:error"
         assert packet[1]["data"]["workspace_id"] == str(workspace_id)
@@ -187,7 +187,7 @@ class WebSocketCredentialInjectTests(unittest.IsolatedAsyncioTestCase):
         )
 
         assert result == {"ok": True, "credentials_present": True}
-        emitted = interface._operations.emit.await_args
+        emitted = interface._operations.emit.await_args_list[-1]
         assert emitted.args[0] == "operation:result"
         assert emitted.args[1]["event"] == "workspace:credentials_injected"
         assert emitted.args[1]["data"]["credentials_present"]

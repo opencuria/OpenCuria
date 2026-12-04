@@ -5,17 +5,20 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import uuid
+from collections.abc import AsyncGenerator
 from unittest.mock import AsyncMock
 
 import pytest
+from typing_extensions import override
 
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
-from src.runtime.base import PtyHandle
+from src.runtime.base import PtyHandle, PtyLaunch
 from src.service import WorkspaceService
 from src.services.sessions import terminals as terminals_module
 from src.services.sessions.terminals import TerminalManager
 from tests.support.interface import make_interface
+from tests.support.runtime import FakeRuntime, runtime_of
 
 
 class _Clock:
@@ -26,34 +29,42 @@ class _Clock:
         return self.now
 
 
-class _PtyRuntime:
+class _PtyRuntime(FakeRuntime):
     """Fake PTY runtime whose reads block until the PTY is closed."""
 
     def __init__(self) -> None:
-        self.events: list[tuple[str, object]] = []
+        self.events: list[tuple[str, PtyHandle]] = []
         self.output: asyncio.Queue[bytes] = asyncio.Queue()
         self.written: list[bytes] = []
 
+    @override
     async def workspace_exists(self, instance_id: str) -> bool:
         return True
 
-    async def exec_pty(self, instance_id: str, **kwargs) -> PtyHandle:
+    @override
+    async def exec_pty(
+        self, instance_id: str, launch: PtyLaunch | None = None
+    ) -> PtyHandle:
         handle = PtyHandle(instance_id=instance_id, handle=object())
         self.events.append(("open", handle))
         return handle
 
+    @override
     async def pty_read(self, handle: PtyHandle, size: int = 4096) -> bytes:
         while not handle.closed:
             with contextlib.suppress(asyncio.TimeoutError):
                 return await asyncio.wait_for(self.output.get(), 0.01)
         return b""
 
+    @override
     async def pty_write(self, handle: PtyHandle, data: bytes) -> None:
         self.written.append(data)
 
+    @override
     async def pty_resize(self, handle: PtyHandle, cols: int, rows: int) -> None:
         return None
 
+    @override
     async def pty_close(self, handle: PtyHandle) -> None:
         handle.closed = True
         self.events.append(("close", handle))
@@ -63,7 +74,8 @@ def _manager(
     runtime: _PtyRuntime,
     clock: _Clock,
     *workspace_ids: uuid.UUID,
-    **limits,
+    idle_timeout: float = 3600,
+    max_per_workspace: int = 4,
 ) -> tuple[TerminalManager, list[tuple[str, uuid.UUID | None, str]]]:
     cache = {
         workspace_id: WorkspaceInfo(
@@ -74,9 +86,11 @@ def _manager(
     manager = TerminalManager(
         runtime,
         cache.__getitem__,
-        lambda _: runtime,
+        runtime_of(runtime),
         clock=clock,
-        **{"lease_timeout": 90, "idle_timeout": 3600, **limits},
+        lease_timeout=90,
+        idle_timeout=idle_timeout,
+        max_per_workspace=max_per_workspace,
     )
     closed: list[tuple[str, uuid.UUID | None, str]] = []
 
@@ -153,6 +167,7 @@ async def test_output_counts_as_use() -> None:
     await manager.expire_terminals()
 
     assert closed == []
+    assert isinstance(reader, AsyncGenerator)
     await reader.aclose()
 
 
@@ -241,7 +256,7 @@ def interface(tmp_path):
         task.cancel()
 
 
-def _emitted(interface, event: str) -> list[dict]:
+def _emitted(interface, event: str) -> list[dict[str, object]]:
     return [
         call.args[1]
         for call in interface._sio.emit.await_args_list
@@ -254,7 +269,9 @@ async def _start(interface, ws: uuid.UUID) -> str:
         {"task_id": "task", "workspace_id": str(ws)}
     )
     (started,) = _emitted(interface, "terminal:started")
-    return started["terminal_id"]
+    terminal_id = started["terminal_id"]
+    assert isinstance(terminal_id, str)
+    return terminal_id
 
 
 async def test_backend_close_stops_reader_and_reports_once(interface) -> None:
