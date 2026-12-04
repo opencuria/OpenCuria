@@ -17,6 +17,7 @@ from src.runtime.managed_process import (
 )
 from src.services.sessions.streams.manager import StreamManager
 from tests.support.streams import ManagedProcessRuntime, current_token
+from tests.support.waiting import eventually, eventually_in_thread
 
 
 @pytest.fixture(autouse=True)
@@ -184,8 +185,7 @@ async def test_close_joins_spawn_and_multiple_callers(tmp_path):
             owner=owner,
         )
     )
-    while not m._streams:
-        await asyncio.sleep(0.01)
+    await eventually(lambda: bool(m._streams))
     conn = next(iter(m._streams))
     a = asyncio.create_task(m.stream_close(conn))
     b = asyncio.create_task(m.stream_close(conn))
@@ -214,8 +214,7 @@ async def test_cancelled_spawn_remains_joinable(tmp_path):
             workspace, conn, ["sleep", "90"], workdir=GUEST_TMP, owner=owner
         )
     )
-    while conn not in m._streams:
-        await asyncio.sleep(0.01)
+    await eventually(lambda: conn in m._streams)
     start.cancel()
     with pytest.raises(asyncio.CancelledError):
         await start
@@ -435,11 +434,8 @@ async def test_supervisor_drops_stdin_while_descendant_lives(tmp_path):
     )
     identity = await published(path)
     assert await proc.stdout.readline() == b"ready\n"
-    for _ in range(100):
-        if not Path(f"/proc/{identity['pid']}/fd/0").exists():
-            break
-        await asyncio.sleep(0.01)
-    assert not Path(f"/proc/{identity['pid']}/fd/0").exists()
+    stdin = Path(f"/proc/{identity['pid']}/fd/0")
+    assert await eventually_in_thread(lambda: not stdin.exists(), timeout=1)
     assert proc.returncode is None
     await ManagedProcessRuntime().close_managed_process("instance", str(path))
     await proc.wait()

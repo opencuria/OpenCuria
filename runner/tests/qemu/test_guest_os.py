@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock
 import libvirt
 import pytest
 from asyncssh.constants import PTY_IUTF8
+from defusedxml.ElementTree import fromstring as parse_xml
 
 from src.runtime.base import PtyLaunch
 from src.runtime.diagnostics import (
@@ -56,7 +57,7 @@ def _xml(
     vcpus: int = 4,
     vdagent: bool = True,
 ) -> ET.Element:
-    return ET.fromstring(
+    return parse_xml(
         build_domain_xml(
             DomainSpec(
                 name="opencuria-workspace-ws",
@@ -96,7 +97,7 @@ def test_linux_definition_is_unchanged_by_the_strategy() -> None:
             serial_log="/ignored.log",
         )
     )
-    root = ET.fromstring(plain)
+    root = parse_xml(plain)
     assert root.find("./os/firmware") is None
     assert root.find(f"./metadata/{_NS}workspace/{_NS}guest-os") is None
     assert root.find("./devices/graphics") is None
@@ -206,7 +207,7 @@ async def test_windows_guests_follow_the_host_libvirt(
         GuestLaunch(guest_for(WINDOWS), tmp_path / "ws.qcow2", vcpus=2, memory_mb=4096),
     )
 
-    root = ET.fromstring(conn.defineXML.call_args.args[0])
+    root = parse_xml(conn.defineXML.call_args.args[0])
     channel = root.find("./devices/channel[@type='qemu-vdagent']")
     assert (channel is not None) is vdagent
     assert root.find("./devices/tpm/backend").get("type") == "emulator"
@@ -500,7 +501,7 @@ async def test_reconfigure_keeps_the_cpu_topology_in_sync(monkeypatch) -> None:
         "ws", qemu_vcpus=6, qemu_memory_mb=8192, qemu_disk_size_gb=64
     )
 
-    root = ET.fromstring(runtime._libvirt_conn.return_value.defineXML.call_args.args[0])
+    root = parse_xml(runtime._libvirt_conn.return_value.defineXML.call_args.args[0])
     assert root.find("./vcpu").text == "6"
     assert root.find("./cpu/topology").attrib == {
         "sockets": "1",

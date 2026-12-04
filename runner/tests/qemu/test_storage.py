@@ -375,7 +375,6 @@ def test_publication_hash_cache_invalidates_same_size_and_mtime(tmp_path, monkey
 
 async def test_cached_publication_foreign_overwrite_cannot_be_deleted(tmp_path):
     import json
-    import time
 
     r = make_runtime(tmp_path)
     target = r._snapshot_dir / "verified.qcow2"
@@ -392,7 +391,7 @@ async def test_cached_publication_foreign_overwrite_cannot_be_deleted(tmp_path):
     )
     assert (await r.inventory()).complete
     before = target.stat()
-    time.sleep(0.02)
+    await asyncio.sleep(0.02)
     # Same file length and mtime, different content; ctime must invalidate SHA.
     with target.open("r+b") as stream:
         stream.seek(-1, 2)

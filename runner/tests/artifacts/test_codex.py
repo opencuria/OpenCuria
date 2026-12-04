@@ -101,11 +101,11 @@ async def test_codex_guest_config_path_and_artifact_symlinks_rejected(
     guest.parent.mkdir()
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
-    guest.symlink_to(elsewhere, target_is_directory=True)
+    await asyncio.to_thread(guest.symlink_to, elsewhere, target_is_directory=True)
     with pytest.raises(ArtifactProvisionError):
         await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
     assert not list(elsewhere.iterdir())
-    guest.unlink()
+    await asyncio.to_thread(guest.unlink)
     result = await manager.ensure_runtime_artifact(
         uuid.uuid4(), "codex-agent", "0.166.0"
     )
@@ -263,7 +263,7 @@ def test_codex_rejects_wrong_layout_target_and_bombs(tmp_path, monkeypatch, chan
 async def test_real_codex_package_local_installer_contract(tmp_path):
     """Use all actual pinned release bytes, not a lone binary or mocked installer."""
     spec = codex.TARGETS[TARGET]
-    assert REAL_PACKAGE.stat().st_size == spec.size
+    assert (await asyncio.to_thread(REAL_PACKAGE.stat)).st_size == spec.size
     assert await asyncio.to_thread(codex.sha_file, REAL_PACKAGE) == spec.sha256
     runtime = LocalPackageRuntime()
     info = SimpleNamespace(instance_id="real-local-guest")
@@ -281,7 +281,7 @@ async def test_real_codex_package_local_installer_contract(tmp_path):
     result = await manager.ensure_runtime_artifact(
         uuid.uuid4(), "codex-agent", "0.166.0"
     )
-    assert Path(result["path"]).is_file()
+    assert await asyncio.to_thread(Path(result["path"]).is_file)
     installed = Path(result["path"]).parent.parent
     codex.verify_tree(
         installed, await asyncio.to_thread(codex.inspect_package, REAL_PACKAGE, TARGET)
@@ -344,7 +344,7 @@ async def test_real_codex_package_local_installer_contract(tmp_path):
             )
             await close.wait()
             await process.wait()
-    assert not home.exists()
+    assert not await asyncio.to_thread(home.exists)
     # Non-entrypoint bytes are part of the immutable artifact, too.
     helper = installed / "bin/codex-exec-server"
     helper.chmod(0o755)

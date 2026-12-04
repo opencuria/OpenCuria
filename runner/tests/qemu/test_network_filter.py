@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import ipaddress
-import xml.etree.ElementTree as ET
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from defusedxml.ElementTree import fromstring as parse_xml
 from pydantic import ValidationError
 
 from src.config import RunnerSettings, parse_allowed_networks
@@ -43,7 +43,7 @@ def _verdict(
 ) -> str:
     """Evaluate the guest-originated rules like ebtables: first match wins."""
     rules = sorted(
-        ET.fromstring(xml).findall("rule"), key=lambda rule: int(rule.get("priority"))
+        parse_xml(xml).findall("rule"), key=lambda rule: int(rule.get("priority"))
     )
     for rule in rules:
         assert rule.get("direction") == "out"
@@ -136,12 +136,12 @@ def test_workspace_bridges_leave_the_filter_unchanged() -> None:
 
 
 def test_filter_builds_on_clean_traffic_with_a_stable_identity() -> None:
-    root = ET.fromstring(workspace_filter_xml(POLICY))
+    root = parse_xml(workspace_filter_xml(POLICY))
     assert root.get("name") == WORKSPACE_FILTER
     assert (root.get("chain"), root.get("priority")) == ("ipv4-egress", "-690")
     assert [ref.get("filter") for ref in root.findall("filterref")] == ["clean-traffic"]
     other = workspace_filter_xml(EgressPolicy(host_addresses=()))
-    assert ET.fromstring(other).findtext("uuid") == root.findtext("uuid")
+    assert parse_xml(other).findtext("uuid") == root.findtext("uuid")
     assert {rule.get("action") for rule in root.findall("rule")} == {"return", "drop"}
     blocked = {
         (rule.find("ip").get("dstipaddr"), rule.find("ip").get("dstipmask"))
@@ -152,7 +152,7 @@ def test_filter_builds_on_clean_traffic_with_a_stable_identity() -> None:
 
 
 def test_guest_interface_references_the_filter_with_its_addresses() -> None:
-    root = ET.fromstring(
+    root = parse_xml(
         build_domain_xml(
             DomainSpec(
                 name="opencuria-workspace-1",
@@ -171,7 +171,7 @@ def test_guest_interface_references_the_filter_with_its_addresses() -> None:
     params = {p.get("name"): p.get("value") for p in ref.findall("parameter")}
     assert params == {"IP": NETWORK.address, "GATEWAY": NETWORK.gateway}
     hostile = interface_xml(GuestNetwork("a'b", "1.1.1.1", "2.2.2.2"))
-    assert ET.fromstring(hostile).find("source").get("network") == "a'b"
+    assert parse_xml(hostile).find("source").get("network") == "a'b"
 
 
 def test_allowed_networks_are_ipv4_cidrs_only() -> None:

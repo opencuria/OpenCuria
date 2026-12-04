@@ -20,6 +20,7 @@ from src.runtime.base import CommandOutputLimitError, ProcessHandle
 from src.runtime.managed_process import ProcessLaunch
 from src.runtime.qemu import ssh as qemu_ssh
 from src.runtime.qemu.runtime import QemuRuntime
+from tests.support.waiting import eventually
 
 # Preserve the real connector before the fixture patches only the runtime's
 # connect call to route it to the ephemeral server.
@@ -329,11 +330,7 @@ async def ssh_harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 async def _wait_until(predicate, *, timeout: float = 1.0) -> None:
-    async def poll() -> None:
-        while not predicate():
-            await asyncio.sleep(0.005)
-
-    await asyncio.wait_for(poll(), timeout=timeout)
+    await eventually(predicate, timeout=timeout, interval=0.005)
 
 
 async def _start_stream(runtime: QemuRuntime, marker: str) -> ProcessHandle:

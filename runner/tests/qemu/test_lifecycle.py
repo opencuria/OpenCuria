@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import libvirt
 import pytest
+from defusedxml.ElementTree import fromstring as parse_xml
 
 from src.runtime.base import WorkspaceConfig
 from src.runtime.diagnostics import OperationRejectedError
@@ -416,7 +417,7 @@ async def test_quiesce_interrupted_workspace_rejects_unverified_identity(
     )
     domain = r._get_domain(instance_id)
     original = domain.XMLDesc(0)
-    root = ET.fromstring(original)
+    root = parse_xml(original)
     if corruption == "metadata":
         node = root.find(
             "./metadata/{https://opencuria.dev/libvirt}workspace/{https://opencuria.dev/libvirt}workspace-id"

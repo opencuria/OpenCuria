@@ -4,13 +4,13 @@ import asyncio
 import contextlib
 import json
 import uuid
-import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import libvirt
 import pytest
+from defusedxml.ElementTree import fromstring as parse_xml
 from pydantic import ValidationError
 
 from src.config import RunnerSettings
@@ -40,7 +40,7 @@ async def test_parallel_builds_have_distinct_networks_and_inventory_stays_availa
         await asyncio.wait_for(entered.wait(), 10)
         assert len(set(instances)) == 2
         networks = [
-            ET.fromstring(
+            parse_xml(
                 r._libvirt_conn()
                 .networkLookupByName(r._workspace_network_name(instance_id))
                 .XMLDesc(0)
@@ -444,4 +444,4 @@ async def test_hanging_recipe_fails_cleans_guest_and_releases_build_slot(
     operation.side_effect = None
     r._settings.qemu_build_script_timeout = 5
     result = await asyncio.wait_for(build(r), timeout=10)
-    assert Path(result["image_path"]).exists()
+    assert await asyncio.to_thread(Path(result["image_path"]).exists)

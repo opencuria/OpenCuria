@@ -120,8 +120,9 @@ async def test_real_manager_guest_install_cache_and_tampering(tmp_path):
                 for member in archive:
                     assert "/" not in member.name
                     assert member.isfile()
-                    Path(directory, member.name).write_bytes(
-                        archive.extractfile(member).read()
+                    await asyncio.to_thread(
+                        Path(directory, member.name).write_bytes,
+                        archive.extractfile(member).read(),
                     )
 
     guest = Guest()
@@ -134,7 +135,7 @@ async def test_real_manager_guest_install_cache_and_tampering(tmp_path):
 
     async def download(url, size, digest, destination):
         source = Path(os.environ["CUA_TEST_NODE_ARCHIVE"])
-        assert source.stat().st_size == size
+        assert (await asyncio.to_thread(source.stat)).st_size == size
         assert package.sha_file(source) == digest
         shutil.copyfile(source, destination)
 
@@ -143,7 +144,7 @@ async def test_real_manager_guest_install_cache_and_tampering(tmp_path):
     result = await manager.ensure_runtime_artifact(
         workspace, "computer-use", package.VERSION
     )
-    assert Path(result["path"]).is_file()
+    assert await asyncio.to_thread(Path(result["path"]).is_file)
     assert (
         await manager.ensure_runtime_artifact(
             workspace, "computer-use", package.VERSION

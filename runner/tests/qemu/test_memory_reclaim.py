@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import libvirt
 import pytest
+from defusedxml.ElementTree import fromstring as parse_xml
 
 from src.runtime.qemu import lifecycle
 from src.runtime.qemu.host import DomainSpec, build_domain_xml
@@ -55,7 +55,7 @@ def runtime() -> tuple[QemuRuntime, MagicMock]:
 
 
 def test_new_domains_report_free_pages_without_reducing_guest_memory() -> None:
-    root = ET.fromstring(
+    root = parse_xml(
         build_domain_xml(
             DomainSpec(
                 name="opencuria-workspace-new",
@@ -122,7 +122,7 @@ async def test_reconfigure_preserves_reporting_while_applying_resources(
     )
 
     definition = instance._libvirt_conn.return_value.defineXML.call_args.args[0]
-    root = ET.fromstring(definition)
+    root = parse_xml(definition)
     assert root.find("./vcpu").text == "4"
     assert root.find("./memory").text == str(8192 * 1024)
     assert root.find("./currentMemory").text == str(8192 * 1024)

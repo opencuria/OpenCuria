@@ -119,7 +119,7 @@ async def test_helper_isolates_environment_preserves_stdin_and_closes_with_owner
     assert set(output["env"]) <= {"HOME", "PATH", "LC_CTYPE"}
     assert output["env"]["PATH"] == ISOLATED_AGENT_PATH
     home = Path(output["env"]["HOME"])
-    assert home.is_dir()
+    assert await asyncio.to_thread(home.is_dir)
     record = await case.manager.stream_record("helper")
     assert record["lease_id"] == case.owner["lease_id"]
     assert "ambient-private-value" not in str(case.runtime.last_argv)
@@ -128,7 +128,7 @@ async def test_helper_isolates_environment_preserves_stdin_and_closes_with_owner
     await case.leases.mark_closing(case.owner["lease_id"])
     assert await case.manager.close_owner_streams(case.owner["lease_id"])
     assert process.returncode is not None
-    assert not home.exists()
+    assert not await asyncio.to_thread(home.exists)
     assert (await case.manager.stream_record("helper"))["state"] == "closed"
 
 
@@ -255,6 +255,6 @@ async def test_guest_helper_rejects_poisoned_preamble(tmp_path: Path, key: str) 
     )
     assert proc.returncode == 125
     assert not marker.exists()
-    assert not home.exists()
+    assert not await asyncio.to_thread(home.exists)
     with pytest.raises(ValueError, match="empty environment"):
         isolated_agent_env_preamble({key: "poison"}, process_profile="helper")

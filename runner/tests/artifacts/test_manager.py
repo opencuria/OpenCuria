@@ -524,7 +524,7 @@ async def test_real_pinned_claude_binary_install_cache_and_corruption(
     """Run actual release bytes and guest installer through local runtime fakes."""
     source = Path(os.environ["CLAUDE_TEST_BINARY"])
     expected, size = artifacts.CLAUDE_PLATFORM_PINS["linux-x64"]
-    assert source.stat().st_size == size
+    assert (await asyncio.to_thread(source.stat)).st_size == size
     digest = await asyncio.to_thread(
         lambda: hashlib.file_digest(source.open("rb"), "sha256").hexdigest()
     )

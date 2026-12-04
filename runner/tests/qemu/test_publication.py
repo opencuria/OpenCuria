@@ -19,6 +19,8 @@ import pytest
 from src.runtime.base import WorkspaceConfig
 from tests.support.qemu import make_runtime, qcow
 
+RUNNER_ROOT = Path(__file__).resolve().parents[2]
+
 
 @pytest.mark.parametrize("failure", ["convert", "inspect"])
 async def test_failed_publication_cleans_owned_outputs_and_unblocks_inventory(
@@ -35,7 +37,9 @@ async def test_failed_publication_cleans_owned_outputs_and_unblocks_inventory(
     async def subprocess(*args, **kwargs):
         if args[:2] == ("qemu-img", failure):
             if failure == "convert":
-                Path(args[-1]).write_bytes(b"truncated conversion")
+                await asyncio.to_thread(
+                    Path(args[-1]).write_bytes, b"truncated conversion"
+                )
             return SimpleNamespace(
                 communicate=AsyncMock(return_value=(b"", b"injected failure")),
                 returncode=1,
@@ -412,7 +416,7 @@ asyncio.run(r._publish_image(Path({str(source)!r}), target, {{
         sys.executable,
         "-c",
         code,
-        cwd=str(Path(__file__).resolve().parents[2]),
+        cwd=str(RUNNER_ROOT),
         start_new_session=True,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,

@@ -187,7 +187,7 @@ async def test_codex_agent_owner_stream_minimal_env_private_stdin_and_cleanup(
     assert "ambient-secret" not in str(output)
     assert "private-chatgpt" in output["first"]
     home = Path(child_env["HOME"])
-    assert home.is_dir()
+    assert await asyncio.to_thread(home.is_dir)
     assert "private-openrouter" not in " ".join(runtime.last_argv)
     for path in (tmp_path / "control").rglob("*"):
         if path.is_file():
@@ -202,7 +202,7 @@ async def test_codex_agent_owner_stream_minimal_env_private_stdin_and_cleanup(
     process.stdin.write(b"exit\n")
     await process.stdin.drain()
     assert await asyncio.wait_for(process.wait(), 5) == 0
-    assert not home.exists()
+    assert not await asyncio.to_thread(home.exists)
     await manager.stream_close("codex")
 
 

@@ -20,6 +20,7 @@ from src.runtime.guest_paths import guest_temp_path
 from src.runtime.managed_process import ProcessLaunch, managed_isolated_argv
 from src.services.sessions.streams.manager import StreamManager
 from tests.support.streams import ManagedProcessRuntime, current_token
+from tests.support.waiting import eventually_in_thread
 
 #: Socket of X display :1, which the local host serves as the guest would.
 DISPLAY_1_SOCKET = Path(guest_temp_path(".X11-unix/X1"))
@@ -261,7 +262,7 @@ async def test_guest_supervisor_rejects_missing_or_enabled_fork_subagent(
     await proc.communicate(struct.pack("!I", len(payload)) + payload)
     assert proc.returncode == 125
     assert not marker.exists()
-    assert not Path(home).exists()
+    assert not await asyncio.to_thread(Path(home).exists)
 
 
 @pytest.mark.asyncio
@@ -326,7 +327,7 @@ async def test_isolated_agents_pass_display_to_native_shell_children(
     if real_display and (
         not shutil.which("Xvfb")
         or not shutil.which("xdpyinfo")
-        or DISPLAY_1_SOCKET.exists()
+        or await asyncio.to_thread(DISPLAY_1_SOCKET.exists)
     ):
         pytest.skip("Real display test needs Xvfb, xdpyinfo and an unused :1")
     shell = 'printf "%s|%s" "$DISPLAY" "$XAUTHORITY"'
@@ -377,11 +378,9 @@ async def test_isolated_agents_pass_display_to_native_shell_children(
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
             )
-            for _ in range(100):
-                if DISPLAY_1_SOCKET.exists():
-                    break
-                await asyncio.sleep(0.02)
-            assert DISPLAY_1_SOCKET.exists()
+            assert await eventually_in_thread(
+                DISPLAY_1_SOCKET.exists, timeout=2, interval=0.02
+            )
         _, stderr = await asyncio.wait_for(process.communicate(b"\n"), 10)
         assert process.returncode == 0, stderr.decode()
         assert json.loads(marker.read_text()) == ":1|/root/.Xauthority"

@@ -42,7 +42,7 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
             seeds.append(
                 (files["meta-data"].read_text(), files["network-config"].read_text())
             )
-            Path(args[2]).touch()
+            await asyncio.to_thread(Path(args[2]).touch)
             return SimpleNamespace(
                 returncode=0, communicate=AsyncMock(return_value=(b"", b""))
             )
@@ -94,7 +94,7 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
         async def create_iso(*args: str, **kwargs: object) -> SimpleNamespace:
             files = {Path(arg).name: Path(arg) for arg in args[-3:]}
             seeds.append(files["user-data"].read_text())
-            Path(args[2]).touch()
+            await asyncio.to_thread(Path(args[2]).touch)
             return SimpleNamespace(
                 returncode=0, communicate=AsyncMock(return_value=(b"", b""))
             )
