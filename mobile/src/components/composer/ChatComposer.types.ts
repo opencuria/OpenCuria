@@ -87,7 +87,7 @@ export interface ChatComposerProps {
   /** Optional parent-owned asynchronous workspace file lookup for `@` queries. */
   onSearchMentions?: (query: string) => Promise<MentionCandidate[]>;
   /** Parent may pass freshly fetched mention/skill results while a query is active. */
-  proposals?: MentionCandidate[];
+  proposals?: MentionCandidate[] | undefined;
   /** Changes when the owning chat/workspace context changes; invalidates transient work. */
   contextKey?: string | number;
   /** Native platform adapters return selected records; the parent owns permissions and upload. */
@@ -99,11 +99,11 @@ export interface ChatComposerProps {
     ComposerAttachment | ComposerAttachment[] | null
   >;
   /** Pending questions and permissions, shown as sheets above the editor. */
-  gates?: ComposerGates;
+  gates?: ComposerGates | undefined;
   /** Queued steers and scheduled messages, shown as a sheet above the editor. */
   queue?: ComposerQueue;
   /** The chat's failed or stopped run, shown as a sheet above the editor. */
-  notice?: ComposerNotice;
+  notice?: ComposerNotice | undefined;
   /**
    * The draft is a sent prompt being edited: a banner above the field cancels
    * it, and `onSend` receives the edit.

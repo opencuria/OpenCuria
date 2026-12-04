@@ -7,6 +7,8 @@ import {
 } from "@testing-library/react-native";
 import type { HarnessConversation } from "@opencuria/chat-core/harness";
 import type { Workspace } from "@opencuria/client/types/workspaces";
+import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
+import { field, prop } from "../ui/testing.fixtures";
 import { ThemeProvider } from "../ui/theme";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 
@@ -15,27 +17,39 @@ jest.mock(
   () => new Proxy({}, { get: () => () => null }),
 );
 
-const workspace = (id: string, status = "running"): Workspace =>
-  ({ id, name: id, status, runner_online: true }) as Workspace;
+const workspace = (
+  id: string,
+  status: Workspace["status"] = "running",
+): Workspace => buildWorkspace({ id, name: id, status, runner_online: true });
+/** Chat `index` of workspace `id`, newest first. */
+const chat = (id: string, index = 0): HarnessConversation => ({
+  harness_id: "native",
+  reasoning_effort: "",
+  manual_unread: false,
+  attention_kind: "",
+  session_id: `${id}-${String(index + 1)}`,
+  workspace_id: id,
+  workspace_name: id,
+  title: `${id} chat ${String(index + 1)}`,
+  status: "idle",
+  unread: false,
+  needs_attention: false,
+  mode: "build",
+  model: "",
+  agent_name: "build",
+  last_message_at: new Date(Date.UTC(2026, 0, 20 - index)).toISOString(),
+  updated_at: "2026-01-20T00:00:00Z",
+});
 const chats = (id: string, count: number): HarnessConversation[] =>
-  Array.from({ length: count }, (_, index) => ({
-    harness_id: "native",
-    reasoning_effort: "",
-    manual_unread: false,
-    attention_kind: "",
-    session_id: `${id}-${String(index + 1)}`,
-    workspace_id: id,
-    workspace_name: id,
-    title: `${id} chat ${String(index + 1)}`,
-    status: "idle",
-    unread: false,
-    needs_attention: false,
-    mode: "build",
-    model: "",
-    agent_name: "build",
-    last_message_at: new Date(Date.UTC(2026, 0, 20 - index)).toISOString(),
-    updated_at: "2026-01-20T00:00:00Z",
-  }));
+  Array.from({ length: count }, (_, index) => chat(id, index));
+
+/** The names of an element's accessibility actions. */
+function actionNames(element: ReturnType<typeof screen.getByTestId>) {
+  const actions = prop(element, "accessibilityActions");
+  return Array.isArray(actions)
+    ? actions.map((action) => field(action, "name"))
+    : [];
+}
 
 function setup(
   overrides: Partial<React.ComponentProps<typeof WorkspaceSidebar>> = {},
@@ -122,13 +136,11 @@ it("retains collapse and pagination through refresh and reveals an older active 
   fireEvent.press(
     screen.getByRole("button", { name: "Expand workspace Alpha" }),
   );
-  expect(screen.getByTestId("Alpha-9").props.accessibilityState.selected).toBe(
-    true,
-  );
+  expect(screen.getByTestId("Alpha-9")).toBeSelected();
 });
 
 it("uses the web inbox and workspace eligibility rules while keeping offline history reachable", () => {
-  const stopped = { ...chats("Stopped", 1)[0]!, unread: true };
+  const stopped = { ...chat("Stopped"), unread: true };
   setup({
     workspaces: [
       workspace("Alpha"),
@@ -151,17 +163,18 @@ it("marks chats that wait for the user and announces their state", () => {
   setup({
     conversations: [
       {
-        ...chats("Alpha", 1)[0]!,
+        ...chat("Alpha"),
         needs_attention: true,
         attention_kind: "permission",
       },
-      { ...chats("Beta", 1)[0]!, status: "busy" },
+      { ...chat("Beta"), status: "busy" },
     ],
   });
-  expect(screen.getByTestId("inbox-Alpha-1").props.accessibilityLabel).toBe(
+  expect(screen.getByTestId("inbox-Alpha-1")).toHaveProp(
+    "accessibilityLabel",
     "Alpha chat 1, Permission required, Alpha",
   );
-  expect(screen.getByTestId("Beta-1").props.accessibilityLabel).toMatch(
+  expect(prop(screen.getByTestId("Beta-1"), "accessibilityLabel")).toMatch(
     /^Beta chat 1, Working, /,
   );
   expect(screen.getByTestId("workspace-busy-Beta")).toBeTruthy();
@@ -213,11 +226,7 @@ it("keeps history readable while workspace operations disable its mutation menu"
   expect(screen.getByRole("button", { name: "Rename" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
   expect(props.onConversationAction).not.toHaveBeenCalled();
-  expect(
-    screen
-      .getByTestId("Alpha-1")
-      .props.accessibilityActions.map(({ name }: { name: string }) => name),
-  ).toEqual(["read"]);
+  expect(actionNames(screen.getByTestId("Alpha-1"))).toEqual(["read"]);
 });
 
 it("starts a chat in a workspace from its header and exposes mark-all-read only when needed", () => {
@@ -231,17 +240,14 @@ it("starts a chat in a workspace from its header and exposes mark-all-read only 
   expect(props.onWorkspace).toHaveBeenCalledWith(
     expect.objectContaining({ id: "Alpha" }),
   );
-  update({ conversations: [{ ...chats("Alpha", 1)[0]!, unread: true }] });
+  update({ conversations: [{ ...chat("Alpha"), unread: true }] });
   fireEvent.press(screen.getByRole("button", { name: "Mark all as read" }));
   expect(onMarkAllRead).toHaveBeenCalledTimes(1);
 });
 
 it("lists the chats saved on this device by workspace while offline", () => {
   const onConversation = jest.fn();
-  const saved = [
-    ...chats("Alpha", 2),
-    { ...chats("Beta", 1)[0]!, unread: true },
-  ];
+  const saved = [...chats("Alpha", 2), { ...chat("Beta"), unread: true }];
   setup({
     offline: true,
     // Offline the workspaces' last known state does not matter.
@@ -265,6 +271,6 @@ it("lists the chats saved on this device by workspace while offline", () => {
   expect(onConversation).toHaveBeenCalledWith(saved[0]);
   // Renaming, marking and deleting need the server.
   expect(
-    screen.getByTestId("Alpha-1").props.accessibilityActions,
+    prop(screen.getByTestId("Alpha-1"), "accessibilityActions"),
   ).toBeUndefined();
 });

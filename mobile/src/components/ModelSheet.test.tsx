@@ -2,6 +2,7 @@ import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import type { ProviderModel } from "@opencuria/chat-core/harnessModels";
 import { ModelSheet, type ModelSheetEngine } from "./ModelSheet";
+import { prop } from "../ui/testing.fixtures";
 import { ThemeProvider } from "../ui/theme";
 
 jest.mock(
@@ -67,7 +68,7 @@ describe("ModelSheet", () => {
     expect(screen.getByText("Recent")).toBeTruthy();
     const rows = screen
       .getAllByRole("button")
-      .map((row) => row.props.accessibilityLabel as string);
+      .map((row) => prop(row, "accessibilityLabel"));
     expect(rows.slice(0, 7)).toEqual([
       "Model h, OpenRouter · 200k context",
       "Model a, OpenRouter · 200k context",
@@ -77,10 +78,7 @@ describe("ModelSheet", () => {
       "Model e, OpenRouter · 200k context",
       "All models, 8 available",
     ]);
-    expect(
-      screen.getByRole("button", { name: /^Model a/ }).props.accessibilityState
-        .selected,
-    ).toBe(true);
+    expect(screen.getByRole("button", { name: /^Model a/ })).toBeSelected();
   });
 
   it("offers other engines in a menu, keeping a supported mode", () => {
@@ -99,10 +97,7 @@ describe("ModelSheet", () => {
       ],
     });
     fireEvent.press(screen.getByLabelText("Engine: OpenCuria"));
-    expect(
-      screen.getByRole("button", { name: "Claude Agent" }).props
-        .accessibilityState.disabled,
-    ).toBe(true);
+    expect(screen.getByRole("button", { name: "Claude Agent" })).toBeDisabled();
     fireEvent.press(screen.getByRole("button", { name: "Codex" }));
     expect(onAgentChange).toHaveBeenCalledWith("codex", "build");
   });

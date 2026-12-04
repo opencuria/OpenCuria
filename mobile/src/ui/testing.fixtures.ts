@@ -1,0 +1,184 @@
+/**
+ * Test support for React Native views under Jest: an async act helper, a
+ * typed prop reader and module mock factories, used as
+ * `jest.mock(name, () => jest.requireActual<Fixtures>(path).factory())`.
+ */
+import React from "react";
+import {
+  Image,
+  ScrollView,
+  Text,
+  View,
+  type ImageProps,
+  type ScrollViewProps,
+  type ViewProps,
+} from "react-native";
+import { act, screen } from "@testing-library/react-native";
+
+/** An element the queries return. */
+type HostElement = ReturnType<typeof screen.getByText>;
+
+/**
+ * Runs `work` in an async act scope, so the updates of the promises it
+ * settles apply before the test goes on.
+ */
+export async function actAsync(work: () => void): Promise<void> {
+  await act(() => {
+    work();
+    return Promise.resolve();
+  });
+}
+
+/** `value[key]` when `value` is an object, to narrow or compare in a test. */
+export function field(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null
+    ? Reflect.get(value, key)
+    : undefined;
+}
+
+/** An element's prop, to narrow or compare in a test. */
+export function prop(element: HostElement, name: string): unknown {
+  return field(element.props, name);
+}
+
+/** lucide-react-native: every icon is a View with the icon's props. */
+export function lucideIconViews(): object {
+  const icon = (props: ViewProps) => React.createElement(View, props);
+  return new Proxy({}, { get: () => icon });
+}
+
+/** lucide-react-native: every icon renders nothing. */
+export function lucideIconsHidden(): object {
+  return new Proxy({}, { get: () => () => null });
+}
+
+/** remend: the markdown as it is. */
+export function remendUnchanged() {
+  return { __esModule: true, default: (markdown: string) => markdown };
+}
+
+/** react-native-enriched-markdown: the markdown as plain text. */
+export function enrichedMarkdownText() {
+  return {
+    EnrichedMarkdownText: ({ markdown }: { markdown: string }) =>
+      React.createElement(Text, null, markdown),
+  };
+}
+
+/** expo-image: React Native's Image. */
+export function expoImage() {
+  return {
+    Image: (props: ImageProps) => React.createElement(Image, props),
+  };
+}
+
+/** expo-video: the player holds its source, the view is a View. */
+export function expoVideoViews() {
+  return {
+    useVideoPlayer: (source: string) => ({ source }),
+    VideoView: (props: ViewProps) => React.createElement(View, props),
+  };
+}
+
+/** react-native-safe-area-context without insets. */
+export function noSafeAreaInsets() {
+  return {
+    useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  };
+}
+
+/** What a test controls of the mocked `KeyboardAwareLegendList`. */
+export interface LegendListControl {
+  scrollToEnd: () => Promise<void>;
+  nearEnd: { current: boolean };
+  nearEndListeners: Set<(nearEnd: boolean) => void>;
+}
+
+interface ListRow {
+  id: string;
+}
+
+type RenderRow = (info: { item: ListRow; index: number }) => React.ReactNode;
+
+interface RowProps {
+  item: ListRow;
+  index: number;
+  extraData: unknown;
+  renderItem: RenderRow;
+}
+
+interface MockListProps extends ScrollViewProps {
+  data: ListRow[];
+  renderItem: RenderRow;
+  extraData?: unknown;
+  ListHeaderComponent?: React.ReactNode;
+  onViewableItemsChanged?: (info: {
+    viewableItems: { item: ListRow; isViewable: boolean }[];
+  }) => void;
+  ref?: React.Ref<unknown>;
+}
+
+function ListRowView({ item, index, renderItem }: RowProps): React.ReactNode {
+  return renderItem({ item, index });
+}
+
+/**
+ * Like LegendList, a rendered row updates only for new item data or
+ * extraData; a new renderItem alone does not re-render it.
+ */
+const Row = React.memo(
+  ListRowView,
+  (previous, next) =>
+    previous.item === next.item && previous.extraData === next.extraData,
+);
+
+/**
+ * @legendapp/list/keyboard: the rows in a ScrollView, updating like
+ * LegendList's. `control` is read on render.
+ */
+export function keyboardLegendList(control: () => LegendListControl) {
+  function KeyboardAwareLegendList({
+    data,
+    renderItem,
+    extraData,
+    ListHeaderComponent,
+    onViewableItemsChanged,
+    ref,
+    ...props
+  }: MockListProps): React.JSX.Element {
+    React.useEffect(() => {
+      onViewableItemsChanged?.({
+        viewableItems: data.map((item) => ({ item, isViewable: true })),
+      });
+    }, [data, onViewableItemsChanged]);
+    React.useImperativeHandle(ref, () => {
+      const { scrollToEnd, nearEnd, nearEndListeners } = control();
+      return {
+        scrollToEnd,
+        getState: () => ({
+          isNearEnd: nearEnd.current,
+          listen: (type: string, callback: (value: boolean) => void) => {
+            if (type !== "isNearEnd") return () => undefined;
+            nearEndListeners.add(callback);
+            return () => nearEndListeners.delete(callback);
+          },
+        }),
+      };
+    });
+    return React.createElement(
+      ScrollView,
+      props,
+      ListHeaderComponent,
+      ...data.map((item, index) =>
+        React.createElement(Row, {
+          key: item.id,
+          item,
+          index,
+          extraData,
+          renderItem,
+        }),
+      ),
+    );
+  }
+  return { KeyboardAwareLegendList };
+}

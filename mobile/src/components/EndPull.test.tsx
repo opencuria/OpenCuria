@@ -2,32 +2,32 @@ import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { ChatMessages } from "./messages/ChatMessages";
 import { ThemeProvider } from "../ui/theme";
 
-const mockImpact = jest.fn().mockResolvedValue(undefined);
+type Fixtures = typeof import("../ui/testing.fixtures");
+
+const mockImpact = jest
+  .fn<Promise<void>, unknown[]>()
+  .mockResolvedValue(undefined);
 jest.mock("expo-haptics", () => ({
   impactAsync: (...args: unknown[]) => mockImpact(...args),
   performAndroidHapticsAsync: jest.fn().mockResolvedValue(undefined),
   ImpactFeedbackStyle: { Medium: "medium" },
   AndroidHaptics: { Confirm: "confirm" },
 }));
-jest.mock("lucide-react-native", () => {
-  const React = require("react");
-  const ReactNative = require("react-native");
-  const icon = (props: Record<string, unknown>) =>
-    React.createElement(ReactNative.View, props);
-  return new Proxy({}, { get: () => icon });
-});
-
+jest.mock("lucide-react-native", () =>
+  jest.requireActual<Fixtures>("../ui/testing.fixtures").lucideIconViews(),
+);
 jest.mock(
   "remend",
-  () => ({ __esModule: true, default: (markdown: string) => markdown }),
+  () =>
+    jest.requireActual<Fixtures>("../ui/testing.fixtures").remendUnchanged(),
   { virtual: true },
 );
 jest.mock("react-native-enriched-markdown", () => ({
   EnrichedMarkdownText: () => null,
 }));
-jest.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
-}));
+jest.mock("react-native-safe-area-context", () =>
+  jest.requireActual<Fixtures>("../ui/testing.fixtures").noSafeAreaInsets(),
+);
 
 /** iOS scroll metrics of a short transcript: its end is offset 0. */
 function at(offset: number, velocity = 0) {

@@ -9,21 +9,21 @@ import {
 import { Image, Pressable, Text } from "react-native";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { ThemeProvider } from "../ui/theme";
+import { actAsync, field, prop } from "../ui/testing.fixtures";
 
-jest.mock("lucide-react-native", () => {
-  const React = require("react");
-  const ReactNative = require("react-native");
-  const icon = (props: Record<string, unknown>) =>
-    React.createElement(ReactNative.View, props);
-  return new Proxy({}, { get: () => icon });
-});
+type Fixtures = typeof import("../ui/testing.fixtures");
+
+jest.mock("lucide-react-native", () =>
+  jest.requireActual<Fixtures>("../ui/testing.fixtures").lucideIconViews(),
+);
 jest.mock(
   "remend",
-  () => ({ __esModule: true, default: (markdown: string) => markdown }),
+  () =>
+    jest.requireActual<Fixtures>("../ui/testing.fixtures").remendUnchanged(),
   { virtual: true },
 );
 jest.mock("marked", () => {
-  const actual = jest.requireActual("marked");
+  const actual = jest.requireActual<typeof import("marked")>("marked");
   return {
     ...actual,
     marked: {
@@ -32,35 +32,18 @@ jest.mock("marked", () => {
     },
   };
 });
-jest.mock("react-native-enriched-markdown", () => ({
-  EnrichedMarkdownText: ({ markdown }: { markdown: string }) => {
-    const React = require("react");
-    const ReactNative = require("react-native");
-    return React.createElement(ReactNative.Text, null, markdown);
-  },
-}));
-jest.mock("expo-image", () => {
-  const React = require("react");
-  const ReactNative = require("react-native");
-  return {
-    Image: (props: Record<string, unknown>) =>
-      React.createElement(ReactNative.Image, props),
-  };
-});
-jest.mock("expo-video", () => ({
-  useVideoPlayer: (source: string) => ({ source }),
-  VideoView: ({ accessibilityLabel, ...props }: Record<string, unknown>) => {
-    const React = require("react");
-    const ReactNative = require("react-native");
-    return React.createElement(ReactNative.View, {
-      ...props,
-      accessibilityLabel,
-    });
-  },
-}));
-jest.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
-}));
+jest.mock("react-native-enriched-markdown", () =>
+  jest.requireActual<Fixtures>("../ui/testing.fixtures").enrichedMarkdownText(),
+);
+jest.mock("expo-image", () =>
+  jest.requireActual<Fixtures>("../ui/testing.fixtures").expoImage(),
+);
+jest.mock("expo-video", () =>
+  jest.requireActual<Fixtures>("../ui/testing.fixtures").expoVideoViews(),
+);
+jest.mock("react-native-safe-area-context", () =>
+  jest.requireActual<Fixtures>("../ui/testing.fixtures").noSafeAreaInsets(),
+);
 
 function StreamingFixture({
   resolver,
@@ -109,7 +92,7 @@ describe("ChatMarkdown media handling", () => {
       expect(resolver).toHaveBeenCalledTimes(1);
     });
 
-    await act(async () => {
+    await actAsync(() => {
       resolveImage("file:///private/image.png");
     });
     expect(
@@ -197,16 +180,15 @@ describe("ChatMarkdown media handling", () => {
       name: "Load image big, 12.0 MB",
     });
     expect(screen.getByText("12.0 MB")).toBeTruthy();
-    expect(
-      screen
-        .UNSAFE_getAllByType(Image)
-        .map(({ props }) => props)
-        .find(({ source }) => source.uri.includes("/thumbnail/")),
-    ).toMatchObject({
-      source: { uri: "https://curia.test/thumbnail/big.png" },
-      blurRadius: expect.any(Number),
-      cachePolicy: "memory",
-    });
+    const thumbnail = screen
+      .UNSAFE_getAllByType(Image)
+      .find(
+        (image) =>
+          field(prop(image, "source"), "uri") ===
+          "https://curia.test/thumbnail/big.png",
+      );
+    expect(thumbnail && prop(thumbnail, "cachePolicy")).toBe("memory");
+    expect(typeof (thumbnail && prop(thumbnail, "blurRadius"))).toBe("number");
     expect(resolver).not.toHaveBeenCalled();
     fireEvent.press(placeholder);
     expect(
@@ -237,12 +219,16 @@ describe("ChatMarkdown media handling", () => {
 
   it("streams small videos from their link and offers to play large ones", async () => {
     const resolver = Object.assign(
-      jest.fn(async (path: string) => `https://curia.test/content${path}`),
+      jest.fn((path: string) =>
+        Promise.resolve(`https://curia.test/content${path}`),
+      ),
       {
-        describe: jest.fn(async (path: string) => ({
-          size: path.includes("long") ? 80 * 1024 * 1024 : 1024,
-          thumbnailUrl: "",
-        })),
+        describe: jest.fn((path: string) =>
+          Promise.resolve({
+            size: path.includes("long") ? 80 * 1024 * 1024 : 1024,
+            thumbnailUrl: "",
+          }),
+        ),
       },
     );
     render(
@@ -256,13 +242,14 @@ describe("ChatMarkdown media handling", () => {
       </ThemeProvider>,
     );
     const short = await screen.findByLabelText("short");
-    expect(short.props.player.source).toBe(
+    expect(field(prop(short, "player"), "source")).toBe(
       "https://curia.test/content/workspace/short.mp4",
     );
     fireEvent.press(
       screen.getByRole("button", { name: "Play video long, 80.0 MB" }),
     );
-    expect((await screen.findByLabelText("long")).props.player.source).toBe(
+    const long = await screen.findByLabelText("long");
+    expect(field(prop(long, "player"), "source")).toBe(
       "https://curia.test/content/workspace/long.mp4",
     );
   });

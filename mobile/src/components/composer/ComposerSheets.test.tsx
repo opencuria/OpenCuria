@@ -15,19 +15,18 @@ import { QUESTION_MULTI_SELECT_SEPARATOR as NUL } from "@opencuria/chat-core/har
 import { ChatComposer } from "./ChatComposer";
 import { ChatLayout, useChatLayout } from "../ChatLayout";
 import type { ComposerGates } from "./ComposerSheets.types";
+import { prop } from "../../ui/testing.fixtures";
 import { ThemeProvider } from "../../ui/theme";
 import { buildScheduledMessage } from "@opencuria/chat-core/harness.fixtures";
 
-jest.mock("lucide-react-native", () => {
-  const React = require("react");
-  const ReactNative = require("react-native");
-  const icon = (props: Record<string, unknown>) =>
-    React.createElement(ReactNative.View, props);
-  return new Proxy({}, { get: () => icon });
-});
-jest.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
-}));
+type Fixtures = typeof import("../../ui/testing.fixtures");
+
+jest.mock("lucide-react-native", () =>
+  jest.requireActual<Fixtures>("../../ui/testing.fixtures").lucideIconViews(),
+);
+jest.mock("react-native-safe-area-context", () =>
+  jest.requireActual<Fixtures>("../../ui/testing.fixtures").noSafeAreaInsets(),
+);
 
 const permission: HarnessPermissionRequest = {
   request_id: "permission-1",
@@ -66,7 +65,7 @@ function Composer({
   proposals,
 }: {
   gates: ComposerGates;
-  proposals?: MentionCandidate[];
+  proposals?: MentionCandidate[] | undefined;
 }): React.JSX.Element {
   const [draft, setDraft] = useState("");
   return (
@@ -162,8 +161,10 @@ describe("ComposerSheetStack", () => {
       "Write tests",
     );
     expect(
-      screen.getByRole("radio", { name: "Explain code" }).props
-        .accessibilityState,
+      prop(
+        screen.getByRole("radio", { name: "Explain code" }),
+        "accessibilityState",
+      ),
     ).toMatchObject({ checked: false });
     fireEvent.press(screen.getByRole("button", { name: "Continue" }));
 

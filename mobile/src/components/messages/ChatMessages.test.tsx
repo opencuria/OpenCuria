@@ -1,5 +1,4 @@
 import {
-  act,
   fireEvent,
   render,
   screen,
@@ -18,92 +17,43 @@ import { Animated, Text } from "react-native";
 import { ThemeProvider } from "../../ui/theme";
 import type { HarnessMessage, HarnessPart } from "@opencuria/chat-core/harness";
 import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
+import { actAsync, prop } from "../../ui/testing.fixtures";
 
-jest.mock("lucide-react-native", () => {
-  const React = require("react");
-  const ReactNative = require("react-native");
-  const icon = (props: Record<string, unknown>) =>
-    React.createElement(ReactNative.View, props);
-  return new Proxy({}, { get: () => icon });
-});
-jest.mock("@legendapp/list/keyboard", () => {
-  const React = require("react");
-  const ReactNative = require("react-native");
-  // Like LegendList, a rendered row updates only for new item data or
-  // extraData; a new renderItem alone does not re-render it.
-  const MockRow = React.memo(
-    ({ item, index, renderItem }: any) => renderItem({ item, index }),
-    (previous: any, next: any) =>
-      previous.item === next.item && previous.extraData === next.extraData,
-  );
-  const MockList = ({
-    data,
-    renderItem,
-    extraData,
-    ListHeaderComponent,
-    onViewableItemsChanged,
-    ref: listRef,
-    ...props
-  }: any) => {
-    React.useEffect(() => {
-      onViewableItemsChanged?.({
-        viewableItems: data.map((item: any) => ({ item, isViewable: true })),
-      });
-    }, [data, onViewableItemsChanged]);
-    React.useImperativeHandle(listRef, () => ({
+type Fixtures = typeof import("../../ui/testing.fixtures");
+
+jest.mock("lucide-react-native", () =>
+  jest.requireActual<Fixtures>("../../ui/testing.fixtures").lucideIconViews(),
+);
+jest.mock("@legendapp/list/keyboard", () =>
+  jest
+    .requireActual<Fixtures>("../../ui/testing.fixtures")
+    .keyboardLegendList(() => ({
       scrollToEnd: mockScrollToEnd,
-      getState: () => ({
-        isNearEnd: mockNearEnd.current,
-        listen: (type: string, callback: (value: boolean) => void) => {
-          if (type !== "isNearEnd") return () => undefined;
-          mockNearEndListeners.add(callback);
-          return () => mockNearEndListeners.delete(callback);
-        },
-      }),
-    }));
-    return React.createElement(
-      ReactNative.ScrollView,
-      props,
-      ListHeaderComponent,
-      ...data.map((item: any, index: number) =>
-        React.createElement(MockRow, {
-          key: item.id,
-          item,
-          index,
-          extraData,
-          renderItem,
-        }),
-      ),
-    );
-  };
-  return { KeyboardAwareLegendList: MockList };
-});
+      nearEnd: mockNearEnd,
+      nearEndListeners: mockNearEndListeners,
+    })),
+);
 const mockScrollToEnd = jest.fn().mockResolvedValue(undefined);
 const mockNearEnd = { current: true };
 const mockNearEndListeners = new Set<(nearEnd: boolean) => void>();
-jest.mock("react-native-enriched-markdown", () => ({
-  EnrichedMarkdownText: ({ markdown }: { markdown: string }) => {
-    const React = require("react");
-    const ReactNative = require("react-native");
-    return React.createElement(ReactNative.Text, null, markdown);
-  },
-}));
-jest.mock("expo-image", () => {
-  const React = require("react");
-  const ReactNative = require("react-native");
-  return {
-    Image: (props: Record<string, unknown>) =>
-      React.createElement(ReactNative.Image, props),
-  };
-});
+jest.mock("react-native-enriched-markdown", () =>
+  jest
+    .requireActual<Fixtures>("../../ui/testing.fixtures")
+    .enrichedMarkdownText(),
+);
+jest.mock("expo-image", () =>
+  jest.requireActual<Fixtures>("../../ui/testing.fixtures").expoImage(),
+);
 jest.mock(
   "remend",
-  () => ({ __esModule: true, default: (markdown: string) => markdown }),
+  () =>
+    jest.requireActual<Fixtures>("../../ui/testing.fixtures").remendUnchanged(),
   { virtual: true },
 );
-jest.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
-}));
+jest.mock("react-native-safe-area-context", () =>
+  jest.requireActual<Fixtures>("../../ui/testing.fixtures").noSafeAreaInsets(),
+);
+
 jest.mock("expo-sharing", () => ({
   isAvailableAsync: jest.fn().mockResolvedValue(true),
   shareAsync: jest.fn().mockResolvedValue(undefined),
@@ -219,14 +169,14 @@ describe("ChatMessages", () => {
     const disclosure = screen.getByRole("button", {
       name: "Worked for 5m 11s",
     });
-    expect(disclosure.props.accessibilityState.expanded).toBe(false);
+    expect(disclosure).toBeCollapsed();
     expect(screen.queryByText("Checking the renderer")).toBeNull();
     expect(screen.getByText("Fixed the layout")).toBeTruthy();
     fireEvent.press(disclosure);
-    expect(disclosure.props.accessibilityState.expanded).toBe(true);
+    expect(disclosure).toBeExpanded();
     expect(screen.getByText("Checking the renderer")).toBeTruthy();
     const activity = screen.getByRole("button", { name: "Explored 1 file" });
-    expect(disclosure.props.style).toEqual(activity.props.style);
+    expect(prop(disclosure, "style")).toEqual(prop(activity, "style"));
     fireEvent.press(disclosure);
     expect(screen.queryByText("Checking the renderer")).toBeNull();
     expect(screen.getByText("Fixed the layout")).toBeTruthy();
@@ -269,7 +219,7 @@ describe("ChatMessages", () => {
     );
     const order = screen
       .getAllByTestId(/^chat-message-(first|answer|follow-up|live)$/)
-      .map((row) => row.props.testID);
+      .map((row) => prop(row, "testID"));
     expect(order).toEqual([
       "chat-message-first",
       "chat-message-answer",
@@ -314,7 +264,7 @@ describe("ChatMessages", () => {
         .getAllByTestId(
           /^chat-message-(first|first-answer|edited|edited-answer|later)$/,
         )
-        .map((row) => row.props.testID),
+        .map((row) => prop(row, "testID")),
     ).toEqual([
       "chat-message-first",
       "chat-message-first-answer",
@@ -401,7 +351,8 @@ describe("ChatMessages", () => {
     });
     // Large tool pictures wait for a tap like any chat picture.
     const resolveMedia = Object.assign(
-      jest.fn(() => new Promise<string>(() => {})),
+      // Never settles.
+      jest.fn(() => new Promise<string>(() => undefined)),
       {
         describe: jest.fn().mockResolvedValue({
           size: 6 * 1024 * 1024,
@@ -457,7 +408,7 @@ describe("ChatMessages", () => {
                 {
                   ...part("subtask", "subtask", "", 0),
                   title: "Find renderer",
-                  display: { child_session_id: childId },
+                  display: childId ? { child_session_id: childId } : {},
                 },
               ]),
             ]}
@@ -536,7 +487,7 @@ describe("ChatMessages", () => {
     // Below the last text of the message, in the order the apps were sent.
     const texts = screen
       .getAllByText(/Both are on your phone\.|Install Todo|Install Notes/)
-      .map((node) => node.props.children);
+      .map((node) => prop(node, "children"));
     expect(texts).toEqual([
       "Both are on your phone.",
       "Install Todo",
@@ -586,10 +537,10 @@ describe("ChatMessages", () => {
       },
     ];
     const releases: jest.Mock[] = [];
-    const resolveMedia = jest.fn(async (path: string) => {
+    const resolveMedia = jest.fn((path: string) => {
       const release = jest.fn();
       releases.push(release);
-      return { uri: `file:///cache${path}`, release };
+      return Promise.resolve({ uri: `file:///cache${path}`, release });
     });
     const view = render(
       <ThemeProvider>
@@ -640,7 +591,7 @@ describe("ChatMessages", () => {
     });
 
     // Swiping left pages on; tapping the picture hides and shows the bars.
-    await act(async () => {
+    await actAsync(() => {
       fireGestureHandler(getByGestureTestId("image-preview-pan"), [
         { state: State.BEGAN, translationX: 0, velocityX: 0 },
         { state: State.ACTIVE, translationX: -40, velocityX: -900 },
@@ -651,7 +602,7 @@ describe("ChatMessages", () => {
     await waitFor(() => {
       expect(within(bar()).getByText("Login")).toBeTruthy();
     });
-    await act(async () => {
+    await actAsync(() => {
       fireGestureHandler(getByGestureTestId("image-preview-tap"), [
         { state: State.BEGAN },
         { state: State.ACTIVE },
@@ -661,7 +612,7 @@ describe("ChatMessages", () => {
     await waitFor(() => {
       expect(screen.queryByTestId("media-viewer-bar")).toBeNull();
     });
-    await act(async () => {
+    await actAsync(() => {
       fireGestureHandler(getByGestureTestId("image-preview-tap"), [
         { state: State.BEGAN },
         { state: State.ACTIVE },
