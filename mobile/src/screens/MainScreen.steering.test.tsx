@@ -8,12 +8,12 @@ import {
   resetMainScreenMocks,
 } from "./MainScreen.fixtures";
 import {
-  act,
   fireEvent,
   render,
   screen,
   waitFor,
 } from "@testing-library/react-native";
+import { actAsync } from "../ui/testing.fixtures";
 import { ThemeProvider } from "../ui/theme";
 import { MainScreen } from "./MainScreen";
 
@@ -31,7 +31,7 @@ describe("steering and send later", () => {
     await waitFor(() => {
       expect(mockController.newChat).toHaveBeenCalled();
     });
-    await act(async () => {
+    await actAsync(() => {
       publishSnapshot({
         activeSessionId: "session-a",
         activeSession: {

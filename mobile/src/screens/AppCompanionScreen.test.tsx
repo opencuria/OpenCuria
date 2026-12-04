@@ -10,37 +10,55 @@ import {
 import { ThemeProvider } from "../ui/theme";
 import { AppCompanionScreen } from "./AppCompanionScreen";
 
-jest.mock(
-  "lucide-react-native",
-  () => new Proxy({}, { get: () => () => null }),
+type Fixtures = typeof import("../ui/testing.fixtures");
+type CompanionNative = typeof import("../apps/companion/companionNative");
+type ReactNativeModule = typeof import("react-native");
+
+jest.mock("lucide-react-native", () =>
+  jest.requireActual<Fixtures>("../ui/testing.fixtures").lucideIconsHidden(),
 );
 
 const mockNative = {
-  companionReady: jest.fn(),
-  setCompanionTouchMode: jest.fn(),
-  reloadOpenApp: jest.fn(async () => undefined),
-  closeOpenAppFromCompanion: jest.fn(async () => undefined),
-  menuTriggers: jest.fn(async () => ({
-    shake: true,
-    threeFingerPress: true,
-    button: true,
-  })),
-  setMenuTrigger: jest.fn(async () => ({
-    shake: false,
-    threeFingerPress: true,
-    button: true,
-  })),
+  companionReady: jest.fn<undefined, []>(),
+  setCompanionTouchMode: jest.fn<
+    undefined,
+    Parameters<CompanionNative["setCompanionTouchMode"]>
+  >(),
+  reloadOpenApp: jest.fn(() => Promise.resolve()),
+  closeOpenAppFromCompanion: jest.fn(() => Promise.resolve()),
+  menuTriggers: jest.fn(() =>
+    Promise.resolve({
+      shake: true,
+      threeFingerPress: true,
+      button: true,
+    }),
+  ),
+  setMenuTrigger: jest.fn<
+    ReturnType<CompanionNative["setMenuTrigger"]>,
+    Parameters<CompanionNative["setMenuTrigger"]>
+  >(() =>
+    Promise.resolve({
+      shake: false,
+      threeFingerPress: true,
+      button: true,
+    }),
+  ),
   openListeners: new Set<() => void>(),
 };
 jest.mock("../apps/companion/companionNative", () => ({
   DEFAULT_MENU_TRIGGERS: { shake: true, threeFingerPress: true, button: true },
-  companionReady: () => mockNative.companionReady(),
-  setCompanionTouchMode: (...args: unknown[]) =>
-    mockNative.setCompanionTouchMode(...args),
+  companionReady: () => {
+    mockNative.companionReady();
+  },
+  setCompanionTouchMode: (
+    ...args: Parameters<CompanionNative["setCompanionTouchMode"]>
+  ) => {
+    mockNative.setCompanionTouchMode(...args);
+  },
   reloadOpenApp: () => mockNative.reloadOpenApp(),
   closeOpenAppFromCompanion: () => mockNative.closeOpenAppFromCompanion(),
   menuTriggers: () => mockNative.menuTriggers(),
-  setMenuTrigger: (...args: [string, boolean]) =>
+  setMenuTrigger: (...args: Parameters<CompanionNative["setMenuTrigger"]>) =>
     mockNative.setMenuTrigger(...args),
   onCompanionOpen: (listener: () => void) => {
     mockNative.openListeners.add(listener);
@@ -48,8 +66,8 @@ jest.mock("../apps/companion/companionNative", () => ({
   },
 }));
 jest.mock("../apps/companion/companionMemory", () => ({
-  lastCompanionChat: jest.fn(async () => "chat-2"),
-  rememberCompanionChat: jest.fn(async () => undefined),
+  lastCompanionChat: jest.fn(() => Promise.resolve("chat-2")),
+  rememberCompanionChat: jest.fn(() => Promise.resolve()),
 }));
 jest.mock("../apps/useApps", () => ({
   useApps: () => ({ rows: [] }),
@@ -60,27 +78,6 @@ const mockMeter = {
   subscribe: () => () => undefined,
   getSnapshot: () => mockQuiet,
 };
-/** The one running recording (`voice/voiceRecording`), null while none. */
-const mockRecording = {
-  state: null as Record<string, unknown> | null,
-  finish: jest.fn(),
-  cancel: jest.fn(),
-  setMode: jest.fn(),
-};
-jest.mock("../voice/voiceRecording", () => ({
-  useActiveRecording: () => mockRecording.state,
-  activeRecording: () =>
-    mockRecording.state
-      ? { id: mockRecording.state.id, meter: mockMeter }
-      : null,
-  finishRecording: (send: boolean) => mockRecording.finish(send),
-  cancelRecording: () => mockRecording.cancel(),
-  setRecordingMode: (mode: string) => mockRecording.setMode(mode),
-}));
-const mockAppSurface = jest.fn();
-jest.mock("../apps/companion/useAppSurface", () => ({
-  useAppSurface: (shown: boolean, app: unknown) => mockAppSurface(shown, app),
-}));
 const RECORDING = {
   id: "rec-1",
   key: "ws-1|chat-2|native",
@@ -88,6 +85,35 @@ const RECORDING = {
   mode: "use",
   surface: { kind: "app", pointable: true },
 };
+/** The one running recording (`voice/voiceRecording`), null while none. */
+const mockRecording = {
+  state: null as typeof RECORDING | null,
+  finish: jest.fn<undefined, [boolean]>(),
+  cancel: jest.fn<undefined, []>(),
+  setMode: jest.fn<undefined, [string]>(),
+};
+jest.mock("../voice/voiceRecording", () => ({
+  useActiveRecording: () => mockRecording.state,
+  activeRecording: () =>
+    mockRecording.state
+      ? { id: mockRecording.state.id, meter: mockMeter }
+      : null,
+  finishRecording: (send: boolean) => {
+    mockRecording.finish(send);
+  },
+  cancelRecording: () => {
+    mockRecording.cancel();
+  },
+  setRecordingMode: (mode: string) => {
+    mockRecording.setMode(mode);
+  },
+}));
+const mockAppSurface = jest.fn<undefined, [boolean, unknown]>();
+jest.mock("../apps/companion/useAppSurface", () => ({
+  useAppSurface: (shown: boolean, app: unknown) => {
+    mockAppSurface(shown, app);
+  },
+}));
 
 const conversations = [
   {
@@ -146,7 +172,7 @@ const mockChat = {
   ready: true,
   isTransitioning: false,
   actionBusy: false,
-  voice: { record: jest.fn(async () => true) } as Record<string, unknown>,
+  voice: { record: jest.fn(() => Promise.resolve(true)) },
   newChat: jest.fn(),
   openConversation: jest.fn(),
   rename: jest.fn(),
@@ -162,7 +188,7 @@ jest.mock("../workspaceChat/useWorkspaceChat", () => ({
 }));
 jest.mock("../workspaceChat/WorkspaceChatView", () => ({
   WorkspaceChatView: ({ sheets }: { sheets?: boolean }) => {
-    const { Text } = require("react-native");
+    const { Text } = jest.requireActual<ReactNativeModule>("react-native");
     return (
       <Text testID="workspace-chat">
         {sheets === false ? "chat" : "sheets"}
@@ -170,7 +196,7 @@ jest.mock("../workspaceChat/WorkspaceChatView", () => ({
     );
   },
   WorkspaceChatSheets: () => {
-    const { View } = require("react-native");
+    const { View } = jest.requireActual<ReactNativeModule>("react-native");
     return <View testID="workspace-chat-sheets" />;
   },
 }));
@@ -266,8 +292,10 @@ describe("AppCompanionScreen", () => {
     const listen = jest.spyOn(BackHandler, "addEventListener");
     const pressBack = () => {
       act(() => {
-        const handler = listen.mock.calls.at(-1)![1];
-        expect(handler()).toBe(true);
+        const handler = listen.mock.lastCall?.[1];
+        expect(handler?.({ type: "hardwareBackPress", timeStamp: 0 })).toBe(
+          true,
+        );
       });
     };
     renderCompanion();
@@ -304,7 +332,8 @@ describe("AppCompanionScreen", () => {
       platform: "ios",
     });
     // Only the bar's own region stays with the companion.
-    const [mode, regions] = mockNative.setCompanionTouchMode.mock.lastCall!;
+    const [mode, regions = []] =
+      mockNative.setCompanionTouchMode.mock.lastCall ?? [];
     expect(mode).toBe("regions");
     expect(regions).toHaveLength(1);
     expect(regions[0]).toHaveLength(4);

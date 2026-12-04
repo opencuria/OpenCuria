@@ -42,7 +42,7 @@ describe("stagePaths", () => {
     // The front corner of the mark is the stage's center.
     expect(paths.facets[0]?.d).toContain("L100.0 150.0Z");
     expect(paths.rings).toHaveLength(LATTICE_RINGS);
-    expect(paths.rings[0].edges).not.toBe("");
+    expect(paths.rings[0]?.edges).not.toBe("");
   });
 
   it("lights each side of the mark from one part of the sign-in", () => {

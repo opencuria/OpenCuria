@@ -22,6 +22,7 @@ import type {
   HarnessSession,
 } from "@opencuria/chat-core/harness";
 import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
+import { actAsync } from "../ui/testing.fixtures";
 import { ThemeProvider } from "../ui/theme";
 import { MainScreen } from "./MainScreen";
 
@@ -73,7 +74,7 @@ describe("drafts", () => {
       conversationRow(claudeChat),
     ]);
     mockController.openWorkspace.mockImplementation(
-      async (workspaceId: string, sessionId?: string) => {
+      (workspaceId: string, sessionId?: string) => {
         const active = [idleChat, claudeChat].find(
           (chat) => chat.id === sessionId,
         );
@@ -83,6 +84,7 @@ describe("drafts", () => {
           activeSessionId: active?.id ?? null,
           activeSession: (active ?? null) as never,
         });
+        return Promise.resolve();
       },
     );
     mockUseSession.mockReturnValue(sessionValue(client) as never);
@@ -111,7 +113,7 @@ describe("drafts", () => {
   const shownDraft = () => screen.getByTestId("composer-draft");
   const type = (text: string) => {
     act(() => {
-      mockComposer.onDraftChange!(text);
+      mockComposer.onDraftChange?.(text);
     });
   };
 
@@ -185,7 +187,7 @@ describe("drafts", () => {
     });
     type("Next question");
 
-    await act(async () => {
+    await actAsync(() => {
       created();
     });
     expect(shownDraft()).toHaveTextContent("Next question");

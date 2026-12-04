@@ -19,6 +19,7 @@ import {
   within,
 } from "@testing-library/react-native";
 import type { HarnessConversation } from "@opencuria/chat-core/harness";
+import { actAsync, prop } from "../ui/testing.fixtures";
 import { ThemeProvider } from "../ui/theme";
 import { MainScreen } from "./MainScreen";
 
@@ -43,7 +44,7 @@ it("selects the initial ready workspace, creates a new chat and accepts the firs
   expect(client.harness.listEngineModels).toHaveBeenCalledWith("native");
   expect(client.harness.listAgentConfigs).toHaveBeenCalled();
   await waitFor(() => {
-    expect(screen.getByTestId("chat-settings").props.children).toMatch(
+    expect(prop(screen.getByTestId("chat-settings"), "children")).toMatch(
       /^Native model/,
     );
   });
@@ -83,7 +84,7 @@ it.each([
   await waitFor(() => {
     expect(mockController.openWorkspace).toHaveBeenCalled();
   });
-  await act(async () => {
+  await actAsync(() => {
     publishSnapshot({ workspaceId: runningWorkspace.id });
   });
   expect(mockController.newChat).not.toHaveBeenCalled();
@@ -120,10 +121,10 @@ it("guides through setup in place of the empty chat while there is no workspace"
   await waitFor(() => {
     expect(mockTranscript.props?.emptyContent).toBeDefined();
   });
-  const guide = mockTranscript.props!.emptyContent!;
-  expect(guide.props.providerConnected).toBe(false);
+  const guide = mockTranscript.props?.emptyContent;
+  expect(guide?.props.providerConnected).toBe(false);
   // Members (no admin role here) only get the steps they can take.
-  expect(guide.props.isAdmin).toBe(false);
+  expect(guide?.props.isAdmin).toBe(false);
   tree.unmount();
 });
 
@@ -150,7 +151,7 @@ it("says why the workspace list is empty after a failed load and retries", async
   const sheet = within(screen.getByTestId("workspace-picker-sheet"));
   expect(sheet.getByText("Couldn’t load workspaces")).toBeTruthy();
   expect(sheet.queryByText("No workspaces yet")).toBeNull();
-  await act(async () => {
+  await actAsync(() => {
     fireEvent.press(sheet.getByRole("button", { name: "Retry" }));
   });
   await waitFor(() => {
@@ -346,7 +347,7 @@ it("hides the previous chat during navigation and preserves the new transcript w
     });
   });
   expect(screen.getByTestId("transcript-state")).toBe(transcript);
-  await act(async () => {
+  await actAsync(() => {
     publishSnapshot({
       messages: [{ content: "Next reply" }] as never[],
       loading: false,

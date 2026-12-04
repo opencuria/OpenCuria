@@ -11,6 +11,8 @@ import type { NotificationState } from "../notifications/controller";
 import { buildProviderModel } from "@opencuria/chat-core/harnessModels.fixtures";
 import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
 
+type Fixtures = typeof import("../ui/testing.fixtures");
+
 export const mockNotificationState: NotificationState = {
   ready: false,
   busy: false,
@@ -49,7 +51,7 @@ jest.mock("../notifications/native", () => ({
 }));
 export const mockSavedAccount = {
   loadDrafts: jest.fn(),
-  saveDrafts: jest.fn(),
+  saveDrafts: jest.fn<Promise<void>, [unknown[]]>(),
   loadOverview: jest.fn(),
   saveOverview: jest.fn(),
   chats: jest.fn(),
@@ -67,27 +69,35 @@ jest.mock("../offline/useSavedChatCleanup", () => ({
 }));
 /** Dictation as the composer gets it; `useVoiceDictation` has its own tests. */
 const mockVoice = { recording: null, clips: [], notice: null };
-const mockUseVoiceDictation = jest.fn((_options: unknown) => mockVoice);
+const mockUseVoiceDictation = jest.fn<typeof mockVoice, [unknown]>(
+  () => mockVoice,
+);
 jest.mock("../voice/useVoiceDictation", () => ({
   useVoiceDictation: (options: unknown) => mockUseVoiceDictation(options),
 }));
 /** The composer's last draft handler, to type any text. */
 export const mockComposer: { onDraftChange?: (value: string) => void } = {};
+/** What the mocked transcript gets of the transcript's props. */
+interface TranscriptProps {
+  loading?: boolean | undefined;
+  emptyText?: string | undefined;
+  emptyContent?:
+    | React.ReactElement<{ providerConnected: boolean; isAdmin: boolean }>
+    | undefined;
+  resolveMedia?:
+    | (((path: string) => Promise<unknown>) & {
+        describe?: (path: string) => Promise<unknown>;
+      })
+    | undefined;
+  messages: { content: string }[];
+  onFork?: unknown;
+  onEdit?: ((message: unknown) => void) | undefined;
+  editingMessageId?: string | null | undefined;
+  onPullUpAtEnd?: (() => void) | undefined;
+  onOpenFile: (path: string) => void;
+}
 /** The props the transcript got last, to call its handlers directly. */
-export const mockTranscript: {
-  props?: {
-    resolveMedia?: ((path: string) => Promise<unknown>) & {
-      describe?: (path: string) => Promise<unknown>;
-    };
-    onFork?: unknown;
-    onEdit?: (message: unknown) => void;
-    editingMessageId?: string | null;
-    emptyContent?: React.ReactElement<{
-      providerConnected: boolean;
-      isAdmin: boolean;
-    }>;
-  };
-} = {};
+export const mockTranscript: { props?: TranscriptProps | undefined } = {};
 
 const listeners = new Set<() => void>();
 let snapshot = {
@@ -112,7 +122,7 @@ export const mockController = {
   }),
   getSnapshot: jest.fn(() => snapshot),
   dispose: jest.fn(),
-  newChat: jest.fn(async (workspaceId: string) => {
+  newChat: jest.fn((workspaceId: string) => {
     snapshot = {
       ...snapshot,
       workspaceId,
@@ -122,6 +132,7 @@ export const mockController = {
     listeners.forEach((listener) => {
       listener();
     });
+    return Promise.resolve();
   }),
   openWorkspace: jest.fn().mockResolvedValue(undefined),
   openSession: jest.fn().mockResolvedValue(undefined),
@@ -145,138 +156,153 @@ export const mockController = {
   dismissError: jest.fn(),
   previewPrompt: jest.fn(() => jest.fn()),
 };
-export const mockUseSession = useSession as jest.MockedFunction<
-  typeof useSession
->;
+export const mockUseSession = jest.mocked(useSession);
 
 jest.mock("expo-video", () => ({
   VideoView: () => null,
   useVideoPlayer: () => ({ play: jest.fn() }),
 }));
 jest.mock("react-native-safe-area-context", () => ({
-  ...jest.requireActual("react-native-safe-area-context"),
-  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+  ...jest.requireActual<typeof import("react-native-safe-area-context")>(
+    "react-native-safe-area-context",
+  ),
+  ...jest.requireActual<Fixtures>("../ui/testing.fixtures").noSafeAreaInsets(),
 }));
-jest.mock(
-  "lucide-react-native",
-  () => new Proxy({}, { get: () => () => null }),
+jest.mock("lucide-react-native", () =>
+  jest.requireActual<Fixtures>("../ui/testing.fixtures").lucideIconsHidden(),
 );
 jest.mock("../state/chat/chatController", () => ({
   ChatController: jest.fn(() => mockController),
 }));
 jest.mock("../state/session/SessionContext", () => ({
-  ...jest.requireActual("../state/session/SessionContext"),
+  ...jest.requireActual<typeof import("../state/session/SessionContext")>(
+    "../state/session/SessionContext",
+  ),
   useSession: jest.fn(),
 }));
+/** The mocked composer's placeholder and whether it takes input. */
+function composerState(props: {
+  placeholder?: string | undefined;
+  disabled?: boolean | undefined;
+}): string {
+  return `${props.placeholder ?? ""}|${props.disabled ? "disabled" : "ready"}`;
+}
+
+/** What the mocked composer's send button would do. */
+function sendState(props: {
+  canSend?: boolean | undefined;
+  missingModel?: boolean | undefined;
+}): string {
+  if (props.canSend === false) return "no-send";
+  return props.missingModel ? "needs-model" : "send";
+}
+
 function mockComponents() {
   const ReactRuntime = require("react") as typeof React;
   const { Pressable, Text, View } =
     require("react-native") as typeof import("react-native");
+  function MockComposer(props: {
+    draft: string;
+    settings?: { model?: string; effort?: string };
+    workspace?: { name: string };
+    placeholder?: string;
+    disabled?: boolean;
+    canSend?: boolean;
+    missingModel?: boolean;
+    onDraftChange: (value: string) => void;
+    onSend: (value: {
+      text: string;
+      skillIds: string[];
+      attachments: [];
+    }) => Promise<void>;
+    onSchedule?: (
+      value: { text: string; skillIds: string[]; attachments: [] },
+      sendAt: Date,
+    ) => Promise<void>;
+    onStop?: () => Promise<void>;
+    steering?: boolean;
+    queue?: { onEdit: (id: string) => Promise<void> };
+    voice?: unknown;
+  }) {
+    mockComposer.onDraftChange = props.onDraftChange;
+    return ReactRuntime.createElement(
+      View,
+      null,
+      props.workspace
+        ? ReactRuntime.createElement(
+            Text,
+            { testID: "composer-workspace" },
+            props.workspace.name,
+          )
+        : null,
+      ReactRuntime.createElement(
+        Text,
+        { testID: "composer-draft" },
+        props.draft,
+      ),
+      ReactRuntime.createElement(
+        Text,
+        { testID: "chat-settings" },
+        `${props.settings?.model ?? ""}|${props.settings?.effort ?? ""}`,
+      ),
+      ReactRuntime.createElement(
+        Text,
+        { testID: "composer-state" },
+        composerState(props),
+      ),
+      ReactRuntime.createElement(
+        Text,
+        { testID: "composer-send" },
+        sendState(props),
+      ),
+      ReactRuntime.createElement(
+        Pressable,
+        {
+          accessibilityRole: "button",
+          testID: "test-send",
+          onPress: () => {
+            // The real composer takes a rejected send back into the field.
+            void Promise.resolve(
+              props.onSend({
+                text: "hello from mobile",
+                skillIds: [],
+                attachments: [],
+              }),
+            ).catch(() => undefined);
+          },
+        },
+        ReactRuntime.createElement(Text, null, "Send"),
+      ),
+      ReactRuntime.createElement(
+        Text,
+        { testID: "composer-steering" },
+        props.steering ? "steering" : "idle",
+      ),
+      ReactRuntime.createElement(Pressable, {
+        testID: "test-schedule",
+        onPress: () => {
+          void props.onSchedule?.(
+            { text: "later please", skillIds: [], attachments: [] },
+            new Date("2099-01-02T08:00:00.000Z"),
+          );
+        },
+      }),
+      ReactRuntime.createElement(Pressable, {
+        testID: "test-stop",
+        onPress: () => {
+          void props.onStop?.();
+        },
+      }),
+      ReactRuntime.createElement(Pressable, {
+        testID: "test-queue-edit",
+        onPress: () => {
+          void props.queue?.onEdit("later-1");
+        },
+      }),
+    );
+  }
   return {
-    ChatComposer: function MockComposer(props: {
-      draft: string;
-      settings?: { model?: string; effort?: string };
-      workspace?: { name: string };
-      placeholder?: string;
-      disabled?: boolean;
-      canSend?: boolean;
-      missingModel?: boolean;
-      onDraftChange: (value: string) => void;
-      onSend: (value: {
-        text: string;
-        skillIds: string[];
-        attachments: [];
-      }) => Promise<void>;
-      onSchedule?: (
-        value: { text: string; skillIds: string[]; attachments: [] },
-        sendAt: Date,
-      ) => Promise<void>;
-      onStop?: () => Promise<void>;
-      steering?: boolean;
-      queue?: { onEdit: (id: string) => Promise<void> };
-      voice?: unknown;
-    }) {
-      mockComposer.onDraftChange = props.onDraftChange;
-      return ReactRuntime.createElement(
-        View,
-        null,
-        props.workspace
-          ? ReactRuntime.createElement(
-              Text,
-              { testID: "composer-workspace" },
-              props.workspace.name,
-            )
-          : null,
-        ReactRuntime.createElement(
-          Text,
-          { testID: "composer-draft" },
-          props.draft,
-        ),
-        ReactRuntime.createElement(
-          Text,
-          { testID: "chat-settings" },
-          `${props.settings?.model ?? ""}|${props.settings?.effort ?? ""}`,
-        ),
-        ReactRuntime.createElement(
-          Text,
-          { testID: "composer-state" },
-          `${props.placeholder ?? ""}|${props.disabled ? "disabled" : "ready"}`,
-        ),
-        ReactRuntime.createElement(
-          Text,
-          { testID: "composer-send" },
-          props.canSend === false
-            ? "no-send"
-            : props.missingModel
-              ? "needs-model"
-              : "send",
-        ),
-        ReactRuntime.createElement(
-          Pressable,
-          {
-            accessibilityRole: "button",
-            testID: "test-send",
-            onPress: () => {
-              // The real composer takes a rejected send back into the field.
-              void Promise.resolve(
-                props.onSend({
-                  text: "hello from mobile",
-                  skillIds: [],
-                  attachments: [],
-                }),
-              ).catch(() => undefined);
-            },
-          },
-          ReactRuntime.createElement(Text, null, "Send"),
-        ),
-        ReactRuntime.createElement(
-          Text,
-          { testID: "composer-steering" },
-          props.steering ? "steering" : "idle",
-        ),
-        ReactRuntime.createElement(Pressable, {
-          testID: "test-schedule",
-          onPress: () => {
-            void props.onSchedule?.(
-              { text: "later please", skillIds: [], attachments: [] },
-              new Date("2099-01-02T08:00:00.000Z"),
-            );
-          },
-        }),
-        ReactRuntime.createElement(Pressable, {
-          testID: "test-stop",
-          onPress: () => {
-            void props.onStop?.();
-          },
-        }),
-        ReactRuntime.createElement(Pressable, {
-          testID: "test-queue-edit",
-          onPress: () => {
-            void props.queue?.onEdit("later-1");
-          },
-        }),
-      );
-    },
+    ChatComposer: MockComposer,
     ChatLayout: ({
       children,
       composer,
@@ -293,17 +319,7 @@ function mockComponents() {
         composer,
         overlay,
       ),
-    ChatMessages: (props: {
-      loading?: boolean;
-      emptyText?: string;
-      emptyContent?: React.ReactElement;
-      resolveMedia?: (path: string) => Promise<unknown>;
-      messages: { content: string }[];
-      onEdit?: (message: unknown) => void;
-      editingMessageId?: string | null;
-      onPullUpAtEnd?: () => void;
-      onOpenFile: (path: string) => void;
-    }) => {
+    ChatMessages: (props: TranscriptProps) => {
       mockTranscript.props = props;
       return ReactRuntime.createElement(
         View,
@@ -336,7 +352,9 @@ jest.mock("../components/composer/ChatComposer", () => ({
   ChatComposer: mockComponents().ChatComposer,
 }));
 jest.mock("../components/ChatLayout", () => ({
-  ...jest.requireActual("../components/ChatLayout"),
+  ...jest.requireActual<typeof import("../components/ChatLayout")>(
+    "../components/ChatLayout",
+  ),
   ChatLayout: mockComponents().ChatLayout,
 }));
 jest.mock("../components/messages/ChatMessages", () => ({
@@ -409,10 +427,11 @@ export function mockClient() {
         modes: ["build", "plan"],
       },
     ]),
-    listEngineModels: jest.fn(async (engine: string) => {
-      if (engine === "native") return [nativeModel];
-      throw new Error("Catalog unavailable");
-    }),
+    listEngineModels: jest.fn((engine: string) =>
+      engine === "native"
+        ? Promise.resolve([nativeModel])
+        : Promise.reject(new Error("Catalog unavailable")),
+    ),
     listAgentConfigs: jest.fn().mockResolvedValue([
       {
         agent: "build",
@@ -472,6 +491,15 @@ export function mockClient() {
   };
 }
 
+/** The media resolver the transcript got last; the test fails without one. */
+export function transcriptMedia(): NonNullable<
+  TranscriptProps["resolveMedia"]
+> {
+  const resolve = mockTranscript.props?.resolveMedia;
+  if (!resolve) throw new Error("The transcript got no media resolver.");
+  return resolve;
+}
+
 /** Replaces fields of the chat snapshot and notifies its subscribers. */
 export function publishSnapshot(patch: Partial<typeof snapshot>): void {
   snapshot = { ...snapshot, ...patch };
@@ -511,7 +539,7 @@ export function resetMainScreenMocks(): void {
     connected: true,
     busy: false,
   };
-  mockController.newChat.mockImplementation(async (workspaceId: string) => {
+  mockController.newChat.mockImplementation((workspaceId: string) => {
     snapshot = {
       ...snapshot,
       workspaceId,
@@ -522,6 +550,7 @@ export function resetMainScreenMocks(): void {
     listeners.forEach((listener) => {
       listener();
     });
+    return Promise.resolve();
   });
   mockController.send.mockResolvedValue({ mode: "build" });
 }

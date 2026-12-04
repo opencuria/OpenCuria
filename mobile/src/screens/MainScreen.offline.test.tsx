@@ -8,6 +8,7 @@ import {
   sessionValue,
   publishSnapshot,
   resetMainScreenMocks,
+  transcriptMedia,
 } from "./MainScreen.fixtures";
 import {
   act,
@@ -25,6 +26,28 @@ import { ThemeProvider } from "../ui/theme";
 import { MainScreen } from "./MainScreen";
 
 beforeEach(resetMainScreenMocks);
+
+/** Offline nothing asks the server. */
+function expectNoServerRequests(client: ReturnType<typeof mockClient>) {
+  expect(client.workspaces.list).not.toHaveBeenCalled();
+  expect(client.conversations.list).not.toHaveBeenCalled();
+  expect(client.harness.listEngines).not.toHaveBeenCalled();
+  expect(client.scheduledTasks.list).not.toHaveBeenCalled();
+  expect(mockController.openWorkspace).not.toHaveBeenCalled();
+  expect(mockController.newChat).not.toHaveBeenCalled();
+}
+
+/** A prompt can be written, not sent; forking and editing need the server. */
+function expectOfflineControls() {
+  expect(screen.getByTestId("composer-state")).toHaveTextContent(
+    "Ask OpenCuria|ready",
+  );
+  expect(screen.getByTestId("composer-send")).toHaveTextContent("no-send");
+  expect(mockTranscript.props?.onFork).toBeUndefined();
+  expect(mockTranscript.props?.onEdit).toBeUndefined();
+  expect(screen.getByTestId("new-chat")).toBeDisabled();
+  expect(screen.getByTestId("workspace-tools")).toBeDisabled();
+}
 
 describe("offline", () => {
   const savedRow = {
@@ -106,22 +129,8 @@ describe("offline", () => {
     });
     expect(mockSavedAccount.loadChat).toHaveBeenCalledWith("saved-chat");
     expect(mockSavedAccount.markOpened).toHaveBeenCalledWith("saved-chat");
-    // Nothing asks the server.
-    expect(client.workspaces.list).not.toHaveBeenCalled();
-    expect(client.conversations.list).not.toHaveBeenCalled();
-    expect(client.harness.listEngines).not.toHaveBeenCalled();
-    expect(client.scheduledTasks.list).not.toHaveBeenCalled();
-    expect(mockController.openWorkspace).not.toHaveBeenCalled();
-    expect(mockController.newChat).not.toHaveBeenCalled();
-    // A prompt can be written, not sent; forking and editing need the server.
-    expect(screen.getByTestId("composer-state")).toHaveTextContent(
-      "Ask OpenCuria|ready",
-    );
-    expect(screen.getByTestId("composer-send")).toHaveTextContent("no-send");
-    expect(mockTranscript.props?.onFork).toBeUndefined();
-    expect(mockTranscript.props?.onEdit).toBeUndefined();
-    expect(screen.getByTestId("new-chat")).toBeDisabled();
-    expect(screen.getByTestId("workspace-tools")).toBeDisabled();
+    expectNoServerRequests(client);
+    expectOfflineControls();
 
     // The sidebar lists the saved chat, without live states, and the apps.
     fireEvent.press(screen.getByTestId("main-menu"));
@@ -134,19 +143,19 @@ describe("offline", () => {
 
     // Pictures come from the copies saved with the chat.
     mockSavedAccount.media.mockResolvedValueOnce("file:///saved/shot.png");
-    await expect(
-      mockTranscript.props!.resolveMedia!("/workspace/shot.png"),
-    ).resolves.toBe("file:///saved/shot.png");
+    await expect(transcriptMedia()("/workspace/shot.png")).resolves.toBe(
+      "file:///saved/shot.png",
+    );
     expect(mockSavedAccount.media).toHaveBeenCalledWith(
       "saved-chat",
       "/workspace/shot.png",
     );
     await expect(
-      mockTranscript.props!.resolveMedia!("/workspace/missing.png"),
+      transcriptMedia()("/workspace/missing.png"),
     ).rejects.toMatchObject({ retryable: false });
     // Saved copies show whatever their size.
     await expect(
-      mockTranscript.props!.resolveMedia!.describe!("/workspace/shot.png"),
+      transcriptMedia().describe?.("/workspace/shot.png"),
     ).resolves.toBeNull();
 
     fireEvent.press(

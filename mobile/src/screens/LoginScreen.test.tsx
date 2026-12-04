@@ -10,16 +10,21 @@ import { LoginScreen } from "./LoginScreen";
 import { LoginStage } from "./LoginStage";
 import { useSession } from "../state/session/SessionContext";
 
-jest.mock(
-  "lucide-react-native",
-  () => new Proxy({}, { get: () => () => null }),
+type Fixtures = typeof import("../ui/testing.fixtures");
+
+jest.mock("lucide-react-native", () =>
+  jest.requireActual<Fixtures>("../ui/testing.fixtures").lucideIconsHidden(),
 );
 jest.mock("react-native-safe-area-context", () => ({
-  ...jest.requireActual("react-native-safe-area-context"),
-  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+  ...jest.requireActual<typeof import("react-native-safe-area-context")>(
+    "react-native-safe-area-context",
+  ),
+  ...jest.requireActual<Fixtures>("../ui/testing.fixtures").noSafeAreaInsets(),
 }));
 jest.mock("../state/session/SessionContext", () => ({
-  ...jest.requireActual("../state/session/SessionContext"),
+  ...jest.requireActual<typeof import("../state/session/SessionContext")>(
+    "../state/session/SessionContext",
+  ),
   useSession: jest.fn(),
 }));
 jest.mock("../platform/haptics", () => ({ rejectHaptic: jest.fn() }));
@@ -28,8 +33,8 @@ jest.mock("./LoginStage", () => ({
   LoginStage: jest.fn(() => null),
 }));
 
-const mockUseSession = useSession as jest.MockedFunction<typeof useSession>;
-const mockStage = LoginStage as jest.MockedFunction<typeof LoginStage>;
+const mockUseSession = jest.mocked(useSession);
+const mockStage = jest.mocked(LoginStage);
 const login = jest.fn().mockResolvedValue(undefined);
 
 function mockSession(error: string | null = null) {
