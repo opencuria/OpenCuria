@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 import structlog.testing
+from typing_extensions import override
 
 from src.config import RunnerSettings
 from src.interfaces.file_transfers import (
@@ -25,7 +26,9 @@ from src.interfaces.file_transfers import (
     split_base64_chunks,
 )
 from src.interfaces.websocket.interface import WebSocketInterface
+from src.runtime.base import GuestCommand
 from tests.support.interface import make_interface
+from tests.support.runtime import FakeRuntime
 
 _SMALL_JSON = 64 * 1024
 _HALF_MIB_JSON = 512 * 1024
@@ -41,8 +44,8 @@ class FakeChunkService:
 
     def __init__(self, *, read_content: str = "aGk=") -> None:
         self.read_content = read_content
-        self.read_calls: list[tuple] = []
-        self.write_calls: list[dict] = []
+        self.read_calls: list[tuple[object, str, int | None]] = []
+        self.write_calls: list[dict[str, object]] = []
 
         # Step 4: websocket files/harness handlers call ``service.files``
         # directly. Mirror that surface so handler tests exercise the same
@@ -95,15 +98,24 @@ def _interface(service) -> WebSocketInterface:
     return interface
 
 
-def _payload(workspace_id: uuid.UUID, request_id: str, **extra) -> dict:
+def _payload(
+    workspace_id: uuid.UUID, request_id: str, **extra: object
+) -> dict[str, object]:
     return {"workspace_id": str(workspace_id), "request_id": request_id, **extra}
 
 
-def _emits(interface: WebSocketInterface) -> list[tuple[str, dict]]:
-    return [(c.args[0], c.args[1]) for c in interface._sio.emit.await_args_list]
+def _emit_mock(interface: WebSocketInterface) -> AsyncMock:
+    """The mock :func:`_interface` put in place of the socket's emit."""
+    emit = interface._sio.emit
+    assert isinstance(emit, AsyncMock)
+    return emit
 
 
-def _emits_of(interface: WebSocketInterface, event: str) -> list[dict]:
+def _emits(interface: WebSocketInterface) -> list[tuple[str, dict[str, Any]]]:
+    return [(c.args[0], c.args[1]) for c in _emit_mock(interface).await_args_list]
+
+
+def _emits_of(interface: WebSocketInterface, event: str) -> list[dict[str, Any]]:
     return [p for name, p in _emits(interface) if name == event]
 
 
@@ -343,23 +355,26 @@ async def test_harness_write_malformed_workspace_answers_small_error(
 # ---------------------------------------------------------------------------
 
 
-class _CapProbeRuntime:
+class _CapProbeRuntime(FakeRuntime):
     """Fake runtime recording mkdir/put_archive; realpath always succeeds."""
 
     def __init__(self) -> None:
         self.commands: list[list[str]] = []
         self.archives: list[tuple[str, str, bytes]] = []
 
-    async def exec_command_wait(
-        self, instance_id, command, workdir=None, env=None, *, max_output: int
-    ):
-        self.commands.append(list(command))
-        if command[:2] == ["realpath", "-m"]:
-            return 0, command[2] + "\n"
+    @override
+    async def _run_command(
+        self, instance_id: str, command: GuestCommand
+    ) -> tuple[int, str]:
+        argv = command.argv
+        self.commands.append(list(argv))
+        if argv[:2] == ["realpath", "-m"]:
+            return 0, argv[2] + "\n"
         return 0, ""
 
-    async def put_archive(self, instance_id, target_dir, archive_data):
-        self.archives.append((instance_id, target_dir, archive_data))
+    @override
+    async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
+        self.archives.append((instance_id, path, data))
 
 
 def _cap_service(monkeypatch, cap_bytes: int):
@@ -558,6 +573,7 @@ async def test_buffer_budget_counts_normalized_chunks(
     service, interface, prefix, payload = transfer
     handlers = interface._sio.handlers["/"]
     await handlers[f"{prefix}_start"]({**payload, "total_chunks": 3})
+    results: list[dict[str, Any]] = []
     for index in range(3):
         await handlers[f"{prefix}_chunk"](
             {**payload, "index": index, "total_chunks": 3, "content": " Q U J D\n"}
@@ -582,7 +598,7 @@ async def test_write_capacity_and_completion_releases_a_slot() -> None:
         await handlers["harness:write_file_start"](
             {**payload, "request_id": str(index), "total_chunks": 0}
         )
-    assert interface._sio.emit.await_count == 0
+    assert _emit_mock(interface).await_count == 0
     await handlers["harness:write_file_start"](
         {**payload, "request_id": "overflow", "total_chunks": 0}
     )
@@ -734,4 +750,4 @@ async def test_reply_framing_at_chunk_threshold(
         assert result[0]["content"] == ""
         assert result[0]["chunked"] is True
         assert result[0]["total_chunks"] == 2
-        assert interface._sio.emit.await_args.args[0] == result_event
+        assert _emit_mock(interface).await_args_list[-1].args[0] == result_event
