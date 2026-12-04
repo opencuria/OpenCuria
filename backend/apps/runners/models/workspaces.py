@@ -27,6 +27,7 @@ class Workspace(models.Model):
         on_delete=models.CASCADE,
         related_name="workspaces",
     )
+    runner_id: uuid.UUID
     status = models.CharField(
         max_length=20,
         choices=WorkspaceStatus.choices,
@@ -39,6 +40,7 @@ class Workspace(models.Model):
         on_delete=models.SET_NULL,
         related_name="current_for_workspaces",
     )
+    current_task_id: uuid.UUID | None
     active_operation = models.CharField(
         max_length=32,
         choices=WorkspaceOperation.choices,
@@ -69,6 +71,7 @@ class Workspace(models.Model):
         related_name="dependent_workspaces",
         help_text="The concrete runtime image this workspace was created from.",
     )
+    base_image_instance_id: uuid.UUID
     pending_base_image_instance = models.ForeignKey(
         "runners.ImageInstance",
         on_delete=models.PROTECT,
@@ -80,6 +83,7 @@ class Workspace(models.Model):
             "the version until the workspace has been provisioned from it."
         ),
     )
+    pending_base_image_instance_id: uuid.UUID | None
     repos = models.JSONField(
         default=list,
         db_default=models.Value([], output_field=models.JSONField()),
@@ -109,6 +113,7 @@ class Workspace(models.Model):
         on_delete=models.CASCADE,
         related_name="workspaces",
     )
+    created_by_id: int
     last_activity_at = models.DateTimeField(
         default=timezone.now,
         help_text="Timestamp of the most recent user- or session-driven activity.",
@@ -190,6 +195,7 @@ class Task(models.Model):
         on_delete=models.CASCADE,
         related_name="tasks",
     )
+    runner_id: uuid.UUID
     workspace = models.ForeignKey(
         Workspace,
         on_delete=models.CASCADE,
@@ -197,6 +203,7 @@ class Task(models.Model):
         blank=True,
         related_name="tasks",
     )
+    workspace_id: uuid.UUID | None
     type = models.CharField(max_length=40, choices=TaskType.choices)
     status = models.CharField(
         max_length=20,
@@ -206,6 +213,7 @@ class Task(models.Model):
     error = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     completed_at = models.DateTimeField(null=True, blank=True)
+    lifecyclecommand: LifecycleCommand
 
     class Meta:
         db_table = "runners_task"
@@ -250,6 +258,7 @@ class WorkspaceProcess(models.Model):
             "Deleting the workspace deletes its processes."
         ),
     )
+    workspace_id: uuid.UUID
     name = models.CharField(
         max_length=255,
         default="",
@@ -291,6 +300,7 @@ class WorkspaceProcess(models.Model):
         blank=True,
         related_name="workspace_processes",
     )
+    created_by_id: int | None
     session_id = models.UUIDField(
         null=True,
         blank=True,
@@ -335,6 +345,7 @@ class LifecycleCommand(models.Model):
     """One durable intent/outbox per Task, not a second execution state machine."""
 
     task = models.OneToOneField(Task, primary_key=True, on_delete=models.CASCADE)
+    task_id: uuid.UUID
     event = models.CharField(max_length=80, blank=True)
     payload = models.JSONField(default=dict)
     target = models.CharField(max_length=512, blank=True)
@@ -353,11 +364,14 @@ class CaptureRequest(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     workspace = models.ForeignKey(Workspace, on_delete=models.PROTECT)
+    workspace_id: uuid.UUID
     image = models.OneToOneField("runners.ImageInstance", on_delete=models.PROTECT)
+    image_id: uuid.UUID
     phase = models.CharField(max_length=32, default="stop")
     prior_running = models.BooleanField(default=False)
     resume_suppressed = models.BooleanField(default=False)
     child = models.ForeignKey(Task, null=True, on_delete=models.PROTECT)
+    child_id: uuid.UUID | None
     diagnostic = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -379,14 +393,17 @@ class WorkspaceRecreateRequest(models.Model):
     workspace = models.ForeignKey(
         Workspace, on_delete=models.PROTECT, related_name="recreate_requests"
     )
+    workspace_id: uuid.UUID
     reason = models.CharField(max_length=16, choices=Reason.choices)
     phase = models.CharField(max_length=16, default="remove")
     final_running = models.BooleanField(default=True)
     child = models.ForeignKey(Task, null=True, on_delete=models.PROTECT)
+    child_id: uuid.UUID | None
     diagnostic = models.TextField(blank=True)
     requested_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL
     )
+    requested_by_id: int | None
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

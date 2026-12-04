@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.db import models
@@ -12,7 +13,11 @@ from common.guest_os import LINUX, WINDOWS
 from .runners import Runner
 from .workspaces import Task, Workspace
 
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
+
 GUEST_OS_CHOICES = ((LINUX, "Linux"), (WINDOWS, "Windows"))
+
 
 class ImageDefinition(models.Model):
     """DB-managed definition of a buildable workspace image."""
@@ -37,6 +42,7 @@ class ImageDefinition(models.Model):
             "Null means this is a standard/global definition."
         ),
     )
+    organization_id: uuid.UUID | None
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -44,6 +50,7 @@ class ImageDefinition(models.Model):
         blank=True,
         related_name="created_image_definitions",
     )
+    created_by_id: int | None
     name = models.CharField(max_length=255)
     description = models.TextField(blank=True, default="")
     base_distro = models.CharField(max_length=255, default="ubuntu:22.04")
@@ -113,6 +120,7 @@ class ImageRevision(models.Model):
     definition = models.ForeignKey(
         ImageDefinition, on_delete=models.PROTECT, related_name="revisions"
     )
+    definition_id: uuid.UUID
     digest = models.CharField(max_length=64)
     recipe = models.JSONField()
     rendered_input = models.JSONField(null=True, blank=True)
@@ -151,11 +159,13 @@ class ImageBuildJob(models.Model):
         on_delete=models.CASCADE,
         related_name="runner_builds",
     )
+    image_definition_id: uuid.UUID
     runner = models.ForeignKey(
         Runner,
         on_delete=models.CASCADE,
         related_name="image_builds",
     )
+    runner_id: uuid.UUID
     current_generation = models.ForeignKey(
         "ImageInstance",
         on_delete=models.PROTECT,
@@ -163,6 +173,7 @@ class ImageBuildJob(models.Model):
         blank=True,
         related_name="current_assignments",
     )
+    current_generation_id: uuid.UUID | None
     pending_generation = models.ForeignKey(
         "ImageInstance",
         on_delete=models.PROTECT,
@@ -170,6 +181,7 @@ class ImageBuildJob(models.Model):
         blank=True,
         related_name="pending_assignments",
     )
+    pending_generation_id: uuid.UUID | None
 
     status = models.CharField(
         max_length=20,
@@ -184,6 +196,7 @@ class ImageBuildJob(models.Model):
         blank=True,
         related_name="build_jobs",
     )
+    build_task_id: uuid.UUID | None
     deleting_task = models.ForeignKey(
         Task,
         on_delete=models.SET_NULL,
@@ -192,6 +205,7 @@ class ImageBuildJob(models.Model):
         related_name="+",
         db_column="deleting_task_id",
     )
+    deleting_task_id: uuid.UUID | None
     delete_requested_at = models.DateTimeField(null=True, blank=True)
     delete_started_at = models.DateTimeField(null=True, blank=True)
     delete_confirmed_at = models.DateTimeField(null=True, blank=True)
@@ -201,6 +215,7 @@ class ImageBuildJob(models.Model):
     deactivated_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    generations: RelatedManager[ImageInstance]
 
     class Meta:
         db_table = "runners_build_job"
@@ -234,11 +249,13 @@ class CapturedImage(models.Model):
         on_delete=models.CASCADE,
         related_name="captured_images",
     )
+    organization_id: uuid.UUID
     runner = models.ForeignKey(
         Runner,
         on_delete=models.CASCADE,
         related_name="captured_images",
     )
+    runner_id: uuid.UUID
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -246,6 +263,7 @@ class CapturedImage(models.Model):
         blank=True,
         related_name="captured_images",
     )
+    created_by_id: int | None
     name = models.CharField(max_length=255)
     status = models.CharField(
         max_length=20,
@@ -287,6 +305,7 @@ class ImageInstance(models.Model):
         on_delete=models.CASCADE,
         related_name="image_instances",
     )
+    runner_id: uuid.UUID
     origin_type = models.CharField(
         max_length=32,
         choices=OriginType.choices,
@@ -299,6 +318,7 @@ class ImageInstance(models.Model):
         blank=True,
         related_name="image_instances",
     )
+    origin_definition_id: uuid.UUID | None
     origin_workspace = models.ForeignKey(
         Workspace,
         on_delete=models.SET_NULL,
@@ -306,6 +326,7 @@ class ImageInstance(models.Model):
         null=True,
         blank=True,
     )
+    origin_workspace_id: uuid.UUID | None
     build_job = models.ForeignKey(
         ImageBuildJob,
         on_delete=models.SET_NULL,
@@ -313,6 +334,7 @@ class ImageInstance(models.Model):
         blank=True,
         related_name="generations",
     )
+    build_job_id: uuid.UUID | None
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -321,6 +343,7 @@ class ImageInstance(models.Model):
         blank=True,
         help_text="The user who created this image instance.",
     )
+    created_by_id: int | None
     revision = models.ForeignKey(
         ImageRevision,
         on_delete=models.PROTECT,
@@ -328,6 +351,7 @@ class ImageInstance(models.Model):
         blank=True,
         related_name="generations",
     )
+    revision_id: uuid.UUID | None
     captured_image = models.ForeignKey(
         CapturedImage,
         on_delete=models.PROTECT,
@@ -335,6 +359,7 @@ class ImageInstance(models.Model):
         blank=True,
         related_name="versions",
     )
+    captured_image_id: uuid.UUID | None
     generation = models.PositiveIntegerField(
         null=True,
         blank=True,
@@ -397,6 +422,7 @@ class ImageInstance(models.Model):
         related_name="+",
         db_column="creating_task_id",
     )
+    creating_task_id: uuid.UUID | None
     deleting_task = models.ForeignKey(
         Task,
         on_delete=models.SET_NULL,
@@ -405,6 +431,7 @@ class ImageInstance(models.Model):
         related_name="+",
         db_column="deleting_task_id",
     )
+    deleting_task_id: uuid.UUID | None
     delete_requested_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -515,9 +542,11 @@ class ImageDeletionRequest(models.Model):
     organization = models.ForeignKey(
         "organizations.Organization", on_delete=models.PROTECT
     )
+    organization_id: uuid.UUID
     requested_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL
     )
+    requested_by_id: int | None
     target_type = models.CharField(max_length=20)
     target_id = models.UUIDField()
     mode = models.CharField(max_length=12, default="deferred")

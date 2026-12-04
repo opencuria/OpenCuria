@@ -75,6 +75,7 @@ class Runner(models.Model):
         on_delete=models.CASCADE,
         related_name="runners",
     )
+    organization_id: uuid.UUID
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -105,6 +106,7 @@ class RunnerSystemMetrics(models.Model):
         on_delete=models.CASCADE,
         related_name="system_metrics",
     )
+    runner_id: uuid.UUID
     timestamp = models.DateTimeField(
         db_index=True,
         help_text="UTC timestamp when these metrics were recorded.",
