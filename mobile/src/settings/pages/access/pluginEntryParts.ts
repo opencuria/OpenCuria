@@ -4,8 +4,10 @@ import { validatePluginForm } from "@opencuria/chat-core/pluginFormValidation";
 import type { Credential } from "@opencuria/client/types/credentials";
 import type {
   NativeFormEmptyState,
+  NativeFormRow,
   NativeFormSection,
 } from "../../../ui/NativeForm.types";
+import { errorRows } from "../../../ui/formStates";
 import { useActiveServices, useCredentials } from "./resources";
 
 export const REMOVED: NativeFormEmptyState = {
@@ -29,6 +31,32 @@ export function useUsableCredentials(
     (credential) =>
       scope !== "organization" || credential.scope === "organization",
   );
+}
+
+/** An entry of a draft list and its position; `undefined` once removed. */
+export function findEntry<T extends { uid: string }>(
+  entries: T[] | undefined,
+  uid: string,
+): { entry: T; index: number } | undefined {
+  const index = entries ? entries.findIndex((entry) => entry.uid === uid) : -1;
+  const entry = entries?.[index];
+  return entry ? { entry, index } : undefined;
+}
+
+/** Why the credential services could not load, with Retry; none otherwise. */
+export function servicesErrorRows(services: {
+  error: string | null;
+  loading: boolean;
+  reload: () => Promise<void>;
+}): NativeFormRow[] {
+  return services.error
+    ? errorRows(
+        "services",
+        `Couldn’t load credential services: ${services.error}`,
+        () => void services.reload(),
+        services.loading,
+      )
+    : [];
 }
 
 export const EACH_WORKSPACE = ":each-workspace";

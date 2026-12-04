@@ -5,9 +5,15 @@ import { useSettings } from "../../SettingsContext";
 export const CREDENTIALS = "credentials";
 const ACTIVE_SERVICES = "credential-services:available";
 const ORGANIZATION_SERVICES = "credential-services:organization";
-export const PLUGINS = "plugins";
+const PLUGINS = "plugins";
 const API_KEYS = "api-keys";
 const API_KEY_PERMISSIONS = "api-key-permissions";
+
+/** The plugins the user can see: their own, the organization's, built-in. */
+export function usePlugins() {
+  const { client, resources } = useSettings();
+  return useResource(resources, PLUGINS, () => client.plugins.list());
+}
 
 /** The user's personal and organization credentials. */
 export function useCredentials() {

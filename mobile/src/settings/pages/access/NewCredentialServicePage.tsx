@@ -35,15 +35,21 @@ function fieldSection(
   };
 }
 
+type TargetSection = (
+  form: CredentialServiceForm,
+  errors: ServiceErrors,
+  edit: Edit,
+) => NativeFormSection;
+
+/** SSH keys have no target to enter: a pair is generated per credential. */
+const KEY_PAIR_SECTION: TargetSection = () => ({
+  id: "target",
+  footer: "An Ed25519 key pair is generated for each credential.",
+  rows: [],
+});
+
 /** Where a credential of each type goes in the workspace. */
-const TARGET_SECTIONS: Record<
-  CredentialServiceType,
-  (
-    form: CredentialServiceForm,
-    errors: ServiceErrors,
-    edit: Edit,
-  ) => NativeFormSection
-> = {
+const TARGET_SECTIONS: Partial<Record<CredentialServiceType, TargetSection>> = {
   env: (form, errors, edit) =>
     fieldSection(
       "Injected into workspaces under this name.",
@@ -88,11 +94,6 @@ const TARGET_SECTIONS: Record<
         },
       },
     ),
-  ssh_key: () => ({
-    id: "target",
-    footer: "An Ed25519 key pair is generated for each credential.",
-    rows: [],
-  }),
 };
 
 function nameSection(
@@ -208,7 +209,7 @@ export function NewCredentialServicePage(): React.JSX.Element {
       title="New service"
       sections={[
         nameSection(form, errors, edit),
-        TARGET_SECTIONS[form.type](form, errors, edit),
+        (TARGET_SECTIONS[form.type] ?? KEY_PAIR_SECTION)(form, errors, edit),
         detailsSection(form, edit),
       ]}
       primaryAction={{

@@ -1,10 +1,4 @@
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import { Modal, Platform, View } from "react-native";
 import type { AuthUser, Organization } from "@opencuria/client/types/account";
 import type { OpenCuriaClient } from "@opencuria/client/client";
@@ -13,7 +7,7 @@ import { useTheme } from "../ui/theme";
 import { ToastHost } from "../ui/ToastHost";
 import { isOrganizationAdmin } from "./profile";
 import { ResourceStore } from "./resources";
-import { ADMIN_PAGES, parseRoute } from "./routes";
+import { ADMIN_PAGES, parseRoute, renderFrom } from "./routes";
 import {
   SettingsEnvironmentContext,
   SettingsNavigationContext,
@@ -54,7 +48,18 @@ export interface SettingsScreenProps {
   signOut: () => void;
 }
 
+const SCREEN_PAGES = {
+  policy: () => <WorkspacePolicyPage />,
+  notifications: () => <NotificationsPage />,
+  "new-organization": () => <NewOrganizationPage />,
+  deletion: (argument: string) => {
+    const deletion = parseDeletionRoute(argument);
+    return deletion ? <DeletionPage {...deletion} /> : undefined;
+  },
+};
+
 const GROUPS = [
+  (page: string, argument: string) => renderFrom(SCREEN_PAGES, page, argument),
   renderModelsRoute,
   renderAccessRoute,
   renderInfrastructureRoute,
@@ -69,19 +74,6 @@ function renderRoute(
   const choice = page === "choice" ? choices.get(argument) : undefined;
   if (choice) return <ChoicePage choice={choice} />;
   if (!isAdmin && ADMIN_PAGES.has(page)) return unavailablePage();
-  switch (page) {
-    case "policy":
-      return <WorkspacePolicyPage />;
-    case "notifications":
-      return <NotificationsPage />;
-    case "new-organization":
-      return <NewOrganizationPage />;
-    case "deletion": {
-      const deletion = parseDeletionRoute(argument);
-      if (deletion) return <DeletionPage {...deletion} />;
-      break;
-    }
-  }
   for (const render of GROUPS) {
     const node = render(page, argument);
     if (node !== undefined) return node;
@@ -104,36 +96,52 @@ function unavailablePage(): React.ReactNode {
 }
 
 /**
- * Settings in the style of ChatGPT's: a native page sheet with a navigation
- * stack (SwiftUI on iOS, Material on Android) covering every setting the
- * webapp offers.
+ * Server data cached for one opening of Settings with one account and
+ * organization; a new opening, client or organization starts empty.
  */
-export function SettingsScreen(
-  props: SettingsScreenProps,
-): React.JSX.Element | null {
-  const { theme } = useTheme();
-  const { visible, onClose, client, organizationId } = props;
-  const [path, setPath] = useState<string[]>(() => [
-    ...(props.initialPath ?? []),
-  ]);
-  const [sheet, setSheet] = useState<React.ReactNode>(null);
-  const resources = useMemo(
-    () => new ResourceStore(),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- one cache per opening, account and organization
-    [client, organizationId, visible],
-  );
-  const initialPath = JSON.stringify(props.initialPath ?? []);
-  useEffect(() => {
-    if (!visible) {
-      setPath([]);
-      setSheet(null);
-    } else setPath(JSON.parse(initialPath) as string[]);
-  }, [visible, initialPath]);
+function useResourceCache(
+  client: OpenCuriaClient,
+  organizationId: string | null,
+  visible: boolean,
+): ResourceStore {
+  const [cache, setCache] = useState(() => ({
+    client,
+    organizationId,
+    visible,
+    resources: new ResourceStore(),
+  }));
+  if (
+    cache.client !== client ||
+    cache.organizationId !== organizationId ||
+    cache.visible !== visible
+  )
+    setCache({
+      client,
+      organizationId,
+      visible,
+      resources: new ResourceStore(),
+    });
+  return cache.resources;
+}
 
-  const close = useCallback(() => {
-    onClose();
-  }, [onClose]);
-  // Choice pages keep their options and callback here, keyed by route.
+/**
+ * The page stack: the given initial pages whenever Settings opens or they
+ * change, nothing while closed; choice pages keep their options by route.
+ */
+function usePageStack(
+  visible: boolean,
+  initialPath: readonly string[] | undefined,
+  close: () => void,
+) {
+  const initial = JSON.stringify(initialPath ?? []);
+  const [path, setPath] = useState<string[]>(() => [...(initialPath ?? [])]);
+  const [sheet, setSheet] = useState<React.ReactNode>(null);
+  const [opened, setOpened] = useState({ visible, initial });
+  if (opened.visible !== visible || opened.initial !== initial) {
+    setOpened({ visible, initial });
+    setPath(visible ? (JSON.parse(initial) as string[]) : []);
+    if (!visible) setSheet(null);
+  }
   const choices = useRef(new Map<string, SettingsChoice>());
   const nextChoice = useRef(0);
   const navigation = useMemo<SettingsNavigation>(
@@ -160,46 +168,80 @@ export function SettingsScreen(
       },
       present: setSheet,
     }),
-    [close],
+    // The setters are stable; listed because the stack also resets them while rendering.
+    [close, setPath, setSheet],
   );
-  const environment = useMemo<SettingsEnvironment>(
+  return { path, setPath, sheet, navigation, choices };
+}
+
+/** What the settings pages may use, from the screen's props. */
+function useEnvironment(
+  props: SettingsScreenProps,
+  resources: ResourceStore,
+): SettingsEnvironment {
+  const { client, organizationId, organizations } = props;
+  const { user, serverUrl, offline, workspaces, refreshWorkspaces } = props;
+  const { onCatalogChanged, onOpenWorkspace, selectOrganization } = props;
+  const { createOrganization, signOut } = props;
+  return useMemo<SettingsEnvironment>(
     () => ({
       client,
-      user: props.user,
-      organizations: props.organizations,
+      user,
+      organizations,
       organizationId,
       organization:
-        props.organizations.find((entry) => entry.id === organizationId) ??
-        null,
-      isAdmin: isOrganizationAdmin(props.organizations, organizationId),
-      serverUrl: props.serverUrl,
-      offline: Boolean(props.offline),
+        organizations.find((entry) => entry.id === organizationId) ?? null,
+      isAdmin: isOrganizationAdmin(organizations, organizationId),
+      serverUrl,
+      offline: Boolean(offline),
       resources,
-      workspaces: props.workspaces,
-      refreshWorkspaces: props.refreshWorkspaces,
-      onCatalogChanged: props.onCatalogChanged,
-      onOpenWorkspace: props.onOpenWorkspace,
-      selectOrganization: props.selectOrganization,
-      createOrganization: props.createOrganization,
-      signOut: props.signOut,
+      workspaces,
+      refreshWorkspaces,
+      onCatalogChanged,
+      onOpenWorkspace,
+      selectOrganization,
+      createOrganization,
+      signOut,
     }),
     [
       client,
       organizationId,
       resources,
-      props.user,
-      props.organizations,
-      props.serverUrl,
-      props.offline,
-      props.workspaces,
-      props.refreshWorkspaces,
-      props.onCatalogChanged,
-      props.onOpenWorkspace,
-      props.selectOrganization,
-      props.createOrganization,
-      props.signOut,
+      user,
+      organizations,
+      serverUrl,
+      offline,
+      workspaces,
+      refreshWorkspaces,
+      onCatalogChanged,
+      onOpenWorkspace,
+      selectOrganization,
+      createOrganization,
+      signOut,
     ],
   );
+}
+
+/**
+ * Settings in the style of ChatGPT's: a native page sheet with a navigation
+ * stack (SwiftUI on iOS, Material on Android) covering every setting the
+ * webapp offers.
+ */
+export function SettingsScreen(
+  props: SettingsScreenProps,
+): React.JSX.Element | null {
+  const { theme } = useTheme();
+  const { visible, onClose, client, organizationId } = props;
+  const resources = useResourceCache(client, organizationId, visible);
+  const close = useCallback(() => {
+    onClose();
+  }, [onClose]);
+  const { path, setPath, sheet, navigation, choices } = usePageStack(
+    visible,
+    props.initialPath,
+    close,
+  );
+  const environment = useEnvironment(props, resources);
 
   if (!visible) return null;
   return (
@@ -212,7 +254,8 @@ export function SettingsScreen(
       allowSwipeDismissal
       // A swipe down closes the sheet on iOS; Back goes back one page on Android.
       onRequestClose={() => {
-        Platform.OS === "android" && path.length ? navigation.pop() : close();
+        if (Platform.OS === "android" && path.length) navigation.pop();
+        else close();
       }}
     >
       <SettingsEnvironmentContext.Provider value={environment}>

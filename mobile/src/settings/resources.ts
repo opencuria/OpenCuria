@@ -100,6 +100,12 @@ export class ResourceStore {
     });
   }
 
+  /** Changes the data in place; nothing happens while there is none. */
+  update<T>(key: string, change: (previous: T) => T): void {
+    const current = this.entries.get(key) as Entry<T> | undefined;
+    if (current?.data !== undefined) this.set<T>(key, change(current.data));
+  }
+
   private settle(
     key: string,
     generation: number,

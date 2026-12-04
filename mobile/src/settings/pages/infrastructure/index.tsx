@@ -1,4 +1,5 @@
 import React from "react";
+import { renderFrom, withArgument, withPair } from "../../routes";
 import { BuildLogPage } from "./BuildLogPage";
 import {
   CapturedImagePage,
@@ -15,13 +16,34 @@ import { RunnerOperationPage } from "./RunnerOperationPage";
 import { RunnerPage } from "./RunnerPage";
 import { RunnersPage } from "./RunnersPage";
 
-/** "<first>:<rest>" of a route argument. */
-function pair(argument: string): [string, string] {
-  const index = argument.indexOf(":");
-  return index < 0
-    ? [argument, ""]
-    : [argument.slice(0, index), argument.slice(index + 1)];
-}
+const INFRASTRUCTURE_PAGES = {
+  "captured-images": () => <CapturedImagesPage />,
+  "captured-image": withArgument((id) => <CapturedImagePage imageId={id} />),
+  "captured-image-rename": withArgument((id) => (
+    <RenameCapturedImagePage imageId={id} />
+  )),
+  "image-definitions": () => <ImageDefinitionsPage />,
+  "image-definition": withArgument((id) => (
+    <ImageDefinitionPage definitionId={id} />
+  )),
+  "image-definition-editor": withArgument((id) => (
+    <ImageDefinitionEditorPage definitionId={id === "new" ? null : id} />
+  )),
+  "image-definition-rebuild": withPair((definitionId, runnerId) => (
+    <RebuildPage definitionId={definitionId} runnerId={runnerId} />
+  )),
+  "build-log": withPair((definitionId, runnerId) => (
+    <BuildLogPage definitionId={definitionId} runnerId={runnerId} />
+  )),
+  runners: () => <RunnersPage />,
+  runner: withArgument((id) => <RunnerPage runnerId={id} />),
+  "runner-new": () => <NewRunnerPage />,
+  "runner-token": withArgument((id) => <RunnerTokenPage runnerId={id} />),
+  "runner-limits": withArgument((id) => <RunnerLimitsPage runnerId={id} />),
+  "runner-operation": withArgument((id) => (
+    <RunnerOperationPage operationId={id} />
+  )),
+};
 
 /**
  * Pages for Captured images, Image definitions and Runners.
@@ -30,52 +52,6 @@ function pair(argument: string): [string, string] {
 export function renderInfrastructureRoute(
   page: string,
   argument: string,
-): React.ReactNode | undefined {
-  const [first, rest] = pair(argument);
-  switch (page) {
-    case "captured-images":
-      return <CapturedImagesPage />;
-    case "captured-image":
-      return argument ? <CapturedImagePage imageId={argument} /> : undefined;
-    case "captured-image-rename":
-      return argument ? (
-        <RenameCapturedImagePage imageId={argument} />
-      ) : undefined;
-    case "image-definitions":
-      return <ImageDefinitionsPage />;
-    case "image-definition":
-      return argument ? (
-        <ImageDefinitionPage definitionId={argument} />
-      ) : undefined;
-    case "image-definition-editor":
-      return argument ? (
-        <ImageDefinitionEditorPage
-          definitionId={argument === "new" ? null : argument}
-        />
-      ) : undefined;
-    case "image-definition-rebuild":
-      return first && rest ? (
-        <RebuildPage definitionId={first} runnerId={rest} />
-      ) : undefined;
-    case "build-log":
-      return first && rest ? (
-        <BuildLogPage definitionId={first} runnerId={rest} />
-      ) : undefined;
-    case "runners":
-      return <RunnersPage />;
-    case "runner":
-      return argument ? <RunnerPage runnerId={argument} /> : undefined;
-    case "runner-new":
-      return <NewRunnerPage />;
-    case "runner-token":
-      return argument ? <RunnerTokenPage runnerId={argument} /> : undefined;
-    case "runner-limits":
-      return argument ? <RunnerLimitsPage runnerId={argument} /> : undefined;
-    case "runner-operation":
-      return argument ? (
-        <RunnerOperationPage operationId={argument} />
-      ) : undefined;
-    default:
-      return undefined;
-  }
+): React.ReactNode {
+  return renderFrom(INFRASTRUCTURE_PAGES, page, argument);
 }

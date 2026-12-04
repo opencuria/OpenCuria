@@ -5,13 +5,12 @@ import {
   type PluginScope,
 } from "@opencuria/chat-core/plugins";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
-import { useResource } from "../../resources";
 import { route } from "../../routes";
 import { loadFailure, refreshError, withFooter } from "../../sections";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { pluginSummary } from "./plugins";
-import { PLUGINS } from "./resources";
+import { usePlugins } from "./resources";
 import { openPluginEditor } from "./usePluginDraft";
 
 const SECTION_TITLES: Record<PluginScope, string> = {
@@ -22,9 +21,9 @@ const SECTION_TITLES: Record<PluginScope, string> = {
 
 /** The user's own, the organization's and the built-in plugins. */
 export function PluginsPage(): React.JSX.Element {
-  const { client, resources, isAdmin } = useSettings();
+  const { resources, isAdmin } = useSettings();
   const navigation = useSettingsNavigation();
-  const plugins = useResource(resources, PLUGINS, () => client.plugins.list());
+  const plugins = usePlugins();
   const scopes: NativeFormSection[] = PLUGIN_SCOPES.map((scope) => ({
     id: scope,
     title: SECTION_TITLES[scope],

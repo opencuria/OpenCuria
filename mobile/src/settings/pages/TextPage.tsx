@@ -3,6 +3,7 @@ import { Share } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import type { ModalPrimaryAction } from "../../ui/ModalFrame.types";
 import type {
+  NativeFormRow,
   NativeFormSection,
   NativeFormTone,
 } from "../../ui/NativeForm.types";
@@ -33,95 +34,95 @@ export interface TextPageProps {
   testID?: string;
 }
 
+function noticeSections(
+  notice: string | undefined,
+  tone: NativeFormTone,
+): NativeFormSection[] {
+  if (!notice) return [];
+  return [
+    {
+      id: "notice",
+      rows: [{ kind: "note", id: "notice", text: notice, tone }],
+    },
+  ];
+}
+
+/** Copy and Share for a text that is there. */
+function textActions(text: string, copyTitle: string): NativeFormRow[] {
+  if (!text) return [];
+  return [
+    {
+      kind: "button",
+      id: "copy",
+      title: copyTitle,
+      symbol: "doc.on.doc",
+      onPress: () => {
+        void Clipboard.setStringAsync(text);
+        showToast({ title: "Copied", tone: "success" });
+      },
+    },
+    {
+      kind: "button",
+      id: "share",
+      title: "Share",
+      symbol: "square.and.arrow.up",
+      onPress: () => void Share.share({ message: text }).catch(() => undefined),
+    },
+  ];
+}
+
+function textSections(
+  text: string,
+  props: TextPageProps & typeof DEFAULTS,
+): NativeFormSection[] {
+  const { label, monospace } = props;
+  return [
+    ...noticeSections(props.notice, props.noticeTone),
+    {
+      id: "text",
+      footer: props.footer,
+      rows: [
+        {
+          kind: "value",
+          id: "text",
+          testID: "text-value",
+          label,
+          value: text || props.emptyText,
+          monospace,
+          stacked: !monospace,
+        },
+        ...textActions(text, props.copyTitle),
+      ],
+    },
+  ];
+}
+
+const DEFAULTS = {
+  monospace: true,
+  noticeTone: "warning" as NativeFormTone,
+  emptyText: "Nothing to show.",
+  copyTitle: "Copy",
+};
+
 /** Read-only text such as a public key, token or build log, with Copy and Share. */
-export function TextPage({
-  title,
-  label,
-  text,
-  loading,
-  error,
-  onRetry,
-  things = label.toLowerCase(),
-  monospace = true,
-  notice,
-  noticeTone = "warning",
-  footer,
-  emptyText = "Nothing to show.",
-  copyTitle = "Copy",
-  primaryAction,
-  testID,
-}: TextPageProps): React.JSX.Element {
-  const sections: NativeFormSection[] =
-    text === undefined
-      ? []
-      : [
-          ...(notice
-            ? [
-                {
-                  id: "notice",
-                  rows: [
-                    {
-                      kind: "note" as const,
-                      id: "notice",
-                      text: notice,
-                      tone: noticeTone,
-                    },
-                  ],
-                },
-              ]
-            : []),
-          {
-            id: "text",
-            footer,
-            rows: [
-              {
-                kind: "value",
-                id: "text",
-                testID: "text-value",
-                label,
-                value: text || emptyText,
-                monospace,
-                stacked: !monospace,
-              },
-              ...(text
-                ? [
-                    {
-                      kind: "button" as const,
-                      id: "copy",
-                      title: copyTitle,
-                      symbol: "doc.on.doc" as const,
-                      onPress: () => {
-                        void Clipboard.setStringAsync(text);
-                        showToast({ title: "Copied", tone: "success" });
-                      },
-                    },
-                    {
-                      kind: "button" as const,
-                      id: "share",
-                      title: "Share",
-                      symbol: "square.and.arrow.up" as const,
-                      onPress: () =>
-                        void Share.share({ message: text }).catch(
-                          () => undefined,
-                        ),
-                    },
-                  ]
-                : []),
-            ],
-          },
-        ];
+export function TextPage(props: TextPageProps): React.JSX.Element {
+  const { text, error, onRetry } = props;
+  const options = { ...DEFAULTS, ...props };
+  const sections = text === undefined ? [] : textSections(text, options);
   const failure =
     error && text === undefined
-      ? loadErrorState(things, error, () => onRetry?.())
+      ? loadErrorState(props.things ?? props.label.toLowerCase(), error, () =>
+          onRetry?.(),
+        )
       : undefined;
   return (
     <SettingsPage
-      title={title}
+      title={props.title}
       sections={failure ? [] : sections}
       empty={failure}
-      loading={Boolean(loading) && text === undefined && !failure}
-      primaryAction={primaryAction}
-      testID={testID}
+      loading={Boolean(props.loading) && text === undefined && !failure}
+      primaryAction={props.primaryAction}
+      testID={props.testID}
     />
   );
 }
