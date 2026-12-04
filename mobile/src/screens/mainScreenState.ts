@@ -1,0 +1,255 @@
+/** Hooks and derived state of the main screen. */
+import { useEffect, useMemo } from "react";
+import { KeyboardController } from "react-native-keyboard-controller";
+import type { HarnessConversation } from "@opencuria/chat-core/harness";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { Workspace } from "@opencuria/client/types/workspaces";
+import { useNotifications } from "../notifications/NotificationContext";
+import { setViewedNotificationSession } from "../notifications/native";
+import type { NotificationTarget } from "../notifications/target";
+import type { AgentCatalog } from "../scheduledTasks/scheduledTaskForm";
+import { errorMessage } from "../state/errors";
+import { releaseGitControllers } from "../tools/git/gitController";
+import { releaseTerminalSessions } from "../tools/terminal/terminalSession";
+import { showToast } from "../ui/toast";
+import { useLatest } from "../ui/useLatest";
+import { useAppsWidgetRequests } from "../widgets/AppsWidgetProvider";
+import { HIDDEN_WORKSPACE_STATES } from "../workspaceChat/useWorkspaceOverview";
+import type { WorkspaceChat } from "../workspaceChat/useWorkspaceChat";
+import { workspacePickerActions } from "../workspaces/workspacePresentation";
+
+/** Terminal shells and Git state outlive the tools sheet, not the client. */
+export function useClientResources(
+  client: OpenCuriaClient | null,
+  registerResource: (dispose: () => void) => () => void,
+): void {
+  useEffect(() => {
+    if (!client) return;
+    const dispose = () => {
+      releaseTerminalSessions(client);
+      releaseGitControllers(client);
+    };
+    const unregister = registerResource(dispose);
+    return () => {
+      unregister();
+      dispose();
+    };
+  }, [client, registerResource]);
+}
+
+/** Notifications of the chat on screen are not shown. */
+export function useViewedNotification(activeSessionId: string | null): void {
+  useEffect(() => {
+    setViewedNotificationSession(activeSessionId);
+    return () => {
+      setViewedNotificationSession(null);
+    };
+  }, [activeSessionId]);
+}
+
+/** The home screen widget's More tile shows every app. */
+export function useWidgetAppsRequest(
+  setSheet: WorkspaceChat["setSheet"],
+): void {
+  const { appsRequested, consumeAppsRequest } = useAppsWidgetRequests();
+  useEffect(() => {
+    if (!appsRequested) return;
+    consumeAppsRequest();
+    void KeyboardController.dismiss().catch(() => undefined);
+    setSheet("apps");
+  }, [appsRequested, consumeAppsRequest, setSheet]);
+}
+
+/** The HTTP status of a failed request, if it carries one. */
+function failureStatus(cause: unknown): unknown {
+  return cause && typeof cause === "object" && "status" in cause
+    ? cause.status
+    : undefined;
+}
+
+/**
+ * The workspace of a notification's conversation, resolved through
+ * authenticated REST: a push cannot grant access to another account's
+ * workspace or silently open a different session.
+ */
+async function notificationWorkspace(
+  client: OpenCuriaClient,
+  target: NotificationTarget,
+): Promise<Workspace> {
+  const [owner, sessions] = await Promise.all([
+    client.workspaces.get(target.workspaceId),
+    client.harness.listSessions(target.workspaceId),
+  ]);
+  if (!sessions.some((item) => item.id === target.sessionId))
+    throw Object.assign(
+      new Error("This conversation is no longer available."),
+      { status: 404 },
+    );
+  return owner;
+}
+
+/** Shows the workspace's chat the notification points to. */
+function openNotificationChat(
+  chat: WorkspaceChat,
+  owner: Workspace,
+  target: NotificationTarget,
+): void {
+  chat.setWorkspaces((rows) =>
+    rows.some((item) => item.id === owner.id) ? rows : [...rows, owner],
+  );
+  chat.setSheet(null);
+  chat.setAttachments([]);
+  chat.requestNavigation(owner.id, {
+    sessionId: target.sessionId,
+    notificationTarget: target,
+  });
+}
+
+/**
+ * Opens the conversation a notification points to once the screen is
+ * signed in to its organization, online and loaded; `retries` counts the
+ * user's retries. The navigation it starts does not cancel it.
+ */
+export function useNotificationNavigation(
+  chat: WorkspaceChat,
+  retries: number,
+): void {
+  const { state, controller } = useNotifications();
+  const { target } = state;
+  const { client, loading, offline } = chat;
+  const organizationId = chat.session?.organizationId;
+  const latest = useLatest(chat);
+  useEffect(() => {
+    if (!target || !client || loading || offline) return;
+    if (target.organizationId !== organizationId) return;
+    let active = true;
+    const revision = latest().navigationRevision.current;
+    const current = () =>
+      active && revision === latest().navigationRevision.current;
+    void notificationWorkspace(client, target)
+      .then((owner) => {
+        if (current()) openNotificationChat(latest(), owner, target);
+      })
+      .catch((cause: unknown) => {
+        if (!current()) return;
+        const status = failureStatus(cause);
+        if (status === 403 || status === 404) {
+          latest().setError(
+            "This notification's conversation is no longer available.",
+          );
+          controller?.consumeTarget(target);
+        } else
+          latest().setError(
+            "Could not open this conversation. Check your connection and retry.",
+          );
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    target,
+    controller,
+    client,
+    loading,
+    offline,
+    retries,
+    organizationId,
+    latest,
+  ]);
+}
+
+/** Opening chats from the sidebar and scheduled runs, and marking all read. */
+export function useMainActions(
+  chat: WorkspaceChat,
+  setDrawerError: (error: string | null) => void,
+) {
+  const { workspaces, offline } = chat;
+  const openConversation = (row: HarnessConversation) => {
+    const owner = workspaces.find((item) => item.id === row.workspace_id);
+    // Offline, a saved chat opens even when its workspace was not saved.
+    if (!owner && !offline) {
+      setDrawerError("This conversation’s workspace is no longer available.");
+      return;
+    }
+    setDrawerError(null);
+    chat.openConversation(row);
+  };
+  /** A scheduled run's chat; its workspace may have been removed since. */
+  const openRunChat = (runWorkspaceId: string, sessionId: string) => {
+    const owner = workspaces.find((item) => item.id === runWorkspaceId);
+    if (!owner || HIDDEN_WORKSPACE_STATES.has(owner.status)) {
+      showToast({
+        title: "Chat unavailable",
+        message: "The workspace of this run is no longer available.",
+        tone: "error",
+      });
+      return;
+    }
+    chat.setAttachments([]);
+    chat.setSheet(null);
+    chat.setError(null);
+    chat.requestNavigation(owner.id, { sessionId });
+  };
+  const markAllRead = async () => {
+    const { client } = chat;
+    if (!client) return;
+    const running = new Set(
+      workspaces
+        .filter((item) => item.status === "running")
+        .map((item) => item.id),
+    );
+    try {
+      await Promise.all(
+        chat.conversations
+          .filter((row) => row.unread && running.has(row.workspace_id))
+          .map((row) => client.harness.markRead(row.session_id)),
+      );
+      await chat.loadOverview(true);
+    } catch (cause) {
+      setDrawerError(
+        errorMessage(cause, "Could not mark conversations as read."),
+      );
+    }
+  };
+  return { openConversation, openRunChat, markAllRead };
+}
+
+/** The agents, models and recent models scheduled tasks choose from. */
+export function useAgentCatalog(chat: WorkspaceChat): AgentCatalog {
+  const { engines, models, engineModels, agentConfigs, recentModels } = chat;
+  const error = chat.catalogError;
+  return useMemo<AgentCatalog>(
+    () => ({
+      engines,
+      models,
+      engineModels,
+      agentConfigs,
+      recentModelIds: recentModels.map((row) => row.model),
+      error,
+    }),
+    [engines, models, engineModels, agentConfigs, recentModels, error],
+  );
+}
+
+/** Until its first message, a new chat can still change workspace. */
+export function newChatWorkspace(chat: WorkspaceChat) {
+  const { workspace } = chat;
+  if (!workspace || chat.offline) return undefined;
+  if (chat.chat.activeSessionId || chat.navigation?.sessionId) return undefined;
+  return {
+    name: workspace.name,
+    actions: workspacePickerActions(chat.workspaces, workspace.id),
+    onSelect: chat.moveNewChat,
+  };
+}
+
+/** Git, Desktop, Terminal and Files need the workspace's VM and runner. */
+export function toolsAvailable(chat: WorkspaceChat): boolean {
+  const { workspace } = chat;
+  return (
+    !chat.offline &&
+    workspace?.status === "running" &&
+    workspace.runner_online &&
+    !chat.isTransitioning
+  );
+}

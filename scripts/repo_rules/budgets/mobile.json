@@ -1,4 +1,4 @@
 {
-  "eslint-disable": 11,
+  "eslint-disable": 10,
   "ts-expect-error": 2
 }
