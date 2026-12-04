@@ -263,10 +263,14 @@ class FakeHarnessService:
         }
 
 
-def harness_interface(service: FakeHarnessService) -> WebSocketInterface:
+def harness_interface(
+    service: FakeHarnessService,
+) -> tuple[WebSocketInterface, AsyncMock]:
+    """Return the interface over *service* and the mock recording its emits."""
     interface = make_interface(service, RunnerSettings(state_dir=tempfile.mkdtemp()))
-    interface._sio.emit = AsyncMock()
-    return interface
+    emit = AsyncMock()
+    interface._sio.emit = emit
+    return interface, emit
 
 
 def harness_payload(

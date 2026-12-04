@@ -16,7 +16,9 @@ from tests.support.harness import (
 
 class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
     @staticmethod
-    def _viewer_lease(workspace_id: uuid.UUID, *, revision: int = 1) -> dict:
+    def _viewer_lease(
+        workspace_id: uuid.UUID, *, revision: int = 1
+    ) -> dict[str, object]:
         return {
             "lease_id": f"viewer-{workspace_id}",
             "kind": "viewer",
@@ -27,7 +29,7 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_desktop_action_emits_result(self) -> None:
         service = FakeHarnessService()
-        interface = harness_interface(service)
+        interface, emit = harness_interface(service)
         workspace_id = uuid.uuid4()
         handler = interface._sio.handlers["/"]["harness:desktop_action"]
         await handler(
@@ -38,7 +40,7 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
                 args={},
             )
         )
-        interface._sio.emit.assert_any_await(
+        emit.assert_any_await(
             "harness:desktop_action_result",
             {
                 "workspace_id": str(workspace_id),
@@ -53,7 +55,7 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
     async def test_hold_emits_process_before_action_result(self) -> None:
         """Backend must cache proxy state before the child shows a viewer."""
         service = FakeHarnessService()
-        interface = harness_interface(service)
+        interface, emit = harness_interface(service)
         workspace_id = uuid.uuid4()
         handler = interface._sio.handlers["/"]["harness:desktop_action"]
         await handler(
@@ -64,7 +66,7 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
                 args={"kind": "computeruse", "run_id": "run-1"},
             )
         )
-        events = [call.args[0] for call in interface._sio.emit.await_args_list]
+        events = [call.args[0] for call in emit.await_args_list]
         assert "desktop:process" in events
         assert "harness:desktop_action_result" in events
         assert events.index("desktop:process") < events.index(
@@ -72,7 +74,7 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
         )
         process_payload = next(
             call.args[1]
-            for call in interface._sio.emit.await_args_list
+            for call in emit.await_args_list
             if call.args[0] == "desktop:process"
         )
         assert process_payload["guest_ip"] == "172.22.0.2"
@@ -82,7 +84,7 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
     ) -> None:
         """Kept releases announce process; final releases stop + close tunnels."""
         service = FakeHarnessService()
-        interface = harness_interface(service)
+        interface, emit = harness_interface(service)
         workspace_id = uuid.uuid4()
         from unittest.mock import MagicMock
 
@@ -102,7 +104,7 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
                 args={"kind": "computeruse", "run_id": "run-1"},
             )
         )
-        events = [call.args[0] for call in interface._sio.emit.await_args_list]
+        events = [call.args[0] for call in emit.await_args_list]
         assert "desktop:process" in events
         assert "desktop:stopped" not in events
 
@@ -120,9 +122,8 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
                 }
 
         service2 = StoppingService()
-        interface2 = harness_interface(service2)
-        interface2._desktop_proxy._tunnels["t1"] = object()
-        closed: list = []
+        interface2, emit2 = harness_interface(service2)
+        closed: list[uuid.UUID] = []
 
         async def _fake_close(ws_id, **_kwargs):
             closed.append(ws_id)
@@ -138,7 +139,7 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
                 args={"kind": "computeruse", "run_id": "run-1"},
             )
         )
-        events2 = [call.args[0] for call in interface2._sio.emit.await_args_list]
+        events2 = [call.args[0] for call in emit2.await_args_list]
         assert "desktop:stopped" in events2
         # Lifecycle stop is announced before the action result so the
         # backend clears proxy routing before the child tears down its
@@ -153,9 +154,8 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import MagicMock
 
         service = FakeHarnessService()
-        interface = harness_interface(service)
-        interface._desktop_proxy._tunnels["t1"] = object()
-        closed: list = []
+        interface, emit = harness_interface(service)
+        closed: list[uuid.UUID] = []
 
         async def _fake_close(ws_id, **_kwargs):
             closed.append(ws_id)
@@ -196,7 +196,7 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         assert closed == []
-        events = [call.args[0] for call in interface._sio.emit.await_args_list]
+        events = [call.args[0] for call in emit.await_args_list]
         assert "desktop:started" in events
         assert service.desktop_action_calls == [
             (
@@ -215,15 +215,15 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
     ) -> None:
         """Stale restart closes target tunnels before desktop:started."""
         service = FakeHarnessService()
-        interface = harness_interface(service)
+        interface, emit = harness_interface(service)
         workspace_id = uuid.uuid4()
         other_id = uuid.uuid4()
         sentinel = object()
         service.desktop._desktop_sessions[workspace_id] = sentinel
         service.desktop._desktop_sessions[other_id] = object()
-        close_order: list = []
-        closed: list = []
-        orig_emit = interface._sio.emit
+        close_order: list[str] = []
+        closed: list[uuid.UUID] = []
+        orig_emit = emit
 
         async def _fake_close(ws_id, **_kwargs):
             closed.append(ws_id)
@@ -258,7 +258,7 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import MagicMock
 
         service = FakeHarnessService()
-        interface = harness_interface(service)
+        interface, emit = harness_interface(service)
         workspace_id = uuid.uuid4()
         session = MagicMock()
         session.generation = 2
@@ -269,21 +269,21 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
         await interface._sio.handlers["/"]["task:stop_desktop"](
             {"task_id": "task-2", "workspace_id": str(workspace_id), **lease}
         )
-        events = [call.args[0] for call in interface._sio.emit.await_args_list]
+        events = [call.args[0] for call in emit.await_args_list]
         assert "desktop:viewer_released" in events
         assert "desktop:stopped" not in events
         assert service.desktop_action_calls == [(workspace_id, "release", lease)]
 
     async def test_task_desktop_rejects_invalid_lease_identity(self) -> None:
         service = FakeHarnessService()
-        interface = harness_interface(service)
+        interface, emit = harness_interface(service)
         workspace_id = uuid.uuid4()
         valid = self._viewer_lease(workspace_id)
         invalid = [{}, {**valid, "kind": "computeruse"}, {**valid, "revision": 0}]
         for task in ("start_desktop", "stop_desktop"):
             for lease in invalid:
                 with self.subTest(task=task, lease=lease):
-                    interface._sio.emit.reset_mock()
+                    emit.reset_mock()
                     await interface._sio.handlers["/"][f"task:{task}"](
                         {
                             "task_id": "invalid",
@@ -292,7 +292,7 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
                         }
                     )
                     assert service.desktop_action_calls == []
-                    event, error = interface._sio.emit.await_args.args
+                    event, error = emit.await_args_list[-1].args
                     assert event == "workspace:error"
                     assert error["error"]
 
@@ -307,7 +307,7 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
                 return {"ok": True}  # pragma: no cover -- cancelled while sleeping
 
         service = BlockingService()
-        interface = harness_interface(service)
+        interface, emit = harness_interface(service)
         workspace_id = uuid.uuid4()
         handler_task = asyncio.create_task(
             interface._sio.handlers["/"]["harness:desktop_action"](
@@ -325,5 +325,5 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
         await cancel({"request_id": "d-record"})
         assert "harness:d-record" not in interface._running_tasks
         await handler_task
-        emitted_events = [call.args[0] for call in interface._sio.emit.await_args_list]
+        emitted_events = [call.args[0] for call in emit.await_args_list]
         assert "harness:desktop_action_result" not in emitted_events

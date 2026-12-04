@@ -18,7 +18,7 @@ from tests.support.harness import (
 class HarnessExecWaitTests(unittest.IsolatedAsyncioTestCase):
     async def test_exec_wait_returns_separated_stdout_stderr(self) -> None:
         service = FakeHarnessService()
-        interface = harness_interface(service)
+        interface, emit = harness_interface(service)
         workspace_id = uuid.uuid4()
         handler = interface._sio.handlers["/"]["harness:exec_wait"]
         await handler(
@@ -31,7 +31,7 @@ class HarnessExecWaitTests(unittest.IsolatedAsyncioTestCase):
                 timeout=10,
             )
         )
-        interface._sio.emit.assert_awaited_with(
+        emit.assert_awaited_with(
             "harness:exec_wait_result",
             {
                 "workspace_id": str(workspace_id),
@@ -50,7 +50,7 @@ class HarnessExecWaitTests(unittest.IsolatedAsyncioTestCase):
             return (0, "", "")  # pragma: no cover -- cancelled while sleeping
 
         replace_attribute(self, service.harness, "exec_harness_command", _slow)
-        interface = harness_interface(service)
+        interface, emit = harness_interface(service)
         workspace_id = uuid.uuid4()
         handler = interface._sio.handlers["/"]["harness:exec_wait"]
         await handler(
@@ -63,7 +63,7 @@ class HarnessExecWaitTests(unittest.IsolatedAsyncioTestCase):
                 timeout=0.02,
             )
         )
-        event, payload = interface._sio.emit.await_args.args
+        event, payload = emit.await_args_list[-1].args
         assert event == "harness:exec_wait_result"
         assert "timed out" in payload["error"]
 
@@ -71,7 +71,7 @@ class HarnessExecWaitTests(unittest.IsolatedAsyncioTestCase):
 class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
     async def test_read_list_ok(self) -> None:
         service = FakeHarnessService()
-        interface = harness_interface(service)
+        interface, emit = harness_interface(service)
         workspace_id = uuid.uuid4()
 
         await interface._sio.handlers["/"]["harness:read_file"](
@@ -81,15 +81,13 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
             harness_payload(workspace_id, "l1", path="/workspace")
         )
 
-        emitted = {
-            call.args[0]: call.args[1] for call in interface._sio.emit.await_args_list
-        }
+        emitted = {call.args[0]: call.args[1] for call in emit.await_args_list}
         assert emitted["harness:read_file_result"]["mime_type"] == "text/plain"
         assert emitted["harness:list_result"]["entries"][0]["name"] == "a.txt"
 
     async def test_harness_file_rpcs_allow_external_paths(self) -> None:
         service = FakeHarnessService()
-        interface = harness_interface(service)
+        interface, emit = harness_interface(service)
         workspace_id = uuid.uuid4()
         handlers = interface._sio.handlers["/"]
         path = "/etc/runner-test.txt"
@@ -101,9 +99,7 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
             harness_payload(workspace_id, "l-external", path="/etc")
         )
 
-        emitted = {
-            call.args[0]: call.args[1] for call in interface._sio.emit.await_args_list
-        }
+        emitted = {call.args[0]: call.args[1] for call in emit.await_args_list}
         assert (
             emitted["harness:read_file_result"]["content"]
             == base64.b64encode(b"hi").decode()
@@ -116,7 +112,7 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_harness_chunked_write_allows_external_path(self) -> None:
         service = FakeHarnessService()
-        interface = harness_interface(service)
+        interface, emit = harness_interface(service)
         workspace_id = uuid.uuid4()
         handlers = interface._sio.handlers["/"]
         path = "/etc/chunked.txt"
@@ -153,7 +149,7 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
             )
         )
 
-        event, payload = interface._sio.emit.await_args.args
+        event, payload = emit.await_args_list[-1].args
         assert event == "harness:write_file_result"
         assert payload["ok"]
         assert service.write_calls == [
@@ -163,13 +159,11 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
         await handlers["harness:write_file_finish"](
             harness_payload(workspace_id, "w-chunked-external", path=path)
         )
-        assert (
-            interface._sio.emit.await_args.args[1]["error"] == "unknown write transfer"
-        )
+        assert emit.await_args_list[-1].args[1]["error"] == "unknown write transfer"
 
     async def test_file_explorer_rejects_external_paths_by_default(self) -> None:
         service = FakeHarnessService()
-        interface = harness_interface(service)
+        interface, emit = harness_interface(service)
         workspace_id = uuid.uuid4()
         handlers = interface._sio.handlers["/"]
 
@@ -177,21 +171,19 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
             harness_payload(workspace_id, "l-external", path="/etc")
         )
 
-        emitted = {
-            call.args[0]: call.args[1] for call in interface._sio.emit.await_args_list
-        }
+        emitted = {call.args[0]: call.args[1] for call in emit.await_args_list}
         assert emitted["files:list_result"]["entries"] == []
         assert "Path must be under /workspace" in emitted["files:list_result"]["error"]
         assert service.file_access_calls == [("list", "/etc", False)]
 
     async def test_files_find_emits_capped_paths(self) -> None:
         service = FakeHarnessService()
-        interface = harness_interface(service)
+        interface, emit = harness_interface(service)
         workspace_id = uuid.uuid4()
         await interface._sio.handlers["/"]["files:find"](
             harness_payload(workspace_id, "f1", query="a.txt", limit=50)
         )
-        event, payload = interface._sio.emit.await_args.args
+        event, payload = emit.await_args_list[-1].args
         assert event == "files:find_result"
         assert payload["paths"][0]["path"] == "/workspace/a.txt"
         assert not payload["truncated"]
@@ -199,12 +191,12 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_files_find_invalid_query_reports_error(self) -> None:
         service = FakeHarnessService()
-        interface = harness_interface(service)
+        interface, emit = harness_interface(service)
         workspace_id = uuid.uuid4()
         await interface._sio.handlers["/"]["files:find"](
             harness_payload(workspace_id, "f-evil", query="..")
         )
-        event, payload = interface._sio.emit.await_args.args
+        event, payload = emit.await_args_list[-1].args
         assert event == "files:find_result"
         assert payload["paths"] == []
         assert "Invalid find query" in payload["error"]
@@ -219,7 +211,7 @@ class HarnessExecWaitTrackedTests(unittest.IsolatedAsyncioTestCase):
             return (0, "", "")  # pragma: no cover -- cancelled while sleeping
 
         replace_attribute(self, service.harness, "exec_harness_command", _slow)
-        interface = harness_interface(service)
+        interface, _ = harness_interface(service)
         workspace_id = uuid.uuid4()
         handler = interface._sio.handlers["/"]["harness:exec_wait"]
         task = asyncio.create_task(
