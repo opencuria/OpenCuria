@@ -61,8 +61,8 @@ def test_new_domains_report_free_pages_without_reducing_guest_memory() -> None:
                 name="opencuria-workspace-new",
                 vcpus=4,
                 memory_mb=8192,
-                disk_path="/tmp/new.qcow2",
-                cloud_init_iso="/tmp/new.iso",
+                disk_path="/srv/disks/new.qcow2",
+                cloud_init_iso="/srv/disks/new.iso",
                 network=GuestNetwork("workspace-new", "10.100.0.1", "10.100.0.2"),
             )
         )

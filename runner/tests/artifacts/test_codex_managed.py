@@ -19,6 +19,7 @@ from src.runtime.agent_env import (
     isolated_agent_env,
     isolated_agent_env_preamble,
 )
+from src.runtime.guest_paths import guest_temp_path
 from src.runtime.managed_process import ProcessLaunch, managed_isolated_argv
 from src.services.sessions.streams.manager import StreamManager
 from tests.support.streams import ManagedProcessRuntime, current_token
@@ -47,9 +48,9 @@ def test_codex_profile_requires_only_explicit_config_and_optional_openrouter_key
             command=["/bin/true"],
             workdir="/workspace",
             env=env,
-            control_path="/tmp/control",
+            control_path=guest_temp_path("control"),
             expected_token=current_token(),
-            isolated_home="/tmp/opencuria-agent-home-" + uuid.uuid4().hex,
+            isolated_home=guest_temp_path("opencuria-agent-home-" + uuid.uuid4().hex),
         )
     )
     assert "private-openrouter-key" not in " ".join(argv)
@@ -99,7 +100,7 @@ def test_codex_profile_requires_uuid_session_and_clean_config_path(suffix):
         )
 
 
-@pytest.mark.parametrize("value", ["/tmp/config", "", None, "\x00"])
+@pytest.mark.parametrize("value", [guest_temp_path("config"), "", None, "\x00"])
 def test_codex_profile_rejects_wrong_config_root(value):
     with pytest.raises(ValueError):
         isolated_agent_env_preamble({"CODEX_HOME": value})
@@ -210,7 +211,7 @@ async def guest_process(tmp_path, explicit, *, actual=None, modify=None):
     config = Path(root) / str(uuid.uuid4()) / "config"
     config.mkdir(parents=True)
     env = {"CODEX_HOME": str(config), **explicit}
-    home = "/tmp/opencuria-agent-home-" + uuid.uuid4().hex
+    home = guest_temp_path("opencuria-agent-home-" + uuid.uuid4().hex)
     marker = tmp_path / "child-ran"
     argv = managed_isolated_argv(
         ProcessLaunch(
@@ -246,7 +247,7 @@ async def guest_process(tmp_path, explicit, *, actual=None, modify=None):
 @pytest.mark.asyncio
 async def test_guest_supervisor_independently_rejects_poisoned_preamble(tmp_path, key):
     code, marker, home = await guest_process(
-        tmp_path, {}, actual={key: "poison", "CODEX_HOME": "/tmp/escape"}
+        tmp_path, {}, actual={key: "poison", "CODEX_HOME": guest_temp_path("escape")}
     )
     assert code == 125
     assert not marker.exists()
@@ -313,7 +314,7 @@ async def test_qemu_selects_profile_and_transmits_only_private_preamble(
     process = SimpleNamespace(stdin=stdin, close=MagicMock())
     ssh = SimpleNamespace(create_process=AsyncMock(return_value=process))
     runtime._get_ssh = AsyncMock(return_value=ssh)
-    runtime._stream_pidfile = MagicMock(return_value="/tmp/stream.pid")
+    runtime._stream_pidfile = MagicMock(return_value=guest_temp_path("stream.pid"))
     env = {}
     if process_profile == "agent":
         env = codex_env()
@@ -326,10 +327,10 @@ async def test_qemu_selects_profile_and_transmits_only_private_preamble(
             ],
             workdir="/workspace",
             env=env,
-            control_path="/tmp/control",
+            control_path=guest_temp_path("control"),
             expected_token=current_token(),
             process_profile=process_profile,
-            isolated_home="/tmp/opencuria-agent-home-" + uuid.uuid4().hex,
+            isolated_home=guest_temp_path("opencuria-agent-home-" + uuid.uuid4().hex),
         ),
     )
     import shlex

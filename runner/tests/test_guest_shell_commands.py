@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from src.runtime.guest_paths import guest_temp_path
 from src.runtime.qemu.runtime import QemuRuntime
 from src.runtime.stream_wrapper import is_env_key, stream_wrapper_argv, validated_env
 from src.services.sessions.background.manager import BackgroundProcessManager
@@ -66,10 +67,10 @@ def test_invalid_env_keys_are_rejected_before_anything_runs(key: str):
             {key: "v"},
         )
     with pytest.raises(ValueError, match="Invalid env key"):
-        stream_wrapper_argv("/tmp/pid", "/workspace", {key: "v"}, ["true"])
+        stream_wrapper_argv(guest_temp_path("pid"), "/workspace", {key: "v"}, ["true"])
     with pytest.raises(ValueError, match="Invalid env key"):
         BackgroundProcessManager._build_background_start_shell(
-            "true", "/tmp/a.log", "/tmp/a.exit", {key: "v"}
+            "true", guest_temp_path("a.log"), guest_temp_path("a.exit"), {key: "v"}
         )
     assert not is_env_key(key)
 

@@ -19,6 +19,7 @@ from src.runtime.artifacts import codex_artifact as codex
 from src.runtime.artifacts import spec as artifacts
 from src.runtime.artifacts.manager import RuntimeArtifactManager
 from src.runtime.artifacts.spec import ArtifactProvisionError
+from src.runtime.guest_paths import guest_temp_path
 from src.runtime.managed_process import ProcessLaunch
 from tests.artifacts.codex_support import (
     LINUX_FILES,
@@ -290,7 +291,7 @@ async def test_real_codex_package_local_installer_contract(tmp_path):
     config_root = str(tmp_path / "codex-config")
     config_dir = Path(config_root) / str(uuid.uuid4()) / "config"
     config_dir.mkdir(parents=True)
-    home = Path("/tmp/opencuria-agent-home-" + uuid.uuid4().hex)
+    home = Path(guest_temp_path("opencuria-agent-home-" + uuid.uuid4().hex))
     env = {"CODEX_HOME": str(config_dir)}
     argv = managed_argv(
         ProcessLaunch(

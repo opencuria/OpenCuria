@@ -16,6 +16,7 @@ import pytest
 
 from src.runtime.agent_env import ISOLATED_AGENT_PATH, isolated_agent_env_preamble
 from src.runtime.base import ProcessHandle
+from src.runtime.guest_paths import guest_temp_path
 from src.runtime.managed_process import ProcessLaunch, managed_isolated_argv
 from src.services.sessions.desktop.lease_store import DesktopLeaseStore
 from src.services.sessions.streams.manager import StreamManager
@@ -156,9 +157,9 @@ async def test_empty_agent_environment_still_requires_authentication(
         ({"process_profile": "unknown"}, "Invalid process profile"),
         ({"process_profile": ""}, "Invalid process profile"),
         ({"owner": None}, "managed owner"),
-        ({"env": {"CODEX_HOME": "/tmp/foreign"}}, "empty environment"),
+        ({"env": {"CODEX_HOME": guest_temp_path("foreign")}}, "empty environment"),
         ({"env": {"ANTHROPIC_API_KEY": "secret"}}, "empty environment"),
-        ({"env": {"HOME": "/tmp/foreign"}}, "blocked"),
+        ({"env": {"HOME": guest_temp_path("foreign")}}, "blocked"),
     ],
 )
 async def test_helper_rejects_invalid_profile_owner_and_environment(
@@ -230,7 +231,7 @@ async def test_helper_profile_requires_agent_lease(
 @pytest.mark.parametrize("key", ["ANTHROPIC_API_KEY", "CODEX_HOME", "PATH"])
 async def test_guest_helper_rejects_poisoned_preamble(tmp_path: Path, key: str) -> None:
     marker = tmp_path / "child-ran"
-    home = Path("/tmp/opencuria-agent-home-" + uuid.uuid4().hex)
+    home = Path(guest_temp_path("opencuria-agent-home-" + uuid.uuid4().hex))
     argv = managed_isolated_argv(
         ProcessLaunch(
             command=[sys.executable, "-c", f"open({str(marker)!r}, 'w').close()"],

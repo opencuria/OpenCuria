@@ -16,9 +16,13 @@ from src.runtime.agent_env import (
     isolated_agent_env,
     isolated_agent_env_preamble,
 )
+from src.runtime.guest_paths import guest_temp_path
 from src.runtime.managed_process import ProcessLaunch, managed_isolated_argv
 from src.services.sessions.streams.manager import StreamManager
 from tests.support.streams import ManagedProcessRuntime, current_token
+
+#: Socket of X display :1, which the local host serves as the guest would.
+DISPLAY_1_SOCKET = Path(guest_temp_path(".X11-unix/X1"))
 
 
 @pytest.fixture(autouse=True)
@@ -156,7 +160,7 @@ def test_isolated_agent_env_rejects_runner_owned_environment(key):
 def test_isolated_agent_env_rejects_unmanaged_config_dir():
     env = {
         "ANTHROPIC_API_KEY": "private-key",
-        "CLAUDE_CONFIG_DIR": "/tmp/claude-config",
+        "CLAUDE_CONFIG_DIR": guest_temp_path("claude-config"),
         "CLAUDE_CODE_ENTRYPOINT": "sdk-py",
         "CLAUDE_AGENT_SDK_VERSION": "0.2.180",
         "CLAUDE_CODE_SDK_READS_SESSION_STATE": "1",
@@ -231,7 +235,7 @@ async def test_guest_supervisor_rejects_missing_or_enabled_fork_subagent(
     else:
         env["CLAUDE_CODE_FORK_SUBAGENT"] = value
     marker = tmp_path / "child-ran"
-    home = "/tmp/opencuria-agent-home-" + uuid.uuid4().hex
+    home = guest_temp_path("opencuria-agent-home-" + uuid.uuid4().hex)
     argv = managed_isolated_argv(
         ProcessLaunch(
             command=[
@@ -283,7 +287,9 @@ async def test_guest_supervisor_forwards_fixed_fork_subagent_setting(tmp_path):
                 env=env,
                 control_path=str(tmp_path / "control"),
                 expected_token=current_token(),
-                isolated_home="/tmp/opencuria-agent-home-" + uuid.uuid4().hex,
+                isolated_home=guest_temp_path(
+                    "opencuria-agent-home-" + uuid.uuid4().hex
+                ),
             ),
             config_root=str(config_root),
         ),
@@ -315,12 +321,12 @@ async def test_isolated_agents_pass_display_to_native_shell_children(
         _claude_env(str(config)) if profile == "claude" else {"CODEX_HOME": str(config)}
     )
     env.update(DISPLAY=":1", XAUTHORITY="/root/.Xauthority")
-    home = "/tmp/opencuria-agent-home-" + uuid.uuid4().hex
+    home = guest_temp_path("opencuria-agent-home-" + uuid.uuid4().hex)
     marker = tmp_path / "shell-env.json"
     if real_display and (
         not shutil.which("Xvfb")
         or not shutil.which("xdpyinfo")
-        or Path("/tmp/.X11-unix/X1").exists()
+        or DISPLAY_1_SOCKET.exists()
     ):
         pytest.skip("Real display test needs Xvfb, xdpyinfo and an unused :1")
     shell = 'printf "%s|%s" "$DISPLAY" "$XAUTHORITY"'
@@ -372,10 +378,10 @@ async def test_isolated_agents_pass_display_to_native_shell_children(
                 stderr=asyncio.subprocess.DEVNULL,
             )
             for _ in range(100):
-                if Path("/tmp/.X11-unix/X1").exists():
+                if DISPLAY_1_SOCKET.exists():
                     break
                 await asyncio.sleep(0.02)
-            assert Path("/tmp/.X11-unix/X1").exists()
+            assert DISPLAY_1_SOCKET.exists()
         _, stderr = await asyncio.wait_for(process.communicate(b"\n"), 10)
         assert process.returncode == 0, stderr.decode()
         assert json.loads(marker.read_text()) == ":1|/root/.Xauthority"

@@ -22,6 +22,7 @@ from src.runtime.diagnostics import (
     OperationError,
     OperationRejectedError,
 )
+from src.runtime.guest_paths import guest_temp_path
 from src.runtime.managed_process import GUEST_INCARNATION_CODE
 from src.runtime.qemu.guest_os import (
     LINUX,
@@ -605,7 +606,7 @@ async def test_oversized_windows_commands_are_uploaded_first(tmp_path) -> None:
 
     path = await runtime._guest_command("ws", command)
 
-    assert path.startswith("/tmp/opencuria-cmd-")
+    assert path.startswith(guest_temp_path("opencuria-cmd-"))
     assert " " not in path
     ((upload, stdin),) = calls
     assert path in _decoded(upload)
@@ -627,7 +628,7 @@ async def test_windows_terminals_start_through_a_single_token_launcher(
     )
 
     (_, script), (launcher, _) = calls
-    assert launcher.startswith("/tmp/opencuria-cmd-")
+    assert launcher.startswith(guest_temp_path("opencuria-cmd-"))
     assert " " not in launcher
     text = bytes(script).decode()
     assert text.startswith('#!/bin/bash\nrm -f "$0"\n')

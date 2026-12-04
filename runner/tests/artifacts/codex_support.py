@@ -17,6 +17,7 @@ from src.runtime.artifacts import codex_artifact as codex
 from src.runtime.artifacts import spec as artifacts
 from src.runtime.artifacts import transfer as artifact_transfer
 from src.runtime.artifacts.manager import RuntimeArtifactManager
+from src.runtime.guest_paths import GUEST_TMP
 
 TARGET = "x86_64-unknown-linux-musl"
 
@@ -99,7 +100,7 @@ class LocalPackageRuntime:
         return proc.returncode, output.decode()
 
     async def put_archive(self, instance, path, data):
-        assert path == "/tmp"
+        assert path == GUEST_TMP
         self.upload_entered.set()
         if self.upload_gate:
             await self.upload_gate.wait()

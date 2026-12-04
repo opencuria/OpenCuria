@@ -117,7 +117,7 @@ async def test_publication_marker_enospc_rolls_back_and_rejects_invalid_path(
     scan = await r.inventory()
     assert scan.complete, scan.errors
     assert disk.exists()
-    for reference in ("../escape", "/tmp/foreign.qcow2", "x/y"):
+    for reference in ("../escape", "/srv/foreign.qcow2", "x/y"):
         with pytest.raises(ValueError):
             r._managed_image_path(reference)
     link = r._snapshot_dir / "link.qcow2"

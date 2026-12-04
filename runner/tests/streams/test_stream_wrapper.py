@@ -7,6 +7,7 @@ import unittest
 
 import pytest
 
+from src.runtime.guest_paths import guest_temp_path
 from src.runtime.stream_wrapper import (
     shell_quote_argv,
     stream_wrapper_argv,
@@ -44,7 +45,7 @@ class StreamWrapperTests(unittest.TestCase):
     def test_command_appended_verbatim_as_positional_argv(self) -> None:
         evil = "x'; touch /tmp/pwned; echo '"
         argv = stream_wrapper_argv(
-            "/tmp/pid", "/workspace", {"A": "b"}, ["echo", evil, "a|b && c"]
+            guest_temp_path("pid"), "/workspace", {"A": "b"}, ["echo", evil, "a|b && c"]
         )
         # User values are never joined: they stay separate argv entries.
         assert "echo" in argv
@@ -56,7 +57,7 @@ class StreamWrapperTests(unittest.TestCase):
 
     def test_empty_command_rejected(self) -> None:
         with pytest.raises(ValueError):
-            stream_wrapper_argv("/tmp/pid", None, None, [])
+            stream_wrapper_argv(guest_temp_path("pid"), None, None, [])
 
     def test_shell_quote_argv_keeps_values_opaque(self) -> None:
         evil = "a'b\"c; rm -rf /"

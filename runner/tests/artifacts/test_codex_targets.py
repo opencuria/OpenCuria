@@ -17,6 +17,7 @@ import pytest
 
 from src.runtime.artifacts import codex_artifact as codex
 from src.runtime.artifacts import spec as artifacts
+from src.runtime.guest_paths import guest_temp_path
 from tests.artifacts.codex_support import (
     LINUX_FILES,
     TARGET,
@@ -163,7 +164,7 @@ async def test_codex_windows_package_installs_with_exe_entrypoint(
 
 
 def test_codex_version_environment_keeps_profile_temporary():
-    home = "/tmp/opencuria-codex-version-x"
+    home = guest_temp_path("opencuria-codex-version-x")
     linux = {"HOME": home, "CODEX_HOME": home, "PATH": "/usr/bin:/bin"}
     assert codex.version_environment(TARGET, home) == linux
     windows = codex.version_environment(WINDOWS_TARGET, home)

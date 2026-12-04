@@ -25,6 +25,7 @@ from src.runtime.artifacts import spec as artifacts
 from src.runtime.artifacts import transfer as artifact_transfer
 from src.runtime.artifacts.manager import RuntimeArtifactManager
 from src.runtime.artifacts.spec import ArtifactProvisionError
+from src.runtime.guest_paths import guest_temp_path
 from tests.support.interface import make_interface
 
 
@@ -615,7 +616,7 @@ async def test_real_pinned_claude_binary_install_cache_and_corruption(
         if "uname -s" in command[2]:
             return 0, "linux-x64\n"
         script = command[2]
-        archive_source = f"/tmp/{uploaded_names[-1]}"
+        archive_source = guest_temp_path(uploaded_names[-1])
         local_source = str(root / "tmp" / archive_source.rsplit("/", 1)[1])
         script = script.replace(archive_source, local_source)
         script = script.replace(

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.runtime.guest_paths import GUEST_TMP
 from src.runtime.managed_process import (
     ProcessLaunch,
     managed_argv,
@@ -140,7 +141,7 @@ async def test_restart_intents_no_secrets_and_failure_retained(tmp_path, kind):
         workspace,
         "stdio",
         [sys.executable, "-c", "import time; time.sleep(90)"],
-        workdir="/tmp",
+        workdir=GUEST_TMP,
         env={"TOKEN": "secret-value"},
         owner=owner,
     )
@@ -179,7 +180,7 @@ async def test_close_joins_spawn_and_multiple_callers(tmp_path):
             workspace,
             uuid.uuid4().hex,
             [sys.executable, "-c", 'raise Exception("late")'],
-            workdir="/tmp",
+            workdir=GUEST_TMP,
             owner=owner,
         )
     )
@@ -210,7 +211,7 @@ async def test_cancelled_spawn_remains_joinable(tmp_path):
     conn = uuid.uuid4().hex
     start = asyncio.create_task(
         m.stream_start_process(
-            workspace, conn, ["sleep", "90"], workdir="/tmp", owner=owner
+            workspace, conn, ["sleep", "90"], workdir=GUEST_TMP, owner=owner
         )
     )
     while conn not in m._streams:
@@ -635,7 +636,7 @@ async def test_token_persisted_before_runtime_spawn(tmp_path):
         SimpleNamespace(instance_id="instance"),
     )
     await m.stream_start_process(
-        workspace, "token-stream", ["sleep", "90"], workdir="/tmp", owner=owner
+        workspace, "token-stream", ["sleep", "90"], workdir=GUEST_TMP, owner=owner
     )
     assert (await m.stream_close("token-stream"))["closed"]
 

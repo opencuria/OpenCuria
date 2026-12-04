@@ -12,6 +12,7 @@ import libvirt
 import pytest
 
 from src.runtime.base import WorkspaceConfig
+from src.runtime.guest_paths import guest_temp_path
 from src.runtime.managed_process import ProcessLaunch
 from src.runtime.qemu.network_filter import GuestNetwork
 from src.runtime.qemu.runtime import QemuRuntime
@@ -276,7 +277,7 @@ class QemuRuntimeBuildBaseImageTests(unittest.TestCase):
             ensure_mock.assert_called_once_with("24.04")
 
     def test_resolve_build_base_image_rejects_non_ubuntu_distros(self) -> None:
-        self.runtime._settings = SimpleNamespace(qemu_image_cache_dir="/tmp")
+        self.runtime._settings = SimpleNamespace(qemu_image_cache_dir="/srv/images")
 
         with pytest.raises(RuntimeError) as ctx:
             self.runtime._resolve_build_base_image("debian:12")
@@ -330,7 +331,7 @@ class QemuRuntimeArchiveTests(unittest.IsolatedAsyncioTestCase):
         process.wait = AsyncMock()
         ssh.create_process = AsyncMock(return_value=process)
         runtime._get_ssh = AsyncMock(return_value=ssh)
-        path = "/tmp/with'quote"
+        path = guest_temp_path("with'quote")
 
         await runtime.put_archive("instance-1", path, b"archive")
 
@@ -355,7 +356,7 @@ class QemuRuntimeAgentStdinTests(unittest.IsolatedAsyncioTestCase):
         process = SimpleNamespace(stdin=stdin, close=MagicMock())
         ssh = SimpleNamespace(create_process=AsyncMock(return_value=process))
         runtime._get_ssh = AsyncMock(return_value=ssh)
-        runtime._stream_pidfile = MagicMock(return_value="/tmp/stream.pid")
+        runtime._stream_pidfile = MagicMock(return_value=guest_temp_path("stream.pid"))
         env = {
             "ANTHROPIC_API_KEY": "test-secret",
             "CLAUDE_CONFIG_DIR": (
@@ -381,7 +382,9 @@ class QemuRuntimeAgentStdinTests(unittest.IsolatedAsyncioTestCase):
                 control_path="/var/lib/opencuria/streams/test",
                 expected_token={"boot_id": "boot", "init_starttime": "1"},
                 process_profile="agent",
-                isolated_home="/tmp/opencuria-agent-home-0123456789abcdef0123456789abcdef",
+                isolated_home=guest_temp_path(
+                    "opencuria-agent-home-0123456789abcdef0123456789abcdef"
+                ),
             ),
         )
 

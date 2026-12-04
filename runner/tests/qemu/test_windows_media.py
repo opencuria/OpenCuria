@@ -18,6 +18,7 @@ import pytest
 
 from src.operations.commands import LifecycleCommands
 from src.runtime.diagnostics import WINDOWS_MEDIA_UNAVAILABLE, OperationRejectedError
+from src.runtime.guest_paths import GUEST_TMP
 from src.runtime.qemu import windows_media
 from src.runtime.qemu.windows_media import (
     PinnedFile,
@@ -273,7 +274,7 @@ async def test_product_key_travels_on_stdin_only() -> None:
     assert KEY not in " ".join(command)
     assert json.loads(stdin) == {"mode": "key", "product_key": KEY}
     path, archive = runtime.archives[0]
-    assert path == "/tmp"
+    assert path == GUEST_TMP
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         (member,) = tar.getmembers()
         script = tar.extractfile(member).read().decode()
