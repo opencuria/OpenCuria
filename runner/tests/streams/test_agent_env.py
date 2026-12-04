@@ -7,10 +7,10 @@ import sys
 import time
 import uuid
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
+from src.models import WorkspaceInfo
 from src.runtime.agent_env import (
     ISOLATED_AGENT_CONFIG_ROOT,
     isolated_agent_env,
@@ -19,7 +19,9 @@ from src.runtime.agent_env import (
 from src.runtime.guest_paths import guest_temp_path
 from src.runtime.managed_process import ProcessLaunch, managed_isolated_argv
 from src.services.sessions.streams.manager import StreamManager
-from tests.support.streams import ManagedProcessRuntime, current_token
+from tests.support.local_runtime import pipes
+from tests.support.runtime import runtime_of
+from tests.support.streams import ManagedProcessRuntime, current_token, session_process
 from tests.support.waiting import eventually_in_thread
 
 #: Socket of X display :1, which the local host serves as the guest would.
@@ -48,7 +50,7 @@ async def test_agent_stream_private_environment_ignores_workspace_credentials(
     (Path(runtime.config_root) / str(workspace) / "config").mkdir(parents=True)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "workspace-api-key")
     monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "workspace-oauth")
-    info = SimpleNamespace(instance_id="instance")
+    info = WorkspaceInfo(workspace, "instance", "running")
 
     class AgentLeases:
         async def get(self, _lease_id):
@@ -63,7 +65,7 @@ async def test_agent_stream_private_environment_ignores_workspace_credentials(
 
     manager = StreamManager(
         get_cached=lambda _: info,
-        get_runtime=lambda _: runtime,
+        get_runtime=runtime_of(runtime),
         state_dir=tmp_path,
         lease_store=AgentLeases(),
         epoch=epoch,
@@ -108,8 +110,10 @@ async def test_agent_stream_private_environment_ignores_workspace_credentials(
         },
         owner={"lease_id": lease_id, "epoch": epoch},
     )
-    handle = session.handle.handle
-    config = runtime.last_argv[runtime.last_argv.index("start") + 1]
+    handle = pipes(session_process(session))
+    argv = runtime.last_argv
+    assert argv is not None
+    config = argv[argv.index("start") + 1]
     assert "subscription-key" not in config
     assert "workspace-api-key" not in config
     handle.stdin.write(b'{"type":"sdk-initialize"}\n')
@@ -358,11 +362,12 @@ async def test_isolated_agents_pass_display_to_native_shell_children(
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        process.stdin.write(
+        process_pipes = pipes(process)
+        process_pipes.stdin.write(
             isolated_agent_env_preamble(env, config_root=str(config_root))
         )
-        await process.stdin.drain()
-        assert await asyncio.wait_for(process.stdout.readline(), 5) == b"ready\n"
+        await process_pipes.stdin.drain()
+        assert await asyncio.wait_for(process_pipes.stdout.readline(), 5) == b"ready\n"
         # The agent already exists before the display starts. Its later native
         # Bash child must connect without changing the agent's environment.
         if real_display:

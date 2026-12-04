@@ -10,36 +10,58 @@ import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
-from types import SimpleNamespace
+from typing import Any
 
 import pytest
+from typing_extensions import override
 
-from src.runtime.agent_env import ISOLATED_AGENT_PATH, isolated_agent_env_preamble
+from src.runtime.agent_env import (
+    ISOLATED_AGENT_PATH,
+    ProcessProfile,
+    isolated_agent_env_preamble,
+)
 from src.runtime.base import ProcessHandle
 from src.runtime.guest_paths import guest_temp_path
 from src.runtime.managed_process import ProcessLaunch, managed_isolated_argv
 from src.services.sessions.desktop.lease_store import DesktopLeaseStore
 from src.services.sessions.streams.manager import StreamManager
-from tests.support.streams import ManagedProcessRuntime, current_token
+from tests.support.local_runtime import pipes, stdout_of
+from tests.support.runtime import running, runtime_of
+from tests.support.streams import (
+    ManagedProcessRuntime,
+    current_token,
+    intents,
+    local_process,
+    session_process,
+    stream_row,
+)
 
 
 class HelperRuntime(ManagedProcessRuntime):
     """Run the production supervisor locally, with ordinary stream I/O."""
 
+    @override
     async def process_read(
         self, handle: ProcessHandle, stream: str = "stdout", size: int = 65536
     ) -> bytes:
-        return await getattr(handle.handle, stream).read(size)
+        process = pipes(local_process(handle))
+        return await (process.stderr if stream == "stderr" else process.stdout).read(
+            size
+        )
 
+    @override
     async def process_write(self, handle: ProcessHandle, data: bytes) -> None:
-        handle.handle.stdin.write(data)
-        await handle.handle.stdin.drain()
+        stdin = pipes(local_process(handle)).stdin
+        stdin.write(data)
+        await stdin.drain()
 
+    @override
     async def process_write_eof(self, handle: ProcessHandle) -> None:
-        handle.handle.stdin.write_eof()
+        pipes(local_process(handle)).stdin.write_eof()
 
+    @override
     async def process_wait(self, handle: ProcessHandle) -> int:
-        return await handle.handle.wait()
+        return await local_process(handle).wait()
 
 
 @dataclass
@@ -76,8 +98,8 @@ async def helper_case(
     )
     runtime = HelperRuntime()
     manager = StreamManager(
-        get_cached=lambda _: SimpleNamespace(instance_id="instance"),
-        get_runtime=lambda _: runtime,
+        get_cached=running("instance"),
+        get_runtime=runtime_of(runtime),
         state_dir=tmp_path,
         lease_store=leases,
         epoch=owner["epoch"],
@@ -112,29 +134,29 @@ async def test_helper_isolates_environment_preserves_stdin_and_closes_with_owner
         owner=case.owner,
         process_profile="helper",
     )
-    process = session.handle.handle
+    process = session_process(session)
     await case.manager.stream_write("helper", b"protocol request\n")
-    output = json.loads(await asyncio.wait_for(process.stdout.readline(), 5))
+    output = json.loads(await asyncio.wait_for(stdout_of(process).readline(), 5))
     assert output["first"] == "protocol request\n"
     assert set(output["env"]) <= {"HOME", "PATH", "LC_CTYPE"}
     assert output["env"]["PATH"] == ISOLATED_AGENT_PATH
     home = Path(output["env"]["HOME"])
     assert await asyncio.to_thread(home.is_dir)
-    record = await case.manager.stream_record("helper")
+    record = await stream_row(case.manager, "helper")
     assert record["lease_id"] == case.owner["lease_id"]
     assert "ambient-private-value" not in str(case.runtime.last_argv)
-    assert b"ambient-private-value" not in case.manager.intent_store.path.read_bytes()
+    assert b"ambient-private-value" not in intents(case.manager).path.read_bytes()
 
     await case.leases.mark_closing(case.owner["lease_id"])
     assert await case.manager.close_owner_streams(case.owner["lease_id"])
     assert process.returncode is not None
     assert not await asyncio.to_thread(home.exists)
-    assert (await case.manager.stream_record("helper"))["state"] == "closed"
+    assert (await stream_row(case.manager, "helper"))["state"] == "closed"
 
 
 @pytest.mark.parametrize("profile", [None, "agent"])
 async def test_empty_agent_environment_still_requires_authentication(
-    helper_case: HelperCase, tmp_path: Path, profile: str | None
+    helper_case: HelperCase, tmp_path: Path, profile: ProcessProfile | None
 ) -> None:
     case = helper_case
     marker = tmp_path / "child-ran"
@@ -163,10 +185,16 @@ async def test_empty_agent_environment_still_requires_authentication(
     ],
 )
 async def test_helper_rejects_invalid_profile_owner_and_environment(
-    helper_case: HelperCase, kwargs: dict, match: str
+    helper_case: HelperCase, kwargs: dict[str, Any], match: str
 ) -> None:
+    """Invalid values arrive untyped from the wire, hence ``Any``."""
     case = helper_case
-    args = {"owner": case.owner, "process_profile": "helper", "env": {}, **kwargs}
+    args: dict[str, Any] = {
+        "owner": case.owner,
+        "process_profile": "helper",
+        "env": {},
+        **kwargs,
+    }
     with pytest.raises(ValueError, match=match):
         await case.manager.stream_start_process(
             case.workspace, "invalid", [sys.executable], **args
