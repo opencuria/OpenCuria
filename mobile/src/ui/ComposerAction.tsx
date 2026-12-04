@@ -2,7 +2,7 @@ import React from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import type { LucideIcon } from "lucide-react-native";
 import { NativeAction } from "./controls";
-import { useInk } from "./ink";
+import { useInk, type Ink } from "./ink";
 
 interface ComposerActionContentProps {
   icon: LucideIcon;
@@ -15,43 +15,50 @@ interface ComposerActionContentProps {
   filledIcon?: boolean;
 }
 
+/** Ink fills the primary action; the others stay neutral and fade out. */
+function actionColors(ink: Ink, primary: boolean, disabled: boolean) {
+  if (!primary)
+    return {
+      foreground: ink.mutedText,
+      fill: ink.controlFill,
+      opacity: disabled ? 0.38 : 1,
+    };
+  return {
+    foreground: disabled ? ink.subtleText : ink.background,
+    fill: disabled ? ink.controlFill : ink.text,
+    opacity: 1,
+  };
+}
+
 /** The composer's 36-point circle (or labelled capsule) in a 44-point target. */
-export function ComposerActionContent({
-  icon: Icon,
-  title,
-  primary = false,
-  disabled = false,
-  busy = false,
-  iconSize = primary ? 22 : 21,
-  strokeWidth = primary ? 2.25 : 2,
-  filledIcon = false,
-}: ComposerActionContentProps): React.JSX.Element {
+export function ComposerActionContent(
+  props: ComposerActionContentProps,
+): React.JSX.Element {
+  const { icon: Icon, title } = props;
+  const primary = props.primary === true;
   const ink = useInk();
-  const foreground = primary
-    ? disabled
-      ? ink.subtleText
-      : ink.background
-    : ink.mutedText;
+  const { foreground, fill, opacity } = actionColors(
+    ink,
+    primary,
+    props.disabled === true,
+  );
   return (
     <View style={styles.target}>
       <View
         style={[
           styles.control,
           title ? styles.labelled : styles.circle,
-          {
-            backgroundColor: primary && !disabled ? ink.text : ink.controlFill,
-            opacity: !primary && disabled ? 0.38 : 1,
-          },
+          { backgroundColor: fill, opacity },
         ]}
       >
-        {busy ? (
+        {props.busy ? (
           <ActivityIndicator size="small" color={foreground} />
         ) : (
           <Icon
-            size={iconSize}
-            strokeWidth={strokeWidth}
+            size={props.iconSize ?? (primary ? 22 : 21)}
+            strokeWidth={props.strokeWidth ?? (primary ? 2.25 : 2)}
             color={foreground}
-            fill={filledIcon ? foreground : "none"}
+            fill={props.filledIcon ? foreground : "none"}
           />
         )}
         {title ? (
@@ -79,7 +86,7 @@ export function ComposerAction({
   accessibilityHint?: string | undefined;
   testID?: string;
 }): React.JSX.Element {
-  const inactive = Boolean(content.disabled || content.busy);
+  const inactive = content.disabled === true || content.busy === true;
   return (
     <NativeAction
       fitContent

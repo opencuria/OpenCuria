@@ -36,6 +36,7 @@ import {
 import type {
   NativeFormHeaderRow,
   NativeFormItemRow,
+  NativeFormQuickAction,
 } from "../NativeForm.types";
 import { statusColor } from "../statusColors";
 import { useTheme } from "../theme";
@@ -53,19 +54,85 @@ import {
 import { MenuActionButton } from "../MenuActionButton.ios";
 import { definedProps } from "../definedProps";
 
-export function ItemRow({
+/** Leading times, a tile or image, or a plain symbol. */
+function ItemLeading({
   row,
-  surface,
 }: {
   row: NativeFormItemRow;
-  surface: RowSurface;
+}): React.JSX.Element | null {
+  const { theme } = useTheme();
+  if (row.leadingText) return <LeadingTimes row={row} text={row.leadingText} />;
+  if (row.image || (row.symbol && row.tile))
+    return (
+      <Tile
+        symbol={row.symbol}
+        image={row.image}
+        size={40}
+        radius={10}
+        fill={theme.controlFill}
+        symbolSize={18}
+      />
+    );
+  if (!row.symbol) return null;
+  return (
+    <LeadingSymbol
+      symbol={row.symbol}
+      color={
+        row.symbolStatus ? statusColor(row.symbolStatus, theme) : undefined
+      }
+    />
+  );
+}
+
+/**
+ * Tabular figures in a minimum width keep an agenda's times aligned; larger
+ * Dynamic Type sizes may widen the column.
+ */
+function LeadingTimes({
+  row,
+  text,
+}: {
+  row: NativeFormItemRow;
+  text: string;
 }): React.JSX.Element {
   const { theme } = useTheme();
-  const label = itemRowLabel(row);
-  const leadingColor = toneColor(theme, row.leadingTone ?? "default");
-  // [busy] [badge] [accessory] [✓] [ⓘ]: without an accessory the checkmark
-  // stays inside the row's button, so it is part of the tap target.
-  const checkmark = row.selected ? (
+  const color = toneColor(theme, row.leadingTone ?? "default");
+  return (
+    <HStack
+      alignment="firstTextBaseline"
+      spacing={2}
+      modifiers={[
+        frame({ minWidth: row.leadingCaption ? 84 : 62, alignment: "leading" }),
+      ]}
+    >
+      <Text
+        modifiers={[
+          font({ textStyle: "title3", weight: "semibold" }),
+          monospacedDigit(),
+          foregroundStyle(color),
+          lineLimit(1),
+        ]}
+      >
+        {text}
+      </Text>
+      {row.leadingCaption ? (
+        <Text
+          modifiers={[
+            font({ textStyle: "caption", weight: "semibold" }),
+            foregroundStyle(color),
+            lineLimit(1),
+          ]}
+        >
+          {row.leadingCaption}
+        </Text>
+      ) : null}
+    </HStack>
+  );
+}
+
+function Checkmark(): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
     <Image
       systemName="checkmark"
       modifiers={[
@@ -75,9 +142,34 @@ export function ItemRow({
         accessibilityHidden(true),
       ]}
     />
-  ) : null;
-  const content = (
-    // The label fills the row so its whole width and height is the target.
+  );
+}
+
+function Badge({ text }: { text: string }): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <Text
+      modifiers={[
+        font({ textStyle: "caption", weight: "semibold" }),
+        foregroundStyle(theme.text),
+        lineLimit(1),
+        padding({ horizontal: 8, vertical: 3 }),
+        background(theme.controlFill, shapes.capsule()),
+      ]}
+    >
+      {text}
+    </Text>
+  );
+}
+
+/**
+ * [busy] [badge] [accessory] [✓] [ⓘ]: without an accessory the checkmark
+ * stays inside the row's button, so it is part of the tap target. The label
+ * fills the row so its whole width and height is the target.
+ */
+function ItemContent({ row }: { row: NativeFormItemRow }): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
     <HStack
       spacing={12}
       modifiers={[
@@ -85,58 +177,7 @@ export function ItemRow({
         contentShape(shapes.rectangle()),
       ]}
     >
-      {row.leadingText ? (
-        // Tabular figures in a minimum width keep an agenda's times aligned;
-        // larger Dynamic Type sizes may widen the column.
-        <HStack
-          alignment="firstTextBaseline"
-          spacing={2}
-          modifiers={[
-            frame({
-              minWidth: row.leadingCaption ? 84 : 62,
-              alignment: "leading",
-            }),
-          ]}
-        >
-          <Text
-            modifiers={[
-              font({ textStyle: "title3", weight: "semibold" }),
-              monospacedDigit(),
-              foregroundStyle(leadingColor),
-              lineLimit(1),
-            ]}
-          >
-            {row.leadingText}
-          </Text>
-          {row.leadingCaption ? (
-            <Text
-              modifiers={[
-                font({ textStyle: "caption", weight: "semibold" }),
-                foregroundStyle(leadingColor),
-                lineLimit(1),
-              ]}
-            >
-              {row.leadingCaption}
-            </Text>
-          ) : null}
-        </HStack>
-      ) : row.image || (row.symbol && row.tile) ? (
-        <Tile
-          symbol={row.symbol}
-          image={row.image}
-          size={40}
-          radius={10}
-          fill={theme.controlFill}
-          symbolSize={18}
-        />
-      ) : row.symbol ? (
-        <LeadingSymbol
-          symbol={row.symbol}
-          color={
-            row.symbolStatus ? statusColor(row.symbolStatus, theme) : undefined
-          }
-        />
-      ) : null}
+      <ItemLeading row={row} />
       <VStack alignment="leading" spacing={2}>
         <Text
           modifiers={[
@@ -160,73 +201,94 @@ export function ItemRow({
       </VStack>
       <Spacer />
       {row.busy ? <ProgressView /> : null}
-      {row.badge && !row.accessory ? (
-        <Text
-          modifiers={[
-            font({ textStyle: "caption", weight: "semibold" }),
-            foregroundStyle(theme.text),
-            lineLimit(1),
-            padding({ horizontal: 8, vertical: 3 }),
-            background(theme.controlFill, shapes.capsule()),
-          ]}
-        >
-          {row.badge}
-        </Text>
-      ) : null}
-      {row.accessory ? null : checkmark}
+      {row.badge && !row.accessory ? <Badge text={row.badge} /> : null}
+      {row.selected && !row.accessory ? <Checkmark /> : null}
     </HStack>
   );
-  const swipes = Boolean(row.leadingSwipe?.length || row.trailingSwipe?.length);
-  const menus = Boolean(row.actions?.length);
-  // Only the outermost view carries the row background, so List reads it.
-  const body = (
-    <HStack spacing={8} modifiers={swipes || menus ? [] : surface}>
+}
+
+function InfoButton({
+  row,
+  onInfo,
+}: {
+  row: NativeFormItemRow;
+  onInfo: () => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <Button
+      onPress={onInfo}
+      modifiers={[
+        buttonStyle("borderless"),
+        accessibilityLabel(row.infoLabel ?? `Details for ${row.title}`),
+      ]}
+    >
+      <Image
+        systemName="info.circle"
+        size={20}
+        color={theme.text}
+        // The glyph stays 20 pt at the trailing edge; the 44 pt frame
+        // around it is the target.
+        modifiers={[
+          frame({ minWidth: 44, minHeight: 44, alignment: "trailing" }),
+          contentShape(shapes.rectangle()),
+        ]}
+      />
+    </Button>
+  );
+}
+
+/** The row's button with its trailing accessory and info buttons. */
+function ItemBody({
+  row,
+  modifiers,
+}: {
+  row: NativeFormItemRow;
+  modifiers: RowSurface;
+}): React.JSX.Element {
+  return (
+    <HStack spacing={8} modifiers={modifiers}>
       <Button
         {...definedProps({ onPress: row.onPress })}
         testID={row.testID ?? row.id}
         modifiers={[
           buttonStyle("borderless"),
-          disabled(Boolean(row.disabled || !row.onPress)),
-          accessibilityLabel(label),
+          disabled(row.disabled === true || !row.onPress),
+          accessibilityLabel(itemRowLabel(row)),
           accessibilityAddTraits(row.selected ? ["isSelected"] : []),
         ]}
       >
-        {content}
+        <ItemContent row={row} />
       </Button>
       {row.accessory ? (
         <>
           <AccessoryButton accessory={row.accessory} inactive={row.disabled} />
-          {checkmark}
+          {row.selected ? <Checkmark /> : null}
         </>
       ) : null}
-      {row.onInfo ? (
-        <Button
-          onPress={row.onInfo}
-          modifiers={[
-            buttonStyle("borderless"),
-            accessibilityLabel(row.infoLabel ?? `Details for ${row.title}`),
-          ]}
-        >
-          <Image
-            systemName="info.circle"
-            size={20}
-            color={theme.text}
-            // The glyph stays 20 pt at the trailing edge; the 44 pt frame
-            // around it is the target.
-            modifiers={[
-              frame({ minWidth: 44, minHeight: 44, alignment: "trailing" }),
-              contentShape(shapes.rectangle()),
-            ]}
-          />
-        </Button>
-      ) : null}
+      {row.onInfo ? <InfoButton row={row} onInfo={row.onInfo} /> : null}
     </HStack>
   );
-  const menu = row.actions?.length ? (
-    <ContextMenu modifiers={swipes ? [] : surface}>
-      <ContextMenu.Trigger>{body}</ContextMenu.Trigger>
+}
+
+/** The row, inside a context menu when it has actions. */
+function ItemWithMenu({
+  row,
+  surface,
+}: {
+  row: NativeFormItemRow;
+  surface: RowSurface;
+}): React.JSX.Element {
+  const actions = row.actions ?? [];
+  // Only the outermost view carries the row background, so List reads it.
+  if (!actions.length) return <ItemBody row={row} modifiers={surface} />;
+  return (
+    <ContextMenu modifiers={surface}>
+      <ContextMenu.Trigger>
+        <ItemBody row={row} modifiers={[]} />
+      </ContextMenu.Trigger>
       <ContextMenu.Items>
-        {row.actions.map((action) => (
+        {actions.map((action) => (
           <MenuActionButton
             key={action.id}
             action={action}
@@ -235,27 +297,86 @@ export function ItemRow({
         ))}
       </ContextMenu.Items>
     </ContextMenu>
-  ) : (
-    body
   );
-  if (!swipes) return menu;
+}
+
+export function ItemRow({
+  row,
+  surface,
+}: {
+  row: NativeFormItemRow;
+  surface: RowSurface;
+}): React.JSX.Element {
+  const leading = row.leadingSwipe ?? [];
+  const trailing = row.trailingSwipe ?? [];
+  if (!leading.length && !trailing.length)
+    return <ItemWithMenu row={row} surface={surface} />;
   return (
     <SwipeActions modifiers={surface}>
-      {menu}
-      {row.leadingSwipe?.length ? (
+      <ItemWithMenu row={row} surface={[]} />
+      {leading.length ? (
         <SwipeActions.Actions edge="leading">
-          {SwipeButtons({ actions: row.leadingSwipe, onAction: row.onAction })}
+          <SwipeButtons actions={leading} onAction={row.onAction} />
         </SwipeActions.Actions>
       ) : null}
-      {row.trailingSwipe?.length ? (
+      {trailing.length ? (
         <SwipeActions.Actions edge="trailing" allowsFullSwipe={false}>
-          {SwipeButtons({
-            actions: row.trailingSwipe,
-            onAction: row.onAction,
-          })}
+          <SwipeButtons actions={trailing} onAction={row.onAction} />
         </SwipeActions.Actions>
       ) : null}
     </SwipeActions>
+  );
+}
+
+function QuickActionButton({
+  row,
+  action,
+}: {
+  row: NativeFormHeaderRow;
+  action: NativeFormQuickAction;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const color = action.disabled
+    ? theme.subtleText
+    : action.destructive
+      ? theme.danger
+      : theme.text;
+  return (
+    <Button
+      onPress={() => {
+        row.onAction(action.id);
+      }}
+      testID={`${row.id}-${action.id}`}
+      {...definedProps({
+        role: action.destructive ? ("destructive" as const) : undefined,
+      })}
+      modifiers={[
+        buttonStyle(QUICK_ACTION_STYLE),
+        tint(theme.text),
+        disabled(Boolean(action.disabled)),
+        accessibilityLabel(action.title),
+      ]}
+    >
+      <VStack spacing={4} modifiers={[frame({ width: 64, height: 46 })]}>
+        <Image
+          systemName={action.symbol}
+          modifiers={[
+            font({ size: 19, weight: "medium" }),
+            foregroundStyle(color),
+          ]}
+        />
+        <Text
+          modifiers={[
+            font({ textStyle: "caption", weight: "medium" }),
+            foregroundStyle(action.disabled ? theme.subtleText : theme.text),
+            lineLimit(1),
+            minimumScaleFactor(0.8),
+          ]}
+        >
+          {action.title}
+        </Text>
+      </VStack>
+    </Button>
   );
 }
 
@@ -307,58 +428,9 @@ export function HeaderRow({
       {row.actions.length ? (
         <GlassEffectContainer spacing={10}>
           <HStack spacing={10}>
-            {row.actions.map((action) => {
-              const color = action.disabled
-                ? theme.subtleText
-                : action.destructive
-                  ? theme.danger
-                  : theme.text;
-              return (
-                <Button
-                  key={action.id}
-                  onPress={() => {
-                    row.onAction(action.id);
-                  }}
-                  testID={`${row.id}-${action.id}`}
-                  {...definedProps({
-                    role: action.destructive
-                      ? ("destructive" as const)
-                      : undefined,
-                  })}
-                  modifiers={[
-                    buttonStyle(QUICK_ACTION_STYLE),
-                    tint(theme.text),
-                    disabled(Boolean(action.disabled)),
-                    accessibilityLabel(action.title),
-                  ]}
-                >
-                  <VStack
-                    spacing={4}
-                    modifiers={[frame({ width: 64, height: 46 })]}
-                  >
-                    <Image
-                      systemName={action.symbol}
-                      modifiers={[
-                        font({ size: 19, weight: "medium" }),
-                        foregroundStyle(color),
-                      ]}
-                    />
-                    <Text
-                      modifiers={[
-                        font({ textStyle: "caption", weight: "medium" }),
-                        foregroundStyle(
-                          action.disabled ? theme.subtleText : theme.text,
-                        ),
-                        lineLimit(1),
-                        minimumScaleFactor(0.8),
-                      ]}
-                    >
-                      {action.title}
-                    </Text>
-                  </VStack>
-                </Button>
-              );
-            })}
+            {row.actions.map((action) => (
+              <QuickActionButton key={action.id} row={row} action={action} />
+            ))}
           </HStack>
         </GlassEffectContainer>
       ) : null}

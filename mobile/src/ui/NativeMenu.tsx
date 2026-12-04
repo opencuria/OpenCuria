@@ -83,7 +83,7 @@ export function NativeMenu({
         accessibilityLabel={accessibilityLabel ?? label}
         style={Platform.OS === "android" ? { flex: 1 } : undefined}
         accessibilityActions={[{ name: "activate" }]}
-        onAccessibilityAction={() => menuRef.current?.show?.()}
+        onAccessibilityAction={() => menuRef.current?.show()}
       >
         {Platform.OS === "android" ? null : children}
       </View>

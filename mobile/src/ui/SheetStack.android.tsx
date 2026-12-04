@@ -72,6 +72,82 @@ export function SheetStack({
   );
 }
 
+/** Back and title share one floating bar, legible above the content. */
+function TitleBar({
+  page,
+  onBack,
+}: {
+  page: SheetPage;
+  onBack: (() => void) | undefined;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const chrome = [styles.chrome, { backgroundColor: theme.surfaceMuted }];
+  return (
+    <View style={[chrome, styles.titleBar, onBack ? null : styles.titleOnly]}>
+      {onBack ? (
+        <IconButton
+          label="Back"
+          icon={<ArrowLeft color={theme.text} size={22} />}
+          onPress={onBack}
+          testID={page.testID ? `${page.testID}-back` : undefined}
+        />
+      ) : null}
+      <NavigationTitle
+        title={page.title}
+        subtitle={page.subtitle}
+        testID={page.testID ? `${page.testID}-title` : undefined}
+      />
+    </View>
+  );
+}
+
+/** The page's actions and its overflow menu on one floating group. */
+function PageActions({ page }: { page: SheetPage }): React.JSX.Element | null {
+  const { theme } = useTheme();
+  const actions = page.actions ?? [];
+  const menu = page.menu;
+  const menuActions =
+    menu?.sections.flatMap((section) => section.actions) ?? [];
+  if (!actions.length && !menuActions.length) return null;
+  return (
+    <View
+      style={[
+        styles.chrome,
+        styles.group,
+        { backgroundColor: theme.surfaceMuted },
+      ]}
+    >
+      {actions.map((action) => {
+        const Icon = action.icon;
+        return (
+          <IconButton
+            key={action.id}
+            label={action.label}
+            accessibilityHint={action.accessibilityHint}
+            icon={<Icon color={action.tint ?? theme.text} size={22} />}
+            disabled={action.disabled}
+            onPress={action.onPress}
+            testID={action.testID}
+          />
+        );
+      })}
+      {menu && menuActions.length ? (
+        <NativeMenu
+          label={menu.label}
+          actions={menuActions}
+          onSelect={menu.onSelect}
+          style={styles.menu}
+          testID={menu.testID}
+        >
+          <View style={styles.menuIcon}>
+            <Ellipsis color={theme.text} size={22} />
+          </View>
+        </NativeMenu>
+      ) : null}
+    </View>
+  );
+}
+
 function SheetScreen({
   page,
   onBack,
@@ -88,10 +164,6 @@ function SheetScreen({
     setBarHeight(height);
     onBarHeight(height);
   };
-  const chrome = [styles.chrome, { backgroundColor: theme.surfaceMuted }];
-  const actions = page.actions ?? [];
-  const menuActions =
-    page.menu?.sections.flatMap((section) => section.actions) ?? [];
   return (
     <View style={styles.root} testID={page.testID}>
       <ChromeInsetContext.Provider value={barHeight}>
@@ -107,55 +179,8 @@ function SheetScreen({
           },
         ]}
       >
-        {/* Back and title share one floating bar, legible above the content. */}
-        <View
-          style={[chrome, styles.titleBar, onBack ? null : styles.titleOnly]}
-        >
-          {onBack ? (
-            <IconButton
-              label="Back"
-              icon={<ArrowLeft color={theme.text} size={22} />}
-              onPress={onBack}
-              testID={page.testID ? `${page.testID}-back` : undefined}
-            />
-          ) : null}
-          <NavigationTitle
-            title={page.title}
-            subtitle={page.subtitle}
-            testID={page.testID ? `${page.testID}-title` : undefined}
-          />
-        </View>
-        {actions.length || menuActions.length ? (
-          <View style={[chrome, styles.group]}>
-            {actions.map((action) => {
-              const Icon = action.icon;
-              return (
-                <IconButton
-                  key={action.id}
-                  label={action.label}
-                  accessibilityHint={action.accessibilityHint}
-                  icon={<Icon color={action.tint ?? theme.text} size={22} />}
-                  disabled={action.disabled}
-                  onPress={action.onPress}
-                  testID={action.testID}
-                />
-              );
-            })}
-            {page.menu && menuActions.length ? (
-              <NativeMenu
-                label={page.menu.label}
-                actions={menuActions}
-                onSelect={page.menu.onSelect}
-                style={styles.menu}
-                testID={page.menu.testID}
-              >
-                <View style={styles.menuIcon}>
-                  <Ellipsis color={theme.text} size={22} />
-                </View>
-              </NativeMenu>
-            ) : null}
-          </View>
-        ) : null}
+        <TitleBar page={page} onBack={onBack} />
+        <PageActions page={page} />
       </View>
     </View>
   );

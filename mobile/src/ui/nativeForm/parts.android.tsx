@@ -297,7 +297,7 @@ export function AccessoryButton({
   return (
     <Button
       onClick={accessory.onPress}
-      enabled={!(inactive || accessory.disabled)}
+      enabled={!(inactive === true || accessory.disabled === true)}
       shape={Shape.Pill({})}
       colors={{
         containerColor: accessory.prominent ? theme.primary : theme.controlFill,

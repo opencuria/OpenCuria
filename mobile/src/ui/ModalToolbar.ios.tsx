@@ -44,6 +44,48 @@ export function useSearchModifiers(
   return [searchable(text, { prompt: search.placeholder, onChange })];
 }
 
+/** The main action: a symbol, a prominent confirm button, or progress. */
+function PrimaryActionButton({
+  action,
+}: {
+  action: ModalPrimaryAction;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const inactive = Boolean(action.disabled);
+  if (action.busy) return <ProgressView />;
+  if (action.symbol)
+    return (
+      <Button
+        label={action.title}
+        systemImage={action.symbol}
+        {...definedProps({ testID: action.testID })}
+        onPress={action.onPress}
+        modifiers={[
+          labelStyle("iconOnly"),
+          tint(theme.primary),
+          disabled(inactive),
+          accessibilityLabel(action.title),
+        ]}
+      />
+    );
+  return (
+    // SwiftUI draws white on the tint, which vanishes on the near-white ink
+    // of dark mode; the label sets its own color.
+    <Button
+      {...definedProps({ testID: action.testID })}
+      onPress={action.onPress}
+      modifiers={[
+        buttonStyle(CONFIRM_STYLE),
+        tint(theme.primary),
+        disabled(inactive),
+        accessibilityLabel(action.title),
+      ]}
+    >
+      <ProminentLabel title={action.title} enabled={!inactive} />
+    </Button>
+  );
+}
+
 /**
  * The toolbar every sheet and settings page shares: close (×) leading, the
  * main action and the overflow menu ("…") trailing.
@@ -59,8 +101,6 @@ export function ModalToolbarItems({
   actions?: NativeMenuAction[] | undefined;
   onAction?: ((id: string) => void) | undefined;
 }): React.JSX.Element {
-  const { theme } = useTheme();
-  const inactive = Boolean(primaryAction?.disabled);
   return (
     <>
       {onClose ? (
@@ -82,37 +122,7 @@ export function ModalToolbarItems({
             primaryAction.symbol ? "primaryAction" : "confirmationAction"
           }
         >
-          {primaryAction.busy ? (
-            <ProgressView />
-          ) : primaryAction.symbol ? (
-            <Button
-              label={primaryAction.title}
-              systemImage={primaryAction.symbol}
-              {...definedProps({ testID: primaryAction.testID })}
-              onPress={primaryAction.onPress}
-              modifiers={[
-                labelStyle("iconOnly"),
-                tint(theme.primary),
-                disabled(inactive),
-                accessibilityLabel(primaryAction.title),
-              ]}
-            />
-          ) : (
-            // SwiftUI draws white on the tint, which vanishes on the
-            // near-white ink of dark mode; the label sets its own color.
-            <Button
-              {...definedProps({ testID: primaryAction.testID })}
-              onPress={primaryAction.onPress}
-              modifiers={[
-                buttonStyle(CONFIRM_STYLE),
-                tint(theme.primary),
-                disabled(inactive),
-                accessibilityLabel(primaryAction.title),
-              ]}
-            >
-              <ProminentLabel title={primaryAction.title} enabled={!inactive} />
-            </Button>
-          )}
+          <PrimaryActionButton action={primaryAction} />
         </ToolbarItem>
       ) : null}
       {actions?.length ? (

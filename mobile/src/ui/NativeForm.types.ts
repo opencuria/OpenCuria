@@ -173,7 +173,7 @@ export interface NativeFormTextRow extends RowBase {
   onSubmit?: (() => void) | undefined;
 }
 
-interface NativeFormToggleRow extends RowBase {
+export interface NativeFormToggleRow extends RowBase {
   kind: "toggle";
   label: string;
   symbol?: NativeSymbol | undefined;
@@ -192,7 +192,7 @@ export interface NativeFormPickerRow extends RowBase {
   onChange: (value: string) => void;
 }
 
-interface NativeFormStepperRow extends RowBase {
+export interface NativeFormStepperRow extends RowBase {
   kind: "stepper";
   label: string;
   value: number;
@@ -218,7 +218,7 @@ export interface NativeFormValueRow extends RowBase {
 }
 
 /** A few mutually exclusive, always visible choices. */
-interface NativeFormSegmentedRow extends RowBase {
+export interface NativeFormSegmentedRow extends RowBase {
   kind: "segmented";
   /** Spoken name of the control, e.g. "Repeat". */
   label: string;
@@ -258,7 +258,7 @@ export interface NativeFormDateRow extends RowBase {
 }
 
 /** Linear capacity meter, e.g. storage in use. */
-interface NativeFormGaugeRow extends RowBase {
+export interface NativeFormGaugeRow extends RowBase {
   kind: "gauge";
   label: string;
   /** Share in use, 0–1. */
@@ -267,7 +267,7 @@ interface NativeFormGaugeRow extends RowBase {
   tone?: NativeFormTone | undefined;
 }
 
-interface NativeFormButtonRow extends RowBase {
+export interface NativeFormButtonRow extends RowBase {
   kind: "button";
   title: string;
   symbol?: NativeSymbol | undefined;
@@ -324,7 +324,7 @@ export interface NativeFormCardRow extends RowBase {
  * error. `busy` leads it with a small spinner for section-level loading
  * ("Loading runs…"); `symbol` leads it with a glyph in the tone's color.
  */
-interface NativeFormNoteRow extends RowBase {
+export interface NativeFormNoteRow extends RowBase {
   kind: "note";
   text: string;
   tone?: NativeFormTone | undefined;

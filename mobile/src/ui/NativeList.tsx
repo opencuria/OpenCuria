@@ -28,20 +28,56 @@ import type { NativeListProps, NativeListRow } from "./NativeList.types";
 import { useTheme } from "./theme";
 import { definedProps } from "./definedProps";
 
-function ListRow({ row }: { row: NativeListRow }): React.JSX.Element {
+/** Title, subtitle and the row's state: a spinner or the selection mark. */
+function ListRowLabel({ row }: { row: NativeListRow }): React.JSX.Element {
   const { theme } = useTheme();
-  const actions = row.actions?.map((action) => (
-    <Button
-      key={action.id}
-      label={action.title}
-      {...definedProps({
-        role: action.destructive ? ("destructive" as const) : undefined,
-      })}
-      modifiers={[disabled(Boolean(action.disabled))]}
-      onPress={() => row.onAction?.(action.id)}
-    />
-  ));
-  const body = (
+  return (
+    <HStack spacing={10}>
+      {row.symbol ? (
+        <Image systemName={row.symbol} size={18} color={theme.primary} />
+      ) : null}
+      <VStack alignment="leading" spacing={3}>
+        <Text
+          modifiers={[
+            font({
+              textStyle: "body",
+              weight: row.unread ? "semibold" : "regular",
+            }),
+            foregroundStyle(theme.text),
+          ]}
+        >
+          {row.title}
+        </Text>
+        {row.subtitle ? (
+          <Text
+            modifiers={[
+              font({ textStyle: "caption" }),
+              foregroundStyle(theme.mutedText),
+            ]}
+          >
+            {row.subtitle}
+          </Text>
+        ) : null}
+      </VStack>
+      <Spacer />
+      {row.busy ? (
+        <ProgressView />
+      ) : row.selected ? (
+        <Image systemName="checkmark" size={16} color={theme.primary} />
+      ) : null}
+    </HStack>
+  );
+}
+
+function ListRowBody({
+  row,
+  actions,
+}: {
+  row: NativeListRow;
+  actions: React.JSX.Element[];
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
     <HStack
       modifiers={row.selected ? [listRowBackground(theme.surfaceMuted)] : []}
     >
@@ -50,49 +86,16 @@ function ListRow({ row }: { row: NativeListRow }): React.JSX.Element {
         testID={row.testID ?? row.id}
         modifiers={[
           buttonStyle("borderless"),
-          disabled(Boolean(row.disabled || !row.onPress)),
+          disabled(row.disabled === true || !row.onPress),
           accessibilityLabel(
             [row.title, row.subtitle].filter(Boolean).join(", "),
           ),
           frame({ maxWidth: Infinity, alignment: "leading", minHeight: 44 }),
         ]}
       >
-        <HStack spacing={10}>
-          {row.symbol ? (
-            <Image systemName={row.symbol} size={18} color={theme.primary} />
-          ) : null}
-          <VStack alignment="leading" spacing={3}>
-            <Text
-              modifiers={[
-                font({
-                  textStyle: "body",
-                  weight: row.unread ? "semibold" : "regular",
-                }),
-                foregroundStyle(theme.text),
-              ]}
-            >
-              {row.title}
-            </Text>
-            {row.subtitle ? (
-              <Text
-                modifiers={[
-                  font({ textStyle: "caption" }),
-                  foregroundStyle(theme.mutedText),
-                ]}
-              >
-                {row.subtitle}
-              </Text>
-            ) : null}
-          </VStack>
-          <Spacer />
-          {row.busy ? (
-            <ProgressView />
-          ) : row.selected ? (
-            <Image systemName="checkmark" size={16} color={theme.primary} />
-          ) : null}
-        </HStack>
+        <ListRowLabel row={row} />
       </Button>
-      {actions?.length ? (
+      {actions.length ? (
         <Menu
           label={
             <Image systemName="ellipsis" size={18} color={theme.primary} />
@@ -104,7 +107,22 @@ function ListRow({ row }: { row: NativeListRow }): React.JSX.Element {
       ) : null}
     </HStack>
   );
-  return actions?.length ? (
+}
+
+function ListRow({ row }: { row: NativeListRow }): React.JSX.Element {
+  const actions = (row.actions ?? []).map((action) => (
+    <Button
+      key={action.id}
+      label={action.title}
+      {...definedProps({
+        role: action.destructive ? ("destructive" as const) : undefined,
+      })}
+      modifiers={[disabled(Boolean(action.disabled))]}
+      onPress={() => row.onAction?.(action.id)}
+    />
+  ));
+  const body = <ListRowBody row={row} actions={actions} />;
+  return actions.length ? (
     <ContextMenu>
       <ContextMenu.Trigger>{body}</ContextMenu.Trigger>
       <ContextMenu.Items>{actions}</ContextMenu.Items>
@@ -146,7 +164,7 @@ export function NativeList({
                   onPress={section.onPress}
                   modifiers={[
                     buttonStyle("borderless"),
-                    accessibilityLabel(`Open workspace ${section.title}`),
+                    accessibilityLabel(`Open workspace ${section.title ?? ""}`),
                   ]}
                 >
                   <HStack>

@@ -15,7 +15,7 @@ import {
   size,
   width,
 } from "@expo/ui/jetpack-compose/modifiers";
-import { androidIcon } from "./androidIcons";
+import { androidIcon, bundledIcon } from "./androidIcons";
 import { SearchField } from "./SearchField.android";
 import type {
   AccountButtonProps,
@@ -33,6 +33,7 @@ export function SidebarIconButton({
   testID,
 }: SidebarIconButtonProps): React.JSX.Element {
   const { theme } = useTheme();
+  const icon = androidIcon(symbol);
   return (
     <View testID={testID} style={{ width: 48, height: 48 }}>
       <Host
@@ -49,7 +50,7 @@ export function SidebarIconButton({
           }}
           modifiers={[size(48, 48), semantics({ contentDescription: label })]}
         >
-          <Icon source={androidIcon(symbol)!} size={24} />
+          {icon ? <Icon source={icon} size={24} /> : null}
         </FilledTonalIconButton>
       </Host>
     </View>
@@ -114,7 +115,7 @@ export function NewChatButton({
           contentPadding={{ start: 18, top: 12, end: 22, bottom: 12 }}
           modifiers={[semantics({ contentDescription: "New chat" })]}
         >
-          <Icon source={androidIcon("pencil")!} size={20} />
+          <Icon source={bundledIcon("pencil")} size={20} />
           <Spacer modifiers={[width(8)]} />
           <Text style={{ typography: "titleMedium", fontWeight: "600" }}>
             New chat
@@ -159,7 +160,7 @@ export function SidebarSearchField({
           colors={{ contentColor: theme.text }}
           modifiers={[semantics({ contentDescription: "Cancel" })]}
         >
-          <Icon source={androidIcon("xmark")!} size={24} />
+          <Icon source={bundledIcon("xmark")} size={24} />
         </IconButton>
       </Host>
     </View>

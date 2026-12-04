@@ -15,13 +15,32 @@ import {
   semantics,
   type ModifierConfig,
 } from "@expo/ui/jetpack-compose/modifiers";
-import { androidIcon } from "./androidIcons";
+import { bundledIcon } from "./androidIcons";
 import type { ModalSearch } from "./ModalFrame.types";
-import { useTheme } from "./theme";
+import { useTheme, type OpenCuriaTheme } from "./theme";
 import { definedProps } from "./definedProps";
 import { useNativeTextSync } from "./useNativeTextSync";
 
 const TRANSPARENT = "#00000000";
+
+/** A monochrome pill: neutral fill, no indicator line, ink cursor. */
+function pillColors(theme: OpenCuriaTheme) {
+  return {
+    focusedContainerColor: theme.controlFill,
+    unfocusedContainerColor: theme.controlFill,
+    focusedIndicatorColor: TRANSPARENT,
+    unfocusedIndicatorColor: TRANSPARENT,
+    cursorColor: theme.text,
+    focusedTextColor: theme.text,
+    unfocusedTextColor: theme.text,
+    focusedPlaceholderColor: theme.mutedText,
+    unfocusedPlaceholderColor: theme.mutedText,
+    focusedLeadingIconColor: theme.mutedText,
+    unfocusedLeadingIconColor: theme.mutedText,
+    focusedTrailingIconColor: theme.mutedText,
+    unfocusedTrailingIconColor: theme.mutedText,
+  };
+}
 
 /**
  * Search below the toolbar of sheets and settings pages: a monochrome filled
@@ -57,21 +76,7 @@ export function SearchField({
         {...definedProps({ autoFocus })}
         singleLine
         shape={Shape.Pill({})}
-        colors={{
-          focusedContainerColor: theme.controlFill,
-          unfocusedContainerColor: theme.controlFill,
-          focusedIndicatorColor: TRANSPARENT,
-          unfocusedIndicatorColor: TRANSPARENT,
-          cursorColor: theme.text,
-          focusedTextColor: theme.text,
-          unfocusedTextColor: theme.text,
-          focusedPlaceholderColor: theme.mutedText,
-          unfocusedPlaceholderColor: theme.mutedText,
-          focusedLeadingIconColor: theme.mutedText,
-          unfocusedLeadingIconColor: theme.mutedText,
-          focusedTrailingIconColor: theme.mutedText,
-          unfocusedTrailingIconColor: theme.mutedText,
-        }}
+        colors={pillColors(theme)}
         textSelectionColors={{
           handleColor: theme.text,
           backgroundColor: theme.separator,
@@ -91,7 +96,7 @@ export function SearchField({
         ]}
       >
         <TextField.LeadingIcon>
-          <Icon source={androidIcon("magnifyingglass")!} size={24} />
+          <Icon source={bundledIcon("magnifyingglass")} size={24} />
         </TextField.LeadingIcon>
         <TextField.Placeholder>
           <Text>{search.placeholder}</Text>
@@ -106,7 +111,7 @@ export function SearchField({
               colors={{ contentColor: theme.mutedText }}
               modifiers={[semantics({ contentDescription: "Clear search" })]}
             >
-              <Icon source={androidIcon("xmark")!} size={24} />
+              <Icon source={bundledIcon("xmark")} size={24} />
             </IconButton>
           </TextField.TrailingIcon>
         ) : null}

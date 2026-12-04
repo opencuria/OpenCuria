@@ -7,12 +7,19 @@ import { StyleSheet, type PressableProps, type ViewStyle } from "react-native";
  */
 const RESTING_STATE = { pressed: false, hovered: false };
 
+/**
+ * The caller's style as one object (`StyleSheet.flatten` returns undefined
+ * for an absent style, which its type does not say).
+ */
+function flatStyle(style: PressableProps["style"]): ViewStyle {
+  const value = typeof style === "function" ? style(RESTING_STATE) : style;
+  if (value === null || typeof value !== "object") return {};
+  return StyleSheet.flatten(value);
+}
+
 /** Keep caller layout while the OS owns the control's paint and shape. */
 export function controlLayout(style: PressableProps["style"]): ViewStyle {
-  const resolved =
-    StyleSheet.flatten(
-      typeof style === "function" ? style(RESTING_STATE) : style,
-    ) ?? {};
+  const resolved = flatStyle(style);
   const keys = [
     "flex",
     "flexGrow",
@@ -62,10 +69,7 @@ export function hugsContent(layout: ViewStyle): boolean {
 
 /** Rich labels lay out normally, independently of their native hit surface. */
 export function controlContentStyle(style: PressableProps["style"]): ViewStyle {
-  const resolved =
-    StyleSheet.flatten(
-      typeof style === "function" ? style(RESTING_STATE) : style,
-    ) ?? {};
+  const resolved = flatStyle(style);
   const layout = controlLayout(style);
   const sizes = new Set([
     "width",

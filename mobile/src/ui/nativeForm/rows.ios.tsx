@@ -70,6 +70,28 @@ const KEYBOARDS = {
   number: "numeric",
 } as const;
 
+/** Return starts a new line in multiline prose instead of submitting. */
+function submitModifiers(row: NativeFormTextRow) {
+  if (row.multiline && row.prose) return [];
+  return [submitLabel("done"), onSubmit(() => row.onSubmit?.())];
+}
+
+function textFieldModifiers(row: NativeFormTextRow, surface: RowSurface) {
+  return [
+    accessibilityLabel(row.label),
+    disabled(Boolean(row.disabled)),
+    keyboardType(KEYBOARDS[row.keyboard ?? "default"]),
+    autocorrectionDisabled(!row.prose),
+    textInputAutocapitalization(row.prose ? "sentences" : "never"),
+    ...(row.monospace ? [font({ design: "monospaced" })] : []),
+    ...submitModifiers(row),
+    ...(row.multiline
+      ? [lineLimit({ min: row.lines?.[0] ?? 2, max: row.lines?.[1] ?? 6 })]
+      : []),
+    ...surface,
+  ];
+}
+
 export function TextRow({
   row,
   surface,
@@ -103,22 +125,7 @@ export function TextRow({
     <TextField
       {...common}
       axis={row.multiline ? "vertical" : "horizontal"}
-      modifiers={[
-        accessibilityLabel(row.label),
-        disabled(Boolean(row.disabled)),
-        keyboardType(KEYBOARDS[row.keyboard ?? "default"]),
-        autocorrectionDisabled(!row.prose),
-        textInputAutocapitalization(row.prose ? "sentences" : "never"),
-        ...(row.monospace ? [font({ design: "monospaced" })] : []),
-        // Return starts a new line in multiline prose instead of submitting.
-        ...(row.multiline && row.prose
-          ? []
-          : [submitLabel("done"), onSubmit(() => row.onSubmit?.())]),
-        ...(row.multiline
-          ? [lineLimit({ min: row.lines?.[0] ?? 2, max: row.lines?.[1] ?? 6 })]
-          : []),
-        ...surface,
-      ]}
+      modifiers={textFieldModifiers(row, surface)}
     />
   );
 }
@@ -230,6 +237,34 @@ export function ProfileRow({
   );
 }
 
+function CardText({ row }: { row: NativeFormCardRow }): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <VStack alignment="leading" spacing={3}>
+      <Text
+        modifiers={[
+          font({ textStyle: "headline" }),
+          foregroundStyle(theme.text),
+          lineLimit(2),
+        ]}
+      >
+        {row.title}
+      </Text>
+      {row.subtitle ? (
+        <Text
+          modifiers={[
+            font({ textStyle: "subheadline" }),
+            foregroundStyle(theme.mutedText),
+            lineLimit(3),
+          ]}
+        >
+          {row.subtitle}
+        </Text>
+      ) : null}
+    </VStack>
+  );
+}
+
 /** A promoted card with an ink capsule (or menu), like ChatGPT's plan card. */
 export function CardRow({
   row,
@@ -258,28 +293,7 @@ export function CardRow({
         ...surface,
       ]}
     >
-      <VStack alignment="leading" spacing={3}>
-        <Text
-          modifiers={[
-            font({ textStyle: "headline" }),
-            foregroundStyle(theme.text),
-            lineLimit(2),
-          ]}
-        >
-          {row.title}
-        </Text>
-        {row.subtitle ? (
-          <Text
-            modifiers={[
-              font({ textStyle: "subheadline" }),
-              foregroundStyle(theme.mutedText),
-              lineLimit(3),
-            ]}
-          >
-            {row.subtitle}
-          </Text>
-        ) : null}
-      </VStack>
+      <CardText row={row} />
       <Spacer />
       {row.onAction || !row.actions?.length ? (
         <Button
@@ -339,7 +353,7 @@ export function WeekdaysRow({
           return (
             <Button
               key={day.value}
-              testID={`${row.testID ?? row.id}-${day.value}`}
+              testID={`${row.testID ?? row.id}-${String(day.value)}`}
               onPress={() => {
                 row.onChange(toggleWeekday(row.value, day.value));
               }}

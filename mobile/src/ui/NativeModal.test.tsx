@@ -1,5 +1,5 @@
 import { Modal, Text } from "react-native";
-import { render } from "@testing-library/react-native";
+import { fireEvent, render } from "@testing-library/react-native";
 import { NativeModal } from "./NativeModal";
 import { ThemeProvider } from "./theme";
 
@@ -16,7 +16,7 @@ it("prevents native swipe/back dismissal of unresolved gates", () => {
   );
   const modal = result.UNSAFE_getByType(Modal);
   expect(modal.props.allowSwipeDismissal).toBe(false);
-  modal.props.onRequestClose();
+  fireEvent(modal, "requestClose");
   expect(onClose).not.toHaveBeenCalled();
   expect(result.queryByRole("button", { name: "Close" })).toBeNull();
 });

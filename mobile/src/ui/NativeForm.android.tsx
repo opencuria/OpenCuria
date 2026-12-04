@@ -109,9 +109,9 @@ function FormSection({
         const top = index ? 8 : lead;
         return row.kind === "header" ? (
           <HeaderRow key={`${section.id}/${row.id}`} row={row} top={top} />
-        ) : row.kind === "profile" ? (
+        ) : (
           <ProfileRow key={`${section.id}/${row.id}`} row={row} top={top} />
-        ) : null;
+        );
       })}
       {section.title ? (
         <Text

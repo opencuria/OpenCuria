@@ -185,9 +185,9 @@ export function SwipeButtons({
 }: {
   actions: NativeFormSwipeAction[];
   onAction?: ((id: string) => void) | undefined;
-}): React.JSX.Element[] {
+}): React.JSX.Element {
   const { theme } = useTheme();
-  return actions.map((action) => (
+  const buttons = actions.map((action) => (
     <Button
       key={action.id}
       label={action.title}
@@ -212,6 +212,7 @@ export function SwipeButtons({
       }
     />
   ));
+  return <>{buttons}</>;
 }
 
 /**
@@ -234,7 +235,7 @@ export function AccessoryButton({
         modifiers={[accessibilityLabel(label)]}
       />
     );
-  const off = Boolean(inactive || accessory.disabled);
+  const off = inactive === true || accessory.disabled === true;
   const fill = off
     ? theme.controlFill
     : accessory.prominent

@@ -156,6 +156,57 @@ export function NewChatButton({
   );
 }
 
+/** Close control beside the field: a glass circle on iOS 26, text before. */
+function CancelSearchButton({
+  onCancel,
+}: {
+  onCancel: () => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  if (!GLASS)
+    return (
+      <Button
+        label="Cancel"
+        onPress={onCancel}
+        modifiers={[buttonStyle("borderless"), tint(theme.text)]}
+      />
+    );
+  return (
+    <Button
+      label="Cancel"
+      systemImage="xmark"
+      onPress={onCancel}
+      modifiers={[
+        buttonStyle("glass"),
+        buttonBorderShape("circle"),
+        labelStyle("iconOnly"),
+        controlSize("large"),
+        tint(theme.text),
+        accessibilityLabel("Cancel"),
+      ]}
+    />
+  );
+}
+
+function ClearSearchButton({
+  onClear,
+}: {
+  onClear: () => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <Button
+      onPress={onClear}
+      modifiers={[buttonStyle("plain"), accessibilityLabel("Clear search")]}
+    >
+      <Image
+        systemName="xmark.circle.fill"
+        modifiers={[font({ size: 16 }), foregroundStyle(theme.subtleText)]}
+      />
+    </Button>
+  );
+}
+
 /**
  * The system search field look: a capsule with the magnifier, a clear button
  * while text is entered and a close control; liquid glass on iOS 26.
@@ -215,47 +266,15 @@ export function SidebarSearchField({
             ]}
           />
           {value ? (
-            <Button
-              onPress={() => {
+            <ClearSearchButton
+              onClear={() => {
                 text.set("");
                 change("");
               }}
-              modifiers={[
-                buttonStyle("plain"),
-                accessibilityLabel("Clear search"),
-              ]}
-            >
-              <Image
-                systemName="xmark.circle.fill"
-                modifiers={[
-                  font({ size: 16 }),
-                  foregroundStyle(theme.subtleText),
-                ]}
-              />
-            </Button>
+            />
           ) : null}
         </HStack>
-        {GLASS ? (
-          <Button
-            label="Cancel"
-            systemImage="xmark"
-            onPress={onCancel}
-            modifiers={[
-              buttonStyle("glass"),
-              buttonBorderShape("circle"),
-              labelStyle("iconOnly"),
-              controlSize("large"),
-              tint(theme.text),
-              accessibilityLabel("Cancel"),
-            ]}
-          />
-        ) : (
-          <Button
-            label="Cancel"
-            onPress={onCancel}
-            modifiers={[buttonStyle("borderless"), tint(theme.text)]}
-          />
-        )}
+        <CancelSearchButton onCancel={onCancel} />
       </HStack>
     </Host>
   );

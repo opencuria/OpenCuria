@@ -158,6 +158,37 @@ export function Button({
   );
 }
 
+function iconButtonModifiers({
+  tone,
+  inactive,
+  label,
+  hint,
+  value,
+  theme,
+}: {
+  tone: IconTone;
+  inactive: boolean;
+  label: string;
+  hint: string | undefined;
+  value: string | undefined;
+  theme: OpenCuriaTheme;
+}): ModifierConfig[] {
+  return [
+    buttonStyle(ICON_BUTTON_STYLES[tone]),
+    buttonBorderShape("circle"),
+    labelStyle("iconOnly"),
+    controlSize("large"),
+    // Quiet symbols follow the subheadline size instead of the large control.
+    ...(tone === "quiet" ? [font({ textStyle: "subheadline" })] : []),
+    frame({ minWidth: 44, minHeight: 44 }),
+    disabled(inactive),
+    tint(iconTint(tone, theme)),
+    accessibilityLabel(label),
+    ...(hint ? [accessibilityHint(hint)] : []),
+    ...(value ? [accessibilityValue(value)] : []),
+  ];
+}
+
 /** The symbol drawn by the button itself, or the custom icon it hosts. */
 function IconButtonContent({
   filled,
@@ -209,20 +240,14 @@ export function IconButton({
       testID,
     }),
     onPress: () => onPress?.(),
-    modifiers: [
-      buttonStyle(ICON_BUTTON_STYLES[tone]),
-      buttonBorderShape("circle"),
-      labelStyle("iconOnly"),
-      controlSize("large"),
-      // Quiet symbols follow the subheadline size instead of the large control.
-      ...(tone === "quiet" ? [font({ textStyle: "subheadline" })] : []),
-      frame({ minWidth: 44, minHeight: 44 }),
-      disabled(Boolean(inactive)),
-      tint(iconTint(tone, theme)),
-      accessibilityLabel(label),
-      ...(hint ? [accessibilityHint(hint)] : []),
-      ...(value?.text ? [accessibilityValue(value.text)] : []),
-    ],
+    modifiers: iconButtonModifiers({
+      tone,
+      inactive: Boolean(inactive),
+      label,
+      hint,
+      value: value?.text,
+      theme,
+    }),
   };
   return (
     <Host

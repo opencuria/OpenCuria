@@ -24,8 +24,9 @@ import {
   testID as composeTestID,
   weight,
 } from "@expo/ui/jetpack-compose/modifiers";
-import { androidIcon } from "../androidIcons";
+import { androidIcon, bundledIcon } from "../androidIcons";
 import { useFormNavigation } from "../formNavigation";
+import type { NativeMenuAction } from "../NativeMenu";
 import type {
   NativeFormCardRow,
   NativeFormLinkRow,
@@ -105,7 +106,7 @@ export function LinkRow({
             </Text>
           ) : null}
           <Icon
-            source={androidIcon("chevron.right")!}
+            source={bundledIcon("chevron.right")}
             tint={theme.subtleText}
             size={24}
           />
@@ -179,20 +180,71 @@ export function ProfileRow({
   );
 }
 
-/** A promoted card with an ink capsule action or menu. */
-export function CardRow({
-  row,
+function CardText({ row }: { row: NativeFormCardRow }): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <Column verticalArrangement={{ spacedBy: 2 }} modifiers={[weight(1)]}>
+      <Text color={theme.text} style={{ typography: "titleMedium" }}>
+        {row.title}
+      </Text>
+      {row.subtitle ? (
+        <Text color={theme.mutedText} style={{ typography: "bodyMedium" }}>
+          {row.subtitle}
+        </Text>
+      ) : null}
+    </Column>
+  );
+}
+
+/** A menu entry that shows its choice with weight and a checkmark. */
+function ChoiceMenuItem({
+  action,
+  onSelect,
 }: {
-  row: NativeFormCardRow;
+  action: NativeMenuAction;
+  onSelect: (id: string) => void;
 }): React.JSX.Element {
   const { theme } = useTheme();
-  const [open, setOpen] = useState(false);
-  const button = (
-    <Button
+  return (
+    <DropdownMenuItem
+      enabled={!action.disabled}
+      {...definedProps({
+        elementColors: menuItemColors(theme, action.destructive),
+      })}
       onClick={() => {
-        if (row.onAction) row.onAction();
-        else if (row.actions?.length) setOpen(true);
+        onSelect(action.id);
       }}
+    >
+      <DropdownMenuItem.Text>
+        <Text
+          style={{
+            typography: "labelLarge",
+            fontWeight: action.selected ? "600" : "400",
+          }}
+        >
+          {action.title}
+        </Text>
+      </DropdownMenuItem.Text>
+      {action.selected ? (
+        <DropdownMenuItem.TrailingIcon>
+          <Icon source={bundledIcon("checkmark")} size={20} />
+        </DropdownMenuItem.TrailingIcon>
+      ) : null}
+    </DropdownMenuItem>
+  );
+}
+
+function CardButton({
+  row,
+  onPress,
+}: {
+  row: NativeFormCardRow;
+  onPress: () => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <Button
+      onClick={onPress}
       enabled={!row.disabled}
       shape={Shape.Pill({})}
       colors={{
@@ -208,24 +260,30 @@ export function CardRow({
       </Text>
     </Button>
   );
+}
+
+/** A promoted card with an ink capsule action or menu. */
+export function CardRow({
+  row,
+}: {
+  row: NativeFormCardRow;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const [open, setOpen] = useState(false);
+  const actions = row.actions ?? [];
+  const press = () => {
+    if (row.onAction) row.onAction();
+    else if (actions.length) setOpen(true);
+  };
   return (
     <Row
       verticalAlignment="center"
       horizontalArrangement={{ spacedBy: 12 }}
       modifiers={[fillMaxWidth(), padding(16, 14, 16, 14)]}
     >
-      <Column verticalArrangement={{ spacedBy: 2 }} modifiers={[weight(1)]}>
-        <Text color={theme.text} style={{ typography: "titleMedium" }}>
-          {row.title}
-        </Text>
-        {row.subtitle ? (
-          <Text color={theme.mutedText} style={{ typography: "bodyMedium" }}>
-            {row.subtitle}
-          </Text>
-        ) : null}
-      </Column>
-      {row.onAction || !row.actions?.length ? (
-        button
+      <CardText row={row} />
+      {row.onAction || !actions.length ? (
+        <CardButton row={row} onPress={press} />
       ) : (
         <DropdownMenu
           expanded={open}
@@ -234,36 +292,19 @@ export function CardRow({
             setOpen(false);
           }}
         >
-          <DropdownMenu.Trigger>{button}</DropdownMenu.Trigger>
+          <DropdownMenu.Trigger>
+            <CardButton row={row} onPress={press} />
+          </DropdownMenu.Trigger>
           <DropdownMenu.Items>
-            {row.actions.map((action) => (
-              <DropdownMenuItem
+            {actions.map((action) => (
+              <ChoiceMenuItem
                 key={action.id}
-                enabled={!action.disabled}
-                {...definedProps({
-                  elementColors: menuItemColors(theme, action.destructive),
-                })}
-                onClick={() => {
+                action={action}
+                onSelect={(id) => {
                   setOpen(false);
-                  row.onSelect?.(action.id);
+                  row.onSelect?.(id);
                 }}
-              >
-                <DropdownMenuItem.Text>
-                  <Text
-                    style={{
-                      typography: "labelLarge",
-                      fontWeight: action.selected ? "600" : "400",
-                    }}
-                  >
-                    {action.title}
-                  </Text>
-                </DropdownMenuItem.Text>
-                {action.selected ? (
-                  <DropdownMenuItem.TrailingIcon>
-                    <Icon source={androidIcon("checkmark")!} size={20} />
-                  </DropdownMenuItem.TrailingIcon>
-                ) : null}
-              </DropdownMenuItem>
+              />
             ))}
           </DropdownMenu.Items>
         </DropdownMenu>

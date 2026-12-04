@@ -24,6 +24,10 @@ export function toggleWeekday(days: number[], day: number): number[] {
     : [...days, day].sort((a, b) => a - b);
 }
 
+function isFiniteNumber(value: number | undefined): value is number {
+  return value !== undefined && Number.isFinite(value);
+}
+
 /**
  * Local `Date` showing `value`; dates sit at noon so that no DST change
  * moves them to another day.
@@ -37,15 +41,15 @@ export function wallClockDate(mode: "date" | "time", value: string): Date {
   }
   const [hour, minute] = value.split(":").map(Number);
   const date = new Date(2000, 0, 1, 0, 0);
-  if (Number.isFinite(hour) && Number.isFinite(minute))
-    date.setHours(hour!, minute);
+  if (isFiniteNumber(hour) && isFiniteNumber(minute))
+    date.setHours(hour, minute);
   return date;
 }
 
 /** The "YYYY-MM-DD" or "HH:MM" a picker's local `Date` shows. */
 export function wallClockValue(mode: "date" | "time", date: Date): string {
   return mode === "date"
-    ? `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+    ? `${String(date.getFullYear())}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
     : `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 

@@ -110,7 +110,7 @@ import wrapTextIcon from "../../assets/native-icons/wrap-text.xml";
  * `@expo/ui` parses these files itself and ignores `<group>` transforms, so
  * every path must use absolute coordinates inside its viewport.
  */
-const ICONS: Record<string, ImageSourcePropType> = {
+const ICONS = {
   plus: addIcon,
   minus: removeIcon,
   "play.fill": playIcon,
@@ -220,14 +220,26 @@ const ICONS: Record<string, ImageSourcePropType> = {
   "point.3.connected.trianglepath.dotted": accountTreeIcon,
   shippingbox: deployedCodeIcon,
   archivebox: inventoryIcon,
-};
+} satisfies Record<string, ImageSourcePropType>;
+
+/** An SF Symbol name with a bundled Material icon. */
+type AndroidIconName = keyof typeof ICONS;
+
+const BY_SYMBOL: ReadonlyMap<string, ImageSourcePropType> = new Map(
+  Object.entries(ICONS),
+);
 
 /** The Material icon for an SF Symbol name, if one is bundled. */
 export function androidIcon(
   symbol: string | undefined,
 ): ImageSourcePropType | null {
-  return symbol ? (ICONS[symbol] ?? null) : null;
+  return symbol ? (BY_SYMBOL.get(symbol) ?? null) : null;
+}
+
+/** The bundled Material icon of a symbol the app always ships. */
+export function bundledIcon(name: AndroidIconName): ImageSourcePropType {
+  return ICONS[name];
 }
 
 /** Icon for workspace tiles when a row names no bundled symbol. */
-export const WORKSPACE_ICON: ImageSourcePropType = workspaceIcon;
+export const WORKSPACE_ICON: ImageSourcePropType = ICONS["server.rack"];
