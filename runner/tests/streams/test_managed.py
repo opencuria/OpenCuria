@@ -6,17 +6,27 @@ import sys
 import time
 import uuid
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
+from src.models import WorkspaceInfo
+from src.runtime.base import RuntimeBackend
 from src.runtime.guest_paths import GUEST_TMP
 from src.runtime.managed_process import (
     ProcessLaunch,
     managed_argv,
 )
 from src.services.sessions.streams.manager import StreamManager
-from tests.support.streams import ManagedProcessRuntime, current_token
+from tests.support.local_runtime import pipes, stdout_of
+from tests.support.runtime import runtime_of
+from tests.support.streams import (
+    ManagedProcessRuntime,
+    control_path,
+    current_token,
+    intents,
+    session_process,
+    stream_row,
+)
 from tests.support.waiting import eventually, eventually_in_thread
 
 
@@ -62,7 +72,7 @@ async def test_anchor_retains_descendants_and_recovery_close(tmp_path):
         "'import time; time.sleep(90)']); print('ready',flush=True)",
     )
     await published(path)
-    assert await proc.stdout.readline() == b"ready\n"
+    assert await stdout_of(proc).readline() == b"ready\n"
     await asyncio.sleep(0.1)
     assert proc.returncode is None
     assert await ManagedProcessRuntime().close_managed_process("instance", str(path))
@@ -108,8 +118,25 @@ async def test_old_guest_boot_never_signals_new_group(tmp_path):
     assert await proc.wait() == 125
 
 
-def manager(tmp_path, runtime, workspace_id, owner, info, kind="mcp"):
-    lease = dict(
+class _Leases:
+    """Lease store double holding the one stream owner's lease row."""
+
+    def __init__(self, lease: dict[str, object]) -> None:
+        self.lease = lease
+
+    async def get(self, lease_id: str) -> dict[str, object]:
+        return self.lease
+
+
+def manager(
+    tmp_path,
+    runtime: RuntimeBackend,
+    workspace_id: uuid.UUID,
+    owner: dict[str, str],
+    info: WorkspaceInfo,
+    kind: str = "mcp",
+) -> StreamManager:
+    lease: dict[str, object] = dict(
         owner,
         workspace_id=str(workspace_id),
         instance_id="instance",
@@ -117,17 +144,19 @@ def manager(tmp_path, runtime, workspace_id, owner, info, kind="mcp"):
         expires_at=time.time() + 180,
         state="reserved",
     )
-
-    class Leases:
-        async def get(self, lease_id):
-            return lease
-
     return StreamManager(
         get_cached=lambda _: info,
-        get_runtime=lambda _: runtime,
+        get_runtime=runtime_of(runtime),
         state_dir=tmp_path,
-        lease_store=Leases(),
+        lease_store=_Leases(lease),
     )
+
+
+def lease_of(streams: StreamManager) -> dict[str, object]:
+    """Return the lease row the manager's lease store double serves."""
+    store = streams.lease_store
+    assert isinstance(store, _Leases)
+    return store.lease
 
 
 @pytest.mark.asyncio
@@ -136,7 +165,7 @@ async def test_restart_intents_no_secrets_and_failure_retained(tmp_path, kind):
     workspace = uuid.uuid4()
     owner = {"lease_id": str(uuid.uuid4()), "epoch": str(uuid.uuid4())}
     runtime = ManagedProcessRuntime()
-    info = SimpleNamespace(instance_id="instance")
+    info = WorkspaceInfo(workspace, "instance", "running")
     first = manager(tmp_path, runtime, workspace, owner, info, kind)
     session = await first.stream_start_process(
         workspace,
@@ -146,23 +175,22 @@ async def test_restart_intents_no_secrets_and_failure_retained(tmp_path, kind):
         env={"TOKEN": "secret-value"},
         owner=owner,
     )
-    row = await first.stream_record("stdio")
-    await published(Path(row["control_path"]))
-    assert "secret-value" not in first.intent_store.path.read_bytes().decode(
+    await published(await control_path(first, "stdio"))
+    assert "secret-value" not in intents(first).path.read_bytes().decode(
         errors="ignore"
     )
     restarted = manager(tmp_path, runtime, workspace, owner, info, kind)
     runtime.fail_close = True
     assert not await restarted.close_owner_streams(owner["lease_id"])
-    assert (await restarted.stream_record("stdio"))["state"] == "closing"
+    assert (await stream_row(restarted, "stdio"))["state"] == "closing"
     runtime.fail_close = False
     info.instance_id = "replacement"
     assert not await restarted.close_owner_streams(owner["lease_id"])
     info.instance_id = "instance"
     assert await restarted.close_owner_streams(owner["lease_id"])
     assert await restarted.close_owner_streams(owner["lease_id"])
-    assert (await restarted.stream_record("stdio"))["workspace_id"] == str(workspace)
-    await session.handle.handle.wait()
+    assert (await stream_row(restarted, "stdio"))["workspace_id"] == str(workspace)
+    await session_process(session).wait()
     with pytest.raises(ValueError, match="Stream owner has ended"):
         await restarted.stream_start_process(workspace, "other", ["true"], owner=owner)
 
@@ -174,7 +202,11 @@ async def test_close_joins_spawn_and_multiple_callers(tmp_path):
     runtime = ManagedProcessRuntime()
     runtime.gate = asyncio.Event()
     m = manager(
-        tmp_path, runtime, workspace, owner, SimpleNamespace(instance_id="instance")
+        tmp_path,
+        runtime,
+        workspace,
+        owner,
+        WorkspaceInfo(workspace, "instance", "running"),
     )
     start = asyncio.create_task(
         m.stream_start_process(
@@ -206,7 +238,11 @@ async def test_cancelled_spawn_remains_joinable(tmp_path):
     runtime = ManagedProcessRuntime()
     runtime.gate = asyncio.Event()
     m = manager(
-        tmp_path, runtime, workspace, owner, SimpleNamespace(instance_id="instance")
+        tmp_path,
+        runtime,
+        workspace,
+        owner,
+        WorkspaceInfo(workspace, "instance", "running"),
     )
     conn = uuid.uuid4().hex
     start = asyncio.create_task(
@@ -223,7 +259,7 @@ async def test_cancelled_spawn_remains_joinable(tmp_path):
     assert not close.done()
     runtime.gate.set()
     assert await close
-    assert (await m.stream_record(conn))["state"] == "closed"
+    assert (await stream_row(m, conn))["state"] == "closed"
 
 
 @pytest.mark.asyncio
@@ -232,10 +268,14 @@ async def test_persisted_starting_intent_without_transport(tmp_path):
     owner = {"lease_id": str(uuid.uuid4()), "epoch": str(uuid.uuid4())}
     runtime = ManagedProcessRuntime()
     m = manager(
-        tmp_path, runtime, workspace, owner, SimpleNamespace(instance_id="instance")
+        tmp_path,
+        runtime,
+        workspace,
+        owner,
+        WorkspaceInfo(workspace, "instance", "running"),
     )
     path = str(tmp_path / "guest-control")
-    await m.intent_store.reserve(
+    await intents(m).reserve(
         dict(
             owner,
             connection_id="crashed",
@@ -246,7 +286,11 @@ async def test_persisted_starting_intent_without_transport(tmp_path):
         )
     )
     restarted = manager(
-        tmp_path, runtime, workspace, owner, SimpleNamespace(instance_id="instance")
+        tmp_path,
+        runtime,
+        workspace,
+        owner,
+        WorkspaceInfo(workspace, "instance", "running"),
     )
     assert await restarted.close_owner_streams(owner["lease_id"])
     proc = await launch(Path(path), "raise Exception()")
@@ -283,9 +327,11 @@ async def test_old_incarnation_status_proof(tmp_path, same_instance, status, clo
     workspace = uuid.uuid4()
     owner = {"lease_id": str(uuid.uuid4()), "epoch": str(uuid.uuid4())}
     runtime = EvidenceRuntime()
-    info = SimpleNamespace(instance_id="instance" if same_instance else "replacement")
+    info = WorkspaceInfo(
+        workspace, "instance" if same_instance else "replacement", "running"
+    )
     m = manager(tmp_path, runtime, workspace, owner, info)
-    await m.intent_store.reserve(
+    await intents(m).reserve(
         dict(
             owner,
             connection_id="proof",
@@ -296,7 +342,7 @@ async def test_old_incarnation_status_proof(tmp_path, same_instance, status, clo
         )
     )
     assert await m.close_owner_streams(owner["lease_id"]) is closed
-    assert (await m.stream_record("proof"))["state"] == (
+    assert (await stream_row(m, "proof"))["state"] == (
         "closed" if closed else "closing"
     )
 
@@ -322,10 +368,10 @@ async def test_recovery_bound_runtime_not_replacement_status(tmp_path):
         ReplacementRuntime(),
         workspace,
         owner,
-        SimpleNamespace(instance_id="replacement"),
+        WorkspaceInfo(workspace, "replacement", "running"),
     )
     m._runtime = old
-    await m.intent_store.reserve(
+    await intents(m).reserve(
         dict(
             owner,
             connection_id="proof",
@@ -355,17 +401,17 @@ async def test_lease_expiry_capability_and_epoch_rejected(tmp_path):
     workspace = uuid.uuid4()
     owner = {"lease_id": str(uuid.uuid4()), "epoch": str(uuid.uuid4())}
     runtime = ManagedProcessRuntime()
-    info = SimpleNamespace(instance_id="instance")
+    info = WorkspaceInfo(workspace, "instance", "running")
     m = manager(tmp_path, runtime, workspace, owner, info)
-    original = await m.lease_store.get(owner["lease_id"])
+    original = lease_of(m)
     original["expires_at"] = time.time() - 1
     with pytest.raises(ValueError, match="Invalid or ended stream lease"):
         await m.stream_start_process(workspace, "expired", ["true"], owner=owner)
     original["expires_at"] = time.time() + 180
-    runtime.supports_managed_process = False
+    runtime.managed = False
     with pytest.raises(ValueError, match="Invalid or ended stream lease"):
         await m.stream_start_process(workspace, "unsupported", ["true"], owner=owner)
-    runtime.supports_managed_process = True
+    runtime.managed = True
     m.epoch = "new-runner-epoch"
     with pytest.raises(ValueError, match="Invalid or ended stream lease"):
         await m.stream_start_process(workspace, "old-epoch", ["true"], owner=owner)
@@ -433,7 +479,7 @@ async def test_supervisor_drops_stdin_while_descendant_lives(tmp_path):
         stderr=asyncio.subprocess.PIPE,
     )
     identity = await published(path)
-    assert await proc.stdout.readline() == b"ready\n"
+    assert await stdout_of(proc).readline() == b"ready\n"
     stdin = Path(f"/proc/{identity['pid']}/fd/0")
     assert await eventually_in_thread(lambda: not stdin.exists(), timeout=1)
     assert proc.returncode is None
@@ -497,7 +543,7 @@ async def test_confirm_workspace_ended_durable_without_cache(
             assert instance_id == "instance"
             return RuntimeStatus(instance_id, status)
 
-        async def close_managed_process(self, *args):
+        async def close_managed_process(self, instance_id, control_path):
             raise AssertionError("must not exec")
 
     workspace = uuid.uuid4()
@@ -507,11 +553,11 @@ async def test_confirm_workspace_ended_durable_without_cache(
         ProofRuntime(),
         workspace,
         owner,
-        SimpleNamespace(instance_id="replacement"),
+        WorkspaceInfo(workspace, "replacement", "running"),
     )
     m._runtime = ProofRuntime()
     m._get_cached = lambda _: (_ for _ in ()).throw(ValueError("cache removed"))
-    await m.intent_store.reserve(
+    await intents(m).reserve(
         dict(
             owner,
             connection_id="ended",
@@ -522,12 +568,12 @@ async def test_confirm_workspace_ended_durable_without_cache(
         )
     )
     assert await m.confirm_workspace_ended(workspace, "instance") is expected
-    assert (await m.stream_record("ended"))["state"] == (
+    assert (await stream_row(m, "ended"))["state"] == (
         "closed" if expected else "closing"
     )
     if expected:
         with pytest.raises(ValueError, match="Stream owner has ended"):
-            await m.intent_store.reserve(
+            await intents(m).reserve(
                 dict(
                     owner,
                     connection_id="late",
@@ -558,9 +604,9 @@ async def test_confirmation_pending_spawn_bounded_and_retained(tmp_path, monkeyp
         ProofRuntime(),
         workspace,
         owner,
-        SimpleNamespace(instance_id="instance"),
+        WorkspaceInfo(workspace, "instance", "running"),
     )
-    await m.intent_store.reserve(
+    await intents(m).reserve(
         dict(
             owner,
             connection_id="pending",
@@ -576,7 +622,7 @@ async def test_confirmation_pending_spawn_bounded_and_retained(tmp_path, monkeyp
         "pending", workspace, "process", None, ProofRuntime(), owner=owner
     )
     assert not await m.confirm_workspace_ended(workspace, "instance")
-    assert (await m.stream_record("pending"))["state"] == "starting"
+    assert (await stream_row(m, "pending"))["state"] == "starting"
     m._streams["pending"].spawn_settled.set()
     assert await m.confirm_workspace_ended(workspace, "instance")
 
@@ -616,12 +662,9 @@ async def test_token_persisted_before_runtime_spawn(tmp_path):
 
     class CheckingRuntime(ManagedProcessRuntime):
         async def spawn_process(self, instance_id, launch: ProcessLaunch):
-            row = await m.stream_record("token-stream")
-            assert (
-                json.loads(row["guest_token"])
-                == launch.expected_token
-                == current_token()
-            )
+            token = (await stream_row(m, "token-stream"))["guest_token"]
+            assert token is not None
+            assert json.loads(token) == launch.expected_token == current_token()
             return await super().spawn_process(instance_id, launch)
 
     m = manager(
@@ -629,7 +672,7 @@ async def test_token_persisted_before_runtime_spawn(tmp_path):
         CheckingRuntime(),
         workspace,
         owner,
-        SimpleNamespace(instance_id="instance"),
+        WorkspaceInfo(workspace, "instance", "running"),
     )
     await m.stream_start_process(
         workspace, "token-stream", ["sleep", "90"], workdir=GUEST_TMP, owner=owner
@@ -644,8 +687,7 @@ async def test_probe_completion_rechecks_ended_lease(tmp_path):
 
     class ProbeRuntime(ManagedProcessRuntime):
         async def probe_managed_token(self, instance_id):
-            row = await m.lease_store.get(owner["lease_id"])
-            row["state"] = "closing"
+            lease_of(m)["state"] = "closing"
             return current_token()
 
         async def spawn_process(self, *args, **kwargs):
@@ -656,7 +698,7 @@ async def test_probe_completion_rechecks_ended_lease(tmp_path):
         ProbeRuntime(),
         workspace,
         owner,
-        SimpleNamespace(instance_id="instance"),
+        WorkspaceInfo(workspace, "instance", "running"),
     )
     with pytest.raises(ValueError, match="during guest probe"):
         await m.stream_start_process(workspace, "ended-probe", ["true"], owner=owner)
@@ -676,17 +718,17 @@ async def test_shared_desktop_unhold_preserves_mcp_streams_but_release_closes_th
     workspace = uuid.uuid4()
     store = DesktopLeaseStore(tmp_path)
     runtime = ManagedProcessRuntime()
-    info = SimpleNamespace(instance_id="instance")
+    info = WorkspaceInfo(workspace, "instance", "running")
     streams = StreamManager(
         get_cached=lambda _: info,
-        get_runtime=lambda _: runtime,
+        get_runtime=runtime_of(runtime),
         lease_store=store,
         state_dir=tmp_path,
         epoch="epoch",
     )
     desktop = DesktopManager(
         get_cached=lambda _: info,
-        get_runtime=lambda _: runtime,
+        get_runtime=runtime_of(runtime),
         lease_store=store,
         epoch="epoch",
         close_owner_streams=streams.close_owner_streams,
@@ -707,7 +749,7 @@ async def test_shared_desktop_unhold_preserves_mcp_streams_but_release_closes_th
         "epoch": "epoch",
         "revision": 1,
     }
-    owner = {"lease_id": intent["lease_id"], "epoch": intent["epoch"]}
+    owner = {"lease_id": "shared-agent", "epoch": "epoch"}
     await desktop.desktop_action(workspace, "reserve", intent)
     processes = []
     try:
@@ -719,7 +761,7 @@ async def test_shared_desktop_unhold_preserves_mcp_streams_but_release_closes_th
                 workdir=str(tmp_path),
                 owner=owner,
             )
-            processes.append(session.handle.handle)
+            processes.append(session_process(session))
         await desktop.desktop_action(
             workspace, "hold", {**intent, "activation_revision": 1}
         )
@@ -728,9 +770,10 @@ async def test_shared_desktop_unhold_preserves_mcp_streams_but_release_closes_th
         )
         for proc in processes:
             assert proc.returncode is None
-            proc.stdin.write(b"still alive\n")
-            await proc.stdin.drain()
-            assert await asyncio.wait_for(proc.stdout.readline(), 3) == b"still alive\n"
+            stdin, stdout = pipes(proc).stdin, pipes(proc).stdout
+            stdin.write(b"still alive\n")
+            await stdin.drain()
+            assert await asyncio.wait_for(stdout.readline(), 3) == b"still alive\n"
         await desktop.desktop_action(
             workspace, "hold", {**intent, "activation_revision": 3}
         )

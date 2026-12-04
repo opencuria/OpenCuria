@@ -56,6 +56,30 @@ async def run_guest_command(
     )
 
 
+@dataclass(frozen=True)
+class ProcessPipes:
+    """The pipes of a subprocess started with ``PIPE`` for every stream."""
+
+    stdin: asyncio.StreamWriter
+    stdout: asyncio.StreamReader
+    stderr: asyncio.StreamReader
+
+
+def pipes(process: asyncio.subprocess.Process) -> ProcessPipes:
+    """Return the three pipes of *process* (each must have been a ``PIPE``)."""
+    stdin, stdout, stderr = process.stdin, process.stdout, process.stderr
+    assert stdin is not None
+    assert stdout is not None
+    assert stderr is not None
+    return ProcessPipes(stdin, stdout, stderr)
+
+
+def stdout_of(process: asyncio.subprocess.Process) -> asyncio.StreamReader:
+    """Return the stdout pipe of *process* (started with ``stdout=PIPE``)."""
+    assert process.stdout is not None
+    return process.stdout
+
+
 def run_guest_command_sync(
     argv: list[str],
     *,
