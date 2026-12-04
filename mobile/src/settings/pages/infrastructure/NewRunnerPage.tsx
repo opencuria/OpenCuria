@@ -1,12 +1,12 @@
 import React, { useState } from "react";
 import { showToast } from "../../../ui/toast";
-import { useResource } from "../../resources";
+import { useStoredText } from "../../resources";
 import { errorMessage } from "../../../state/errors";
 import { route } from "../../routes";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { TextPage } from "../TextPage";
-import { RUNNERS } from "./ImageDefinitionsPage";
+import { useRunners } from "./resources";
 
 const runnerToken = (id: string) => `runner-token:${id}`;
 
@@ -14,7 +14,7 @@ const runnerToken = (id: string) => `runner-token:${id}`;
 export function NewRunnerPage(): React.JSX.Element {
   const { client, resources } = useSettings();
   const navigation = useSettingsNavigation();
-  const runners = useResource(resources, RUNNERS, () => client.runners.list());
+  const runners = useRunners();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const register = async () => {
@@ -81,19 +81,12 @@ export function RunnerTokenPage({
 }): React.JSX.Element {
   const { resources } = useSettings();
   const navigation = useSettingsNavigation();
-  const token = useResource<string>(
-    resources,
-    runnerToken(runnerId),
-    async () => "",
-    {
-      enabled: false,
-    },
-  );
+  const token = useStoredText(resources, runnerToken(runnerId));
   return (
     <TextPage
       title="Runner token"
       label="API token"
-      text={token.data ?? ""}
+      text={token ?? ""}
       emptyText="The token is no longer shown. Register the runner again if you did not save it."
       notice="Save this API token now. It will not be shown again."
       copyTitle="Copy token"

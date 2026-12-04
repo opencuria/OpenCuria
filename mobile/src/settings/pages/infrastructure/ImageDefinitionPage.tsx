@@ -7,7 +7,6 @@ import {
   getRunnerBuildActions,
   getRunnerBuildStatus,
   isDefinitionLocked,
-  visibleImageDefinitions,
   type RunnerBuildActionId,
 } from "@opencuria/chat-core/imageDefinitionLifecycle";
 import type { Runner } from "@opencuria/client/types/runners";
@@ -16,7 +15,6 @@ import type { NativeFormSection } from "../../../ui/NativeForm.types";
 import type { NativeMenuAction } from "../../../ui/NativeMenu";
 import type { NativeSymbol } from "../../../ui/controls.types";
 import { showToast } from "../../../ui/toast";
-import { useResource } from "../../resources";
 import { errorMessage } from "../../../state/errors";
 import { route } from "../../routes";
 import { loadFailure } from "../../sections";
@@ -24,7 +22,7 @@ import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { usePolling } from "../../usePolling";
 import { deletionRoute } from "../DeletionPage";
-import { IMAGE_DEFINITIONS, RUNNERS } from "./ImageDefinitionsPage";
+import { useImageDefinitions, useRunnerBuilds, useRunners } from "./resources";
 import {
   canDeleteVersion,
   nativeTone,
@@ -52,15 +50,11 @@ export function ImageDefinitionPage({
 }: {
   definitionId: string;
 }): React.JSX.Element {
-  const { client, resources, isAdmin } = useSettings();
+  const { client, isAdmin } = useSettings();
   const navigation = useSettingsNavigation();
-  const definitions = useResource(resources, IMAGE_DEFINITIONS, async () =>
-    visibleImageDefinitions(await client.images.listDefinitions()),
-  );
-  const runners = useResource(resources, RUNNERS, () => client.runners.list());
-  const builds = useResource(resources, `runner-builds:${definitionId}`, () =>
-    client.images.listRunnerBuilds(definitionId),
-  );
+  const definitions = useImageDefinitions();
+  const runners = useRunners();
+  const builds = useRunnerBuilds(definitionId);
   const definition = definitions.data?.find(
     (entry) => entry.id === definitionId,
   );

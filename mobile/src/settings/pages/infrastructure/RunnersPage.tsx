@@ -3,38 +3,22 @@ import type {
   NativeFormItemRow,
   NativeFormSection,
 } from "../../../ui/NativeForm.types";
-import { useResource } from "../../resources";
 import { route } from "../../routes";
 import { loadFailure, refreshError } from "../../sections";
-import { useSettings, useSettingsNavigation } from "../../SettingsContext";
+import { useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { usePolling } from "../../usePolling";
-import { RUNNERS } from "./ImageDefinitionsPage";
+import { useLatestMetrics, useRunners } from "./resources";
 import { metricsSummary, runnerConnection } from "./runners";
 
 /** Runner instances of the organization with their load (admins). */
 export function RunnersPage(): React.JSX.Element {
-  const { client, resources } = useSettings();
   const navigation = useSettingsNavigation();
-  const runners = useResource(resources, RUNNERS, () => client.runners.list());
+  const runners = useRunners();
   const online = (runners.data ?? []).filter(
     (runner) => runner.status === "online",
   );
-  const metricsKey = `runner-metrics:${online.map((runner) => runner.id).join(",")}`;
-  const metrics = useResource(
-    resources,
-    metricsKey,
-    async () =>
-      Object.fromEntries(
-        await Promise.all(
-          online.map(async (runner) => [
-            runner.id,
-            await client.runners.latestMetrics(runner.id).catch(() => null),
-          ]),
-        ),
-      ),
-    { enabled: online.length > 0 },
-  );
+  const metrics = useLatestMetrics(online.map((runner) => runner.id));
   usePolling(runners.reload, 10000, Boolean(runners.data));
   usePolling(metrics.reload, 60000, online.length > 0);
 

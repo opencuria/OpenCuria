@@ -2,20 +2,16 @@ import React from "react";
 import {
   definitionNeedsPolling,
   getDefinitionStatus,
-  visibleImageDefinitions,
 } from "@opencuria/chat-core/imageDefinitionLifecycle";
 import type { ImageDefinition } from "@opencuria/client/types/images";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
-import { useResource } from "../../resources";
 import { route } from "../../routes";
 import { loadFailure, refreshError } from "../../sections";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { usePolling } from "../../usePolling";
 import { nativeTone } from "./images";
-
-export const IMAGE_DEFINITIONS = "image-definitions";
-export const RUNNERS = "runners";
+import { useImageDefinitions } from "./resources";
 
 /** "Ready · Standard · ubuntu:22.04": one status across all runners. */
 function definitionSubtitle(definition: ImageDefinition): string {
@@ -28,53 +24,57 @@ function definitionSubtitle(definition: ImageDefinition): string {
     .join(" · ");
 }
 
+function definitionsSection(
+  definitions: ImageDefinition[],
+  push: (route: string) => void,
+): NativeFormSection {
+  return {
+    id: "definitions",
+    footer: "Build a recipe on a runner to start new workspaces from it.",
+    rows: definitions.map((definition) => ({
+      kind: "item",
+      id: `definition-${definition.id}`,
+      testID: `definition-${definition.id}`,
+      title: definition.name,
+      subtitle: definitionSubtitle(definition),
+      subtitleTone: nativeTone(getDefinitionStatus(definition).tone),
+      busy: definitionNeedsPolling(definition),
+      onPress: () => {
+        push(route("image-definition", definition.id));
+      },
+    })),
+  };
+}
+
+/** Creating definitions is an admin setting. */
+function createAction(isAdmin: boolean, push: (route: string) => void) {
+  if (!isAdmin) return undefined;
+  return {
+    title: "New definition",
+    symbol: "plus" as const,
+    onPress: () => {
+      push(route("image-definition-editor", "new"));
+    },
+  };
+}
+
 /** Image recipes; build them on a runner to use them for new workspaces. */
 export function ImageDefinitionsPage(): React.JSX.Element {
-  const { client, resources, isAdmin } = useSettings();
+  const { isAdmin } = useSettings();
   const navigation = useSettingsNavigation();
-  const definitions = useResource(resources, IMAGE_DEFINITIONS, async () =>
-    visibleImageDefinitions(await client.images.listDefinitions()),
-  );
+  const definitions = useImageDefinitions();
   usePolling(
     definitions.reload,
     3000,
-    (definitions.data ?? []).some((definition) =>
-      definitionNeedsPolling(definition),
-    ),
+    (definitions.data ?? []).some(definitionNeedsPolling),
   );
   const sections: NativeFormSection[] = definitions.data?.length
-    ? [
-        {
-          id: "definitions",
-          footer: "Build a recipe on a runner to start new workspaces from it.",
-          rows: definitions.data.map((definition) => ({
-            kind: "item" as const,
-            id: `definition-${definition.id}`,
-            testID: `definition-${definition.id}`,
-            title: definition.name,
-            subtitle: definitionSubtitle(definition),
-            subtitleTone: nativeTone(getDefinitionStatus(definition).tone),
-            busy: definitionNeedsPolling(definition),
-            onPress: () => {
-              navigation.push(route("image-definition", definition.id));
-            },
-          })),
-        },
-      ]
+    ? [definitionsSection(definitions.data, navigation.push)]
     : [];
   const failure = definitions.data
     ? undefined
     : loadFailure("image definitions", definitions);
-  // Creating definitions is an admin setting.
-  const create = isAdmin
-    ? {
-        title: "New definition",
-        symbol: "plus" as const,
-        onPress: () => {
-          navigation.push(route("image-definition-editor", "new"));
-        },
-      }
-    : undefined;
+  const create = createAction(isAdmin, navigation.push);
   return (
     <SettingsPage
       title="Image definitions"

@@ -133,6 +133,22 @@ export interface Resource<T> extends ResourceState<T> {
   set: (update: T | ((previous: T | undefined) => T)) => void;
 }
 
+/**
+ * A value kept in the store only, set by the page that has it, e.g. a
+ * one-time secret shown on the next page; nothing loads it.
+ */
+export function useStoredText(
+  store: ResourceStore,
+  key: string,
+): string | undefined {
+  const subscribe = useCallback(
+    (listener: () => void) => store.subscribe(key, listener),
+    [store, key],
+  );
+  const snapshot = useCallback(() => store.get<string>(key).data, [store, key]);
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
+
 /** Subscribes to a shared resource and loads it on first use. */
 export function useResource<T>(
   store: ResourceStore,

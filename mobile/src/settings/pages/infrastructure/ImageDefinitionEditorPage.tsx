@@ -9,17 +9,15 @@ import {
   isImageDefinitionFormValid,
   recipeFieldHints,
   type ImageDefinitionForm,
-  visibleImageDefinitions,
 } from "@opencuria/chat-core/imageDefinitionLifecycle";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
 import { showToast } from "../../../ui/toast";
-import { useResource } from "../../resources";
 import { errorMessage } from "../../../state/errors";
 import { route } from "../../routes";
 import { loadFailure } from "../../sections";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
-import { IMAGE_DEFINITIONS } from "./ImageDefinitionsPage";
+import { useImageDefinitions } from "./resources";
 
 /** Creates or edits an image definition (admins). */
 export function ImageDefinitionEditorPage({
@@ -28,11 +26,9 @@ export function ImageDefinitionEditorPage({
   /** `null` creates a definition. */
   definitionId: string | null;
 }): React.JSX.Element {
-  const { client, resources } = useSettings();
+  const { client } = useSettings();
   const navigation = useSettingsNavigation();
-  const definitions = useResource(resources, IMAGE_DEFINITIONS, async () =>
-    visibleImageDefinitions(await client.images.listDefinitions()),
-  );
+  const definitions = useImageDefinitions();
   const definition =
     definitionId === null
       ? null

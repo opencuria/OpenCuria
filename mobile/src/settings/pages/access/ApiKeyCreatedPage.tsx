@@ -1,5 +1,5 @@
 import React from "react";
-import { useResource } from "../../resources";
+import { useStoredText } from "../../resources";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { TextPage } from "../TextPage";
 import { accessSummary } from "./apiKeys";
@@ -14,20 +14,14 @@ export function ApiKeyCreatedPage({
 }): React.JSX.Element {
   const { resources } = useSettings();
   const navigation = useSettingsNavigation();
-  // Only the creating page sets the secret; nothing loads it.
-  const secret = useResource<string>(
-    resources,
-    apiKeySecret(keyId),
-    () => Promise.resolve(""),
-    { enabled: false },
-  );
+  const secret = useStoredText(resources, apiKeySecret(keyId));
   const { keys, permissions } = useApiKeys();
   const key = keys.data?.find((entry) => entry.id === keyId);
   return (
     <TextPage
       title={key?.name ?? "API key"}
       label="API key"
-      text={secret.data ?? ""}
+      text={secret ?? ""}
       emptyText="The key is no longer shown. Create a new key if you did not save it."
       notice="Copy your key now. It will not be shown again; OpenCuria only stores a hash."
       footer={

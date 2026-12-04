@@ -3,12 +3,17 @@ import { Alert } from "react-native";
 import * as Application from "expo-application";
 import type {
   NativeFormLinkRow,
+  NativeFormRow,
   NativeFormSection,
 } from "../../ui/NativeForm.types";
 import { useTheme, type ThemeMode } from "../../ui/theme";
 import { useNotifications } from "../../notifications/NotificationContext";
 import { profileInitials, profileName } from "../profile";
-import { useSettings, useSettingsNavigation } from "../SettingsContext";
+import {
+  useSettings,
+  useSettingsNavigation,
+  type SettingsEnvironment,
+} from "../SettingsContext";
 import { SettingsPage } from "../SettingsPage";
 
 const NEW_ORGANIZATION = "new-organization";
@@ -30,19 +35,13 @@ function link(
   };
 }
 
-/**
- * The first settings page, laid out like ChatGPT's: the account's avatar and
- * name, the organization card, grouped pages under bold section titles, the
- * account and, last, Sign out with the app version.
- */
-export function RootPage(): React.JSX.Element {
-  const settings = useSettings();
-  const navigation = useSettingsNavigation();
-  const { mode, setMode } = useTheme();
-  const notifications = useNotifications();
-  const { user, organization, organizations, isAdmin } = settings;
-  const name = profileName(user);
-  const version = [
+/** Rows only organization admins see. */
+function adminOnly<T>(isAdmin: boolean, rows: T[]): T[] {
+  return isAdmin ? rows : [];
+}
+
+function appVersion(): string {
+  return [
     Application.nativeApplicationVersion,
     Application.nativeBuildVersion
       ? `(${Application.nativeBuildVersion})`
@@ -50,30 +49,13 @@ export function RootPage(): React.JSX.Element {
   ]
     .filter(Boolean)
     .join(" ");
+}
 
-  const signOut = () => {
-    Alert.alert(
-      "Sign out?",
-      "Your secure sign-in token will be removed from this device.",
-      [
-        { text: "Cancel", style: "cancel" },
-        { text: "Sign out", style: "destructive", onPress: settings.signOut },
-      ],
-    );
-  };
-
-  const profile: NativeFormSection = {
-    id: "profile",
-    rows: [
-      {
-        kind: "profile",
-        id: "profile",
-        initials: profileInitials(user),
-        title: name,
-      },
-    ],
-  };
-  const appearance = {
+function appearanceRow(
+  mode: ThemeMode,
+  setMode: (mode: ThemeMode) => void,
+): NativeFormRow {
+  return {
     kind: "picker",
     id: "appearance",
     label: "Appearance",
@@ -91,8 +73,11 @@ export function RootPage(): React.JSX.Element {
     onChange: (value) => {
       setMode(value as ThemeMode);
     },
-  } satisfies NativeFormSection["rows"][number];
-  const account: NativeFormSection = {
+  };
+}
+
+function accountSection(settings: SettingsEnvironment): NativeFormSection {
+  return {
     id: "account",
     title: "Account",
     rows: [
@@ -100,7 +85,7 @@ export function RootPage(): React.JSX.Element {
         kind: "value",
         id: "email",
         label: "Email",
-        value: user.email,
+        value: settings.user.email,
         symbol: "envelope",
         stacked: true,
       },
@@ -108,7 +93,7 @@ export function RootPage(): React.JSX.Element {
         kind: "value",
         id: "role",
         label: "Role",
-        value: isAdmin ? "Admin" : "Member",
+        value: settings.isAdmin ? "Admin" : "Member",
         symbol: "person",
       },
       {
@@ -120,8 +105,12 @@ export function RootPage(): React.JSX.Element {
       },
     ],
   };
-  // Last, on its own, as in the Settings app; the version reads below it.
-  const signOutSection: NativeFormSection = {
+}
+
+/** Last, on its own, as in the Settings app; the version reads below it. */
+function signOutSection(signOut: () => void): NativeFormSection {
+  const version = appVersion();
+  return {
     id: "session",
     footer: version ? `OpenCuria ${version}` : undefined,
     rows: [
@@ -132,10 +121,124 @@ export function RootPage(): React.JSX.Element {
         title: "Sign out",
         symbol: "rectangle.portrait.and.arrow.right",
         destructive: true,
-        onPress: signOut,
+        onPress: () => {
+          Alert.alert(
+            "Sign out?",
+            "Your secure sign-in token will be removed from this device.",
+            [
+              { text: "Cancel", style: "cancel" },
+              { text: "Sign out", style: "destructive", onPress: signOut },
+            ],
+          );
+        },
       },
     ],
   };
+}
+
+/** The organization card: switch organizations or create one. */
+function organizationSection(
+  settings: SettingsEnvironment,
+  push: (route: string) => void,
+): NativeFormSection {
+  const { organization, organizations, isAdmin } = settings;
+  return {
+    id: "organization",
+    rows: [
+      {
+        kind: "card",
+        id: "organization-card",
+        testID: "settings-organization",
+        title: organization?.name ?? "No organization",
+        subtitle: isAdmin
+          ? "You manage this organization's settings."
+          : "You are a member of this organization.",
+        actionTitle: "Switch",
+        actions: [
+          ...organizations.map((entry) => ({
+            id: entry.id,
+            title: entry.name,
+            selected: entry.id === organization?.id,
+          })),
+          { id: NEW_ORGANIZATION, title: "New organization", symbol: "plus" },
+        ],
+        onSelect: (id) => {
+          if (id === NEW_ORGANIZATION) push("new-organization");
+          else if (id !== organization?.id) settings.selectOrganization(id);
+        },
+      },
+    ],
+  };
+}
+
+/** The grouped pages that need the server, under bold section titles. */
+function pageSections(isAdmin: boolean): NativeFormSection[] {
+  return [
+    {
+      id: "configure",
+      title: "Configure OpenCuria",
+      rows: [
+        link("providers", "Provider & Models", "cpu"),
+        ...adminOnly(isAdmin, [link("agents", "Agents", "sparkles")]),
+        link("plugins", "Plugins", "puzzlepiece.extension"),
+        link("credentials", "Credentials", "key"),
+      ],
+    },
+    {
+      id: "workspaces",
+      title: "Workspaces",
+      rows: [
+        ...adminOnly(isAdmin, [
+          link("policy", "Workspace policy", "slider.horizontal.3"),
+        ]),
+        link("captured-images", "Captured images", "camera"),
+        ...adminOnly(isAdmin, [
+          link("image-definitions", "Image definitions", "square.stack.3d.up"),
+          link("runners", "Runners", "server.rack"),
+        ]),
+      ],
+    },
+    {
+      id: "access",
+      title: "Access",
+      rows: [
+        link("api-keys", "API keys", "key.horizontal"),
+        ...adminOnly(isAdmin, [
+          link(
+            "credential-services",
+            "Credential services",
+            "checkmark.shield",
+          ),
+        ]),
+      ],
+    },
+  ];
+}
+
+/**
+ * The first settings page, laid out like ChatGPT's: the account's avatar and
+ * name, the organization card, grouped pages under bold section titles, the
+ * account and, last, Sign out with the app version.
+ */
+export function RootPage(): React.JSX.Element {
+  const settings = useSettings();
+  const navigation = useSettingsNavigation();
+  const { mode, setMode } = useTheme();
+  const notifications = useNotifications();
+  const { user } = settings;
+  const profile: NativeFormSection = {
+    id: "profile",
+    rows: [
+      {
+        kind: "profile",
+        id: "profile",
+        initials: profileInitials(user),
+        title: profileName(user),
+      },
+    ],
+  };
+  const appearance = appearanceRow(mode, setMode);
+  const last = [accountSection(settings), signOutSection(settings.signOut)];
 
   // Everything else needs the server.
   const sections: NativeFormSection[] = settings.offline
@@ -146,90 +249,12 @@ export function RootPage(): React.JSX.Element {
             "You’re offline. The other settings return once OpenCuria reconnects.",
         },
         { id: "app", title: "App", rows: [appearance] },
-        account,
-        signOutSection,
+        ...last,
       ]
     : [
         profile,
-        {
-          id: "organization",
-          rows: [
-            {
-              kind: "card",
-              id: "organization-card",
-              testID: "settings-organization",
-              title: organization?.name ?? "No organization",
-              subtitle: isAdmin
-                ? "You manage this organization's settings."
-                : "You are a member of this organization.",
-              actionTitle: "Switch",
-              actions: [
-                ...organizations.map((entry) => ({
-                  id: entry.id,
-                  title: entry.name,
-                  selected: entry.id === organization?.id,
-                })),
-                {
-                  id: NEW_ORGANIZATION,
-                  title: "New organization",
-                  symbol: "plus",
-                },
-              ],
-              onSelect: (id) => {
-                if (id === NEW_ORGANIZATION)
-                  navigation.push("new-organization");
-                else if (id !== organization?.id)
-                  settings.selectOrganization(id);
-              },
-            },
-          ],
-        },
-        {
-          id: "configure",
-          title: "Configure OpenCuria",
-          rows: [
-            link("providers", "Provider & Models", "cpu"),
-            ...(isAdmin ? [link("agents", "Agents", "sparkles")] : []),
-            link("plugins", "Plugins", "puzzlepiece.extension"),
-            link("credentials", "Credentials", "key"),
-          ],
-        },
-        {
-          id: "workspaces",
-          title: "Workspaces",
-          rows: [
-            ...(isAdmin
-              ? [link("policy", "Workspace policy", "slider.horizontal.3")]
-              : []),
-            link("captured-images", "Captured images", "camera"),
-            ...(isAdmin
-              ? [
-                  link(
-                    "image-definitions",
-                    "Image definitions",
-                    "square.stack.3d.up",
-                  ),
-                  link("runners", "Runners", "server.rack"),
-                ]
-              : []),
-          ],
-        },
-        {
-          id: "access",
-          title: "Access",
-          rows: [
-            link("api-keys", "API keys", "key.horizontal"),
-            ...(isAdmin
-              ? [
-                  link(
-                    "credential-services",
-                    "Credential services",
-                    "checkmark.shield",
-                  ),
-                ]
-              : []),
-          ],
-        },
+        organizationSection(settings, navigation.push),
+        ...pageSections(settings.isAdmin),
         {
           id: "app",
           title: "App",
@@ -243,8 +268,7 @@ export function RootPage(): React.JSX.Element {
             ),
           ],
         },
-        account,
-        signOutSection,
+        ...last,
       ];
 
   return (

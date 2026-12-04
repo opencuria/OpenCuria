@@ -11,6 +11,13 @@ export function count(
   return `${String(value)} ${value === 1 ? singular : (plural ?? `${singular}s`)}`;
 }
 
+/** The first text that is not empty, e.g. a display name before an id. */
+export function firstText(
+  ...values: (string | null | undefined)[]
+): string | undefined {
+  return values.find((value): value is string => Boolean(value));
+}
+
 /** A timestamp as a local calendar date, e.g. "Nov 4, 2026"; "—" when missing. */
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return "—";

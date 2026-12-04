@@ -3,6 +3,7 @@ import { showToast } from "../../../ui/toast";
 import { errorMessage } from "../../../state/errors";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
+import { invalidateBuilds } from "./resources";
 
 const MESSAGE_LIMIT = 500;
 
@@ -26,8 +27,7 @@ export function RebuildPage({
         action: "rebuild",
         ...(note ? { message: note } : {}),
       });
-      resources.invalidate(`runner-builds:${definitionId}`);
-      resources.invalidate("image-definitions");
+      invalidateBuilds(resources, definitionId);
       showToast({ title: "Rebuild started", tone: "success" });
       navigation.pop();
     } catch (cause) {
