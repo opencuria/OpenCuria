@@ -58,6 +58,8 @@ ignore = [
 # Local stubs mirror the names of the libraries they type (socketio's
 # ConnectionError, TimeoutError, ConnectionRefusedError shadow builtins there).
 "**/typings/socketio/exceptions.pyi" = ["A001"]
+# libvirt-python's API is camelCase (virDomain.XMLDesc, libvirt.open).
+"runner/typings/libvirt.pyi" = ["A001", "N801", "N802"]
 # The one module that reaches into the pinned Claude Agent SDK's private API: the
 # SDK has no public way to add an in-process MCP server to a connected client or
 # to derive a native cwd's project key; versions are pinned and checked at run start.
