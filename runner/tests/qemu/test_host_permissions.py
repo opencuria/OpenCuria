@@ -71,9 +71,9 @@ def test_restrict_tree_leaves_links_and_special_files_alone(tmp_path: Path) -> N
     listener = socket.socket(socket.AF_UNIX)
     try:
         listener.bind(str(root / "control.sock"))
-        os.chmod(root / "control.sock", 0o666)
+        os.chmod(root / "control.sock", 0o640)
         assert restrict_tree(root) == 0
-        assert _mode(root / "control.sock") == 0o666
+        assert _mode(root / "control.sock") == 0o640
     finally:
         listener.close()
     assert _mode(outside) == 0o644

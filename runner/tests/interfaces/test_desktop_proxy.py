@@ -62,65 +62,78 @@ class Upstream:
     behavior: dict[str, Any] = field(default_factory=dict)
 
 
-@pytest.fixture
-async def upstream(proxy: ProxyFixture) -> AsyncIterator[Upstream]:
-    """Pin the proxy to an isolated local server standing in for the guest."""
-    requests: list[tuple[str, str, dict[str, str]]] = []
-    foreign_hits: list[str] = []
-    behavior: dict[str, Any] = {}
+class _GuestServers:
+    """Handlers of the local KasmVNC stand-in and of a foreign desktop."""
 
-    def record(request: web.Request) -> web.Response | None:
-        requests.append((request.path, request.query_string, dict(request.headers)))
-        if "redirect" in behavior:
-            return web.Response(status=302, headers={"Location": behavior["redirect"]})
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, str, dict[str, str]]] = []
+        self.foreign_hits: list[str] = []
+        self.behavior: dict[str, Any] = {}
+
+    def _record(self, request: web.Request) -> web.Response | None:
+        self.requests.append(
+            (request.path, request.query_string, dict(request.headers))
+        )
+        if "redirect" in self.behavior:
+            return web.Response(
+                status=302, headers={"Location": self.behavior["redirect"]}
+            )
         return None
 
-    async def http(request: web.Request) -> web.Response:
-        if redirect := record(request):
+    async def http(self, request: web.Request) -> web.Response:
+        if redirect := self._record(request):
             return redirect
         response = web.Response(
             status=207,
-            body=behavior.get("body", b"\x00\xffdesktop"),
+            body=self.behavior.get("body", b"\x00\xffdesktop"),
             headers={"Connection": "keep-alive", "Keep-Alive": "timeout=5"},
         )
         response.enable_chunked_encoding()
         return response
 
-    async def websocket(request: web.Request) -> web.StreamResponse:
-        if redirect := record(request):
+    async def websocket(self, request: web.Request) -> web.StreamResponse:
+        if redirect := self._record(request):
             return redirect
         response = web.WebSocketResponse(protocols=["binary"])
         await response.prepare(request)
         await response.send_str("ready")
         await response.send_bytes(b"\x00\xffdesktop")
         async for message in response:
-            if message.type == aiohttp.WSMsgType.TEXT:
-                if message.data == "bye":
-                    await response.close()
-                else:
-                    await response.send_str(message.data)
+            if message.type == aiohttp.WSMsgType.TEXT and message.data == "bye":
+                await response.close()
+            elif message.type == aiohttp.WSMsgType.TEXT:
+                await response.send_str(message.data)
             elif message.type == aiohttp.WSMsgType.BINARY:
                 await response.send_bytes(message.data)
         return response
 
-    async def compressed(request: web.Request) -> web.Response:
-        record(request)
+    async def compressed(self, request: web.Request) -> web.Response:
+        self._record(request)
         return web.Response(
             body=gzip.compress(b"<html><head></head><body>desktop</body></html>"),
             headers={"Content-Encoding": "gzip", "Content-Type": "text/html"},
         )
 
-    async def foreign(request: web.Request) -> web.Response:
-        foreign_hits.append(request.path)
+    async def foreign(self, request: web.Request) -> web.Response:
+        self.foreign_hits.append(request.path)
         return web.Response(text="another desktop")
 
-    app = web.Application()
-    app.router.add_get("/vnc.html", http)
-    app.router.add_get("/websockify", websocket)
-    app.router.add_get("/compressed.html", compressed)
-    foreign_app = web.Application()
-    foreign_app.router.add_get("/{tail:.*}", foreign)
-    runners = [web.AppRunner(app), web.AppRunner(foreign_app)]
+    def apps(self) -> list[web.Application]:
+        """The guest's desktop server and a foreign one, in that order."""
+        app = web.Application()
+        app.router.add_get("/vnc.html", self.http)
+        app.router.add_get("/websockify", self.websocket)
+        app.router.add_get("/compressed.html", self.compressed)
+        foreign_app = web.Application()
+        foreign_app.router.add_get("/{tail:.*}", self.foreign)
+        return [app, foreign_app]
+
+
+@pytest.fixture
+async def upstream(proxy: ProxyFixture) -> AsyncIterator[Upstream]:
+    """Pin the proxy to an isolated local server standing in for the guest."""
+    guest = _GuestServers()
+    runners = [web.AppRunner(app) for app in guest.apps()]
     servers = []
     for app_runner in runners:
         await app_runner.setup()
@@ -136,10 +149,10 @@ async def upstream(proxy: ProxyFixture) -> AsyncIterator[Upstream]:
     try:
         yield Upstream(
             port=port,
-            requests=requests,
-            foreign_hits=foreign_hits,
+            requests=guest.requests,
+            foreign_hits=guest.foreign_hits,
             foreign_url=f"http://127.0.0.1:{foreign_port}/websockify",
-            behavior=behavior,
+            behavior=guest.behavior,
         )
     finally:
         for server in servers:

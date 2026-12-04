@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import builtins
 import io
 import json
+import runpy
 import shlex
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
@@ -515,16 +516,19 @@ async def test_reconfigure_keeps_the_cpu_topology_in_sync(monkeypatch) -> None:
     assert root.find("./devices/graphics/listen").get("type") == "none"
 
 
-def _token_namespace(files: dict[str, bytes]) -> dict:
+def _token_namespace(files: dict[str, bytes]) -> dict[str, object]:
+    """Run the guest token code as a script whose ``open`` serves *files*."""
+
     def fake_open(path, mode="r", *args, **kwargs):
         if path not in files:
             raise FileNotFoundError(path)
         data = files[path]
         return io.BytesIO(data) if "b" in mode else io.StringIO(data.decode())
 
-    namespace = {"open": fake_open, "__builtins__": builtins}
-    exec(GUEST_INCARNATION_CODE, namespace)
-    return namespace
+    with tempfile.TemporaryDirectory() as scratch:
+        script = Path(scratch, "guest_token.py")
+        script.write_text(GUEST_INCARNATION_CODE)
+        return runpy.run_path(str(script), init_globals={"open": fake_open})
 
 
 def test_windows_guest_token_combines_instance_and_boot_counter() -> None:

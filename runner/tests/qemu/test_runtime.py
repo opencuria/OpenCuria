@@ -76,7 +76,7 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
         identities = [
             metadata.splitlines()[0].split(": ", 1)[1] for metadata, _ in seeds
         ]
-        assert len(set([*identities, self.workspace_id])) == 4
+        assert len({*identities, self.workspace_id}) == 4
         for identity in identities:
             assert uuid.UUID(identity).version == 4
 

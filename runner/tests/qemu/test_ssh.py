@@ -92,10 +92,7 @@ async def test_host_key_mismatch_is_not_retried_or_trusted(runtime, readiness):
         ) as connect,
         pytest.raises(RuntimeError, match="SSH host key mismatch"),
     ):
-        if readiness:
-            await runtime._wait_for_ssh("vm")
-        else:
-            await runtime._get_ssh("vm")
+        await (runtime._wait_for_ssh("vm") if readiness else runtime._get_ssh("vm"))
     connect.assert_awaited_once()
     runtime._save_tofu_key.assert_not_awaited()
     assert runtime._ssh_state("vm").connection is None

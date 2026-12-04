@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
 from unittest.mock import AsyncMock
 
@@ -43,10 +44,8 @@ class _PtyRuntime:
 
     async def pty_read(self, handle: PtyHandle, size: int = 4096) -> bytes:
         while not handle.closed:
-            try:
+            with contextlib.suppress(asyncio.TimeoutError):
                 return await asyncio.wait_for(self.output.get(), 0.01)
-            except asyncio.TimeoutError:
-                continue
         return b""
 
     async def pty_write(self, handle: PtyHandle, data: bytes) -> None:

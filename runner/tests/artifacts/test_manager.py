@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import io
 import json
@@ -12,6 +13,7 @@ import tarfile
 import tempfile
 import unittest
 import uuid
+from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -512,6 +514,144 @@ async def test_cancelled_archive_upload_is_settled_then_temp_is_removed(setup_ma
     assert not manager._background_guest_tasks
 
 
+_CLAUDE_RELEASE_URL = (
+    "https://downloads.claude.ai/claude-code-releases/2.1.321/linux-x64/claude"
+)
+
+
+class _ReleaseContent:
+    def __init__(self, source: Path) -> None:
+        self._source = source
+
+    async def iter_chunked(self, chunk_size: int) -> AsyncIterator[bytes]:
+        stream = await asyncio.to_thread(self._source.open, "rb")
+        try:
+            while chunk := await asyncio.to_thread(stream.read, chunk_size):
+                yield chunk
+        finally:
+            await asyncio.to_thread(stream.close)
+
+
+class _ReleaseResponse:
+    def __init__(self, source: Path, size: int) -> None:
+        self.status = 200
+        self.headers = {"Content-Length": str(size)}
+        self.content = _ReleaseContent(source)
+
+    async def __aenter__(self) -> _ReleaseResponse:
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        return None
+
+
+class _ReleaseSession:
+    """``aiohttp.ClientSession`` stand-in serving one local Claude release."""
+
+    def __init__(self, source: Path, size: int, *, timeout: object) -> None:
+        self.timeout = timeout
+        self._source = source
+        self._size = size
+
+    async def __aenter__(self) -> _ReleaseSession:
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        return None
+
+    def get(self, url: str, *, allow_redirects: bool) -> _ReleaseResponse:
+        assert url == _CLAUDE_RELEASE_URL
+        assert allow_redirects is False
+        return _ReleaseResponse(self._source, self._size)
+
+
+class _LocalClaudeGuest:
+    """Guest transport that runs the real installer scripts below *root*."""
+
+    GUEST_ROOT = "/opt/opencuria/runtimes"
+
+    def __init__(self, root: Path, expected: str) -> None:
+        self.root = root
+        self.expected = expected
+        self.uploaded_names: list[str] = []
+
+    def _extract(self, archive: bytes) -> None:
+        with tarfile.open(fileobj=io.BytesIO(archive)) as archive_file:
+            members = archive_file.getmembers()
+            assert len(members) == 1
+            member = members[0]
+            assert member.name.startswith(f"opencuria-claude-agent-{self.expected}-")
+            self.uploaded_names.append(member.name)
+            destination = self.root / "tmp" / member.name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with (
+                archive_file.extractfile(member) as contents,
+                destination.open("wb") as output,
+            ):
+                shutil.copyfileobj(contents, output, length=1024 * 1024)
+            destination.chmod(0o600)
+
+    async def put_archive(
+        self, _instance: str, _directory: str, archive: bytes
+    ) -> None:
+        await asyncio.to_thread(self._extract, archive)
+
+    def _local(self, value: str, archive_source: str, local_source: str) -> str:
+        """Map guest paths of the uploaded binary and runtimes below *root*."""
+        local_root = str(self.root / "opt/opencuria/runtimes")
+        return value.replace(archive_source, local_source).replace(
+            self.GUEST_ROOT, local_root
+        )
+
+    async def exec(
+        self,
+        _instance: str,
+        command: list[str],
+        workdir: str | None = None,
+        env: dict[str, str] | None = None,
+        *,
+        max_output: int,
+    ) -> tuple[int, str]:
+        if "uname -s" in command[2]:
+            return 0, "linux-x64\n"
+        archive_source = guest_temp_path(self.uploaded_names[-1])
+        local_source = str(self.root / "tmp" / archive_source.rsplit("/", 1)[1])
+        script = self._local(command[2], archive_source, local_source)
+        args = [
+            self._local(arg, archive_source, local_source)
+            if arg in (archive_source, self.GUEST_ROOT)
+            else arg
+            for arg in command[3:]
+        ]
+        completed = await asyncio.create_subprocess_exec(
+            "sh",
+            "-c",
+            script,
+            *args,
+            cwd=str(self.root),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await completed.communicate()
+        output = (stdout + stderr).decode()
+        if completed.returncode:
+            pytest.fail(f"guest script failed {completed.returncode}: {output[-1000:]}")
+        return completed.returncode, output
+
+
+def _assert_pinned_install(
+    manager: RuntimeArtifactManager, installed: Path, expected: str, size: int
+) -> None:
+    """The runner cache and the guest both hold the exact pinned executable."""
+    cached_binary = next((manager._state_dir / "artifacts").rglob("claude"))
+    assert cached_binary.stat().st_size == size
+    assert manager._hash_file(cached_binary) == expected
+    assert installed.is_file()
+    assert not installed.is_symlink()
+    assert installed.stat().st_mode & 0o777 == 0o555
+    assert manager._hash_file(installed) == expected
+
+
 @pytest.mark.skipif(
     not os.environ.get("CLAUDE_TEST_BINARY")
     or not Path(os.environ["CLAUDE_TEST_BINARY"]).is_file(),
@@ -525,10 +665,12 @@ async def test_real_pinned_claude_binary_install_cache_and_corruption(
     source = Path(os.environ["CLAUDE_TEST_BINARY"])
     expected, size = artifacts.CLAUDE_PLATFORM_PINS["linux-x64"]
     assert (await asyncio.to_thread(source.stat)).st_size == size
-    digest = await asyncio.to_thread(
-        lambda: hashlib.file_digest(source.open("rb"), "sha256").hexdigest()
+    assert (
+        await asyncio.to_thread(
+            lambda: hashlib.file_digest(source.open("rb"), "sha256").hexdigest()
+        )
+        == expected
     )
-    assert digest == expected
 
     root = tmp_path / "guest"
     root.mkdir()
@@ -539,118 +681,22 @@ async def test_real_pinned_claude_binary_install_cache_and_corruption(
         lambda _: runtime,
         tmp_path / "runner-state",
         manifest_path=artifacts.ARTIFACT_MANIFEST_PATH,
-        guest_runtime_root="/opt/opencuria/runtimes",
+        guest_runtime_root=_LocalClaudeGuest.GUEST_ROOT,
     )
-
-    class FakeResponseContent:
-        async def iter_chunked(self, chunk_size):
-            stream = await asyncio.to_thread(source.open, "rb")
-            try:
-                while True:
-                    chunk = await asyncio.to_thread(stream.read, chunk_size)
-                    if not chunk:
-                        return
-                    yield chunk
-            finally:
-                await asyncio.to_thread(stream.close)
-
-    class FakeResponse:
-        def __init__(self):
-            self.status = 200
-            self.headers = {"Content-Length": str(size)}
-            self.content = FakeResponseContent()
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_exc):
-            return None
-
-    class FakeHTTPSession:
-        def __init__(self, *, timeout):
-            self.timeout = timeout
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_exc):
-            return None
-
-        def get(self, url, *, allow_redirects):
-            assert (
-                url
-                == "https://downloads.claude.ai/claude-code-releases/2.1.321/linux-x64/claude"
-            )
-            assert allow_redirects is False
-            return FakeResponse()
-
-    monkeypatch.setattr(artifacts.aiohttp, "ClientSession", FakeHTTPSession)
-
-    uploaded_names = []
-
-    async def put_archive(_instance, _directory, archive):
-        with tarfile.open(fileobj=io.BytesIO(archive)) as archive_file:
-            members = archive_file.getmembers()
-            assert len(members) == 1
-            member = members[0]
-            assert member.name.startswith(f"opencuria-claude-agent-{expected}-")
-            uploaded_names.append(member.name)
-            destination = root / "tmp" / member.name
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            with (
-                archive_file.extractfile(member) as contents,
-                destination.open("wb") as output,
-            ):
-                shutil.copyfileobj(contents, output, length=1024 * 1024)
-            destination.chmod(0o600)
-
-    async def guest_exec(_instance, command, workdir=None, env=None):
-        if "uname -s" in command[2]:
-            return 0, "linux-x64\n"
-        script = command[2]
-        archive_source = guest_temp_path(uploaded_names[-1])
-        local_source = str(root / "tmp" / archive_source.rsplit("/", 1)[1])
-        script = script.replace(archive_source, local_source)
-        script = script.replace(
-            "/opt/opencuria/runtimes", str(root / "opt/opencuria/runtimes")
-        )
-        args = [
-            local_source
-            if arg == archive_source
-            else str(root / "opt/opencuria/runtimes")
-            if arg == "/opt/opencuria/runtimes"
-            else arg
-            for arg in command[3:]
-        ]
-        completed = await asyncio.create_subprocess_exec(
-            "sh",
-            "-c",
-            script,
-            *args,
-            cwd=str(root),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, stderr = await completed.communicate()
-        output = (stdout + stderr).decode()
-        if completed.returncode:
-            pytest.fail(f"guest script failed {completed.returncode}: {output[-1000:]}")
-        return completed.returncode, output
-
-    runtime.put_archive = AsyncMock(side_effect=put_archive)
-    runtime.exec_command_wait = AsyncMock(side_effect=guest_exec)
+    monkeypatch.setattr(
+        artifacts.aiohttp,
+        "ClientSession",
+        functools.partial(_ReleaseSession, source, size),
+    )
+    guest = _LocalClaudeGuest(root, expected)
+    runtime.put_archive = AsyncMock(side_effect=guest.put_archive)
+    runtime.exec_command_wait = AsyncMock(side_effect=guest.exec)
     workspace_id = uuid.uuid4()
     result = await manager.ensure_runtime_artifact(
         workspace_id, "claude-agent", "2.1.321"
     )
     installed = root / result["path"].lstrip("/")
-    cached_binary = next((manager._state_dir / "artifacts").rglob("claude"))
-    assert cached_binary.stat().st_size == size
-    assert manager._hash_file(cached_binary) == expected
-    assert installed.is_file()
-    assert not installed.is_symlink()
-    assert installed.stat().st_mode & 0o777 == 0o555
-    assert manager._hash_file(installed) == expected
+    _assert_pinned_install(manager, installed, expected, size)
     version = await asyncio.create_subprocess_exec(
         str(installed), "--version", stdout=asyncio.subprocess.PIPE
     )

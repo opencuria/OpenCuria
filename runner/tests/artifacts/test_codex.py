@@ -11,16 +11,18 @@ import tarfile
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 
+from src.runtime.agent_env import isolated_agent_env_preamble
 from src.runtime.artifacts import codex_artifact as codex
 from src.runtime.artifacts import spec as artifacts
 from src.runtime.artifacts.manager import RuntimeArtifactManager
 from src.runtime.artifacts.spec import ArtifactProvisionError
 from src.runtime.guest_paths import guest_temp_path
-from src.runtime.managed_process import ProcessLaunch
+from src.runtime.managed_process import ProcessLaunch, managed_argv, managed_close_argv
 from tests.artifacts.codex_support import (
     LINUX_FILES,
     TARGET,
@@ -256,15 +258,10 @@ def test_codex_rejects_wrong_layout_target_and_bombs(tmp_path, monkeypatch, chan
         codex.inspect_package(path, TARGET)
 
 
-@pytest.mark.asyncio
-@pytest.mark.skipif(
-    not REAL_PACKAGE.is_file(), reason="official package not available locally"
-)
-async def test_real_codex_package_local_installer_contract(tmp_path):
-    """Use all actual pinned release bytes, not a lone binary or mocked installer."""
-    spec = codex.TARGETS[TARGET]
-    assert (await asyncio.to_thread(REAL_PACKAGE.stat)).st_size == spec.size
-    assert await asyncio.to_thread(codex.sha_file, REAL_PACKAGE) == spec.sha256
+async def _install_real_package(
+    tmp_path: Path,
+) -> tuple[RuntimeArtifactManager, LocalPackageRuntime, dict[str, Any]]:
+    """Install the pinned release bytes into a local guest directory."""
     runtime = LocalPackageRuntime()
     info = SimpleNamespace(instance_id="real-local-guest")
     manager = RuntimeArtifactManager(
@@ -281,27 +278,23 @@ async def test_real_codex_package_local_installer_contract(tmp_path):
     result = await manager.ensure_runtime_artifact(
         uuid.uuid4(), "codex-agent", "0.166.0"
     )
-    assert await asyncio.to_thread(Path(result["path"]).is_file)
-    installed = Path(result["path"]).parent.parent
-    codex.verify_tree(
-        installed, await asyncio.to_thread(codex.inspect_package, REAL_PACKAGE, TARGET)
-    )
-    # The installed standalone package also speaks the official protocol under
-    # the same managed isolation used by QEMU, with no auth env.
-    from src.runtime.agent_env import isolated_agent_env_preamble
-    from src.runtime.managed_process import managed_argv
+    return manager, runtime, result
 
+
+async def _initialize_app_server(entrypoint: str, tmp_path: Path) -> Path:
+    """Initialize the app-server under managed isolation; return its home."""
     config_root = str(tmp_path / "codex-config")
     config_dir = Path(config_root) / str(uuid.uuid4()) / "config"
     config_dir.mkdir(parents=True)
     home = Path(guest_temp_path("opencuria-agent-home-" + uuid.uuid4().hex))
     env = {"CODEX_HOME": str(config_dir)}
+    control = str(tmp_path / "managed-control")
     argv = managed_argv(
         ProcessLaunch(
-            command=[result["path"]],
+            command=[entrypoint],
             workdir=str(tmp_path),
             env=env,
-            control_path=str(tmp_path / "managed-control"),
+            control_path=control,
             expected_token=current_token(),
             process_profile="agent",
             isolated_home=str(home),
@@ -314,14 +307,12 @@ async def test_real_codex_package_local_installer_contract(tmp_path):
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
+    initialize = {
+        "id": 1,
+        "method": "initialize",
+        "params": {"clientInfo": {"name": "runner_contract_test", "version": "1.0"}},
+    }
     try:
-        initialize = {
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "clientInfo": {"name": "runner_contract_test", "version": "1.0"},
-            },
-        }
         process.stdin.write(isolated_agent_env_preamble(env, config_root=config_root))
         process.stdin.write((json.dumps(initialize) + "\n").encode())
         await process.stdin.drain()
@@ -337,13 +328,30 @@ async def test_real_codex_package_local_installer_contract(tmp_path):
         assert await asyncio.wait_for(process.wait(), 10) == 0
     finally:
         if process.returncode is None:
-            from src.runtime.managed_process import managed_close_argv
-
-            close = await asyncio.create_subprocess_exec(
-                *managed_close_argv(str(tmp_path / "managed-control"))
-            )
+            close = await asyncio.create_subprocess_exec(*managed_close_argv(control))
             await close.wait()
             await process.wait()
+    return home
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(
+    not REAL_PACKAGE.is_file(), reason="official package not available locally"
+)
+async def test_real_codex_package_local_installer_contract(tmp_path):
+    """Use all actual pinned release bytes, not a lone binary or mocked installer."""
+    spec = codex.TARGETS[TARGET]
+    assert (await asyncio.to_thread(REAL_PACKAGE.stat)).st_size == spec.size
+    assert await asyncio.to_thread(codex.sha_file, REAL_PACKAGE) == spec.sha256
+    manager, runtime, result = await _install_real_package(tmp_path)
+    assert await asyncio.to_thread(Path(result["path"]).is_file)
+    installed = Path(result["path"]).parent.parent
+    codex.verify_tree(
+        installed, await asyncio.to_thread(codex.inspect_package, REAL_PACKAGE, TARGET)
+    )
+    # The installed standalone package also speaks the official protocol under
+    # the same managed isolation used by QEMU, with no auth env.
+    home = await _initialize_app_server(result["path"], tmp_path)
     assert not await asyncio.to_thread(home.exists)
     # Non-entrypoint bytes are part of the immutable artifact, too.
     helper = installed / "bin/codex-exec-server"

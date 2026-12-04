@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
-import random
 import re
 import sys
 import tempfile
@@ -441,10 +441,11 @@ def test_non_whitespace_is_preserved_for_downstream_validation(invalid: str) -> 
 
 def test_mixed_payloads_match_whitespace_projection() -> None:
     """Changing normalization cannot accept, reject or alter encoded characters."""
-    generator = random.Random(0)
     alphabet = "QUJDREVG+/=!?\x00\t\n\r\v\f\x1c\x85\u00a0\u2003\u2028\u200bñ"
-    for _ in range(100):
-        payload = "".join(generator.choices(alphabet, k=1000))
+    for seed in range(100):
+        # Deterministic pseudo-random payloads: SHAKE-256 output bytes.
+        stream = hashlib.shake_256(seed.to_bytes(2, "big")).digest(1000)
+        payload = "".join(alphabet[byte % len(alphabet)] for byte in stream)
         assert normalize_base64(payload) == re.sub(r"\s+", "", payload)
 
 

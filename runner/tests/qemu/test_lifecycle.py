@@ -200,20 +200,17 @@ async def test_existing_noncanonical_domain_blocks_fresh_allocation_without_effe
     before_uuid = domain.UUIDString()
     target = r._snapshot_dir / "published.qcow2"
     await r._publish_image(foreign_disk, target, {"operation_id": "capture"})
+    allocate = (
+        r.create_workspace(WorkspaceConfig(workspace_id=instance_id, image=str(target)))
+        if allocation == "create"
+        else r.create_workspace_from_image_instance(
+            "published",
+            WorkspaceConfig(workspace_id=instance_id, image="published"),
+        )
+    )
     try:
         with pytest.raises(OperationRejectedError, match="domain already exists"):
-            if allocation == "create":
-                await r.create_workspace(
-                    WorkspaceConfig(
-                        workspace_id=instance_id,
-                        image=str(target),
-                    )
-                )
-            else:
-                await r.create_workspace_from_image_instance(
-                    "published",
-                    WorkspaceConfig(workspace_id=instance_id, image="published"),
-                )
+            await allocate
         assert domain.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE) == before
         assert domain.UUIDString() == before_uuid
         assert domain.isActive()
@@ -547,24 +544,26 @@ async def test_invalid_initial_resources_have_no_effects(builder, activation, in
             resource
         ]: values[value]
     }
+    activate = (
+        r.create_workspace(
+            WorkspaceConfig(
+                workspace_id=instance_id,
+                image=str(r._resolve_build_base_image.return_value),
+                **resources,
+            )
+        )
+        if activation == "create"
+        else r.create_workspace_from_image_instance(
+            "not-needed-before-validation",
+            WorkspaceConfig(
+                workspace_id=instance_id,
+                image="not-needed-before-validation",
+                **resources,
+            ),
+        )
+    )
     with pytest.raises(OperationRejectedError, match="positive") as error:
-        if activation == "create":
-            await r.create_workspace(
-                WorkspaceConfig(
-                    workspace_id=instance_id,
-                    image=str(r._resolve_build_base_image.return_value),
-                    **resources,
-                )
-            )
-        else:
-            await r.create_workspace_from_image_instance(
-                "not-needed-before-validation",
-                WorkspaceConfig(
-                    workspace_id=instance_id,
-                    image="not-needed-before-validation",
-                    **resources,
-                ),
-            )
+        await activate
     assert error.value.code == "invalid_resources"
     assert list(r._disk_dir.iterdir()) == []
     assert r._libvirt_conn().listAllDomains(0) == []

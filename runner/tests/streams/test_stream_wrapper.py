@@ -75,7 +75,8 @@ def _process_dead(pid: int) -> bool:
     try:
         with open(f"/proc/{pid}/stat") as stat:
             state = stat.read().rsplit(")", 1)[1].split()[0]
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
+        # Reading the stat of a process that exits meanwhile fails with ESRCH.
         return True
     if state == "Z":
         return True

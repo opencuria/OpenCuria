@@ -394,7 +394,7 @@ async def test_parallel_get_ssh_reconnects_after_real_disconnect_without_replay(
     assert old_connection is not None
     server_connection = next(iter(control.connections))
     server_connection.abort()
-    await _wait_until(lambda: old_connection.is_closed())
+    await _wait_until(old_connection.is_closed)
     await _wait_until(lambda: not control.connections)
 
     connections = await asyncio.gather(*(runtime._get_ssh("vm") for _ in range(8)))
@@ -418,7 +418,7 @@ async def test_reconnect_rejects_a_real_changed_host_key(ssh_harness) -> None:
     assert old_connection is not None
 
     next(iter(control.connections)).abort()
-    await _wait_until(lambda: old_connection.is_closed())
+    await _wait_until(old_connection.is_closed)
     await _wait_until(lambda: not control.connections)
 
     changed_key_acceptor = await asyncssh.create_server(
@@ -477,7 +477,7 @@ async def test_keepalive_detects_a_real_blackholed_transport_without_replay(
     # TCP remains established while the relay silently drops both directions,
     # so only SSH's protocol keepalive detects the dead path.
     relay.blackhole = True
-    await _wait_until(lambda: old_connection.is_closed(), timeout=2)
+    await _wait_until(old_connection.is_closed, timeout=2)
     await _wait_until(lambda: not control.connections, timeout=2)
     relay.blackhole = False
 
