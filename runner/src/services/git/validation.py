@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Any
 
 # Branch names must be single ref path components validated with
 # ``git check-ref-format --branch``; anything else is rejected before argv
@@ -24,8 +23,6 @@ GIT_AUTHOR_EMAIL_MAX = 320
 
 def validate_author_name(name: str) -> str:
     """Validate a single commit author name fallback before ``-c`` argv use."""
-    if not isinstance(name, str):
-        raise ValueError("Invalid author identity")
     cleaned = name.strip()
     if not cleaned:
         raise ValueError("author_name must be non-empty")
@@ -38,8 +35,6 @@ def validate_author_name(name: str) -> str:
 
 def validate_author_email(email: str) -> str:
     """Validate a single commit author email fallback before ``-c`` argv use."""
-    if not isinstance(email, str):
-        raise ValueError("Invalid author identity")
     cleaned = email.strip()
     if not cleaned:
         raise ValueError("author_email must be non-empty")
@@ -78,20 +73,13 @@ def parse_single_path_output(output: str) -> str | None:
     containing NUL/CR/LF. Used for ``--show-toplevel``/``--absolute-git-dir``/
     ``--git-common-dir`` and ``realpath -m`` outputs.
     """
-    if not isinstance(output, str):
-        return None
     if "\x00" in output:
         return None
-    stripped = output.strip()
-    if not stripped:
-        return None
-    lines = stripped.splitlines()
+    lines = output.strip().splitlines()
     if len(lines) != 1:
         return None
     candidate = lines[0].strip()
-    if not candidate:
-        return None
-    if "\x00" in candidate or "\n" in candidate or "\r" in candidate:
+    if not candidate or "\n" in candidate or "\r" in candidate:
         return None
     return candidate
 
@@ -99,20 +87,18 @@ def parse_single_path_output(output: str) -> str | None:
 def is_workspace_path(path: str) -> bool:
     """Return True when *path* is /workspace or under it.
 
-    Fail-closed: non-strings, values with NUL/CR/LF, and lexically
-    escaping values (``/workspace/../etc``) return False.  The input is
-    normalised before the prefix check so ``..`` segments can never
-    smuggle an escape past a pure prefix test.
+    Fail-closed: values with NUL/CR/LF and lexically escaping values
+    (``/workspace/../etc``) return False.  The input is normalised before
+    the prefix check so ``..`` segments can never smuggle an escape past a
+    pure prefix test.
     """
-    if not isinstance(path, str):
-        return False
     if "\x00" in path or "\n" in path or "\r" in path:
         return False
     normalized = os.path.normpath(path)
     return normalized == "/workspace" or normalized.startswith("/workspace/")
 
 
-def normalize_relative_path(path: str) -> str:
+def normalize_relative_path(path: object) -> str:
     """Validate a repo-relative file path (no absolute, no ``..`` escape)."""
     if not isinstance(path, str) or not path:
         raise ValueError("path must be a non-empty string")
@@ -131,8 +117,6 @@ def normalize_relative_path(path: str) -> str:
 
 def validate_branch_name(name: str, *, field: str = "branch") -> str:
     """Validate a branch name fail-closed (no option injection)."""
-    if not isinstance(name, str):
-        raise ValueError(f"Invalid {field}: {name!r}")
     cleaned = name.strip()
     if not cleaned or cleaned in {".", ".."} or len(cleaned) > 255:
         raise ValueError(f"Invalid {field}: {name!r}")
@@ -165,8 +149,6 @@ def validate_remote_ref(value: str) -> str:
     The remote name is the first path segment; the branch part may itself
     be hierarchical (``origin/feat/x``).
     """
-    if not isinstance(value, str):
-        raise ValueError(f"Invalid remote_ref: {value!r}")
     cleaned = value.strip()
     if not cleaned or len(cleaned) > 255:
         raise ValueError(f"Invalid remote_ref: {value!r}")
@@ -199,15 +181,13 @@ def validate_stash_selector(value: str, *, field: str = "stash") -> str:
     suffixes, no paths.  A validated selector is safe as one argv element;
     callers must still separate it from options with ``--``.
     """
-    if not isinstance(value, str):
-        raise ValueError(f"Invalid {field}: {value!r}")
     cleaned = value.strip()
     if not _STASH_SELECTOR_RE.match(cleaned):
         raise ValueError(f"Invalid {field}: {value!r}")
     return cleaned
 
 
-def validate_optional_branch(value: Any, *, field: str = "branch") -> str | None:
+def validate_optional_branch(value: object, *, field: str = "branch") -> str | None:
     """Validate an optional branch filter (None allowed)."""
     if value is None:
         return None

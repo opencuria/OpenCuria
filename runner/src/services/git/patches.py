@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Iterator
+from dataclasses import dataclass
+
+from typing_extensions import NotRequired, TypedDict
 
 from .parsing import split_nul_fields
 from .protocol import (
@@ -12,20 +15,39 @@ from .protocol import (
 )
 
 
-def parse_diff_z(output: str) -> list[dict[str, Any]]:
-    """Parse the runner's combined ``--raw --numstat -z`` diff response.
+class DiffEntry(TypedDict):
+    """One changed file of a diff with statistics and an optional patch."""
 
-    Consume raw records before statistics, preserving paths that themselves
-    resemble metadata. An optional patch follows an extra NUL; commit details
-    omit it, while commit suggestions receive bounded per-file patches.
-    """
-    metadata, _, patch = output.partition("\x00\x00")
-    fields = split_nul_fields(metadata)
-    entries: dict[str, dict[str, Any]] = {}
+    old_path: str
+    new_path: str
+    status: str
+    additions: int
+    deletions: int
+    binary: bool
+    patch: NotRequired[str]
 
-    def entry_for(path: str) -> dict[str, Any]:
-        """Return the shared file entry for metadata, statistics and patch text."""
-        return entries.setdefault(
+
+def added_file_entry(path: str) -> DiffEntry:
+    """Return the statistics-free entry of an added file."""
+    return {
+        "old_path": path,
+        "new_path": path,
+        "status": "A",
+        "additions": 0,
+        "deletions": 0,
+        "binary": False,
+    }
+
+
+class _DiffEntries:
+    """File entries keyed by new path, shared by metadata, statistics, patches."""
+
+    def __init__(self) -> None:
+        self._entries: dict[str, DiffEntry] = {}
+
+    def entry(self, path: str) -> DiffEntry:
+        """Return the entry of *path*, created as a plain modification."""
+        return self._entries.setdefault(
             path,
             {
                 "old_path": path,
@@ -37,6 +59,13 @@ def parse_diff_z(output: str) -> list[dict[str, Any]]:
             },
         )
 
+    def sorted(self) -> list[DiffEntry]:
+        """Return the entries ordered by new path."""
+        return [self._entries[path] for path in sorted(self._entries)]
+
+
+def _apply_raw_records(fields: list[str], entries: _DiffEntries) -> int:
+    """Apply leading ``--raw`` records; return the index of the first stat."""
     index = 0
     while index < len(fields) and fields[index].startswith(":"):
         meta = fields[index][1:].split(" ")
@@ -51,15 +80,25 @@ def parse_diff_z(output: str) -> list[dict[str, Any]]:
                 break
             path = fields[index]
             index += 1
-        entry_for(path).update(status=status, old_path=old_path)
+        entry = entries.entry(path)
+        entry["status"] = status
+        entry["old_path"] = old_path
+    return index
 
+
+def _is_count(value: str) -> bool:
+    """Whether a numstat column is a count or ``-`` (binary)."""
+    return value == "-" or value.isdecimal()
+
+
+def _apply_numstat(fields: list[str], index: int, entries: _DiffEntries) -> None:
+    """Apply ``--numstat -z`` records starting at *index*."""
     while index < len(fields):
         record = fields[index].split("\t", 2)
         index += 1
         if len(record) != 3:
             continue
-        added, deleted, path = record
-        added, deleted = added.strip(), deleted.strip()
+        added, deleted, path = record[0].strip(), record[1].strip(), record[2]
         old_path = None
         if not path:
             # Rename/copy statistics carry two additional NUL-delimited paths.
@@ -69,25 +108,26 @@ def parse_diff_z(output: str) -> list[dict[str, Any]]:
             index += 2
             if not old_path:
                 continue
-        if not path or not all(
-            count == "-" or count.isdecimal() for count in (added, deleted)
-        ):
+        if not path or not (_is_count(added) and _is_count(deleted)):
             continue
-        entry = entry_for(path)
         binary = added == "-" or deleted == "-"
-        entry.update(
-            additions=0 if binary else int(added),
-            deletions=0 if binary else int(deleted),
-            binary=binary,
-        )
+        additions = 0 if binary else int(added)
+        deletions = 0 if binary else int(deleted)
+        entry = entries.entry(path)
+        entry["additions"] = additions
+        entry["deletions"] = deletions
+        entry["binary"] = binary
         if old_path and entry["old_path"] == path:
             entry["old_path"] = old_path
 
+
+def _attach_patches(patch: str, entries: _DiffEntries) -> None:
+    """Attach bounded per-file patch text within the response budget."""
     patches = split_patch_per_file(patch)
     with_patch = 0
     budget = GIT_MAX_DIFF_TOTAL_BYTES
     for path in sorted(patches):
-        entry = entry_for(path)
+        entry = entries.entry(path)
         if not patches[path] or with_patch >= GIT_MAX_DIFF_FILES_WITH_PATCH:
             continue
         text = _truncate_text(patches[path])
@@ -97,7 +137,21 @@ def parse_diff_z(output: str) -> list[dict[str, Any]]:
         entry["patch"] = text
         budget -= size
         with_patch += 1
-    return [entries[path] for path in sorted(entries)]
+
+
+def parse_diff_z(output: str) -> list[DiffEntry]:
+    """Parse the runner's combined ``--raw --numstat -z`` diff response.
+
+    Consume raw records before statistics, preserving paths that themselves
+    resemble metadata. An optional patch follows an extra NUL; commit details
+    omit it, while commit suggestions receive bounded per-file patches.
+    """
+    metadata, _, patch = output.partition("\x00\x00")
+    fields = split_nul_fields(metadata)
+    entries = _DiffEntries()
+    _apply_numstat(fields, _apply_raw_records(fields, entries), entries)
+    _attach_patches(patch, entries)
+    return entries.sorted()
 
 
 # --- unified patch parsing ----------------------------------------------------
@@ -118,7 +172,7 @@ _C_QUOTE_ESCAPES = {
 
 
 def _c_style_unquote(token: str) -> str:
-    """Unquote one C-style double-quoted path token, if quoted.
+    r"""Unquote one C-style double-quoted path token, if quoted.
 
     Plain tokens pass through unchanged.  Quoted octal escapes
     (``\\303\\244`` for non-ASCII bytes) decode via UTF-8; unknown
@@ -233,7 +287,7 @@ def split_patch_per_file(patch: str) -> dict[str, str]:
 
 
 def _extract_quoted_token(text: str) -> str | None:
-    """Return the first C-quoted token in *text*, if well-formed.
+    r"""Return the first C-quoted token in *text*, if well-formed.
 
     *text* must start with ``"``; the closing quote is located honouring
     ``\\`` escapes (``\\"`` does not close, ``\\\\`` skips both).  The
@@ -254,6 +308,16 @@ def _extract_quoted_token(text: str) -> str | None:
     return None
 
 
+def _marker_path(line: str) -> str | None:
+    """Return the raw path of one marker line (C-unquoted when quoted)."""
+    if line.startswith('"'):
+        token = _extract_quoted_token(line)
+        return None if token is None else _c_style_unquote(token)
+    if '"' in line:
+        return None
+    return line.split("\t", 1)[0] or None
+
+
 def _parse_marker_rest(rest: str) -> str | None:
     """Parse one ``---``/``+++`` remainder into a path or ``/dev/null``.
 
@@ -262,25 +326,11 @@ def _parse_marker_rest(rest: str) -> str | None:
     (timestamp separator).  The ``a/``/``b/`` prefix is stripped.
     Returns ``None`` when malformed.
     """
-    line = rest.rstrip("\r\n")
-    if not line:
-        return None
-    if line.startswith('"'):
-        token = _extract_quoted_token(line)
-        if token is None:
-            return None
-        path = _c_style_unquote(token)
-    else:
-        if '"' in line:
-            return None
-        path = line.split("\t", 1)[0]
-        if not path:
-            return None
-    if path == "/dev/null":
-        return "/dev/null"
+    path = _marker_path(rest.rstrip("\r\n"))
+    if path is None or path == "/dev/null":
+        return path
     if path.startswith(("a/", "b/")):
-        stripped = path[2:]
-        return stripped if stripped else None
+        return path[2:] or None
     return path
 
 
@@ -303,6 +353,31 @@ def _parse_rename_rest(rest: str) -> str | None:
     return line or None
 
 
+def _quoted_header_new_path(text: str) -> str | None:
+    """Return the new path of two self-parsed C-quoted header tokens."""
+    first = _extract_quoted_token(text)
+    remainder = text[len(first) :].lstrip(" \t") if first is not None else ""
+    second = _extract_quoted_token(remainder)
+    if first is None or second is None or remainder[len(second) :].strip():
+        return None
+    old = _c_style_unquote(first)
+    new = _c_style_unquote(second)
+    if not old.startswith("a/") or not new.startswith("b/"):
+        return None
+    return new[2:] or None
+
+
+def _plain_header_new_path(text: str) -> str | None:
+    """Return the new path of exactly two simple ``a/… b/…`` header tokens."""
+    parts = text.split(" ")
+    if '"' in text or "\t" in text or len(parts) != 2:
+        return None
+    old, new = parts
+    if not old.startswith("a/") or not new.startswith("b/"):
+        return None
+    return new[2:] if min(len(old), len(new)) > 2 else None
+
+
 def _fallback_from_diff_git_header(rest: str) -> str | None:
     """Safely parse a ``diff --git`` remainder into the new path.
 
@@ -314,88 +389,74 @@ def _fallback_from_diff_git_header(rest: str) -> str | None:
     if not text:
         return None
     if text.startswith('"'):
-        first = _extract_quoted_token(text)
-        if first is None:
+        return _quoted_header_new_path(text)
+    return _plain_header_new_path(text)
+
+
+def _pre_hunk_lines(section: list[str]) -> Iterator[str]:
+    """Yield the header lines of a section up to its first hunk."""
+    for line in section[1:]:
+        if line.startswith("@@ "):
+            return
+        yield line
+
+
+@dataclass
+class _Markers:
+    """The ``---``/``+++`` paths of one section before its first hunk."""
+
+    minus: str | None = None
+    plus: str | None = None
+    seen: bool = False
+    broken: bool = False
+
+    def path(self) -> str | None:
+        """Return the section's new path; any malformed marker drops it.
+
+        A half-valid pair must never reuse the surviving side.
+        """
+        if self.broken:
             return None
-        remainder = text[len(first) :].lstrip(" \t")
-        if not remainder.startswith('"'):
-            return None
-        second = _extract_quoted_token(remainder)
-        if second is None:
-            return None
-        if remainder[len(second) :].strip() != "":
-            return None
-        old = _c_style_unquote(first)
-        new = _c_style_unquote(second)
-        if not old.startswith("a/") or not new.startswith("b/"):
-            return None
-        return new[2:] or None
-    if '"' in text:
+        if self.plus is not None and self.plus != "/dev/null":
+            return self.plus
+        if self.plus == "/dev/null" and self.minus != "/dev/null":
+            return self.minus
         return None
-    parts = text.split(" ")
-    if len(parts) != 2:
-        return None
-    old, new = parts
-    if not old.startswith("a/") or not new.startswith("b/"):
-        return None
-    if len(old) <= 2 or len(new) <= 2:
-        return None
-    if "\t" in old or "\t" in new:
-        return None
-    return new[2:]
+
+
+def _scan_markers(section: list[str]) -> _Markers:
+    """Read the first ``---`` and ``+++`` marker of a section."""
+    markers = _Markers()
+    for line in _pre_hunk_lines(section):
+        prefix = line[:4]
+        if prefix not in {"--- ", "+++ "}:
+            continue
+        markers.seen = True
+        current = markers.minus if prefix == "--- " else markers.plus
+        if current is not None or markers.broken:
+            continue
+        parsed = _parse_marker_rest(line[4:])
+        if parsed is None:
+            markers.broken = True
+        elif prefix == "--- ":
+            markers.minus = parsed
+        else:
+            markers.plus = parsed
+    return markers
+
+
+_RENAME_PREFIXES = ("rename to ", "copy to ")
 
 
 def _resolve_section_path(header_rest: str, section: list[str]) -> str | None:
     """Resolve one ``diff --git`` section to its new path, if possible."""
-    minus_path: str | None = None
-    plus_path: str | None = None
-    plus_seen = False
-    minus_seen = False
-    marker_broken = False
-    for line in section[1:]:
-        if line.startswith("@@ "):
-            break
-        if line.startswith("--- "):
-            minus_seen = True
-            if minus_path is None and not marker_broken:
-                parsed = _parse_marker_rest(line[len("--- ") :])
-                if parsed is not None:
-                    minus_path = parsed
-                else:
-                    marker_broken = True
-        elif line.startswith("+++ "):
-            plus_seen = True
-            if plus_path is None and not marker_broken:
-                parsed = _parse_marker_rest(line[len("+++ ") :])
-                if parsed is not None:
-                    plus_path = parsed
-                else:
-                    marker_broken = True
-    if plus_seen or minus_seen:
-        # Markers present: any malformed marker drops the section —
-        # a half-valid pair must never reuse the surviving side.
-        if marker_broken:
-            return None
-        if plus_path is not None and plus_path != "/dev/null":
-            return plus_path
-        if plus_path == "/dev/null":
-            if minus_path is not None and minus_path != "/dev/null":
-                return minus_path
-            return None
-        if plus_path is None and minus_path is None:
-            pass  # malformed markers: try rename/header below
-        else:
-            return None
-    for line in section[1:]:
-        if line.startswith("@@ "):
-            break
-        if line.startswith("rename to "):
-            parsed = _parse_rename_rest(line[len("rename to ") :])
-            if parsed is not None:
-                return parsed
-        elif line.startswith("copy to "):
-            parsed = _parse_rename_rest(line[len("copy to ") :])
-            if parsed is not None:
-                return parsed
+    markers = _scan_markers(section)
+    if markers.seen:
+        return markers.path()
+    for line in _pre_hunk_lines(section):
+        prefix = next((p for p in _RENAME_PREFIXES if line.startswith(p)), None)
+        parsed = None if prefix is None else _parse_rename_rest(line[len(prefix) :])
+        if parsed is not None:
+            return parsed
     # Binary/mode sections without markers/rename: safe header fallback.
     return _fallback_from_diff_git_header(header_rest)

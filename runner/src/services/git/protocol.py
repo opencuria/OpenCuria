@@ -6,10 +6,17 @@ operations inside the workspace through argv lists, never shell strings.
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Iterable
+from typing import TypeAlias
 
 from src.runtime.diagnostics import WORKSPACE_UNREACHABLE
+from src.runtime.json_values import JsonObject
 from src.services.workspace_helpers import redact_credentials
+
+#: One Git RPC answer: ``ok`` plus operation-specific JSON keys.
+GitResult: TypeAlias = JsonObject
+#: Operation-specific arguments of one Git RPC (checked per operation).
+GitParams: TypeAlias = JsonObject
 
 # --- protocol limits ----------------------------------------------------------
 
@@ -87,7 +94,7 @@ GIT_OPERATIONS = (
 #: ``author_name``/``author_email`` are only ever injected server-side by
 #: the backend for ``commit`` (never accepted from an external Git client),
 #: so the runner allows them on ``commit`` only.
-GIT_ALLOWED_ARGS: dict[str, frozenset] = {
+GIT_ALLOWED_ARGS: dict[str, frozenset[str]] = {
     "list_repos": frozenset(),
     "repo_snapshot": frozenset(),
     "repo_history": frozenset({"history_limit", "history_skip", "branch"}),
@@ -134,7 +141,7 @@ GIT_ALLOWED_ARGS: dict[str, frozenset] = {
 }
 
 
-def check_git_args_allowed(operation: str, params: dict[str, Any]) -> None:
+def check_git_args_allowed(operation: str, params: Iterable[str]) -> None:
     """Reject unknown operation-specific arg keys fail-closed.
 
     Raises :class:`ValueError` (surfaced as structured ``invalid_argument``)
@@ -172,6 +179,10 @@ class GitError(Exception):
         self.stderr = stderr
 
 
+class GitArgumentError(ValueError):
+    """An operation argument of the wrong JSON type (``invalid_argument``)."""
+
+
 #: Git's advice when a checkout or merge would overwrite local changes.
 DIRTY_WORKTREE_MARKER = "commit your changes or stash them"
 
@@ -186,6 +197,16 @@ def dirty_worktree_error(exit_code: int | None, output: str) -> GitError:
     )
 
 
+def checkout_error(
+    exit_code: int, output: str, failure: str, *extra_markers: str
+) -> GitError:
+    """Map a refused ref move to dirty_worktree, anything else to *failure*."""
+    lowered = output.lower()
+    if DIRTY_WORKTREE_MARKER in lowered or any(m in lowered for m in extra_markers):
+        return dirty_worktree_error(exit_code, output)
+    return GitError("git_failed", failure, exit_code=exit_code, stderr=output)
+
+
 def redact_git_output(text: str) -> str:
     """Redact credential-looking material from git output/errors (bounded)."""
     redacted = redact_credentials(text)
@@ -195,7 +216,31 @@ def redact_git_output(text: str) -> str:
     return redacted
 
 
-def git_error_payload(exc: BaseException) -> dict[str, Any]:
+def git_failure(code: str, message: str) -> GitResult:
+    """Return a structured failure that carries no Git output."""
+    return {
+        "ok": False,
+        "code": code,
+        "message": message,
+        "stderr": "",
+        "exit_code": None,
+    }
+
+
+def _invalid_input_code(exc: ValueError | FileNotFoundError) -> str:
+    """Classify a rejected argument or path as invalid_argument or not_a_repo."""
+    msg = str(exc)
+    # Allow-list errors mention operation names (list_repos /
+    # repo_snapshot / repo_history contain "repo") but are always
+    # invalid_argument, never not_a_repo.
+    if msg.startswith(("Unknown argument", "Unknown git operation")):
+        return "invalid_argument"
+    if "epo" in msg or not isinstance(exc, ValueError):
+        return "not_a_repo"
+    return "invalid_argument"
+
+
+def git_error_payload(exc: BaseException) -> GitResult:
     """Convert a git failure into a JSON-serialisable error dict."""
     if isinstance(exc, GitError):
         return {
@@ -206,49 +251,17 @@ def git_error_payload(exc: BaseException) -> dict[str, Any]:
             "exit_code": exc.exit_code,
         }
     if isinstance(exc, (ValueError, FileNotFoundError)):
-        msg = str(exc)
-        # Allow-list errors mention operation names (list_repos /
-        # repo_snapshot / repo_history contain "repo") but are always
-        # invalid_argument, never not_a_repo.
-        if msg.startswith(("Unknown argument", "Unknown git operation")):
-            code = "invalid_argument"
-        else:
-            code = (
-                "not_a_repo"
-                if "epository" in msg or "epo" in msg
-                else (
-                    "invalid_argument" if isinstance(exc, ValueError) else "not_a_repo"
-                )
-            )
-        return {
-            "ok": False,
-            "code": code,
-            "message": str(exc),
-            "stderr": "",
-            "exit_code": None,
-        }
-    return {
-        "ok": False,
-        "code": "git_failed",
-        "message": f"{type(exc).__name__}: {exc}",
-        "stderr": "",
-        "exit_code": None,
-    }
+        return git_failure(_invalid_input_code(exc), str(exc))
+    return git_failure("git_failed", f"{type(exc).__name__}: {exc}")
 
 
-def git_unreachable_payload() -> dict[str, Any]:
+def git_unreachable_payload() -> GitResult:
     """Error dict for a guest transport failure (not a git failure).
 
     The runtime classifies the failure (e.g. an exhausted SSH session limit);
     the backend maps the code to a retryable "workspace unavailable" answer.
     """
-    return {
-        "ok": False,
-        "code": WORKSPACE_UNREACHABLE,
-        "message": "Workspace connection is unavailable",
-        "stderr": "",
-        "exit_code": None,
-    }
+    return git_failure(WORKSPACE_UNREACHABLE, "Workspace connection is unavailable")
 
 
 def git_timeout_for(operation: str) -> float:

@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
 
+from src.runtime.json_values import JsonObject, is_json_array, is_json_object
 from src.services.editor_protocol import EDITOR_GIT_SCRIPT, editor_command
 
+from .diffs import STATUS_ARGV
+from .executor import GitCall
 from .parsing import changes_from_status_v2
 from .protocol import (
     DIRTY_WORKTREE_MARKER,
-    GIT_READ_TIMEOUT_S,
+    GitArgumentError,
     GitError,
-    dirty_worktree_error,
+    GitParams,
+    GitResult,
+    checkout_error,
 )
 from .snapshots import GitSnapshots
 from .validation import (
@@ -24,134 +28,110 @@ from .validation import (
     validate_stash_selector,
 )
 
+_FILE_REVISION_RE = re.compile(r"[0-9a-fA-F]{4,64}\^?")
+_EXPECTED_REVISION_RE = re.compile(r"[0-9a-f]{64}|missing")
+#: Stash output that means the entry could not be applied cleanly.
+_STASH_CONFLICT_MARKERS = (
+    "conflict",
+    "could not restore",
+    DIRTY_WORKTREE_MARKER,
+    "overwritten by merge",
+    "needs merge",
+)
+
+
+def _file_content_arguments(params: GitParams, arguments: JsonObject) -> None:
+    """Validate the revision of a ``file_content`` read."""
+    revision = params.get("revision", "index")
+    if not isinstance(revision, str) or not (
+        revision in {"index", "head", "worktree"}
+        or _FILE_REVISION_RE.fullmatch(revision)
+    ):
+        raise ValueError("Invalid file revision")
+    arguments["revision"] = revision
+
+
+def _patch_arguments(
+    params: GitParams, arguments: JsonObject, operation: str, path: str
+) -> None:
+    """Validate the expected revisions and the hunks of a patch operation."""
+    revision_keys = ["expected_index_revision", "expected_worktree_revision"]
+    if operation == "unstage_patch":
+        arguments["old_path"] = normalize_relative_path(params.get("old_path", path))
+        revision_keys.append("expected_head_revision")
+    for key in revision_keys:
+        value = params.get(key)
+        if not isinstance(value, str) or not _EXPECTED_REVISION_RE.fullmatch(value):
+            raise ValueError(f"Invalid {key}")
+    if not isinstance(params.get("patch"), str):
+        raise GitArgumentError("patch must be unified diff hunks")
+
+
+def _require_paths(call: GitCall) -> list[str]:
+    """Extract and validate repo-relative paths from the call arguments."""
+    raw = call.params.get("paths", [])
+    items: object = [raw] if isinstance(raw, str) else raw
+    if not is_json_array(items) or not items:
+        raise ValueError(f"paths is required for operation {call.operation!r}")
+    paths = [normalize_relative_path(str(item)) for item in items]
+    if len(paths) > 256:
+        raise ValueError("Too many paths (max 256)")
+    return paths
+
 
 class GitWorktreeOps(GitSnapshots):
     """Mutate the index and working tree, returning a fresh snapshot."""
 
-    async def _git_op_editor(
-        self,
-        runtime,
-        instance_id,
-        repo_root,
-        env,
-        params,
-        timeout,
-        *,
-        operation: str,
-        **_: Any,
-    ) -> dict[str, Any]:
+    async def _git_op_editor(self, call: GitCall) -> GitResult:
         """Read complete Git text or apply a version-checked single-file patch."""
+        params, operation = call.params, call.operation
         path = normalize_relative_path(params.get("path", ""))
-        arguments = {**params, "path": path, "operation": operation}
+        arguments: JsonObject = {**params, "path": path, "operation": operation}
         if operation == "file_content":
-            revision = params.get("revision", "index")
-            if not isinstance(revision, str) or not (
-                revision in {"index", "head", "worktree"}
-                or re.fullmatch(r"[0-9a-fA-F]{4,64}\^?", revision)
-            ):
-                raise ValueError("Invalid file revision")
-            arguments["revision"] = revision
+            _file_content_arguments(params, arguments)
         else:
-            revision_keys = ["expected_index_revision", "expected_worktree_revision"]
-            if operation == "unstage_patch":
-                arguments["old_path"] = normalize_relative_path(
-                    params.get("old_path", path)
-                )
-                revision_keys.append("expected_head_revision")
-            for key in revision_keys:
-                value = params.get(key)
-                if not isinstance(value, str) or not re.fullmatch(
-                    r"[0-9a-f]{64}|missing", value
-                ):
-                    raise ValueError(f"Invalid {key}")
-            if not isinstance(params.get("patch"), str):
-                raise ValueError("patch must be unified diff hunks")
-        code, output = await self._git_exec(
-            runtime,
-            instance_id,
+            _patch_arguments(params, arguments, operation, path)
+        code, output = await self._git_run(
+            call.repo,
             editor_command(EDITOR_GIT_SCRIPT, arguments),
-            workdir=repo_root,
-            env=env,
-            timeout=timeout,
+            timeout=call.timeout,
         )
         if code:
             raise GitError("git_failed", "Editor Git operation failed")
-        result = json.loads(output)
+        result: object = json.loads(output)
+        if not is_json_object(result):
+            raise GitError("git_failed", "Editor Git operation failed")
         if result.get("ok") and operation != "file_content":
-            snapshot = await self._git_fresh_snapshot(
-                runtime, instance_id, repo_root, env
-            )
-            return self._git_mutation_result(snapshot, repo_path=repo_root)
-        return {**result, "repo_path": repo_root, "path": path}
+            return await self._git_mutated(call.repo)
+        return {**result, "repo_path": call.repo.root, "path": path}
 
-    @staticmethod
-    def _git_require_paths(params: dict[str, Any], operation: str) -> list[str]:
-        """Extract and validate repo-relative paths from *params*."""
-        raw = params.get("paths", [])
-        if isinstance(raw, str):
-            raw = [raw]
-        if not isinstance(raw, list) or not raw:
-            raise ValueError(f"paths is required for operation {operation!r}")
-        paths = [normalize_relative_path(str(item)) for item in raw]
-        if len(paths) > 256:
-            raise ValueError("Too many paths (max 256)")
-        return paths
-
-    async def _git_op_stage(
-        self, runtime, instance_id, repo_root, env, params, timeout, **_: Any
-    ) -> dict[str, Any]:
+    async def _git_op_stage(self, call: GitCall) -> GitResult:
         """Stage paths via ``git add -- <paths>``."""
-        paths = self._git_require_paths(params, "stage")
-        exit_code, output = await self._git_exec(
-            runtime,
-            instance_id,
+        paths = _require_paths(call)
+        await self._git_checked(
+            call.repo,
             ["git", "add", "--", *paths],
-            workdir=repo_root,
-            env=env,
-            timeout=timeout,
+            "git add failed",
+            timeout=call.timeout,
         )
-        if exit_code != 0:
-            raise GitError(
-                "git_failed",
-                "git add failed",
-                exit_code=exit_code,
-                stderr=output,
-            )
-        snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
-        return self._git_mutation_result(snapshot, repo_path=repo_root)
+        return await self._git_mutated(call.repo)
 
-    async def _git_op_unstage(
-        self, runtime, instance_id, repo_root, env, params, timeout, **_: Any
-    ) -> dict[str, Any]:
+    async def _git_op_unstage(self, call: GitCall) -> GitResult:
         """Unstage paths (unborn-safe via ``rm --cached`` fallback)."""
-        paths = self._git_require_paths(params, "unstage")
-        exit_code, output = await self._git_exec(
-            runtime,
-            instance_id,
-            ["git", "restore", "--staged", "--", *paths],
-            workdir=repo_root,
-            env=env,
-            timeout=timeout,
+        repo, timeout = call.repo, call.timeout
+        paths = _require_paths(call)
+        exit_code, output = await self._git_run(
+            repo, ["git", "restore", "--staged", "--", *paths], timeout=timeout
         )
         if exit_code != 0:
-            head_code, _ = await self._git_exec(
-                runtime,
-                instance_id,
-                ["git", "rev-parse", "--verify", "HEAD"],
-                workdir=repo_root,
-                env=env,
-                timeout=timeout,
+            head_code, _ = await self._git_run(
+                repo, ["git", "rev-parse", "--verify", "HEAD"], timeout=timeout
             )
             if head_code != 0:
                 # Detect an unborn repo by exit status, not Git-version- or
                 # locale-dependent restore diagnostics. Preserve worktree files.
-                exit_code, output = await self._git_exec(
-                    runtime,
-                    instance_id,
-                    ["git", "rm", "--cached", "-r", "--", *paths],
-                    workdir=repo_root,
-                    env=env,
-                    timeout=timeout,
+                exit_code, output = await self._git_run(
+                    repo, ["git", "rm", "--cached", "-r", "--", *paths], timeout=timeout
                 )
         if exit_code != 0:
             raise GitError(
@@ -160,36 +140,13 @@ class GitWorktreeOps(GitSnapshots):
                 exit_code=exit_code,
                 stderr=output,
             )
-        snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
-        return self._git_mutation_result(snapshot, repo_path=repo_root)
+        return await self._git_mutated(repo)
 
-    async def _git_op_discard(
-        self, runtime, instance_id, repo_root, env, params, timeout, **_: Any
-    ) -> dict[str, Any]:
+    async def _git_op_discard(self, call: GitCall) -> GitResult:
         """Discard worktree changes; untracked paths are cleaned exactly."""
-        paths = self._git_require_paths(params, "discard")
-        exit_code, status_out = await self._git_exec(
-            runtime,
-            instance_id,
-            [
-                "git",
-                "status",
-                "--porcelain=v2",
-                "--branch",
-                "--untracked-files=all",
-                "-z",
-            ],
-            workdir=repo_root,
-            env=env,
-            timeout=GIT_READ_TIMEOUT_S,
-        )
-        if exit_code != 0:
-            raise GitError(
-                "git_failed",
-                "git status failed",
-                exit_code=exit_code,
-                stderr=status_out,
-            )
+        repo, timeout = call.repo, call.timeout
+        paths = _require_paths(call)
+        status_out = await self._git_checked(repo, STATUS_ARGV, "git status failed")
         changes, _ = changes_from_status_v2(status_out)
         by_path = {item["path"]: item for item in changes}
         to_restore: list[str] = []
@@ -198,51 +155,52 @@ class GitWorktreeOps(GitSnapshots):
             state = by_path.get(rel)
             if state is None:
                 continue
-            if state.get("unstaged") == "untracked":
+            if state["unstaged"] == "untracked":
                 to_clean.append(rel)
             else:
                 to_restore.append(rel)
         if to_restore:
-            exit_code, output = await self._git_exec(
-                runtime,
-                instance_id,
+            await self._git_checked(
+                repo,
                 ["git", "restore", "--worktree", "--", *to_restore],
-                workdir=repo_root,
-                env=env,
+                "git discard failed",
                 timeout=timeout,
             )
-            if exit_code != 0:
-                raise GitError(
-                    "git_failed",
-                    "git discard failed",
-                    exit_code=exit_code,
-                    stderr=output,
-                )
         if to_clean:
             # One call for all untracked paths keeps "discard all" fast in VMs.
-            exit_code, output = await self._git_exec(
-                runtime,
-                instance_id,
+            await self._git_checked(
+                repo,
                 ["git", "clean", "-f", "--", *to_clean],
-                workdir=repo_root,
-                env=env,
+                "git clean failed",
                 timeout=timeout,
             )
-            if exit_code != 0:
-                raise GitError(
-                    "git_failed",
-                    "git clean failed",
-                    exit_code=exit_code,
-                    stderr=output,
-                )
-        snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
-        return self._git_mutation_result(snapshot, repo_path=repo_root)
+        return await self._git_mutated(repo)
 
     # -- commit ------------------------------------------------------------------
 
-    async def _git_op_commit(
-        self, runtime, instance_id, repo_root, env, params, timeout, **_: Any
-    ) -> dict[str, Any]:
+    async def _git_identity_fallback(self, call: GitCall) -> list[str]:
+        """Return ``-c`` argv for the identity fields the repo does not set.
+
+        An existing user.name/user.email repo value is respected as-is; only
+        the missing side is supplied from the backend fallback, validated
+        before ``-c`` argv use (no NUL/CR/LF, length-capped).
+        """
+        extra: list[str] = []
+        exit_code_n, _ = await self._git_run(
+            call.repo, ["git", "config", "--get", "user.name"]
+        )
+        exit_code_e, _ = await self._git_run(
+            call.repo, ["git", "config", "--get", "user.email"]
+        )
+        if exit_code_n != 0:
+            name = str(call.params.get("author_name", "") or "opencuria")
+            extra += ["-c", f"user.name={validate_author_name(name)}"]
+        if exit_code_e != 0:
+            email = str(call.params.get("author_email", "") or "opencuria@localhost")
+            extra += ["-c", f"user.email={validate_author_email(email)}"]
+        return extra
+
+    async def _git_op_commit(self, call: GitCall) -> GitResult:
         """Commit the index only; message passed as a single argv element.
 
         Git argv runs behind the fixed sourcing wrapper (persistent
@@ -251,43 +209,10 @@ class GitWorktreeOps(GitSnapshots):
         escaping), so ``-m <message>`` cannot inject flags or shell
         operators.  Plain ``message`` is the transport (argv-safe).
         """
-        text = str(params.get("message", "") or "")
+        text = str(call.params.get("message", "") or "")
         if not text.strip():
             raise ValueError("message is required for commit")
-        # Identity fallback per missing field only: an existing
-        # user.name/user.email repo value is respected as-is; only the
-        # missing side is supplied via ``-c`` from the backend fallback.
-        extra: list[str] = []
-        exit_code_n, _ = await self._git_exec(
-            runtime,
-            instance_id,
-            ["git", "config", "--get", "user.name"],
-            workdir=repo_root,
-            env=env,
-            timeout=GIT_READ_TIMEOUT_S,
-        )
-        exit_code_e, _ = await self._git_exec(
-            runtime,
-            instance_id,
-            ["git", "config", "--get", "user.email"],
-            workdir=repo_root,
-            env=env,
-            timeout=GIT_READ_TIMEOUT_S,
-        )
-        if exit_code_n != 0 or exit_code_e != 0:
-            # Backend-supplied fallback identity; only actually used
-            # fields are validated here before ``-c`` argv use (no
-            # NUL/CR/LF, length-capped).
-            if exit_code_n != 0:
-                author_name = validate_author_name(
-                    str(params.get("author_name", "") or "opencuria"),
-                )
-                extra += ["-c", f"user.name={author_name}"]
-            if exit_code_e != 0:
-                author_email = validate_author_email(
-                    str(params.get("author_email", "") or "opencuria@localhost"),
-                )
-                extra += ["-c", f"user.email={author_email}"]
+        extra = await self._git_identity_fallback(call)
         commit_argv = [
             "git",
             *extra,
@@ -297,13 +222,8 @@ class GitWorktreeOps(GitSnapshots):
             "-m",
             text,
         ]
-        exit_code, output = await self._git_exec(
-            runtime,
-            instance_id,
-            commit_argv,
-            workdir=repo_root,
-            env=env,
-            timeout=timeout,
+        exit_code, output = await self._git_run(
+            call.repo, commit_argv, timeout=call.timeout
         )
         if exit_code != 0:
             lowered = output.lower()
@@ -320,131 +240,67 @@ class GitWorktreeOps(GitSnapshots):
                 exit_code=exit_code,
                 stderr=output,
             )
-        snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
-        return self._git_mutation_result(snapshot, repo_path=repo_root)
+        return await self._git_mutated(call.repo)
 
-    async def _git_op_stash_apply(
-        self, runtime, instance_id, repo_root, env, params, timeout, **_: Any
-    ) -> dict[str, Any]:
+    async def _git_stash_restore(
+        self, call: GitCall, action: str, *conflict_markers: str
+    ) -> GitResult:
+        """Apply or pop a stash entry; conflicts answer with the snapshot."""
+        repo = call.repo
+        selector = validate_stash_selector(call.text("stash"))
+        exit_code, output = await self._git_run(
+            repo, ["git", "stash", action, "--", selector], timeout=call.timeout
+        )
+        snapshot = await self._git_fresh_snapshot(repo)
+        if exit_code == 0:
+            return self._git_mutation_result(snapshot, repo)
+        lowered = output.lower()
+        if any(marker in lowered for marker in conflict_markers):
+            return self._git_conflict_result(
+                snapshot,
+                repo,
+                f"Stash {action} conflict — resolve or restore the stash entry",
+                output=output,
+            )
+        raise GitError(
+            "git_failed",
+            f"git stash {action} failed",
+            exit_code=exit_code,
+            stderr=output,
+        )
+
+    async def _git_op_stash_apply(self, call: GitCall) -> GitResult:
         """Apply a stash entry without dropping it (conflicts surface)."""
-        selector = validate_stash_selector(str(params.get("stash", "")))
-        exit_code, output = await self._git_exec(
-            runtime,
-            instance_id,
-            ["git", "stash", "apply", "--", selector],
-            workdir=repo_root,
-            env=env,
-            timeout=timeout,
-        )
-        snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
-        if exit_code != 0:
-            lowered = output.lower()
-            if (
-                "conflict" in lowered
-                or "could not restore" in lowered
-                or DIRTY_WORKTREE_MARKER in lowered
-                or "overwritten by merge" in lowered
-                or "needs merge" in lowered
-            ):
-                return self._git_conflict_result(
-                    snapshot,
-                    repo_root,
-                    "Stash apply conflict — resolve or restore the stash entry",
-                    output=output,
-                )
-            raise GitError(
-                "git_failed",
-                "git stash apply failed",
-                exit_code=exit_code,
-                stderr=output,
-            )
-        return self._git_mutation_result(snapshot, repo_path=repo_root)
+        return await self._git_stash_restore(call, "apply", *_STASH_CONFLICT_MARKERS)
 
-    async def _git_op_stash_pop(
-        self, runtime, instance_id, repo_root, env, params, timeout, **_: Any
-    ) -> dict[str, Any]:
+    async def _git_op_stash_pop(self, call: GitCall) -> GitResult:
         """Apply a stash entry and drop it (conflicts surface, entry kept)."""
-        selector = validate_stash_selector(str(params.get("stash", "")))
-        exit_code, output = await self._git_exec(
-            runtime,
-            instance_id,
-            ["git", "stash", "pop", "--", selector],
-            workdir=repo_root,
-            env=env,
-            timeout=timeout,
+        return await self._git_stash_restore(
+            call, "pop", *_STASH_CONFLICT_MARKERS, "already exists, no checkout"
         )
-        snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
-        if exit_code != 0:
-            lowered = output.lower()
-            if (
-                "conflict" in lowered
-                or "could not restore" in lowered
-                or "already exists, no checkout" in lowered
-                or DIRTY_WORKTREE_MARKER in lowered
-                or "overwritten by merge" in lowered
-                or "needs merge" in lowered
-            ):
-                return self._git_conflict_result(
-                    snapshot,
-                    repo_root,
-                    "Stash pop conflict — resolve or restore the stash entry",
-                    output=output,
-                )
-            raise GitError(
-                "git_failed",
-                "git stash pop failed",
-                exit_code=exit_code,
-                stderr=output,
-            )
-        return self._git_mutation_result(snapshot, repo_path=repo_root)
 
-    async def _git_op_stash_drop(
-        self, runtime, instance_id, repo_root, env, params, timeout, **_: Any
-    ) -> dict[str, Any]:
+    async def _git_op_stash_drop(self, call: GitCall) -> GitResult:
         """Drop a stash entry (no worktree changes)."""
-        selector = validate_stash_selector(str(params.get("stash", "")))
-        exit_code, output = await self._git_exec(
-            runtime,
-            instance_id,
+        selector = validate_stash_selector(call.text("stash"))
+        await self._git_checked(
+            call.repo,
             ["git", "stash", "drop", "--", selector],
-            workdir=repo_root,
-            env=env,
-            timeout=timeout,
+            "git stash drop failed",
+            timeout=call.timeout,
         )
-        if exit_code != 0:
-            raise GitError(
-                "git_failed",
-                "git stash drop failed",
-                exit_code=exit_code,
-                stderr=output,
-            )
-        snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
-        return self._git_mutation_result(snapshot, repo_path=repo_root)
+        return await self._git_mutated(call.repo)
 
-    async def _git_op_stash_branch(
-        self, runtime, instance_id, repo_root, env, params, timeout, **_: Any
-    ) -> dict[str, Any]:
+    async def _git_op_stash_branch(self, call: GitCall) -> GitResult:
         """Create + checkout a branch from a stash, dropping the entry."""
-        selector = validate_stash_selector(str(params.get("stash", "")))
-        branch = validate_branch_name(str(params.get("branch", "")))
-        await self._git_require_new_branch(runtime, instance_id, repo_root, env, branch)
-        exit_code, output = await self._git_exec(
-            runtime,
-            instance_id,
+        repo = call.repo
+        selector = validate_stash_selector(call.text("stash"))
+        branch = validate_branch_name(call.text("branch"))
+        await self._git_require_new_branch(repo, branch)
+        exit_code, output = await self._git_run(
+            repo,
             ["git", "stash", "branch", "--", branch, selector],
-            workdir=repo_root,
-            env=env,
-            timeout=timeout,
+            timeout=call.timeout,
         )
         if exit_code != 0:
-            lowered = output.lower()
-            if DIRTY_WORKTREE_MARKER in lowered:
-                raise dirty_worktree_error(exit_code, output)
-            raise GitError(
-                "git_failed",
-                "git stash branch failed",
-                exit_code=exit_code,
-                stderr=output,
-            )
-        snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
-        return self._git_mutation_result(snapshot, repo_path=repo_root)
+            raise checkout_error(exit_code, output, "git stash branch failed")
+        return await self._git_mutated(repo)

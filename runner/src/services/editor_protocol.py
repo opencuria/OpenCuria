@@ -8,6 +8,7 @@ at the RPC boundary, so symlinks cannot turn editor operations into host reads.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 
 EDITOR_MAX_BYTES = 5 * 1024 * 1024
 
@@ -220,7 +221,7 @@ print(json.dumps(result))
 )
 
 
-def editor_command(script: str, args: dict) -> list[str]:
+def editor_command(script: str, args: Mapping[str, object]) -> list[str]:
     """Build argv while keeping every argument below the OS string limit."""
     payload = json.dumps(args, ensure_ascii=True)
     return [

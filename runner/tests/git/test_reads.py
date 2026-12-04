@@ -22,7 +22,7 @@ from src.services.git.commands import (
 )
 from src.services.git.protocol import FIELD_SEP, RECORD_SEP, GitError
 from tests.git.conftest import GitWorkspace
-from tests.support.git import commit_file, git, git_service, make_repo
+from tests.support.git import commit_file, git, git_service, guest_repo, make_repo
 
 MARKER = "a" * 32
 STATUS = "# branch.oid " + "b" * 40 + "\0# branch.head main\0"
@@ -382,13 +382,13 @@ async def test_snapshot_optional_read_failure_keeps_other_fields(
         (0, "refs/remotes/origin/main\n"),
     ]
     reads[failed_read] = (1, "optional failure")
-    service, _ = git_service(None)
+    service, _ = git_service()
     service._git_exec = AsyncMock(return_value=(0, _frame(reads)))
     service._git_merge_state = AsyncMock(return_value={})
 
     with _fixed_marker():
         snapshot = await service._git_repo_snapshot_no_log(
-            None, "i", "/workspace/r", {}
+            guest_repo(root="/workspace/r")
         )
 
     assert snapshot["current_branch"] == "main"
@@ -412,10 +412,10 @@ async def test_snapshot_optional_read_failure_keeps_other_fields(
 async def test_list_entry_keeps_optional_read_results(
     reads: list[tuple[int, str]], branch: str | None, head: str | None
 ) -> None:
-    service, _ = git_service(None)
+    service, _ = git_service()
     service._git_exec = AsyncMock(return_value=(0, _frame(reads)))
     with _fixed_marker():
-        entry = await service._git_list_entry(None, "i", "/workspace/repo", {})
+        entry = await service._git_list_entry(guest_repo())
     assert (entry["current_branch"], entry["head_hash"]) == (branch, head)
 
 
@@ -432,7 +432,7 @@ async def test_list_entry_keeps_optional_read_results(
 async def test_primary_read_errors_keep_code_and_diagnostics(
     reader: str, reads: list[tuple[int, str]], exit_code: int, code: str
 ) -> None:
-    service, _ = git_service(None)
+    service, _ = git_service()
     service._git_exec = AsyncMock(return_value=(0, _frame(reads)))
     read = (
         service._git_repo_snapshot_no_log
@@ -440,7 +440,7 @@ async def test_primary_read_errors_keep_code_and_diagnostics(
         else service._git_list_entry
     )
     with _fixed_marker(), pytest.raises(GitError) as error:
-        await read(None, "i", "/workspace/repo", {})
+        await read(guest_repo())
     assert (error.value.code, error.value.exit_code) == (code, exit_code)
     assert error.value.stderr == reads[[c for c, _ in reads].index(exit_code)][1]
     service._git_exec.assert_awaited_once()
@@ -448,16 +448,17 @@ async def test_primary_read_errors_keep_code_and_diagnostics(
 
 @pytest.mark.parametrize("reader", ["_git_repo_snapshot_no_log", "_git_list_entry"])
 async def test_batch_failures_are_structured_without_retry(reader: str) -> None:
-    runtime = SimpleNamespace(exec_command_wait=AsyncMock(side_effect=TimeoutError()))
+    runtime = AsyncMock()
+    runtime.exec_command_wait.side_effect = TimeoutError()
     service, _ = git_service(runtime)
     with pytest.raises(GitError) as error:
-        await getattr(service, reader)(runtime, "i", "/workspace/repo", {})
+        await getattr(service, reader)(guest_repo(runtime))
     assert error.value.code == "timeout"
     runtime.exec_command_wait.assert_awaited_once()
 
     service._git_exec = AsyncMock(return_value=(2, "shell failed"))
     with pytest.raises(GitError) as error:
-        await getattr(service, reader)(None, "i", "/workspace/repo", {})
+        await getattr(service, reader)(guest_repo())
     assert (error.value.code, error.value.exit_code) == ("git_failed", 2)
     assert error.value.stderr == "shell failed"
 
@@ -479,7 +480,7 @@ async def test_merge_state_markers_in_one_probe(
             path = ws.root / "repo" / ".git" / name
             path.mkdir() if name.startswith("rebase-") else path.touch()
 
-    state = await ws.service._git_merge_state(ws.runtime, "i", "/workspace/repo", {})
+    state = await ws.service._git_merge_state(guest_repo(ws.runtime))
 
     assert state == {
         "merging": markers[0],
@@ -499,10 +500,10 @@ async def test_merge_state_reads_the_worktree_gitdir_with_literal_paths(
     (ws.root / name / ".git" / "worktrees" / "linked" / "CHERRY_PICK_HEAD").touch()
 
     main_state = await ws.service._git_merge_state(
-        ws.runtime, "i", f"/workspace/{name}", {}
+        guest_repo(ws.runtime, f"/workspace/{name}")
     )
     linked_state = await ws.service._git_merge_state(
-        ws.runtime, "i", "/workspace/linked", {}
+        guest_repo(ws.runtime, "/workspace/linked")
     )
 
     assert main_state == {**NEUTRAL, "merging": True}
@@ -530,9 +531,7 @@ async def test_merge_state_is_neutral_for_unverified_or_failed_probes(
     runtime = AsyncMock()
     runtime.exec_command_wait.side_effect = responses
     service, _ = git_service(runtime)
-    assert (
-        await service._git_merge_state(runtime, "i", "/workspace/repo", {}) == NEUTRAL
-    )
+    assert await service._git_merge_state(guest_repo(runtime)) == NEUTRAL
     assert runtime.exec_command_wait.await_count == len(responses)
 
 
@@ -545,7 +544,7 @@ async def test_merge_state_timeout_and_cancellation_propagate(failure) -> None:
     service, _ = git_service(runtime)
     expected = GitError if failure is TimeoutError else asyncio.CancelledError
     with pytest.raises(expected) as error:
-        await service._git_merge_state(runtime, "i", "/workspace/repo", {})
+        await service._git_merge_state(guest_repo(runtime))
     if failure is TimeoutError:
         assert error.value.code == "timeout"
     assert runtime.exec_command_wait.await_count == 3

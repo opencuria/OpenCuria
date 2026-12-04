@@ -7,11 +7,20 @@ branch names, paths and messages are never shell-interpreted.
 from __future__ import annotations
 
 import contextlib
+from collections.abc import AsyncGenerator
 
-from src.runtime.base import PROBE_OUTPUT_LIMIT
+import structlog
+
+from src.runtime.base import PROBE_OUTPUT_LIMIT, RuntimeBackend
+from src.runtime.guest_paths import guest_temp_path
 from src.services.credentials import WORKSPACE_CREDENTIAL_ENV_FILE
 
 from .protocol import FIELD_SEP, RECORD_SEP, GitError
+
+logger = structlog.get_logger(__name__)
+
+#: Name prefix of the throwaway askpass scripts in the guest's /tmp.
+_ASKPASS_PREFIX = guest_temp_path("opencuria-git-askpass-")
 
 GIT_BASE_ENV: dict[str, str] = {
     # File paths originate in the explorer/status list, never pathspec queries.
@@ -104,7 +113,9 @@ GIT_ASKPASS_SCRIPT_BODY = (
 
 
 @contextlib.asynccontextmanager
-async def github_askpass_context(runtime, instance_id: str):
+async def github_askpass_context(
+    runtime: RuntimeBackend, instance_id: str
+) -> AsyncGenerator[str | None, None]:
     """Provide a throwaway ``GIT_ASKPASS`` script for the persistent PAT.
 
     The script lives in ``/tmp`` *inside the workspace* (outside
@@ -154,7 +165,7 @@ async def github_askpass_context(runtime, instance_id: str):
     create_cmd = [
         "sh",
         "-c",
-        "p=$(mktemp /tmp/opencuria-git-askpass-XXXXXX.sh) && "
+        f"p=$(mktemp {_ASKPASS_PREFIX}XXXXXX.sh) && "
         "printf '%s\\n' '#!/bin/sh' "
         + _shell_quote(GIT_ASKPASS_SCRIPT_BODY)
         + ' > "$p" && chmod 700 "$p" && echo "$p"',
@@ -166,7 +177,7 @@ async def github_askpass_context(runtime, instance_id: str):
         max_output=PROBE_OUTPUT_LIMIT,
     )
     created = output.strip().splitlines()[-1].strip() if output.strip() else ""
-    if exit_code != 0 or not created.startswith("/tmp/opencuria-git-askpass-"):
+    if exit_code != 0 or not created.startswith(_ASKPASS_PREFIX):
         # Auth degrades to plain non-interactive (fail with a clear error
         # instead of hanging on a prompt).
         yield None
@@ -174,13 +185,24 @@ async def github_askpass_context(runtime, instance_id: str):
     try:
         yield created
     finally:
-        with contextlib.suppress(Exception):
-            await runtime.exec_command_wait(
-                instance_id,
-                command=["rm", "-f", created],
-                workdir="/workspace",
-                max_output=PROBE_OUTPUT_LIMIT,
-            )
+        await _remove_askpass(runtime, instance_id, created)
+
+
+async def _remove_askpass(runtime: RuntimeBackend, instance_id: str, path: str) -> None:
+    """Remove the askpass script; a failure must not replace the Git result.
+
+    The script holds no secret (it reads ``GITHUB_TOKEN`` from its own
+    environment), so a leftover file is logged, never raised.
+    """
+    try:
+        await runtime.exec_command_wait(
+            instance_id,
+            command=["rm", "-f", path],
+            workdir="/workspace",
+            max_output=PROBE_OUTPUT_LIMIT,
+        )
+    except Exception:
+        logger.warning("git_askpass_cleanup_failed", exc_info=True)
 
 
 def _shell_quote(text: str) -> str:

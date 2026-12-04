@@ -67,18 +67,17 @@ def test_repo_and_relative_paths_stay_inside_workspace() -> None:
         ("/workspace/a\nb", False),
         ("/workspace/a\rb", False),
         ("", False),
-        (None, False),
         ("/workspacespoof", False),
         ("/workspace-link", False),
     ],
 )
-def test_is_workspace_path(path: str | None, inside: bool) -> None:
+def test_is_workspace_path(path: str, inside: bool) -> None:
     assert is_workspace_path(path) is inside
 
 
 def test_parse_single_path_output_rejects_ambiguous_output() -> None:
     assert parse_single_path_output("  /workspace/a/.git \n") == "/workspace/a/.git"
-    for bad in ("", "   \n", "/a\n/b\n", "/workspace/a\x00", "l1\r\nl2", 123):
+    for bad in ("", "   \n", "/a\n/b\n", "/workspace/a\x00", "l1\r\nl2"):
         assert parse_single_path_output(bad) is None
 
 

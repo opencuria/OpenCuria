@@ -4,13 +4,72 @@ from __future__ import annotations
 
 import contextlib
 import re
-from typing import Any
+from collections.abc import Iterator
+
+from typing_extensions import TypedDict
+
+from src.runtime.json_values import JsonObject
 
 from .protocol import FIELD_SEP, GIT_DISCOVERY_MAX_REPOS, RECORD_SEP
 from .validation import validate_stash_selector
 
 #: Exact ``--``-safe single-path working-tree file state.
 _CONFLICT_XY = frozenset({"DD", "AU", "UD", "UA", "DU", "AA", "UU"})
+
+
+class StatusBranch(TypedDict):
+    """The ``# branch.*`` headers of porcelain v2 status."""
+
+    oid: str | None
+    head: str | None
+    upstream: str | None
+    ahead: int
+    behind: int
+
+
+class StatusEntry(TypedDict):
+    """One changed path of porcelain v2 status with its XY codes."""
+
+    path: str
+    old_path: str | None
+    x: str
+    y: str
+    kind: str
+
+
+class ParsedStatus(TypedDict):
+    """Branch headers and path entries of one porcelain v2 status."""
+
+    branch: StatusBranch
+    entries: list[StatusEntry]
+
+
+class FileChange(TypedDict):
+    """Staged/unstaged state of one changed path."""
+
+    path: str
+    old_path: str | None
+    status: str
+    staged: str | None
+    unstaged: str | None
+    conflict: str | None
+
+
+class RefBranch(TypedDict):
+    """A local branch from ``for-each-ref`` with its upstream tracking."""
+
+    name: str
+    tip_hash: str
+    upstream: str | None
+    track: str
+    current: bool
+
+
+class RefRemote(TypedDict):
+    """A remote-tracking branch from ``for-each-ref``."""
+
+    name: str
+    tip_hash: str
 
 
 # --- porcelain v2 -z status parsing -------------------------------------------
@@ -24,7 +83,64 @@ def _split_nul(output: str) -> list[str]:
     return [entry for entry in output.split("\x00") if entry != ""]
 
 
-def parse_status_v2(output: str) -> dict[str, Any]:
+def _header_value(record: str, header: str, marker: str) -> str | None:
+    """Return a ``# branch.<header>`` value, ``None`` when empty or *marker*."""
+    value = record[len(header) :].strip()
+    return None if value in {marker, ""} else value
+
+
+def _apply_branch_header(branch: StatusBranch, record: str) -> None:
+    """Record one ``# branch.*`` header (unknown headers are ignored)."""
+    if record.startswith("# branch.oid "):
+        oid = _header_value(record, "# branch.oid ", "(initial)")
+        branch["oid"] = oid
+    elif record.startswith("# branch.head "):
+        branch["head"] = _header_value(record, "# branch.head ", "(detached)")
+    elif record.startswith("# branch.upstream "):
+        branch["upstream"] = record[len("# branch.upstream ") :].strip() or None
+    elif record.startswith("# branch.ab "):
+        ahead = behind = 0
+        for token in record[len("# branch.ab ") :].split():
+            if token.startswith("+"):
+                with contextlib.suppress(ValueError):
+                    ahead = int(token[1:])
+            elif token.startswith("-"):
+                with contextlib.suppress(ValueError):
+                    behind = int(token[1:])
+        branch["ahead"] = ahead
+        branch["behind"] = behind
+
+
+def _status_entry(
+    path: str, old_path: str | None, xy: str, kind: str, *, default: str = "."
+) -> StatusEntry:
+    """Build one status entry from its XY code (missing codes get *default*)."""
+    x = xy[0] if len(xy) > 0 else default
+    y = xy[1] if len(xy) > 1 else default
+    return {"path": path, "old_path": old_path, "x": x, "y": y, "kind": kind}
+
+
+def _single_path_entry(record: str) -> StatusEntry | None:
+    """Parse an ordinary, unmerged or untracked record (``None``: skip it)."""
+    if record.startswith("1 "):
+        # 1 <xy> <subm> <mH> <mI> <mW> <hH> <hI> <path>
+        parts = record.split(" ", 8)
+        if len(parts) < 9:
+            return None
+        return _status_entry(parts[8], None, parts[1], "ordinary")
+    if record.startswith("u "):
+        # u <xy> <subm> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>
+        parts = record.split(" ", 10)
+        if len(parts) < 11:
+            return None
+        return _status_entry(parts[-1], None, parts[1], "unmerged", default="U")
+    if record.startswith("? "):
+        return _status_entry(record[2:], None, "??", "untracked")
+    # Ignored paths ("! ") and unknown records are dropped.
+    return None
+
+
+def parse_status_v2(output: str) -> ParsedStatus:
     """Parse ``git status --porcelain=v2 --branch -z`` output.
 
     Returns ``{"branch": {...}, "entries": [...]}`` where each entry has
@@ -33,58 +149,18 @@ def parse_status_v2(output: str) -> dict[str, Any]:
     ``oid`` (``None`` when unborn), ``head`` (``None`` when detached),
     ``upstream`` and ``ahead``/``behind`` counts.
     """
-    branch: dict[str, Any] = {
+    branch: StatusBranch = {
         "oid": None,
         "head": None,
         "upstream": None,
         "ahead": 0,
         "behind": 0,
     }
-    entries: list[dict[str, Any]] = []
-    records = _split_nul(output)
-    index = 0
-    while index < len(records):
-        record = records[index]
-        index += 1
-        if not record:
-            continue
-        if record.startswith("# branch.oid "):
-            value = record[len("# branch.oid ") :].strip()
-            branch["oid"] = None if value in {"(initial)", ""} else value
-        elif record.startswith("# branch.head "):
-            value = record[len("# branch.head ") :].strip()
-            branch["head"] = None if value in {"(detached)", ""} else value
-        elif record.startswith("# branch.upstream "):
-            value = record[len("# branch.upstream ") :].strip()
-            branch["upstream"] = value or None
-        elif record.startswith("# branch.ab "):
-            ahead = behind = 0
-            for token in record[len("# branch.ab ") :].split():
-                if token.startswith("+"):
-                    with contextlib.suppress(ValueError):
-                        ahead = int(token[1:])
-                elif token.startswith("-"):
-                    with contextlib.suppress(ValueError):
-                        behind = int(token[1:])
-            branch["ahead"] = ahead
-            branch["behind"] = behind
-        elif record.startswith("1 "):
-            # 1 <xy> <subm> <mH> <mI> <mW> <hH> <hI> <path>
-            parts = record.split(" ", 8)
-            if len(parts) < 9:
-                continue
-            _, xy, _subm, _mh, _mi, _mw, _hh, _hi, path = parts
-            x = xy[0] if len(xy) > 0 else "."
-            y = xy[1] if len(xy) > 1 else "."
-            entries.append(
-                {
-                    "path": path,
-                    "old_path": None,
-                    "x": x,
-                    "y": y,
-                    "kind": "ordinary",
-                }
-            )
+    entries: list[StatusEntry] = []
+    records = iter(_split_nul(output))
+    for record in records:
+        if record.startswith("# branch."):
+            _apply_branch_header(branch, record)
         elif record.startswith("2 "):
             # 2 <xy> <subm> <mH> <mI> <mW> <hH> <hI> <X><score> <path>
             # followed by NUL + <origPath>.  Paths may contain spaces,
@@ -92,59 +168,36 @@ def parse_status_v2(output: str) -> dict[str, Any]:
             fields = record[2:].split(" ", 8)
             if len(fields) < 9:
                 continue
-            xy, _subm, _mh, _mi, _mw, _hh, _hi, _score, path = fields
-            old_path = records[index] if index < len(records) else path
-            index += 1
-            x = xy[0] if len(xy) > 0 else "."
-            y = xy[1] if len(xy) > 1 else "."
-            entries.append(
-                {
-                    "path": path,
-                    "old_path": old_path,
-                    "x": x,
-                    "y": y,
-                    "kind": "renamed"
-                    if x in {"R", "C"} or y in {"R", "C"}
-                    else "ordinary",
-                }
-            )
-        elif record.startswith("u "):
-            # u <xy> <subm> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>
-            parts = record.split(" ", 10)
-            if len(parts) < 11:
-                continue
-            _, xy = parts[0], parts[1]
-            path = parts[-1]
-            x = xy[0] if len(xy) > 0 else "U"
-            y = xy[1] if len(xy) > 1 else "U"
-            entries.append(
-                {"path": path, "old_path": None, "x": x, "y": y, "kind": "unmerged"}
-            )
-        elif record.startswith("? "):
-            entries.append(
-                {
-                    "path": record[2:],
-                    "old_path": None,
-                    "x": "?",
-                    "y": "?",
-                    "kind": "untracked",
-                }
-            )
-        elif record.startswith("! "):
-            # Ignored paths are intentionally dropped.
-            continue
+            xy, path = fields[0], fields[8]
+            entry = _status_entry(path, next(records, path), xy, "ordinary")
+            if {entry["x"], entry["y"]} & {"R", "C"}:
+                entry["kind"] = "renamed"
+            entries.append(entry)
+        else:
+            entry = _single_path_entry(record)
+            if entry is not None:
+                entries.append(entry)
     return {"branch": branch, "entries": entries}
 
 
-def _change_from_v2_entry(entry: dict[str, Any]) -> dict[str, Any]:
-    """Map one parsed v2 entry to staged/unstaged file state dicts."""
-    path: str = entry["path"]
-    old_path: str | None = entry.get("old_path")
-    x: str = entry.get("x", ".")
-    y: str = entry.get("y", ".")
-    kind: str = entry.get("kind", "ordinary")
-    xy = f"{x}{y}"
+#: Change kinds per side; codes not listed count as a modification ("M").
+_STAGED_KINDS = {"A": "A", "D": "D", "R": "R", "C": "C"}
+_UNSTAGED_KINDS = {"D": "D", "R": "R", "C": "C"}
+_UNCHANGED_CODES = frozenset({".", "?", "!"})
 
+
+def _side_kind(code: str, kinds: dict[str, str]) -> str | None:
+    """Return one side's change kind, ``None`` when that side is unchanged."""
+    if code in _UNCHANGED_CODES:
+        return None
+    return kinds.get(code, "M")
+
+
+def _change_from_v2_entry(entry: StatusEntry) -> FileChange:
+    """Map one parsed v2 entry to staged/unstaged file state dicts."""
+    path = entry["path"]
+    x, y, kind = entry["x"], entry["y"], entry["kind"]
+    xy = f"{x}{y}"
     if kind == "untracked":
         return {
             "path": path,
@@ -154,60 +207,30 @@ def _change_from_v2_entry(entry: dict[str, Any]) -> dict[str, Any]:
             "unstaged": "untracked",
             "conflict": None,
         }
-    if kind == "unmerged" or xy in _CONFLICT_XY or (x == "U" or y == "U"):
+    if kind == "unmerged" or xy in _CONFLICT_XY or "U" in (x, y):
+        conflict = xy if len(xy) == 2 else "UU"
         return {
             "path": path,
             "old_path": None,
             "status": "U",
             "staged": "U",
             "unstaged": "U",
-            "conflict": xy if len(xy) == 2 else "UU",
+            "conflict": conflict,
         }
-    staged: str | None = None
-    unstaged: str | None = None
-    # Staged side (index vs HEAD).
-    if x not in {".", "?", "!"}:
-        if x == "A":
-            staged = "A"
-        elif x == "D":
-            staged = "D"
-        elif x in {"R", "C"}:
-            staged = "R" if x == "R" else "C"
-        elif x == "M" or x == "T":
-            staged = "M"
-        else:
-            staged = "M"
-    # Unstaged side (worktree vs index).
-    if y not in {".", "?", "!"}:
-        if y == "D":
-            unstaged = "D"
-        elif y in {"R", "C"}:
-            unstaged = "R" if y == "R" else "C"
-        elif y == "M" or y == "T":
-            unstaged = "M"
-        else:
-            unstaged = "M"
-    if staged is None and unstaged is None:
-        return {
-            "path": path,
-            "old_path": old_path,
-            "status": "M",
-            "staged": None,
-            "unstaged": None,
-            "conflict": None,
-        }
-    status = staged or unstaged or "M"
+    staged = _side_kind(x, _STAGED_KINDS)
+    unstaged = _side_kind(y, _UNSTAGED_KINDS)
+    renamed_in_index = staged in {"R", "C"} or (staged is None and unstaged is None)
     return {
         "path": path,
-        "old_path": old_path if (staged in {"R", "C"}) else None,
-        "status": status,
+        "old_path": entry["old_path"] if renamed_in_index else None,
+        "status": staged or unstaged or "M",
         "staged": staged,
         "unstaged": unstaged,
         "conflict": None,
     }
 
 
-def changes_from_status_v2(output: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def changes_from_status_v2(output: str) -> tuple[list[FileChange], StatusBranch]:
     """Return ``(changes, branch)`` from porcelain v2 ``-z`` output.
 
     ``changes`` holds one dict per path with ``path``, ``old_path``,
@@ -216,7 +239,7 @@ def changes_from_status_v2(output: str) -> tuple[list[dict[str, Any]], dict[str,
     ``conflict`` (``UU``/``AA``/… or ``None``).
     """
     parsed = parse_status_v2(output)
-    changes: list[dict[str, Any]] = []
+    changes: list[FileChange] = []
     for entry in parsed["entries"]:
         mapped = _change_from_v2_entry(entry)
         if mapped["staged"] is not None or mapped["unstaged"] is not None:
@@ -228,16 +251,21 @@ def changes_from_status_v2(output: str) -> tuple[list[dict[str, Any]], dict[str,
 # --- log / refs parsing -------------------------------------------------------
 
 
-def parse_log_us_rs(output: str) -> list[dict[str, Any]]:
-    """Parse ``git log --format=...%x1f...%x1e`` record output."""
-    commits: list[dict[str, Any]] = []
-    for record in output.split(RECORD_SEP):
-        record = record.strip("\n")
+def _us_records(output: str, min_fields: int) -> Iterator[list[str]]:
+    """Yield the fields of each non-blank RS record with at least *min_fields*."""
+    for raw in output.split(RECORD_SEP):
+        record = raw.strip("\n")
         if not record.strip():
             continue
         fields = record.split(FIELD_SEP)
-        if len(fields) < 11:
-            continue
+        if len(fields) >= min_fields:
+            yield fields
+
+
+def parse_log_us_rs(output: str) -> list[JsonObject]:
+    """Parse ``git log --format=...%x1f...%x1e`` record output."""
+    commits: list[JsonObject] = []
+    for fields in _us_records(output, 11):
         (
             full,
             short,
@@ -272,93 +300,71 @@ def parse_log_us_rs(output: str) -> list[dict[str, Any]]:
     return commits
 
 
-def parse_stash_list(output: str) -> list[dict[str, Any]]:
+def _stash_entry(fields: list[str]) -> JsonObject | None:
+    """Build one stash entry; ``None`` for an invalid selector or hash."""
+    try:
+        selector = validate_stash_selector(fields[0].strip())
+    except ValueError:
+        return None
+    full = fields[1].strip()
+    if not full:
+        return None
+    parent_hashes = [p for p in fields[2].split() if p]
+    base_hash = parent_hashes[0] if parent_hashes else None
+    author_date = fields[5].strip()
+    return {
+        "selector": selector,
+        "hash": full,
+        "base_hash": base_hash,
+        "message": fields[9].strip(),
+        "author": fields[3].strip(),
+        "author_email": fields[4].strip(),
+        "timestamp": author_date,
+        "author_date": author_date,
+        "committer": fields[6].strip(),
+        "committer_email": fields[7].strip(),
+        "committer_date": fields[8].strip(),
+    }
+
+
+def parse_stash_list(output: str) -> list[JsonObject]:
     """Parse ``git stash list`` records formatted with the field separators.
 
     Each entry carries its selector (``stash@{n}``), the WIP commit hash and
     the base commit hash (first stash parent); the internal ``index on …`` /
     ``untracked files on …`` parents never become rows.
     """
-    stashes: list[dict[str, Any]] = []
-    for record in output.split(RECORD_SEP):
-        record = record.strip("\n")
-        if not record.strip():
-            continue
-        fields = record.split(FIELD_SEP)
-        if len(fields) < 10:
-            continue
-        selector_raw, full, parents = (
-            fields[0].strip(),
-            fields[1].strip(),
-            fields[2],
-        )
-        try:
-            selector = validate_stash_selector(selector_raw)
-        except ValueError:
-            continue
-        if not full:
-            continue
-        parent_hashes = [p for p in parents.split() if p]
-        author, author_email, author_date = (
-            fields[3].strip(),
-            fields[4].strip(),
-            fields[5].strip(),
-        )
-        committer, committer_email, committer_date = (
-            fields[6].strip(),
-            fields[7].strip(),
-            fields[8].strip(),
-        )
-        message = fields[9].strip()
-        stashes.append(
-            {
-                "selector": selector,
-                "hash": full,
-                "base_hash": parent_hashes[0] if parent_hashes else None,
-                "message": message,
-                "author": author,
-                "author_email": author_email,
-                "timestamp": author_date,
-                "author_date": author_date,
-                "committer": committer,
-                "committer_email": committer_email,
-                "committer_date": committer_date,
-            }
-        )
+    stashes: list[JsonObject] = []
+    for fields in _us_records(output, 10):
+        entry = _stash_entry(fields)
+        if entry is not None:
+            stashes.append(entry)
     return stashes
 
 
-def parse_for_each_ref(
-    output: str,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def parse_for_each_ref(output: str) -> tuple[list[RefBranch], list[RefRemote]]:
     """Parse ``git for-each-ref`` US-separated output into branches/remotes."""
-    branches: list[dict[str, Any]] = []
-    remotes: list[dict[str, Any]] = []
-    for record in output.split(RECORD_SEP):
-        record = record.strip("\n")
-        if not record.strip():
-            continue
-        fields = record.split(FIELD_SEP)
-        if len(fields) < 7:
-            continue
-        refname, short, obj, _objtype, upstream, track, head = fields[:7]
+    branches: list[RefBranch] = []
+    remotes: list[RefRemote] = []
+    for fields in _us_records(output, 7):
+        refname, short, tip_hash, _objtype, upstream, track, head = fields[:7]
         refname = refname.strip()
         short = short.strip()
-        obj = obj.strip()
-        if not refname or not obj:
+        tip_hash = tip_hash.strip()
+        if not refname or not tip_hash:
             continue
         if refname.startswith("refs/heads/"):
             branches.append(
                 {
                     "name": short,
-                    "tip_hash": obj,
+                    "tip_hash": tip_hash,
                     "upstream": upstream.strip() or None,
                     "track": track.strip() or "",
                     "current": head.strip() == "*",
                 }
             )
         elif refname.startswith("refs/remotes/"):
-            remotes.append({"name": short, "tip_hash": obj})
+            remotes.append({"name": short, "tip_hash": tip_hash})
     return branches, remotes
 
 

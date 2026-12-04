@@ -18,7 +18,7 @@ import pytest
 from src.services.git import executor as git_executor
 from src.services.git.protocol import GitError
 from tests.git.conftest import GitWorkspace
-from tests.support.git import git, git_service, make_repo
+from tests.support.git import git, git_service, guest_repo, make_repo
 
 COMBINED_PROBE = [
     "git",
@@ -165,7 +165,9 @@ async def test_malformed_metadata_probe_fails_closed(output: str) -> None:
     service, _ = git_service(runtime)
 
     with pytest.raises(GitError) as error:
-        await service._git_verify_repo_root(runtime, "i", "/workspace/repo", {})
+        await service._git_verify_repo_root(
+            guest_repo(runtime).guest, "/workspace/repo"
+        )
 
     assert error.value.code == "not_a_repo"
     assert runtime.exec_command_wait.await_count == 1
@@ -181,7 +183,9 @@ async def test_distinct_external_common_dir_is_unsafe() -> None:
     service, _ = git_service(runtime)
 
     with pytest.raises(GitError) as error:
-        await service._git_verify_repo_root(runtime, "i", "/workspace/repo", {})
+        await service._git_verify_repo_root(
+            guest_repo(runtime).guest, "/workspace/repo"
+        )
 
     assert error.value.code == "unsafe_repository"
     assert "/outside" not in str(error.value)
@@ -215,7 +219,9 @@ async def test_probe_failure_starts_no_follow_up_command(failure) -> None:
     service, _ = git_service(runtime)
 
     with pytest.raises(GitError if failure is TimeoutError else failure) as error:
-        await service._git_verify_repo_root(runtime, "i", "/workspace/repo", {})
+        await service._git_verify_repo_root(
+            guest_repo(runtime).guest, "/workspace/repo"
+        )
 
     if failure is TimeoutError:
         assert error.value.code == "timeout"
@@ -228,7 +234,9 @@ async def test_metadata_resolution_budget(ws: GitWorkspace) -> None:
     git(ws.root / "main", "worktree", "add", "-q", str(ws.root / "linked"))
 
     assert (
-        await ws.service._git_verify_repo_root(ws.runtime, "i", "/workspace/main", {})
+        await ws.service._git_verify_repo_root(
+            guest_repo(ws.runtime).guest, "/workspace/main"
+        )
         == "/workspace/main"
     )
     assert ws.argv_since(0) == [
@@ -237,7 +245,9 @@ async def test_metadata_resolution_budget(ws: GitWorkspace) -> None:
     ]
 
     ws.runtime.calls.clear()
-    await ws.service._git_verify_repo_root(ws.runtime, "i", "/workspace/linked", {})
+    await ws.service._git_verify_repo_root(
+        guest_repo(ws.runtime).guest, "/workspace/linked"
+    )
     assert [argv[2] for argv in ws.argv_since(0) if argv[0] == "realpath"] == [
         "/workspace/main/.git/worktrees/linked",
         "/workspace/main/.git",

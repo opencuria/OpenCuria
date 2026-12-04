@@ -8,9 +8,7 @@ from pathlib import Path
 import pytest
 
 from src.services.capture_fence import CaptureFence
-from src.services.git import diffs as git_diffs
 from src.services.git import executor as git_executor
-from src.services.git import snapshots as git_snapshots
 from src.services.git.protocol import GitError
 from tests.support.git import FakeGitRuntime, git_service, make_repo
 
@@ -167,8 +165,7 @@ async def test_terminated_batch_releases_tasks_slots_and_locks(
 ) -> None:
     runtime, _, operation = held
     if termination == "timeout":
-        for module in (git_diffs, git_executor, git_snapshots):
-            monkeypatch.setattr(module, "GIT_READ_TIMEOUT_S", 0.5)
+        monkeypatch.setattr(git_executor, "GIT_READ_TIMEOUT_S", 0.5)
     task = asyncio.create_task(operation())
     try:
         await asyncio.wait_for(runtime.four_active.wait(), 5)

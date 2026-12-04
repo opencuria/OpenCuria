@@ -14,11 +14,15 @@ import os
 import subprocess
 import uuid
 from pathlib import Path
-from typing import Any
+
+from typing_extensions import override
 
 from src.models import WorkspaceInfo
+from src.runtime.base import RuntimeBackend
 from src.services.git.commands import GIT_SOURCE_ENV_SCRIPT, git_exec_wrapper_argv
+from src.services.git.executor import GitGuest, GitRepo
 from src.services.git.service import GitService
+from tests.support.runtime import FakeRuntime
 
 GUEST_ROOT = "/workspace"
 _PATH_FLAGS = {"--show-toplevel", "--absolute-git-dir", "--git-common-dir", "--git-dir"}
@@ -78,28 +82,36 @@ def commit_file(repo: str | Path, name: str, content: str, message: str) -> str:
     return git(repo, "rev-parse", "HEAD").strip()
 
 
-def inner_argv(call: tuple) -> list[str]:
+def inner_argv(call: tuple[list[str], str | None, dict[str, str]]) -> list[str]:
     """Unwrap one recorded runtime call to its inner git argv (or argv)."""
     argv = call[0]
     return unwrap_git_exec_argv(argv) or argv
 
 
-def git_service(runtime: Any) -> tuple[GitService, uuid.UUID]:
+def git_service(runtime: RuntimeBackend | None = None) -> tuple[GitService, uuid.UUID]:
     """Build a Git service bound to one running workspace on *runtime*."""
     workspace_id = uuid.uuid4()
     info = WorkspaceInfo(
         workspace_id=workspace_id, instance_id="instance-1", status="running"
     )
-    return GitService(lambda _: info, lambda _: runtime), workspace_id
+    backend = runtime or FakeRuntime()
+    return GitService(lambda _: info, lambda _: backend), workspace_id
 
 
-class FakeGitRuntime:
+def guest_repo(
+    runtime: RuntimeBackend | None = None, root: str = "/workspace/repo"
+) -> GitRepo:
+    """Return a repository handle for calling Git service internals directly."""
+    return GitGuest(runtime or FakeRuntime(), "i", {}).repo(root)
+
+
+class FakeGitRuntime(FakeRuntime):
     """Emulate workspace git via local subprocesses (no network)."""
 
     def __init__(self, workspace_root: str | Path) -> None:
         # Probes compare realpaths, so the root must be canonical (macOS /var).
         self.workspace_root = os.path.realpath(workspace_root)
-        self.calls: list[tuple[list[str], str | None, dict]] = []
+        self.calls: list[tuple[list[str], str | None, dict[str, str]]] = []
         self.hold_release: asyncio.Event | None = None
         self.entered = 0
         self.max_entered = 0
@@ -137,6 +149,7 @@ class FakeGitRuntime:
                 dirnames[:] = []
         return "".join(hit + "\0" for hit in hits)
 
+    @override
     async def exec_command_wait(
         self,
         instance_id: str,

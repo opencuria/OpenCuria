@@ -4,27 +4,88 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from typing import Any
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
 from src.runtime.base import RuntimeBackend
 from src.runtime.fencing import live_interaction
+from src.runtime.json_values import JsonObject
 
 from .branches import GitBranchOps
 from .commands import build_git_env, github_askpass_context
 from .diffs import GitDiffs
-from .executor import _GIT_LIST_CONCURRENCY
+from .executor import GIT_LIST_CONCURRENCY, GitCall, GitGuest
 from .protocol import (
     GIT_OPERATIONS,
+    GitParams,
+    GitResult,
     check_git_args_allowed,
     git_error_payload,
+    git_failure,
     git_timeout_for,
     git_unreachable_payload,
 )
 from .worktree import GitWorktreeOps
 
+GitHandler = Callable[[GitCall], Awaitable[GitResult]]
+
+
+@dataclass(frozen=True)
+class _GitRequest:
+    """One Git RPC for a running workspace instance."""
+
+    workspace_id: uuid.UUID
+    instance_id: str
+    runtime: RuntimeBackend
+    operation: str
+    repo_path: str | None
+    params: GitParams
+
+
+def _check_pull_arguments(operation: str, params: GitParams) -> None:
+    """Reject a pull branch without a remote (mirrors backend/MCP/REST)."""
+    if operation == "pull" and params.get("branch") not in (None, ""):
+        remote = params.get("remote")
+        if remote is None or str(remote).strip() == "":
+            raise ValueError("remote is required when branch is set for pull")
+
 
 class GitService(GitDiffs, GitWorktreeOps, GitBranchOps):
     """Execute whitelisted Git operations inside workspace repositories."""
+
+    def _git_handlers(self) -> dict[str, GitHandler]:
+        """Return the handler of every repository operation."""
+        return {
+            "repo_snapshot": self._git_op_repo_snapshot,
+            "repo_history": self._git_op_repo_history,
+            "working_diff": self._git_op_working_diff,
+            "commit_details": self._git_op_commit_details,
+            "file_content": self._git_op_editor,
+            "stage_patch": self._git_op_editor,
+            "unstage_patch": self._git_op_editor,
+            "discard_patch": self._git_op_editor,
+            "stage": self._git_op_stage,
+            "unstage": self._git_op_unstage,
+            "discard": self._git_op_discard,
+            "commit": self._git_op_commit,
+            "fetch": self._git_op_fetch,
+            "pull": self._git_op_pull,
+            "push": self._git_op_push,
+            "sync": self._git_op_sync,
+            "checkout_branch": self._git_op_checkout_branch,
+            "checkout_commit": self._git_op_checkout_commit,
+            "checkout_remote_branch": self._git_op_checkout_remote_branch,
+            "create_branch": self._git_op_create_branch,
+            "rename_branch": self._git_op_rename_branch,
+            "delete_branch": self._git_op_delete_branch,
+            "merge_into_current": self._git_op_merge_into_current,
+            "merge_current_into": self._git_op_merge_current_into,
+            "merge_abort": self._git_op_merge_abort,
+            "stash_apply": self._git_op_stash_apply,
+            "stash_pop": self._git_op_stash_pop,
+            "stash_drop": self._git_op_stash_drop,
+            "stash_branch": self._git_op_stash_branch,
+        }
 
     @live_interaction
     async def execute_git_operation(
@@ -32,8 +93,8 @@ class GitService(GitDiffs, GitWorktreeOps, GitBranchOps):
         workspace_id: uuid.UUID,
         operation: str,
         repo_path: str | None = None,
-        args: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+        args: JsonObject | None = None,
+    ) -> GitResult:
         """Execute one whitelisted git operation inside a workspace.
 
         Single RPC entry point for productive git integration.  All repo
@@ -57,13 +118,9 @@ class GitService(GitDiffs, GitWorktreeOps, GitBranchOps):
         """
         params = dict(args or {})
         if operation not in GIT_OPERATIONS:
-            return {
-                "ok": False,
-                "code": "unknown_operation",
-                "message": f"Unknown git operation: {operation}",
-                "stderr": "",
-                "exit_code": None,
-            }
+            return git_failure(
+                "unknown_operation", f"Unknown git operation: {operation}"
+            )
         try:
             info = self._get_cached(workspace_id)
             runtime = self._get_runtime(workspace_id)
@@ -71,53 +128,65 @@ class GitService(GitDiffs, GitWorktreeOps, GitBranchOps):
                 raise RuntimeError("Workspace has no instance assigned")
         except (ValueError, RuntimeError) as exc:
             return git_error_payload(exc)
+        request = _GitRequest(
+            workspace_id, info.instance_id, runtime, operation, repo_path, params
+        )
+        return await self._git_guarded(
+            runtime,
+            self._execute_git_operation_inner(request),
+            git_timeout_for(operation) + 30.0,
+        )
 
-        timeout = git_timeout_for(operation)
+    @staticmethod
+    async def _git_guarded(
+        runtime: RuntimeBackend, body: Awaitable[GitResult], timeout: float
+    ) -> GitResult:
+        """Await *body* within *timeout*; every failure becomes a structured error.
+
+        The RPC contract answers each failure with a structured payload, so
+        this boundary maps any exception: a guest transport failure the
+        runtime classifies, a timeout, or anything else (``git_failed``).
+        """
         try:
-            outcome = await asyncio.wait_for(
-                self._execute_git_operation_inner(
-                    workspace_id,
-                    info.instance_id,
-                    runtime,
-                    operation,
-                    repo_path,
-                    params,
-                ),
-                timeout + 30.0,
-            )
-            if not isinstance(outcome, dict):
-                return {
-                    "ok": False,
-                    "code": "git_failed",
-                    "message": "Git operation returned no result",
-                    "stderr": "",
-                    "exit_code": None,
-                }
-            outcome.setdefault("ok", True)
-            return outcome
+            outcome = await asyncio.wait_for(body, timeout)
         except asyncio.TimeoutError:
-            return {
-                "ok": False,
-                "code": "timeout",
-                "message": "Git operation timed out",
-                "stderr": "",
-                "exit_code": None,
-            }
+            return git_failure("timeout", "Git operation timed out")
         except Exception as exc:  # noqa: BLE001 -- contract is structured errors
-            is_transport_failure = getattr(runtime, "is_transport_failure", None)
-            if is_transport_failure is not None and is_transport_failure(exc):
+            if runtime.is_transport_failure(exc):
                 return git_unreachable_payload()
             return git_error_payload(exc)
+        outcome.setdefault("ok", True)
+        return outcome
 
-    async def _execute_git_operation_inner(
-        self,
-        workspace_id: uuid.UUID,
-        instance_id: str,
-        runtime: RuntimeBackend,
-        operation: str,
-        repo_path: str | None,
-        params: dict[str, Any],
-    ) -> dict[str, Any]:
+    async def _git_list_repos(
+        self, workspace_id: uuid.UUID, guest: GitGuest
+    ) -> GitResult:
+        """List every repository under ``/workspace`` with its HEAD entry."""
+        repos = await self._git_discover_repos(guest)
+
+        async def read_entry(root: str) -> GitResult:
+            lock = await self._git_lock(workspace_id, root)
+            async with lock, self._git_list_slots:
+                return await self._git_list_entry(guest.repo(root))
+
+        entries: list[GitResult] = []
+        for start in range(0, len(repos), GIT_LIST_CONCURRENCY):
+            batch = await asyncio.gather(
+                *(
+                    read_entry(root)
+                    for root in repos[start : start + GIT_LIST_CONCURRENCY]
+                ),
+                return_exceptions=True,
+            )
+            # Preserve repository order and deterministic first-error
+            # selection, waiting for all reads before releasing context.
+            for entry in batch:
+                if isinstance(entry, BaseException):
+                    raise entry
+                entries.append(entry)
+        return {"ok": True, "repos": entries}
+
+    async def _execute_git_operation_inner(self, request: _GitRequest) -> GitResult:
         """Run the git operation body (locks + auth + dispatch).
 
         The Git RPC accepts no caller-provided env and no unknown
@@ -129,91 +198,27 @@ class GitService(GitDiffs, GitWorktreeOps, GitBranchOps):
         (sourced inside the workspace by the exec wrapper) and the
         throwaway askpass script derived from it.
         """
-        timeout = git_timeout_for(operation)
+        operation, params = request.operation, request.params
         # Defense-in-depth strict allow-list (mirrors the backend map).
         # Runs before any askpass probe or repo command.
         check_git_args_allowed(operation, params)
         # Pull contract: branch without remote is a strict reject before
-        # any askpass/repo work (mirrors backend/MCP/REST validation).
-        if operation == "pull" and params.get("branch") not in (None, ""):
-            remote = params.get("remote")
-            if remote is None or str(remote).strip() == "":
-                raise ValueError("remote is required when branch is set for pull")
+        # any askpass/repo work.
+        _check_pull_arguments(operation, params)
+        runtime, instance_id = request.runtime, request.instance_id
         async with github_askpass_context(runtime, instance_id) as askpass:
-            env = build_git_env(askpass_script=askpass)
-            if operation == "list_repos":
-                repos = await self._git_discover_repos(runtime, instance_id, env)
-
-                async def read_entry(root: str) -> dict[str, Any]:
-                    lock = await self._git_lock(workspace_id, root)
-                    async with lock, self._git_list_slots:
-                        return await self._git_list_entry(
-                            runtime, instance_id, root, env
-                        )
-
-                entries: list[dict[str, Any]] = []
-                for start in range(0, len(repos), _GIT_LIST_CONCURRENCY):
-                    batch = await asyncio.gather(
-                        *(
-                            read_entry(root)
-                            for root in repos[start : start + _GIT_LIST_CONCURRENCY]
-                        ),
-                        return_exceptions=True,
-                    )
-                    # Preserve repository order and deterministic first-error
-                    # selection, waiting for all reads before releasing context.
-                    for entry in batch:
-                        if isinstance(entry, BaseException):
-                            raise entry
-                        entries.append(entry)
-                return {"ok": True, "repos": entries}
-
-            # All other operations require an explicit repository root.
-            if not repo_path:
-                raise ValueError(f"repo_path is required for operation {operation!r}")
-            repo_root = await self._git_resolve_repo_root(
-                runtime, instance_id, repo_path, env
+            guest = GitGuest(
+                runtime, instance_id, build_git_env(askpass_script=askpass)
             )
-            lock = await self._git_lock(workspace_id, repo_root)
+            if operation == "list_repos":
+                return await self._git_list_repos(request.workspace_id, guest)
+            # All other operations require an explicit repository root.
+            if not request.repo_path:
+                raise ValueError(f"repo_path is required for operation {operation!r}")
+            repo = await self._git_resolve_repo_root(guest, request.repo_path)
+            lock = await self._git_lock(request.workspace_id, repo.root)
             async with lock:
-                handler = {
-                    "repo_snapshot": self._git_op_repo_snapshot,
-                    "repo_history": self._git_op_repo_history,
-                    "working_diff": self._git_op_working_diff,
-                    "commit_details": self._git_op_commit_details,
-                    "file_content": self._git_op_editor,
-                    "stage_patch": self._git_op_editor,
-                    "unstage_patch": self._git_op_editor,
-                    "discard_patch": self._git_op_editor,
-                    "stage": self._git_op_stage,
-                    "unstage": self._git_op_unstage,
-                    "discard": self._git_op_discard,
-                    "commit": self._git_op_commit,
-                    "fetch": self._git_op_fetch,
-                    "pull": self._git_op_pull,
-                    "push": self._git_op_push,
-                    "sync": self._git_op_sync,
-                    "checkout_branch": self._git_op_checkout_branch,
-                    "checkout_commit": self._git_op_checkout_commit,
-                    "checkout_remote_branch": self._git_op_checkout_remote_branch,
-                    "create_branch": self._git_op_create_branch,
-                    "rename_branch": self._git_op_rename_branch,
-                    "delete_branch": self._git_op_delete_branch,
-                    "merge_into_current": self._git_op_merge_into_current,
-                    "merge_current_into": self._git_op_merge_current_into,
-                    "merge_abort": self._git_op_merge_abort,
-                    "stash_apply": self._git_op_stash_apply,
-                    "stash_pop": self._git_op_stash_pop,
-                    "stash_drop": self._git_op_stash_drop,
-                    "stash_branch": self._git_op_stash_branch,
-                }[operation]
+                handler = self._git_handlers()[operation]
                 return await handler(
-                    runtime,
-                    instance_id,
-                    repo_root,
-                    env,
-                    params,
-                    timeout,
-                    workspace_id=workspace_id,
-                    operation=operation,
+                    GitCall(repo, operation, params, git_timeout_for(operation))
                 )
