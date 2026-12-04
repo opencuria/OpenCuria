@@ -23,14 +23,11 @@ const PAGE_SPRING = {
   overshootClamping: true,
 };
 export const FADE = { duration: 180 };
-export enum Drag {
-  None,
-  /** Moving, direction not yet known. */
-  Undecided,
-  Page,
-  Pan,
-  Dismiss,
-}
+/**
+ * What a drag does: nothing (yet), `undecided` while its direction is not
+ * known, turn the page, pan a zoomed picture or swipe the viewer away.
+ */
+export type Drag = "none" | "undecided" | "page" | "pan" | "dismiss";
 /** Furthest a picture of `content` points, scaled by `scale`, may move in `view`. */
 function panLimit(content: number, scale: number, view: number): number {
   "worklet";
@@ -78,264 +75,333 @@ export interface ViewerGestureValues {
   width: SharedValue<number>;
 }
 
+interface ViewerHandlers {
+  close: () => void;
+  settlePage: (position: number) => void;
+  tapped: (x: number, y: number) => void;
+  toggleChrome: () => void;
+}
+
+/** Brings the scale back into its range and the picture back on screen. */
+function settleZoom(values: ViewerGestureValues): void {
+  "worklet";
+  const { scale, offsetX, offsetY, contentWidth, contentHeight } = values;
+  const target = clamp(scale.get(), 1, MAX_SCALE);
+  const ratio = target / scale.get();
+  const limitX = panLimit(contentWidth.get(), target, values.width.get());
+  const limitY = panLimit(contentHeight.get(), target, values.height.get());
+  scale.set(withTiming(target, FADE));
+  offsetX.set(
+    withTiming(
+      target === 1 ? 0 : clamp(offsetX.get() * ratio, -limitX, limitX),
+      FADE,
+    ),
+  );
+  offsetY.set(
+    withTiming(
+      target === 1 ? 0 : clamp(offsetY.get() * ratio, -limitY, limitY),
+      FADE,
+    ),
+  );
+}
+
+function pinchGesture(values: ViewerGestureValues) {
+  const { pinching, rebase, scale, offsetX, offsetY, start, width, height } =
+    values;
+  return Gesture.Pinch()
+    .onStart((event) => {
+      "worklet";
+      pinching.set(true);
+      rebase.set(true);
+      cancelAnimation(scale);
+      cancelAnimation(offsetX);
+      cancelAnimation(offsetY);
+      start.set({
+        ...start.get(),
+        x: offsetX.get(),
+        y: offsetY.get(),
+        scale: scale.get(),
+        focalX: event.focalX - width.get() / 2,
+        focalY: event.focalY - height.get() / 2,
+      });
+    })
+    .onUpdate((event) => {
+      "worklet";
+      const origin = start.get();
+      const next = clamp(origin.scale * event.scale, 0.5, MAX_SCALE * 1.5);
+      const ratio = next / origin.scale;
+      // The point first pinched stays beneath the fingers as they move.
+      offsetX.set(
+        event.focalX - width.get() / 2 - (origin.focalX - origin.x) * ratio,
+      );
+      offsetY.set(
+        event.focalY - height.get() / 2 - (origin.focalY - origin.y) * ratio,
+      );
+      scale.set(next);
+    })
+    .onEnd(() => {
+      "worklet";
+      settleZoom(values);
+    })
+    .onFinalize(() => {
+      "worklet";
+      pinching.set(false);
+    });
+}
+
+interface PanMove {
+  translationX: number;
+  translationY: number;
+}
+
+/** A drag starts as a pan of a zoomed picture, or undecided. */
+function startDrag(values: ViewerGestureValues, event: PanMove): void {
+  "worklet";
+  const { drag, scale, offsetX, offsetY, start, pageX } = values;
+  values.rebase.set(false);
+  if (values.pinching.get()) drag.set("none");
+  else if (scale.get() > 1.01) {
+    drag.set("pan");
+    cancelAnimation(offsetX);
+    cancelAnimation(offsetY);
+  } else drag.set("undecided");
+  start.set({
+    ...start.get(),
+    page: pageX.get(),
+    x: offsetX.get() - event.translationX,
+    y: offsetY.get() - event.translationY,
+  });
+}
+
+/** After a pinch moved the picture, the pan continues from where it left it. */
+function rebaseDrag(values: ViewerGestureValues, event: PanMove): void {
+  "worklet";
+  const { rebase, scale, drag, start, offsetX, offsetY } = values;
+  if (!rebase.get()) return;
+  rebase.set(false);
+  if (scale.get() > 1.01) drag.set("pan");
+  start.set({
+    ...start.get(),
+    x: offsetX.get() - event.translationX,
+    y: offsetY.get() - event.translationY,
+  });
+}
+
+/** Android starts without movement; the first move picks the axis. */
+function decideDrag(values: ViewerGestureValues, event: PanMove): void {
+  "worklet";
+  const { drag, pageX, start } = values;
+  if (drag.get() !== "undecided") return;
+  const dx = Math.abs(event.translationX);
+  const dy = Math.abs(event.translationY);
+  if (dx < 2 && dy < 2) return;
+  drag.set(dx >= dy ? "page" : "dismiss");
+  // A vertical swipe leaves a settling page alone.
+  if (drag.get() === "page") {
+    cancelAnimation(pageX);
+    start.set({ ...start.get(), page: pageX.get() });
+  }
+}
+
+function moveDrag(values: ViewerGestureValues, event: PanMove): void {
+  "worklet";
+  const { drag, start, scale, width, height } = values;
+  const origin = start.get();
+  const mode = drag.get();
+  if (mode === "page") {
+    values.pageX.set(
+      resist(
+        origin.page + event.translationX,
+        -values.last.get() * width.get(),
+        0,
+      ),
+    );
+  } else if (mode === "pan") {
+    const limitX = panLimit(
+      values.contentWidth.get(),
+      scale.get(),
+      width.get(),
+    );
+    const limitY = panLimit(
+      values.contentHeight.get(),
+      scale.get(),
+      height.get(),
+    );
+    values.offsetX.set(resist(origin.x + event.translationX, -limitX, limitX));
+    values.offsetY.set(resist(origin.y + event.translationY, -limitY, limitY));
+  } else if (mode === "dismiss") {
+    values.dismissY.set(event.translationY);
+  }
+}
+
+interface PanEnd {
+  velocityX: number;
+  velocityY: number;
+}
+
+/** A fling or a long enough drag turns the page; the pager springs there. */
+function endPage(
+  values: ViewerGestureValues,
+  event: PanEnd,
+  settlePage: (position: number) => void,
+): void {
+  "worklet";
+  const { current, pageX, width, last } = values;
+  const from = current.get();
+  const moved = pageX.get() + from * width.get();
+  let target = from;
+  if (Math.abs(event.velocityX) > FLING_VELOCITY)
+    target = event.velocityX < 0 ? from + 1 : from - 1;
+  else if (Math.abs(moved) > width.get() * PAGE_DISTANCE)
+    target = moved < 0 ? from + 1 : from - 1;
+  target = clamp(target, 0, last.get());
+  pageX.set(
+    withSpring(-target * width.get(), {
+      ...PAGE_SPRING,
+      velocity: event.velocityX,
+    }),
+  );
+  if (target !== from) {
+    current.set(target);
+    runOnJS(settlePage)(target);
+  }
+}
+
+/** A zoomed picture glides on and stops at its edges. */
+function endPan(values: ViewerGestureValues, event: PanEnd): void {
+  "worklet";
+  const { scale, width, height } = values;
+  const limitX = panLimit(values.contentWidth.get(), scale.get(), width.get());
+  const limitY = panLimit(
+    values.contentHeight.get(),
+    scale.get(),
+    height.get(),
+  );
+  values.offsetX.set(
+    withDecay({
+      velocity: event.velocityX,
+      clamp: [-limitX, limitX],
+      rubberBandEffect: true,
+    }),
+  );
+  values.offsetY.set(
+    withDecay({
+      velocity: event.velocityY,
+      clamp: [-limitY, limitY],
+      rubberBandEffect: true,
+    }),
+  );
+}
+
+/** Far or fast enough, the picture flies away and the viewer closes. */
+function endDismiss(
+  values: ViewerGestureValues,
+  event: PanEnd,
+  close: () => void,
+): void {
+  "worklet";
+  const { dismissY, fade, height } = values;
+  const fast = Math.abs(event.velocityY) > DISMISS_VELOCITY;
+  if (!fast && Math.abs(dismissY.get()) <= DISMISS_DISTANCE) {
+    dismissY.set(withSpring(0, PAGE_SPRING));
+    return;
+  }
+  const direction = (fast ? event.velocityY : dismissY.get()) < 0 ? -1 : 1;
+  fade.set(withTiming(0, FADE));
+  dismissY.set(
+    withTiming(direction * height.get(), FADE, () => {
+      runOnJS(close)();
+    }),
+  );
+}
+
+function panGesture(values: ViewerGestureValues, handlers: ViewerHandlers) {
+  return Gesture.Pan()
+    .withTestId("image-preview-pan")
+    .minDistance(8)
+    .averageTouches(true)
+    .onStart((event) => {
+      "worklet";
+      startDrag(values, event);
+    })
+    .onUpdate((event) => {
+      "worklet";
+      if (values.pinching.get()) return;
+      rebaseDrag(values, event);
+      decideDrag(values, event);
+      moveDrag(values, event);
+    })
+    .onEnd((event) => {
+      "worklet";
+      const mode = values.drag.get();
+      if (mode === "page") endPage(values, event, handlers.settlePage);
+      else if (mode === "pan") endPan(values, event);
+      else if (mode === "dismiss") endDismiss(values, event, handlers.close);
+      values.drag.set("none");
+    });
+}
+
+/** Zooms into the tapped point, keeping the picture on screen; or back out. */
+function doubleTapGesture(values: ViewerGestureValues) {
+  const { scale, offsetX, offsetY, width, height } = values;
+  return Gesture.Tap()
+    .numberOfTaps(2)
+    .maxDuration(250)
+    .onEnd((event, success) => {
+      "worklet";
+      if (!success) return;
+      if (scale.get() > 1.01) {
+        scale.set(withTiming(1, FADE));
+        offsetX.set(withTiming(0, FADE));
+        offsetY.set(withTiming(0, FADE));
+        return;
+      }
+      const focusX = event.x - width.get() / 2;
+      const focusY = event.y - height.get() / 2;
+      const limitX = panLimit(
+        values.contentWidth.get(),
+        DOUBLE_TAP_SCALE,
+        width.get(),
+      );
+      const limitY = panLimit(
+        values.contentHeight.get(),
+        DOUBLE_TAP_SCALE,
+        height.get(),
+      );
+      scale.set(withTiming(DOUBLE_TAP_SCALE, FADE));
+      offsetX.set(
+        withTiming(
+          clamp(focusX * (1 - DOUBLE_TAP_SCALE), -limitX, limitX),
+          FADE,
+        ),
+      );
+      offsetY.set(
+        withTiming(
+          clamp(focusY * (1 - DOUBLE_TAP_SCALE), -limitY, limitY),
+          FADE,
+        ),
+      );
+    });
+}
+
 /**
  * The viewer's gesture: pinch and pan (page, pan a zoomed picture or swipe
  * away), double tap to zoom and single tap to toggle the bars.
  */
 export function createViewerGesture(
   values: ViewerGestureValues,
-  {
-    close,
-    settlePage,
-    tapped,
-    toggleChrome,
-  }: {
-    close: () => void;
-    settlePage: (position: number) => void;
-    tapped: (x: number, y: number) => void;
-    toggleChrome: () => void;
-  },
+  handlers: ViewerHandlers,
 ) {
-  const {
-    contentHeight,
-    contentWidth,
-    current,
-    dismissY,
-    drag,
-    fade,
-    height,
-    last,
-    offsetX,
-    offsetY,
-    pageX,
-    pinching,
-    rebase,
-    scale,
-    start,
-    width,
-  } = values;
-  const settleZoom = () => {
-    "worklet";
-    const target = clamp(scale.value, 1, MAX_SCALE);
-    const ratio = target / scale.value;
-    const limitX = panLimit(contentWidth.value, target, width.value);
-    const limitY = panLimit(contentHeight.value, target, height.value);
-    scale.value = withTiming(target, FADE);
-    offsetX.value = withTiming(
-      target === 1 ? 0 : clamp(offsetX.value * ratio, -limitX, limitX),
-      FADE,
-    );
-    offsetY.value = withTiming(
-      target === 1 ? 0 : clamp(offsetY.value * ratio, -limitY, limitY),
-      FADE,
-    );
-  };
-  const pinch = Gesture.Pinch()
-    .onStart((event) => {
-      "worklet";
-      pinching.value = true;
-      rebase.value = true;
-      cancelAnimation(scale);
-      cancelAnimation(offsetX);
-      cancelAnimation(offsetY);
-      start.value = {
-        ...start.value,
-        x: offsetX.value,
-        y: offsetY.value,
-        scale: scale.value,
-        focalX: event.focalX - width.value / 2,
-        focalY: event.focalY - height.value / 2,
-      };
-    })
-    .onUpdate((event) => {
-      "worklet";
-      const origin = start.value;
-      const next = clamp(origin.scale * event.scale, 0.5, MAX_SCALE * 1.5);
-      const ratio = next / origin.scale;
-      // The point first pinched stays beneath the fingers as they move.
-      offsetX.value =
-        event.focalX - width.value / 2 - (origin.focalX - origin.x) * ratio;
-      offsetY.value =
-        event.focalY - height.value / 2 - (origin.focalY - origin.y) * ratio;
-      scale.value = next;
-    })
-    .onEnd(() => {
-      "worklet";
-      settleZoom();
-    })
-    .onFinalize(() => {
-      "worklet";
-      pinching.value = false;
-    });
-
-  const pan = Gesture.Pan()
-    .withTestId("image-preview-pan")
-    .minDistance(8)
-    .averageTouches(true)
-    .onStart((event) => {
-      "worklet";
-      rebase.value = false;
-      if (pinching.value) drag.value = Drag.None;
-      else if (scale.value > 1.01) {
-        drag.value = Drag.Pan;
-        cancelAnimation(offsetX);
-        cancelAnimation(offsetY);
-      } else drag.value = Drag.Undecided;
-      start.value = {
-        ...start.value,
-        page: pageX.value,
-        x: offsetX.value - event.translationX,
-        y: offsetY.value - event.translationY,
-      };
-    })
-    .onUpdate((event) => {
-      "worklet";
-      if (pinching.value) return;
-      if (rebase.value) {
-        // A pinch moved the picture; continue from where it left it.
-        rebase.value = false;
-        if (scale.value > 1.01) drag.value = Drag.Pan;
-        start.value = {
-          ...start.value,
-          x: offsetX.value - event.translationX,
-          y: offsetY.value - event.translationY,
-        };
-      }
-      if (drag.value === Drag.Undecided) {
-        // Android starts without movement; the first move picks the axis.
-        const dx = Math.abs(event.translationX);
-        const dy = Math.abs(event.translationY);
-        if (dx < 2 && dy < 2) return;
-        drag.value = dx >= dy ? Drag.Page : Drag.Dismiss;
-        // A vertical swipe leaves a settling page alone.
-        if (drag.value === Drag.Page) {
-          cancelAnimation(pageX);
-          start.value = { ...start.value, page: pageX.value };
-        }
-      }
-      if (drag.value === Drag.Page) {
-        pageX.value = resist(
-          start.value.page + event.translationX,
-          -last.value * width.value,
-          0,
-        );
-      } else if (drag.value === Drag.Pan) {
-        const limitX = panLimit(contentWidth.value, scale.value, width.value);
-        const limitY = panLimit(contentHeight.value, scale.value, height.value);
-        offsetX.value = resist(
-          start.value.x + event.translationX,
-          -limitX,
-          limitX,
-        );
-        offsetY.value = resist(
-          start.value.y + event.translationY,
-          -limitY,
-          limitY,
-        );
-      } else if (drag.value === Drag.Dismiss) {
-        dismissY.value = event.translationY;
-      }
-    })
-    .onEnd((event) => {
-      "worklet";
-      if (drag.value === Drag.Page) {
-        const from = current.value;
-        const moved = pageX.value + from * width.value;
-        let target = from;
-        if (Math.abs(event.velocityX) > FLING_VELOCITY)
-          target = event.velocityX < 0 ? from + 1 : from - 1;
-        else if (Math.abs(moved) > width.value * PAGE_DISTANCE)
-          target = moved < 0 ? from + 1 : from - 1;
-        target = clamp(target, 0, last.value);
-        pageX.value = withSpring(-target * width.value, {
-          ...PAGE_SPRING,
-          velocity: event.velocityX,
-        });
-        if (target !== from) {
-          current.value = target;
-          runOnJS(settlePage)(target);
-        }
-      } else if (drag.value === Drag.Pan) {
-        const limitX = panLimit(contentWidth.value, scale.value, width.value);
-        const limitY = panLimit(contentHeight.value, scale.value, height.value);
-        offsetX.value = withDecay({
-          velocity: event.velocityX,
-          clamp: [-limitX, limitX],
-          rubberBandEffect: true,
-        });
-        offsetY.value = withDecay({
-          velocity: event.velocityY,
-          clamp: [-limitY, limitY],
-          rubberBandEffect: true,
-        });
-      } else if (drag.value === Drag.Dismiss) {
-        const away =
-          Math.abs(dismissY.value) > DISMISS_DISTANCE ||
-          Math.abs(event.velocityY) > DISMISS_VELOCITY;
-        if (away) {
-          const direction =
-            (Math.abs(event.velocityY) > DISMISS_VELOCITY
-              ? event.velocityY
-              : dismissY.value) < 0
-              ? -1
-              : 1;
-          fade.value = withTiming(0, FADE);
-          dismissY.value = withTiming(direction * height.value, FADE, () => {
-            runOnJS(close)();
-          });
-        } else {
-          dismissY.value = withSpring(0, PAGE_SPRING);
-        }
-      }
-      drag.value = Drag.None;
-    });
-
-  const doubleTap = Gesture.Tap()
-    .numberOfTaps(2)
-    .maxDuration(250)
-    .onEnd((event, success) => {
-      "worklet";
-      if (!success) return;
-      if (scale.value > 1.01) {
-        scale.value = withTiming(1, FADE);
-        offsetX.value = withTiming(0, FADE);
-        offsetY.value = withTiming(0, FADE);
-        return;
-      }
-      // Zoom into the tapped point, keeping the picture on screen.
-      const focusX = event.x - width.value / 2;
-      const focusY = event.y - height.value / 2;
-      const limitX = panLimit(
-        contentWidth.value,
-        DOUBLE_TAP_SCALE,
-        width.value,
-      );
-      const limitY = panLimit(
-        contentHeight.value,
-        DOUBLE_TAP_SCALE,
-        height.value,
-      );
-      scale.value = withTiming(DOUBLE_TAP_SCALE, FADE);
-      offsetX.value = withTiming(
-        clamp(focusX * (1 - DOUBLE_TAP_SCALE), -limitX, limitX),
-        FADE,
-      );
-      offsetY.value = withTiming(
-        clamp(focusY * (1 - DOUBLE_TAP_SCALE), -limitY, limitY),
-        FADE,
-      );
-    });
   const singleTap = Gesture.Tap()
     .withTestId("image-preview-tap")
     .onEnd((event, success) => {
       "worklet";
       if (!success) return;
-      runOnJS(toggleChrome)();
-      runOnJS(tapped)(event.x, event.y);
+      runOnJS(handlers.toggleChrome)();
+      runOnJS(handlers.tapped)(event.x, event.y);
     });
-
   return Gesture.Race(
-    Gesture.Simultaneous(pinch, pan),
-    Gesture.Exclusive(doubleTap, singleTap),
+    Gesture.Simultaneous(pinchGesture(values), panGesture(values, handlers)),
+    Gesture.Exclusive(doubleTapGesture(values), singleTap),
   );
 }

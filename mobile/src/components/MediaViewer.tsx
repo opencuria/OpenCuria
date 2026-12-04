@@ -1,64 +1,50 @@
 import React, {
   createContext,
   useCallback,
-  useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import {
-  Alert,
   Modal,
-  Platform,
-  Share,
   StyleSheet,
   View,
   useWindowDimensions,
   type LayoutChangeEvent,
 } from "react-native";
-import * as Sharing from "expo-sharing";
 import { StatusBar } from "expo-status-bar";
 import {
   GestureDetector,
   GestureHandlerRootView,
 } from "react-native-gesture-handler";
 import Animated, {
-  cancelAnimation,
   interpolateColor,
-  useAnimatedReaction,
   useAnimatedStyle,
-  useSharedValue,
-  withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { runOnJS } from "react-native-worklets";
-import {
-  containedRect,
-  imagePixel,
-  visibleImageRegion,
-  zoomedRect,
-  type Rect,
-} from "@opencuria/chat-core/visualRecording";
-import type { VisualSurfaceSpec } from "@opencuria/chat-core/visualRecorder";
-import { useRecordingSurface } from "../voice/useRecordingSurface";
 import { usePointMode } from "../voice/voiceRecording";
 import { MediaViewerFrame } from "../ui/MediaViewerFrame";
 import { useTheme } from "../ui/theme";
 import { mediaKey, type MediaGallery } from "./chatGallery";
 import type { MarkdownMedia } from "./markdownMedia";
-import { PointerOverlay, type PointerOverlayEvent } from "./PointerOverlay";
+import { PointerOverlay } from "./PointerOverlay";
 import { RecordingOverlay } from "./RecordingOverlay";
-import { useImageSize } from "./useImageSize";
-import { Drag, FADE, createViewerGesture } from "./mediaViewerGesture";
+import { createViewerGesture } from "./mediaViewerGesture";
 import {
-  useWorkspaceMedia,
-  type ChatMediaResolver,
-  type WorkspaceMediaState,
+  shareMedia,
+  useViewerMedia,
+  useViewerRecording,
+  useViewerSync,
+  useViewerValues,
+  type ViewerSize,
+} from "./mediaViewerState";
+import type {
+  ChatMediaResolver,
+  WorkspaceMediaState,
 } from "./useWorkspaceMedia";
 import {
   THUMB,
   THUMB_STRIP_PADDING,
-  THUMB_WINDOW,
   ThumbnailStrip,
   ViewerPage,
 } from "./MediaViewerParts";
@@ -83,8 +69,6 @@ export interface MediaViewerProps {
   onClose: () => void;
 }
 
-/** A zoom or pan settles this long before a recording keeps its view. */
-const VIEW_DEBOUNCE_MS = 250;
 const ORIENTATIONS = [
   "portrait",
   "portrait-upside-down",
@@ -94,370 +78,53 @@ const ORIENTATIONS = [
 ] as const;
 
 const LOADING: WorkspaceMediaState = { status: "loading" };
-const FAILED: WorkspaceMediaState = { status: "failed" };
 
-/**
- * Full-screen picture viewer in the manner of messaging apps: a native bar
- * with back and share, horizontal paging through the gallery, pinch and
- * double-tap zoom, a thumbnail strip, tap to hide the chrome and a vertical
- * swipe to close. It holds its own media leases while open. The shown
- * picture always loads; others above the autoload size show their preview.
- */
-export function MediaViewer({
-  gallery,
-  resolveMedia,
-  scope,
-  onClose,
-}: MediaViewerProps): React.JSX.Element | null {
+/** The index of the gallery's tapped picture, within its items. */
+function startIndex(gallery: MediaGallery): number {
+  return Math.min(
+    Math.max(0, gallery.index),
+    Math.max(0, gallery.items.length - 1),
+  );
+}
+
+/** The backdrop fades with a swipe away and darkens while the bars hide. */
+function useViewerStyles(values: ReturnType<typeof useViewerValues>) {
   const { theme } = useTheme();
-  const insets = useSafeAreaInsets();
-  const dimensions = useWindowDimensions();
-  const { items } = gallery;
-  const count = items.length;
-  const [size, setSize] = useState({
-    width: dimensions.width,
-    height: dimensions.height,
-  });
-  const [index, setIndex] = useState(() =>
-    Math.min(Math.max(0, gallery.index), Math.max(0, count - 1)),
-  );
-  const [chrome, setChrome] = useState(true);
-  const [thumbRange, setThumbRange] = useState<[number, number]>(() => [
-    index - THUMB_WINDOW,
-    index + THUMB_WINDOW,
-  ]);
-  const [natural, setNatural] = useState<
-    Record<string, { width: number; height: number }>
-  >({});
-
-  const paths = useMemo(() => {
-    const wanted = new Set<string>();
-    const add = (position: number) => {
-      const path = items[position]?.path;
-      if (path) wanted.add(path);
-    };
-    for (let position = index - 1; position <= index + 1; position += 1)
-      add(position);
-    if (count > 1)
-      for (
-        let position = thumbRange[0];
-        position <= thumbRange[1];
-        position += 1
-      )
-        add(position);
-    return [...wanted];
-  }, [count, index, items, thumbRange]);
-  const { media, retry, request, reportDisplayError } = useWorkspaceMedia({
-    paths,
-    resolve: resolveMedia,
-    scope,
-    active: true,
-  });
-  const shownPath = items[index]?.path;
-  useEffect(() => {
-    if (shownPath) request(shownPath);
-  }, [request, shownPath]);
-  const stateOf = useCallback(
-    (item: MarkdownMedia | undefined): WorkspaceMediaState | undefined => {
-      if (!item) return undefined;
-      if (!item.path)
-        return item.uri ? { status: "ready", uri: item.uri } : FAILED;
-      if (!resolveMedia) return FAILED;
-      return media[item.path];
-    },
-    [media, resolveMedia],
-  );
-
-  // Gesture state lives on the UI thread; JavaScript owns the page index.
-  const width = useSharedValue(size.width);
-  const height = useSharedValue(size.height);
-  const pageX = useSharedValue(-index * size.width);
-  const current = useSharedValue(index);
-  const last = useSharedValue(count - 1);
-  const scale = useSharedValue(1);
-  const offsetX = useSharedValue(0);
-  const offsetY = useSharedValue(0);
-  const contentWidth = useSharedValue(size.width);
-  const contentHeight = useSharedValue(size.height);
-  const dismissY = useSharedValue(0);
-  /** Fades the picture and its backdrop as a swipe carries it away. */
-  const fade = useSharedValue(1);
-  const dark = useSharedValue(0);
-  const drag = useSharedValue(Drag.None);
-  const pinching = useSharedValue(false);
-  const rebase = useSharedValue(false);
-  const start = useSharedValue({
-    page: 0,
-    x: 0,
-    y: 0,
-    scale: 1,
-    focalX: 0,
-    focalY: 0,
-  });
-  const closing = useRef(false);
-  const indexRef = useRef(index);
-  indexRef.current = index;
-  /** Page a swipe already moved the pager to. */
-  const swiped = useRef<number | null>(null);
-
-  useEffect(() => {
-    dark.value = withTiming(chrome ? 0 : 1, FADE);
-  }, [chrome, dark]);
-  useEffect(() => {
-    last.value = count - 1;
-  }, [count, last]);
-  useEffect(() => {
-    width.value = size.width;
-    height.value = size.height;
-    cancelAnimation(pageX);
-    pageX.value = -indexRef.current * size.width;
-    scale.value = 1;
-    offsetX.value = 0;
-    offsetY.value = 0;
-  }, [height, offsetX, offsetY, pageX, scale, size, width]);
-  // A swipe has already moved the pager; a thumbnail jumps straight there.
-  const widthRef = useRef(size.width);
-  widthRef.current = size.width;
-  useEffect(() => {
-    scale.value = 1;
-    offsetX.value = 0;
-    offsetY.value = 0;
-    // Pages a swipe reports arrive in order; the pager already shows the last.
-    if (swiped.current !== null) {
-      if (swiped.current === index) swiped.current = null;
-      return;
-    }
-    current.value = index;
-    cancelAnimation(pageX);
-    pageX.value = -index * widthRef.current;
-  }, [current, index, offsetX, offsetY, pageX, scale]);
-
-  const currentItem = items[index];
-  const currentKey = currentItem ? mediaKey(currentItem) : "";
-  const naturalSize = natural[currentKey];
-  useEffect(() => {
-    const fit = naturalSize
-      ? Math.min(
-          size.width / naturalSize.width,
-          size.height / naturalSize.height,
-        )
-      : 1;
-    contentWidth.value = naturalSize ? naturalSize.width * fit : size.width;
-    contentHeight.value = naturalSize ? naturalSize.height * fit : size.height;
-  }, [contentHeight, contentWidth, naturalSize, size]);
-
-  // A running recording sees the shown picture in its original pixels:
-  // what part is visible, where the user taps (Use) or points (Point).
-  const shownState = stateOf(currentItem);
-  // The file's own pixels: an image view reports the size it decoded at,
-  // which changes with the view.
-  const original = useImageSize(
-    currentItem?.path && shownState?.status === "ready" ? shownState.uri : null,
-  );
-  const imageSpec = useMemo<VisualSurfaceSpec | null>(
-    () =>
-      currentItem?.path && original
-        ? {
-            kind: "image",
-            path: currentItem.path,
-            width: original.width,
-            height: original.height,
-          }
-        : null,
-    [currentItem?.path, original],
-  );
-  const surface = useRecordingSurface(imageSpec);
-  const pointMode = usePointMode();
-  /** Where the shown picture is drawn now, after zoom and pan. */
-  const shownRect = useCallback((): Rect | null => {
-    if (!original) return null;
-    const fitted = containedRect(
-      { x: 0, y: 0, width: size.width, height: size.height },
-      original,
-    );
-    return fitted
-      ? zoomedRect(fitted, {
-          scale: scale.value,
-          offsetX: offsetX.value,
-          offsetY: offsetY.value,
-        })
-      : null;
-  }, [original, offsetX, offsetY, scale, size]);
-  const reportView = useCallback(() => {
-    const rect = shownRect();
-    if (surface && rect && original)
-      surface.view(visibleImageRegion(rect, size, original));
-  }, [original, shownRect, size, surface]);
-  useEffect(() => {
-    if (surface) reportView();
-  }, [reportView, surface]);
-  const viewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const zoomChanged = useCallback(() => {
-    if (viewTimer.current) clearTimeout(viewTimer.current);
-    viewTimer.current = setTimeout(reportView, VIEW_DEBOUNCE_MS);
-  }, [reportView]);
-  useEffect(
-    () => () => {
-      if (viewTimer.current) clearTimeout(viewTimer.current);
-    },
-    [],
-  );
-  const watchingZoom = useSharedValue(false);
-  useEffect(() => {
-    watchingZoom.value = Boolean(surface);
-  }, [surface, watchingZoom]);
-  useAnimatedReaction(
-    () =>
-      watchingZoom.value
-        ? `${Math.round(scale.value * 100)}:${Math.round(offsetX.value)}:${Math.round(offsetY.value)}`
-        : "",
-    (zoom, previous) => {
-      if (zoom && previous !== null && zoom !== previous)
-        runOnJS(zoomChanged)();
-    },
-    [zoomChanged],
-  );
-  const pointAt = useCallback(
-    (
-      event: "down" | "move" | "up",
-      x: number,
-      y: number,
-      mode: "use" | "point",
-    ) => {
-      const rect = shownRect();
-      if (!surface || !rect || !original) return;
-      surface.pointer({
-        event,
-        point: imagePixel({ x, y }, rect, original),
-        mode,
-      });
-    },
-    [original, shownRect, surface],
-  );
-  const pointed = useCallback<PointerOverlayEvent>(
-    (event, x, y) => {
-      pointAt(event, x, y, "point");
-    },
-    [pointAt],
-  );
-  /** A tap on the picture (Use) marks a spot; it also toggles the bars. */
-  const tapRef = useRef<(x: number, y: number) => void>(() => undefined);
-  tapRef.current = (x, y) => {
-    pointAt("down", x, y, "use");
-    pointAt("up", x, y, "use");
-  };
-  const tapped = useCallback((x: number, y: number) => {
-    tapRef.current(x, y);
-  }, []);
-
-  // The system fades the modal in and out; a swipe fades it away itself.
-  const close = useCallback(() => {
-    if (closing.current) return;
-    closing.current = true;
-    onClose();
-  }, [onClose]);
-  const toggleChrome = useCallback(() => {
-    setChrome((shown) => !shown);
-  }, []);
-  const show = useCallback(
-    (position: number) => {
-      if (position >= 0 && position < count) setIndex(position);
-    },
-    [count],
-  );
-  const settlePage = useCallback((position: number) => {
-    swiped.current = position;
-    setIndex(position);
-  }, []);
-
-  const gesture = useMemo(
-    () =>
-      createViewerGesture(
-        {
-          contentHeight,
-          contentWidth,
-          current,
-          dismissY,
-          drag,
-          fade,
-          height,
-          last,
-          offsetX,
-          offsetY,
-          pageX,
-          pinching,
-          rebase,
-          scale,
-          start,
-          width,
-        },
-        { close, settlePage, tapped, toggleChrome },
-      ),
-    [
-      close,
-      contentHeight,
-      contentWidth,
-      current,
-      dismissY,
-      drag,
-      fade,
-      height,
-      last,
-      offsetX,
-      offsetY,
-      pageX,
-      pinching,
-      rebase,
-      scale,
-      settlePage,
-      start,
-      tapped,
-      toggleChrome,
-      width,
-    ],
-  );
-
-  const backdropStyle = useAnimatedStyle(() => ({
+  const { fade, dismissY, height, dark, pageX } = values;
+  const backdrop = useAnimatedStyle(() => ({
     opacity:
-      fade.value *
-      (1 - Math.min(1, Math.abs(dismissY.value) / (height.value * 0.6))),
+      fade.get() *
+      (1 - Math.min(1, Math.abs(dismissY.get()) / (height.get() * 0.6))),
     backgroundColor: interpolateColor(
-      dark.value,
+      dark.get(),
       [0, 1],
       [theme.background, "#000000"],
     ),
   }));
-  const stageStyle = useAnimatedStyle(() => ({
-    opacity: fade.value,
+  const stage = useAnimatedStyle(() => ({
+    opacity: fade.get(),
     transform: [
-      { translateY: dismissY.value },
+      { translateY: dismissY.get() },
       {
-        scale: 1 - Math.min(1, Math.abs(dismissY.value) / height.value) * 0.25,
+        scale: 1 - Math.min(1, Math.abs(dismissY.get()) / height.get()) * 0.25,
       },
     ],
   }));
-  const trackStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: pageX.value }],
+  const track = useAnimatedStyle(() => ({
+    transform: [{ translateX: pageX.get() }],
   }));
-  const zoom = useMemo(
-    () => ({ current, scale, offsetX, offsetY }),
-    [current, offsetX, offsetY, scale],
-  );
+  return { backdrop, stage, track };
+}
 
-  const onLayout = useCallback((event: LayoutChangeEvent) => {
-    const { width: nextWidth, height: nextHeight } = event.nativeEvent.layout;
-    setSize((previous) =>
-      previous.width === nextWidth && previous.height === nextHeight
-        ? previous
-        : { width: nextWidth, height: nextHeight },
-    );
-  }, []);
+/** Natural sizes of the pictures, as their image views report them. */
+function useNaturalSizes() {
+  const [natural, setNatural] = useState<Record<string, ViewerSize>>({});
   const rememberSize = useCallback(
     (key: string, naturalWidth: number, naturalHeight: number) => {
       if (!naturalWidth || !naturalHeight) return;
       setNatural((previous) =>
         previous[key]?.width === naturalWidth &&
-        previous[key]?.height === naturalHeight
+        previous[key].height === naturalHeight
           ? previous
           : {
               ...previous,
@@ -467,39 +134,346 @@ export function MediaViewer({
     },
     [],
   );
+  return { natural, rememberSize };
+}
 
-  const currentState = shownState;
-  const share = useCallback(async () => {
-    if (!currentItem) return;
-    try {
-      if (currentItem.path) {
-        if (currentState?.status !== "ready") return;
-        if (!(await Sharing.isAvailableAsync()))
-          throw new Error("Sharing is not available on this device.");
-        await Sharing.shareAsync(currentState.uri, {
-          dialogTitle: currentItem.label,
-        });
-      } else if (currentItem.uri) {
-        await Share.share(
-          Platform.OS === "ios"
-            ? { url: currentItem.uri }
-            : { message: currentItem.uri },
-        );
-      }
-    } catch (error) {
-      Alert.alert(
-        "Can't share image",
-        error instanceof Error ? error.message : "Please try again.",
-      );
-    }
-  }, [currentItem, currentState]);
+/** The viewer's size, from its layout. */
+function useViewerSize() {
+  const dimensions = useWindowDimensions();
+  const [size, setSize] = useState<ViewerSize>({
+    width: dimensions.width,
+    height: dimensions.height,
+  });
+  const onLayout = useCallback((event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+    setSize((previous) =>
+      previous.width === width && previous.height === height
+        ? previous
+        : { width, height },
+    );
+  }, []);
+  return { size, onLayout };
+}
 
-  if (!currentItem) return null;
+/** The neighbors of the shown page that render. */
+function pagesAround(index: number, count: number): number[] {
   const pages: number[] = [];
   for (let position = index - 1; position <= index + 1; position += 1)
     if (position >= 0 && position < count) pages.push(position);
-  const positionLabel = count > 1 ? `${index + 1} of ${count}` : "";
+  return pages;
+}
 
+interface ViewerStageProps {
+  items: readonly MarkdownMedia[];
+  index: number;
+  size: ViewerSize;
+  values: ReturnType<typeof useViewerValues>;
+  gesture: ReturnType<typeof createViewerGesture>;
+  media: ReturnType<typeof useViewerMedia>;
+  rememberSize: (key: string, width: number, height: number) => void;
+  onShow: (position: number) => void;
+  onToggleChrome: () => void;
+}
+
+/** The shown page and its neighbors on the horizontal track. */
+function ViewerPages({
+  items,
+  index,
+  size,
+  values,
+  media,
+  rememberSize,
+  trackStyle,
+}: Pick<
+  ViewerStageProps,
+  "items" | "index" | "size" | "values" | "media" | "rememberSize"
+> & {
+  trackStyle: ReturnType<typeof useViewerStyles>["track"];
+}): React.JSX.Element {
+  const count = items.length;
+  return (
+    <Animated.View
+      style={[
+        layout.track,
+        { width: size.width * count, height: size.height },
+        trackStyle,
+      ]}
+    >
+      {pagesAround(index, count).map((position) => {
+        const page = items[position];
+        if (!page) return null;
+        const key = mediaKey(page);
+        return (
+          <ViewerPage
+            key={`${key}:${String(position)}`}
+            item={page}
+            state={media.stateOf(page) ?? LOADING}
+            position={position}
+            width={size.width}
+            height={size.height}
+            zoom={values}
+            onSize={(naturalWidth, naturalHeight) => {
+              rememberSize(key, naturalWidth, naturalHeight);
+            }}
+            onRetry={() => {
+              if (page.path) media.retry(page.path);
+            }}
+            onDisplayError={() => {
+              if (page.path) media.reportDisplayError(page.path);
+            }}
+          />
+        );
+      })}
+    </Animated.View>
+  );
+}
+
+/** The pager under the gesture; VoiceOver pages, retries or toggles the bars. */
+function ViewerStage(props: ViewerStageProps): React.JSX.Element | null {
+  const { items, index, media, onShow, onToggleChrome } = props;
+  const styles = useViewerStyles(props.values);
+  const item = items[index];
+  if (!item) return null;
+  const count = items.length;
+  const positionLabel =
+    count > 1 ? `${String(index + 1)} of ${String(count)}` : "";
+  return (
+    <>
+      <Animated.View
+        pointerEvents="none"
+        style={[StyleSheet.absoluteFill, styles.backdrop]}
+      />
+      <GestureDetector gesture={props.gesture}>
+        <Animated.View
+          accessible
+          accessibilityRole="adjustable"
+          accessibilityLabel={item.label || "Image"}
+          {...(positionLabel
+            ? { accessibilityValue: { text: positionLabel } }
+            : {})}
+          accessibilityActions={[
+            { name: "increment" },
+            { name: "decrement" },
+            { name: "activate" },
+          ]}
+          onAccessibilityAction={({ nativeEvent }) => {
+            if (nativeEvent.actionName === "increment") onShow(index + 1);
+            else if (nativeEvent.actionName === "decrement") onShow(index - 1);
+            else if (media.stateOf(item)?.status === "failed" && item.path)
+              media.retry(item.path);
+            else onToggleChrome();
+          }}
+          style={[layout.fill, styles.stage]}
+        >
+          <ViewerPages {...props} trackStyle={styles.track} />
+        </Animated.View>
+      </GestureDetector>
+    </>
+  );
+}
+
+/** The pointer of a Point recording and the thumbnail strip. */
+function ViewerOverlays({
+  items,
+  index,
+  width,
+  chrome,
+  media,
+  recording,
+  onShow,
+}: {
+  items: readonly MarkdownMedia[];
+  index: number;
+  width: number;
+  chrome: boolean;
+  media: ReturnType<typeof useViewerMedia>;
+  recording: ReturnType<typeof useViewerRecording>;
+  onShow: (position: number) => void;
+}): React.JSX.Element {
+  const insets = useSafeAreaInsets();
+  const pointMode = usePointMode();
+  return (
+    <>
+      {recording.surface && pointMode ? (
+        <PointerOverlay
+          onPointer={(event, x, y) => {
+            recording.pointAt(event, { x, y }, "point");
+          }}
+          testID="image-preview-pointer"
+        />
+      ) : null}
+      {items.length > 1 ? (
+        <ThumbnailStrip
+          items={items}
+          index={index}
+          width={width}
+          visible={chrome}
+          bottomInset={insets.bottom}
+          stateOf={media.stateOf}
+          onSelect={onShow}
+          onRangeChange={media.setThumbRange}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** Closes once: the system fades the modal; a swipe fades it away itself. */
+function useCloseOnce(onClose: () => void): () => void {
+  const closing = useRef(false);
+  return useCallback(() => {
+    if (closing.current) return;
+    closing.current = true;
+    onClose();
+  }, [onClose]);
+}
+
+/** The viewer's paging, media, motion, recording and gesture. */
+function useMediaViewer({
+  gallery,
+  resolveMedia,
+  scope,
+  onClose,
+}: MediaViewerProps) {
+  const { items } = gallery;
+  const count = items.length;
+  const { size, onLayout } = useViewerSize();
+  const [index, setIndex] = useState(() => startIndex(gallery));
+  const [chrome, setChrome] = useState(true);
+  const media = useViewerMedia({ items, index, resolveMedia, scope });
+  const values = useViewerValues(size, index, count);
+  const { natural, rememberSize } = useNaturalSizes();
+  const currentItem = items[index];
+  const markSwiped = useViewerSync({
+    values,
+    size,
+    index,
+    count,
+    chrome,
+    naturalSize: natural[currentItem ? mediaKey(currentItem) : ""],
+  });
+  const shownState = media.stateOf(currentItem);
+  const recording = useViewerRecording({
+    item: currentItem,
+    state: shownState,
+    values,
+    size,
+  });
+  const close = useCloseOnce(onClose);
+  const toggleChrome = useCallback(() => {
+    setChrome((shown) => !shown);
+  }, []);
+  const show = useCallback(
+    (position: number) => {
+      if (position >= 0 && position < count) setIndex(position);
+    },
+    [count],
+  );
+  const { tapped } = recording;
+  const gesture = useMemo(
+    () =>
+      createViewerGesture(values, {
+        close,
+        settlePage: (position) => {
+          markSwiped(position);
+          setIndex(position);
+        },
+        tapped,
+        toggleChrome,
+      }),
+    [close, markSwiped, tapped, toggleChrome, values],
+  );
+  return {
+    items,
+    index,
+    size,
+    onLayout,
+    chrome,
+    media,
+    values,
+    rememberSize,
+    currentItem,
+    shownState,
+    recording,
+    close,
+    toggleChrome,
+    show,
+    gesture,
+  };
+}
+
+/**
+ * Full-screen picture viewer in the manner of messaging apps: a native bar
+ * with back and share, horizontal paging through the gallery, pinch and
+ * double-tap zoom, a thumbnail strip, tap to hide the chrome and a vertical
+ * swipe to close. It holds its own media leases while open. The shown
+ * picture always loads; others above the autoload size show their preview.
+ */
+export function MediaViewer(props: MediaViewerProps): React.JSX.Element | null {
+  const viewer = useMediaViewer(props);
+  const { items, index, chrome, currentItem, shownState, close } = viewer;
+  if (!currentItem) return null;
+  return (
+    <ViewerModal
+      chrome={chrome}
+      onClose={close}
+      recordingOffset={
+        items.length > 1 && chrome ? THUMB + THUMB_STRIP_PADDING : 0
+      }
+    >
+      <MediaViewerFrame
+        title={currentItem.label || "Image"}
+        chromeVisible={chrome}
+        onBack={close}
+        onShare={() => void shareMedia(currentItem, shownState)}
+        shareDisabled={
+          currentItem.path ? shownState?.status !== "ready" : false
+        }
+      >
+        <View
+          testID="image-preview"
+          onLayout={viewer.onLayout}
+          style={layout.fill}
+        >
+          <ViewerStage
+            items={items}
+            index={index}
+            size={viewer.size}
+            values={viewer.values}
+            gesture={viewer.gesture}
+            media={viewer.media}
+            rememberSize={viewer.rememberSize}
+            onShow={viewer.show}
+            onToggleChrome={viewer.toggleChrome}
+          />
+          <ViewerOverlays
+            items={items}
+            index={index}
+            width={viewer.size.width}
+            chrome={chrome}
+            media={viewer.media}
+            recording={viewer.recording}
+            onShow={viewer.show}
+          />
+        </View>
+      </MediaViewerFrame>
+    </ViewerModal>
+  );
+}
+
+/** A transparent full-screen modal in every orientation; the bars may hide. */
+function ViewerModal({
+  chrome,
+  onClose,
+  recordingOffset,
+  children,
+}: {
+  chrome: boolean;
+  onClose: () => void;
+  recordingOffset: number;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  const { theme } = useTheme();
   return (
     <Modal
       visible
@@ -508,7 +482,7 @@ export function MediaViewer({
       statusBarTranslucent
       navigationBarTranslucent
       supportedOrientations={[...ORIENTATIONS]}
-      onRequestClose={close}
+      onRequestClose={onClose}
     >
       <StatusBar
         hidden={!chrome}
@@ -517,112 +491,17 @@ export function MediaViewer({
       />
       <GestureHandlerRootView
         accessibilityViewIsModal
-        onAccessibilityEscape={close}
-        style={styles.fill}
+        onAccessibilityEscape={onClose}
+        style={layout.fill}
       >
-        <MediaViewerFrame
-          title={currentItem.label || "Image"}
-          chromeVisible={chrome}
-          onBack={close}
-          onShare={() => void share()}
-          shareDisabled={
-            currentItem.path ? currentState?.status !== "ready" : false
-          }
-        >
-          <View testID="image-preview" onLayout={onLayout} style={styles.fill}>
-            <Animated.View
-              pointerEvents="none"
-              style={[StyleSheet.absoluteFill, backdropStyle]}
-            />
-            <GestureDetector gesture={gesture}>
-              <Animated.View
-                accessible
-                accessibilityRole="adjustable"
-                accessibilityLabel={currentItem.label || "Image"}
-                accessibilityValue={
-                  positionLabel ? { text: positionLabel } : undefined
-                }
-                accessibilityActions={[
-                  { name: "increment" },
-                  { name: "decrement" },
-                  { name: "activate" },
-                ]}
-                onAccessibilityAction={({ nativeEvent }) => {
-                  if (nativeEvent.actionName === "increment") show(index + 1);
-                  else if (nativeEvent.actionName === "decrement")
-                    show(index - 1);
-                  else if (
-                    currentState?.status === "failed" &&
-                    currentItem.path
-                  )
-                    retry(currentItem.path);
-                  else toggleChrome();
-                }}
-                style={[styles.fill, stageStyle]}
-              >
-                <Animated.View
-                  style={[
-                    styles.track,
-                    { width: size.width * count, height: size.height },
-                    trackStyle,
-                  ]}
-                >
-                  {pages.map((position) => {
-                    const item = items[position]!;
-                    const key = mediaKey(item);
-                    return (
-                      <ViewerPage
-                        key={`${key}:${position}`}
-                        item={item}
-                        state={stateOf(item) ?? LOADING}
-                        position={position}
-                        width={size.width}
-                        height={size.height}
-                        zoom={zoom}
-                        onSize={(naturalWidth, naturalHeight) => {
-                          rememberSize(key, naturalWidth, naturalHeight);
-                        }}
-                        onRetry={() => {
-                          if (item.path) retry(item.path);
-                        }}
-                        onDisplayError={() => {
-                          if (item.path) reportDisplayError(item.path);
-                        }}
-                      />
-                    );
-                  })}
-                </Animated.View>
-              </Animated.View>
-            </GestureDetector>
-            {surface && pointMode ? (
-              <PointerOverlay
-                onPointer={pointed}
-                testID="image-preview-pointer"
-              />
-            ) : null}
-            {count > 1 ? (
-              <ThumbnailStrip
-                items={items}
-                index={index}
-                width={size.width}
-                visible={chrome}
-                bottomInset={insets.bottom}
-                stateOf={stateOf}
-                onSelect={show}
-                onRangeChange={setThumbRange}
-              />
-            ) : null}
-          </View>
-        </MediaViewerFrame>
-        <RecordingOverlay
-          bottomOffset={count > 1 && chrome ? THUMB + THUMB_STRIP_PADDING : 0}
-        />
+        {children}
+        <RecordingOverlay bottomOffset={recordingOffset} />
       </GestureHandlerRootView>
     </Modal>
   );
 }
 
-const styles = StyleSheet.create({
+const layout = StyleSheet.create({
   fill: { flex: 1 },
   track: { position: "absolute", top: 0, left: 0 },
 });
