@@ -20,11 +20,16 @@ Usage, with an interpreter that has a requirements-dev.txt installed::
 
 ``--target backend|runner|typescript`` and ``--output <path>`` (repeatable) limit
 the run.
+
+Both modes also validate the examples in ``contracts/realtime/examples`` (real
+payloads recorded with ``{placeholder}`` strings for paths and ids) against the
+payload type of their event, for every schema whose Python module the run renders.
 """
 
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import subprocess
@@ -32,13 +37,19 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 from typing import Any
+
+from pydantic import TypeAdapter, ValidationError
 
 #: A parsed JSON Schema document (or part of it).
 Json = dict[str, Any]
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMAS = ROOT / "contracts" / "realtime"
+EXAMPLES = SCHEMAS / "examples"
+#: A ``{name}`` placeholder inside an example's strings.
+PLACEHOLDER = re.compile(r"\{([a-z0-9_]+)\}")
 COMMAND = "python scripts/contracts/realtime.py"
 
 #: Catalogue directions: root property of a schema -> generated event class.
@@ -334,6 +345,98 @@ def render(output: Output) -> str:
     return render_python(output)
 
 
+def payload_definition(document: Json, event: str) -> str | None:
+    """Return the name of *event*'s payload definition, or None if undeclared."""
+    directions: Json = document["properties"]
+    for entries in directions.values():
+        schema: Json | None = entries["properties"].get(event)
+        if schema is not None:
+            return ref_name(
+                schema if "$ref" in schema else schema["properties"]["payload"]
+            )
+    return None
+
+
+def import_rendered(code: str, name: str) -> ModuleType:
+    """Import a rendered module so pydantic can resolve its payload types."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / f"{name}.py"
+        path.write_text(code)
+        spec = importlib.util.spec_from_file_location(name, path)
+        if spec is None or spec.loader is None:
+            raise SystemExit(f"cannot import the rendered module {name}")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return module
+
+
+def placeholders(value: object) -> set[str]:
+    """Return the placeholder names used in the strings of a JSON *value*."""
+    if isinstance(value, str):
+        return set(PLACEHOLDER.findall(value))
+    if isinstance(value, dict):
+        return placeholders(list(value.values()))
+    if isinstance(value, list):
+        return set[str]().union(*(placeholders(item) for item in value))
+    return set()
+
+
+def substitute(value: object, values: dict[str, str]) -> object:
+    """Return a JSON *value* with every declared placeholder replaced."""
+    if isinstance(value, str):
+        return PLACEHOLDER.sub(lambda found: values[found.group(1)], value)
+    if isinstance(value, list):
+        return [substitute(item, values) for item in value]
+    if isinstance(value, dict):
+        return {key: substitute(item, values) for key, item in value.items()}
+    return value
+
+
+def example_problems(path: Path, modules: dict[str, ModuleType]) -> list[str]:
+    """Check one example against the rendered payload type of its event."""
+    example: Json = json.loads(path.read_text())
+    module = modules.get(example["schema"])
+    if module is None:
+        return []
+    name = path.relative_to(ROOT)
+    definition = payload_definition(load(example["schema"]), example["event"])
+    if definition is None:
+        return [f"{name}: {example['event']} is not an event of {example['schema']}"]
+    declared: dict[str, Json] = example["placeholders"]
+    used = placeholders(example["payload"])
+    problems = [
+        f"{name}: undeclared placeholder {{{p}}}" for p in sorted(used - set(declared))
+    ]
+    problems += [
+        f"{name}: unused placeholder {p}" for p in sorted(set(declared) - used)
+    ]
+    if problems:
+        return problems
+    samples = {key: str(spec["sample"]) for key, spec in declared.items()}
+    try:
+        TypeAdapter(getattr(module, definition)).validate_python(
+            substitute(example["payload"], samples), strict=True
+        )
+    except ValidationError as exc:
+        fields = sorted({".".join(map(str, error["loc"])) for error in exc.errors()})
+        return [f"{name}: payload is not a {definition}: " + ", ".join(fields)]
+    return []
+
+
+def check_examples(rendered: dict[str, str]) -> list[str]:
+    """Validate the examples of every schema rendered in this run."""
+    modules = {
+        schema: import_rendered(code, f"rendered_realtime_{schema}")
+        for schema, code in rendered.items()
+    }
+    return [
+        problem
+        for path in sorted(EXAMPLES.glob("*.json"))
+        for problem in example_problems(path, modules)
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
     """Regenerate (or with --check compare) the selected targets."""
     parser = argparse.ArgumentParser(description="Generate realtime contract code.")
@@ -344,12 +447,15 @@ def main(argv: list[str] | None = None) -> int:
     drift: list[str] = []
     targets: list[str] = args.target or sorted(TARGETS)
     selected: list[str] | None = args.output
+    rendered: dict[str, str] = {}
     for target in targets:
         for output in TARGETS[target]:
             if selected and output.path not in selected:
                 continue
             path = ROOT / output.path
             content = render(output)
+            if output.python:
+                rendered.setdefault(output.schema, content)
             current = path.read_text() if path.exists() else None
             if current == content:
                 continue
@@ -365,8 +471,10 @@ def main(argv: list[str] | None = None) -> int:
             + ", ".join(drift)
             + f"\nRegenerate with `{COMMAND}`.\n"
         )
-        return 1
-    return 0
+    problems = check_examples(rendered)
+    for problem in problems:
+        sys.stderr.write(f"Realtime contract example: {problem}\n")
+    return 1 if drift or problems else 0
 
 
 if __name__ == "__main__":
