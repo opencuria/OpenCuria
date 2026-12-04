@@ -6,6 +6,8 @@
 # QEMU/KVM runtime
 libvirt-python>=10.0.0
 asyncssh>=2.24,<3.0
+# libvirt's XML without entity expansion or external references (Ruff S314)
+defusedxml>=0.7.1,<1.0
 
 # WebSocket Client (async)
 python-socketio[asyncio_client]>=5.16.2,<6.0

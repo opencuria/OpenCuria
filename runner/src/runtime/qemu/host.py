@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import stat
 import threading
 import xml.etree.ElementTree as ET
@@ -12,6 +13,7 @@ from pathlib import Path
 
 import libvirt
 import structlog
+from defusedxml.ElementTree import fromstring as parse_xml
 
 from src.config import RunnerSettings
 from src.runtime.base import RuntimeBackend
@@ -91,7 +93,7 @@ def build_domain_xml(
     xml = _base_domain_xml(name, vcpus, memory_mb, disk_path, cloud_init_iso, network)
     if guest is None or guest.name == LINUX:
         return xml
-    root = ET.fromstring(xml)
+    root = parse_xml(xml)
     guest.customize_domain(
         root, vcpus=vcpus, serial_log=serial_log or "", vdagent=vdagent
     )
@@ -332,7 +334,7 @@ class QemuHost(RuntimeBackend):
     def _guest_name_of(domain: libvirt.virDomain) -> str | None:
         """Return a domain's recorded guest OS; domains without one are Linux."""
         try:
-            root = ET.fromstring(domain.XMLDesc(0))
+            root = parse_xml(domain.XMLDesc(0))
         except Exception:
             return None
         name = root.findtext(
@@ -489,8 +491,6 @@ class QemuHost(RuntimeBackend):
         roots = self._managed_image_roots()
         path = Path(reference)
         if not path.is_absolute():
-            import re
-
             if not re.fullmatch(r"[A-Za-z0-9_-]+", reference):
                 raise ValueError("Invalid image ID")
             path = self._snapshot_dir / f"{reference}.qcow2"

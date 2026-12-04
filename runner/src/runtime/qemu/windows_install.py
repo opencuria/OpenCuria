@@ -11,6 +11,7 @@ from pathlib import Path
 
 import libvirt
 import structlog
+from defusedxml.ElementTree import fromstring as parse_xml
 
 from src.runtime.base import COMMAND_OUTPUT_LIMIT
 from src.runtime.diagnostics import (
@@ -41,7 +42,7 @@ class QemuWindowsInstall(QemuLifecycle):
 
     def _require_windows_host(self) -> None:
         """Refuse Windows guests on hosts without UEFI Secure Boot or a TPM."""
-        caps = ET.fromstring(
+        caps = parse_xml(
             self._libvirt_conn().getDomainCapabilities(None, "x86_64", "q35", "kvm", 0)
         )
 
@@ -169,7 +170,7 @@ class QemuWindowsInstall(QemuLifecycle):
             gateway=guest_network.gateway,
             guest=guest,
         )
-        root = ET.fromstring(
+        root = parse_xml(
             build_domain_xml(
                 name=self._domain_name(instance_id),
                 vcpus=max(self._settings.qemu_build_vcpus, guest.min_vcpus),

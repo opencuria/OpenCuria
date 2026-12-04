@@ -12,6 +12,7 @@ from pathlib import Path
 
 import libvirt
 import structlog
+from defusedxml.ElementTree import fromstring as parse_xml
 
 from src.runtime.base import RuntimeStatus, WorkspaceConfig
 from src.runtime.diagnostics import (
@@ -301,7 +302,7 @@ class QemuLifecycle(QemuDisplay, QemuDisks):
             qemu_vcpus, qemu_memory_mb, qemu_disk_size_gb
         )
         domain = await asyncio.to_thread(self._get_domain, instance_id)
-        root = ET.fromstring(await asyncio.to_thread(domain.XMLDesc, 0))
+        root = parse_xml(await asyncio.to_thread(domain.XMLDesc, 0))
         source = root.find("./devices/disk[@device='disk']/source")
         if source is None or not source.get("file"):
             raise RuntimeError(f"Could not resolve disk path for VM {instance_id}")
@@ -331,7 +332,7 @@ class QemuLifecycle(QemuDisplay, QemuDisks):
 
         # Read current disk path from domain XML.
         xml = await asyncio.to_thread(domain.XMLDesc, 0)
-        root = ET.fromstring(xml)
+        root = parse_xml(xml)
         disk_source = root.find("./devices/disk[@device='disk']/source")
         if disk_source is None:
             raise RuntimeError(
@@ -522,7 +523,7 @@ class QemuLifecycle(QemuDisplay, QemuDisks):
             if len(domains) != 1:
                 raise RuntimeError("Interrupted workspace identity is ambiguous")
             domain = domains[0]
-            root = ET.fromstring(domain.XMLDesc(0))
+            root = parse_xml(domain.XMLDesc(0))
             namespace = "{https://opencuria.dev/libvirt}"
             owner = root.findtext(
                 f"./metadata/{namespace}workspace/{namespace}workspace-id"

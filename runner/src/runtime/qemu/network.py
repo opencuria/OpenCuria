@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 
 import libvirt
 import structlog
+from defusedxml.ElementTree import fromstring as parse_xml
 
 from .host import QemuHost
 from .host_commands import host_program, run_host_program
@@ -42,7 +43,7 @@ class QemuNetwork(QemuHost):
         for net in conn.listAllNetworks(0):
             if not net.name().startswith("opencuria-ws-"):
                 continue
-            root = ET.fromstring(net.XMLDesc(0))
+            root = parse_xml(net.XMLDesc(0))
             for ip_elem in root.findall("./ip"):
                 addr = ip_elem.get("address")
                 if addr:
@@ -60,7 +61,7 @@ class QemuNetwork(QemuHost):
         reserved = [interface.network for interface in self._host_ipv4_interfaces()]
 
         for net in self._libvirt_conn().listAllNetworks(0):
-            root = ET.fromstring(net.XMLDesc(0))
+            root = parse_xml(net.XMLDesc(0))
             for ip_elem in root.findall("./ip"):
                 address = ip_elem.get("address")
                 if not address or ip_elem.get("family") == "ipv6":
@@ -239,7 +240,7 @@ class QemuNetwork(QemuHost):
         conn = self._libvirt_conn()
         try:
             net = conn.networkLookupByName(net_name)
-            root = ET.fromstring(net.XMLDesc(0))
+            root = parse_xml(net.XMLDesc(0))
             for ip_elem in root.findall("./ip"):
                 gw = ip_elem.get("address", "")
                 if gw:

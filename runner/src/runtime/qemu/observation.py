@@ -6,13 +6,13 @@ import asyncio
 import contextlib
 import os
 import uuid
-import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 
 import asyncssh
 import libvirt
 import structlog
+from defusedxml.ElementTree import fromstring as parse_xml
 
 from src.runtime.base import (
     PROBE_OUTPUT_LIMIT,
@@ -140,7 +140,7 @@ class QemuObservation(QemuLifecycle):
             except libvirt.libvirtError:
                 # Fallback for unusual bus names: read the first VM disk target.
                 xml = domain.XMLDesc(0)
-                root = ET.fromstring(xml)
+                root = parse_xml(xml)
                 disk_target = root.find("./devices/disk[@device='disk']/target")
                 target_dev = disk_target.get("dev") if disk_target is not None else None
                 if target_dev:
@@ -213,7 +213,7 @@ class QemuObservation(QemuLifecycle):
             if len(matches) != 1:
                 return None
             domain = matches[0]
-            root = ET.fromstring(domain.XMLDesc(0))
+            root = parse_xml(domain.XMLDesc(0))
             paths = [
                 Path(n.attrib["file"]).absolute()
                 for n in root.findall("./devices/disk/source")
@@ -287,8 +287,6 @@ class QemuObservation(QemuLifecycle):
     @storage_mutation
     async def inventory(self) -> RuntimeInventory:
         """Inspect all owned directories and all libvirt disk references recursively."""
-        import xml.etree.ElementTree as ET
-
         scan = RuntimeInventory()
         paths: set[Path] = set()
         workspace_disks: dict[str, set[str]] = {}
@@ -339,7 +337,7 @@ class QemuObservation(QemuLifecycle):
             for name, xml, domain_uuid, state in domains():
                 refs = [
                     Path(n.attrib["file"]).absolute()
-                    for n in ET.fromstring(xml).findall("./devices/disk/source")
+                    for n in parse_xml(xml).findall("./devices/disk/source")
                     if "file" in n.attrib
                 ]
                 managed = name.startswith("opencuria-workspace-")
@@ -484,8 +482,6 @@ class QemuObservation(QemuLifecycle):
                     base = Path(backing)
                     if not base.is_absolute():
                         base = path.parent / base
-                    import os
-
                     base = Path(os.path.abspath(base))
                     resource.dependencies.append(str(base))
                     await inspect(base, chain | {key})

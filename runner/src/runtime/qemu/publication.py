@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import stat as stat_module
 import uuid
 from pathlib import Path
 
@@ -119,8 +120,6 @@ class QemuPublication(QemuLifecycle):
             return
 
         def metadata_only() -> bool:
-            import stat as stat_module
-
             if stage.is_symlink():
                 raise RecoveryConflictError(
                     "Publication staging ownership is unverified"
@@ -148,8 +147,6 @@ class QemuPublication(QemuLifecycle):
             return
 
         def load() -> dict:
-            import stat as stat_module
-
             if stage.is_symlink() or (stage / "intent.json").is_symlink():
                 raise RecoveryConflictError(
                     "Publication staging ownership is unverified"

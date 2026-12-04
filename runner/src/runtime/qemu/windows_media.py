@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import json
 import os
 import re
 import shutil
+import tarfile
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -396,10 +398,7 @@ class WindowsMedia:
 
 
 def guest_scripts_archive() -> bytes:
-    """Return a tar of the current guest scripts for ``C:\\ProgramData\\opencuria``."""
-    import io
-    import tarfile
-
+    r"""Return a tar of the current guest scripts for ``C:\\ProgramData\\opencuria``."""
     archive = io.BytesIO()
     with tarfile.open(fileobj=archive, mode="w") as tar:
         for name in GUEST_SCRIPTS:
