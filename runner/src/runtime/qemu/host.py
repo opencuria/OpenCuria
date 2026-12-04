@@ -39,6 +39,10 @@ from .windows_media import WindowsMedia
 logger = structlog.get_logger(__name__)
 
 
+#: Name prefix of the libvirt domains of workspaces; the instance ID follows.
+WORKSPACE_DOMAIN_PREFIX = "opencuria-workspace-"
+
+
 def workspace_status(state: int) -> str:
     """Normalize every libvirt power state without implying guest usability."""
     return {
@@ -124,7 +128,7 @@ def _base_domain_xml(spec: DomainSpec) -> str:
     )
     memory_kb = spec.memory_mb * 1024
     interface = interface_xml(spec.network) if spec.network else ""
-    workspace_id = name.replace("opencuria-workspace-", "")
+    workspace_id = name.replace(WORKSPACE_DOMAIN_PREFIX, "")
     return f"""\
 <domain type='kvm'>
   <name>{name}</name>
@@ -288,7 +292,7 @@ class QemuHost(RuntimeBackend):
 
     def _domain_name(self, instance_id: str) -> str:
         """Canonical libvirt domain name for a workspace."""
-        return f"opencuria-workspace-{instance_id}"
+        return WORKSPACE_DOMAIN_PREFIX + instance_id
 
     def _disk_path(self, instance_id: str) -> Path:
         """Path to the QCOW2 overlay disk for a workspace."""
@@ -518,4 +522,7 @@ class QemuHost(RuntimeBackend):
         output, _ = await proc.communicate()
         if proc.returncode:
             raise RuntimeError("Image inspection failed")
-        return json.loads(output)
+        info = json.loads(output)
+        if not is_json_object(info):
+            raise ValueError("Image inspection returned no object")
+        return info

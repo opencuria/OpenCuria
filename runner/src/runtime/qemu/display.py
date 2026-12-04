@@ -8,16 +8,56 @@ import contextlib
 import json
 import socket
 import struct
+from collections.abc import AsyncGenerator
+from dataclasses import dataclass
+from functools import cached_property
 
+import asyncssh
 import libvirt
 import structlog
 
 from src.runtime.base import CLIPBOARD_OUTPUT_LIMIT
+from src.runtime.json_values import is_json_object
 
 from .guest_exec import QemuGuestExec
 from .guest_os import WINDOWS_STATE_DIR
 
 logger = structlog.get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class _SessionTask:
+    """A scheduled task in the Windows console session and its exchange files."""
+
+    name: str
+    request_name: str
+    result_name: str
+    timeout: float = 15
+
+    def command(self) -> str:
+        """Shell command: store the request, run the task, print its result."""
+        state = WINDOWS_STATE_DIR
+        polls = int(self.timeout / 0.2)
+        return (
+            f"umask 077 && rm -f {state}/{self.result_name}"
+            f" && cat > {state}/{self.request_name}.tmp"
+            f" && mv -f {state}/{self.request_name}.tmp {state}/{self.request_name}"
+            f" && MSYS2_ARG_CONV_EXCL='*' schtasks.exe /run /tn '{self.name}'"
+            " >/dev/null"
+            f" && for _ in $(seq {polls}); do [ -s {state}/{self.result_name} ]"
+            " && break; sleep 0.2; done"
+            f" && cat {state}/{self.result_name} && rm -f {state}/{self.result_name}"
+        )
+
+
+_DISPLAY_TASK = _SessionTask(
+    "OpenCuria Display", "display.json", "display.result", timeout=45
+)
+_CLIPBOARD_TASK = _SessionTask(
+    "OpenCuria Clipboard", "clipboard.request", "clipboard.result"
+)
+#: Failures of a guest session task: no SSH, no answer, or a timeout.
+_SESSION_TASK_ERRORS = (RuntimeError, OSError, asyncssh.Error, asyncio.TimeoutError)
 
 
 class QemuDisplay(QemuGuestExec):
@@ -48,14 +88,13 @@ class QemuDisplay(QemuGuestExec):
             sock.close()
             raise
 
+    @cached_property
+    def _session_task_locks(self) -> dict[tuple[str, str], asyncio.Lock]:
+        """(instance ID, task name) -> lock serializing that task's requests."""
+        return {}
+
     async def _session_task(
-        self,
-        instance_id: str,
-        task: str,
-        request_name: str,
-        request: bytes,
-        result_name: str,
-        timeout: float = 15,
+        self, instance_id: str, task: _SessionTask, request: bytes
     ) -> str:
         """Run a guest task in root's console session and return its result.
 
@@ -64,46 +103,21 @@ class QemuDisplay(QemuGuestExec):
         never part of a command line); the task writes its result file. Each
         task has one request file, so its requests run one at a time.
         """
-        if not hasattr(self, "_session_task_locks"):
-            self._session_task_locks: dict[tuple[str, str], asyncio.Lock] = {}
-        lock = self._session_task_locks.setdefault((instance_id, task), asyncio.Lock())
+        key = (instance_id, task.name)
+        lock = self._session_task_locks.setdefault(key, asyncio.Lock())
         async with lock:
-            return await self._run_session_task(
-                instance_id, task, request_name, request, result_name, timeout
+            code, stdout, _ = await asyncio.wait_for(
+                self.exec_with_input(
+                    instance_id,
+                    ["sh", "-c", task.command()],
+                    request,
+                    # Results carry base64 clipboard text inside a JSON envelope.
+                    max_output=CLIPBOARD_OUTPUT_LIMIT * 2,
+                ),
+                task.timeout + 15,
             )
-
-    async def _run_session_task(
-        self,
-        instance_id: str,
-        task: str,
-        request_name: str,
-        request: bytes,
-        result_name: str,
-        timeout: float,
-    ) -> str:
-        state = WINDOWS_STATE_DIR
-        polls = int(timeout / 0.2)
-        command = (
-            f"umask 077 && rm -f {state}/{result_name}"
-            f" && cat > {state}/{request_name}.tmp"
-            f" && mv -f {state}/{request_name}.tmp {state}/{request_name}"
-            f" && MSYS2_ARG_CONV_EXCL='*' schtasks.exe /run /tn '{task}' >/dev/null"
-            f" && for _ in $(seq {polls}); do [ -s {state}/{result_name} ] && break;"
-            " sleep 0.2; done"
-            f" && cat {state}/{result_name} && rm -f {state}/{result_name}"
-        )
-        code, stdout, _ = await asyncio.wait_for(
-            self.exec_with_input(
-                instance_id,
-                ["sh", "-c", command],
-                request,
-                # Results carry base64 clipboard text inside a JSON envelope.
-                max_output=CLIPBOARD_OUTPUT_LIMIT * 2,
-            ),
-            timeout + 15,
-        )
         if code != 0 or not stdout.strip():
-            raise RuntimeError(f"Guest session task {task!r} did not answer")
+            raise RuntimeError(f"Guest session task {task.name!r} did not answer")
         return stdout.strip()
 
     async def set_display_size(self, instance_id: str, width: int, height: int) -> bool:
@@ -113,16 +127,10 @@ class QemuDisplay(QemuGuestExec):
         """
         if (await self._resolve_guest(instance_id)).desktop != "qemu":
             return False
+        request = json.dumps({"width": int(width), "height": int(height)}).encode()
         try:
-            result = await self._session_task(
-                instance_id,
-                "OpenCuria Display",
-                "display.json",
-                json.dumps({"width": int(width), "height": int(height)}).encode(),
-                "display.result",
-                timeout=45,
-            )
-        except Exception as exc:
+            result = await self._session_task(instance_id, _DISPLAY_TASK, request)
+        except _SESSION_TASK_ERRORS as exc:
             logger.warning(
                 "vm_display_size_failed",
                 instance_id=instance_id,
@@ -152,15 +160,9 @@ class QemuDisplay(QemuGuestExec):
                 "shift": bool(shift),
             }
         ).encode()
-        raw = await self._session_task(
-            instance_id,
-            "OpenCuria Clipboard",
-            "clipboard.request",
-            request,
-            "clipboard.result",
-        )
+        raw = await self._session_task(instance_id, _CLIPBOARD_TASK, request)
         result = json.loads(raw)
-        if not isinstance(result, dict) or not result.get("ok"):
+        if not is_json_object(result) or not result.get("ok"):
             raise RuntimeError("Guest clipboard operation failed")
         return (
             base64.b64decode(result.get("text") or "")
@@ -169,7 +171,7 @@ class QemuDisplay(QemuGuestExec):
         )
 
     @contextlib.asynccontextmanager
-    async def display_client(self, instance_id: str):
+    async def display_client(self, instance_id: str) -> AsyncGenerator[RFBClient, None]:
         """Yield a negotiated RFB control connection to QEMU's display."""
         reader, writer = await self.open_display(instance_id)
         client = RFBClient(reader, writer)

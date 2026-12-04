@@ -539,7 +539,7 @@ async def test_workspace_remove_checks_graph_before_destroy(
     elif blocker == "overlay":
         qcow(r._snapshot_dir / "descendant.qcow2", disk)
     else:
-        r._libvirt_conn.return_value.listAllDomains.side_effect = RuntimeError(
+        r._libvirt_conn.return_value.listAllDomains.side_effect = libvirt.libvirtError(
             "offline"
         )
     with pytest.raises(RuntimeError, match="dependents|Incomplete"):

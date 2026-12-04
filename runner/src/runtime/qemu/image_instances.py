@@ -22,6 +22,7 @@ from src.runtime.json_values import JsonObject
 
 from .builds import QemuImageBuilds
 from .guest_os import LINUX, GuestOS
+from .lifecycle import GuestLaunch
 from .storage import storage_mutation, workspace_mutation
 
 logger = structlog.get_logger(__name__)
@@ -158,12 +159,14 @@ class QemuImageInstances(QemuImageBuilds):
         )
         await self._define_and_start_guest(
             copy_id,
-            guest=guest,
-            disk=copy_disk,
-            vcpus=max(self._settings.qemu_build_vcpus, guest.min_vcpus),
-            memory_mb=max(self._settings.qemu_build_memory_mb, guest.min_memory_mb),
-            network=False,
-            seed_action="generalize",
+            GuestLaunch(
+                guest,
+                copy_disk,
+                vcpus=max(self._settings.qemu_build_vcpus, guest.min_vcpus),
+                memory_mb=max(self._settings.qemu_build_memory_mb, guest.min_memory_mb),
+                network=False,
+                seed_action="generalize",
+            ),
         )
         return copy_disk
 
@@ -252,10 +255,7 @@ class QemuImageInstances(QemuImageBuilds):
         # Dedicated isolated network, fresh seed identity, guest-specific domain.
         await self._define_and_start_guest(
             new_instance_id,
-            guest=guest,
-            disk=new_disk,
-            vcpus=qemu_vcpus,
-            memory_mb=qemu_memory_mb,
+            GuestLaunch(guest, new_disk, vcpus=qemu_vcpus, memory_mb=qemu_memory_mb),
         )
 
         logger.info(

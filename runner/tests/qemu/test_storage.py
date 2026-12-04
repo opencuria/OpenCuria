@@ -83,7 +83,7 @@ async def test_capture_descendant_and_unreadable_scan_block_delete(tmp_path):
     child.unlink()
     bad = r._disk_dir / "broken.qcow2"
     bad.write_bytes(b"broken")  # qemu info may treat raw, force an actual failure
-    r._libvirt_conn.side_effect = RuntimeError("offline")
+    r._libvirt_conn.side_effect = libvirt.libvirtError("offline")
     with pytest.raises(RuntimeError, match="Incomplete"):
         await r.delete_image_instance("parent")
     assert source.exists()

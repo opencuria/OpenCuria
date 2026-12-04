@@ -208,7 +208,7 @@ layers = [
   "display",
   "guest_exec",
   "ssh",
-  "disks | network",
+  "disks | inventory | network",
   "host",
   "host_input_guard | windows_media",
   "downloads | guest_os | host_commands | network_filter | storage",

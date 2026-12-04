@@ -1,36 +1,43 @@
-"""Runtime observation: guest listing, usage metrics, incarnations, inventory."""
+"""Runtime observation: guest listing, usage metrics and incarnations."""
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
-import os
-import uuid
-from datetime import datetime, timezone
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
+from xml.etree.ElementTree import ParseError
 
 import asyncssh
 import libvirt
 import structlog
 from defusedxml.ElementTree import fromstring as parse_xml
 
-from src.runtime.base import (
-    PROBE_OUTPUT_LIMIT,
-    RuntimeInventory,
-    RuntimeWorkspaceInfo,
-    StorageResource,
-)
+from src.runtime.base import PROBE_OUTPUT_LIMIT, RuntimeWorkspaceInfo
 
 from .guest_os import LINUX
-from .host import workspace_status
+from .host import WORKSPACE_DOMAIN_PREFIX, workspace_status
+from .inventory import disk_sources
 from .lifecycle import QemuLifecycle
-from .storage import storage_mutation
 
 logger = structlog.get_logger(__name__)
 
 # Guest filesystem whose usage is reported with the VM metrics.
 _GUEST_DISK_PATH = "/workspace"
 _GUEST_DISK_USAGE_TIMEOUT = 5.0
+#: Failures that leave a workspace's incarnation unproven: libvirt, storage,
+#: domain XML or ``qemu-img``.
+_INCARNATION_ERRORS = (
+    libvirt.libvirtError,
+    OSError,
+    ValueError,
+    RuntimeError,
+    ParseError,
+)
+
+IncarnationState = Literal["running", "exited"]
+#: Exact resource identity of a workspace and its power state.
+Incarnation = tuple[dict[str, object], IncarnationState]
 
 
 def _parse_df_usage(output: str) -> dict[str, int]:
@@ -54,22 +61,75 @@ def _parse_df_usage(output: str) -> dict[str, int]:
     return {}
 
 
+def _memory_kib(stats: dict[str, int], max_memory_kib: int) -> tuple[int, int]:
+    """Return used and total guest memory in KiB from libvirt's statistics."""
+    total = int(stats.get("actual", max_memory_kib or 0))
+    unused = int(stats.get("unused", 0))
+    if total > 0 and unused > 0:
+        return max(total - unused, 0), total
+    return int(stats.get("rss", 0)), total
+
+
+def _disk_capacity(domain: libvirt.virDomain) -> int:
+    """Virtual size in bytes of the guest's system disk (blocking)."""
+    try:
+        capacity, _, _ = domain.blockInfo("vda", 0)
+    except libvirt.libvirtError:
+        # Fallback for unusual bus names: read the first VM disk target.
+        root = parse_xml(domain.XMLDesc(0))
+        disk_target = root.find("./devices/disk[@device='disk']/target")
+        target_dev = disk_target.get("dev") if disk_target is not None else None
+        if not target_dev:
+            return 0
+        capacity, _, _ = domain.blockInfo(target_dev, 0)
+    return capacity
+
+
+def _disk_identity(path: Path) -> dict[str, object] | None:
+    """Identity of a readable, symlink-free disk file (blocking)."""
+    if any(part.is_symlink() for part in [path, *path.parents]):
+        return None
+    stat = path.stat()
+    with path.open("rb") as stream:
+        stream.read(1)
+    return {
+        "path": str(path),
+        "device": stat.st_dev,
+        "inode": stat.st_ino,
+        "size": stat.st_size,
+        "mtime_ns": stat.st_mtime_ns,
+        "ctime_ns": stat.st_ctime_ns,
+    }
+
+
+@dataclass(frozen=True)
+class _ObservedIncarnation:
+    """One reading of a workspace domain and its disks."""
+
+    incarnation: dict[str, object]
+    state: IncarnationState
+    disks: tuple[Path, ...]
+
+    def result(self) -> Incarnation:
+        """Return the identity and power state reported to the caller."""
+        return self.incarnation, self.state
+
+
 class QemuObservation(QemuLifecycle):
-    """Report guests, their usage and every storage resource the runner owns."""
+    """Report guests, their usage and the identity of each workspace."""
 
     async def list_workspaces(self) -> list[RuntimeWorkspaceInfo]:
         """Discover all opencuria VM workspaces."""
-        result: list[RuntimeWorkspaceInfo] = []
 
         def _list() -> list[tuple[str, int, str]]:
             # Never publish a partial list as authoritative absence. A domain
             # disappearing during inspection is retried by the next full scan.
-            listed = []
+            listed: list[tuple[str, int, str]] = []
             for domain in self._libvirt_conn().listAllDomains(0):
                 name = domain.name()
-                if not name.startswith("opencuria-workspace-"):
+                if not name.startswith(WORKSPACE_DOMAIN_PREFIX):
                     continue
-                instance_id = name.replace("opencuria-workspace-", "")
+                instance_id = name.replace(WORKSPACE_DOMAIN_PREFIX, "")
                 guest_os = (
                     self._guest_cache.get(instance_id)
                     or self._read_guest_name(instance_id)
@@ -79,9 +139,9 @@ class QemuObservation(QemuLifecycle):
             return listed
 
         domains = await asyncio.to_thread(_list)
-
+        result: list[RuntimeWorkspaceInfo] = []
         for name, state, guest_os in domains:
-            instance_id = name.replace("opencuria-workspace-", "")
+            instance_id = name.replace(WORKSPACE_DOMAIN_PREFIX, "")
             result.append(
                 RuntimeWorkspaceInfo(
                     workspace_id=instance_id,
@@ -91,7 +151,6 @@ class QemuObservation(QemuLifecycle):
                     guest_os=guest_os,
                 )
             )
-
         return result
 
     async def get_workspace_usage(self, instance_id: str) -> dict[str, int] | None:
@@ -103,65 +162,41 @@ class QemuObservation(QemuLifecycle):
         filesystem usage of ``/workspace`` as ``guest_disk_*`` when the guest
         answers in time.
         """
-
-        def _collect() -> tuple[dict[str, int], bool]:
-            disk_stat = self._disk_path(instance_id).stat()
-            disk_used_bytes = disk_stat.st_blocks * 512
-
-            domain = self._get_domain(instance_id)
-            state, _ = domain.state()
-            if state != libvirt.VIR_DOMAIN_RUNNING:
-                return {
-                    "cpu_time_ns": 0,
-                    "vcpu_count": 0,
-                    "ram_used_bytes": 0,
-                    "ram_total_bytes": 0,
-                    "disk_used_bytes": disk_used_bytes,
-                    "disk_total_bytes": 0,
-                }, False
-
-            # Domain info: (state, maxMemKiB, memoryKiB, nrVirtCpu, cpuTimeNs)
-            info = domain.info()
-            vcpu_count = max(int(info[3]), 1)
-            cpu_time_ns = int(info[4])
-
-            memory_stats = domain.memoryStats() or {}
-            total_memory_kib = int(memory_stats.get("actual", info[1] or 0))
-            rss_memory_kib = int(memory_stats.get("rss", 0))
-            unused_memory_kib = int(memory_stats.get("unused", 0))
-            if total_memory_kib > 0 and unused_memory_kib > 0:
-                used_memory_kib = max(total_memory_kib - unused_memory_kib, 0)
-            else:
-                used_memory_kib = rss_memory_kib
-
-            disk_capacity_bytes = 0
-            try:
-                disk_capacity_bytes, _, _ = domain.blockInfo("vda", 0)
-            except libvirt.libvirtError:
-                # Fallback for unusual bus names: read the first VM disk target.
-                xml = domain.XMLDesc(0)
-                root = parse_xml(xml)
-                disk_target = root.find("./devices/disk[@device='disk']/target")
-                target_dev = disk_target.get("dev") if disk_target is not None else None
-                if target_dev:
-                    disk_capacity_bytes, _, _ = domain.blockInfo(target_dev, 0)
-
-            return {
-                "cpu_time_ns": cpu_time_ns,
-                "vcpu_count": vcpu_count,
-                "ram_used_bytes": max(used_memory_kib, 0) * 1024,
-                "ram_total_bytes": max(total_memory_kib, 0) * 1024,
-                "disk_used_bytes": disk_used_bytes,
-                "disk_total_bytes": max(int(disk_capacity_bytes), 0),
-            }, True
-
         try:
-            usage, running = await asyncio.to_thread(_collect)
+            usage, running = await asyncio.to_thread(self._collect_usage, instance_id)
         except (libvirt.libvirtError, OSError):
             return None
         if running:
             usage.update(await self._guest_disk_usage(instance_id))
         return usage
+
+    def _collect_usage(self, instance_id: str) -> tuple[dict[str, int], bool]:
+        """Host-side usage counters and whether the guest runs (blocking)."""
+        disk_used_bytes = self._disk_path(instance_id).stat().st_blocks * 512
+        domain = self._get_domain(instance_id)
+        state, _ = domain.state()
+        if state != libvirt.VIR_DOMAIN_RUNNING:
+            return {
+                "cpu_time_ns": 0,
+                "vcpu_count": 0,
+                "ram_used_bytes": 0,
+                "ram_total_bytes": 0,
+                "disk_used_bytes": disk_used_bytes,
+                "disk_total_bytes": 0,
+            }, False
+        # Domain info: (state, maxMemKiB, memoryKiB, nrVirtCpu, cpuTimeNs)
+        info = domain.info()
+        used_memory_kib, total_memory_kib = _memory_kib(
+            domain.memoryStats() or {}, info[1]
+        )
+        return {
+            "cpu_time_ns": int(info[4]),
+            "vcpu_count": max(int(info[3]), 1),
+            "ram_used_bytes": max(used_memory_kib, 0) * 1024,
+            "ram_total_bytes": max(total_memory_kib, 0) * 1024,
+            "disk_used_bytes": disk_used_bytes,
+            "disk_total_bytes": max(int(_disk_capacity(domain)), 0),
+        }, True
 
     async def _guest_disk_usage(self, instance_id: str) -> dict[str, int]:
         """Read the guest ``/workspace`` filesystem usage via ``df``.
@@ -184,313 +219,55 @@ class QemuObservation(QemuLifecycle):
             return {}
         return _parse_df_usage(output)
 
-    async def _assert_workspace_resources_unconsumed(self, instance_id: str) -> None:
-        """Fence every file we unlink, before destroy and again before cleanup."""
-        scan = await self.inventory()
-        if not scan.complete:
-            raise RuntimeError("Incomplete inventory blocks workspace deletion")
-        owned_paths = {
-            str(self._disk_path(instance_id).absolute()),
-            str(self._cloud_init_iso_path(instance_id).absolute()),
-        }
-        own_domain = "domain:" + self._domain_name(instance_id)
-        if any(
-            owned_paths.intersection(resource.dependencies)
-            and resource.resource_id != own_domain
-            for resource in scan.resources
-        ):
-            raise RuntimeError("Workspace storage has physical dependents; retained")
-
-    async def workspace_incarnation(self, workspace_id: str) -> tuple[dict, str] | None:
+    async def workspace_incarnation(self, workspace_id: str) -> Incarnation | None:
         """Inspect the source independently of unrelated failed capture outputs."""
-
-        def observe():
-            matches = [
-                d
-                for d in self._libvirt_conn().listAllDomains(0)
-                if d.name() == self._domain_name(workspace_id)
-            ]
-            if len(matches) != 1:
-                return None
-            domain = matches[0]
-            root = parse_xml(domain.XMLDesc(0))
-            paths = [
-                Path(n.attrib["file"]).absolute()
-                for n in root.findall("./devices/disk/source")
-                if "file" in n.attrib
-            ]
-            if not paths or self._disk_path(workspace_id).absolute() not in paths:
-                return None
-            disks = []
-            for path in paths:
-                if any(p.is_symlink() for p in [path, *path.parents]):
-                    return None
-                stat = path.stat()
-                with path.open("rb") as stream:
-                    stream.read(1)
-                disks.append(
-                    {
-                        "path": str(path),
-                        "device": stat.st_dev,
-                        "inode": stat.st_ino,
-                        "size": stat.st_size,
-                        "mtime_ns": stat.st_mtime_ns,
-                        "ctime_ns": stat.st_ctime_ns,
-                    }
-                )
-            state, _ = domain.state()
-            if state not in {libvirt.VIR_DOMAIN_RUNNING, libvirt.VIR_DOMAIN_SHUTOFF}:
-                return None
-            return (
-                {
-                    "runtime": "qemu",
-                    "resource_id": "domain:" + domain.name(),
-                    "dependencies": sorted(str(p) for p in paths),
-                    "metadata": {
-                        "workspace_id": workspace_id,
-                        "domain_uuid": domain.UUIDString(),
-                        "disks": disks,
-                    },
-                },
-                "running" if state == libvirt.VIR_DOMAIN_RUNNING else "exited",
-            )
-
         try:
-            result = await asyncio.to_thread(observe)
-            if result:
-                for path in result[0]["dependencies"]:
-                    await self._image_info(Path(path))
-                if await asyncio.to_thread(observe) != result:
-                    return None
-            return result
-        except Exception:
+            observed = await asyncio.to_thread(self._observe_incarnation, workspace_id)
+            if observed is None:
+                return None
+            for path in observed.disks:
+                await self._image_info(path)
+            again = await asyncio.to_thread(self._observe_incarnation, workspace_id)
+        except _INCARNATION_ERRORS:
             return None
+        if again is None or again.result() != observed.result():
+            return None
+        return observed.result()
 
-    def _report_invalid_publication(
-        self, path: str, stat: os.stat_result, error: Exception
-    ) -> None:
-        """Log each distinct mismatch of a publication once per runner process."""
-        reported = self.__dict__.setdefault("_invalid_publications", set())
-        evidence = (path, str(error))
-        if evidence in reported:
-            return
-        reported.add(evidence)
-        logger.warning(
-            "image_publication_invalid",
-            path=path,
-            reason=str(error),
-            size=stat.st_size,
-            mtime_ns=stat.st_mtime_ns,
-            ctime_ns=stat.st_ctime_ns,
+    def _observe_incarnation(self, workspace_id: str) -> _ObservedIncarnation | None:
+        """Read the exact domain of *workspace_id* and its disks (blocking)."""
+        matches = [
+            d
+            for d in self._libvirt_conn().listAllDomains(0)
+            if d.name() == self._domain_name(workspace_id)
+        ]
+        if len(matches) != 1:
+            return None
+        domain = matches[0]
+        paths = disk_sources(domain.XMLDesc(0))
+        if not paths or self._disk_path(workspace_id).absolute() not in paths:
+            return None
+        disks: list[dict[str, object]] = []
+        for path in paths:
+            identity = _disk_identity(path)
+            if identity is None:
+                return None
+            disks.append(identity)
+        state, _ = domain.state()
+        if state not in {libvirt.VIR_DOMAIN_RUNNING, libvirt.VIR_DOMAIN_SHUTOFF}:
+            return None
+        dependencies = sorted(str(path) for path in paths)
+        return _ObservedIncarnation(
+            {
+                "runtime": "qemu",
+                "resource_id": "domain:" + domain.name(),
+                "dependencies": dependencies,
+                "metadata": {
+                    "workspace_id": workspace_id,
+                    "domain_uuid": domain.UUIDString(),
+                    "disks": disks,
+                },
+            },
+            "running" if state == libvirt.VIR_DOMAIN_RUNNING else "exited",
+            tuple(Path(path) for path in dependencies),
         )
-
-    @storage_mutation
-    async def inventory(self) -> RuntimeInventory:
-        """Inspect all owned directories and all libvirt disk references recursively."""
-        scan = RuntimeInventory()
-        paths: set[Path] = set()
-        workspace_disks: dict[str, set[str]] = {}
-        roots = [self._disk_dir, *self._managed_image_roots()]
-        filesystem_ids: set[str] = set()
-
-        def inspect_filesystem(path: Path, filesystem_id: str) -> None:
-            if filesystem_id in filesystem_ids:
-                return
-            filesystem_ids.add(filesystem_id)
-            try:
-                stat = os.statvfs(path)
-                scan.filesystems.append(
-                    {
-                        "filesystem_id": filesystem_id,
-                        "path": str(path),
-                        "capacity_bytes": stat.f_blocks * stat.f_frsize,
-                        "available_bytes": stat.f_bavail * stat.f_frsize,
-                        "used_bytes": (stat.f_blocks - stat.f_bfree) * stat.f_frsize,
-                    }
-                )
-            except OSError:
-                scan.errors.append("Filesystem inspection failed: " + str(path))
-
-        def enumerate_resources() -> None:
-            for root in roots:
-                # Build storage is created on first publication, not at runner boot.
-                if root == self._build_image_dir and not root.exists():
-                    continue
-                inspect_filesystem(root, str(root.stat().st_dev))
-                for directory, _, files in os.walk(
-                    root, onerror=lambda e: scan.errors.append("Directory unreadable")
-                ):
-                    for name in files:
-                        path = Path(directory) / name
-                        if (
-                            name.endswith((".qcow2", ".img", ".iso", ".tmp"))
-                            or ".tmp-" in name
-                        ):
-                            paths.add(path.absolute())
-
-            def domains():
-                return [
-                    (d.name(), d.XMLDesc(0), d.UUIDString(), d.state()[0])
-                    for d in self._libvirt_conn().listAllDomains(0)
-                ]
-
-            for name, xml, domain_uuid, state in domains():
-                refs = [
-                    Path(n.attrib["file"]).absolute()
-                    for n in parse_xml(xml).findall("./devices/disk/source")
-                    if "file" in n.attrib
-                ]
-                managed = name.startswith("opencuria-workspace-")
-                if managed:
-                    for disk in refs:
-                        workspace_disks.setdefault(str(disk), set()).add(
-                            name.removeprefix("opencuria-workspace-")
-                        )
-                    scan.resources.append(
-                        StorageResource(
-                            "domain:" + name,
-                            "workspace",
-                            True,
-                            state=(
-                                "exited"
-                                if workspace_status(state) == "stopped"
-                                else workspace_status(state)
-                            ),
-                            dependencies=[str(p) for p in refs],
-                            metadata={
-                                "workspace_id": name.removeprefix(
-                                    "opencuria-workspace-"
-                                ),
-                                "domain_uuid": domain_uuid,
-                                "disks": [
-                                    {
-                                        "path": str(p),
-                                        "device": p.stat().st_dev,
-                                        "inode": p.stat().st_ino,
-                                    }
-                                    for p in refs
-                                ],
-                            },
-                        )
-                    )
-                else:
-                    scan.foreign_resource_count += 1
-                    scan.resources.append(
-                        StorageResource(
-                            "foreign-domain:" + name,
-                            "foreign_reference",
-                            False,
-                            dependencies=[str(p) for p in refs],
-                        )
-                    )
-                paths.update(refs)
-
-        try:
-            await asyncio.to_thread(enumerate_resources)
-        except Exception:
-            scan.errors.append("Runtime/directory enumeration failed")
-        visited: dict[str, StorageResource] = {}
-
-        async def inspect(path: Path, chain: set[str]) -> None:
-            key = str(path.absolute())
-            if key in chain:
-                scan.errors.append("Backing cycle: " + key)
-                return
-            if key in visited:
-                return
-            managed = any(path.is_relative_to(root.absolute()) for root in roots)
-            resource = StorageResource(key, "disk", managed, aliases=[key])
-            visited[key] = resource
-            scan.resources.append(resource)
-            try:
-
-                def inspect_file():
-                    if any(p.is_symlink() for p in [path, *path.parents]):
-                        raise ValueError("Symlink")
-                    stat = path.stat()
-                    inspect_filesystem(path, str(stat.st_dev))
-                    marker = path.with_suffix(".manifest.json")
-                    return stat, marker.exists() or marker.is_symlink()
-
-                stat, has_marker = await asyncio.to_thread(inspect_file)
-                resource.allocated_bytes = stat.st_blocks * 512
-                resource.logical_bytes = stat.st_size
-                resource.metadata = {
-                    "filesystem_id": str(stat.st_dev),
-                    "file_identity": f"{stat.st_dev}:{stat.st_ino}",
-                }
-                info = await self._image_info(path)
-                resource.virtual_bytes = info.get("virtual-size")
-                if has_marker:
-                    try:
-                        manifest = await asyncio.to_thread(
-                            self._verify_publication, path, info
-                        )
-                        if manifest is None:
-                            raise ValueError("Publication marker disappeared")
-                    except (OSError, ValueError, TypeError) as error:
-                        # Readiness is not graph completeness. A damaged marker
-                        # cannot hide a readable image's physical dependents or
-                        # block cleanup of every unrelated workspace on the host.
-                        resource.metadata["diagnostic_code"] = "invalid_publication"
-                        self._report_invalid_publication(key, stat, error)
-                    else:
-                        resource.metadata = {
-                            **manifest,
-                            **resource.metadata,
-                            "virtual_size_bytes": int(info["virtual-size"]),
-                            "min_disk_size_gb": (
-                                int(info["virtual-size"]) + 1024**3 - 1
-                            )
-                            // 1024**3,
-                        }
-                        resource.state = "ready"
-                        resource.kind = "image"
-                elif path.suffix == ".iso":
-                    # Directory placement or an arbitrary managed-domain reference
-                    # is not ownership. Only the exact workspace's seed path is.
-                    owners = workspace_disks.get(key, set())
-                    if len(owners) == 1:
-                        owner = next(iter(owners))
-                        if path == self._cloud_init_iso_path(owner).absolute():
-                            resource.state = "observed"
-                            resource.metadata.update(
-                                {
-                                    "workspace_id": owner,
-                                    "role": "cloud_init",
-                                }
-                            )
-                elif path.parent == self._disk_dir:
-                    resource.state = "observed"
-                    owners = workspace_disks.get(key, set())
-                    if len(owners) == 1:
-                        resource.metadata.update({"workspace_id": next(iter(owners))})
-                    elif not owners:
-                        with contextlib.suppress(ValueError):
-                            resource.metadata.update(
-                                {
-                                    "workspace_id": str(uuid.UUID(path.stem)),
-                                    "partial_create": True,
-                                }
-                            )
-                else:
-                    resource.state = "unknown"
-                backing = info.get("full-backing-filename") or info.get(
-                    "backing-filename"
-                )
-                if backing:
-                    base = Path(backing)
-                    if not base.is_absolute():
-                        base = path.parent / base
-                    base = Path(os.path.abspath(base))
-                    resource.dependencies.append(str(base))
-                    await inspect(base, chain | {key})
-            except Exception:
-                scan.errors.append("Image inspection failed: " + key)
-
-        for path in sorted(paths):
-            await inspect(path, set())
-        scan.complete = not scan.errors
-
-        scan.collected_at = datetime.now(timezone.utc).isoformat()
-        return scan

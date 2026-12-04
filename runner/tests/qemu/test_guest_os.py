@@ -38,6 +38,7 @@ from src.runtime.qemu.host import (
     build_domain_xml,
     start_with_fresh_nvram,
 )
+from src.runtime.qemu.lifecycle import GuestLaunch
 from src.runtime.qemu.network_filter import GuestNetwork
 from src.runtime.qemu.runtime import QemuRuntime
 
@@ -200,10 +201,7 @@ async def test_windows_guests_follow_the_host_libvirt(
 
     await runtime._define_and_start_guest(
         "ws",
-        guest=guest_for(WINDOWS),
-        disk=tmp_path / "ws.qcow2",
-        vcpus=2,
-        memory_mb=4096,
+        GuestLaunch(guest_for(WINDOWS), tmp_path / "ws.qcow2", vcpus=2, memory_mb=4096),
     )
 
     root = ET.fromstring(conn.defineXML.call_args.args[0])

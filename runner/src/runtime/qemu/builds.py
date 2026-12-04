@@ -28,6 +28,7 @@ from src.runtime.guest_paths import GUEST_TMP
 from src.runtime.json_values import JsonObject
 
 from .guest_os import LINUX, GuestOS, guest_for_distro
+from .lifecycle import GuestLaunch
 from .publication import QemuPublication
 from .storage import drain_cancellation, storage_mutation, workspace_mutation
 from .windows_install import QemuWindowsInstall
@@ -102,7 +103,7 @@ class QemuImageBuilds(QemuWindowsInstall, QemuPublication):
             base_image=str(base_image),
         )
         await self._define_and_start_guest(
-            instance_id, guest=guest, disk=disk, vcpus=vcpus, memory_mb=memory_mb
+            instance_id, GuestLaunch(guest, disk, vcpus=vcpus, memory_mb=memory_mb)
         )
         return disk
 

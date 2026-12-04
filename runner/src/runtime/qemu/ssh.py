@@ -10,7 +10,7 @@ import structlog
 
 from src.config import RunnerSettings
 
-from .guest_os import GuestBootstrapError, guest_for
+from .guest_os import GuestBootstrapError, GuestOS, guest_for
 from .network import QemuNetwork
 
 logger = structlog.get_logger(__name__)
@@ -19,6 +19,16 @@ logger = structlog.get_logger(__name__)
 _SSH_KEEPALIVE_INTERVAL = 30
 _SSH_KEEPALIVE_COUNT_MAX = 5
 _SSH_CLOSE_TIMEOUT = 2.0
+#: Transport failures after which a guest may still become reachable.
+_TRANSPORT_ERRORS = (OSError, asyncssh.Error, asyncio.TimeoutError)
+
+
+def _transient_transport_failure(exc: RuntimeError) -> bool:
+    """Whether *exc* wraps a transport failure other than a host-key mismatch."""
+    cause = exc.__cause__
+    return isinstance(cause, _TRANSPORT_ERRORS) and not isinstance(
+        cause, asyncssh.HostKeyNotVerifiable
+    )
 
 
 @dataclass
@@ -66,7 +76,8 @@ class QemuSSH(QemuNetwork):
 
         try:
             return asyncssh.import_known_hosts(entry)
-        except Exception:
+        except ValueError:
+            # A malformed stored key is treated like no stored key.
             return None
 
     async def _save_tofu_key(
@@ -99,7 +110,7 @@ class QemuSSH(QemuNetwork):
                 ip=ip,
                 key_type=key_str.split()[0] if " " in key_str else "unknown",
             )
-        except Exception as exc:
+        except (OSError, ValueError) as exc:
             logger.warning(
                 "vm_host_key_save_failed",
                 instance_id=instance_id,
@@ -190,10 +201,10 @@ class QemuSSH(QemuNetwork):
             if not self._host_key_cache.get(instance_id):
                 await self._save_tofu_key(instance_id, ip, conn)
             self._check_ssh_generation(state, generation)
-            return conn
         except BaseException:
             await self._close_ssh_connection(conn)
             raise
+        return conn
 
     async def _wait_for_ssh(self, instance_id: str) -> str:
         """Enable SSH after VM startup and wait for authenticated readiness.
@@ -219,10 +230,11 @@ class QemuSSH(QemuNetwork):
                     vm_ip = await asyncio.to_thread(
                         self._get_workspace_vm_ip, instance_id
                     )
+                except _TRANSPORT_ERRORS:
+                    self._check_ssh_generation(state, generation)
+                else:
                     logger.info("vm_ssh_ready", instance_id=instance_id, ip=vm_ip)
                     return vm_ip
-                except (OSError, asyncssh.Error, asyncio.TimeoutError):
-                    self._check_ssh_generation(state, generation)
                 remaining = deadline - asyncio.get_running_loop().time()
                 await asyncio.sleep(min(2, max(0, remaining)))
                 self._check_ssh_generation(state, generation)
@@ -247,38 +259,42 @@ class QemuSSH(QemuNetwork):
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
         while (remaining := deadline - loop.time()) > 0:
-            try:
-
-                async def probe():
-                    ssh = await self._get_ssh(instance_id)
-                    return await ssh.run(guest.first_boot_probe(), check=False)
-
-                result = await asyncio.wait_for(probe(), min(10, remaining))
-                state = guest.first_boot_state(
-                    result.exit_status, str(result.stdout or "")
-                )
-                if state == "degraded":
-                    logger.warning("vm_cloud_init_degraded", instance_id=instance_id)
-                if state in ("done", "degraded"):
-                    return
-            except GuestBootstrapError as exc:
-                raise RuntimeError(str(exc)) from exc
-            except (OSError, asyncssh.Error, asyncio.TimeoutError):
-                # cloud-init's final ssh restart can close the first transport.
-                # The next acquisition reconnects once it is observed closed.
-                pass
-            except RuntimeError as exc:
-                cause = exc.__cause__
-                if not isinstance(
-                    cause, (OSError, asyncssh.Error, asyncio.TimeoutError)
-                ):
-                    raise
-                if isinstance(cause, asyncssh.HostKeyNotVerifiable):
-                    raise
-            except (ValueError, TypeError) as exc:
-                raise RuntimeError("Invalid guest cloud-init status") from exc
+            if await self._first_boot_finished(instance_id, guest, min(10, remaining)):
+                return
             await asyncio.sleep(min(1, max(0, deadline - loop.time())))
         raise RuntimeError(f"Guest cloud-init did not complete within {timeout}s")
+
+    async def _first_boot_finished(
+        self, instance_id: str, guest: GuestOS, timeout: float
+    ) -> bool:
+        """Probe first-boot state once; an interrupted transport means not yet."""
+        try:
+            result = await asyncio.wait_for(
+                self._run_first_boot_probe(instance_id, guest), timeout
+            )
+            state = guest.first_boot_state(result.exit_status, str(result.stdout or ""))
+        except GuestBootstrapError as exc:
+            raise RuntimeError(str(exc)) from exc
+        except _TRANSPORT_ERRORS:
+            # cloud-init's final ssh restart can close the first transport.
+            # The next acquisition reconnects once it is observed closed.
+            return False
+        except RuntimeError as exc:
+            if not _transient_transport_failure(exc):
+                raise
+            return False
+        except (ValueError, TypeError) as exc:
+            raise RuntimeError("Invalid guest cloud-init status") from exc
+        if state == "degraded":
+            logger.warning("vm_cloud_init_degraded", instance_id=instance_id)
+        return state in ("done", "degraded")
+
+    async def _run_first_boot_probe(
+        self, instance_id: str, guest: GuestOS
+    ) -> asyncssh.SSHCompletedProcess:
+        """Run the guest's read-only first-boot status command."""
+        ssh = await self._get_ssh(instance_id)
+        return await ssh.run(guest.first_boot_probe(), check=False)
 
     async def _get_ssh(self, instance_id: str) -> asyncssh.SSHClientConnection:
         """Reuse open transports; only reconnect after an observed disconnect.
@@ -294,7 +310,7 @@ class QemuSSH(QemuNetwork):
         async with state.lock:
             try:
                 return await self._connect_ssh(instance_id, state, generation, 10)
-            except (OSError, asyncssh.Error, asyncio.TimeoutError) as exc:
+            except _TRANSPORT_ERRORS as exc:
                 raise RuntimeError(
                     f"SSH reconnect to VM {instance_id} failed: {exc}"
                 ) from exc

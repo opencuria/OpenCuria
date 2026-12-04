@@ -8,6 +8,7 @@ import os
 import shutil
 import uuid
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from pathlib import Path
 
 import libvirt
@@ -32,20 +33,98 @@ from .host import (
     start_with_fresh_nvram,
     workspace_status,
 )
+from .inventory import QemuInventory
 from .storage import storage_mutation, workspace_mutation
 
 logger = structlog.get_logger(__name__)
 
+_DISK_SOURCE = "./devices/disk[@device='disk']/source"
 
-class QemuLifecycle(QemuDisplay, QemuDisks):
+
+@dataclass(frozen=True)
+class GuestLaunch:
+    """A published disk to boot as a guest, with its resources and seed."""
+
+    guest: GuestOS
+    disk: Path
+    vcpus: int
+    memory_mb: int
+    #: Allocate the guest's NAT network (capture copies boot offline).
+    network: bool = True
+    #: First action the seed media asks of the guest.
+    seed_action: str = "boot"
+
+
+def _set_resources(root: ET.Element, *, vcpus: int, memory_mb: int) -> None:
+    """Write memory and vCPU count into a domain definition."""
+    memory_kib = str(memory_mb * 1024)
+    for tag in ("memory", "currentMemory"):
+        node = root.find(f"./{tag}")
+        if node is None:
+            node = ET.SubElement(root, tag)
+        node.set("unit", "KiB")
+        node.text = memory_kib
+    vcpu_node = root.find("./vcpu")
+    if vcpu_node is None:
+        vcpu_node = ET.SubElement(root, "vcpu")
+    vcpu_node.set("placement", "static")
+    vcpu_node.text = str(vcpus)
+    # libvirt rejects a topology that no longer matches the vCPU count.
+    topology = root.find("./cpu/topology")
+    if topology is not None:
+        topology.set("sockets", "1")
+        topology.set("dies", "1")
+        topology.set("threads", "1")
+        topology.set("cores", str(vcpus))
+
+
+async def _grow_disk(disk_path: str, size_gb: int) -> None:
+    """Grow a shut-off guest's disk to *size_gb*; never shrink it."""
+    info_proc = await asyncio.create_subprocess_exec(
+        "qemu-img",
+        "info",
+        "--output=json",
+        disk_path,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    info_stdout, info_stderr = await info_proc.communicate()
+    if info_proc.returncode != 0:
+        raise RuntimeError(f"Failed to inspect disk image: {info_stderr.decode()}")
+    disk_info = json.loads(info_stdout.decode() or "{}")
+    current_virtual_size = int(disk_info.get("virtual-size", 0))
+    requested_size_bytes = size_gb * 1024 * 1024 * 1024
+    # Never shrink existing virtual disks to avoid data loss.
+    if requested_size_bytes < current_virtual_size:
+        raise RuntimeError("Reducing QEMU disk size is not supported")
+    if requested_size_bytes == current_virtual_size:
+        return
+    resize_proc = await asyncio.create_subprocess_exec(
+        "qemu-img",
+        "resize",
+        disk_path,
+        f"{size_gb}G",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    _, resize_stderr = await resize_proc.communicate()
+    if resize_proc.returncode != 0:
+        raise RuntimeError(f"Failed to resize disk image: {resize_stderr.decode()}")
+
+
+class QemuLifecycle(QemuDisplay, QemuDisks, QemuInventory):
     """Drive guest power state and resources through libvirt."""
+
+    def _domain_defined(self, instance_id: str) -> bool:
+        """Whether libvirt lists the exact domain of *instance_id* (blocking)."""
+        name = self._domain_name(instance_id)
+        return any(
+            domain.name() == name for domain in self._libvirt_conn().listAllDomains(0)
+        )
 
     def _assert_workspace_domain_absent(self, instance_id: str) -> None:
         """Reject fresh allocation if an exact domain already owns this identity."""
-        if any(
-            domain.name() == self._domain_name(instance_id)
-            for domain in self._libvirt_conn().listAllDomains(0)
-        ):
+        if self._domain_defined(instance_id):
             raise OperationRejectedError(
                 WORKSPACE_EXISTS, "Workspace domain already exists"
             )
@@ -115,10 +194,7 @@ class QemuLifecycle(QemuDisplay, QemuDisks):
         )
         await self._define_and_start_guest(
             instance_id,
-            guest=guest,
-            disk=disk,
-            vcpus=qemu_vcpus,
-            memory_mb=qemu_memory_mb,
+            GuestLaunch(guest, disk, vcpus=qemu_vcpus, memory_mb=qemu_memory_mb),
         )
 
         logger.info(
@@ -133,23 +209,16 @@ class QemuLifecycle(QemuDisplay, QemuDisks):
         return instance_id
 
     async def _define_and_start_guest(
-        self,
-        instance_id: str,
-        *,
-        guest: GuestOS,
-        disk: Path,
-        vcpus: int,
-        memory_mb: int,
-        network: bool = True,
-        seed_action: str = "boot",
+        self, instance_id: str, launch: GuestLaunch
     ) -> None:
         """Allocate network and seed for a published disk, then boot the guest.
 
         Shared by workspace creation, clones, image builds and capture copies;
         the guest strategy decides firmware, devices, DHCP and seed contents.
         """
+        guest = launch.guest
         guest_network = None
-        if network:
+        if launch.network:
             guest_network = await self._create_workspace_network(
                 instance_id, **({"dhcp": True} if guest.dhcp else {})
             )
@@ -158,14 +227,14 @@ class QemuLifecycle(QemuDisplay, QemuDisks):
             vm_ip=guest_network.address if guest_network else None,
             gateway=guest_network.gateway if guest_network else None,
             guest=guest,
-            action=seed_action,
+            action=launch.seed_action,
         )
         domain_xml = build_domain_xml(
             DomainSpec(
                 name=self._domain_name(instance_id),
-                vcpus=vcpus,
-                memory_mb=memory_mb,
-                disk_path=str(disk),
+                vcpus=launch.vcpus,
+                memory_mb=launch.memory_mb,
+                disk_path=str(launch.disk),
                 cloud_init_iso=str(cloud_init_iso),
                 network=guest_network,
                 guest=guest,
@@ -308,10 +377,11 @@ class QemuLifecycle(QemuDisplay, QemuDisks):
         )
         domain = await asyncio.to_thread(self._get_domain, instance_id)
         root = parse_xml(await asyncio.to_thread(domain.XMLDesc, 0))
-        source = root.find("./devices/disk[@device='disk']/source")
-        if source is None or not source.get("file"):
+        source = root.find(_DISK_SOURCE)
+        disk_path = source.get("file") if source is not None else None
+        if not disk_path:
             raise RuntimeError(f"Could not resolve disk path for VM {instance_id}")
-        info = await self._image_info(Path(source.get("file")))
+        info = await self._image_info(Path(disk_path))
         current_size = int(info.get("virtual-size", 0))
         if current_size <= 0:
             raise RuntimeError("Could not verify existing QEMU virtual disk size")
@@ -336,9 +406,8 @@ class QemuLifecycle(QemuDisplay, QemuDisks):
             raise RuntimeError("Resource changes require a shut off guest")
 
         # Read current disk path from domain XML.
-        xml = await asyncio.to_thread(domain.XMLDesc, 0)
-        root = parse_xml(xml)
-        disk_source = root.find("./devices/disk[@device='disk']/source")
+        root = parse_xml(await asyncio.to_thread(domain.XMLDesc, 0))
+        disk_source = root.find(_DISK_SOURCE)
         if disk_source is None:
             raise RuntimeError(
                 f"Could not locate disk source in VM XML for {instance_id}"
@@ -347,65 +416,8 @@ class QemuLifecycle(QemuDisplay, QemuDisks):
         if not disk_path:
             raise RuntimeError(f"Could not resolve disk path for VM {instance_id}")
 
-        # Never shrink existing virtual disks to avoid data loss.
-        info_proc = await asyncio.create_subprocess_exec(
-            "qemu-img",
-            "info",
-            "--output=json",
-            disk_path,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        info_stdout, info_stderr = await info_proc.communicate()
-        if info_proc.returncode != 0:
-            raise RuntimeError(f"Failed to inspect disk image: {info_stderr.decode()}")
-
-        disk_info = json.loads(info_stdout.decode() or "{}")
-        current_virtual_size = int(disk_info.get("virtual-size", 0))
-        requested_size_bytes = qemu_disk_size_gb * 1024 * 1024 * 1024
-        if requested_size_bytes < current_virtual_size:
-            raise RuntimeError("Reducing QEMU disk size is not supported")
-        if requested_size_bytes > current_virtual_size:
-            resize_proc = await asyncio.create_subprocess_exec(
-                "qemu-img",
-                "resize",
-                disk_path,
-                f"{qemu_disk_size_gb}G",
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            _, resize_stderr = await resize_proc.communicate()
-            if resize_proc.returncode != 0:
-                raise RuntimeError(
-                    f"Failed to resize disk image: {resize_stderr.decode()}"
-                )
-
-        memory_kib = qemu_memory_mb * 1024
-        memory_node = root.find("./memory")
-        if memory_node is None:
-            memory_node = ET.SubElement(root, "memory")
-        memory_node.set("unit", "KiB")
-        memory_node.text = str(memory_kib)
-
-        current_memory_node = root.find("./currentMemory")
-        if current_memory_node is None:
-            current_memory_node = ET.SubElement(root, "currentMemory")
-        current_memory_node.set("unit", "KiB")
-        current_memory_node.text = str(memory_kib)
-
-        vcpu_node = root.find("./vcpu")
-        if vcpu_node is None:
-            vcpu_node = ET.SubElement(root, "vcpu")
-        vcpu_node.set("placement", "static")
-        vcpu_node.text = str(qemu_vcpus)
-        # libvirt rejects a topology that no longer matches the vCPU count.
-        topology = root.find("./cpu/topology")
-        if topology is not None:
-            topology.set("sockets", "1")
-            topology.set("dies", "1")
-            topology.set("threads", "1")
-            topology.set("cores", str(qemu_vcpus))
-
+        await _grow_disk(disk_path, qemu_disk_size_gb)
+        _set_resources(root, vcpus=qemu_vcpus, memory_mb=qemu_memory_mb)
         updated_xml = ET.tostring(root, encoding="unicode")
         await asyncio.to_thread(lambda: self._libvirt_conn().defineXML(updated_xml))
 
@@ -424,15 +436,29 @@ class QemuLifecycle(QemuDisplay, QemuDisks):
         await self._assert_workspace_resources_unconsumed(instance_id)
 
         await self._invalidate_ssh(instance_id)
+        await self._remove_domain(instance_id)
 
+        # ── Tear down the per-workspace network ───────────────────────
+        # Must happen *after* the domain is destroyed so libvirt doesn't
+        # refuse to remove the network while it still has active interfaces.
+        await self._destroy_workspace_network(instance_id)
+
+        # Clean up files only after the final dependency fence.
+        await self._assert_workspace_resources_unconsumed(instance_id)
+
+        await asyncio.to_thread(self._unlink_workspace_files, instance_id)
+        self._host_key_cache.pop(instance_id, None)
+        self._guest_cache.pop(instance_id, None)
+
+        logger.info("vm_workspace_removed", instance_id=instance_id)
+
+    async def _remove_domain(self, instance_id: str) -> None:
+        """Destroy and undefine the guest; verify libvirt no longer lists it."""
         try:
             domain = await asyncio.to_thread(self._get_domain, instance_id)
         except RuntimeError:
             # Only exact absence on successful enumeration permits disk cleanup.
-            domains = await asyncio.to_thread(
-                lambda: self._libvirt_conn().listAllDomains(0)
-            )
-            if any(d.name() == self._domain_name(instance_id) for d in domains):
+            if await asyncio.to_thread(self._domain_defined, instance_id):
                 raise
             domain = None
         try:
@@ -448,41 +474,24 @@ class QemuLifecycle(QemuDisplay, QemuDisks):
                         libvirt.VIR_DOMAIN_UNDEFINE_NVRAM
                         | libvirt.VIR_DOMAIN_UNDEFINE_MANAGED_SAVE,
                     )
-            domains = await asyncio.to_thread(
-                lambda: self._libvirt_conn().listAllDomains(0)
-            )
-            if any(d.name() == self._domain_name(instance_id) for d in domains):
-                raise RuntimeError(
-                    "Domain removal could not be verified; disks retained"
-                )
+            defined = await asyncio.to_thread(self._domain_defined, instance_id)
         except libvirt.libvirtError as exc:
             raise RuntimeError("Domain removal failed; disks retained") from exc
+        if defined:
+            raise RuntimeError("Domain removal could not be verified; disks retained")
 
-        # ── Tear down the per-workspace network ───────────────────────
-        # Must happen *after* the domain is destroyed so libvirt doesn't
-        # refuse to remove the network while it still has active interfaces.
-        await self._destroy_workspace_network(instance_id)
-
-        # Clean up files only after the final dependency fence.
-        await self._assert_workspace_resources_unconsumed(instance_id)
-
-        def unlink_files() -> None:
-            for path in self._workspace_owned_paths(instance_id):
-                if path.is_dir() and not path.is_symlink():
-                    shutil.rmtree(path)
-                else:
-                    path.unlink(missing_ok=True)
-            directory = os.open(self._disk_dir, os.O_DIRECTORY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
-
-        await asyncio.to_thread(unlink_files)
-        self._host_key_cache.pop(instance_id, None)
-        self._guest_cache.pop(instance_id, None)
-
-        logger.info("vm_workspace_removed", instance_id=instance_id)
+    def _unlink_workspace_files(self, instance_id: str) -> None:
+        """Delete the guest's disk, seed and host files durably (blocking)."""
+        for path in self._workspace_owned_paths(instance_id):
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            else:
+                path.unlink(missing_ok=True)
+        directory = os.open(self._disk_dir, os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
 
     @workspace_mutation
     @storage_mutation
@@ -533,7 +542,7 @@ class QemuLifecycle(QemuDisplay, QemuDisks):
             owner = root.findtext(
                 f"./metadata/{namespace}workspace/{namespace}workspace-id"
             )
-            source = root.find("./devices/disk[@device='disk']/source")
+            source = root.find(_DISK_SOURCE)
             disk = self._disk_path(instance_id).absolute()
             if (
                 owner != instance_id
@@ -574,7 +583,6 @@ class QemuLifecycle(QemuDisplay, QemuDisks):
         """Check if a VM domain exists."""
         try:
             await asyncio.to_thread(self._get_domain, instance_id)
-            return True
         except RuntimeError as exc:
             cause = exc.__cause__
             if (
@@ -583,6 +591,7 @@ class QemuLifecycle(QemuDisplay, QemuDisks):
             ):
                 return False
             raise
+        return True
 
     async def get_workspace_status(self, instance_id: str) -> RuntimeStatus:
         """Map libvirt domain state to a RuntimeStatus."""

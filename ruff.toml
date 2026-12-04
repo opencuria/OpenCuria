@@ -93,6 +93,7 @@ ignore = [
 "runner/src/runtime/qemu/display.py" = ["TID251"]
 "runner/src/runtime/qemu/host.py" = ["TID251"]
 "runner/src/runtime/qemu/image_instances.py" = ["TID251"]
+"runner/src/runtime/qemu/inventory.py" = ["TID251"]
 "runner/src/runtime/qemu/lifecycle.py" = ["TID251"]
 "runner/src/runtime/qemu/network.py" = ["TID251"]
 "runner/src/runtime/qemu/observation.py" = ["TID251"]
