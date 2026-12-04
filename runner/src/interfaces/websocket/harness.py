@@ -6,7 +6,8 @@ import asyncio
 import contextlib
 import uuid
 from collections.abc import Mapping
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, TypedDict
 
 import structlog
 
@@ -36,6 +37,35 @@ def _exec_timeout(request: Mapping[str, Any]) -> float:
     if timeout is None:
         return HARNESS_EXEC_MAX_TIMEOUT
     return min(float(timeout), HARNESS_EXEC_MAX_TIMEOUT)
+
+
+class _ReplyEnvelope(TypedDict):
+    """Correlation fields every harness ``*_result`` event repeats."""
+
+    workspace_id: str
+    request_id: str
+
+
+@dataclass(frozen=True)
+class _ProcessRequest:
+    """A request about one background process and how to answer it."""
+
+    workspace_id: uuid.UUID
+    request_id: str
+    process_id: str
+
+    @classmethod
+    def of(cls, data: Mapping[str, Any]) -> _ProcessRequest:
+        """Read the correlation fields; a malformed workspace ID raises."""
+        return cls(
+            uuid.UUID(data["workspace_id"]),
+            data.get("request_id", ""),
+            str(data.get("process_id", "")),
+        )
+
+    def envelope(self) -> _ReplyEnvelope:
+        """Return the correlation fields of the reply."""
+        return {"workspace_id": str(self.workspace_id), "request_id": self.request_id}
 
 
 class HarnessHandlers(Connection):
@@ -192,15 +222,14 @@ class HarnessHandlers(Connection):
             self._running_tasks.pop(f"harness:{request_id}", None)
 
     async def _on_process_start(self, data: dict[str, Any]) -> None:
-        workspace_id = uuid.UUID(data["workspace_id"])
-        request_id = data.get("request_id", "")
-        process_id = str(data.get("process_id", ""))
-        log = logger.bind(workspace_id=str(workspace_id), request_id=request_id)
+        request = _ProcessRequest.of(data)
+        event = protocol.HARNESS_PROCESS_START_RESULT
+        log = logger.bind(**request.envelope())
         log.info("harness_received", task="process_start")
         try:
             result = await self._service.background.start_background_process(
-                workspace_id,
-                process_id,
+                request.workspace_id,
+                request.process_id,
                 str(data.get("command", "")),
                 workdir=data.get("workdir", "/workspace"),
                 env=data.get("env"),
@@ -209,8 +238,7 @@ class HarnessHandlers(Connection):
                 exit_path=data["exit_path"],
             )
             payload = {
-                "workspace_id": str(workspace_id),
-                "request_id": request_id,
+                **request.envelope(),
                 "process_id": result["process_id"],
                 "pid": result["pid"],
                 "log_path": result["log_path"],
@@ -219,20 +247,14 @@ class HarnessHandlers(Connection):
             }
             if data.get("run_count") is not None:
                 payload["run_count"] = data.get("run_count")
-            await self._emit(
-                protocol.HARNESS_PROCESS_START_RESULT,
-                conform(protocol.HARNESS_PROCESS_START_RESULT, payload),
-            )
+            await self._emit(event, conform(event, payload))
         except Exception as exc:
-            await self._emit(
-                protocol.HARNESS_PROCESS_START_RESULT,
-                {
-                    "workspace_id": str(workspace_id),
-                    "request_id": request_id,
-                    "process_id": process_id,
-                    "error": str(exc),
-                },
-            )
+            failed: protocol.ProcessStartResult = {
+                **request.envelope(),
+                "process_id": request.process_id,
+                "error": str(exc),
+            }
+            await self._emit(event, failed)
             log.exception("harness_process_start_failed")
 
     async def _on_process_list(self, data: dict[str, Any]) -> None:
@@ -264,62 +286,40 @@ class HarnessHandlers(Connection):
             logger.exception("harness_process_list_failed")
 
     async def _on_process_get(self, data: dict[str, Any]) -> None:
-        workspace_id = uuid.UUID(data["workspace_id"])
-        request_id = data.get("request_id", "")
-        process_id = str(data.get("process_id", ""))
+        request = _ProcessRequest.of(data)
+        event = protocol.HARNESS_PROCESS_GET_RESULT
         try:
             process = await self._service.background.get_background_status(
-                workspace_id, process_id
+                request.workspace_id, request.process_id
             )
-            found = {
-                "workspace_id": str(workspace_id),
-                "request_id": request_id,
-                "process": process,
-            }
-            await self._emit(
-                protocol.HARNESS_PROCESS_GET_RESULT,
-                conform(protocol.HARNESS_PROCESS_GET_RESULT, found),
-            )
+            found = {**request.envelope(), "process": process}
+            await self._emit(event, conform(event, found))
         except Exception as exc:
-            await self._emit(
-                protocol.HARNESS_PROCESS_GET_RESULT,
-                {
-                    "workspace_id": str(workspace_id),
-                    "request_id": request_id,
-                    "process_id": process_id,
-                    "error": str(exc),
-                },
-            )
+            failed: protocol.ProcessGetResult = {
+                **request.envelope(),
+                "process_id": request.process_id,
+                "error": str(exc),
+            }
+            await self._emit(event, failed)
             logger.exception("harness_process_get_failed")
 
     async def _on_process_stop(self, data: dict[str, Any]) -> None:
-        workspace_id = uuid.UUID(data["workspace_id"])
-        request_id = data.get("request_id", "")
-        process_id = str(data.get("process_id", ""))
+        request = _ProcessRequest.of(data)
+        event = protocol.HARNESS_PROCESS_STOP_RESULT
         try:
             result = await self._service.background.stop_background_process(
-                workspace_id, process_id
+                request.workspace_id, request.process_id
             )
-            stopped = {
-                "workspace_id": str(workspace_id),
-                "request_id": request_id,
-                **result,
-            }
-            await self._emit(
-                protocol.HARNESS_PROCESS_STOP_RESULT,
-                conform(protocol.HARNESS_PROCESS_STOP_RESULT, stopped),
-            )
+            stopped = {**request.envelope(), **result}
+            await self._emit(event, conform(event, stopped))
         except Exception as exc:
-            await self._emit(
-                protocol.HARNESS_PROCESS_STOP_RESULT,
-                {
-                    "workspace_id": str(workspace_id),
-                    "request_id": request_id,
-                    "process_id": process_id,
-                    "stopped": False,
-                    "error": str(exc),
-                },
-            )
+            failed: protocol.ProcessStopResult = {
+                **request.envelope(),
+                "process_id": request.process_id,
+                "stopped": False,
+                "error": str(exc),
+            }
+            await self._emit(event, failed)
             logger.exception("harness_process_stop_failed")
 
     async def _on_process_verify(self, data: object) -> None:

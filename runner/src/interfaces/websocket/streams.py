@@ -58,6 +58,29 @@ def _stream_echo(
     )
 
 
+def _stream_accepted(
+    workspace_id: uuid.UUID, connection_id: str
+) -> protocol.StreamControlAck:
+    """Answer a stream control call that took effect."""
+    return {
+        "ok": True,
+        "connection_id": connection_id,
+        "workspace_id": str(workspace_id),
+    }
+
+
+def _stream_refused(
+    workspace_echo: str, connection_id: str, error: Exception
+) -> protocol.StreamControlAck:
+    """Answer a refused stream control call with the request's own echo."""
+    return {
+        "ok": False,
+        "connection_id": connection_id,
+        "workspace_id": workspace_echo,
+        "error": str(error),
+    }
+
+
 def _decode_stream_data(raw: object) -> bytes:
     """Strictly validate one base64 stream input chunk (bounded raw)."""
     if not isinstance(raw, str) or not raw:
@@ -369,7 +392,7 @@ class StreamHandlers(Connection):
         self._on(protocol.WORKSPACE_STREAM_INPUT)(self._on_stream_input)
         self._on(protocol.WORKSPACE_STREAM_CLOSE)(self._on_stream_close)
 
-    async def _on_stream_start(self, data: object) -> dict[str, Any]:
+    async def _on_stream_start(self, data: object) -> protocol.StreamControlAck:
         ws_echo, conn_echo = _stream_echo(data)
         raw = json_object(data) or {}
         try:
@@ -395,17 +418,8 @@ class StreamHandlers(Connection):
                 error=str(exc),
                 exc_info=True,
             )
-            return {
-                "ok": False,
-                "connection_id": conn_echo,
-                "workspace_id": ws_echo,
-                "error": str(exc),
-            }
-        return {
-            "ok": True,
-            "connection_id": conn_echo,
-            "workspace_id": str(workspace_id),
-        }
+            return _stream_refused(ws_echo, conn_echo, exc)
+        return _stream_accepted(workspace_id, conn_echo)
 
     async def _start_stream(
         self, workspace_id: uuid.UUID, connection_id: str, raw: dict[str, Any]
@@ -441,7 +455,7 @@ class StreamHandlers(Connection):
                 f"unknown stream kind: {kind!r} (expected 'process' or 'tcp')"
             )
 
-    async def _on_stream_input(self, data: object) -> dict[str, Any]:
+    async def _on_stream_input(self, data: object) -> protocol.StreamControlAck:
         ws_echo, conn_echo = _stream_echo(data)
         raw = json_object(data) or {}
         try:
@@ -458,17 +472,8 @@ class StreamHandlers(Connection):
                 error=str(exc),
                 exc_info=True,
             )
-            return {
-                "ok": False,
-                "connection_id": conn_echo,
-                "workspace_id": ws_echo,
-                "error": str(exc),
-            }
-        return {
-            "ok": True,
-            "connection_id": conn_echo,
-            "workspace_id": str(workspace_id),
-        }
+            return _stream_refused(ws_echo, conn_echo, exc)
+        return _stream_accepted(workspace_id, conn_echo)
 
     async def _check_stream_workspace(
         self, connection_id: str, workspace_id: uuid.UUID
@@ -486,7 +491,7 @@ class StreamHandlers(Connection):
         elif session.workspace_id != workspace_id:
             raise ValueError("workspace mismatch for stream")
 
-    async def _on_stream_close(self, data: object) -> dict[str, Any]:
+    async def _on_stream_close(self, data: object) -> protocol.StreamControlAck:
         ws_echo, conn_echo = _stream_echo(data)
         raw = json_object(data) or {}
         try:
@@ -497,13 +502,9 @@ class StreamHandlers(Connection):
                 # Half-close: deliver stdin EOF but NEVER cancel the
                 # output pump: the process reply still follows.
                 await self._service.streams.stream_write_eof(conn_echo)
-                return {
-                    "ok": True,
-                    "connection_id": conn_echo,
-                    "workspace_id": str(workspace_id),
-                    "eof": True,
-                    "closed": False,
-                }
+                ack = _stream_accepted(workspace_id, conn_echo)
+                ack.update(eof=True, closed=False)
+                return ack
             closed = await self._close_stream(conn_echo)
         except Exception as exc:
             logger.warning(
@@ -512,19 +513,12 @@ class StreamHandlers(Connection):
                 error=str(exc),
                 exc_info=True,
             )
-            return {
-                "ok": False,
-                "connection_id": conn_echo,
-                "workspace_id": ws_echo,
-                "closed": False,
-                "error": str(exc),
-            }
-        return {
-            "ok": True,
-            "connection_id": conn_echo,
-            "workspace_id": str(workspace_id),
-            "closed": closed,
-        }
+            refused = _stream_refused(ws_echo, conn_echo, exc)
+            refused["closed"] = False
+            return refused
+        ack = _stream_accepted(workspace_id, conn_echo)
+        ack["closed"] = closed
+        return ack
 
     async def _close_stream(self, connection_id: str) -> bool:
         """Stop the pump exactly once, then kill the process tree.
