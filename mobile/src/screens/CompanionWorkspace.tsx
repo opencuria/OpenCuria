@@ -1,5 +1,5 @@
 /** The app companion's chat for the app's workspace, with Record. */
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Platform, StyleSheet, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -9,7 +9,6 @@ import {
 import { CircleDot, SquarePen } from "lucide-react-native";
 import type { PointerMode } from "@opencuria/chat-core/visualRecording";
 import type { HarnessConversation } from "@opencuria/chat-core/harness";
-import { PublishedAppCard } from "../apps/PublishedAppCard";
 import { useApps } from "../apps/useApps";
 import { CompanionSheet } from "../apps/companion/CompanionSheet";
 import { CompanionChatList } from "../apps/companion/CompanionChatList";
@@ -48,6 +47,8 @@ import {
   useMenuTriggers,
   type useCompanionSheet,
 } from "../apps/companion/useCompanionChrome";
+import { conversationRowAction } from "./chatMenu";
+import { usePublishedAppRenderer } from "./publishedAppRenderer";
 
 const OFFLINE_SHEETS = new Set(["chats"]);
 
@@ -231,14 +232,6 @@ function runChatAction(chat: WorkspaceChat, id: string, newChat: () => void) {
   else if (id === "delete" && conversation) chat.confirmDelete(conversation);
 }
 
-function listAction(chat: WorkspaceChat) {
-  return (row: HarnessConversation, action: string) => {
-    if (action === "rename") chat.rename(row);
-    else if (action === "read") void chat.markConversation(row);
-    else chat.confirmDelete(row);
-  };
-}
-
 /** The workspace's chats, newest first. */
 function useWorkspaceConversations(chat: WorkspaceChat, workspaceId: string) {
   return useMemo(
@@ -281,7 +274,7 @@ function chatsPage(
           navigate.setPage("chat");
           chat.openConversation(row);
         }}
-        onAction={listAction(chat)}
+        onAction={conversationRowAction(chat)}
       />
     ),
   };
@@ -300,12 +293,7 @@ function CompanionChat({
   savedChats: number;
 }): React.JSX.Element {
   const { reconnecting, retry } = useSession();
-  const renderPublishedApp = useCallback(
-    (reference: Parameters<typeof PublishedAppCard>[0]["reference"]) => (
-      <PublishedAppCard reference={reference} apps={apps} />
-    ),
-    [apps],
-  );
+  const renderPublishedApp = usePublishedAppRenderer(apps);
   const emptyText = savedChats
     ? "Open a saved chat from the chat list."
     : "No chats of this workspace are saved on this device.";

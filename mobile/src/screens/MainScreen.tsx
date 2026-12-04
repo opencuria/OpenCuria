@@ -1,8 +1,7 @@
-import React, { useCallback, useState } from "react";
+import React, { useState } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { isModelProviderConnected } from "@opencuria/chat-core/workspaceSetup";
-import type { HarnessConversation } from "@opencuria/chat-core/harness";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { AuthUser, Organization } from "@opencuria/client/types/account";
 import { WorkspaceChatView } from "../workspaceChat/WorkspaceChatView";
@@ -19,7 +18,6 @@ import { ScheduledTasksSheet } from "../scheduledTasks/ScheduledTasksSheet";
 import { activeTaskCount } from "../scheduledTasks/scheduledTaskPresentation";
 import { useScheduledTasks } from "../scheduledTasks/useScheduledTasks";
 import { AppsSheet } from "../apps/AppsSheet";
-import { PublishedAppCard } from "../apps/PublishedAppCard";
 import { pendingAppCount } from "../apps/appPresentation";
 import { useApps } from "../apps/useApps";
 import {
@@ -34,7 +32,12 @@ import {
   type WorkspaceChat,
 } from "../workspaceChat/useWorkspaceChat";
 import { definedProps } from "../ui/definedProps";
-import { chatMenuActions, runChatMenuAction } from "./chatMenu";
+import {
+  chatMenuActions,
+  conversationRowAction,
+  runChatMenuAction,
+} from "./chatMenu";
+import { usePublishedAppRenderer } from "./publishedAppRenderer";
 import {
   newChatWorkspace,
   toolsAvailable,
@@ -136,14 +139,6 @@ interface MainView {
   scopeKey: string;
 }
 
-function conversationAction(chat: WorkspaceChat) {
-  return (row: HarnessConversation, action: string) => {
-    if (action === "rename") chat.rename(row);
-    else if (action === "read") void chat.markConversation(row);
-    else chat.confirmDelete(row);
-  };
-}
-
 /** Workspaces, scheduled tasks, apps and chats; online-only rows go offline. */
 function MainSidebar({
   view,
@@ -186,7 +181,7 @@ function MainSidebar({
       onApps={() => {
         setSheet("apps");
       }}
-      onConversationAction={conversationAction(chat)}
+      onConversationAction={conversationRowAction(chat)}
       profileTitle={user ? profileName(user) : "Account"}
       profileInitials={user ? profileInitials(user) : "?"}
       onProfile={() => {
@@ -234,12 +229,7 @@ function MainChatView({
 }): React.JSX.Element {
   const { chat, apps } = view;
   const { retry, reconnecting, organizations } = useSession();
-  const renderPublishedApp = useCallback(
-    (reference: Parameters<typeof PublishedAppCard>[0]["reference"]) => (
-      <PublishedAppCard reference={reference} apps={apps} />
-    ),
-    [apps],
-  );
+  const renderPublishedApp = usePublishedAppRenderer(apps);
   const offlineEmpty = chat.conversations.length
     ? "Open a saved chat from the sidebar."
     : "No chats are saved on this device yet.";

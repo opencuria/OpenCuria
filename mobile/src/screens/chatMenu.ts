@@ -1,4 +1,5 @@
-/** The chat's menu in the main screen's header. */
+/** The chat's menu in the header and the actions of chat list rows. */
+import type { HarnessConversation } from "@opencuria/chat-core/harness";
 import type { NativeMenuAction } from "../ui/NativeMenu";
 import type { WorkspaceChat } from "../workspaceChat/useWorkspaceChat";
 
@@ -100,4 +101,13 @@ export function runChatMenuAction(chat: WorkspaceChat, id: string): void {
     },
   };
   if (Object.hasOwn(actions, id)) actions[id]?.();
+}
+
+/** Runs an action of a chat list row: rename, mark read, or delete. */
+export function conversationRowAction(chat: WorkspaceChat) {
+  return (row: HarnessConversation, action: string): void => {
+    if (action === "rename") chat.rename(row);
+    else if (action === "read") void chat.markConversation(row);
+    else chat.confirmDelete(row);
+  };
 }
