@@ -50,12 +50,16 @@ class QemuDisks(QemuHost):
                 IMAGE_UNAVAILABLE,
                 "QEMU overlay creation requires an explicit base image",
             )
-        if disk.exists() or disk.is_symlink():
+        disk_present = await asyncio.to_thread(
+            lambda: disk.exists() or disk.is_symlink()
+        )
+        if disk_present:
             raise OperationRejectedError(
                 WORKSPACE_EXISTS, f"Workspace disk already exists: {disk}"
             )
-        backing = str(Path(base_image).absolute())
-        if not Path(backing).exists():
+        backing_path = await asyncio.to_thread(Path(base_image).absolute)
+        backing = str(backing_path)
+        if not await asyncio.to_thread(backing_path.exists):
             raise OperationRejectedError(
                 IMAGE_UNAVAILABLE, f"QEMU base image not found: {backing}"
             )
@@ -238,7 +242,7 @@ class QemuDisks(QemuHost):
 
         def write_seed() -> list[str]:
             work_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-            paths = []
+            paths: list[str] = []
             for name, content in files.items():
                 (work_dir / name).write_text(content)
                 paths.append(str(work_dir / name))

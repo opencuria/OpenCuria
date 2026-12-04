@@ -211,9 +211,9 @@ def _restrict(path: Path, keep: int) -> int:
         if not mode & ~keep & 0o777:
             return 0
         path.chmod(mode & (keep | ~0o777))
-        return 1
     except FileNotFoundError:
         return 0
     except PermissionError:
         logger.warning("host_storage_permissions_not_restricted", path=str(path))
         return 0
+    return 1

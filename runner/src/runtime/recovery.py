@@ -34,12 +34,14 @@ def disk_helpers_active() -> bool:
     proc_root = Path("/proc")
     if not proc_root.is_dir():
         return True
-    for proc in proc_root.glob("[0-9]*/comm"):
-        try:
-            if _disk_helper_active(proc):
-                return True
-        except FileNotFoundError:
-            continue  # The process exited between enumeration and inspection.
-        except OSError:
-            return True  # An unreadable helper is not proven quiescent.
-    return False
+    return any(_helper_may_act(proc) for proc in proc_root.glob("[0-9]*/comm"))
+
+
+def _helper_may_act(comm: Path) -> bool:
+    """Whether one process may be a live disk helper (unreadable: maybe)."""
+    try:
+        return _disk_helper_active(comm)
+    except FileNotFoundError:
+        return False  # The process exited between enumeration and inspection.
+    except OSError:
+        return True  # An unreadable helper is not proven quiescent.

@@ -287,13 +287,13 @@ class QemuGuestExec(QemuSSH):
     async def pty_read(self, handle: PtyHandle, size: int = 4096) -> bytes:
         """Read raw bytes from the PTY. Returns b'' on EOF."""
         process = _guest_process(handle)
+        if process.stdout.at_eof():
+            return b""
         try:
-            if process.stdout.at_eof():
-                return b""
             chunk = await process.stdout.read(size)
-            return chunk if chunk else b""
         except (asyncssh.Error, OSError):
             return b""
+        return chunk or b""
 
     async def pty_write(self, handle: PtyHandle, data: bytes) -> None:
         """Send data to the PTY's stdin."""
