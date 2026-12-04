@@ -1,54 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  ActivityIndicator,
-  Platform,
-  StyleSheet,
-  Text,
-  View,
-  useWindowDimensions,
-} from "react-native";
+import React, { useEffect, useState } from "react";
+import { ActivityIndicator, StyleSheet, Text } from "react-native";
 import Animated, { useAnimatedStyle } from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import {
-  KeyboardController,
-  KeyboardEvents,
-} from "react-native-keyboard-controller";
-import { CircleDot, SquarePen } from "lucide-react-native";
-import type { PointerMode } from "@opencuria/chat-core/visualRecording";
-import type { HarnessConversation } from "@opencuria/chat-core/harness";
-import { PublishedAppCard } from "../apps/PublishedAppCard";
 import { appScope } from "../state/session/accountScope";
-import { useApps } from "../apps/useApps";
 import { CompanionSheet } from "../apps/companion/CompanionSheet";
-import { CompanionChatList } from "../apps/companion/CompanionChatList";
-import { setCompanionTouchMode } from "../apps/companion/companionNative";
-import {
-  lastCompanionChat,
-  rememberCompanionChat,
-} from "../apps/companion/companionMemory";
-import { useAppSurface } from "../apps/companion/useAppSurface";
-import { PointerOverlay } from "../components/PointerOverlay";
-import { RecordingBar, recordingBarRegion } from "../components/RecordingBar";
-import { recordingHint } from "../components/RecordingOverlay";
-import {
-  WorkspaceChatSheets,
-  WorkspaceChatView,
-} from "../workspaceChat/WorkspaceChatView";
+import { lastCompanionChat } from "../apps/companion/companionMemory";
 import { useChromeTopInset, useHiddenBottom } from "../ui/chromeInset";
-import type { NativeMenuAction } from "../ui/NativeMenu";
 import { SheetStack } from "../ui/SheetStack";
-import type { SheetPage } from "../ui/SheetStack.types";
-import { statusColor } from "../ui/statusColors";
 import { useTheme } from "../ui/theme";
-import { showToast } from "../ui/toast";
-import { useWorkspaceChat } from "../workspaceChat/useWorkspaceChat";
-import {
-  activeRecording,
-  cancelRecording,
-  finishRecording,
-  setRecordingMode,
-  useActiveRecording,
-} from "../voice/voiceRecording";
 import { useSession } from "../state/session/SessionContext";
 import {
   appMenu,
@@ -57,6 +15,7 @@ import {
   useCompanionSheet,
   useMenuTriggers,
 } from "../apps/companion/useCompanionChrome";
+import { CompanionWorkspace, type SheetState } from "./CompanionWorkspace";
 
 /** What the native runtime tells the companion about the open app. */
 export interface AppCompanionProps {
@@ -74,7 +33,109 @@ export interface AppCompanionProps {
   open?: boolean;
 }
 
-const OFFLINE_SHEETS = new Set(["chats"]);
+/**
+ * The app's workspace. Installs from before the companion did not keep
+ * theirs, so it is looked up; `failed` when the app has none.
+ */
+function useAppWorkspace(
+  appId: string,
+  known: string | null | undefined,
+  enabled: boolean,
+) {
+  const { client } = useSession();
+  const [workspaceId, setWorkspaceId] = useState(known ?? null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (workspaceId || !client || !enabled) return;
+    let alive = true;
+    client.apps
+      .get(appId)
+      .then((app) => {
+        if (!alive) return;
+        if (app.workspace_id) setWorkspaceId(app.workspace_id);
+        else setFailed(true);
+      })
+      .catch(() => {
+        if (alive) setFailed(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [client, enabled, appId, workspaceId]);
+  return { workspaceId, failed };
+}
+
+/** The companion chat this account had open last; `undefined` while loading. */
+function useInitialSession(account: string | null, appId: string) {
+  const [initial, setInitial] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!account) return;
+    let alive = true;
+    void lastCompanionChat(account, appId).then((id) => {
+      if (alive) setInitial(id);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [account, appId]);
+  return initial;
+}
+
+/** Why the companion cannot chat; `null` while it is still loading. */
+function shellMessage(state: {
+  signedIn: boolean;
+  booting: boolean;
+  ownAccount: boolean;
+  lookupFailed: boolean;
+  offline: boolean;
+}): string | null {
+  if (!state.signedIn)
+    return state.booting
+      ? null
+      : "Sign in to OpenCuria to chat about this app.";
+  if (!state.ownAccount)
+    return "This app was installed with another OpenCuria account. Switch to that account to chat about it.";
+  if (state.offline)
+    return "You’re offline. Chatting about this app needs a connection to OpenCuria.";
+  return state.lookupFailed
+    ? "The workspace this app comes from is no longer available."
+    : null;
+}
+
+/** The signed-in account as installs record it; `null` signed out. */
+function useCompanionAccount(): string | null {
+  const { client, session, user } = useSession();
+  if (!user) return null;
+  return appScope(client?.api.baseUrl ?? "", session?.organizationId, user.id);
+}
+
+/**
+ * What the companion can show: the workspace chat once the account, its
+ * workspace and the last chat are known, otherwise why it cannot chat.
+ */
+function useCompanionTarget(props: AppCompanionProps) {
+  const { user, offline, booting } = useSession();
+  const account = useCompanionAccount();
+  const ownAccount = !props.scope || props.scope === account;
+  const { workspaceId, failed } = useAppWorkspace(
+    props.appId,
+    props.workspaceId,
+    ownAccount && !offline,
+  );
+  const initialSession = useInitialSession(account, props.appId);
+  const ready =
+    account && ownAccount && workspaceId && initialSession !== undefined
+      ? { account, workspaceId, initialSessionId: initialSession }
+      : null;
+  const message = shellMessage({
+    signedIn: Boolean(user),
+    booting,
+    ownAccount,
+    lookupFailed: failed,
+    offline,
+  });
+  return { ready, message };
+}
 
 /**
  * The app companion: a sheet over an open app with OpenCuria's chat for the
@@ -86,73 +147,20 @@ const OFFLINE_SHEETS = new Set(["chats"]);
 export function AppCompanionScreen(
   props: AppCompanionProps,
 ): React.JSX.Element {
-  const { client, session, user, offline, booting } = useSession();
-  const account = user
-    ? appScope(client?.api.baseUrl ?? "", session?.organizationId, user.id)
-    : null;
   const sheet = useCompanionSheet(props.open ?? true);
-  const [workspaceId, setWorkspaceId] = useState(props.workspaceId ?? null);
-  const [lookupFailed, setLookupFailed] = useState(false);
-  const [initialSession, setInitialSession] = useState<
-    string | null | undefined
-  >(undefined);
-  const ownAccount = !props.scope || props.scope === account;
-
-  // Installs from before the companion did not keep their workspace.
-  useEffect(() => {
-    if (workspaceId || !client || !ownAccount || offline) return;
-    let alive = true;
-    client.apps
-      .get(props.appId)
-      .then((app) => {
-        if (!alive) return;
-        if (app.workspace_id) setWorkspaceId(app.workspace_id);
-        else setLookupFailed(true);
-      })
-      .catch(() => alive && setLookupFailed(true));
-    return () => {
-      alive = false;
-    };
-  }, [client, offline, ownAccount, props.appId, workspaceId]);
-
-  useEffect(() => {
-    if (!account) return;
-    let alive = true;
-    void lastCompanionChat(account, props.appId).then((id) => {
-      if (alive) setInitialSession(id);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [account, props.appId]);
-
-  const ready =
-    Boolean(user && ownAccount && workspaceId) && initialSession !== undefined;
-  if (ready && account)
+  const { ready, message } = useCompanionTarget(props);
+  if (ready)
     return (
       <CompanionWorkspace
-        {...props}
-        account={account}
-        workspaceId={workspaceId!}
-        initialSessionId={initialSession ?? null}
+        appId={props.appId}
+        appName={props.appName}
+        versionName={props.versionName}
         sheet={sheet}
+        {...ready}
       />
     );
-  const message = !user
-    ? booting
-      ? null
-      : "Sign in to OpenCuria to chat about this app."
-    : !ownAccount
-      ? "This app was installed with another OpenCuria account. Switch to that account to chat about it."
-      : lookupFailed || offline
-        ? offline
-          ? "You’re offline. Chatting about this app needs a connection to OpenCuria."
-          : "The workspace this app comes from is no longer available."
-        : null;
   return <CompanionShell {...props} sheet={sheet} message={message} />;
 }
-
-type SheetState = ReturnType<typeof useCompanionSheet>;
 
 /** The sheet without a chat: signed out, another account, or still loading. */
 function CompanionShell({
@@ -215,332 +223,6 @@ function ShellMessage({ message }: { message: string | null }) {
         <ActivityIndicator color={theme.mutedText} />
       )}
     </Animated.View>
-  );
-}
-
-function CompanionWorkspace({
-  appId,
-  appName,
-  versionName,
-  account,
-  workspaceId,
-  initialSessionId,
-  sheet,
-}: AppCompanionProps & {
-  account: string;
-  workspaceId: string;
-  initialSessionId: string | null;
-  sheet: SheetState;
-}): React.JSX.Element {
-  const { theme } = useTheme();
-  const { reconnecting, retry } = useSession();
-  const [page, setPage] = useState<"chat" | "chats">("chat");
-  /** The recording bar rests at the top, where apps rarely put controls. */
-  const [barAtTop, setBarAtTop] = useState(true);
-  /** Over the chat list it rests at the bottom, below the sheet's bar. */
-  const [sheetBarAtTop, setSheetBarAtTop] = useState(false);
-  const triggers = useMenuTriggers();
-  const [starting, setStarting] = useState(false);
-  const askForSettings = useCallback(
-    () =>
-      showToast({
-        title: "Set this up in OpenCuria",
-        message: "Close the app and open Settings in OpenCuria.",
-        tone: "info",
-      }),
-    [],
-  );
-  const chat = useWorkspaceChat({
-    workspaceId,
-    initialSessionId,
-    offlineSheets: OFFLINE_SHEETS,
-    onOpenSettings: askForSettings,
-    overApp: true,
-  });
-  // One recording at a time, from Record or the composer's microphone.
-  const recording = useActiveRecording();
-  const recordingActive = recording !== null;
-  const recordingMode = recording?.mode ?? "use";
-  // The app is the surface a recording shows while the sheet is away.
-  useAppSurface(recordingActive && !sheet.open, {
-    app_id: appId,
-    name: appName,
-    ...(versionName ? { version: versionName } : {}),
-    platform: Platform.OS === "ios" ? "ios" : "android",
-  });
-  const apps = useApps(chat.client, account, undefined, {
-    offline: chat.offline,
-  });
-  const renderPublishedApp = useCallback(
-    (reference: Parameters<typeof PublishedAppCard>[0]["reference"]) => (
-      <PublishedAppCard reference={reference} apps={apps} />
-    ),
-    [apps],
-  );
-
-  const activeSessionId = chat.chat.activeSessionId;
-  useEffect(() => {
-    if (activeSessionId)
-      void rememberCompanionChat(account, appId, activeSessionId);
-  }, [account, appId, activeSessionId]);
-
-  // The open keyboard needs the room of the full sheet.
-  const { setDetent } = sheet;
-  useEffect(() => {
-    if (!sheet.open) return;
-    const subscription = KeyboardEvents.addListener("keyboardWillShow", () => {
-      setDetent("full");
-    });
-    return () => {
-      subscription.remove();
-    };
-  }, [setDetent, sheet.open]);
-
-  const windowSize = useWindowDimensions();
-  const insets = useSafeAreaInsets();
-  const region = recordingBarRegion(windowSize, insets, barAtTop);
-  // While a recording runs, the bar takes over wherever the composer is out
-  // of sight: over the app once the sheet leaves, and over the chat list.
-  const overApp = recordingActive && !sheet.open;
-  const barShown = overApp || (recordingActive && page === "chats");
-  useCompanionLayer(
-    sheet.shown && !overApp,
-    recordingActive ? { mode: recordingMode, region } : null,
-  );
-  // Android Back follows the pages: from the chat to the chat list, from
-  // there out of the sheet.
-  useBackClose(
-    sheet.shown
-      ? page === "chat"
-        ? () => (setPage("chats"), true)
-        : () => (sheet.hide(), true)
-      : recordingActive && recordingMode === "point"
-        ? () => (setRecordingMode("use"), true)
-        : null,
-  );
-
-  /**
-   * The layer switches right away, before React renders the new mode, so the
-   * next touch already goes where the bar says.
-   */
-  const changeMode = (mode: PointerMode) => {
-    if (overApp)
-      setCompanionTouchMode(mode === "point" ? "all" : "regions", [region]);
-    setRecordingMode(mode);
-  };
-
-  const startRecording = async () => {
-    if (!chat.draftScope || starting || recordingActive || !chat.voice) return;
-    setStarting(true);
-    try {
-      if (await chat.voice.record()) {
-        setPage("chat");
-        // The app takes touches while the sheet slides away.
-        setCompanionTouchMode("regions", [region]);
-        sheet.hide();
-      }
-    } finally {
-      setStarting(false);
-    }
-  };
-  /** Back to the chat, where the text arrives in the composer. */
-  const showChat = () => {
-    setPage("chat");
-    sheet.setDetent("half");
-    sheet.show();
-  };
-  const finish = () => {
-    finishRecording(false);
-    showChat();
-  };
-  const cancel = () => {
-    cancelRecording();
-    showChat();
-  };
-
-  const conversations = useMemo(
-    () =>
-      chat.conversations
-        .filter((row) => row.workspace_id === workspaceId)
-        .sort((a, b) => b.last_message_at.localeCompare(a.last_message_at)),
-    [chat.conversations, workspaceId],
-  );
-  const title = chat.chat.activeSession
-    ? chat.activeConversation?.title || chat.chat.activeSession.title || "Chat"
-    : chat.navigationReady
-      ? "New chat"
-      : " ";
-  const subtitle = [appName, chat.workspace?.name].filter(Boolean).join(" · ");
-  const newChat = () => {
-    setPage("chat");
-    chat.newChat();
-  };
-  const chatActions: NativeMenuAction[] = [
-    {
-      id: "new",
-      title: "New chat",
-      symbol: "square.and.pencil",
-      disabled: !chat.ready,
-    },
-    ...(chat.chat.activeSession && !chat.offline
-      ? [
-          {
-            id: "rename",
-            title: "Rename chat",
-            symbol: "pencil",
-            disabled: chat.isTransitioning,
-          },
-        ]
-      : []),
-    ...(chat.activeConversation && !chat.offline
-      ? [
-          {
-            id: "delete",
-            title: "Delete chat",
-            symbol: "trash",
-            destructive: true,
-            disabled: chat.isTransitioning || chat.actionBusy,
-          },
-        ]
-      : []),
-  ];
-  const chatAction = (id: string) => {
-    if (id === "new") newChat();
-    else if (id === "rename" && chat.chat.activeSession)
-      chat.rename(chat.chat.activeSession);
-    else if (id === "delete" && chat.activeConversation)
-      chat.confirmDelete(chat.activeConversation);
-  };
-  const listAction = (row: HarnessConversation, action: string) => {
-    if (action === "rename") chat.rename(row);
-    else if (action === "read") void chat.markConversation(row);
-    else chat.confirmDelete(row);
-  };
-
-  const chatsPage: SheetPage = {
-    title: "Chats",
-    subtitle: chat.workspace?.name,
-    testID: "companion-chats",
-    actions: [
-      {
-        id: "new",
-        label: "New chat",
-        symbol: "square.and.pencil",
-        icon: SquarePen,
-        disabled: !chat.ready,
-        onPress: newChat,
-        testID: "companion-chats-new",
-      },
-    ],
-    children: (
-      <CompanionChatList
-        conversations={conversations}
-        activeSessionId={activeSessionId}
-        offline={chat.offline}
-        actionsDisabled={chat.isTransitioning}
-        onSelect={(row) => {
-          setPage("chat");
-          chat.openConversation(row);
-        }}
-        onAction={listAction}
-      />
-    ),
-  };
-  const recordingBusy = starting || recordingActive;
-  const chatPage: SheetPage = {
-    title,
-    subtitle,
-    testID: "companion-chat",
-    actions: [
-      {
-        id: "record",
-        label: "Record",
-        accessibilityHint:
-          "Talk while you use the app; taps, screens and logs are recorded for the agent",
-        symbol: "record.circle",
-        icon: CircleDot,
-        // Its one color is the recording red.
-        tint: statusColor("critical", theme),
-        disabled:
-          recordingBusy || chat.offline || !chat.navigationReady || !chat.voice,
-        standalone: true,
-        onPress: () => void startRecording(),
-        testID: "companion-record",
-      },
-    ],
-    menu: appMenu({
-      triggers: triggers.value,
-      onTriggers: triggers.set,
-      chatActions,
-      onChatAction: chatAction,
-      onReload: sheet.hide,
-    }),
-    children: (
-      <WorkspaceChatView
-        chat={chat}
-        // The chat list renames chats too, while this page is not mounted.
-        sheets={false}
-        scopeKey={`${account}:${workspaceId}`}
-        renderPublishedApp={renderPublishedApp}
-        onOpenSettings={askForSettings}
-        onRetryConnection={() => void retry()}
-        reconnecting={reconnecting}
-        offlineMessage="You’re offline. Saved chats of this workspace still open."
-        {...(chat.offline
-          ? {
-              emptyText: conversations.length
-                ? "Open a saved chat from the chat list."
-                : "No chats of this workspace are saved on this device.",
-            }
-          : {})}
-      />
-    ),
-  };
-
-  return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-      {overApp && recordingMode === "point" ? (
-        <PointerOverlay testID="companion-pointer-overlay" />
-      ) : null}
-      <CompanionSheet
-        open={sheet.open}
-        detent={sheet.detent}
-        onDetentChange={sheet.dragged}
-        onDismiss={sheet.hide}
-        onHidden={sheet.hidden}
-        barHeight={sheet.barHeight}
-        testID="companion-sheet"
-      >
-        <SheetStack
-          root={chatsPage}
-          detail={chatPage}
-          detailShown={page === "chat"}
-          onDetailShownChange={(shown) => {
-            if (!shown)
-              void KeyboardController.dismiss().catch(() => undefined);
-            setPage(shown ? "chat" : "chats");
-          }}
-          onBarHeight={sheet.setBarHeight}
-        />
-      </CompanionSheet>
-      {/* Above the sheet and its scrim: over the chat list it stays usable. */}
-      {barShown && recording && activeRecording() ? (
-        <RecordingBar
-          phase={recording.phase}
-          meter={activeRecording()!.meter}
-          mode={recordingMode}
-          modes={overApp}
-          onModeChange={changeMode}
-          onCancel={cancel}
-          onFinish={finish}
-          // Over the sheet it rests at the bottom, clear of the sheet's bar.
-          atTop={overApp ? barAtTop : sheetBarAtTop}
-          onAtTopChange={overApp ? setBarAtTop : setSheetBarAtTop}
-          hint={recordingHint({ kind: "app", pointable: true })}
-        />
-      ) : null}
-      <WorkspaceChatSheets chat={chat} onOpenSettings={askForSettings} />
-    </View>
   );
 }
 
