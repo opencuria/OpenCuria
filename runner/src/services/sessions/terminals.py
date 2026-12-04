@@ -53,6 +53,16 @@ class TerminalSession:
     lease_expires_at: float = math.inf
 
 
+@dataclass(frozen=True)
+class TerminalPolicy:
+    """Lease and idle limits of terminals, and the clock that measures them."""
+
+    lease_timeout: float = 90
+    idle_timeout: float = 3600
+    max_per_workspace: int = 4
+    clock: Callable[[], float] = time.monotonic
+
+
 class TerminalManager:
     """Owns terminal PTY sessions for workspaces.
 
@@ -63,28 +73,24 @@ class TerminalManager:
 
     def __init__(
         self,
-        runtime: RuntimeBackend | None = None,
         get_cached: Callable[[uuid.UUID], WorkspaceInfo] | None = None,
         get_runtime: Callable[[uuid.UUID], RuntimeBackend] | None = None,
         evict_workspace: Callable[[uuid.UUID], None] | None = None,
         credential_env_file: str = WORKSPACE_CREDENTIAL_ENV_FILE,
         *,
-        lease_timeout: float = 90,
-        idle_timeout: float = 3600,
-        max_per_workspace: int = 4,
-        clock: Callable[[], float] = time.monotonic,
+        policy: TerminalPolicy | None = None,
     ) -> None:
+        policy = policy or TerminalPolicy()
         self.capture_fence: CaptureFence | None = None
         self.on_closed: ClosedListener | None = None
-        self._runtime = runtime
         self._get_cached = get_cached
         self._get_runtime = get_runtime
         self._evict_workspace = evict_workspace
         self._credential_env_file = credential_env_file
-        self._lease_timeout = lease_timeout
-        self._idle_timeout = idle_timeout
-        self._max_per_workspace = max(1, max_per_workspace)
-        self._clock = clock
+        self._lease_timeout = policy.lease_timeout
+        self._idle_timeout = policy.idle_timeout
+        self._max_per_workspace = max(1, policy.max_per_workspace)
+        self._clock = policy.clock
         self._terminals: dict[str, TerminalSession] = {}
 
     @live_interaction

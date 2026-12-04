@@ -30,6 +30,7 @@ from src.runtime.base import (
     base64_output_limit,
 )
 from src.runtime.fencing import live_interaction
+from src.runtime.json_values import JsonObject
 
 from .capture_fence import CaptureFence
 from .editor_protocol import EDITOR_FILE_SCRIPT, EDITOR_MAX_BYTES, editor_command
@@ -77,15 +78,17 @@ async def _bounded_exec(
     instance_id: str,
     *,
     command: list[str],
-    workdir: str,
     max_output: int,
     timeout: float = FILE_COMMAND_TIMEOUT,
 ) -> tuple[int, str]:
-    """Run one file-operation command with an output bound and a deadline."""
+    """Run one file command in ``/workspace`` with an output bound and deadline."""
     try:
         return await asyncio.wait_for(
             runtime.exec_command_wait(
-                instance_id, command=command, workdir=workdir, max_output=max_output
+                instance_id,
+                command=command,
+                workdir="/workspace",
+                max_output=max_output,
             ),
             timeout,
         )
@@ -174,18 +177,23 @@ class FileManager:
         self._file_read_semaphores: dict[uuid.UUID, asyncio.Semaphore] = {}
         self._editor_write_lock = asyncio.Lock()
 
+    def _target(self, workspace_id: uuid.UUID) -> tuple[WorkspaceInfo, RuntimeBackend]:
+        """Return the running workspace and its runtime, or raise."""
+        if self._get_cached is None or self._get_runtime is None:
+            raise RuntimeError("FileManager has no workspace lookup configured")
+        info = self._get_cached(workspace_id)
+        runtime = self._get_runtime(workspace_id)
+        if not info.instance_id:
+            raise RuntimeError("Workspace has no instance assigned")
+        return info, runtime
+
     @live_interaction
     async def read_editor_file(
         self, workspace_id: uuid.UUID, path: str
     ) -> dict[str, Any]:
         """Read complete UTF-8 text and its revision for an editor document."""
         safe_path = self.normalize_file_path(path, allow_external=False)
-        assert self._get_cached is not None
-        assert self._get_runtime is not None
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not info.instance_id:
-            raise RuntimeError("Workspace has no instance assigned")
+        info, runtime = self._target(workspace_id)
         safe_path = await self._realpath_under_workspace(
             runtime, info.instance_id, safe_path
         )
@@ -199,7 +207,6 @@ class FileManager:
                     "path": safe_path,
                 },
             ),
-            workdir="/workspace",
             max_output=EDITOR_READ_OUTPUT_LIMIT,
         )
         if code:
@@ -211,10 +218,13 @@ class FileManager:
         self,
         workspace_id: uuid.UUID,
         path: str,
-        content: str,
-        expected_revision: str,
+        content: object,
+        expected_revision: object,
     ) -> dict[str, Any]:
-        """Atomically save complete text after checking the on-disk revision."""
+        """Atomically save complete text after checking the on-disk revision.
+
+        *content* and *expected_revision* arrive from the RPC payload unchecked.
+        """
         safe_path = self.normalize_file_path(path, allow_external=False)
         if not isinstance(content, str) or "\x00" in content:
             raise ValueError("Expected UTF-8 text")
@@ -225,12 +235,7 @@ class FileManager:
             r"[0-9a-f]{64}|missing", expected_revision
         ):
             raise ValueError("Invalid expected_revision")
-        assert self._get_cached is not None
-        assert self._get_runtime is not None
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not info.instance_id:
-            raise RuntimeError("Workspace has no instance assigned")
+        info, runtime = self._target(workspace_id)
         async with self._editor_write_lock:
             safe_path = await self._realpath_under_workspace(
                 runtime, info.instance_id, safe_path
@@ -254,7 +259,6 @@ class FileManager:
                             "expected_revision": expected_revision,
                         },
                     ),
-                    workdir="/workspace",
                     max_output=PROBE_OUTPUT_LIMIT,
                 )
                 if code:
@@ -265,7 +269,6 @@ class FileManager:
                     runtime,
                     info.instance_id,
                     command=["rm", "-f", "--", temporary],
-                    workdir="/workspace",
                     max_output=PROBE_OUTPUT_LIMIT,
                 )
 
@@ -274,12 +277,7 @@ class FileManager:
         """Normalize a guest path; only harness RPCs may leave /workspace."""
         if not allow_external:
             return _sanitize_path(path)
-        if (
-            not isinstance(path, str)
-            or not path.strip()
-            or "\x00" in path
-            or "\n" in path
-        ):
+        if not path.strip() or "\x00" in path or "\n" in path:
             raise ValueError(f"Invalid path: {path}")
         candidate = path if os.path.isabs(path) else f"/workspace/{path}"
         return os.path.normpath(candidate)
@@ -307,7 +305,6 @@ class FileManager:
             runtime,
             instance_id,
             command=["realpath", "-m", path],
-            workdir="/workspace",
             max_output=PROBE_OUTPUT_LIMIT,
         )
         if exit_code != 0:
@@ -338,12 +335,7 @@ class FileManager:
         Returns a list of dicts with ``name``, ``path``, ``type``, ``size``.
         """
         safe_path = self.normalize_file_path(path, allow_external=allow_external)
-        assert self._get_cached is not None
-        assert self._get_runtime is not None
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not info.instance_id:
-            raise RuntimeError("Workspace has no instance assigned")
+        info, runtime = self._target(workspace_id)
         safe_path = await self._realpath_under_workspace(
             runtime, info.instance_id, safe_path, allow_external=allow_external
         )
@@ -361,13 +353,12 @@ class FileManager:
                 "-printf",
                 r"%y\t%s\t%p\n",
             ],
-            workdir="/workspace",
             max_output=FILE_LIST_OUTPUT_LIMIT,
         )
         if exit_code != 0:
             raise RuntimeError(f"Failed to list files: {output}")
 
-        entries: list[dict] = []
+        entries: list[JsonObject] = []
         for line in output.strip().splitlines():
             parts = line.split("\t", 2)
             if len(parts) != 3:
@@ -400,25 +391,19 @@ class FileManager:
         """
         safe_query = sanitize_find_query(query)
         capped = max(1, min(int(limit), FIND_FILES_DEFAULT_LIMIT))
-        assert self._get_cached is not None
-        assert self._get_runtime is not None
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not info.instance_id:
-            raise RuntimeError("Workspace has no instance assigned")
+        info, runtime = self._target(workspace_id)
 
         command = build_find_files_command(safe_query, capped)
         exit_code, output = await _bounded_exec(
             runtime,
             info.instance_id,
             command=command,
-            workdir="/workspace",
             max_output=COMMAND_OUTPUT_LIMIT,
         )
         if exit_code not in _FIND_FILES_SUCCESS_EXIT_CODES:
             raise RuntimeError(f"Failed to find files: {output}")
 
-        paths: list[dict] = []
+        paths: list[JsonObject] = []
         for line in output.strip().splitlines():
             parts = line.split("\t", 1)
             file_path = parts[-1].strip()
@@ -455,12 +440,7 @@ class FileManager:
         are fetched simultaneously.
         """
         safe_path = self.normalize_file_path(path, allow_external=allow_external)
-        assert self._get_cached is not None
-        assert self._get_runtime is not None
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not info.instance_id:
-            raise RuntimeError("Workspace has no instance assigned")
+        info, runtime = self._target(workspace_id)
 
         # One semaphore per workspace; created lazily.
         sem = self._file_read_semaphores.get(workspace_id)
@@ -516,7 +496,6 @@ class FileManager:
                 runtime,
                 info.instance_id,
                 command=["sh", "-c", shell_cmd],
-                workdir="/workspace",
                 max_output=file_read_output_limit(read_limit),
                 timeout=FILE_READ_TIMEOUT,
             )
@@ -563,12 +542,7 @@ class FileManager:
             mode: File permission bits applied after the write.
         """
         safe_path = self.normalize_file_path(path, allow_external=allow_external)
-        assert self._get_cached is not None
-        assert self._get_runtime is not None
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not info.instance_id:
-            raise RuntimeError("Workspace has no instance assigned")
+        info, runtime = self._target(workspace_id)
         safe_path = await self._realpath_under_workspace(
             runtime, info.instance_id, safe_path, allow_external=allow_external
         )
@@ -592,7 +566,6 @@ class FileManager:
                 runtime,
                 info.instance_id,
                 command=["mkdir", "-p", os.path.dirname(safe_path)],
-                workdir="/workspace",
                 max_output=COMMAND_OUTPUT_LIMIT,
             )
             if exit_code != 0:
@@ -606,7 +579,6 @@ class FileManager:
             runtime,
             info.instance_id,
             command=["chmod", format(mode, "o"), safe_path],
-            workdir="/workspace",
             max_output=COMMAND_OUTPUT_LIMIT,
         )
         if exit_code != 0:

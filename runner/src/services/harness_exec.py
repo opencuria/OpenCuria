@@ -84,8 +84,8 @@ class HarnessExecService:
         ``(exit_code, stdout, stderr)``.
         """
         safe_workdir = self._sanitize_exec_workdir(workdir)
-        assert self._get_cached is not None
-        assert self._get_runtime is not None
+        if self._get_cached is None or self._get_runtime is None:
+            raise RuntimeError("HarnessExecService has no workspace lookup configured")
         info = self._get_cached(workspace_id)
         runtime = self._get_runtime(workspace_id)
         if not info.instance_id:

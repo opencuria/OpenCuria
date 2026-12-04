@@ -16,7 +16,7 @@ from src.models import WorkspaceInfo
 from src.runtime.base import PtyHandle, PtyLaunch
 from src.service import WorkspaceService
 from src.services.sessions import terminals as terminals_module
-from src.services.sessions.terminals import TerminalManager
+from src.services.sessions.terminals import TerminalManager, TerminalPolicy
 from tests.support.interface import make_interface
 from tests.support.runtime import FakeRuntime, runtime_of
 
@@ -84,13 +84,14 @@ def _manager(
         for workspace_id in workspace_ids
     }
     manager = TerminalManager(
-        runtime,
         cache.__getitem__,
         runtime_of(runtime),
-        clock=clock,
-        lease_timeout=90,
-        idle_timeout=idle_timeout,
-        max_per_workspace=max_per_workspace,
+        policy=TerminalPolicy(
+            lease_timeout=90,
+            idle_timeout=idle_timeout,
+            max_per_workspace=max_per_workspace,
+            clock=clock,
+        ),
     )
     closed: list[tuple[str, uuid.UUID | None, str]] = []
 

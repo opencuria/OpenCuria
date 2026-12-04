@@ -32,7 +32,7 @@ from .services.sessions.desktop.lease_store import DesktopLeaseStore
 from .services.sessions.desktop.manager import DesktopManager
 from .services.sessions.streams.intents import StreamIntentStore
 from .services.sessions.streams.manager import StreamManager
-from .services.sessions.terminals import TerminalManager
+from .services.sessions.terminals import TerminalManager, TerminalPolicy
 from .services.windows_activation import WindowsActivationService
 from .services.workspace_helpers import sanitize_exec_workdir
 from .services.workspace_lifecycle import (
@@ -194,14 +194,15 @@ class WorkspaceService:
             sync_timeout=settings.credential_sync_timeout
         )
         self.terminal_manager = TerminalManager(
-            runtime,
             get_cached,
             get_runtime,
             self.registry.evict,
             WORKSPACE_CREDENTIAL_ENV_FILE,
-            lease_timeout=settings.terminal_lease_timeout,
-            idle_timeout=settings.terminal_idle_timeout,
-            max_per_workspace=settings.terminal_max_per_workspace,
+            policy=TerminalPolicy(
+                lease_timeout=settings.terminal_lease_timeout,
+                idle_timeout=settings.terminal_idle_timeout,
+                max_per_workspace=settings.terminal_max_per_workspace,
+            ),
         )
         self.images = ImageManager(
             runtime,
