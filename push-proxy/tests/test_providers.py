@@ -3,34 +3,50 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 
 import httpx
 import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 
-from push_proxy.providers import APNsClient, FCMClient
+from push_proxy.config import Settings
+from push_proxy.providers import APNsClient, ApnsNotification, FCMClient
+
+from .conftest import ANDROID_APP
+
+NOTIFICATION = ApnsNotification(
+    token="ab" * 32,
+    environment="production",
+    topic="com.opencuria.mobile",
+    push_type="alert",
+    priority=10,
+    expiration=0,
+    payload=b"{}",
+)
 
 
 def run(coroutine):
     return asyncio.run(coroutine)
 
 
+def apns(settings: Settings, http: httpx.AsyncClient, **options) -> APNsClient:
+    assert settings.apns is not None
+    return APNsClient(settings.apns, http, **options)
+
+
+def fcm(settings: Settings, http: httpx.AsyncClient, **options) -> FCMClient:
+    assert settings.fcm is not None
+    return FCMClient(settings.fcm, http, **options)
+
+
 async def apns_send(settings, handler, **overrides):
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        client = APNsClient(settings.apns, http)
-        arguments = {
-            "token": "ab" * 32,
-            "environment": "production",
-            "topic": "com.opencuria.mobile",
-            "push_type": "alert",
-            "priority": 10,
-            "expiration": 0,
-            "payload": b"{}",
-            **overrides,
-        }
-        return [await client.send(**arguments), await client.send(**arguments)]
+        client = apns(settings, http)
+        notification = dataclasses.replace(NOTIFICATION, **overrides)
+        return [await client.send(notification), await client.send(notification)]
 
 
 def test_apns_signs_with_the_team_key_and_reuses_the_token(settings, provider_keys):
@@ -44,6 +60,7 @@ def test_apns_signs_with_the_team_key_and_reuses_the_token(settings, provider_ke
     assert [result.status for result in results] == ["sent", "sent"]
     authorization = observed[0].headers["authorization"].split(" ")[1]
     key = serialization.load_pem_private_key(provider_keys["apns"].encode(), None)
+    assert isinstance(key, ec.EllipticCurvePrivateKey)
     claims = jwt.decode(authorization, key.public_key(), algorithms=["ES256"])
     assert claims["iss"] == "TEAM123456"
     assert jwt.get_unverified_header(authorization)["kid"] == "KEY1234567"
@@ -87,14 +104,11 @@ def test_apns_classification(settings, status, reason, expected):
 
 async def fcm_send(settings, handler):
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        client = FCMClient(settings.fcm, http)
-        arguments = {
-            "token": "fcm",
-            "app_id": "com.opencuria.mobile",
-            "data": {},
-            "ttl": 1,
-        }
-        return [await client.send(**arguments), await client.send(**arguments)]
+        client = fcm(settings, http)
+        return [
+            await client.send(token="fcm", app_id=ANDROID_APP, data={}, ttl=1)
+            for _ in range(2)
+        ]
 
 
 def test_fcm_caches_the_oauth_token(settings):
@@ -187,13 +201,12 @@ def test_fcm_backs_off_after_an_auth_failure(settings):
 
     async def scenario():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
-            client = FCMClient(settings.fcm, http, clock=lambda: now[0])
-            send = {"token": "fcm", "app_id": "com.opencuria.mobile", "data": {}}
-            first = await client.send(**send, ttl=1)
+            client = fcm(settings, http, clock=lambda: now[0])
+            first = await client.send(token="fcm", app_id=ANDROID_APP, data={}, ttl=1)
             now[0] += 10
-            second = await client.send(**send, ttl=1)
+            second = await client.send(token="fcm", app_id=ANDROID_APP, data={}, ttl=1)
             now[0] += 25
-            third = await client.send(**send, ttl=1)
+            third = await client.send(token="fcm", app_id=ANDROID_APP, data={}, ttl=1)
             return first, second, third
 
     first, second, third = run(scenario())
@@ -219,23 +232,14 @@ def test_a_late_rejection_does_not_renew_the_token_again(settings):
 
     async def scenario():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
-            client = APNsClient(settings.apns, http)
-            send = {
-                "token": "ab" * 32,
-                "environment": "production",
-                "topic": "com.opencuria.mobile",
-                "push_type": "alert",
-                "priority": 10,
-                "expiration": 0,
-                "payload": b"{}",
-            }
-            late = asyncio.create_task(client.send(**send))
+            client = apns(settings, http)
+            late = asyncio.create_task(client.send(NOTIFICATION))
             await asyncio.sleep(0.01)
-            early = await client.send(**send)
-            fresh = await client.send(**send)
+            early = await client.send(NOTIFICATION)
+            fresh = await client.send(NOTIFICATION)
             late_gate.set()
             await late
-            after = await client.send(**send)
+            after = await client.send(NOTIFICATION)
             return late.result(), early, fresh, after
 
     late, early, fresh, after = run(scenario())

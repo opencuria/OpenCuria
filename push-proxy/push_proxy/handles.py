@@ -14,6 +14,7 @@ from typing import Literal
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESSIV
+from pydantic import ConfigDict, TypeAdapter, ValidationError, with_config
 
 from .encoding import b64url_decode, b64url_encode
 
@@ -25,6 +26,8 @@ Environment = Literal["production", "sandbox"]
 Kind = Literal["alert", "activity"]
 
 
+# Sealed fields are exactly the dataclass fields, as JSON strings.
+@with_config(ConfigDict(extra="forbid", strict=True))
 @dataclass(frozen=True)
 class Destination:
     """Where one handle delivers and which backend may use it."""
@@ -37,7 +40,7 @@ class Destination:
     server: str  # server_key_thumbprint() of the bound backend key
 
 
-_FIELDS = {"platform", "app_id", "environment", "kind", "token", "server"}
+_DESTINATION = TypeAdapter(Destination)
 
 
 class HandleSealer:
@@ -70,10 +73,7 @@ class HandleSealer:
             except InvalidTag:
                 continue
             try:
-                fields = json.loads(plaintext)
-                if not isinstance(fields, dict) or set(fields) != _FIELDS:
-                    return None
-                return Destination(**fields)
-            except (ValueError, TypeError):
+                return _DESTINATION.validate_json(plaintext)
+            except ValidationError:
                 return None
         return None

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
 import time
 from collections.abc import Callable, Iterator
@@ -12,10 +13,12 @@ from dataclasses import dataclass, field
 import httpx
 import jwt
 import pytest
+import structlog
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from starlette.testclient import TestClient
 
+from push_proxy.__main__ import configure_logging
 from push_proxy.app import create_app
 from push_proxy.config import Settings, load_settings
 from push_proxy.encoding import b64url_encode
@@ -161,6 +164,14 @@ PEER = ("192.0.2.10", 50000)  # an untrusted peer (FORWARDED_ALLOW_IPS default)
 
 @pytest.fixture
 def client(settings, network) -> Iterator[TestClient]:
-    http = httpx.AsyncClient(transport=httpx.MockTransport(network.handle))
-    with TestClient(create_app(settings, client=http), client=PEER) as test_client:
+    app = create_app(settings, transport=httpx.MockTransport(network.handle))
+    with TestClient(app, client=PEER) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def production_logging() -> Iterator[None]:
+    """Log as the deployed proxy does (`python -m push_proxy`)."""
+    configure_logging(logging.DEBUG)
+    yield
+    structlog.reset_defaults()

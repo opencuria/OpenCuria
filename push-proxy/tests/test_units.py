@@ -12,6 +12,7 @@ from pathlib import Path
 import jwt
 import pytest
 
+from push_proxy.__main__ import exception_type_only
 from push_proxy.config import ConfigError, load_settings
 from push_proxy.encoding import b64url_decode, b64url_encode
 from push_proxy.handles import Destination, HandleSealer
@@ -27,18 +28,14 @@ from push_proxy.vapid import VapidError, authenticate
 
 from .conftest import PUBLIC_URL, Backend, write_handle_keys
 
-
-def destination(**overrides) -> Destination:
-    fields = {
-        "platform": "ios",
-        "app_id": "com.opencuria.mobile",
-        "environment": "production",
-        "kind": "alert",
-        "token": "ab" * 32,
-        "server": "thumbprint",
-        **overrides,
-    }
-    return Destination(**fields)
+DESTINATION = Destination(
+    platform="ios",
+    app_id="com.opencuria.mobile",
+    environment="production",
+    kind="alert",
+    token="ab" * 32,
+    server="thumbprint",
+)
 
 
 def test_settings_load_both_providers(settings):
@@ -121,9 +118,9 @@ def test_wrong_key_types_fail_without_disclosing_secrets(env, provider_keys, pro
 
 def test_handles_round_trip_deterministically_and_reject_tampering():
     sealer = HandleSealer([os.urandom(64)])
-    handle = sealer.seal(destination())
-    assert sealer.seal(destination()) == handle
-    assert sealer.open(handle) == destination()
+    handle = sealer.seal(DESTINATION)
+    assert sealer.seal(DESTINATION) == handle
+    assert sealer.open(handle) == DESTINATION
     raw = bytearray(b64url_decode(handle))
     raw[-1] ^= 1
     assert sealer.open(b64url_encode(bytes(raw))) is None
@@ -137,7 +134,7 @@ def test_handles_round_trip_deterministically_and_reject_tampering():
 def test_base64url_is_strict():
     assert b64url_decode(b64url_encode(b"\xff\xfe")) == b"\xff\xfe"
     for value in ("a+b", "ab==", "a", "a b"):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Invalid base64url value"):
             b64url_decode(value)
 
 
@@ -210,7 +207,7 @@ def test_vapid_refuses_other_algorithms_and_keys():
     claims = {"aud": PUBLIC_URL, "exp": int(time.time()) + 60}
     raw_key = b64url_decode(backend.server_key)
     for token in (
-        jwt.encode(claims, None, algorithm="none"),
+        jwt.encode(claims, "", algorithm="none"),
         # Algorithm confusion: the public key as an HMAC secret.
         jwt.encode(claims, raw_key, algorithm="HS256"),
     ):
@@ -359,3 +356,14 @@ def test_recent_keys_expire_and_stay_bounded():
     assert list(recent._added) == ["c", "d"]
     recent.discard("c")
     assert not recent.contains("c", now=1)
+
+
+def test_logged_exceptions_keep_only_their_type():
+    secret = "ab" * 32
+    try:
+        raise RuntimeError(secret)
+    except RuntimeError as error:
+        current = exception_type_only(None, "error", {"exc_info": True})
+        given = exception_type_only(None, "error", {"exc_info": error})
+    assert current == given == {"error": "RuntimeError"}
+    assert exception_type_only(None, "info", {"event": "x"}) == {"event": "x"}

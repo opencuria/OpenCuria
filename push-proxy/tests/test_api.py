@@ -141,8 +141,7 @@ def test_registration_is_rate_limited_per_client(env, network, backend):
     # Behind the reverse proxy, the address it appended to X-Forwarded-For
     # counts; entries a client adds itself do not.
     settings = load_settings({**env, "FORWARDED_ALLOW_IPS": "*"})
-    http = httpx.AsyncClient(transport=httpx.MockTransport(network.handle))
-    app = create_app(settings, client=http)
+    app = create_app(settings, transport=httpx.MockTransport(network.handle))
     with TestClient(app, client=("172.18.0.2", 40000)) as client:
         proxy = client.app.state.proxy
         proxy.registrations.burst = 2
@@ -160,8 +159,7 @@ def test_registration_is_rate_limited_per_client(env, network, backend):
 def test_registrations_are_also_limited_per_network(env, network, backend):
     # Each /64 of one /48 is its own client, but the /48 shares one budget.
     settings = load_settings({**env, "FORWARDED_ALLOW_IPS": "*"})
-    http = httpx.AsyncClient(transport=httpx.MockTransport(network.handle))
-    app = create_app(settings, client=http)
+    app = create_app(settings, transport=httpx.MockTransport(network.handle))
     with TestClient(app, client=("172.18.0.2", 40000)) as client:
         proxy = client.app.state.proxy
         proxy.registration_networks.burst = 2
@@ -179,14 +177,14 @@ def _raw_post(app, path: str, *, stall: bool):
 
     Returns the coroutine function that runs it and the list of sent messages.
     """
-    sent: list[dict] = []
+    sent: list[dict[str, object]] = []
 
-    async def receive() -> dict:
+    async def receive() -> dict[str, object]:
         if stall:
             await asyncio.Event().wait()
         return {"type": "http.request", "body": b"{}", "more_body": False}
 
-    async def send(message: dict) -> None:
+    async def send(message: dict[str, object]) -> None:
         sent.append(message)
 
     scope = {
@@ -216,8 +214,10 @@ def test_stalled_bodies_time_out_and_cannot_hold_connections(settings, monkeypat
     proxy = app.state.proxy = PushProxy(settings, apns=None, fcm=None)
     proxy.client_requests.limit = 1
 
-    def status(sent: list[dict]) -> int:
-        return next(m["status"] for m in sent if m["type"] == "http.response.start")
+    def status(sent: list[dict[str, object]]) -> int:
+        code = next(m["status"] for m in sent if m["type"] == "http.response.start")
+        assert isinstance(code, int)
+        return code
 
     async def scenario() -> tuple[int, int, int]:
         stalled, stalled_sent = _raw_post(app, "/v1/registrations", stall=True)
@@ -263,7 +263,7 @@ def test_pushes_are_rate_limited_per_client_before_authentication(
 
 
 def test_unexpected_errors_answer_and_log_without_details(
-    client, backend, network, capsys
+    client, backend, network, capsys, production_logging
 ):
     def explode(request):
         raise RuntimeError(f"secret {APNS_TOKEN}")
@@ -388,10 +388,10 @@ def test_a_handle_works_only_for_its_backend(client, backend, network):
 
 def test_rotated_handle_keys_keep_old_handles_working(env, tmp_path, backend, network):
     def app(*keys: bytes) -> TestClient:
-        http = httpx.AsyncClient(transport=httpx.MockTransport(network.handle))
         path = write_handle_keys(tmp_path / "rotated", *keys)
         settings = load_settings({**env, "PUSH_PROXY_HANDLE_KEYS_FILE": path})
-        return TestClient(create_app(settings, client=http))
+        transport = httpx.MockTransport(network.handle)
+        return TestClient(create_app(settings, transport=transport))
 
     old_key, new_key = os.urandom(64), os.urandom(64)
     with app(old_key) as client:

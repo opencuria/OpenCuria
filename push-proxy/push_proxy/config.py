@@ -9,7 +9,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
@@ -20,6 +20,7 @@ HANDLE_KEY_BYTES = 64  # AES-256-SIV
 IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 _APP_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$")
 _APPLE_ID = re.compile(r"^[A-Z0-9]{10}$")
+_LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 class ConfigError(Exception):
@@ -92,17 +93,7 @@ def _public_url(value: str) -> str:
         port = parts.port
     except ValueError:
         port = -1
-    loopback = parts.hostname in {"localhost", "127.0.0.1", "::1"}
-    if (
-        parts.scheme not in {"https", "http"}
-        or (parts.scheme == "http" and not loopback)
-        or not parts.hostname
-        or port == -1
-        or parts.path
-        or parts.query
-        or parts.fragment
-        or parts.username
-    ):
+    if not parts.hostname or port == -1 or not _is_origin(parts):
         raise ConfigError(
             "PUSH_PROXY_PUBLIC_URL must be the proxy's https:// origin, "
             "e.g. https://push.example.com"
@@ -115,12 +106,22 @@ def _public_url(value: str) -> str:
     return f"{parts.scheme}://{host}"
 
 
+def _is_origin(parts: SplitResult) -> bool:
+    """Whether a URL is a bare https origin (http only on loopback)."""
+    if parts.scheme == "http":
+        if parts.hostname not in _LOOPBACK:
+            return False
+    elif parts.scheme != "https":
+        return False
+    return not (parts.path or parts.query or parts.fragment or parts.username)
+
+
 def _handle_keys(path: str) -> tuple[bytes, ...]:
     if not path:
         raise ConfigError("PUSH_PROXY_HANDLE_KEYS_FILE is required")
     # One key per line or comma-separated; the first one seals new handles.
     text = _read_file(path, "PUSH_PROXY_HANDLE_KEYS_FILE")
-    keys = []
+    keys: list[bytes] = []
     for item in text.replace(",", " ").split():
         try:
             key = base64.b64decode(
@@ -142,7 +143,7 @@ def _handle_keys(path: str) -> tuple[bytes, ...]:
 
 def _trusted_proxies(value: str) -> tuple[IPNetwork, ...]:
     """`*` trusts every peer: only the reverse proxy can reach the port."""
-    networks = []
+    networks: list[IPNetwork] = []
     for item in filter(None, (part.strip() for part in value.split(","))):
         if item == "*":
             return (ipaddress.ip_network("0.0.0.0/0"), ipaddress.ip_network("::/0"))

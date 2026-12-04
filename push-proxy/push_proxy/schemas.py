@@ -52,6 +52,8 @@ class RegistrationIn(BaseModel):
 
 
 class RegistrationOut(BaseModel):
+    """The sealed handle the app hands to its backend."""
+
     handle: str
 
 

@@ -18,5 +18,7 @@ RUN python -m compileall -q push_proxy && chmod -R a+rX push_proxy \
   && useradd --system --uid 10001 --gid 10001 --no-create-home push-proxy
 USER 10001:10001
 
+# Published to the host's loopback or the reverse proxy's network by Compose.
+ENV HOST=0.0.0.0
 EXPOSE 8080
 CMD ["python", "-m", "push_proxy"]

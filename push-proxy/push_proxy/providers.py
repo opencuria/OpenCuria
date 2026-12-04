@@ -10,7 +10,7 @@ import asyncio
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Generic, Literal, TypeGuard, TypeVar
 
 import httpx
 import jwt
@@ -22,7 +22,7 @@ APNS_HOSTS = {
     "sandbox": "https://api.sandbox.push.apple.com",
 }
 FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
-GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_OAUTH_URL = "https://oauth2.googleapis.com/token"
 # Apple rejects provider tokens older than an hour and refreshes more often than
 # every 20 minutes (TooManyProviderTokenUpdates).
 APNS_TOKEN_LIFETIME = 50 * 60
@@ -30,6 +30,33 @@ APNS_TOKEN_LIFETIME = 50 * 60
 # Google again for every message.
 FCM_AUTH_BACKOFF = 30
 _APNS_UNREGISTERED = {"BadDeviceToken", "DeviceTokenNotForTopic", "Unregistered"}
+# Connection setup is bounded tighter than reads: an unreachable provider fails
+# fast, a slow but working one gets its time.
+_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
+
+
+def provider_client(
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> httpx.AsyncClient:
+    """Return the HTTP/2 client APNs and FCM requests share.
+
+    Tests pass a mock transport; production uses httpx's own.
+    """
+    return httpx.AsyncClient(http2=True, timeout=_TIMEOUT, transport=transport)
+
+
+@dataclass(frozen=True)
+class ApnsNotification:
+    """One APNs request: the device, its headers and the final JSON body."""
+
+    token: str
+    environment: str
+    topic: str
+    push_type: Literal["alert", "liveactivity"]
+    priority: int
+    expiration: int
+    payload: bytes
+    collapse_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -48,28 +75,56 @@ def _retry_after(response: httpx.Response) -> int | None:
         return None
 
 
-def _json(response: httpx.Response) -> dict[str, Any]:
+def _is_json_object(value: object) -> TypeGuard[dict[str, object]]:
+    """Whether a decoded JSON value is an object (JSON object keys are strings)."""
+    return isinstance(value, dict)
+
+
+def _is_json_array(value: object) -> TypeGuard[list[object]]:
+    """Whether a decoded JSON value is an array."""
+    return isinstance(value, list)
+
+
+def _json(response: httpx.Response) -> dict[str, object]:
     try:
-        body = response.json()
+        body: object = response.json()
     except ValueError:
         return {}
-    return body if isinstance(body, dict) else {}
+    return body if _is_json_object(body) else {}
 
 
-class APNsClient:
-    """Send alerts and Live Activity updates with one cached provider token."""
+def _seconds(value: object) -> int:
+    """Return a JSON number (or numeric string) as whole seconds, else 0."""
+    if not isinstance(value, (int, float, str)):
+        return 0
+    try:
+        return int(value)
+    except ValueError:
+        return 0
+
+
+CredentialsT = TypeVar("CredentialsT", APNsCredentials, FCMCredentials)
+
+
+class _ProviderClient(Generic[CredentialsT]):
+    """A provider's credentials, the shared HTTP client and one cached token."""
 
     def __init__(
         self,
-        credentials: APNsCredentials,
+        credentials: CredentialsT,
         client: httpx.AsyncClient,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self.credentials = credentials
         self.client = client
         self.clock = clock
+        # The authorization token and when to stop using it.
         self._token: tuple[str, float] | None = None
         self._lock = asyncio.Lock()
+
+
+class APNsClient(_ProviderClient[APNsCredentials]):
+    """Send alerts and Live Activity updates with one cached provider token."""
 
     async def _authorization(self) -> str:
         async with self._lock:
@@ -85,34 +140,24 @@ class APNsClient:
                 self._token = (token, now + APNS_TOKEN_LIFETIME)
             return self._token[0]
 
-    async def send(
-        self,
-        *,
-        token: str,
-        environment: str,
-        topic: str,
-        push_type: Literal["alert", "liveactivity"],
-        priority: int,
-        expiration: int,
-        payload: bytes,
-        collapse_id: str | None = None,
-    ) -> ProviderResult:
-        """POST one notification; `payload` is the final JSON body."""
+    async def send(self, notification: ApnsNotification) -> ProviderResult:
+        """POST one notification."""
         provider_token = await self._authorization()
         headers = {
             "authorization": f"bearer {provider_token}",
-            "apns-topic": topic,
-            "apns-push-type": push_type,
-            "apns-priority": str(priority),
-            "apns-expiration": str(expiration),
+            "apns-topic": notification.topic,
+            "apns-push-type": notification.push_type,
+            "apns-priority": str(notification.priority),
+            "apns-expiration": str(notification.expiration),
             "content-type": "application/json",
         }
-        if collapse_id:
-            headers["apns-collapse-id"] = collapse_id
+        if notification.collapse_id:
+            headers["apns-collapse-id"] = notification.collapse_id
+        host = APNS_HOSTS[notification.environment]
         response = await self.client.post(
-            f"{APNS_HOSTS[environment]}/3/device/{token}",
+            f"{host}/3/device/{notification.token}",
             headers=headers,
-            content=payload,
+            content=notification.payload,
         )
         if response.status_code == 200:
             return ProviderResult("sent")
@@ -132,21 +177,11 @@ class APNsClient:
         return ProviderResult("failed", f"apns_{response.status_code}")
 
 
-class FCMClient:
+class FCMClient(_ProviderClient[FCMCredentials]):
     """Send data messages with a cached Google OAuth access token."""
 
-    def __init__(
-        self,
-        credentials: FCMCredentials,
-        client: httpx.AsyncClient,
-        clock: Callable[[], float] = time.time,
-    ) -> None:
-        self.credentials = credentials
-        self.client = client
-        self.clock = clock
-        self._token: tuple[str, float] | None = None
-        self._failure: tuple[ProviderResult, float] | None = None
-        self._lock = asyncio.Lock()
+    # The last OAuth failure, answered from memory until it expires.
+    _failure: tuple[ProviderResult, float] | None = None
 
     async def _authorization(self) -> str | ProviderResult:
         async with self._lock:
@@ -171,7 +206,7 @@ class FCMClient:
             {
                 "iss": self.credentials.client_email,
                 "scope": FCM_SCOPE,
-                "aud": GOOGLE_TOKEN_URL,
+                "aud": GOOGLE_OAUTH_URL,
                 "iat": int(now),
                 "exp": int(now) + 3600,
             },
@@ -179,7 +214,7 @@ class FCMClient:
             algorithm="RS256",
         )
         response = await self.client.post(
-            GOOGLE_TOKEN_URL,
+            GOOGLE_OAUTH_URL,
             data={
                 "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
                 "assertion": assertion,
@@ -190,10 +225,7 @@ class FCMClient:
             return ProviderResult("retry" if retry else "failed", "fcm_auth_failed")
         body = _json(response)
         token = body.get("access_token")
-        try:
-            expires_in = min(int(body.get("expires_in", 3600)), 3600)
-        except (TypeError, ValueError):
-            expires_in = 0
+        expires_in = min(_seconds(body.get("expires_in", 3600)), 3600)
         if not isinstance(token, str) or not token or expires_in <= 60:
             return ProviderResult("retry", "fcm_invalid_auth_response")
         self._token = (token, now + expires_in - 60)
@@ -240,17 +272,19 @@ class FCMClient:
 
     @staticmethod
     def _token_rejected(response: httpx.Response) -> bool:
-        details = _json(response).get("error", {})
-        details = details.get("details", []) if isinstance(details, dict) else []
-        for item in details if isinstance(details, list) else []:
-            if not isinstance(item, dict):
-                continue
-            if item.get("errorCode") == "UNREGISTERED":
-                return True
-            violations = item.get("fieldViolations", [])
-            if isinstance(violations, list) and any(
-                isinstance(v, dict) and v.get("field") == "message.token"
-                for v in violations
-            ):
-                return True
-        return False
+        error = _json(response).get("error")
+        details = error.get("details") if _is_json_object(error) else None
+        return _is_json_array(details) and any(
+            _rejects_token(item) for item in details if _is_json_object(item)
+        )
+
+
+def _rejects_token(detail: dict[str, object]) -> bool:
+    """Whether one FCM error detail says the device token is gone or invalid."""
+    if detail.get("errorCode") == "UNREGISTERED":
+        return True
+    violations = detail.get("fieldViolations")
+    return _is_json_array(violations) and any(
+        _is_json_object(violation) and violation.get("field") == "message.token"
+        for violation in violations
+    )
