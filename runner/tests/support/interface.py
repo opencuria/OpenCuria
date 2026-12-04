@@ -9,6 +9,7 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 from src.application import RunnerApplication
+from src.models import DesktopSession
 from src.operations.commands import CommandResult
 from src.operations.executor import COMMANDS, OperationExecutor
 from src.services.operation_journal import Journal
@@ -115,6 +116,9 @@ class FakeWorkspaceService:
         )
         self.recover_desktop_sessions_from_runtime = AsyncMock()
         self.refresh_credential_presence = AsyncMock()
+        self.inventory_for_runner = AsyncMock(
+            side_effect=AssertionError("no inventory scan in this test")
+        )
         # WebSocket terminal and image handlers call the managers directly.
         self.terminal_manager = AsyncMock()
         self.images = AsyncMock()
@@ -128,7 +132,7 @@ class FakeWorkspaceService:
     class _FakeDesktop:
         def __init__(self) -> None:
             self.epoch = "runner-desktop-epoch"
-            self.sessions = {}
+            self.sessions: dict[uuid.UUID, DesktopSession] = {}
             self.desktop_action = AsyncMock(side_effect=self._desktop_action)
 
         async def _desktop_action(self, workspace_id, action, args=None):
@@ -137,10 +141,10 @@ class FakeWorkspaceService:
             generation = getattr(session, "generation", 0)
             if action == "hold":
                 generation += 1
-                session = SimpleNamespace(
-                    port=6901,
+                session = DesktopSession(
+                    workspace_id,
+                    "instance",
                     viewer_held=args.get("kind") == "viewer",
-                    computeruse_run_ids=set(),
                     generation=generation,
                 )
                 self.sessions[workspace_id] = session
@@ -179,19 +183,21 @@ class FakeWorkspaceService:
                 }
             raise AssertionError(f"Unexpected desktop action in task handler: {action}")
 
-        def get_desktop_generation(self, workspace_id):
+        def get_desktop_generation(self, workspace_id: uuid.UUID) -> int:
             return getattr(self.get_desktop_session(workspace_id), "generation", 0)
 
-        def get_desktop_guest_ip(self, workspace_id):
+        def get_desktop_guest_ip(self, workspace_id: uuid.UUID) -> str:
             return "127.0.0.1"
 
-        def get_desktop_network_name(self, workspace_id):
+        def get_desktop_network_name(self, workspace_id: uuid.UUID) -> str:
             return "workspace-net"
 
-        def get_desktop_session(self, workspace_id):
+        def get_desktop_session(self, workspace_id: uuid.UUID) -> DesktopSession | None:
             return self.sessions.get(workspace_id)
 
-        def get_desktop_state_payload(self, workspace_id):
+        def get_desktop_state_payload(
+            self, workspace_id: uuid.UUID
+        ) -> dict[str, object] | None:
             session = self.get_desktop_session(workspace_id)
             if session is None:
                 return None

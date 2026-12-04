@@ -9,28 +9,33 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+from typing_extensions import override
+
 from src.config import RunnerSettings
 from src.models import DesktopSession, WorkspaceInfo
-from src.runtime.base import RuntimeStatus, RuntimeWorkspaceInfo
+from src.runtime.base import GuestCommand, RuntimeStatus, RuntimeWorkspaceInfo
 from src.service import WorkspaceService
 from src.services.sessions.desktop.process import DESKTOP_STOP_COMMAND
 from tests.support.interface import FakeWorkspaceService, make_interface
+from tests.support.runtime import FakeRuntime
 
 
-class _MaintenanceRuntime:
+class _MaintenanceRuntime(FakeRuntime):
     """One running workspace whose desktop stop exec marks maintenance."""
 
     def __init__(self, workspace_id: uuid.UUID, stopping: asyncio.Event) -> None:
         self._workspace_id = workspace_id
         self._stopping = stopping
 
-    async def get_workspace_status(self, instance_id):
+    @override
+    async def get_workspace_status(self, instance_id: str) -> RuntimeStatus:
         return RuntimeStatus(instance_id, "running")
 
     async def workspace_incarnation(self, _workspace_id):
         return ({"runtime": "qemu", "resource_id": "instance-1"}, "running")
 
-    async def list_workspaces(self):
+    @override
+    async def list_workspaces(self) -> list[RuntimeWorkspaceInfo]:
         return [RuntimeWorkspaceInfo(str(self._workspace_id), "instance-1", "running")]
 
     def get_guest_ip(self, instance_id, workspace_id):
@@ -39,11 +44,14 @@ class _MaintenanceRuntime:
     def get_workspace_network_name(self, workspace_id):
         return "workspace-net"
 
-    async def exec_command_wait(self, instance_id, command, **kwargs):
-        if command == ["bash", "-lc", DESKTOP_STOP_COMMAND]:
+    @override
+    async def _run_command(
+        self, instance_id: str, command: GuestCommand
+    ) -> tuple[int, str]:
+        if command.argv == ["bash", "-lc", DESKTOP_STOP_COMMAND]:
             self._stopping.set()
             return 0, ""
-        if command[0:2] == ["sh", "-lc"]:
+        if command.argv[0:2] == ["sh", "-lc"]:
             return 0, "stopped"
         return 0, ""
 
@@ -129,6 +137,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
             )
             assert workspace_id not in service.desktop._desktop_sessions
             lease = await service.desktop.lease_store.get("expired-viewer-lease")
+            assert lease is not None
             assert lease["state"] == "expired"
 
     async def test_connect_snapshot_is_reused_for_first_heartbeat(self) -> None:
@@ -248,7 +257,9 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(*tasks, return_exceptions=True)
 
     @staticmethod
-    def _viewer_lease(workspace_id: uuid.UUID, *, revision: int = 1) -> dict:
+    def _viewer_lease(
+        workspace_id: uuid.UUID, *, revision: int = 1
+    ) -> dict[str, object]:
         return {
             "lease_id": f"viewer-{workspace_id}",
             "kind": "viewer",
@@ -313,6 +324,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
         async def release_during_announcement(event, payload):
             if event == "desktop:process":
                 session = service.desktop.get_desktop_session(workspace_id)
+                assert session is not None
                 session.viewer_held = False
                 session.computeruse_run_ids = {"active-run"}
 
@@ -360,15 +372,15 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
 
         service = FakeWorkspaceService()
         workspace_id = uuid.uuid4()
-        old = SimpleNamespace(generation=4, viewer_held=True, computeruse_run_ids=set())
-        new = SimpleNamespace(generation=5, viewer_held=True, computeruse_run_ids=set())
-        current = {"session": None}
-        service.desktop.get_desktop_session = lambda _: current["session"]
+        old = DesktopSession(workspace_id, "instance", viewer_held=True, generation=4)
+        new = DesktopSession(workspace_id, "instance", viewer_held=True, generation=5)
+        current: dict[str, DesktopSession | None] = {"session": None}
+        service.desktop.get_desktop_session = lambda workspace_id: current["session"]
         interface = make_interface(
             service, RunnerSettings(state_dir=tempfile.mkdtemp())
         )
-        service.desktop.get_desktop_state_payload = lambda ws_id: {
-            "workspace_id": str(ws_id),
+        service.desktop.get_desktop_state_payload = lambda workspace_id: {
+            "workspace_id": str(workspace_id),
             "port": 6901,
             "guest_ip": "10.0.0.5",
             "generation": 5,
@@ -385,12 +397,12 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
         close_calls = 0
 
         async def blocked_close(
-            _workspace_id,
+            workspace_id: uuid.UUID,
             *,
-            generation=None,
-            keep_generation=None,
-            include_generation=False,
-        ):
+            generation: int | None = None,
+            keep_generation: int | None = None,
+            include_generation: bool = False,
+        ) -> None:
             nonlocal close_calls
             close_calls += 1
             if close_calls == 1:
@@ -425,17 +437,14 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
         """A viewer released during tunnel invalidation cannot emit stale start."""
         workspace_id = uuid.uuid4()
         lease = self._viewer_lease(workspace_id)
-        old = SimpleNamespace(generation=4)
-        started = SimpleNamespace(
-            generation=5,
-            port=6901,
-            viewer_held=True,
-            computeruse_run_ids=set(),
+        old = DesktopSession(workspace_id, "instance", generation=4)
+        started = DesktopSession(
+            workspace_id, "instance", viewer_held=True, generation=5
         )
-        current = {"session": old}
+        current: dict[str, DesktopSession | None] = {"session": old}
         service = FakeWorkspaceService()
-        service.desktop.get_desktop_session = lambda _: current["session"]
-        service.desktop.get_desktop_generation = lambda _: 5
+        service.desktop.get_desktop_session = lambda workspace_id: current["session"]
+        service.desktop.get_desktop_generation = lambda workspace_id: 5
 
         async def desktop_action(_workspace_id, action, _args=None):
             if action == "hold":
@@ -456,9 +465,9 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
             }
 
         service.desktop.desktop_action = AsyncMock(side_effect=desktop_action)
-        service.desktop.get_desktop_state_payload = lambda ws_id: (
+        service.desktop.get_desktop_state_payload = lambda workspace_id: (
             {
-                "workspace_id": str(ws_id),
+                "workspace_id": str(workspace_id),
                 "port": 6901,
                 "guest_ip": "10.0.0.5",
                 "viewer": True,
@@ -476,7 +485,13 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
         release_start_close = asyncio.Event()
         close_calls = 0
 
-        async def blocked_close(_workspace_id, **_kwargs):
+        async def blocked_close(
+            workspace_id: uuid.UUID,
+            *,
+            generation: int | None = None,
+            keep_generation: int | None = None,
+            include_generation: bool = False,
+        ) -> None:
             nonlocal close_calls
             close_calls += 1
             if close_calls == 1:
