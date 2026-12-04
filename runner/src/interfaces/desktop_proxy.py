@@ -18,7 +18,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from typing import Literal, Protocol, TypedDict, TypeVar
+from typing import Protocol, TypeVar
 
 import aiohttp
 import structlog
@@ -89,17 +89,7 @@ def _is_plain_path(rest_path: str) -> bool:
     )
 
 
-class DesktopHttpAnswer(TypedDict):
-    """One viewer file answer: status, end-to-end headers, base64 body."""
-
-    status: int
-    #: ``[name, value]`` pairs; names may repeat.
-    headers: list[list[str]]
-    body: str
-    body_encoding: Literal["base64"]
-
-
-def _bad_gateway() -> DesktopHttpAnswer:
+def _bad_gateway() -> protocol.DesktopProxyHttpResponse:
     """Describe an unusable upstream answer without forwarding any of it."""
     return {
         "status": 502,
@@ -276,7 +266,7 @@ class DesktopProxy:
         self,
         workspace_id: uuid.UUID,
         rest_path: str,
-    ) -> DesktopHttpAnswer:
+    ) -> protocol.DesktopProxyHttpResponse:
         """Fetch one desktop client file from the local workspace runtime.
 
         Query strings are never forwarded to the guest. Redirects, oversized

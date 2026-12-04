@@ -16,7 +16,9 @@ from unittest.mock import AsyncMock
 import aiohttp
 import pytest
 from aiohttp import web
+from pydantic import TypeAdapter
 
+from src.generated import realtime_runner as protocol
 from src.interfaces.desktop_proxy import (
     DesktopLookups,
     DesktopProxy,
@@ -231,6 +233,18 @@ async def test_http_refuses_oversized_bodies(
     upstream.behavior["body"] = b"x" * (8 * 1024 * 1024 + 1)
     result = await client.fetch_http(uuid.uuid4(), "/vnc.html")
     assert result["status"] == 502
+
+
+@pytest.mark.parametrize("path", ["/vnc.html", "/compressed.html", "/vnc.html?x=1"])
+async def test_http_answers_conform_to_the_realtime_contract(
+    proxy: ProxyFixture, upstream: Upstream, path: str
+) -> None:
+    """The ack is validated like the backend would: strictly, by the schema."""
+    client, _, _ = proxy
+    answer = TypeAdapter(protocol.DESKTOP_PROXY_HTTP_REQUEST.ack).validate_python(
+        await client.fetch_http(uuid.uuid4(), path), strict=True
+    )
+    assert answer["body_encoding"] == "base64"
 
 
 async def test_websocket_refuses_redirected_handshake(

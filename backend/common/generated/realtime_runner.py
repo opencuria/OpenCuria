@@ -127,9 +127,13 @@ class DesktopProxyHttpResponse(TypedDict, extra_items=JsonValue):
     """
 
     ok: NotRequired[bool]
-    status: NotRequired[int]
-    headers: NotRequired[dict[str, str]]
-    body: NotRequired[str]
+    status: int
+    headers: list[list[str]]
+    """
+    End-to-end response headers as [name, value] pairs; names may repeat.
+    """
+    body: str
+    body_encoding: Literal['base64']
     error: NotRequired[str]
 
 
