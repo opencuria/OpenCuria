@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "../src/api";
 import {
   MockSocket,
@@ -15,7 +15,7 @@ describe("workspace tools", () => {
   it("calls the git REST contract with encoded paths and typed operations", async () => {
     const urls: string[] = [];
     const bodies: unknown[] = [];
-    const fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const fetch = fetchStub((input, init) => {
       urls.push(requestUrl(input));
       if (init?.body) bodies.push(requestJson(init));
       return Promise.resolve(
@@ -25,7 +25,7 @@ describe("workspace tools", () => {
           snapshot: { path: "/workspace/r" },
         }),
       );
-    }) as unknown as typeof globalThis.fetch;
+    });
     const client = clientOptions().create(fetch);
 
     await client.git.repos("ws 1");
@@ -63,7 +63,7 @@ describe("workspace tools", () => {
   });
 
   it("surfaces a 409 merge conflict with its snapshot payload", async () => {
-    const fetch = vi.fn(() =>
+    const fetch = fetchStub(() =>
       Promise.resolve(
         jsonResponse(
           {
@@ -75,7 +75,7 @@ describe("workspace tools", () => {
           409,
         ),
       ),
-    ) as unknown as typeof globalThis.fetch;
+    );
     const client = clientOptions().create(fetch);
     const error = await client.git
       .operation("ws", { operation: "pull", repo_path: "/workspace/r" })
@@ -131,7 +131,7 @@ describe("workspace tools", () => {
 
   it("calls the desktop REST contract with this viewer's intent", async () => {
     const calls: { method: string; url: string; body: unknown }[] = [];
-    const fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const fetch = fetchStub((input, init) => {
       calls.push({
         method: init?.method ?? "GET",
         url: requestUrl(input),
@@ -140,7 +140,7 @@ describe("workspace tools", () => {
       return Promise.resolve(
         jsonResponse({ task_id: "t", text: "x", active: true }),
       );
-    }) as unknown as typeof globalThis.fetch;
+    });
     const client = clientOptions().create(fetch);
     const intent = { viewer_client_id: "viewer", intent_revision: 3 };
 
@@ -184,12 +184,12 @@ describe("workspace tools", () => {
 
   it("opens the KasmVNC viewer with a fresh single-use ticket", async () => {
     const calls: { method: string; url: string }[] = [];
-    const fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const fetch = fetchStub((input, init) => {
       calls.push({ method: init?.method ?? "GET", url: requestUrl(input) });
       return Promise.resolve(
         jsonResponse({ ticket: "ticket:1", expires_in: 60 }),
       );
-    }) as unknown as typeof globalThis.fetch;
+    });
     const client = clientOptions().create(fetch);
 
     const url = new URL(
