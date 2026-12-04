@@ -11,6 +11,7 @@ from unittest.mock import ANY, AsyncMock, MagicMock, patch
 import libvirt
 import pytest
 
+from src.config import RunnerSettings
 from src.runtime.base import WorkspaceConfig
 from src.runtime.guest_paths import guest_temp_path
 from src.runtime.managed_process import ProcessLaunch
@@ -142,8 +143,8 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_seed_failure_prevents_booting_an_unconfigured_vm(self) -> None:
         """An ISO failure must stop creation before defining or starting a VM."""
-        self.runtime._settings = SimpleNamespace(
-            qemu_vcpus=2, qemu_memory_mb=4096, qemu_disk_size_gb=50
+        self.runtime._settings = RunnerSettings.model_validate(
+            {"qemu_vcpus": 2, "qemu_memory_mb": 4096, "qemu_disk_size_gb": 50}
         )
         self.runtime._create_workspace_network = AsyncMock(
             return_value=GuestNetwork("net", "10.100.0.1", "10.100.0.2")
@@ -263,7 +264,9 @@ class QemuRuntimeBuildBaseImageTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            self.runtime._settings = SimpleNamespace(qemu_image_cache_dir=tmpdir)
+            self.runtime._settings = RunnerSettings.model_validate(
+                {"qemu_image_cache_dir": tmpdir}
+            )
 
             expected = Path(tmpdir) / "ubuntu-24.04-server-cloudimg-amd64.img"
             with patch.object(
@@ -277,7 +280,9 @@ class QemuRuntimeBuildBaseImageTests(unittest.TestCase):
             ensure_mock.assert_called_once_with("24.04")
 
     def test_resolve_build_base_image_rejects_non_ubuntu_distros(self) -> None:
-        self.runtime._settings = SimpleNamespace(qemu_image_cache_dir="/srv/images")
+        self.runtime._settings = RunnerSettings.model_validate(
+            {"qemu_image_cache_dir": "/srv/images"}
+        )
 
         with pytest.raises(RuntimeError) as ctx:
             self.runtime._resolve_build_base_image("debian:12")
@@ -288,8 +293,8 @@ class QemuRuntimeBuildBaseImageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             images_dir = Path(tmpdir) / "images"
             images_dir.mkdir(parents=True, exist_ok=True)
-            self.runtime._settings = SimpleNamespace(
-                qemu_image_cache_dir=str(images_dir)
+            self.runtime._settings = RunnerSettings.model_validate(
+                {"qemu_image_cache_dir": str(images_dir)}
             )
 
             def fake_download(url, destination, *, timeout):
@@ -479,6 +484,7 @@ class QemuRuntimeUsageTests(unittest.IsolatedAsyncioTestCase):
                 ):
                     usage = await self.runtime.get_workspace_usage("workspace")
 
+                assert usage is not None
                 assert usage["disk_total_bytes"] == 16 * 1024**3
                 assert "guest_disk_used_bytes" not in usage
 
@@ -533,6 +539,7 @@ class QemuRuntimeUsageTests(unittest.IsolatedAsyncioTestCase):
 
             usage = await self.runtime.get_workspace_usage("workspace")
 
+        assert usage is not None
         assert usage["disk_used_bytes"] == expected_used
         assert usage["disk_total_bytes"] == 16 * 1024**3
         assert domain.blockInfo.call_args_list[0].args == ("vda", 0)

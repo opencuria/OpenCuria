@@ -221,7 +221,7 @@ def test_command_failures_carry_the_error_output(tmp_path) -> None:
 async def test_runner_start_fails_closed_without_the_guard(tmp_path) -> None:
     runtime, _, _ = state_runtime(tmp_path, libvirt.VIR_DOMAIN_SHUTOFF)
     runtime._sync_workspace_filter = MagicMock()
-    runtime._host_input_guard.apply.side_effect = HostInputGuardError("no nft")
+    runtime.guard.apply.side_effect = HostInputGuardError("no nft")
 
     with pytest.raises(HostInputGuardError):
         await runtime.prepare_host()
@@ -231,7 +231,7 @@ async def test_runner_start_fails_closed_without_the_guard(tmp_path) -> None:
 async def test_every_start_asserts_the_guard_before_booting(tmp_path) -> None:
     runtime, domain, _ = state_runtime(tmp_path, libvirt.VIR_DOMAIN_SHUTOFF)
     order: list[str] = []
-    runtime._host_input_guard.apply.side_effect = lambda: order.append("guard")
+    runtime.guard.apply.side_effect = lambda: order.append("guard")
     domain.create.side_effect = lambda: order.append("boot")
 
     await runtime.start_workspace("ws-1")
@@ -240,7 +240,7 @@ async def test_every_start_asserts_the_guard_before_booting(tmp_path) -> None:
 
 async def test_a_guest_never_boots_when_the_guard_fails(tmp_path) -> None:
     runtime, domain, _ = state_runtime(tmp_path, libvirt.VIR_DOMAIN_SHUTOFF)
-    runtime._host_input_guard.apply.side_effect = HostInputGuardError("flushed")
+    runtime.guard.apply.side_effect = HostInputGuardError("flushed")
 
     with pytest.raises(HostInputGuardError):
         await runtime.start_workspace("ws-1")

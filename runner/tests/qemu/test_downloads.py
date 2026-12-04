@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import urllib.error
 import urllib.request
 
 import pytest
@@ -31,7 +32,7 @@ def test_other_schemes_are_refused_before_any_request(url, monkeypatch):
 @pytest.mark.parametrize("url", ["file:///etc/passwd", "http://example.com/x"])
 def test_the_opener_has_no_handler_for_local_or_plain_schemes(url):
     opener = downloads._https_opener()
-    handlers = {type(handler) for handler in opener.handlers}
+    handlers = {type(handler) for handler in vars(opener)["handlers"]}
 
     assert urllib.request.HTTPSHandler in handlers
     assert not handlers & {
@@ -41,7 +42,7 @@ def test_the_opener_has_no_handler_for_local_or_plain_schemes(url):
         urllib.request.HTTPHandler,
     }
     # Also what a redirect would ask for: only HTTPS targets are opened.
-    with pytest.raises(urllib.request.URLError, match="unknown url type"):
+    with pytest.raises(urllib.error.URLError, match="unknown url type"):
         opener.open(url, timeout=1)
 
 

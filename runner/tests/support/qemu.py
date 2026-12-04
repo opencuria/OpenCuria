@@ -49,6 +49,8 @@ class ScratchRuntime(QemuRuntime):
     """The QEMU runtime over scratch storage; ``conn`` stands in for libvirt."""
 
     conn: MagicMock
+    #: Stands in for the host firewall guard; tests never change the host.
+    guard: MagicMock
 
     @override
     def _libvirt_conn(self) -> libvirt.virConnect:
@@ -67,8 +69,8 @@ def make_runtime(tmp_path: Path) -> ScratchRuntime:
     r._settings = scratch_settings(images)
     r.conn = MagicMock()
     r.conn.listAllDomains.return_value = []
-    # Tests never change the host firewall.
-    r._host_input_guard = MagicMock()
+    r.guard = MagicMock()
+    r._host_input_guard = r.guard
     return r
 
 

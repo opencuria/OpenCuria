@@ -101,12 +101,13 @@ def test_runner_start_closes_loose_storage_permissions(
 ) -> None:
     from src.runtime.qemu.runtime import QemuRuntime
 
-    settings = RunnerSettings(
-        _env_file=None,
-        qemu_disk_dir=str(tmp_path / "disks"),
-        qemu_snapshot_dir=str(tmp_path / "snapshots"),
-        qemu_image_cache_dir=str(tmp_path / "images"),
-        qemu_ssh_key_path=str(tmp_path / "ssh" / "runner-key"),
+    settings = RunnerSettings.model_validate(
+        {
+            "qemu_disk_dir": str(tmp_path / "disks"),
+            "qemu_snapshot_dir": str(tmp_path / "snapshots"),
+            "qemu_image_cache_dir": str(tmp_path / "images"),
+            "qemu_ssh_key_path": str(tmp_path / "ssh" / "runner-key"),
+        }
     )
     build_dir = tmp_path / "base-images"
     loose = {

@@ -54,6 +54,13 @@ def _runtime_with_ssh(ssh: SimpleNamespace) -> QemuRuntime:
     return runtime
 
 
+def _ssh_opened(runtime: QemuRuntime) -> AsyncMock:
+    """The mocked ``_get_ssh`` of a runtime from :func:`_runtime_with_ssh`."""
+    opened = vars(runtime)["_get_ssh"]
+    assert isinstance(opened, AsyncMock)
+    return opened
+
+
 @pytest.mark.parametrize("exit_status", [0, 19])
 async def test_process_wait_preserves_known_exit_status(exit_status: int) -> None:
     process = _guest_process(exit_status, wait_closed=AsyncMock())
@@ -168,7 +175,7 @@ async def test_exec_command_wait_rejects_unknown_exit_without_replaying(
     with pytest.raises(RuntimeError, match="exit status is unknown"):
         await runtime.exec_command_wait("vm", ["echo", "test"], max_output=1024)
 
-    runtime._get_ssh.assert_awaited_once_with("vm")
+    _ssh_opened(runtime).assert_awaited_once_with("vm")
     ssh.create_process.assert_awaited_once()
 
 
@@ -202,7 +209,7 @@ async def test_stream_ssh_process_rejects_unknown_exit_without_replaying(
     with pytest.raises(RuntimeError, match="exit status is unknown"):
         await runtime._stream_ssh_process("vm", "echo test", None)
 
-    runtime._get_ssh.assert_awaited_once_with("vm")
+    _ssh_opened(runtime).assert_awaited_once_with("vm")
     ssh.create_process.assert_awaited_once()
 
 
