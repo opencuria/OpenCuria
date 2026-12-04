@@ -8,7 +8,9 @@ import type {
   Runner,
   RunnerStorage,
   RunnerStorageGeneration,
+  RunnerStorageResource,
   RunnerStorageRuntime,
+  RunnerStorageWorkspace,
   RunnerSystemMetrics,
 } from "./runners";
 
@@ -108,6 +110,50 @@ export function buildStorageRuntime(
     diagnostics: null,
     filesystems: [],
     resources: [],
+    ...overrides,
+  };
+}
+
+/** @internal Test fixture. */
+export function buildStorageResource(
+  overrides: Partial<RunnerStorageResource> = {},
+): RunnerStorageResource {
+  return {
+    physical_id: "resource-1",
+    kind: "disk",
+    managed: true,
+    state: "unknown",
+    allocated_bytes: null,
+    logical_bytes: null,
+    virtual_bytes: null,
+    shared_bytes: null,
+    reclaimable_bytes: null,
+    aliases: [],
+    dependencies: [],
+    image_id: null,
+    workspace: null,
+    provenance: "",
+    filesystem_id: null,
+    file_identity: null,
+    ...overrides,
+  };
+}
+
+/** @internal Test fixture. */
+export function buildStorageWorkspace(
+  overrides: Partial<RunnerStorageWorkspace> = {},
+): RunnerStorageWorkspace {
+  return {
+    id: "workspace-1",
+    name: "Workspace",
+    owner_id: "user-1",
+    owner_label: "",
+    status: "stopped",
+    last_activity_at: AT,
+    base_image_instance_id: "image-instance-1",
+    observed_state: null,
+    pending_base_image_instance_id: null,
+    allocated_bytes: null,
     ...overrides,
   };
 }
