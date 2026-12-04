@@ -8,6 +8,7 @@ import runpy
 import shlex
 import tempfile
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -17,6 +18,7 @@ import pytest
 from asyncssh.constants import PTY_IUTF8
 from defusedxml.ElementTree import fromstring as parse_xml
 
+from src.config import RunnerSettings
 from src.runtime.base import PtyLaunch
 from src.runtime.diagnostics import (
     GENERALIZE_FAILED,
@@ -45,6 +47,7 @@ from src.runtime.qemu.lifecycle import GuestLaunch
 from src.runtime.qemu.network_filter import GuestNetwork
 from src.runtime.qemu.runtime import QemuRuntime
 from src.runtime.qemu.windows_install import serial_lines
+from tests.support.qemu import xml_attr, xml_node
 
 _NS = f"{{{METADATA_NS}}}"
 
@@ -107,38 +110,38 @@ def test_linux_definition_is_unchanged_by_the_strategy() -> None:
 def test_windows_definition_meets_windows_11_requirements() -> None:
     root = _xml(guest_for(WINDOWS), vcpus=6)
 
-    os_node = root.find("./os")
+    os_node = xml_node(root, "./os")
     assert os_node.get("firmware") == "efi"
     features = {
         f.get("name"): f.get("enabled") for f in os_node.findall("./firmware/feature")
     }
     assert features == {"secure-boot": "yes", "enrolled-keys": "yes"}
-    assert root.find("./features/smm").get("state") == "on"
-    assert root.find("./features/hyperv/synic").get("state") == "on"
-    topology = root.find("./cpu/topology")
+    assert xml_attr(root, "./features/smm", "state") == "on"
+    assert xml_attr(root, "./features/hyperv/synic", "state") == "on"
+    topology = xml_node(root, "./cpu/topology")
     assert topology.attrib == {
         "sockets": "1",
         "dies": "1",
         "cores": "6",
         "threads": "1",
     }
-    assert root.find("./devices/tpm/backend").attrib == {
+    assert xml_node(root, "./devices/tpm/backend").attrib == {
         "type": "emulator",
         "version": "2.0",
     }
-    graphics = root.find("./devices/graphics")
+    graphics = xml_node(root, "./devices/graphics")
     assert graphics.get("type") == "vnc"
     # No TCP listener: the runner reaches the display through libvirt only.
-    assert graphics.find("./listen").get("type") == "none"
-    assert root.find("./devices/input").attrib == {"type": "tablet", "bus": "usb"}
+    assert xml_attr(graphics, "./listen", "type") == "none"
+    assert xml_node(root, "./devices/input").attrib == {"type": "tablet", "bus": "usb"}
     assert (
-        root.find("./devices/channel[@type='qemu-vdagent']/target").get("name")
+        xml_attr(root, "./devices/channel[@type='qemu-vdagent']/target", "name")
         == "com.redhat.spice.0"
     )
-    assert root.find("./devices/serial/log").get("file") == "/disks/ws-serial.log"
+    assert xml_attr(root, "./devices/serial/log", "file") == "/disks/ws-serial.log"
     # Memory usage comes from the balloon service, not the QEMU process size.
-    assert root.find("./devices/memballoon/stats").get("period") == "10"
-    assert root.find("./devices/memballoon").get("freePageReporting") == "on"
+    assert xml_attr(root, "./devices/memballoon/stats", "period") == "10"
+    assert xml_attr(root, "./devices/memballoon", "freePageReporting") == "on"
     assert root.findtext(f"./metadata/{_NS}workspace/{_NS}guest-os") == WINDOWS
     assert root.findtext(f"./metadata/{_NS}workspace/{_NS}workspace-id") == "ws"
 
@@ -149,8 +152,8 @@ def test_windows_definition_omits_vdagent_where_libvirt_lacks_it() -> None:
 
     assert root.find("./devices/channel[@type='qemu-vdagent']") is None
     # Everything else stays: pointer, display, TPM and Secure Boot.
-    with_agent.find("./devices").remove(
-        with_agent.find("./devices/channel[@type='qemu-vdagent']")
+    xml_node(with_agent, "./devices").remove(
+        xml_node(with_agent, "./devices/channel[@type='qemu-vdagent']")
     )
     assert ET.tostring(root) == ET.tostring(with_agent)
 
@@ -211,7 +214,7 @@ async def test_windows_guests_follow_the_host_libvirt(
     root = parse_xml(conn.defineXML.call_args.args[0])
     channel = root.find("./devices/channel[@type='qemu-vdagent']")
     assert (channel is not None) is vdagent
-    assert root.find("./devices/tpm/backend").get("type") == "emulator"
+    assert xml_attr(root, "./devices/tpm/backend", "type") == "emulator"
     domain = conn.defineXML.return_value
     assert domain.createWithFlags.called is resets
     assert domain.create.called is not resets
@@ -219,7 +222,7 @@ async def test_windows_guests_follow_the_host_libvirt(
 
 def test_guests_without_network_have_no_interface() -> None:
     assert _xml(guest_for(WINDOWS), network=None).find("./devices/interface") is None
-    source = _xml(network=NET0).find("./devices/interface/source")
+    source = xml_node(_xml(network=NET0), "./devices/interface/source")
     assert source.get("network") == "net0"
 
 
@@ -287,8 +290,12 @@ def test_guest_selection() -> None:
 
 def _runtime(tmp_path: Path) -> QemuRuntime:
     runtime = object.__new__(QemuRuntime)
-    runtime._settings = SimpleNamespace(
-        qemu_generalize_timeout=5, qemu_build_vcpus=1, qemu_build_memory_mb=2048
+    runtime._settings = RunnerSettings.model_validate(
+        {
+            "qemu_generalize_timeout": 5,
+            "qemu_build_vcpus": 1,
+            "qemu_build_memory_mb": 2048,
+        }
     )
     runtime._disk_dir = tmp_path
     return runtime
@@ -393,7 +400,27 @@ def test_serial_lines_strip_control_characters(tmp_path) -> None:
     assert serial_lines(tmp_path / "missing.log", "") == []
 
 
-def _capture_runtime(tmp_path: Path, guest: str) -> QemuRuntime:
+@dataclass
+class _Capture:
+    """A runtime whose capture steps are mocks the tests inspect."""
+
+    runtime: QemuRuntime
+    publish: AsyncMock
+    prepare_copy: AsyncMock
+    generalize: AsyncMock
+    cleanup: AsyncMock
+
+    async def capture(self, *, credential_clean: bool = True) -> None:
+        await self.runtime.create_image_instance(
+            "ws",
+            "Captured",
+            image_instance_id=_IMAGE,
+            operation_id=_OPERATION,
+            credential_clean=credential_clean,
+        )
+
+
+def _capture_runtime(tmp_path: Path, guest: str) -> _Capture:
     runtime = _runtime(tmp_path)
     runtime._snapshot_dir = tmp_path
     runtime._managed_image_path = lambda reference: tmp_path / f"{reference}.qcow2"
@@ -404,11 +431,18 @@ def _capture_runtime(tmp_path: Path, guest: str) -> QemuRuntime:
         "min_disk_size_gb": 64,
         "virtual_size_bytes": 64 * 1024**3,
     }
-    runtime._publish_capture = AsyncMock(return_value=published)
-    runtime._prepare_capture_copy = AsyncMock(return_value=tmp_path / "copy.qcow2")
-    runtime._await_generalized = AsyncMock()
-    runtime._cleanup_build_instance = AsyncMock()
-    return runtime
+    capture = _Capture(
+        runtime,
+        publish=AsyncMock(return_value=published),
+        prepare_copy=AsyncMock(return_value=tmp_path / "copy.qcow2"),
+        generalize=AsyncMock(),
+        cleanup=AsyncMock(),
+    )
+    runtime._publish_capture = capture.publish
+    runtime._prepare_capture_copy = capture.prepare_copy
+    runtime._await_generalized = capture.generalize
+    runtime._cleanup_build_instance = capture.cleanup
+    return capture
 
 
 _IMAGE = "11111111-1111-4111-8111-111111111111"
@@ -418,66 +452,44 @@ _OPERATION = "22222222-2222-4222-8222-222222222222"
 async def test_windows_capture_generalizes_a_copy_and_keeps_the_source(
     tmp_path,
 ) -> None:
-    runtime = _capture_runtime(tmp_path, WINDOWS)
-    await runtime.create_image_instance(
-        "ws",
-        "Captured",
-        image_instance_id=_IMAGE,
-        operation_id=_OPERATION,
-        credential_clean=True,
-    )
+    capture = _capture_runtime(tmp_path, WINDOWS)
+    await capture.capture()
     copy_id = f"image-capture-{_OPERATION}"
-    runtime._prepare_capture_copy.assert_awaited_once()
-    assert runtime._prepare_capture_copy.await_args.args[:2] == ("ws", copy_id)
-    runtime._await_generalized.assert_awaited_once_with(copy_id)
-    source, disk, _, manifest = runtime._publish_capture.await_args.args
+    capture.prepare_copy.assert_awaited_once()
+    assert capture.prepare_copy.call_args.args[:2] == ("ws", copy_id)
+    capture.generalize.assert_awaited_once_with(copy_id)
+    source, disk, _, manifest = capture.publish.call_args.args
     assert (source, disk) == ("ws", tmp_path / "copy.qcow2")
     assert manifest["guest_os"] == WINDOWS
     assert manifest["kind"] == "capture"
-    runtime._cleanup_build_instance.assert_awaited_once_with(copy_id)
+    capture.cleanup.assert_awaited_once_with(copy_id)
 
 
 async def test_failed_generalize_removes_the_copy_and_publishes_nothing(
     tmp_path,
 ) -> None:
-    runtime = _capture_runtime(tmp_path, WINDOWS)
-    runtime._await_generalized.side_effect = OperationError(GENERALIZE_FAILED, "x")
+    capture = _capture_runtime(tmp_path, WINDOWS)
+    capture.generalize.side_effect = OperationError(GENERALIZE_FAILED, "x")
     with pytest.raises(OperationError):
-        await runtime.create_image_instance(
-            "ws",
-            "Captured",
-            image_instance_id=_IMAGE,
-            operation_id=_OPERATION,
-            credential_clean=True,
-        )
-    runtime._publish_capture.assert_not_awaited()
-    runtime._cleanup_build_instance.assert_awaited_once_with(
-        f"image-capture-{_OPERATION}"
-    )
+        await capture.capture()
+    capture.publish.assert_not_awaited()
+    capture.cleanup.assert_awaited_once_with(f"image-capture-{_OPERATION}")
 
 
 async def test_linux_capture_publishes_the_source_disk_unchanged(tmp_path) -> None:
-    runtime = _capture_runtime(tmp_path, LINUX)
-    await runtime.create_image_instance(
-        "ws",
-        "Captured",
-        image_instance_id=_IMAGE,
-        operation_id=_OPERATION,
-        credential_clean=True,
-    )
-    runtime._prepare_capture_copy.assert_not_awaited()
-    source, disk, _, manifest = runtime._publish_capture.await_args.args
-    assert (source, disk) == ("ws", runtime._disk_path("ws"))
+    capture = _capture_runtime(tmp_path, LINUX)
+    await capture.capture()
+    capture.prepare_copy.assert_not_awaited()
+    source, disk, _, manifest = capture.publish.call_args.args
+    assert (source, disk) == ("ws", capture.runtime._disk_path("ws"))
     assert "guest_os" not in manifest
 
 
 async def test_capture_still_requires_scrub_proof(tmp_path) -> None:
-    runtime = _capture_runtime(tmp_path, WINDOWS)
+    capture = _capture_runtime(tmp_path, WINDOWS)
     with pytest.raises(RuntimeError, match="scrub proof"):
-        await runtime.create_image_instance(
-            "ws", "Captured", image_instance_id=_IMAGE, operation_id=_OPERATION
-        )
-    runtime._prepare_capture_copy.assert_not_awaited()
+        await capture.capture(credential_clean=False)
+    capture.prepare_copy.assert_not_awaited()
 
 
 async def test_reconfigure_keeps_the_cpu_topology_in_sync(monkeypatch) -> None:
@@ -503,17 +515,17 @@ async def test_reconfigure_keeps_the_cpu_topology_in_sync(monkeypatch) -> None:
     )
 
     root = parse_xml(runtime._libvirt_conn.return_value.defineXML.call_args.args[0])
-    assert root.find("./vcpu").text == "6"
-    assert root.find("./cpu/topology").attrib == {
+    assert xml_node(root, "./vcpu").text == "6"
+    assert xml_node(root, "./cpu/topology").attrib == {
         "sockets": "1",
         "dies": "1",
         "cores": "6",
         "threads": "1",
     }
     # Firmware, TPM and the display survive a resource change.
-    assert root.find("./os").get("firmware") == "efi"
+    assert xml_attr(root, "./os", "firmware") == "efi"
     assert root.find("./devices/tpm") is not None
-    assert root.find("./devices/graphics/listen").get("type") == "none"
+    assert xml_attr(root, "./devices/graphics/listen", "type") == "none"
 
 
 def _token_namespace(files: dict[str, bytes]) -> dict[str, object]:
@@ -542,7 +554,9 @@ def test_windows_guest_token_combines_instance_and_boot_counter() -> None:
             "/c/ProgramData/opencuria/instance-id": b"seed-1\r\n",
         }
     )
-    assert namespace["guest_token"]() == {
+    guest_token = namespace["guest_token"]
+    assert callable(guest_token)
+    assert guest_token() == {
         "boot_id": "windows-seed-1-7",
         "init_starttime": "7",
     }
@@ -557,7 +571,9 @@ def test_linux_guest_token_is_unchanged() -> None:
             ),
         }
     )
-    assert namespace["guest_token"]() == {"boot_id": "boot", "init_starttime": "42"}
+    guest_token = namespace["guest_token"]
+    assert callable(guest_token)
+    assert guest_token() == {"boot_id": "boot", "init_starttime": "42"}
 
 
 def _upload_ssh():
@@ -679,11 +695,12 @@ async def test_clipboard_text_travels_on_stdin_to_the_session_task(tmp_path) -> 
     answer = json.dumps(
         {"ok": True, "text": b64.b64encode("zurück\r\nok".encode()).decode()}
     )
-    runtime.exec_with_input = AsyncMock(return_value=(0, answer + "\n", ""))
+    exec_with_input = AsyncMock(return_value=(0, answer + "\n", ""))
+    runtime.exec_with_input = exec_with_input
 
     text = await runtime.guest_clipboard("ws", "write", "geheim 🧪")
 
-    command, stdin = runtime.exec_with_input.await_args.args[1:]
+    command, stdin = exec_with_input.call_args.args[1:]
     assert "geheim" not in command[-1]
     assert "OpenCuria Clipboard" in command[-1]
     request = json.loads(stdin)

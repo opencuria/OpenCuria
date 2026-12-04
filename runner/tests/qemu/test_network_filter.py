@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import ipaddress
-from types import SimpleNamespace
+from dataclasses import dataclass
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -24,6 +25,7 @@ from src.runtime.qemu.network_filter import (
     workspace_filter_xml,
 )
 from src.runtime.qemu.runtime import QemuRuntime
+from tests.support.qemu import xml_attr, xml_node
 
 GATEWAY = "10.100.3.5"
 SUBNET = ("10.100.0.1", "10.100.0.2", "255.255.255.252")
@@ -43,11 +45,12 @@ def _verdict(
 ) -> str:
     """Evaluate the guest-originated rules like ebtables: first match wins."""
     rules = sorted(
-        parse_xml(xml).findall("rule"), key=lambda rule: int(rule.get("priority"))
+        parse_xml(xml).findall("rule"),
+        key=lambda rule: int(rule.get("priority", "0")),
     )
     for rule in rules:
         assert rule.get("direction") == "out"
-        match = rule.find("ip").attrib
+        match = xml_node(rule, "ip").attrib
         if "dstipaddr" in match:
             address = match["dstipaddr"].replace("$GATEWAY", GATEWAY)
             network = ipaddress.IPv4Network(f"{address}/{match.get('dstipmask', 32)}")
@@ -61,7 +64,7 @@ def _verdict(
         high = int(match.get("dstportend", low or 65535))
         if not low <= dport <= high:
             continue
-        return rule.get("action")
+        return rule.get("action", "")
     return "accept"
 
 
@@ -92,7 +95,7 @@ def _verdict(
         ("255.255.255.255", {"proto": "udp", "dport": 9}, "drop"),
     ],
 )
-def test_guest_egress_verdicts(dst: str, packet: dict, verdict: str) -> None:
+def test_guest_egress_verdicts(dst: str, packet: dict[str, Any], verdict: str) -> None:
     assert _verdict(workspace_filter_xml(POLICY), dst, **packet) == verdict
 
 
@@ -110,7 +113,7 @@ def test_guest_egress_verdicts(dst: str, packet: dict, verdict: str) -> None:
     ],
 )
 def test_a_wide_allowed_network_never_opens_the_workspace_pool(
-    dst: str, packet: dict, verdict: str
+    dst: str, packet: dict[str, Any], verdict: str
 ) -> None:
     policy = EgressPolicy(
         host_addresses=(
@@ -144,7 +147,7 @@ def test_filter_builds_on_clean_traffic_with_a_stable_identity() -> None:
     assert parse_xml(other).findtext("uuid") == root.findtext("uuid")
     assert {rule.get("action") for rule in root.findall("rule")} == {"return", "drop"}
     blocked = {
-        (rule.find("ip").get("dstipaddr"), rule.find("ip").get("dstipmask"))
+        (xml_node(rule, "ip").get("dstipaddr"), xml_node(rule, "ip").get("dstipmask"))
         for rule in root.findall("rule[@action='drop']")
     }
     for network in BLOCKED_NETWORKS:
@@ -164,14 +167,14 @@ def test_guest_interface_references_the_filter_with_its_addresses() -> None:
             )
         )
     )
-    interface = root.find("./devices/interface")
-    assert interface.find("source").get("network") == NETWORK.name
-    ref = interface.find("filterref")
+    interface = xml_node(root, "./devices/interface")
+    assert xml_attr(interface, "source", "network") == NETWORK.name
+    ref = xml_node(interface, "filterref")
     assert ref.get("filter") == WORKSPACE_FILTER
     params = {p.get("name"): p.get("value") for p in ref.findall("parameter")}
     assert params == {"IP": NETWORK.address, "GATEWAY": NETWORK.gateway}
     hostile = interface_xml(GuestNetwork("a'b", "1.1.1.1", "2.2.2.2"))
-    assert parse_xml(hostile).find("source").get("network") == "a'b"
+    assert xml_attr(parse_xml(hostile), "source", "network") == "a'b"
 
 
 def test_allowed_networks_are_ipv4_cidrs_only() -> None:
@@ -202,28 +205,39 @@ def test_ephemeral_port_range_is_read_from_the_host(tmp_path) -> None:
         ephemeral_port_range(path)
 
 
-def _runtime(addresses: list[str]) -> QemuRuntime:
+@dataclass
+class _Host:
+    """A runtime with mocked libvirt and host firewall guard."""
+
+    runtime: QemuRuntime
+    conn: MagicMock
+    guard: MagicMock
+
+
+def _runtime(addresses: list[str]) -> _Host:
     runtime = object.__new__(QemuRuntime)
-    runtime._settings = SimpleNamespace(
-        workspace_allowed_networks=(ipaddress.IPv4Network("10.9.0.0/24"),)
+    runtime._settings = RunnerSettings.model_validate(
+        {"workspace_allowed_cidrs": "10.9.0.0/24"}
     )
-    runtime._libvirt_conn = MagicMock()
-    runtime._host_input_guard = MagicMock()
+    host = _Host(runtime, MagicMock(), MagicMock())
+    runtime._libvirt_conn = lambda: host.conn
+    runtime._host_input_guard = host.guard
     runtime._host_ipv4_interfaces = lambda: [
         ipaddress.IPv4Interface(address) for address in addresses
     ]
-    return runtime
+    return host
 
 
 def test_filter_is_defined_once_and_again_when_host_addresses_change() -> None:
-    runtime = _runtime(["10.0.0.6/24", "127.0.0.1/8", "10.100.0.1/30"])
+    host = _runtime(["10.0.0.6/24", "127.0.0.1/8", "10.100.0.1/30"])
+    runtime = host.runtime
     runtime._sync_workspace_filter()
     runtime._host_ipv4_interfaces = lambda: [
         ipaddress.IPv4Interface(address)
         for address in ("10.0.0.6/24", "127.0.0.1/8", "10.100.0.1/30", "10.100.0.5/30")
     ]
     runtime._sync_workspace_filter()  # a new workspace bridge changes nothing
-    define = runtime._libvirt_conn.return_value.nwfilterDefineXML
+    define = host.conn.nwfilterDefineXML
     assert define.call_count == 1
     xml = define.call_args.args[0]
     assert "dstipaddr='10.0.0.6'" in xml
@@ -238,13 +252,14 @@ def test_filter_is_defined_once_and_again_when_host_addresses_change() -> None:
 
 
 def test_guest_subnets_come_from_the_filtered_pool() -> None:
-    runtime = _runtime(["10.100.0.5/30", "192.0.2.10/24"])
+    host = _runtime(["10.100.0.5/30", "192.0.2.10/24"])
+    runtime = host.runtime
     existing = MagicMock()
     existing.name.return_value = "opencuria-ws-old"
     existing.XMLDesc.return_value = (
         "<network><ip address='10.100.0.1' netmask='255.255.255.252'/></network>"
     )
-    runtime._libvirt_conn.return_value.listAllNetworks.return_value = [existing]
+    host.conn.listAllNetworks.return_value = [existing]
 
     gateway, vm_ip, netmask = runtime._pick_workspace_subnet()
 
@@ -255,14 +270,14 @@ def test_guest_subnets_come_from_the_filtered_pool() -> None:
 
 
 async def test_new_guest_networks_sync_the_filter_before_defining(monkeypatch) -> None:
-    runtime = _runtime(["192.0.2.10/24"])
-    conn = runtime._libvirt_conn.return_value
+    host = _runtime(["192.0.2.10/24"])
+    runtime, conn = host.runtime, host.conn
     conn.listAllDomains.return_value = []
     conn.listAllNetworks.return_value = []
     runtime._pick_workspace_subnet = lambda: SUBNET
     order: list[str] = []
     conn.nwfilterDefineXML.side_effect = lambda xml: order.append("filter")
-    runtime._host_input_guard.apply.side_effect = lambda: order.append("guard")
+    host.guard.apply.side_effect = lambda: order.append("guard")
     conn.networkDefineXML.side_effect = lambda xml: (
         order.append("network") or MagicMock()
     )
@@ -279,8 +294,8 @@ async def test_new_guest_networks_sync_the_filter_before_defining(monkeypatch) -
 
 
 async def test_failed_filter_definition_creates_no_network() -> None:
-    runtime = _runtime(["192.0.2.10/24"])
-    conn = runtime._libvirt_conn.return_value
+    host = _runtime(["192.0.2.10/24"])
+    runtime, conn = host.runtime, host.conn
     conn.listAllDomains.return_value = []
     runtime._pick_workspace_subnet = lambda: SUBNET
     conn.nwfilterDefineXML.side_effect = RuntimeError("nwfilter driver unavailable")

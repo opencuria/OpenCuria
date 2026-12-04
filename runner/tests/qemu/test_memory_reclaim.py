@@ -13,6 +13,7 @@ from src.runtime.qemu import lifecycle
 from src.runtime.qemu.host import DomainSpec, build_domain_xml
 from src.runtime.qemu.network_filter import GuestNetwork
 from src.runtime.qemu.runtime import QemuRuntime
+from tests.support.qemu import xml_attr, xml_node
 
 _WORKSPACE_ID = "memory-reclaim-test"
 _DOMAIN_XML = """\
@@ -68,11 +69,11 @@ def test_new_domains_report_free_pages_without_reducing_guest_memory() -> None:
         )
     )
 
-    assert root.find("./devices/memballoon").attrib == {
+    assert xml_node(root, "./devices/memballoon").attrib == {
         "model": "virtio",
         "freePageReporting": "on",
     }
-    assert root.find("./memory").text == str(8192 * 1024)
+    assert xml_node(root, "./memory").text == str(8192 * 1024)
     current = root.find("./currentMemory")
     assert current is None or current.text == str(8192 * 1024)
 
@@ -123,13 +124,13 @@ async def test_reconfigure_preserves_reporting_while_applying_resources(
 
     definition = instance._libvirt_conn.return_value.defineXML.call_args.args[0]
     root = parse_xml(definition)
-    assert root.find("./vcpu").text == "4"
-    assert root.find("./memory").text == str(8192 * 1024)
-    assert root.find("./currentMemory").text == str(8192 * 1024)
-    balloon = root.find("./devices/memballoon")
+    assert xml_node(root, "./vcpu").text == "4"
+    assert xml_node(root, "./memory").text == str(8192 * 1024)
+    assert xml_node(root, "./currentMemory").text == str(8192 * 1024)
+    balloon = xml_node(root, "./devices/memballoon")
     assert balloon.get("freePageReporting") == "on"
     assert balloon.get("autodeflate") == "on"
-    assert balloon.find("./address").get("bus") == "0x07"
+    assert xml_attr(balloon, "./address", "bus") == "0x07"
     assert domain.create.call_count == int(restart)
     domain.setMemory.assert_not_called()
     domain.setMemoryFlags.assert_not_called()
