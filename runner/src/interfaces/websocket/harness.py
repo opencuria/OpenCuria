@@ -16,6 +16,7 @@ from src.realtime import conform, json_object
 from src.runtime.artifacts.spec import ArtifactProvisionError, ArtifactRequestError
 from src.runtime.json_values import is_json_array
 from src.services.harness_exec import HARNESS_EXEC_MAX_TIMEOUT
+from src.services.sessions.background.guest import BackgroundLaunch
 
 from .connection import Connection
 
@@ -227,15 +228,17 @@ class HarnessHandlers(Connection):
         log = logger.bind(**request.envelope())
         log.info("harness_received", task="process_start")
         try:
-            result = await self._service.background.start_background_process(
-                request.workspace_id,
-                request.process_id,
-                str(data.get("command", "")),
+            launch = BackgroundLaunch(
+                process_id=request.process_id,
+                command=str(data.get("command", "")),
+                log_path=data["log_path"],
+                exit_path=data["exit_path"],
                 workdir=data.get("workdir", "/workspace"),
                 env=data.get("env"),
                 name=str(data.get("name", "") or ""),
-                log_path=data["log_path"],
-                exit_path=data["exit_path"],
+            )
+            result = await self._service.background.start_background_process(
+                request.workspace_id, launch
             )
             payload = {
                 **request.envelope(),

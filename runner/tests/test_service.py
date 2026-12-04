@@ -17,7 +17,12 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from src.config import RunnerSettings
-from src.models import WorkspaceInfo
+from src.models import (
+    WorkspaceCreation,
+    WorkspaceCredentials,
+    WorkspaceInfo,
+    WorkspaceSetup,
+)
 from src.runtime.base import PtyHandle, PtyLaunch, WorkspaceConfig
 from src.service import WorkspaceService
 from src.services.credentials import (
@@ -184,7 +189,9 @@ async def test_composer_wires_image_credentials() -> None:
         cloned,
         credentials_present,
     ) = await service.images.create_workspace_from_image_instance(
-        "captured-1", clone_id, env_vars={"TOKEN": "secret"}
+        "captured-1",
+        clone_id,
+        WorkspaceSetup(credentials=WorkspaceCredentials({"TOKEN": "secret"})),
     )
     assert (cloned, credentials_present) == (clone_id, True)
     assert runtime.clone_calls == [("captured-1", str(clone_id))]
@@ -226,7 +233,7 @@ async def test_remove_workspace_uses_managed_lifecycle_confirmation() -> None:
             store, epoch, service.streams.close_owner_streams
         )
         service.streams.close_workspace_streams = AsyncMock(return_value=1)
-        service.background._kill_all_background_processes = AsyncMock()
+        service.background.kill_all_background_processes = AsyncMock()
         confirmed = AsyncMock(return_value=True)
         service.streams.confirm_workspace_ended = confirmed
 
@@ -235,7 +242,7 @@ async def test_remove_workspace_uses_managed_lifecycle_confirmation() -> None:
     service.streams.close_workspace_streams.assert_awaited_once_with(
         workspace_id, reason="remove"
     )
-    service.background._kill_all_background_processes.assert_awaited_once_with(
+    service.background.kill_all_background_processes.assert_awaited_once_with(
         workspace_id, reason="remove"
     )
     runtime.remove_workspace.assert_awaited_once_with("instance-1")
@@ -309,8 +316,7 @@ async def test_create_workspace_clones_with_persistent_credentials(
         "https://deploy:glpat-s3cret@gitlab.example.com/o/r.git",
     ]
 
-    workspace_id, credentials_present = await service.lifecycle.create_workspace(
-        repos=repos,
+    credentials = WorkspaceCredentials(
         env_vars={"GITHUB_TOKEN": "secret", "PATH": f"{tmp_path}:{os.defpath}"},
         ssh_keys=[
             (
@@ -318,7 +324,14 @@ async def test_create_workspace_clones_with_persistent_credentials(
                 "mock\n-----END OPENSSH PRIVATE KEY-----"
             )
         ],
-        base_image_path="/images/base.qcow2",
+    )
+    workspace_id, credentials_present = await service.lifecycle.create_workspace(
+        uuid.uuid4(),
+        WorkspaceCreation(
+            base_image_path="/images/base.qcow2",
+            repos=repos,
+            setup=WorkspaceSetup(credentials=credentials),
+        ),
     )
 
     assert credentials_present is True
@@ -370,19 +383,17 @@ async def test_inject_workspace_credentials_materializes_file_credentials() -> N
     service = WorkspaceService(runtime, RunnerSettings())
     service.credentials.remove_workspace_credentials = AsyncMock()
 
-    present = await service.credentials.inject_workspace_credentials(
-        runtime,
-        "instance-1",
-        {},
-        [
+    credentials = WorkspaceCredentials(
+        files=[
             {
                 "target_path": "~/.codex/auth.json",
                 "content": '{"access_token":"abc"}',
                 "mode": 0o600,
             }
-        ],
-        [],
-        log=Mock(),
+        ]
+    )
+    present = await service.credentials.inject_workspace_credentials(
+        runtime, "instance-1", credentials, log=Mock()
     )
 
     assert present is True
@@ -412,12 +423,7 @@ async def test_inject_workspace_credentials_empty_set_returns_false() -> None:
     service.credentials.remove_workspace_credentials = AsyncMock()
 
     present = await service.credentials.inject_workspace_credentials(
-        runtime,
-        "instance-1",
-        {},
-        [],
-        [],
-        log=Mock(),
+        runtime, "instance-1", WorkspaceCredentials(), log=Mock()
     )
 
     assert present is False

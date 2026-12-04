@@ -9,15 +9,17 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
-from functools import partial
+from dataclasses import asdict
+from typing import Protocol, runtime_checkable
 
 import structlog
 
-from src.services.operation_journal import Journal
+from src.services.operation_journal import CheckpointHook, Journal, ScrubProofHook
 
 from .config import RunnerSettings
 from .runtime.artifacts.manager import RuntimeArtifactManager
-from .runtime.base import RuntimeBackend
+from .runtime.base import RuntimeBackend, RuntimeInventory
+from .runtime.json_values import JsonObject
 from .runtime.recovery import disk_helpers_active
 from .services.capture_fence import CaptureFence
 from .services.credentials import WORKSPACE_CREDENTIAL_ENV_FILE, CredentialManager
@@ -33,15 +35,149 @@ from .services.sessions.streams.manager import StreamManager
 from .services.sessions.terminals import TerminalManager
 from .services.windows_activation import WindowsActivationService
 from .services.workspace_helpers import sanitize_exec_workdir
-from .services.workspace_lifecycle import WorkspaceLifecycle
+from .services.workspace_lifecycle import (
+    LifecycleServices,
+    RemovalVerifier,
+    WorkspaceLifecycle,
+)
 from .services.workspace_registry import LifecycleMark, WorkspaceRegistry
 
 logger = structlog.get_logger(__name__)
 
-#: Persist readiness/scrub evidence for a workspace at a lifecycle boundary.
-CheckpointHook = Callable[[uuid.UUID, bool | None, str], Awaitable[None]]
-#: Prove that a stopped workspace's disk was scrubbed of credentials.
-ScrubProofHook = Callable[[uuid.UUID], Awaitable[bool]]
+#: A workspace's exact runtime identity and its observed state.
+Incarnation = tuple[JsonObject, str]
+#: A proven terminal outcome: event and result.
+Outcome = tuple[str, JsonObject]
+
+#: Image sizes copied from a published resource into its terminal result.
+_GIB = 1024**3
+
+
+@runtime_checkable
+class IncarnationSource(Protocol):
+    """A runtime that inspects one workspace's exact identity directly."""
+
+    async def workspace_incarnation(
+        self, workspace_id: str
+    ) -> tuple[dict[str, object], str] | None:
+        """Return the workspace's identity and state, ``None`` when unproven."""
+        ...
+
+
+@runtime_checkable
+class PublicationRecovery(Protocol):
+    """A runtime that cleans an interrupted image publication's staging."""
+
+    async def recover_image_publication(self, identity: JsonObject) -> None:
+        """Clean the journal attempt's attested staging resources."""
+        ...
+
+
+@runtime_checkable
+class BuildRecovery(Protocol):
+    """A runtime that removes an interrupted build's temporary guests."""
+
+    async def recover_interrupted_build(self, operation_id: str) -> None:
+        """Remove the interrupted operation's temporary guests."""
+        ...
+
+
+@runtime_checkable
+class CaptureRecovery(Protocol):
+    """A runtime that removes an interrupted capture's generalize copy."""
+
+    async def recover_interrupted_capture(self, operation_id: str) -> None:
+        """Remove the interrupted capture's copy."""
+        ...
+
+
+@runtime_checkable
+class WorkspaceQuiescer(Protocol):
+    """A runtime that stops an exact interrupted guest."""
+
+    async def quiesce_interrupted_workspace(self, instance_id: str) -> str:
+        """Stop the guest; return its resulting allocation state."""
+        ...
+
+
+def _resources(snapshot: JsonObject) -> list[JsonObject]:
+    """Return every resource of every runtime scan in an inventory snapshot."""
+    return [
+        resource
+        for scan in snapshot.get("runtimes", [])
+        for resource in scan.get("resources", [])
+    ]
+
+
+def _publication_matches(identity: JsonObject, meta: JsonObject) -> bool:
+    """Whether a published resource belongs to the interrupted operation."""
+    image = meta.get("image_instance_id")
+    capture = identity.get("failure_event") == "image_instance:failed"
+    target = identity.get("workspace_id") if capture else image
+    if (
+        meta.get("operation_id") != identity.get("operation_id")
+        or image != identity.get("image_instance_id")
+        or target != identity.get("target")
+    ):
+        return False
+    if capture and meta.get("instance_id") != identity.get("workspace_id"):
+        return False
+    image_path = identity.get("image_path")
+    return not image_path or meta.get("image_path") == image_path
+
+
+def _size_details(resource: JsonObject) -> JsonObject:
+    """Return the published image's virtual size and minimum disk size."""
+    meta = resource["metadata"]
+    size = meta.get("virtual_size_bytes") or resource.get("virtual_bytes")
+    floor = meta.get("min_disk_size_gb")
+    if floor is None and isinstance(size, int):
+        floor = (size + _GIB - 1) // _GIB
+    details: JsonObject = {}
+    if size is not None:
+        details["virtual_size_bytes"] = size
+    if floor is not None:
+        details["min_disk_size_gb"] = floor
+    return details
+
+
+def _checkpoint_outcome(
+    identity: JsonObject, proof: JsonObject, state: str
+) -> Outcome | None:
+    """Prove a workspace outcome from an incarnation-bound checkpoint."""
+    if proof.get("operation_id") != identity.get("operation_id"):
+        return None
+    if (
+        proof.get("initialized")
+        and state == "running"
+        and identity.get("failure_event") == "workspace:error"
+    ):
+        return proof.get("event", "workspace:created"), {
+            **identity,
+            "credentials_present": proof.get("credentials_present"),
+            "execution_finished": True,
+            "outcome_known": True,
+        }
+    if proof.get("event") in {"scrubbed", "workspace:stopped"} and state in {
+        "exited",
+        "stopped",
+    }:
+        return "workspace:stopped", {
+            **identity,
+            "credentials_present": False,
+            "execution_finished": True,
+            "outcome_known": True,
+        }
+    return None
+
+
+def _proof_applies(proof: JsonObject | None, state: str) -> bool:
+    """Whether a checkpoint proves credential presence in the observed state."""
+    if not proof:
+        return False
+    if proof.get("state") == state:
+        return True
+    return proof.get("event") == "scrubbed" and state in {"exited", "stopped"}
 
 
 class WorkspaceService:
@@ -70,10 +206,8 @@ class WorkspaceService:
         self.images = ImageManager(
             runtime,
             get_cached,
-            get_runtime,
-            store_workspace=self.registry.register_new_workspace,
-            discard_workspace=self.registry.discard_reservation,
-            credentials_injector=self.credentials.inject_workspace_credentials,
+            self.registry,
+            self.credentials.inject_workspace_credentials,
         )
         self.images.lifecycle_context = self.registry.lifecycle
         self.streams = StreamManager(
@@ -100,20 +234,17 @@ class WorkspaceService:
         self.lifecycle = WorkspaceLifecycle(
             self.registry,
             runtime,
-            self.credentials,
-            self.harness.exec_harness_command,
-            self.background,
-            self.streams,
-            self.desktop,
+            LifecycleServices(
+                credentials=self.credentials,
+                exec_harness_command=self.harness.exec_harness_command,
+                background=self.background,
+                streams=self.streams,
+                desktop=self.desktop,
+            ),
             repo_clone_timeout=settings.workspace_repo_clone_timeout,
         )
         self.lifecycle.partial_workspace_identity = self.partial_workspace_identity
-        self.registry.desktop_sessions = self.desktop._desktop_sessions
-        self.registry.background_entries = self.background._background_processes
-        self.registry.background_statuses = partial(
-            self.background._background_statuses, tolerate_errors=True
-        )
-        self.registry.desktop_live = self.desktop._is_desktop_session_live
+        self.registry.process_heartbeat = self.background.heartbeat_processes
         self.registry.desktop_manager = self.desktop
         self.capture_fence = CaptureFence(self.registry)
         self.runtime_artifacts = RuntimeArtifactManager(
@@ -130,7 +261,6 @@ class WorkspaceService:
             self.desktop,
             self.lifecycle,
             self.runtime_artifacts,
-            self.windows_activation,
         ):
             manager.capture_fence = self.capture_fence
 
@@ -150,37 +280,32 @@ class WorkspaceService:
         self.images.scrub_proof_hook = scrub_proof
         self.images.checkpoint_hook = checkpoint
 
-    async def inventory_for_runner(self) -> dict:
+    async def inventory_for_runner(self) -> JsonObject:
         """Collect the QEMU storage inventory with explicit completeness."""
-        from dataclasses import asdict
-
-        from .runtime.base import RuntimeInventory
-
-        snapshots = []
-        runtime = self._runtime
         marks = self.registry.lifecycle_marks()
         try:
-            scan = await runtime.inventory()
+            scan = await self._runtime.inventory()
         except Exception:  # noqa: BLE001 -- failed scan is incomplete evidence
             scan = RuntimeInventory(errors=["Runtime unavailable"])
         if self.journal:
             for resource in scan.resources:
                 workspace_id = resource.metadata.get("workspace_id")
-                if resource.kind == "workspace" and workspace_id:
-                    try:
-                        workspace_uuid = uuid.UUID(workspace_id)
-                    except ValueError:
-                        continue
-                    await self._observe_workspace_state(
-                        workspace_uuid,
-                        resource.state,
-                        marks.get(workspace_uuid, LifecycleMark()),
-                    )
-        snapshots.append(asdict(scan))
+                if resource.kind != "workspace" or not isinstance(workspace_id, str):
+                    continue
+                try:
+                    workspace_uuid = uuid.UUID(workspace_id)
+                except ValueError:
+                    continue
+                await self._observe_workspace_state(
+                    workspace_uuid,
+                    resource.state,
+                    marks.get(workspace_uuid, LifecycleMark()),
+                )
+        snapshots = [asdict(scan)]
         return {
             "schema_version": 1,
             "runtimes": snapshots,
-            "complete": all(s["complete"] for s in snapshots),
+            "complete": all(snapshot["complete"] for snapshot in snapshots),
         }
 
     async def _observe_workspace_state(
@@ -194,225 +319,196 @@ class WorkspaceService:
         # orders this before checkpoints from any lifecycle starting afterwards.
         await journal.call(journal.observe_workspace, str(workspace_id), state)
 
-    async def workspace_incarnation(self, workspace_id: str) -> tuple[dict, str] | None:
-        """Read exact current resource identity for durable checkpoint validation."""
-        from dataclasses import asdict
-
-        matches = []
-        runtime = self._runtime
-        workspace_uuid = uuid.UUID(workspace_id)
-        mark = self.registry.lifecycle_mark(workspace_uuid)
-        inspect_source = getattr(runtime, "workspace_incarnation", None)
-        if inspect_source is not None:
-            result = await inspect_source(workspace_id)
-            if result and self.journal:
-                await self._observe_workspace_state(workspace_uuid, result[1], mark)
-            return result
-        scan = asdict(await runtime.inventory())
+    async def _scanned_incarnation(self, workspace_id: str) -> Incarnation | None:
+        """Find the workspace's exact identity in a complete inventory scan."""
+        scan = asdict(await self._runtime.inventory())
         if not scan["complete"]:
             return None
-        for resource in scan["resources"]:
-            if (
-                resource["kind"] == "workspace"
-                and resource["metadata"].get("workspace_id") == workspace_id
-            ):
-                matches.append(
-                    (
-                        {
-                            "runtime": "qemu",
-                            "resource_id": resource["resource_id"],
-                            "dependencies": sorted(resource["dependencies"]),
-                            "metadata": resource["metadata"],
-                        },
-                        resource["state"],
-                    )
-                )
-        result = matches[0] if len(matches) == 1 else None
+        matches: list[Incarnation] = [
+            (
+                {
+                    "runtime": "qemu",
+                    "resource_id": resource["resource_id"],
+                    "dependencies": sorted(resource["dependencies"]),
+                    "metadata": resource["metadata"],
+                },
+                resource["state"],
+            )
+            for resource in scan["resources"]
+            if resource["kind"] == "workspace"
+            and resource["metadata"].get("workspace_id") == workspace_id
+        ]
+        return matches[0] if len(matches) == 1 else None
+
+    async def workspace_incarnation(self, workspace_id: str) -> Incarnation | None:
+        """Read exact current resource identity for durable checkpoint validation."""
+        workspace_uuid = uuid.UUID(workspace_id)
+        mark = self.registry.lifecycle_mark(workspace_uuid)
+        runtime = self._runtime
+        result: Incarnation | None
+        if isinstance(runtime, IncarnationSource):
+            result = await runtime.workspace_incarnation(workspace_id)
+        else:
+            result = await self._scanned_incarnation(workspace_id)
         if result and self.journal:
             await self._observe_workspace_state(workspace_uuid, result[1], mark)
         return result
 
-    async def publication_evidence(self, identity: dict) -> tuple[str, dict] | None:
+    async def _checkpoint_evidence(self, identity: JsonObject) -> Outcome | None:
+        """Prove a workspace outcome from its incarnation-bound checkpoint."""
+        workspace_id = identity.get("workspace_id")
+        if not workspace_id or not self.journal:
+            return None
+        observed = await self.workspace_incarnation(workspace_id)
+        if not observed:
+            return None
+        proof = await self.journal.call(self.journal.proof, workspace_id, observed[0])
+        return _checkpoint_outcome(identity, proof, observed[1]) if proof else None
+
+    async def publication_evidence(self, identity: JsonObject) -> Outcome | None:
         """Prove publication or an incarnation-bound init/scrub checkpoint."""
-        if identity.get("workspace_id") and self.journal:
-            observed = await self.workspace_incarnation(identity["workspace_id"])
-            proof = (
-                await self.journal.call(
-                    self.journal.proof, identity["workspace_id"], observed[0]
-                )
-                if observed
-                else None
-            )
-            if proof and proof.get("operation_id") == identity.get("operation_id"):
-                if (
-                    proof.get("initialized")
-                    and observed[1] == "running"
-                    and identity.get("failure_event") == "workspace:error"
-                ):
-                    return proof.get("event", "workspace:created"), {
-                        **identity,
-                        "credentials_present": proof.get("credentials_present"),
-                        "execution_finished": True,
-                        "outcome_known": True,
-                    }
-                if proof.get("event") in {"scrubbed", "workspace:stopped"} and observed[
-                    1
-                ] in {"exited", "stopped"}:
-                    return "workspace:stopped", {
-                        **identity,
-                        "credentials_present": False,
-                        "execution_finished": True,
-                        "outcome_known": True,
-                    }
+        proven = await self._checkpoint_evidence(identity)
+        if proven is not None:
+            return proven
         snapshot = await self.inventory_for_runner()
         for scan in snapshot["runtimes"]:
             if not scan["complete"]:
                 continue
             for resource in scan["resources"]:
-                meta = resource["metadata"]
-                op = meta.get("operation_id")
-                image = meta.get("image_instance_id")
-                failure = identity.get("failure_event")
-                capture = failure == "image_instance:failed"
-                target = identity.get("workspace_id") if capture else image
-                if (
-                    op != identity.get("operation_id")
-                    or image != identity.get("image_instance_id")
-                    or target != identity.get("target")
-                    or (
-                        capture
-                        and meta.get("instance_id") != identity.get("workspace_id")
-                    )
-                ):
-                    continue
-                if (identity.get("image_path")) and (
-                    meta.get("image_path") != identity["image_path"]
-                ):
-                    continue
-                size = meta.get("virtual_size_bytes") or resource.get("virtual_bytes")
-                floor = meta.get("min_disk_size_gb")
-                if floor is None and isinstance(size, int):
-                    floor = (size + 1024**3 - 1) // 1024**3
-                size_details = {
-                    **({"virtual_size_bytes": size} if size is not None else {}),
-                    **({"min_disk_size_gb": floor} if floor is not None else {}),
-                }
-                if failure == "image:build_failed":
-                    await self._recover_image_publication(identity)
-                    return "image:built", {
-                        **identity,
-                        "image_path": meta.get("image_path", ""),
-                        **size_details,
-                    }
-                if (
-                    failure == "image_instance:failed"
-                    and meta.get("credential_clean") is True
-                ):
-                    await self._recover_image_publication(identity)
-                    return "image_instance:created", {
-                        **identity,
-                        "image_ref": image,
-                        "name": meta["name"],
-                        "created_at": meta["created_at"],
-                        "size_bytes": meta["size_bytes"],
-                        **size_details,
-                    }
+                if _publication_matches(identity, resource["metadata"]):
+                    published = await self._published_outcome(identity, resource)
+                    if published is not None:
+                        return published
         return None
 
-    async def _recover_image_publication(self, identity: dict) -> None:
+    async def _published_outcome(
+        self, identity: JsonObject, resource: JsonObject
+    ) -> Outcome | None:
+        """Return the outcome a matching published resource proves, if any."""
+        meta = resource["metadata"]
+        failure = identity.get("failure_event")
+        if failure == "image:build_failed":
+            await self._recover_image_publication(identity)
+            return "image:built", {
+                **identity,
+                "image_path": meta.get("image_path", ""),
+                **_size_details(resource),
+            }
+        if failure == "image_instance:failed" and meta.get("credential_clean") is True:
+            await self._recover_image_publication(identity)
+            return "image_instance:created", {
+                **identity,
+                "image_ref": meta.get("image_instance_id"),
+                "name": meta["name"],
+                "created_at": meta["created_at"],
+                "size_bytes": meta["size_bytes"],
+                **_size_details(resource),
+            }
+        return None
+
+    async def _recover_image_publication(self, identity: JsonObject) -> None:
         """Join publication effects before cleaning exact journal-owned staging."""
-        recover = getattr(self._runtime, "recover_image_publication", None)
-        if recover is None:
+        runtime = self._runtime
+        if not isinstance(runtime, PublicationRecovery):
             return
         if await asyncio.to_thread(disk_helpers_active):
             raise RuntimeError("Image publication helpers have not finished")
-        await recover(identity)
+        await runtime.recover_image_publication(identity)
 
-    async def recover_interrupted_operation(self, identity: dict) -> str | None:
+    async def recover_interrupted_operation(self, identity: JsonObject) -> str | None:
         """Quiesce exact interrupted guests without replaying initialization.
 
         Preserved workspace disks retain unknown credential cleanliness. Stopping
         the exact guest prevents remote cloud-init/git/credential shell commands
         outliving the execution fence. Only disposable build guests are removed.
         """
+        runtime = self._runtime
         failure = identity.get("failure_event")
         if failure in {"image:build_failed", "image_instance:failed"}:
             await self._recover_image_publication(identity)
         if failure == "image:build_failed":
-            recover = getattr(self._runtime, "recover_interrupted_build", None)
-            if recover is not None:
-                await recover(identity["operation_id"])
-        elif failure in {"workspace:error", "image_instance:failed"}:
-            if failure == "image_instance:failed":
-                # A capture may have left its disposable generalize copy.
-                recover_copy = getattr(
-                    self._runtime, "recover_interrupted_capture", None
-                )
-                if recover_copy is not None and identity.get("operation_id"):
-                    await recover_copy(identity["operation_id"])
-            workspace_id = identity.get("workspace_id")
-            recover = getattr(self._runtime, "quiesce_interrupted_workspace", None)
-            if workspace_id and recover is not None:
-                return await recover(workspace_id)
+            if isinstance(runtime, BuildRecovery):
+                await runtime.recover_interrupted_build(identity["operation_id"])
+            return None
+        if failure not in {"workspace:error", "image_instance:failed"}:
+            return None
+        operation_id = identity.get("operation_id")
+        if (
+            failure == "image_instance:failed"
+            and operation_id
+            and isinstance(runtime, CaptureRecovery)
+        ):
+            # A capture may have left its disposable generalize copy.
+            await runtime.recover_interrupted_capture(operation_id)
+        workspace_id = identity.get("workspace_id")
+        if workspace_id and isinstance(runtime, WorkspaceQuiescer):
+            return await runtime.quiesce_interrupted_workspace(workspace_id)
         return None
 
     async def partial_workspace_identity(self, workspace_id: uuid.UUID) -> str | None:
         """Recover a partial allocation only from durable exact create ownership."""
         journal = self.journal
-        recover = getattr(self._runtime, "quiesce_interrupted_workspace", None)
+        runtime = self._runtime
         if (
             journal is None
-            or recover is None
+            or not isinstance(runtime, WorkspaceQuiescer)
             or not await journal.call(
                 journal.owns_workspace_allocation, str(workspace_id)
             )
         ):
             return None
-        if await recover(str(workspace_id)) not in {"partial", "stopped"}:
+        state = await runtime.quiesce_interrupted_workspace(str(workspace_id))
+        if state not in {"partial", "stopped"}:
             return None
         return str(workspace_id)
 
+    async def _credential_proof(self, workspace_id: str, state: str) -> bool | None:
+        """Return credential presence proven for the observed state, if any."""
+        if self.journal is None:
+            return None
+        observed = await self.workspace_incarnation(workspace_id)
+        if observed is None or observed[1] != state:
+            return None
+        proof = await self.journal.call(self.journal.proof, workspace_id, observed[0])
+        if proof is None or proof.get("state") != state:
+            return None
+        present = proof.get("credentials_present")
+        return present if isinstance(present, bool) else None
+
     async def operation_workspace_evidence(
-        self, identity: dict, snapshot: dict
-    ) -> dict[str, object]:
+        self, identity: JsonObject, snapshot: JsonObject
+    ) -> JsonObject:
         """Report physical target state without treating cache as credential proof."""
-        result: dict[str, object] = {"workspace_status": "unknown"}
+        result: JsonObject = {"workspace_status": "unknown"}
         if snapshot.get("complete") is not True:
             return result
         workspace_id = identity.get("workspace_id") or identity.get("target")
+        if not isinstance(workspace_id, str):
+            return result
         try:
             uuid.UUID(workspace_id)
-        except (ValueError, TypeError, AttributeError):
+        except ValueError:
             return result
         matches = [
             resource
-            for scan in snapshot.get("runtimes", [])
-            for resource in scan.get("resources", [])
+            for resource in _resources(snapshot)
             if resource.get("kind") == "workspace"
             and resource.get("metadata", {}).get("workspace_id") == workspace_id
         ]
+        runtime = self._runtime
         if not matches:
-            removed = getattr(self._runtime, "workspace_removed", None)
-            if removed is not None and await removed(workspace_id):
+            if isinstance(runtime, RemovalVerifier) and await runtime.workspace_removed(
+                workspace_id
+            ):
                 result["workspace_status"] = "absent"
             return result
-        if len(matches) != 1:
-            return result
-        state = matches[0].get("state")
+        state = matches[0].get("state") if len(matches) == 1 else None
         if state not in {"running", "exited", "stopped"}:
             return result
         result["workspace_status"] = "running" if state == "running" else "stopped"
-        if self.journal is not None:
-            observed = await self.workspace_incarnation(workspace_id)
-            proof = (
-                await self.journal.call(self.journal.proof, workspace_id, observed[0])
-                if observed is not None and observed[1] == state
-                else None
-            )
-            if proof is not None and proof.get("state") == state:
-                present = proof.get("credentials_present")
-                if isinstance(present, bool):
-                    result["credentials_present"] = present
+        present = await self._credential_proof(workspace_id, state)
+        if present is not None:
+            result["credentials_present"] = present
         return result
 
     async def refresh_credential_presence(self) -> None:
@@ -431,18 +527,10 @@ class WorkspaceService:
                 continue
             incarnation, state = observed
             proof = await journal.call(journal.proof, str(workspace_id), incarnation)
-            if (
-                self.registry.find_cached(workspace_id) is info
-                and self.registry.observation_current(workspace_id, mark)
-                and proof
-                and (
-                    proof.get("state") == state
-                    or (
-                        proof.get("event") == "scrubbed"
-                        and state in {"exited", "stopped"}
-                    )
-                )
-            ):
+            unchanged = self.registry.find_cached(
+                workspace_id
+            ) is info and self.registry.observation_current(workspace_id, mark)
+            if unchanged and proof and _proof_applies(proof, state):
                 info.credentials_present = proof.get("credentials_present")
 
     async def recover_desktop_sessions_from_runtime(self) -> None:
@@ -461,18 +549,7 @@ class WorkspaceService:
 
         async def worker() -> None:
             for workspace_id in pending:
-                try:
-                    await asyncio.wait_for(
-                        operation(workspace_id), self._settings.desktop_lease_timeout
-                    )
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    logger.warning(
-                        "desktop_maintenance_unconfirmed",
-                        workspace_id=str(workspace_id),
-                        exc_info=True,
-                    )
+                await self._maintain_desktop(operation, workspace_id)
 
         workers = [
             asyncio.create_task(worker())
@@ -486,6 +563,21 @@ class WorkspaceService:
             for task in workers:
                 task.cancel()
             await asyncio.gather(*workers, return_exceptions=True)
+
+    async def _maintain_desktop(
+        self, operation: Callable[[uuid.UUID], Awaitable[None]], workspace_id: uuid.UUID
+    ) -> None:
+        """Run one bounded maintenance; a failure is logged, the worker goes on."""
+        try:
+            await asyncio.wait_for(
+                operation(workspace_id), self._settings.desktop_lease_timeout
+            )
+        except Exception:
+            logger.warning(
+                "desktop_maintenance_unconfirmed",
+                workspace_id=str(workspace_id),
+                exc_info=True,
+            )
 
     def configure_desktop_leases(self, state_dir: str, epoch: str) -> None:
         """Wire durable ownership after the transport acquires its writer lock."""

@@ -9,7 +9,12 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 from src.application import RunnerApplication
-from src.models import DesktopSession
+from src.models import (
+    DesktopSession,
+    WorkspaceCreation,
+    WorkspaceCredentials,
+    WorkspaceSetup,
+)
 from src.operations.commands import CommandResult
 from src.operations.executor import COMMANDS, OperationExecutor
 from src.services.operation_journal import Journal
@@ -214,20 +219,20 @@ class FakeWorkspaceService:
                 "epoch": self.epoch,
             }
 
-    async def _create_workspace_from_image_instance(self, **kwargs):
-        return kwargs["new_workspace_id"], bool(
-            kwargs.get("env_vars") or kwargs.get("ssh_keys") or kwargs.get("files")
-        )
+    async def _create_workspace_from_image_instance(
+        self, image_ref: str, new_workspace_id: uuid.UUID, setup: WorkspaceSetup
+    ) -> tuple[uuid.UUID, bool]:
+        return new_workspace_id, not setup.credentials.empty
 
-    async def _create_workspace(self, **kwargs):
-        return kwargs.get("workspace_id") or uuid.uuid4(), bool(
-            kwargs.get("env_vars") or kwargs.get("ssh_keys") or kwargs.get("files")
-        )
+    async def _create_workspace(
+        self, workspace_id: uuid.UUID, request: WorkspaceCreation
+    ) -> tuple[uuid.UUID, bool]:
+        return workspace_id, not request.setup.credentials.empty
 
-    async def _inject_credentials(self, workspace_id, **kwargs):
-        return bool(
-            kwargs.get("env_vars") or kwargs.get("ssh_keys") or kwargs.get("files")
-        )
+    async def _inject_credentials(
+        self, workspace_id: uuid.UUID, credentials: WorkspaceCredentials
+    ) -> bool:
+        return not credentials.empty
 
 
 class ProxyEvents:

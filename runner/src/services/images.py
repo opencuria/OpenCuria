@@ -9,90 +9,97 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import asynccontextmanager
-from typing import Any
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from typing import Protocol, runtime_checkable
 
 import structlog
+from structlog.typing import FilteringBoundLogger
 
-from src.models import WorkspaceInfo
+from src.models import WorkspaceCredentials, WorkspaceInfo, WorkspaceSetup
 from src.runtime.base import (
     ImageBuild,
     ImageInstanceInfo,
+    ProgressCallback,
     RuntimeBackend,
     WorkspaceConfig,
 )
 from src.runtime.diagnostics import OperationRejectedError
 
 from .capture_fence import CaptureFence
+from .operation_journal import CheckpointHook, ScrubProofHook
 
 logger = structlog.get_logger(__name__)
+
+#: Persist credentials in a new workspace: runtime, instance, credentials, log.
+CredentialsInjector = Callable[
+    [RuntimeBackend, str, WorkspaceCredentials, FilteringBoundLogger],
+    Awaitable[bool],
+]
+#: Hold one workspace's lifecycle lock (the registry's ``lifecycle``).
+LifecycleContext = Callable[[uuid.UUID], AbstractAsyncContextManager[None]]
+
+
+class WorkspaceReservations(Protocol):
+    """Where new workspaces are reserved: the workspace registry."""
+
+    def register_new_workspace(self, info: WorkspaceInfo) -> None:
+        """Reserve a new workspace."""
+        ...
+
+    def discard_reservation(self, info: WorkspaceInfo) -> None:
+        """Drop a reservation refused before any allocation."""
+        ...
+
+
+@runtime_checkable
+class ImageBuilder(Protocol):
+    """A runtime that builds images in disposable guests."""
+
+    async def build_image(
+        self, build: ImageBuild, progress_callback: ProgressCallback | None = None
+    ) -> dict[str, str | int]:
+        """Build and publish the image; return its path and sizes."""
+        ...
 
 
 class ImageManager:
     """Owns image build and image instance operations.
 
     Runtime lookup, workspace storage, and credential injection are provided by
-    the runner composition root. ``store_workspace`` writes new workspace
-    metadata to the active registry.
+    the runner composition root. New workspaces are reserved in
+    ``reservations`` (the active registry).
     """
 
     def __init__(
         self,
-        runtime: RuntimeBackend | None = None,
-        get_cached: Callable[[uuid.UUID], WorkspaceInfo] | None = None,
-        get_runtime: Callable[[uuid.UUID], RuntimeBackend] | None = None,
-        store_workspace: Callable[[WorkspaceInfo], None] | None = None,
-        discard_workspace: Callable[[WorkspaceInfo], None] | None = None,
-        credentials_injector: Callable[
-            [RuntimeBackend, str, Any, Any, Any, Any], Awaitable[bool]
-        ]
-        | None = None,
+        runtime: RuntimeBackend,
+        get_cached: Callable[[uuid.UUID], WorkspaceInfo],
+        reservations: WorkspaceReservations,
+        credentials_injector: CredentialsInjector,
     ) -> None:
         self.capture_fence: CaptureFence | None = None
         self._runtime = runtime
         self._get_cached = get_cached
-        self._get_runtime = get_runtime
-        self._store_workspace = store_workspace
-        self._discard_workspace = discard_workspace
-        self.lifecycle_context = None
+        self._reservations = reservations
+        self.lifecycle_context: LifecycleContext | None = None
         #: Whether durable evidence proves the workspace credential-clean.
-        self.scrub_proof_hook: Callable[[uuid.UUID], Awaitable[bool]] | None = None
-        self.checkpoint_hook = None
+        self.scrub_proof_hook: ScrubProofHook | None = None
+        self.checkpoint_hook: CheckpointHook | None = None
         self._credentials_injector = credentials_injector
 
     async def build_image(
-        self,
-        *,
-        build_job_id: str,
-        base_distro: str = "",
-        init_script: str = "",
-        image_path: str = "",
-        progress_callback=None,
-        operation_id: str | None = None,
-        image_instance_id: str | None = None,
+        self, build: ImageBuild, progress_callback: ProgressCallback | None = None
     ) -> dict[str, str | int]:
         """Build runtime image from definition payload.
 
         Returns a dict containing ``image_path``.
         """
-        if not image_path.strip():
+        if not build.image_path.strip():
             raise RuntimeError("image_path is required for qemu image builds")
-        if self._runtime is None:
-            raise RuntimeError("Workspace runtime is unavailable")
         runtime = self._runtime
-        build_image = getattr(runtime, "build_image", None)
-        if build_image is None:
-            raise RuntimeError("QEMU runtime does not support image builds")
-        return await build_image(
-            ImageBuild(
-                base_distro=base_distro,
-                init_script=init_script,
-                image_path=image_path,
-                operation_id=operation_id,
-                image_instance_id=image_instance_id,
-            ),
-            progress_callback,
-        )
+        if isinstance(runtime, ImageBuilder):
+            return await runtime.build_image(build, progress_callback)
+        raise RuntimeError("QEMU runtime does not support image builds")
 
     @asynccontextmanager
     async def _capture_context(
@@ -122,18 +129,18 @@ class ImageManager:
         *,
         image_instance_id: str | None = None,
         operation_id: str | None = None,
-        credential_clean: bool = False,
     ) -> ImageInstanceInfo:
-        """Capture a workspace as an image instance (the runtime must support it)."""
+        """Capture a workspace as an image instance (the runtime must support it).
+
+        The image counts as credential-clean only when durable evidence proves
+        the workspace scrubbed.
+        """
         async with self._capture_context(workspace_id):
-            if self._get_cached is None or self._get_runtime is None:
-                raise RuntimeError("ImageManager has no workspace lookup configured")
             info = self._get_cached(workspace_id)
-            runtime = self._get_runtime(workspace_id)
             proven_clean = False
             if self.scrub_proof_hook is not None:
                 proven_clean = await self.scrub_proof_hook(workspace_id)
-            image = await runtime.create_image_instance(
+            image = await self._runtime.create_image_instance(
                 info.instance_id,
                 name,
                 image_instance_id=image_instance_id,
@@ -159,91 +166,62 @@ class ImageManager:
         """
         if not image_ref.strip():
             raise RuntimeError("image_ref is required for qemu image deletion")
-        if self._runtime is None:
-            raise RuntimeError("Workspace runtime is unavailable")
-        runtime = self._runtime
         try:
-            await runtime.delete_image_instance(image_ref)
-            logger.info("qemu_image_deleted", image_ref=image_ref)
-            return "deleted"
+            await self._runtime.delete_image_instance(image_ref)
         except FileNotFoundError:
             logger.info("qemu_image_already_absent", image_ref=image_ref)
             return "already_absent"
+        logger.info("qemu_image_deleted", image_ref=image_ref)
+        return "deleted"
 
     async def create_workspace_from_image_instance(
         self,
         image_ref: str,
         new_workspace_id: uuid.UUID,
-        qemu_vcpus: int | None = None,
-        qemu_memory_mb: int | None = None,
-        qemu_disk_size_gb: int | None = None,
-        env_vars: dict[str, str] | None = None,
-        files: list[dict[str, Any]] | None = None,
-        ssh_keys: list[str] | None = None,
-        guest_os: str | None = None,
+        setup: WorkspaceSetup,
     ) -> tuple[uuid.UUID, bool]:
         """Fence clone initialization against inventory while retaining leaf API."""
-        kwargs = {
-            "image_ref": image_ref,
-            "new_workspace_id": new_workspace_id,
-            "qemu_vcpus": qemu_vcpus,
-            "qemu_memory_mb": qemu_memory_mb,
-            "qemu_disk_size_gb": qemu_disk_size_gb,
-            "env_vars": env_vars,
-            "files": files,
-            "ssh_keys": ssh_keys,
-        }
-        if guest_os is not None:
-            kwargs["guest_os"] = guest_os
         if self.lifecycle_context is None:
-            return await self._create_workspace_from_image_instance(**kwargs)
+            return await self._create_workspace_from_image_instance(
+                image_ref, new_workspace_id, setup
+            )
         async with self.lifecycle_context(new_workspace_id):
-            return await self._create_workspace_from_image_instance(**kwargs)
+            return await self._create_workspace_from_image_instance(
+                image_ref, new_workspace_id, setup
+            )
 
     async def _create_workspace_from_image_instance(
         self,
         image_ref: str,
         new_workspace_id: uuid.UUID,
-        qemu_vcpus: int | None = None,
-        qemu_memory_mb: int | None = None,
-        qemu_disk_size_gb: int | None = None,
-        env_vars: dict[str, str] | None = None,
-        files: list[dict[str, Any]] | None = None,
-        ssh_keys: list[str] | None = None,
-        guest_os: str | None = None,
+        setup: WorkspaceSetup,
     ) -> tuple[uuid.UUID, bool]:
         """Create a workspace from an image instance and inject credentials.
 
         Credentials remain on disk until a controlled stop.
         """
-        if self._runtime is None:
-            raise RuntimeError("Workspace runtime is unavailable")
-        runtime = self._runtime
-
         info = WorkspaceInfo(
             workspace_id=new_workspace_id,
             instance_id="",
             status="creating",
         )
-        if self._store_workspace is None:
-            raise RuntimeError("ImageManager has no workspace store configured")
-        self._store_workspace(info)
+        self._reservations.register_new_workspace(info)
+        resources = setup.resources
         try:
-            instance_id = await runtime.create_workspace_from_image_instance(
+            instance_id = await self._runtime.create_workspace_from_image_instance(
                 image_ref,
                 WorkspaceConfig(
                     workspace_id=str(new_workspace_id),
                     image=image_ref,
-                    qemu_vcpus=qemu_vcpus,
-                    qemu_memory_mb=qemu_memory_mb,
-                    qemu_disk_size_gb=qemu_disk_size_gb,
-                    guest_os=guest_os,
+                    qemu_vcpus=resources.vcpus,
+                    qemu_memory_mb=resources.memory_mb,
+                    qemu_disk_size_gb=resources.disk_size_gb,
+                    guest_os=setup.guest_os,
                 ),
             )
         except OperationRejectedError:
             # Refused before allocation: nothing remains to reconcile or remove.
-            if self._discard_workspace is not None:
-                self._discard_workspace(info)
+            self._reservations.discard_reservation(info)
             raise
 
         info.instance_id = instance_id
@@ -254,21 +232,18 @@ class ImageManager:
         )
         log.info("workspace_created_from_image_instance")
 
-        if self._credentials_injector is None:
-            raise RuntimeError("ImageManager has no credentials injector configured")
         if self.checkpoint_hook is not None:
-            await self.checkpoint_hook(new_workspace_id, None, "injecting")
+            await self.checkpoint_hook(
+                new_workspace_id, "injecting", credentials_present=None
+            )
         credentials_present = await self._credentials_injector(
-            runtime,
-            instance_id,
-            env_vars,
-            files,
-            ssh_keys,
-            log,
+            self._runtime, instance_id, setup.credentials, log
         )
         if self.checkpoint_hook is not None:
             await self.checkpoint_hook(
-                new_workspace_id, credentials_present, "workspace:created"
+                new_workspace_id,
+                "workspace:created",
+                credentials_present=credentials_present,
             )
         info.status = "running"
         info.credentials_present = credentials_present

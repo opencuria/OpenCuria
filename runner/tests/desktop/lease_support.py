@@ -7,10 +7,13 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from src.models import DesktopSession
+from src.models import DesktopSession, WorkspaceInfo
+from src.services.credentials import CredentialManager
 from src.services.sessions.desktop.lease_store import DesktopLeaseStore
 from src.services.sessions.desktop.manager import DesktopManager
 from src.services.sessions.desktop.process import DESKTOP_STOP_COMMAND
+from src.services.workspace_lifecycle import LifecycleServices, WorkspaceLifecycle
+from src.services.workspace_registry import WorkspaceRegistry
 
 
 class DesktopLeaseTestCase(unittest.IsolatedAsyncioTestCase):
@@ -86,9 +89,6 @@ class DesktopLeaseTestCase(unittest.IsolatedAsyncioTestCase):
         return manager, runtime, intent
 
     async def lifecycle_manager(self):
-        from src.models import WorkspaceInfo
-        from src.services.workspace_lifecycle import WorkspaceLifecycle
-        from src.services.workspace_registry import WorkspaceRegistry
 
         manager, runtime, _intent = await self.recording_manager()
         info = WorkspaceInfo(
@@ -104,26 +104,24 @@ class DesktopLeaseTestCase(unittest.IsolatedAsyncioTestCase):
         runtime.get_workspace_status = AsyncMock(
             return_value=SimpleNamespace(instance_id="guest", status="running")
         )
-        streams = SimpleNamespace(
-            confirm_workspace_ended=AsyncMock(return_value=True),
-            close_workspace_streams=AsyncMock(return_value=0),
-        )
-        from src.services.credentials import CredentialManager
-
+        streams = AsyncMock()
+        streams.confirm_workspace_ended.return_value = True
+        streams.close_workspace_streams.return_value = 0
         credentials = CredentialManager()
         credentials.remove_workspace_credentials = AsyncMock()
-        background = SimpleNamespace(
-            _kill_all_background_processes=AsyncMock(),
-            _drop_background_tracking=AsyncMock(return_value=0),
-        )
+        background = AsyncMock()
+        background.drop_background_tracking.return_value = 0
         manager.release_workspace = AsyncMock(return_value=False)
         lifecycle = WorkspaceLifecycle(
             registry,
-            runtime=runtime,
-            credentials=credentials,
-            background=background,
-            desktop=manager,
-            streams=streams,
+            runtime,
+            LifecycleServices(
+                credentials=credentials,
+                exec_harness_command=AsyncMock(),
+                background=background,
+                streams=streams,
+                desktop=manager,
+            ),
         )
         await manager.desktop_action(self.ws, "record_start", {"run_id": "run-1"})
         self.addAsyncCleanup(self.cancel_record_watchers, manager)

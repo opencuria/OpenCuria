@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
 
 import structlog
 
+from src.models import WorkspaceInfo
 from src.runtime.base import PROBE_OUTPUT_LIMIT, RuntimeBackend
 from src.runtime.fencing import live_interaction
 from src.runtime.stream_wrapper import validated_env
 
 from .guest import (
-    _BACKGROUND_STATUS_BATCH_SIZE,
+    BACKGROUND_STATUS_BATCH_SIZE,
+    BackgroundLaunch,
     BackgroundProcess,
-    _status_dict,
+    ProcessStatus,
+    status_dict,
 )
 from .recovery import BackgroundRecovery
 
@@ -26,48 +28,26 @@ class BackgroundProcessManager(BackgroundRecovery):
 
     @live_interaction
     async def start_background_process(
-        self,
-        workspace_id: uuid.UUID,
-        process_id: str,
-        command: str,
-        workdir: str = "/workspace",
-        env: dict[str, str] | None = None,
-        name: str = "",
-        *,
-        log_path: str,
-        exit_path: str,
-    ) -> dict[str, Any]:
+        self, workspace_id: uuid.UUID, launch: BackgroundLaunch
+    ) -> ProcessStatus:
         """Start a detached background process inside a workspace.
 
-        Args:
-            workspace_id: Target workspace.
-            process_id: Backend-assigned unique id (used for log/exit files).
-            command: Shell command to run detached (non-empty).
-            workdir: Working directory inside the workspace VM.
-            env: Optional per-process environment overrides.
-            name: Optional human-readable process name.
-            log_path: Backend-assigned log path inside the process directory.
-            exit_path: Backend-assigned exit-code path inside the same directory.
+        ``launch.process_id`` is the backend-assigned unique id; the command
+        must be non-empty; ``log_path``/``exit_path`` are backend-assigned
+        files inside the process directory.
 
         Returns:
             Dict with ``process_id``, ``pid``, ``log_path``, ``exit_path``.
         """
-        cleaned_process_id = self._sanitize_process_id(process_id)
-        log_path = self._sanitize_background_file_path(log_path, ".log")
-        exit_path = self._sanitize_background_file_path(exit_path, ".exit")
-        if not (command or "").strip():
+        cleaned_process_id = self.sanitize_process_id(launch.process_id)
+        log_path = self._sanitize_background_file_path(launch.log_path, ".log")
+        exit_path = self._sanitize_background_file_path(launch.exit_path, ".exit")
+        command = (launch.command or "").strip()
+        if not command:
             raise ValueError("command must not be empty")
-        safe_workdir = self._sanitize_exec_workdir(workdir)
-        if self._get_cached is None or self._get_runtime is None:
-            raise RuntimeError(
-                "BackgroundProcessManager has no workspace lookup configured"
-            )
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not info.instance_id:
-            raise RuntimeError("Workspace has no instance assigned")
-
-        extra_env = validated_env(env)
+        safe_workdir = self._sanitize_exec_workdir(launch.workdir)
+        info, runtime = self._target(workspace_id)
+        extra_env = validated_env(launch.env)
 
         # Restart safety: serialised per process_id so two concurrent
         # starts cannot orphan each other's PID (the tracking dict would
@@ -83,42 +63,23 @@ class BackgroundProcessManager(BackgroundRecovery):
                 old_entry = self._background_processes.get(workspace_id, {}).get(
                     cleaned_process_id
                 )
-            old_pid = old_entry.pid if old_entry is not None else None
-            if old_pid is not None:
+            if old_entry is not None:
                 await self._stop_background_pid_graceful(
-                    runtime, info.instance_id, old_pid
+                    runtime, info.instance_id, old_entry.pid
                 )
             start_shell = self._build_background_start_shell(
-                command.strip(),
-                log_path,
-                exit_path,
-                extra_env,
-                self._credential_env_file,
+                command, log_path, exit_path, extra_env, self._credential_env_file
             )
-            exit_code, output = await runtime.exec_command_wait(
-                info.instance_id,
-                command=["sh", "-lc", start_shell],
-                workdir=safe_workdir,
-                max_output=PROBE_OUTPUT_LIMIT,
-            )
-            if exit_code != 0:
-                raise RuntimeError(f"Failed to start background process: {output}")
-            try:
-                pid = int(output.strip().split()[-1])
-            except (IndexError, ValueError) as exc:
-                raise RuntimeError(
-                    f"Failed to parse background process pid: {output!r}"
-                ) from exc
-
+            pid = await self._start_detached(info, runtime, start_shell, safe_workdir)
             entry = BackgroundProcess(
                 process_id=cleaned_process_id,
                 workspace_id=workspace_id,
                 pid=pid,
-                command=command.strip(),
+                command=command,
                 workdir=safe_workdir,
                 log_path=log_path,
                 exit_path=exit_path,
-                name=name or "",
+                name=launch.name or "",
             )
             async with self._background_lock:
                 self._background_processes.setdefault(workspace_id, {})[
@@ -137,27 +98,113 @@ class BackgroundProcessManager(BackgroundRecovery):
             "exit_path": exit_path,
         }
 
-    async def _background_status_locked(
+    @staticmethod
+    async def _start_detached(
+        info: WorkspaceInfo, runtime: RuntimeBackend, start_shell: str, workdir: str
+    ) -> int:
+        """Run the detached start shell and return the process id it echoes."""
+        exit_code, output = await runtime.exec_command_wait(
+            info.instance_id,
+            command=["sh", "-lc", start_shell],
+            workdir=workdir,
+            max_output=PROBE_OUTPUT_LIMIT,
+        )
+        if exit_code != 0:
+            raise RuntimeError(f"Failed to start background process: {output}")
+        try:
+            return int(output.strip().split()[-1])
+        except (IndexError, ValueError) as exc:
+            raise RuntimeError(
+                f"Failed to parse background process pid: {output!r}"
+            ) from exc
+
+    async def _batch_liveness(
+        self, runtime: RuntimeBackend, instance_id: str, batch: list[BackgroundProcess]
+    ) -> list[bool]:
+        """Probe the liveness of one batch of tracked PIDs in one guest exec."""
+        if len(batch) == 1:
+            return [
+                await self._probe_background_pid(runtime, instance_id, batch[0].pid)
+            ]
+        code, output = await runtime.exec_command_wait(
+            instance_id,
+            command=[
+                "sh",
+                "-c",
+                (
+                    'for pid do if kill -0 "$pid" 2>/dev/null; then '
+                    "printf '1\\n'; else printf '0\\n'; fi; done"
+                ),
+                "background-status",
+                *(str(int(entry.pid)) for entry in batch),
+            ],
+            workdir="/workspace",
+            max_output=PROBE_OUTPUT_LIMIT,
+        )
+        rows = output.splitlines()
+        if (
+            code != 0
+            or len(rows) != len(batch)
+            or any(row not in {"0", "1"} for row in rows)
+        ):
+            raise RuntimeError("Invalid background liveness response")
+        return [row == "1" for row in rows]
+
+    async def _tolerant_status(
         self,
         runtime: RuntimeBackend,
         instance_id: str,
         entry: BackgroundProcess,
         *,
-        is_running: bool | None = None,
-    ) -> dict[str, Any]:
-        """Resolve status, optionally reusing a batched liveness observation."""
-        if is_running is None:
-            is_running = await self._probe_background_pid(
-                runtime, instance_id, entry.pid
+        is_running: bool,
+    ) -> ProcessStatus:
+        """Resolve one heartbeat status; a failed read reports ``unknown``."""
+        try:
+            return await self._background_status_locked(
+                runtime, instance_id, entry, is_running=is_running
             )
-        if is_running:
-            return _status_dict(entry.process_id, "running", None, entry.pid)
-        exit_code = await self._read_background_exit_code(
-            runtime, instance_id, entry.exit_path
-        )
-        if exit_code is None:
-            return _status_dict(entry.process_id, "unknown", None, entry.pid)
-        return _status_dict(entry.process_id, "exited", exit_code, entry.pid)
+        except Exception:
+            logger.exception(
+                "background_heartbeat_failed",
+                workspace_id=str(entry.workspace_id),
+                process_id=entry.process_id,
+            )
+            return status_dict(entry.process_id, "unknown", None, entry.pid)
+
+    async def _batch_statuses(
+        self,
+        runtime: RuntimeBackend,
+        instance_id: str,
+        batch: list[BackgroundProcess],
+        *,
+        tolerate_errors: bool,
+    ) -> list[ProcessStatus]:
+        """Resolve the statuses of one batch (heartbeats tolerate failures)."""
+        try:
+            running = await self._batch_liveness(runtime, instance_id, batch)
+        except Exception:
+            if not tolerate_errors:
+                raise
+            logger.exception(
+                "background_heartbeat_failed",
+                workspace_id=str(batch[0].workspace_id),
+            )
+            return [
+                status_dict(entry.process_id, "unknown", None, entry.pid)
+                for entry in batch
+            ]
+        results: list[ProcessStatus] = []
+        for entry, is_running in zip(batch, running, strict=True):
+            if tolerate_errors:
+                status = await self._tolerant_status(
+                    runtime, instance_id, entry, is_running=is_running
+                )
+            else:
+                status = await self._background_status_locked(
+                    runtime, instance_id, entry, is_running=is_running
+                )
+            results.append(status)
+        return results
 
     async def _background_statuses(
         self,
@@ -166,79 +213,50 @@ class BackgroundProcessManager(BackgroundRecovery):
         entries: list[BackgroundProcess],
         *,
         tolerate_errors: bool = False,
-    ) -> list[dict[str, Any]]:
+    ) -> list[ProcessStatus]:
         """Probe tracked PIDs in bounded batches, preserving entry order.
 
         Only stopped processes need the existing exit-file read. Heartbeats
         tolerate failures per batch/read; interactive callers propagate them.
         Cancellation always propagates, and no tracking state is changed.
         """
-        results: list[dict[str, Any]] = []
-        for offset in range(0, len(entries), _BACKGROUND_STATUS_BATCH_SIZE):
-            batch = entries[offset : offset + _BACKGROUND_STATUS_BATCH_SIZE]
-            try:
-                if len(batch) == 1:
-                    running = [
-                        await self._probe_background_pid(
-                            runtime, instance_id, batch[0].pid
-                        )
-                    ]
-                else:
-                    code, output = await runtime.exec_command_wait(
-                        instance_id,
-                        command=[
-                            "sh",
-                            "-c",
-                            (
-                                'for pid do if kill -0 "$pid" 2>/dev/null; then '
-                                "printf '1\\n'; else printf '0\\n'; fi; done"
-                            ),
-                            "background-status",
-                            *(str(int(entry.pid)) for entry in batch),
-                        ],
-                        workdir="/workspace",
-                        max_output=PROBE_OUTPUT_LIMIT,
-                    )
-                    rows = output.splitlines()
-                    if (
-                        code != 0
-                        or len(rows) != len(batch)
-                        or any(row not in {"0", "1"} for row in rows)
-                    ):
-                        raise RuntimeError("Invalid background liveness response")
-                    running = [row == "1" for row in rows]
-            except Exception:
-                if not tolerate_errors:
-                    raise
-                logger.exception(
-                    "background_heartbeat_failed",
-                    workspace_id=str(batch[0].workspace_id),
+        results: list[ProcessStatus] = []
+        for offset in range(0, len(entries), BACKGROUND_STATUS_BATCH_SIZE):
+            batch = entries[offset : offset + BACKGROUND_STATUS_BATCH_SIZE]
+            results.extend(
+                await self._batch_statuses(
+                    runtime, instance_id, batch, tolerate_errors=tolerate_errors
                 )
-                results.extend(
-                    _status_dict(entry.process_id, "unknown", None, entry.pid)
-                    for entry in batch
-                )
-                continue
-
-            for entry, is_running in zip(batch, running, strict=True):
-                try:
-                    results.append(
-                        await self._background_status_locked(
-                            runtime, instance_id, entry, is_running=is_running
-                        )
-                    )
-                except Exception:
-                    if not tolerate_errors:
-                        raise
-                    logger.exception(
-                        "background_heartbeat_failed",
-                        workspace_id=str(entry.workspace_id),
-                        process_id=entry.process_id,
-                    )
-                    results.append(
-                        _status_dict(entry.process_id, "unknown", None, entry.pid)
-                    )
+            )
         return results
+
+    async def heartbeat_processes(self, info: WorkspaceInfo) -> list[ProcessStatus]:
+        """Report the tracked processes of a running workspace for a heartbeat.
+
+        A failed probe reports each tracked process as ``unknown`` instead of
+        dropping it, so the backend keeps its rows.
+        """
+        async with self._background_lock:
+            tracked = list(
+                self._background_processes.get(info.workspace_id, {}).values()
+            )
+        if not tracked:
+            return []
+        try:
+            if self._get_runtime is None or not info.instance_id:
+                raise RuntimeError("runtime unavailable")
+            runtime = self._get_runtime(info.workspace_id)
+            return await self._background_statuses(
+                runtime, info.instance_id, tracked, tolerate_errors=True
+            )
+        except Exception:
+            logger.exception(
+                "background_heartbeat_failed", workspace_id=str(info.workspace_id)
+            )
+            return [
+                status_dict(entry.process_id, "unknown", None, entry.pid)
+                for entry in tracked
+            ]
 
     def _get_background_entry(
         self,
@@ -246,7 +264,7 @@ class BackgroundProcessManager(BackgroundRecovery):
         process_id: str,
     ) -> BackgroundProcess:
         """Return the tracked entry or raise for unknown process ids."""
-        cleaned = self._sanitize_process_id(process_id)
+        cleaned = self.sanitize_process_id(process_id)
         entry = self._background_processes.get(workspace_id, {}).get(cleaned)
         if entry is None:
             raise ValueError(
@@ -259,16 +277,9 @@ class BackgroundProcessManager(BackgroundRecovery):
         self,
         workspace_id: uuid.UUID,
         process_id: str,
-    ) -> dict[str, Any]:
+    ) -> ProcessStatus:
         """Return the live status of one tracked background process."""
-        if self._get_cached is None or self._get_runtime is None:
-            raise RuntimeError(
-                "BackgroundProcessManager has no workspace lookup configured"
-            )
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not info.instance_id:
-            raise RuntimeError("Workspace has no instance assigned")
+        info, runtime = self._target(workspace_id)
         async with self._background_lock:
             entry = self._get_background_entry(workspace_id, process_id)
         return await self._background_status_locked(runtime, info.instance_id, entry)
@@ -277,16 +288,9 @@ class BackgroundProcessManager(BackgroundRecovery):
     async def list_background_processes(
         self,
         workspace_id: uuid.UUID,
-    ) -> list[dict[str, Any]]:
+    ) -> list[ProcessStatus]:
         """Return live statuses for all tracked background processes."""
-        if self._get_cached is None or self._get_runtime is None:
-            raise RuntimeError(
-                "BackgroundProcessManager has no workspace lookup configured"
-            )
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not info.instance_id:
-            raise RuntimeError("Workspace has no instance assigned")
+        info, runtime = self._target(workspace_id)
         async with self._background_lock:
             entries = list(self._background_processes.get(workspace_id, {}).values())
         statuses = await self._background_statuses(runtime, info.instance_id, entries)
@@ -302,75 +306,52 @@ class BackgroundProcessManager(BackgroundRecovery):
             for entry, status in zip(entries, statuses, strict=True)
         ]
 
+    async def _untrack(self, entry: BackgroundProcess) -> None:
+        """Drop one entry from tracking."""
+        async with self._background_lock:
+            self._background_processes.get(entry.workspace_id, {}).pop(
+                entry.process_id, None
+            )
+
     @live_interaction
     async def stop_background_process(
         self,
         workspace_id: uuid.UUID,
         process_id: str,
-    ) -> dict[str, Any]:
+    ) -> ProcessStatus:
         """Stop a tracked background process and drop it from tracking.
 
         Sends SIGTERM, waits up to a short grace period, then escalates to
         SIGKILL. Already exited processes are cleaned up and reported as
         exited.
         """
-        if self._get_cached is None or self._get_runtime is None:
-            raise RuntimeError(
-                "BackgroundProcessManager has no workspace lookup configured"
-            )
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not info.instance_id:
-            raise RuntimeError("Workspace has no instance assigned")
+        info, runtime = self._target(workspace_id)
         async with self._background_lock:
             entry = self._get_background_entry(workspace_id, process_id)
-
-        if not await self._probe_background_pid(runtime, info.instance_id, entry.pid):
-            exit_code = await self._read_background_exit_code(
-                runtime, info.instance_id, entry.exit_path
-            )
-            async with self._background_lock:
-                self._background_processes.get(workspace_id, {}).pop(
-                    entry.process_id, None
-                )
-            logger.info(
-                "background_process_already_exited",
-                workspace_id=str(workspace_id),
-                process_id=entry.process_id,
-                exit_code=exit_code,
-            )
-            return {
-                "process_id": entry.process_id,
-                "stopped": False,
-                "status": "exited" if exit_code is not None else "unknown",
-                "exit_code": exit_code,
-                "pid": entry.pid,
-            }
-
-        await self._kill_background_pid(runtime, info.instance_id, entry.pid, "TERM")
-        stopped = await self._await_background_exit(
-            runtime, info.instance_id, entry.pid
-        )
-        if not stopped:
-            await self._kill_background_pid(
-                runtime, info.instance_id, entry.pid, "KILL"
-            )
-            # Same grace poll as after TERM: the wrapper's exit file is
-            # only written once the shell actually dies, so wait for the
-            # PID to disappear before reading it (avoids "unknown" with
-            # a lost exit code on fast kills).
-            await self._await_background_exit(runtime, info.instance_id, entry.pid)
+        instance_id = info.instance_id
+        stopped = False
+        if await self._probe_background_pid(runtime, instance_id, entry.pid):
+            await self._kill_background_pid(runtime, instance_id, entry.pid, "TERM")
+            if not await self._await_background_exit(runtime, instance_id, entry.pid):
+                await self._kill_background_pid(runtime, instance_id, entry.pid, "KILL")
+                # Same grace poll as after TERM: the wrapper's exit file is
+                # only written once the shell actually dies, so wait for the
+                # PID to disappear before reading it (avoids "unknown" with
+                # a lost exit code on fast kills).
+                await self._await_background_exit(runtime, instance_id, entry.pid)
             stopped = True
         exit_code = await self._read_background_exit_code(
-            runtime, info.instance_id, entry.exit_path
+            runtime, instance_id, entry.exit_path
         )
-        async with self._background_lock:
-            self._background_processes.get(workspace_id, {}).pop(entry.process_id, None)
+        await self._untrack(entry)
         logger.info(
-            "background_process_stopped",
+            "background_process_stopped"
+            if stopped
+            else "background_process_already_exited",
             workspace_id=str(workspace_id),
             process_id=entry.process_id,
             pid=entry.pid,
+            exit_code=exit_code,
         )
         return {
             "process_id": entry.process_id,

@@ -12,15 +12,52 @@ import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import Protocol, runtime_checkable
 
 import structlog
 
+from src.config import RunnerSettings
 from src.models import DesktopSession, WorkspaceInfo
 from src.runtime.base import TEMPORARY_GUEST_PREFIXES, RuntimeBackend
 from src.runtime.diagnostics import WORKSPACE_EXISTS, OperationRejectedError
+from src.runtime.json_values import JsonObject
 
 logger = structlog.get_logger(__name__)
+
+#: Probe whether a workspace's desktop process is alive.
+DesktopLivenessProbe = Callable[[uuid.UUID], Awaitable[bool]]
+#: Report the tracked background processes of a running workspace.
+ProcessHeartbeat = Callable[[WorkspaceInfo], Awaitable[list[JsonObject]]]
+
+
+class DesktopHeartbeatSource(Protocol):
+    """What workspace heartbeats read from the desktop manager."""
+
+    epoch: str
+
+    def get_desktop_session(self, workspace_id: uuid.UUID) -> DesktopSession | None:
+        """Return the tracked desktop session of a workspace."""
+        ...
+
+    async def reconcile_heartbeat_session(
+        self,
+        workspace_id: uuid.UUID,
+        expected_session: DesktopSession | None,
+        *,
+        workspace_running: bool,
+        liveness_probe: DesktopLivenessProbe | None = None,
+    ) -> tuple[JsonObject | None, bool, int]:
+        """Return the desktop payload, whether it is tracked, and its generation."""
+        ...
+
+
+@runtime_checkable
+class UsageReporter(Protocol):
+    """A runtime that measures the resources its workspaces use."""
+
+    async def get_workspace_usage(self, instance_id: str) -> dict[str, int] | None:
+        """Return host-observed counters of one workspace, if known."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -44,7 +81,7 @@ class WorkspaceRegistry:
     def __init__(
         self,
         runtime: RuntimeBackend | None = None,
-        settings: Any | None = None,
+        settings: RunnerSettings | None = None,
     ) -> None:
         self._runtime = runtime
         self._settings = settings
@@ -56,14 +93,9 @@ class WorkspaceRegistry:
         # Optional cross-cluster hooks, set by the runner composition root.
         # All default to ``None`` so
         # the registry stays unit-testable in isolation.
-        self.desktop_manager: Any | None = None
-        self.desktop_sessions: dict[uuid.UUID, DesktopSession] | None = None
-        self.background_entries: dict[uuid.UUID, dict[str, Any]] | None = None
-        self.background_statuses: (
-            Callable[[RuntimeBackend, str, list[Any]], Awaitable[list[dict[str, Any]]]]
-            | None
-        ) = None
-        self.desktop_live: Callable[[uuid.UUID], Awaitable[bool]] | None = None
+        self.desktop_manager: DesktopHeartbeatSource | None = None
+        self.process_heartbeat: ProcessHeartbeat | None = None
+        self.desktop_live: DesktopLivenessProbe | None = None
 
     # -- cache ownership -------------------------------------------------
 
@@ -158,28 +190,34 @@ class WorkspaceRegistry:
                 raise RuntimeError("Workspace lifecycle changed while waiting")
             yield
 
+    async def _observe_runtime(self) -> dict[uuid.UUID, WorkspaceInfo]:
+        """Enumerate the runtime's workspaces (build/capture guests excluded)."""
+        if self._runtime is None:
+            raise RuntimeError("Workspace runtime is unavailable")
+        observed: dict[uuid.UUID, WorkspaceInfo] = {}
+        for info in await self._runtime.list_workspaces():
+            if info.workspace_id.startswith(TEMPORARY_GUEST_PREFIXES):
+                continue  # Image build and capture guests are no workspaces.
+            try:
+                ws_id = uuid.UUID(info.workspace_id)
+            except ValueError:
+                logger.warning(
+                    "skipping_invalid_workspace_id", raw_id=info.workspace_id
+                )
+                continue
+            observed[ws_id] = WorkspaceInfo(
+                workspace_id=ws_id,
+                instance_id=info.instance_id,
+                status=info.status,
+            )
+        return observed
+
     async def sync_from_runtime(self) -> None:
         """Merge observations without detaching lifecycle-owned cache objects."""
         async with self._refresh_lock:
             marks = self.lifecycle_marks()
-            observed: dict[uuid.UUID, WorkspaceInfo] = {}
             # Collect first: a failed/incomplete enumeration must not delete cache.
-            runtime = self._runtime
-            for info in await runtime.list_workspaces():
-                if info.workspace_id.startswith(TEMPORARY_GUEST_PREFIXES):
-                    continue  # Image build and capture guests are no workspaces.
-                try:
-                    ws_id = uuid.UUID(info.workspace_id)
-                except ValueError:
-                    logger.warning(
-                        "skipping_invalid_workspace_id", raw_id=info.workspace_id
-                    )
-                    continue
-                observed[ws_id] = WorkspaceInfo(
-                    workspace_id=ws_id,
-                    instance_id=info.instance_id,
-                    status=info.status,
-                )
+            observed = await self._observe_runtime()
 
             for ws_id in self._cache.keys() | observed.keys():
                 if not self.observation_current(
@@ -220,84 +258,52 @@ class WorkspaceRegistry:
         """Return True when *workspace_id* is present in the cache."""
         return workspace_id in self._cache
 
-    async def get_workspace_heartbeat_statuses(self) -> list[dict[str, Any]]:
+    async def _desktop_heartbeat(self, info: WorkspaceInfo) -> JsonObject:
+        """Return the desktop fields of one workspace's heartbeat entry."""
+        if self.desktop_manager is None:
+            return {"desktop_session_tracked": False, "desktop": None}
+        # DesktopManager serializes lifecycle probes and owns pruning.
+        manager = self.desktop_manager
+        payload, tracked, generation = await manager.reconcile_heartbeat_session(
+            info.workspace_id,
+            manager.get_desktop_session(info.workspace_id),
+            workspace_running=info.status == "running",
+            liveness_probe=self.desktop_live,
+        )
+        return {
+            "desktop_epoch": manager.epoch,
+            "desktop_generation": generation,
+            "desktop_session_tracked": tracked,
+            "desktop": payload,
+        }
+
+    async def get_workspace_heartbeat_statuses(self) -> list[JsonObject]:
         """Return workspace heartbeat payload including live desktop sessions."""
-        sessions = self.desktop_sessions if self.desktop_sessions is not None else {}
-        entries = self.background_entries if self.background_entries is not None else {}
-        payload: list[dict[str, Any]] = []
+        payload: list[JsonObject] = []
         for info in list(self._cache.values()):
-            workspace_id = info.workspace_id
-            item = {
-                "workspace_id": str(workspace_id),
+            item: JsonObject = {
+                "workspace_id": str(info.workspace_id),
                 "status": info.status,
             }
-            session = sessions.get(workspace_id)
-            if self.desktop_manager is not None:
-                # DesktopManager serializes lifecycle probes and owns pruning.
-                item["desktop_epoch"] = self.desktop_manager.epoch
-                (
-                    desktop_payload,
-                    tracked,
-                    generation,
-                ) = await self.desktop_manager.reconcile_heartbeat_session(
-                    workspace_id,
-                    session,
-                    workspace_running=info.status == "running",
-                    liveness_probe=self.desktop_live,
-                )
-                item["desktop_generation"] = generation
-                item["desktop_session_tracked"] = tracked
-                item["desktop"] = desktop_payload
-            else:
-                item["desktop_session_tracked"] = session is not None
-                item["desktop"] = None
-
-            processes: list[dict[str, Any]] = []
-            if info.status == "running":
-                runtime = self._runtime
-                tracked = list(entries.get(workspace_id, {}).values())
-                if tracked:
-                    try:
-                        if runtime is None or not info.instance_id:
-                            raise RuntimeError("runtime unavailable")
-                        if self.background_statuses is None:
-                            raise RuntimeError("runtime unavailable")
-                        processes = await self.background_statuses(
-                            runtime, info.instance_id, tracked
-                        )
-                    except Exception:
-                        logger.exception(
-                            "background_heartbeat_failed",
-                            workspace_id=str(workspace_id),
-                        )
-                        processes = [
-                            {
-                                "process_id": entry.process_id,
-                                "status": "unknown",
-                                "exit_code": None,
-                                "pid": entry.pid,
-                            }
-                            for entry in tracked
-                        ]
+            item.update(await self._desktop_heartbeat(info))
+            processes: list[JsonObject] = []
+            if info.status == "running" and self.process_heartbeat is not None:
+                processes = await self.process_heartbeat(info)
             item["processes"] = processes
-
             payload.append(item)
-
         return payload
 
-    async def get_vm_metrics(self) -> dict[str, dict[str, Any]]:
+    async def get_vm_metrics(self) -> dict[str, dict[str, int]]:
         """Collect host-observed metrics for QEMU workspaces."""
-        qemu_runtime = self._runtime
-        if qemu_runtime is None:
+        runtime = self._runtime
+        if not isinstance(runtime, UsageReporter):
             return {}
 
-        get_workspace_usage = getattr(qemu_runtime, "get_workspace_usage", None)
-        if not callable(get_workspace_usage):
-            return {}
-
-        async def collect(workspace_id, info) -> dict[str, Any] | None:
+        async def collect(
+            workspace_id: uuid.UUID, info: WorkspaceInfo
+        ) -> dict[str, int] | None:
             try:
-                return await get_workspace_usage(info.instance_id)
+                return await runtime.get_workspace_usage(info.instance_id)
             except Exception:
                 logger.exception(
                     "vm_metrics_collect_failed",

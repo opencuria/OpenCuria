@@ -16,18 +16,19 @@ import re
 import tarfile
 import uuid
 from collections.abc import Callable
-from typing import Any
 
 import structlog
 
 from src.models import WorkspaceInfo
-from src.runtime.base import COMMAND_OUTPUT_LIMIT
+from src.runtime.base import COMMAND_OUTPUT_LIMIT, RuntimeBackend
+from src.runtime.guest_paths import GUEST_TMP
+from src.runtime.json_values import is_json_object
 from src.runtime.qemu.windows_media import ASSETS
 
 logger = structlog.get_logger(__name__)
 
 _SCRIPT = ASSETS / "activate.ps1"
-_REMOTE_DIR = "/tmp"
+_REMOTE_DIR = GUEST_TMP
 _KEY = re.compile(r"[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}")
 _HOST = re.compile(r"[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?")
 _STATUSES = {"activated", "failed", "not_activated"}
@@ -37,7 +38,7 @@ ACTIVATION_TIMEOUT = 180.0
 
 def validate_activation(config: object) -> dict[str, str]:
     """Return a validated activation request or raise ``ValueError``."""
-    if not isinstance(config, dict):
+    if not is_json_object(config):
         raise ValueError("Invalid Windows activation request")
     mode = config.get("mode")
     if mode == "key":
@@ -58,16 +59,16 @@ def validate_activation(config: object) -> dict[str, str]:
 class WindowsActivationService:
     """Apply a workspace's Windows license through the guest licensing service."""
 
-    capture_fence = None
-
     def __init__(
-        self, get_cached: Callable[[uuid.UUID], WorkspaceInfo], get_runtime
+        self,
+        get_cached: Callable[[uuid.UUID], WorkspaceInfo],
+        get_runtime: Callable[[uuid.UUID], RuntimeBackend],
     ) -> None:
         self._get_cached = get_cached
         self._get_runtime = get_runtime
 
     async def activate(
-        self, workspace_id: uuid.UUID, config: Any
+        self, workspace_id: uuid.UUID, config: object
     ) -> dict[str, str] | None:
         """Activate a Windows workspace; ``None`` when no license was requested."""
         if config is None:
@@ -120,17 +121,17 @@ class WindowsActivationService:
 
 def _parse_result(exit_code: int, stdout: str) -> dict[str, str]:
     """Read the script's last JSON line; anything else is a failure."""
-    for line in reversed(stdout.splitlines()):
-        line = line.strip()
+    for raw_line in reversed(stdout.splitlines()):
+        line = raw_line.strip()
         if not line.startswith("{"):
             continue
         try:
-            result = json.loads(line)
+            result: object = json.loads(line)
         except ValueError:
             break
-        status = result.get("status") if isinstance(result, dict) else None
-        if status in _STATUSES:
+        status = result.get("status") if is_json_object(result) else None
+        if is_json_object(result) and status in _STATUSES:
             code = result.get("code") or ""
-            return {"status": status, "code": str(code)[:32]}
+            return {"status": str(status), "code": str(code)[:32]}
         break
     return {"status": "failed", "code": f"exit_{exit_code}"}

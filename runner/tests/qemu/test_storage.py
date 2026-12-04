@@ -335,12 +335,10 @@ async def test_image_manager_never_bypasses_latest_scrub_proof(cached_clean):
     runtime = MagicMock(
         create_image_instance=AsyncMock(side_effect=RuntimeError("scrub required")),
     )
-    manager = ImageManager(
-        get_cached=lambda workspace_id: info, get_runtime=lambda workspace_id: runtime
-    )
-    # Caller/cache booleans cannot replace durable source evidence.
+    manager = ImageManager(runtime, lambda workspace_id: info, MagicMock(), AsyncMock())
+    # Without durable source evidence the capture is never credential-clean.
     with pytest.raises(RuntimeError, match="scrub"):
-        await manager.create_image_instance(ws, "capture", credential_clean=True)
+        await manager.create_image_instance(ws, "capture")
     assert runtime.create_image_instance.call_args.kwargs["credential_clean"] is False
     scrub_proof = AsyncMock(return_value=False)
     manager.scrub_proof_hook = scrub_proof

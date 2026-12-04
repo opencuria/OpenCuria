@@ -5,17 +5,25 @@ from __future__ import annotations
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Any, Protocol
+from typing import Protocol
 
 import structlog
+from structlog.typing import FilteringBoundLogger
 
 from src.generated import realtime_runner as protocol
+from src.models import (
+    QemuResources,
+    WorkspaceCreation,
+    WorkspaceCredentials,
+    WorkspaceSetup,
+)
+from src.runtime.base import ImageBuild, ImageInstanceInfo
 from src.runtime.diagnostics import (
     INVALID_RESOURCES,
     OperationRejectedError,
     failure_code,
 )
+from src.runtime.json_values import JsonObject
 from src.service import WorkspaceService
 
 from .evidence import WorkspaceEvidence
@@ -23,6 +31,17 @@ from .evidence import WorkspaceEvidence
 logger = structlog.get_logger(__name__)
 
 RESOURCE_FIELDS = ("qemu_vcpus", "qemu_memory_mb", "qemu_disk_size_gb")
+#: Failure evidence an injection reply may carry (it is not sanitized later).
+_INJECTION_REPLY_FIELDS = (
+    "diagnostic_code",
+    "outcome_known",
+    "observed_status",
+    "credentials_present",
+)
+#: Image sizes a published image reports when known.
+_SIZE_FIELDS = ("min_disk_size_gb", "virtual_size_bytes")
+
+Handler = Callable[[JsonObject], Awaitable["CommandResult"]]
 
 
 @dataclass(frozen=True)
@@ -34,8 +53,8 @@ class CommandResult:
     """
 
     event: str
-    data: dict
-    response: dict | None = None
+    data: JsonObject
+    response: JsonObject | None = None
     retryable: bool = True
 
 
@@ -45,11 +64,11 @@ def failure_fields(exc: Exception) -> dict[str, str]:
 
 
 def workspace_failure(
-    task_id: str, exc: Exception, evidence: dict | None = None, **fields: str
+    task_id: str, exc: Exception, evidence: JsonObject | None = None, **fields: str
 ) -> CommandResult:
     """Report a workspace failure; refusals are known outcomes and never retried."""
     rejected = isinstance(exc, OperationRejectedError)
-    data = {
+    data: JsonObject = {
         "task_id": task_id,
         **fields,
         **failure_fields(exc),
@@ -61,7 +80,7 @@ def workspace_failure(
     return CommandResult("workspace:error", data, retryable=not rejected)
 
 
-def required_resources(data: dict) -> dict[str, int]:
+def required_resources(data: JsonObject) -> dict[str, int]:
     """Read explicit resource settings, refusing missing or malformed values."""
     try:
         return {field: int(data[field]) for field in RESOURCE_FIELDS}
@@ -71,10 +90,73 @@ def required_resources(data: dict) -> dict[str, int]:
         ) from exc
 
 
+def _credentials(data: JsonObject) -> WorkspaceCredentials:
+    """Read the credential material a command delivers (never journaled)."""
+    return WorkspaceCredentials(
+        env_vars=data.get("env_vars") or {},
+        files=data.get("files") or [],
+        ssh_keys=data.get("ssh_keys") or [],
+    )
+
+
+def _setup(data: JsonObject) -> WorkspaceSetup:
+    """Read requested resources, credentials and guest OS."""
+    return WorkspaceSetup(
+        resources=QemuResources(
+            vcpus=data.get("qemu_vcpus"),
+            memory_mb=data.get("qemu_memory_mb"),
+            disk_size_gb=data.get("qemu_disk_size_gb"),
+        ),
+        credentials=_credentials(data),
+        guest_os=data.get("guest_os"),
+    )
+
+
+def _task_id(data: JsonObject) -> str:
+    """Return the command's task id (a fresh one when absent)."""
+    return data.get("task_id", str(uuid.uuid4()))
+
+
+def _optional_uuid(raw: object) -> uuid.UUID | None:
+    """Parse an optional workspace id."""
+    return uuid.UUID(str(raw)) if raw else None
+
+
+def _image_instance_data(task_id: str, image: ImageInstanceInfo) -> JsonObject:
+    """Describe a captured image instance for its terminal event."""
+    data: JsonObject = {
+        "task_id": task_id,
+        "workspace_id": image.workspace_id,
+        "image_ref": image.image_ref,
+        "name": image.name,
+        "created_at": image.created_at.isoformat(),
+        "size_bytes": image.size_bytes,
+    }
+    if image.min_disk_size_gb is not None:
+        data["min_disk_size_gb"] = image.min_disk_size_gb
+    if image.virtual_size_bytes is not None:
+        data["virtual_size_bytes"] = image.virtual_size_bytes
+    return data
+
+
+def _injection_reply(result: CommandResult) -> CommandResult:
+    """Attach the acknowledgement of a failed injection (failure evidence only)."""
+    # Unlike the journal record, this reply is not sanitized later.
+    response = {
+        key: result.data[key] for key in _INJECTION_REPLY_FIELDS if key in result.data
+    }
+    return CommandResult(
+        result.event,
+        result.data,
+        {"ok": False, **response},
+        retryable=result.retryable,
+    )
+
+
 class CommandHandler(Protocol):
     """Application port used by persistent execution, independent of Socket.IO."""
 
-    async def execute(self, event: str, data: dict[str, Any]) -> CommandResult:
+    async def execute(self, event: str, data: JsonObject) -> CommandResult:
         """Perform the requested effect and return its terminal outcome."""
         ...
 
@@ -91,9 +173,7 @@ class LifecycleCommands:
         self._service = service
         self._evidence = evidence
         self._publish_progress = progress
-        self._handlers: dict[
-            str, Callable[[dict[str, Any]], Awaitable[CommandResult]]
-        ] = {
+        self._handlers: dict[str, Handler] = {
             protocol.TASK_CREATE_WORKSPACE: self.on_create_workspace,
             protocol.TASK_BUILD_IMAGE: self.on_build_image,
             protocol.TASK_STOP_WORKSPACE: self.on_stop_workspace,
@@ -108,7 +188,7 @@ class LifecycleCommands:
             ),
         }
 
-    async def execute(self, event: str, data: dict[str, Any]) -> CommandResult:
+    async def execute(self, event: str, data: JsonObject) -> CommandResult:
         """Execute one supported command without depending on a transport adapter."""
         return await self._handlers[event](data)
 
@@ -120,127 +200,121 @@ class LifecycleCommands:
         except Exception:  # noqa: BLE001 -- inspection/transport is not proof
             logger.debug("command_progress_offline", command_event=event)
 
-    async def _workspace_failure_evidence(
-        self, workspace_id: uuid.UUID
-    ) -> dict[str, object]:
+    async def _credential_evidence(
+        self, workspace_id: uuid.UUID, incarnation: JsonObject, state: str
+    ) -> bool | None:
+        """Return credential presence the journal proves for this incarnation."""
+        journal = self._evidence.journal
+        proof = await journal.call(journal.proof, str(workspace_id), incarnation)
+        # Lifecycle marks credentials unknown before a potentially partial scrub.
+        # An older running checkpoint cannot prove what remains after that write.
+        info = self._service.registry.get_cached(workspace_id)
+        if info.credentials_present is None or not proof:
+            return None
+        present = proof.get("credentials_present")
+        if proof.get("state") != state or not isinstance(present, bool):
+            return None
+        return present
+
+    async def _workspace_failure_evidence(self, workspace_id: uuid.UUID) -> JsonObject:
         """Report inspected runtime state and incarnation-bound credential proof."""
-        evidence: dict[str, object] = {"outcome_known": False}
+        evidence: JsonObject = {"outcome_known": False}
         try:
             observed = await self._service.workspace_incarnation(str(workspace_id))
             if not observed or observed[1] not in {"running", "exited", "stopped"}:
                 return evidence
             incarnation, state = observed
             evidence["observed_status"] = state
-            proof = await self._evidence.journal.call(
-                self._evidence.journal.proof, str(workspace_id), incarnation
-            )
-            # Lifecycle marks credentials unknown before a potentially partial scrub.
-            # An older running checkpoint cannot prove what remains after that write.
-            registry = getattr(self._service, "registry", None)
-            if registry is not None:
-                info = registry.get_cached(workspace_id)
-                if info.credentials_present is None:
-                    return evidence
-            if proof and proof.get("state") == state:
-                credentials_present = proof.get("credentials_present")
-                if isinstance(credentials_present, bool):
-                    evidence.update(
-                        credentials_present=credentials_present, outcome_known=True
-                    )
+            present = await self._credential_evidence(workspace_id, incarnation, state)
         except Exception:  # noqa: BLE001 -- inspection/transport is not proof
             # Neither stale cache entries nor a failed inspection prove an outcome.
             logger.debug(
                 "workspace_evidence_unavailable", workspace_id=str(workspace_id)
             )
+            return evidence
+        if present is not None:
+            evidence.update(credentials_present=present, outcome_known=True)
         return evidence
 
-    async def _activation(self, workspace_id: uuid.UUID, data: dict) -> dict:
+    async def _activation(
+        self, workspace_id: uuid.UUID, data: JsonObject
+    ) -> JsonObject:
         """Apply a requested Windows license; the result travels with the event.
 
         The request may carry a product key and is never journaled; the result
         is ``{status, code}`` only and uses its own key so it is kept.
         """
-        service = getattr(self._service, "windows_activation", None)
         request = data.get("windows_activation")
-        if service is None or request is None:
+        if request is None:
             return {}
-        return {
-            "windows_activation_result": await service.activate(workspace_id, request)
-        }
+        result = await self._service.windows_activation.activate(workspace_id, request)
+        return {"windows_activation_result": result}
 
-    async def on_create_workspace(self, data: dict) -> CommandResult:
+    async def _created(
+        self,
+        task_id: str,
+        created: tuple[uuid.UUID, bool],
+        data: JsonObject,
+    ) -> CommandResult:
+        """Report a created workspace with its credential and license state."""
+        workspace_id, credentials_present = created
+        return CommandResult(
+            "workspace:created",
+            {
+                "task_id": task_id,
+                "workspace_id": str(workspace_id),
+                "status": "created",
+                "credentials_present": credentials_present,
+                **await self._activation(workspace_id, data),
+            },
+        )
+
+    async def on_create_workspace(self, data: JsonObject) -> CommandResult:
         """Create workspace and return one terminal outcome."""
-        task_id = data.get("task_id", str(uuid.uuid4()))
-        raw_ws_id = data.get("workspace_id")
-        workspace_id = uuid.UUID(raw_ws_id) if raw_ws_id else None
+        task_id = _task_id(data)
+        workspace_id = _optional_uuid(data.get("workspace_id")) or uuid.uuid4()
         log = logger.bind(task_id=task_id)
         log.info("task_received", task="create_workspace")
+        request = WorkspaceCreation(
+            base_image_path=data.get("base_image_path") or None,
+            repos=data.get("repos", []),
+            setup=_setup(data),
+        )
         try:
-            ws_id, credentials_present = await self._service.lifecycle.create_workspace(
-                repos=data.get("repos", []),
-                qemu_vcpus=data.get("qemu_vcpus"),
-                qemu_memory_mb=data.get("qemu_memory_mb"),
-                qemu_disk_size_gb=data.get("qemu_disk_size_gb"),
-                env_vars=data.get("env_vars", {}),
-                files=data.get("files", []),
-                ssh_keys=data.get("ssh_keys", []),
-                workspace_id=workspace_id,
-                base_image_path=data.get("base_image_path") or None,
-                guest_os=data.get("guest_os"),
+            created = await self._service.lifecycle.create_workspace(
+                workspace_id, request
             )
-            result = CommandResult(
-                "workspace:created",
-                {
-                    "task_id": task_id,
-                    "workspace_id": str(ws_id),
-                    "status": "created",
-                    "credentials_present": credentials_present,
-                    **await self._activation(ws_id, data),
-                },
-            )
-            log.info("task_completed", workspace_id=str(ws_id))
+            result = await self._created(task_id, created, data)
+            log.info("task_completed", workspace_id=str(created[0]))
         except Exception as exc:
             result = workspace_failure(task_id, exc)
             log.exception("task_failed")
         return result
 
-    async def on_build_image(self, data: dict) -> CommandResult:
+    async def on_build_image(self, data: JsonObject) -> CommandResult:
         """Build image and return one terminal outcome."""
-        task_id = data.get("task_id", str(uuid.uuid4()))
+        task_id = _task_id(data)
         build_job_id = data.get("build_job_id", "")
         log = logger.bind(task_id=task_id, build_job_id=build_job_id)
         log.info("task_received", task="build_image")
+
+        async def progress(line: str) -> None:
+            await self._progress(
+                {"task_id": task_id, "build_job_id": build_job_id, "line": line}
+            )
+
+        build = ImageBuild(
+            base_distro=data.get("base_distro", ""),
+            init_script=data.get("init_script", ""),
+            image_path=data.get("image_path", ""),
+            operation_id=data.get("operation_id"),
+            image_instance_id=data.get("image_instance_id"),
+        )
         try:
-
-            async def _progress(line: str) -> None:
-                await self._progress(
-                    {"task_id": task_id, "build_job_id": build_job_id, "line": line}
-                )
-
-            result = await self._service.images.build_image(
-                build_job_id=build_job_id,
-                base_distro=data.get("base_distro", ""),
-                init_script=data.get("init_script", ""),
-                image_path=data.get("image_path", ""),
-                operation_id=data.get("operation_id"),
-                image_instance_id=data.get("image_instance_id"),
-                progress_callback=_progress,
-            )
-            result = CommandResult(
-                "image:built",
-                {
-                    "task_id": task_id,
-                    "build_job_id": build_job_id,
-                    "image_path": result.get("image_path", ""),
-                    **{
-                        key: result[key]
-                        for key in ("min_disk_size_gb", "virtual_size_bytes")
-                        if key in result
-                    },
-                },
-            )
+            built = await self._service.images.build_image(build, progress)
         except Exception as exc:
-            result = CommandResult(
+            log.exception("image_build_failed")
+            return CommandResult(
                 "image:build_failed",
                 {
                     "task_id": task_id,
@@ -248,199 +322,157 @@ class LifecycleCommands:
                     **failure_fields(exc),
                 },
             )
-            log.exception("image_build_failed")
-        return result
+        return CommandResult(
+            "image:built",
+            {
+                "task_id": task_id,
+                "build_job_id": build_job_id,
+                "image_path": built.get("image_path", ""),
+                **{key: built[key] for key in _SIZE_FIELDS if key in built},
+            },
+        )
 
-    async def on_stop_workspace(self, data: dict) -> CommandResult:
+    async def _workspace_effect(
+        self,
+        data: JsonObject,
+        effect: Callable[[uuid.UUID, FilteringBoundLogger], Awaitable[JsonObject]],
+        failure_event: str,
+    ) -> CommandResult:
+        """Run one effect on an existing workspace; failures carry evidence."""
+        task_id = _task_id(data)
+        workspace_id = uuid.UUID(data["workspace_id"])
+        log = logger.bind(task_id=task_id, workspace_id=str(workspace_id))
+        try:
+            fields = await effect(workspace_id, log)
+        except Exception as exc:
+            result = workspace_failure(
+                task_id, exc, await self._workspace_failure_evidence(workspace_id)
+            )
+            log.exception(failure_event)
+            return result
+        event = str(fields.pop("event"))
+        return CommandResult(
+            event, {"task_id": task_id, "workspace_id": str(workspace_id), **fields}
+        )
+
+    async def on_stop_workspace(self, data: JsonObject) -> CommandResult:
         """Stop workspace and return one terminal outcome."""
-        task_id = data.get("task_id", str(uuid.uuid4()))
-        workspace_id = uuid.UUID(data["workspace_id"])
-        log = logger.bind(task_id=task_id, workspace_id=str(workspace_id))
-        try:
-            credentials_present = await self._service.lifecycle.stop_workspace(
-                workspace_id
-            )
-            result = CommandResult(
-                "workspace:stopped",
-                {
-                    "task_id": task_id,
-                    "workspace_id": str(workspace_id),
-                    "credentials_present": credentials_present,
-                },
-            )
+
+        async def stop(
+            workspace_id: uuid.UUID, log: FilteringBoundLogger
+        ) -> JsonObject:
+            present = await self._service.lifecycle.stop_workspace(workspace_id)
             log.info("workspace_stopped")
-        except Exception as exc:
-            result = workspace_failure(
-                task_id, exc, await self._workspace_failure_evidence(workspace_id)
-            )
-            log.exception("stop_failed")
-        return result
+            return {"event": "workspace:stopped", "credentials_present": present}
 
-    async def on_resume_workspace(self, data: dict) -> CommandResult:
+        return await self._workspace_effect(data, stop, "stop_failed")
+
+    async def on_resume_workspace(self, data: JsonObject) -> CommandResult:
         """Resume workspace and return one terminal outcome."""
-        task_id = data.get("task_id", str(uuid.uuid4()))
-        workspace_id = uuid.UUID(data["workspace_id"])
-        log = logger.bind(task_id=task_id, workspace_id=str(workspace_id))
-        try:
-            credentials_present = await self._service.lifecycle.resume_workspace(
-                workspace_id,
-                qemu_vcpus=data.get("qemu_vcpus"),
-                qemu_memory_mb=data.get("qemu_memory_mb"),
-                qemu_disk_size_gb=data.get("qemu_disk_size_gb"),
-                env_vars=data.get("env_vars", {}),
-                files=data.get("files", []),
-                ssh_keys=data.get("ssh_keys", []),
-            )
-            result = CommandResult(
-                "workspace:resumed",
-                {
-                    "task_id": task_id,
-                    "workspace_id": str(workspace_id),
-                    "credentials_present": credentials_present,
-                    **await self._activation(workspace_id, data),
-                },
-            )
-            log.info("workspace_resumed")
-        except Exception as exc:
-            result = workspace_failure(
-                task_id, exc, await self._workspace_failure_evidence(workspace_id)
-            )
-            log.exception("resume_failed")
-        return result
 
-    async def on_update_workspace(self, data: dict) -> CommandResult:
+        async def resume(
+            workspace_id: uuid.UUID, log: FilteringBoundLogger
+        ) -> JsonObject:
+            setup = _setup(data)
+            present = await self._service.lifecycle.resume_workspace(
+                workspace_id, setup.resources, setup.credentials
+            )
+            fields: JsonObject = {
+                "event": "workspace:resumed",
+                "credentials_present": present,
+                **await self._activation(workspace_id, data),
+            }
+            log.info("workspace_resumed")
+            return fields
+
+        return await self._workspace_effect(data, resume, "resume_failed")
+
+    async def on_update_workspace(self, data: JsonObject) -> CommandResult:
         """Update workspace and return one terminal outcome."""
-        task_id = data.get("task_id", str(uuid.uuid4()))
+        task_id = _task_id(data)
         workspace_id = uuid.UUID(data["workspace_id"])
         log = logger.bind(task_id=task_id, workspace_id=str(workspace_id))
         try:
             await self._service.lifecycle.update_workspace_resources(
                 workspace_id, **required_resources(data)
             )
-            result = CommandResult(
-                "workspace:updated",
-                {"task_id": task_id, "workspace_id": str(workspace_id)},
-            )
-            log.info("workspace_updated")
         except Exception as exc:
-            result = workspace_failure(task_id, exc)
             log.exception("update_workspace_failed")
-        return result
+            return workspace_failure(task_id, exc)
+        log.info("workspace_updated")
+        return CommandResult(
+            "workspace:updated",
+            {"task_id": task_id, "workspace_id": str(workspace_id)},
+        )
 
-    async def on_inject_credentials(self, data: dict) -> CommandResult:
+    async def on_inject_credentials(self, data: JsonObject) -> CommandResult:
         """Inject credentials and return one terminal outcome."""
-        task_id = data.get("task_id", str(uuid.uuid4()))
-        workspace_id = uuid.UUID(data["workspace_id"])
-        log = logger.bind(task_id=task_id, workspace_id=str(workspace_id))
-        try:
-            credentials_present = await self._service.lifecycle.inject_credentials(
-                workspace_id,
-                env_vars=data.get("env_vars", {}),
-                files=data.get("files", []),
-                ssh_keys=data.get("ssh_keys", []),
+
+        async def inject(
+            workspace_id: uuid.UUID, log: FilteringBoundLogger
+        ) -> JsonObject:
+            present = await self._service.lifecycle.inject_credentials(
+                workspace_id, _credentials(data)
             )
-            result = CommandResult(
-                "workspace:credentials_injected",
-                {
-                    "task_id": task_id,
-                    "workspace_id": str(workspace_id),
-                    "credentials_present": credentials_present,
-                },
-            )
-            log.info(
-                "workspace_credentials_injected",
-                credentials_present=credentials_present,
-            )
-            return CommandResult(
-                result.event,
-                result.data,
-                {"ok": True, "credentials_present": credentials_present},
-            )
-        except Exception as exc:
-            evidence = await self._workspace_failure_evidence(workspace_id)
-            result = workspace_failure(task_id, exc, evidence)
-            log.exception("inject_credentials_failed")
-            # Unlike the journal record, this reply is not sanitized later.
-            response = {
-                key: result.data[key]
-                for key in (
-                    "diagnostic_code",
-                    "outcome_known",
-                    "observed_status",
-                    "credentials_present",
-                )
-                if key in result.data
+            log.info("workspace_credentials_injected", credentials_present=present)
+            return {
+                "event": "workspace:credentials_injected",
+                "credentials_present": present,
             }
-            return CommandResult(
-                result.event,
-                result.data,
-                {"ok": False, **response},
-                retryable=result.retryable,
-            )
 
-    async def on_remove_workspace(self, data: dict) -> CommandResult:
+        result = await self._workspace_effect(data, inject, "inject_credentials_failed")
+        if result.event == "workspace:error":
+            return _injection_reply(result)
+        return CommandResult(
+            result.event,
+            result.data,
+            {"ok": True, "credentials_present": result.data["credentials_present"]},
+        )
+
+    async def on_remove_workspace(self, data: JsonObject) -> CommandResult:
         """Remove workspace and return one terminal outcome."""
-        task_id = data.get("task_id", str(uuid.uuid4()))
+        task_id = _task_id(data)
         workspace_id = uuid.UUID(data["workspace_id"])
         log = logger.bind(task_id=task_id, workspace_id=str(workspace_id))
+        registry = self._service.registry
         try:
-            if not self._service.registry.workspace_exists(workspace_id):
-                await self._service.registry.sync_from_runtime()
-            already_absent = not self._service.registry.workspace_exists(workspace_id)
+            if not registry.workspace_exists(workspace_id):
+                await registry.sync_from_runtime()
+            already_absent = not registry.workspace_exists(workspace_id)
             await self._service.lifecycle.remove_workspace(workspace_id)
-            await self._service.registry.sync_from_runtime()
-            if self._service.registry.workspace_exists(workspace_id):
+            await registry.sync_from_runtime()
+            if registry.workspace_exists(workspace_id):
                 raise RuntimeError("Runtime removal could not be verified")
-            result = CommandResult(
-                "workspace:removed",
-                {
-                    "task_id": task_id,
-                    "workspace_id": str(workspace_id),
-                    "result": "already_absent" if already_absent else "deleted",
-                    "already_absent": already_absent,
-                },
-            )
-            log.info("workspace_removed", already_absent=already_absent)
         except Exception as exc:
-            result = workspace_failure(task_id, exc)
             log.exception("remove_failed")
-        return result
+            return workspace_failure(task_id, exc)
+        log.info("workspace_removed", already_absent=already_absent)
+        return CommandResult(
+            "workspace:removed",
+            {
+                "task_id": task_id,
+                "workspace_id": str(workspace_id),
+                "result": "already_absent" if already_absent else "deleted",
+                "already_absent": already_absent,
+            },
+        )
 
-    async def on_create_image_instance(self, data: dict) -> CommandResult:
+    async def on_create_image_instance(self, data: JsonObject) -> CommandResult:
         """Capture a workspace as an image instance; return one terminal outcome."""
-        task_id = data.get("task_id", str(uuid.uuid4()))
+        task_id = _task_id(data)
         workspace_id = uuid.UUID(data["workspace_id"])
-        name = data["name"]
         log = logger.bind(task_id=task_id, workspace_id=str(workspace_id))
         log.info("task_received", task="create_image_instance")
         try:
             image = await self._service.images.create_image_instance(
                 workspace_id,
-                name,
+                data["name"],
                 image_instance_id=data.get("image_instance_id"),
                 operation_id=data.get("operation_id"),
             )
-            result = CommandResult(
-                "image_instance:created",
-                {
-                    "task_id": task_id,
-                    "workspace_id": str(workspace_id),
-                    "image_ref": image.image_ref,
-                    "name": image.name,
-                    "created_at": image.created_at.isoformat()
-                    if isinstance(image.created_at, datetime)
-                    else str(image.created_at),
-                    "size_bytes": image.size_bytes,
-                    **{
-                        key: getattr(image, key)
-                        for key in ("min_disk_size_gb", "virtual_size_bytes")
-                        if getattr(image, key, None) is not None
-                    },
-                },
-            )
-            log.info("image_instance_created", image_ref=image.image_ref)
         except Exception as exc:
-            result = CommandResult(
+            log.exception("create_image_instance_failed")
+            return CommandResult(
                 "image_instance:failed",
                 {
                     "task_id": task_id,
@@ -448,73 +480,55 @@ class LifecycleCommands:
                     **failure_fields(exc),
                 },
             )
-            log.exception("create_image_instance_failed")
-        return result
+        log.info("image_instance_created", image_ref=image.image_ref)
+        result = _image_instance_data(task_id, image)
+        result["workspace_id"] = str(workspace_id)
+        return CommandResult("image_instance:created", result)
 
-    async def on_delete_image_instance(self, data: dict) -> CommandResult:
+    async def on_delete_image_instance(self, data: JsonObject) -> CommandResult:
         """Delete an image instance by runner reference; return one terminal outcome."""
-        task_id = data.get("task_id", str(uuid.uuid4()))
+        task_id = _task_id(data)
         image_ref = data["image_ref"]
-        image_instance_id = data.get("image_instance_id", "")
         log = logger.bind(task_id=task_id, image_ref=image_ref)
         try:
-            result = await self._service.images.delete_image_reference(
+            outcome = await self._service.images.delete_image_reference(
                 image_ref=image_ref
             )
-            result = CommandResult(
-                "image_instance:deleted",
-                {
-                    "task_id": task_id,
-                    "image_instance_id": image_instance_id,
-                    "image_ref": image_ref,
-                    "result": result,
-                    "already_absent": result == "already_absent",
-                },
-            )
-            log.info("image_instance_deleted", image_ref=image_ref, result=result)
         except Exception as exc:
-            result = CommandResult(
+            log.exception("delete_image_instance_failed")
+            return CommandResult(
                 "image_instance:delete_failed",
                 {"task_id": task_id, **failure_fields(exc)},
             )
-            log.exception("delete_image_instance_failed")
-        return result
+        log.info("image_instance_deleted", image_ref=image_ref, result=outcome)
+        return CommandResult(
+            "image_instance:deleted",
+            {
+                "task_id": task_id,
+                "image_instance_id": data.get("image_instance_id", ""),
+                "image_ref": image_ref,
+                "result": outcome,
+                "already_absent": outcome == "already_absent",
+            },
+        )
 
     async def on_create_workspace_from_image_instance(
-        self, data: dict
+        self, data: JsonObject
     ) -> CommandResult:
-        task_id = data.get("task_id", str(uuid.uuid4()))
+        """Clone a workspace from an image instance; return one terminal outcome."""
+        task_id = _task_id(data)
         image_ref = data["image_ref"]
-        raw_ws_id = data.get("workspace_id")
-        new_workspace_id = uuid.UUID(raw_ws_id) if raw_ws_id else uuid.uuid4()
+        new_workspace_id = _optional_uuid(data.get("workspace_id")) or uuid.uuid4()
         log = logger.bind(task_id=task_id, image_ref=image_ref)
         log.info("task_received", task="create_workspace_from_image_instance")
         try:
-            (
-                ws_id,
-                credentials_present,
-            ) = await self._service.images.create_workspace_from_image_instance(
-                image_ref=image_ref,
-                new_workspace_id=new_workspace_id,
-                qemu_vcpus=data.get("qemu_vcpus"),
-                qemu_memory_mb=data.get("qemu_memory_mb"),
-                qemu_disk_size_gb=data.get("qemu_disk_size_gb"),
-                env_vars=data.get("env_vars", {}),
-                files=data.get("files", []),
-                ssh_keys=data.get("ssh_keys", []),
-                guest_os=data.get("guest_os"),
+            created = await self._service.images.create_workspace_from_image_instance(
+                image_ref, new_workspace_id, _setup(data)
             )
-            result = CommandResult(
-                "workspace:created",
-                {
-                    "task_id": task_id,
-                    "workspace_id": str(ws_id),
-                    "status": "created",
-                    "credentials_present": credentials_present,
-                    **await self._activation(ws_id, data),
-                },
+            result = await self._created(task_id, created, data)
+            log.info(
+                "workspace_created_from_image_instance", workspace_id=str(created[0])
             )
-            log.info("workspace_created_from_image_instance", workspace_id=str(ws_id))
         except Exception as exc:
             result = workspace_failure(task_id, exc, workspace_id=str(new_workspace_id))
             log.exception("clone_failed")

@@ -360,7 +360,7 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
         self.service.streams.intent_store = StreamIntentStore(self.directory.name)
         self.service.streams.lease_store = self.lease_store
         self.service.streams.epoch = self.epoch
-        self.service.background._kill_all_background_processes = AsyncMock()
+        self.service.background.kill_all_background_processes = AsyncMock()
         self.close_owner_streams.return_value = False
         confirmed = AsyncMock(wraps=self.service.streams.confirm_workspace_ended)
         self.service.streams.confirm_workspace_ended = confirmed
@@ -394,7 +394,7 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_physical_confirmation_keeps_registry_identity(self) -> None:
         self.service.streams.close_workspace_streams = AsyncMock(return_value=0)
-        self.service.background._kill_all_background_processes = AsyncMock()
+        self.service.background.kill_all_background_processes = AsyncMock()
         self.service.streams.confirm_workspace_ended = AsyncMock(return_value=False)
 
         with pytest.raises(RuntimeError, match="physical disposal confirmation failed"):

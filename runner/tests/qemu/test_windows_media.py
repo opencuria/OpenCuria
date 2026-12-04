@@ -400,7 +400,7 @@ async def test_lifecycle_results_carry_the_activation_outcome(tmp_path) -> None:
         "code": "0xC004F074",
     }
     create_workspace.assert_awaited_once()
-    assert create_workspace.await_args_list[0].kwargs["guest_os"] == "windows"
+    assert create_workspace.await_args_list[0].args[1].setup.guest_os == "windows"
 
     resumed = await commands.on_resume_workspace(
         {"task_id": "t", "workspace_id": str(workspace_id)}

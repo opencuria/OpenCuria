@@ -3,14 +3,36 @@
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING
 
+from src.runtime.json_values import JsonObject
+from src.service import WorkspaceService
 from src.services.operation_journal import Journal
 
 from .context import current_operation_id
 
-if TYPE_CHECKING:
-    from src.service import WorkspaceService
+#: Checkpoint events after which a stopped guest is proven scrubbed.
+_SCRUB_EVENTS = {
+    "scrubbed",
+    "workspace:stopped",
+    "workspace:created",
+    "workspace:resumed",
+}
+#: Checkpoint events that leave the guest initialized.
+_INITIALIZING_EVENTS = {
+    "workspace:created",
+    "workspace:resumed",
+    "workspace:credentials_injected",
+}
+
+
+def _proves_scrubbed(proof: JsonObject | None) -> bool:
+    """Whether a checkpoint proves a stopped, credential-free guest."""
+    return bool(
+        proof
+        and proof.get("credentials_present") is False
+        and proof.get("state") in {"exited", "stopped"}
+        and proof.get("event") in _SCRUB_EVENTS
+    )
 
 
 class WorkspaceEvidence:
@@ -31,21 +53,10 @@ class WorkspaceEvidence:
         proof = await self.journal.call(
             self.journal.proof, str(workspace_id), observed[0]
         )
-        return bool(
-            proof
-            and proof.get("credentials_present") is False
-            and proof.get("state") in {"exited", "stopped"}
-            and proof.get("event")
-            in {
-                "scrubbed",
-                "workspace:stopped",
-                "workspace:created",
-                "workspace:resumed",
-            }
-        )
+        return _proves_scrubbed(proof)
 
     async def checkpoint(
-        self, workspace_id: uuid.UUID, credentials_present: bool | None, event: str
+        self, workspace_id: uuid.UUID, event: str, *, credentials_present: bool | None
     ) -> None:
         """Checkpoint scrub/readiness against inspected identity, not caller flags."""
         if event in {"injecting", "scrubbing"}:
@@ -67,11 +78,6 @@ class WorkspaceEvidence:
                     "state": observed[1],
                     "operation_id": current_operation_id(),
                     "credentials_present": credentials_present,
-                    "initialized": event
-                    in {
-                        "workspace:created",
-                        "workspace:resumed",
-                        "workspace:credentials_injected",
-                    },
+                    "initialized": event in _INITIALIZING_EVENTS,
                 },
             )

@@ -10,10 +10,10 @@ import os
 import sqlite3
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from functools import wraps
 from pathlib import Path
-from typing import Concatenate, ParamSpec, TypeAlias, TypeVar
+from typing import Concatenate, ParamSpec, Protocol, TypeAlias, TypeVar
 
 from src.runtime.diagnostics import CODES, INTERRUPTED, failure_code
 from src.runtime.json_values import JsonObject
@@ -21,6 +21,19 @@ from src.runtime.json_values import JsonObject
 _P = ParamSpec("_P")
 _T = TypeVar("_T")
 
+
+class CheckpointHook(Protocol):
+    """Persist readiness/scrub evidence for a workspace at a lifecycle boundary."""
+
+    async def __call__(
+        self, workspace_id: uuid.UUID, event: str, *, credentials_present: bool | None
+    ) -> None:
+        """Checkpoint *event* with the credential presence it leaves behind."""
+        ...
+
+
+#: Prove that a stopped workspace's disk was scrubbed of credentials.
+ScrubProofHook = Callable[[uuid.UUID], Awaitable[bool]]
 #: One journal record: identity, terminal event and terminal result.
 OperationRecord: TypeAlias = tuple[JsonObject, "str | None", "JsonObject | None"]
 

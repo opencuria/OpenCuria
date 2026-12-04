@@ -56,7 +56,6 @@ async def test_capture_drains_admitted_work_before_proof_and_rejects_new_work(se
             "image",
             image_instance_id="captured",
             operation_id="op",
-            credential_clean=False,
         )
     )
     await asyncio.sleep(0)
@@ -106,10 +105,10 @@ async def test_cancel_capture_while_draining_releases_fence():
         pass
 
 
-async def test_client_clean_flag_does_not_replace_scrub_proof(service):
+async def test_only_scrub_proof_makes_a_capture_clean(service):
     svc, ws, runtime = service
     svc.images.scrub_proof_hook.return_value = False
-    await svc.images.create_image_instance(ws, "image", credential_clean=True)
+    await svc.images.create_image_instance(ws, "image")
     assert runtime.create_image_instance.await_args.kwargs["credential_clean"] is False
 
 
@@ -262,7 +261,7 @@ async def test_stop_closes_active_stream_read_before_capture_drains(service):
     )
     runtime.stop_workspace = AsyncMock()
     svc.credentials.remove_workspace_credentials = AsyncMock(side_effect=remove)
-    svc.background._kill_all_background_processes = AsyncMock()
+    svc.background.kill_all_background_processes = AsyncMock()
     svc.desktop.release_workspace = AsyncMock()
     svc.streams.confirm_workspace_ended = AsyncMock(return_value=True)
     svc.desktop.workspace_ended = AsyncMock()
@@ -315,6 +314,7 @@ def interface(tmp_path):
     incarnation = {"runtime": "qemu", "resource_id": "guest"}
     runtime = SimpleNamespace(
         start_workspace=AsyncMock(),
+        validate_reconfigure=AsyncMock(),
         reconfigure_workspace=AsyncMock(),
         workspace_incarnation=AsyncMock(return_value=(incarnation, "running")),
     )

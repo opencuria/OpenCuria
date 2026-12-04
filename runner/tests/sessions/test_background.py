@@ -20,7 +20,10 @@ from src.config import RunnerSettings
 from src.interfaces.websocket.interface import WebSocketInterface
 from src.models import WorkspaceInfo
 from src.service import WorkspaceService
-from src.services.sessions.background.guest import BACKGROUND_PROCESS_DIR
+from src.services.sessions.background.guest import (
+    BACKGROUND_PROCESS_DIR,
+    BackgroundLaunch,
+)
 from src.services.sessions.background.manager import BackgroundProcessManager
 from tests.support.interface import make_interface
 
@@ -118,16 +121,16 @@ async def _start_process(
     **kwargs: Any,
 ) -> dict[str, Any]:
     """Supply the same explicit paths as the backend's process RPC."""
-    return await service.background.start_background_process(
-        workspace_id,
-        process_id,
-        command,
+    launch = BackgroundLaunch(
         **{
+            "process_id": process_id,
+            "command": command,
             "log_path": f"{BACKGROUND_PROCESS_DIR}/{process_id}.log",
             "exit_path": f"{BACKGROUND_PROCESS_DIR}/{process_id}.exit",
             **kwargs,
-        },
+        }
     )
+    return await service.background.start_background_process(workspace_id, launch)
 
 
 class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -543,9 +546,7 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
             "src.services.sessions.background.guest.asyncio.sleep",
             new_callable=AsyncMock,
         ) as sleep_mock:
-            await service.background._kill_all_background_processes(
-                ws_id, reason="test"
-            )
+            await service.background.kill_all_background_processes(ws_id, reason="test")
         # Grace polling happened (sleeps) before KILL was sent.
         assert sleep_mock.await_count >= 1
         assert any("TERM" in cmd for cmd in runtime.killed)
@@ -574,7 +575,7 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
         service.registry._cache.pop(ws_id, None)
         calls_before = len(runtime.calls)
 
-        await service.background._kill_all_background_processes(ws_id, reason="test")
+        await service.background.kill_all_background_processes(ws_id, reason="test")
 
         assert ws_id not in service.background._background_processes
         # Nothing left to signal: no runtime probes/kills after eviction.
@@ -592,9 +593,7 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
         service.background._get_runtime = _boom
 
         with pytest.raises(OSError):
-            await service.background._kill_all_background_processes(
-                ws_id, reason="test"
-            )
+            await service.background.kill_all_background_processes(ws_id, reason="test")
 
     async def test_remove_workspace_with_evicted_cache_is_rejected(self) -> None:
         """Removal must preserve tracking when physical identity is unavailable."""

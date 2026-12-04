@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from src.models import WorkspaceCredentials
 from src.services.credentials import CredentialManager
 
 
@@ -39,11 +40,11 @@ async def test_hung_credential_io_times_out_and_later_sync_can_succeed(stage: st
     manager = CredentialManager(sync_timeout=0.02)
     with pytest.raises(RuntimeError, match="execution limit"):
         await manager.inject_workspace_credentials(
-            runtime, "guest", {"TOKEN": "example"}, [], [], Mock()
+            runtime, "guest", WorkspaceCredentials({"TOKEN": "example"}), Mock()
         )
     assert cancelled.is_set()
     hanging = False
     assert await manager.inject_workspace_credentials(
-        runtime, "guest", {"TOKEN": "example"}, [], [], Mock()
+        runtime, "guest", WorkspaceCredentials({"TOKEN": "example"}), Mock()
     )
     await manager.remove_workspace_credentials(runtime, "guest", Mock())

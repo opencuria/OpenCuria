@@ -11,6 +11,8 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from typing_extensions import NotRequired, TypedDict
+
 
 @dataclass
 class WorkspaceInfo:
@@ -51,3 +53,53 @@ class DesktopSession:
     generation: int = 0
     mcp_active: bool = False
     holder_count: int = 0
+
+
+class CredentialFile(TypedDict):
+    """A credential file to persist in the workspace (``~`` paths allowed)."""
+
+    target_path: str
+    mode: NotRequired[int]
+    content: NotRequired[str]
+
+
+@dataclass(frozen=True)
+class WorkspaceCredentials:
+    """Credential material persisted in a workspace until a controlled stop."""
+
+    env_vars: dict[str, str] = field(default_factory=dict[str, str])
+    files: list[CredentialFile] = field(default_factory=list[CredentialFile])
+    ssh_keys: list[str] = field(default_factory=list[str])
+
+    @property
+    def empty(self) -> bool:
+        """Whether there is nothing to persist."""
+        return not self.env_vars and not self.files and not self.ssh_keys
+
+
+@dataclass(frozen=True)
+class QemuResources:
+    """Requested VM resources; ``None`` leaves a value to the runtime default."""
+
+    vcpus: int | None = None
+    memory_mb: int | None = None
+    disk_size_gb: int | None = None
+
+
+@dataclass(frozen=True)
+class WorkspaceSetup:
+    """How to size and provision a new workspace."""
+
+    resources: QemuResources = field(default_factory=QemuResources)
+    credentials: WorkspaceCredentials = field(default_factory=WorkspaceCredentials)
+    #: Guest OS the control plane expects; the image manifest is authoritative.
+    guest_os: str | None = None
+
+
+@dataclass(frozen=True)
+class WorkspaceCreation:
+    """A workspace to create from a base image, with repositories to clone."""
+
+    base_image_path: str | None
+    repos: list[str] = field(default_factory=list[str])
+    setup: WorkspaceSetup = field(default_factory=WorkspaceSetup)

@@ -7,17 +7,31 @@ from unittest.mock import AsyncMock
 
 import pytest
 import structlog.testing
+from typing_extensions import override
 
 from src.config import RunnerSettings
-from src.models import WorkspaceInfo
-from src.runtime.base import RuntimeInventory, RuntimeWorkspaceInfo, StorageResource
+from src.models import (
+    QemuResources,
+    WorkspaceCreation,
+    WorkspaceCredentials,
+    WorkspaceInfo,
+    WorkspaceSetup,
+)
+from src.runtime.base import (
+    RuntimeInventory,
+    RuntimeStatus,
+    RuntimeWorkspaceInfo,
+    StorageResource,
+    WorkspaceConfig,
+)
 from src.runtime.diagnostics import OperationRejectedError
 from src.service import WorkspaceService
 from tests.support.interface import make_interface
+from tests.support.runtime import FakeRuntime
 
 
-class BarrierRuntime:
-    def __init__(self, workspace_id):
+class BarrierRuntime(FakeRuntime):
+    def __init__(self, workspace_id: uuid.UUID) -> None:
         self.workspace_id = workspace_id
         self.instance_id = "original"
         self.state = "stopped"
@@ -29,7 +43,8 @@ class BarrierRuntime:
         self.hold_scan = False
         self.scrubs = []
 
-    async def list_workspaces(self):
+    @override
+    async def list_workspaces(self) -> list[RuntimeWorkspaceInfo]:
         snapshot = (
             [
                 RuntimeWorkspaceInfo(
@@ -47,42 +62,67 @@ class BarrierRuntime:
             await self.scan_release.wait()
         return snapshot
 
-    async def get_workspace_status(self, instance_id):
+    @override
+    async def get_workspace_status(self, instance_id: str) -> RuntimeStatus:
         assert instance_id == self.instance_id
-        return SimpleNamespace(status=self.state)
+        return RuntimeStatus(instance_id, self.state)
 
-    async def workspace_incarnation(self, workspace_id):
+    async def workspace_incarnation(
+        self, workspace_id: str
+    ) -> tuple[dict[str, object], str]:
         return (
             {"instance_id": self.instance_id, "metadata": {"disk": "exact"}},
             self.state,
         )
 
-    async def reconfigure_workspace(self, *args, **kwargs):
+    @override
+    async def reconfigure_workspace(
+        self,
+        instance_id: str,
+        *,
+        qemu_vcpus: int,
+        qemu_memory_mb: int,
+        qemu_disk_size_gb: int,
+        restart: bool,
+    ) -> None:
         pass
 
-    async def start_workspace(self, instance_id):
+    @override
+    async def start_workspace(self, instance_id: str) -> None:
         self.entered.set()
         await self.release.wait()
         self.state = "running"
 
-    async def stop_workspace(self, instance_id):
+    @override
+    async def stop_workspace(self, instance_id: str) -> None:
         self.entered.set()
         await self.release.wait()
         self.state = "stopped"
 
-    async def create_workspace(self, config):
+    @override
+    async def create_workspace(self, config: WorkspaceConfig | None) -> str:
         self.entered.set()
         await self.release.wait()
         self.exists = True
         self.state = "running"
         return self.instance_id
 
+    @override
     async def create_workspace_from_image_instance(
-        self, image_ref, workspace_id, **kwargs
-    ):
+        self, image_ref: str, config: WorkspaceConfig
+    ) -> str:
         return await self.create_workspace(None)
 
-    async def exec_command_wait(self, instance_id, **kwargs):
+    @override
+    async def exec_command_wait(
+        self,
+        instance_id: str,
+        command: list[str],
+        workdir: str | None = None,
+        env: dict[str, str] | None = None,
+        *,
+        max_output: int,
+    ) -> tuple[int, str]:
         # Real credential manager scrub path, not lifecycle-hook bypass.
         assert self.state == "running"
         self.scrubs.append(instance_id)
@@ -177,11 +217,11 @@ async def test_snapshot_started_before_operation_cannot_overwrite_completion(
     runtime.release.set()
     if operation == "create":
         await service.lifecycle.create_workspace(
-            [], workspace_id=ws_id, base_image_path="/base"
+            ws_id, WorkspaceCreation(base_image_path="/base")
         )
     elif operation == "resume":
         await service.lifecycle.resume_workspace(
-            ws_id, qemu_vcpus=1, qemu_memory_mb=512, qemu_disk_size_gb=10
+            ws_id, QemuResources(1, 512, 10), WorkspaceCredentials()
         )
     else:
         await service.lifecycle.stop_workspace(ws_id)
@@ -200,7 +240,9 @@ async def test_same_instance_merge_preserves_credentials_different_instance_does
     ws_id, runtime, service, interface = setup(tmp_path)
     canonical = service.registry.get_cached(ws_id)
     canonical.credentials_present = False
-    await interface._operations.commands._evidence.checkpoint(ws_id, False, "scrubbed")
+    await interface._operations.commands._evidence.checkpoint(
+        ws_id, "scrubbed", credentials_present=False
+    )
     await service.registry.sync_from_runtime()
     assert service.registry.get_cached(ws_id) is canonical
     assert canonical.credentials_present is False
@@ -259,7 +301,9 @@ async def test_clone_preserves_creating_entry_and_identity_during_inventory(tmp_
     runtime.exists = False
     service.registry._cache.clear()
     task = asyncio.create_task(
-        service.images.create_workspace_from_image_instance("base", ws_id, "qemu")
+        service.images.create_workspace_from_image_instance(
+            "base", ws_id, WorkspaceSetup()
+        )
     )
     await runtime.entered.wait()
     canonical = service.registry.get_cached(ws_id)
@@ -286,7 +330,7 @@ async def test_failed_refresh_and_failed_resume_keep_unknown_credentials(tmp_pat
     runtime.start_workspace = AsyncMock(side_effect=OSError("boot uncertain"))
     with pytest.raises(OSError):
         await service.lifecycle.resume_workspace(
-            ws_id, qemu_vcpus=1, qemu_memory_mb=512, qemu_disk_size_gb=10
+            ws_id, QemuResources(1, 512, 10), WorkspaceCredentials()
         )
     assert canonical.credentials_present is None
     assert ws_id not in service.registry._active
@@ -300,7 +344,7 @@ async def test_incomplete_create_failure_is_preserved_for_recovery(tmp_path):
     runtime.create_workspace = AsyncMock(side_effect=OSError("creation uncertain"))
     with pytest.raises(OSError):
         await service.lifecycle.create_workspace(
-            [], workspace_id=ws_id, base_image_path="/base"
+            ws_id, WorkspaceCreation(base_image_path="/base")
         )
     await service.registry.sync_from_runtime()
     assert service.registry.get_cached(ws_id).status == "creating"
@@ -321,10 +365,12 @@ async def test_duplicate_create_preserves_existing_physical_registry_identity(
         with pytest.raises(OperationRejectedError, match="already exists"):
             if creation == "base":
                 await service.lifecycle.create_workspace(
-                    [], workspace_id=ws_id, base_image_path="/managed/base.qcow2"
+                    ws_id, WorkspaceCreation(base_image_path="/managed/base.qcow2")
                 )
             else:
-                await service.images.create_workspace_from_image_instance("base", ws_id)
+                await service.images.create_workspace_from_image_instance(
+                    "base", ws_id, WorkspaceSetup()
+                )
         assert service.registry.get_cached(ws_id) is canonical
         assert canonical.instance_id == runtime.instance_id
         assert canonical.credentials_present is False
@@ -344,7 +390,7 @@ async def test_credential_replacement_updates_presence_and_invalidates_old_proof
     canonical.status = "running"
     canonical.credentials_present = False
     await interface._operations.commands._evidence.checkpoint(
-        ws_id, False, "workspace:created"
+        ws_id, "workspace:created", credentials_present=False
     )
     incarnation = (await runtime.workspace_incarnation(str(ws_id)))[0]
 
@@ -359,12 +405,14 @@ async def test_credential_replacement_updates_presence_and_invalidates_old_proof
     try:
         if fails:
             with pytest.raises(OSError, match="partial injection"):
-                await service.lifecycle.inject_credentials(ws_id, env_vars={"A": "B"})
+                await service.lifecycle.inject_credentials(
+                    ws_id, WorkspaceCredentials({"A": "B"})
+                )
             assert canonical.credentials_present is None
             assert interface._operations.journal.proof(str(ws_id), incarnation) is None
         else:
             assert await service.lifecycle.inject_credentials(
-                ws_id, env_vars={"A": "B"}
+                ws_id, WorkspaceCredentials({"A": "B"})
             )
             assert canonical.credentials_present is True
             proof = interface._operations.journal.proof(str(ws_id), incarnation)
@@ -383,7 +431,7 @@ async def test_partial_scrub_revokes_running_proof_before_any_credential_write(
     canonical.status = "running"
     canonical.credentials_present = True
     await interface._operations.commands._evidence.checkpoint(
-        ws_id, True, "workspace:created"
+        ws_id, "workspace:created", credentials_present=True
     )
     incarnation = (await runtime.workspace_incarnation(str(ws_id)))[0]
 

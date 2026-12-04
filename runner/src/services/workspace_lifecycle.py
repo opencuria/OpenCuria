@@ -9,15 +9,21 @@ websocket's durable workspace state.
 from __future__ import annotations
 
 import asyncio
-import inspect
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from functools import wraps
-from typing import Any, TypeVar
+from typing import Concatenate, ParamSpec, Protocol, TypeVar, runtime_checkable
 
 import structlog
+from structlog.typing import FilteringBoundLogger
 
-from src.models import WorkspaceInfo
+from src.models import (
+    QemuResources,
+    WorkspaceCreation,
+    WorkspaceCredentials,
+    WorkspaceInfo,
+)
 from src.runtime.base import RuntimeBackend, WorkspaceConfig
 from src.runtime.diagnostics import (
     CREDENTIAL_SCRUB_UNVERIFIED,
@@ -27,6 +33,8 @@ from src.runtime.diagnostics import (
 )
 
 from .capture_fence import CaptureFence
+from .credentials import CredentialManager
+from .operation_journal import CheckpointHook, ScrubProofHook
 from .sessions.desktop.process import WorkspaceEndedEvidence
 from .workspace_helpers import redact_credentials
 from .workspace_registry import WorkspaceRegistry
@@ -36,30 +44,122 @@ logger = structlog.get_logger(__name__)
 #: Tail of a failed clone's output kept in the runner log, after redaction.
 _CLONE_LOG_CHARS = 4096
 
-Method = TypeVar("Method", bound=Callable[..., Any])
+_P = ParamSpec("_P")
+_T = TypeVar("_T")
+
+#: Run argv in a workspace as the harness does: exit code, stdout, stderr.
+HarnessCommand = Callable[[uuid.UUID, list[str]], Awaitable[tuple[int, str, str]]]
 
 
-def coordinated(method: Method) -> Method:
+class BackgroundOwner(Protocol):
+    """The background-process manager as the lifecycle drives it."""
+
+    async def kill_all_background_processes(
+        self, workspace_id: uuid.UUID, *, reason: str
+    ) -> None:
+        """End every tracked process of a workspace."""
+        ...
+
+    async def drop_background_tracking(
+        self, workspace_id: uuid.UUID, *, reason: str
+    ) -> int:
+        """Forget tracked processes after a reboot; return how many."""
+        ...
+
+
+class StreamOwner(Protocol):
+    """The stream manager as the lifecycle drives it."""
+
+    async def close_workspace_streams(
+        self, workspace_id: uuid.UUID, *, reason: str
+    ) -> object:
+        """Close the managed streams of a workspace."""
+        ...
+
+    async def confirm_workspace_ended(
+        self, workspace_id: uuid.UUID, instance_id: str
+    ) -> bool:
+        """Confirm that the workspace's managed streams were disposed."""
+        ...
+
+
+class DesktopOwner(Protocol):
+    """The desktop manager as the lifecycle drives it."""
+
+    async def release_workspace(self, workspace_id: uuid.UUID) -> object:
+        """Release the desktop leases of a workspace."""
+        ...
+
+    async def workspace_ended(
+        self,
+        workspace_id: uuid.UUID,
+        instance_id: str,
+        evidence: WorkspaceEndedEvidence,
+    ) -> None:
+        """Finish desktop ownership after the workspace ended."""
+        ...
+
+
+@runtime_checkable
+class RemovalVerifier(Protocol):
+    """A runtime that proves the exact absence of a removed workspace."""
+
+    async def workspace_removed(self, instance_id: str) -> bool:
+        """Whether every resource of the workspace is gone."""
+        ...
+
+
+@dataclass(frozen=True)
+class LifecycleServices:
+    """The managers a lifecycle transition coordinates."""
+
+    credentials: CredentialManager
+    exec_harness_command: HarnessCommand
+    background: BackgroundOwner
+    streams: StreamOwner
+    desktop: DesktopOwner
+
+
+def coordinated(
+    method: Callable[Concatenate[WorkspaceLifecycle, uuid.UUID, _P], Awaitable[_T]],
+) -> Callable[Concatenate[WorkspaceLifecycle, uuid.UUID, _P], Awaitable[_T]]:
     """Fence awaited lifecycle effects against stale registry observations."""
-    signature = inspect.signature(method)
 
     @wraps(method)
-    async def wrapped(self: WorkspaceLifecycle, *args: Any, **kwargs: Any) -> Any:
-        bound = signature.bind(self, *args, **kwargs)
-        workspace_id = bound.arguments.get("workspace_id")
-        if workspace_id is None:
-            workspace_id = uuid.uuid4()
-            bound.arguments["workspace_id"] = workspace_id
+    async def wrapped(
+        self: WorkspaceLifecycle,
+        workspace_id: uuid.UUID,
+        /,
+        *args: _P.args,
+        **kwargs: _P.kwargs,
+    ) -> _T:
         fence = self.capture_fence
         if fence is not None:
             fence.check_available(workspace_id)
-        async with self._registry.lifecycle(workspace_id):
+        async with self.registry.lifecycle(workspace_id):
             if fence is None:
-                return await method(*bound.args, **bound.kwargs)
+                return await method(self, workspace_id, *args, **kwargs)
             async with fence.interaction(workspace_id, coordinated=True):
-                return await method(*bound.args, **bound.kwargs)
+                return await method(self, workspace_id, *args, **kwargs)
 
     return wrapped
+
+
+def _resource_settings(resources: QemuResources) -> dict[str, int]:
+    """Return explicit resource settings for a reconfigure; all must be set."""
+    if (
+        resources.vcpus is None
+        or resources.memory_mb is None
+        or resources.disk_size_gb is None
+    ):
+        raise OperationRejectedError(
+            INVALID_RESOURCES, "Missing QEMU resource settings for resume"
+        )
+    return {
+        "qemu_vcpus": resources.vcpus,
+        "qemu_memory_mb": resources.memory_mb,
+        "qemu_disk_size_gb": resources.disk_size_gb,
+    }
 
 
 class WorkspaceLifecycle:
@@ -72,31 +172,34 @@ class WorkspaceLifecycle:
     def __init__(
         self,
         registry: WorkspaceRegistry,
-        runtime: RuntimeBackend | None = None,
-        credentials: Any | None = None,
-        exec_harness_command: (
-            Callable[[uuid.UUID, list[str]], Awaitable[tuple[int, str, str]]] | None
-        ) = None,
-        background: Any | None = None,
-        streams: Any | None = None,
-        desktop: Any | None = None,
+        runtime: RuntimeBackend,
+        services: LifecycleServices,
         *,
         repo_clone_timeout: float = 1800,
     ) -> None:
         self.capture_fence: CaptureFence | None = None
-        self.checkpoint_hook = None
-        self.scrub_proof_hook = None
+        self.checkpoint_hook: CheckpointHook | None = None
+        self.scrub_proof_hook: ScrubProofHook | None = None
         self.partial_workspace_identity: (
             Callable[[uuid.UUID], Awaitable[str | None]] | None
         ) = None
-        self._registry = registry
+        self.registry = registry
         self._runtime = runtime
-        self._credentials = credentials
-        self._exec_harness_command = exec_harness_command
-        self._background = background
-        self._streams = streams
-        self._desktop = desktop
+        self._credentials = services.credentials
+        self._exec_harness_command = services.exec_harness_command
+        self._background = services.background
+        self._streams = services.streams
+        self._desktop = services.desktop
         self._repo_clone_timeout = repo_clone_timeout
+
+    async def _checkpoint(
+        self, workspace_id: uuid.UUID, event: str, *, credentials_present: bool | None
+    ) -> None:
+        """Persist lifecycle evidence when the journal is attached."""
+        if self.checkpoint_hook is not None:
+            await self.checkpoint_hook(
+                workspace_id, event, credentials_present=credentials_present
+            )
 
     async def _confirm_workspace_ended(
         self, info: WorkspaceInfo, operation: str
@@ -105,12 +208,9 @@ class WorkspaceLifecycle:
         evidence = WorkspaceEndedEvidence(
             info.workspace_id, info.instance_id, operation
         )
-        confirm = getattr(self._streams, "confirm_workspace_ended", None)
-        if confirm is None:
-            raise RuntimeError(
-                "Managed stream lifecycle confirmation is not configured"
-            )
-        result = await confirm(info.workspace_id, info.instance_id)
+        result = await self._streams.confirm_workspace_ended(
+            info.workspace_id, info.instance_id
+        )
         if result is not True:
             raise RuntimeError("Managed stream physical disposal confirmation failed")
         await self._desktop.workspace_ended(
@@ -121,190 +221,186 @@ class WorkspaceLifecycle:
         self, workspace_id: uuid.UUID, reason: str
     ) -> None:
         """Attempt graceful owner closure; physical disposal is the final proof."""
-        for operation in (
+        await self._preclose(
             lambda: self._streams.close_workspace_streams(workspace_id, reason=reason),
-            lambda: self._desktop.release_workspace(workspace_id),
-        ):
-            try:
-                await operation()
-            except Exception:
-                logger.exception(
-                    "workspace_owner_preclose_unverified",
-                    workspace_id=str(workspace_id),
-                    reason=reason,
-                )
+            workspace_id,
+            reason,
+        )
+        await self._preclose(
+            lambda: self._desktop.release_workspace(workspace_id), workspace_id, reason
+        )
+
+    @staticmethod
+    async def _preclose(
+        closing: Callable[[], Awaitable[object]], workspace_id: uuid.UUID, reason: str
+    ) -> None:
+        """Run one graceful closure; any failure is logged, not raised."""
+        try:
+            await closing()
+        except Exception:
+            logger.exception(
+                "workspace_owner_preclose_unverified",
+                workspace_id=str(workspace_id),
+                reason=reason,
+            )
 
     async def _inject_with_checkpoint(
         self,
         runtime: RuntimeBackend,
         instance_id: str,
-        env_vars: dict[str, str] | None,
-        files: list[dict[str, Any]] | None,
-        ssh_keys: list[str] | None,
-        log: Any,
+        credentials: WorkspaceCredentials,
+        log: FilteringBoundLogger,
     ) -> bool:
         """Checkpoint credential injection, then use the credential manager."""
         if self.checkpoint_hook is not None:
             workspace_id = next(
                 (
                     key
-                    for key, info in self._registry.cached_workspaces().items()
+                    for key, info in self.registry.cached_workspaces().items()
                     if info.instance_id == instance_id
                 ),
                 None,
             )
             if workspace_id is not None:
-                await self.checkpoint_hook(workspace_id, None, "injecting")
+                await self.checkpoint_hook(
+                    workspace_id, "injecting", credentials_present=None
+                )
         return await self._credentials.inject_workspace_credentials(
-            runtime, instance_id, env_vars, files, ssh_keys, log
+            runtime, instance_id, credentials, log
         )
-
-    @staticmethod
-    async def _validate_reconfigure(
-        runtime: RuntimeBackend, instance_id: str, resources: dict[str, int]
-    ) -> None:
-        """Run the runtime's resource refusals before the first lifecycle effect."""
-        validate = getattr(runtime, "validate_reconfigure", None)
-        if validate is not None:
-            await validate(instance_id, **resources)
 
     # -- lifecycle ---------------------------------------------------------
 
-    @coordinated
-    async def create_workspace(
-        self,
-        repos: list[str],
-        qemu_vcpus: int | None = None,
-        qemu_memory_mb: int | None = None,
-        qemu_disk_size_gb: int | None = None,
-        env_vars: dict[str, str] | None = None,
-        files: list[dict[str, Any]] | None = None,
-        ssh_keys: list[str] | None = None,
-        workspace_id: uuid.UUID | None = None,
-        base_image_path: str | None = None,
-        guest_os: str | None = None,
-    ) -> tuple[uuid.UUID, bool]:
-        """Create a new workspace, inject credentials, and clone repos.
-
-        Args:
-            repos: Git repository URLs to clone into the workspace.
-            env_vars: Environment variables persisted in the workspace
-                until a controlled stop.
-            files: Credential files persisted in the workspace until a
-                controlled stop.
-            ssh_keys: SSH private keys persisted in the workspace until a
-                controlled stop.
-            workspace_id: Workspace ID assigned by the backend.
-
-        Returns the workspace UUID and whether credentials were injected.
-        """
-        if workspace_id is None:
-            workspace_id = uuid.uuid4()
-
-        runtime = self._runtime
-
-        log = logger.bind(
-            workspace_id=str(workspace_id),
-        )
-        log.info("creating_workspace", repos=[redact_credentials(r) for r in repos])
-
-        if not base_image_path:
-            raise OperationRejectedError(
-                IMAGE_UNAVAILABLE, "QEMU workspace creation requires a base image path"
+    async def _clone_repo(
+        self, workspace_id: uuid.UUID, repo_url: str, log: FilteringBoundLogger
+    ) -> None:
+        """Clone one repository; a failed clone is logged, not raised."""
+        repo_label = redact_credentials(repo_url)
+        log.info("cloning_repo", repo=repo_label)
+        # Bound the guest process itself: cancelling SSH only abandons the
+        # wait and cannot prove that git stopped writing to the disk.
+        try:
+            exit_code, stdout, stderr = await asyncio.wait_for(
+                self._exec_harness_command(
+                    workspace_id,
+                    [
+                        "timeout",
+                        "--kill-after=10s",
+                        f"{self._repo_clone_timeout:g}s",
+                        "env",
+                        "GIT_TERMINAL_PROMPT=0",
+                        "git",
+                        "clone",
+                        "--",
+                        repo_url,
+                    ],
+                ),
+                timeout=self._repo_clone_timeout + 15,
             )
-        config = WorkspaceConfig(
-            workspace_id=str(workspace_id),
-            image=base_image_path,
-            qemu_vcpus=qemu_vcpus,
-            qemu_memory_mb=qemu_memory_mb,
-            qemu_disk_size_gb=qemu_disk_size_gb,
-            guest_os=guest_os,
-        )
+        except asyncio.TimeoutError as exc:
+            raise RuntimeError(
+                "Repository clone did not return after its execution limit"
+            ) from exc
+        if exit_code != 0:
+            log.warning(
+                "repo_clone_failed",
+                repo=repo_label,
+                exit_code=exit_code,
+                output=redact_credentials((stdout + stderr)[-_CLONE_LOG_CHARS:]),
+            )
+        else:
+            log.info("repo_cloned", repo=repo_label)
 
-        # Register a "creating" cache entry *before* calling
-        # runtime.create_workspace() so that heartbeat syncs during VM boot
-        # (which can take 60 s+ for QEMU) do not drop this workspace and
-        # cause the backend to mark it as failed.  instance_id is unknown at
-        # this point — it will be updated once create_workspace() returns.
+    async def _allocate(self, workspace_id: uuid.UUID, config: WorkspaceConfig) -> str:
+        """Create the runtime workspace behind a ``creating`` reservation.
+
+        The reservation precedes ``runtime.create_workspace()`` so heartbeat
+        syncs during VM boot (60 s+ for QEMU) do not drop the workspace and
+        make the backend mark it failed; its instance id is set afterwards.
+        """
         reservation = WorkspaceInfo(
             workspace_id=workspace_id,
             instance_id="",
             status="creating",
         )
-        self._registry.register_new_workspace(reservation)
-
+        self.registry.register_new_workspace(reservation)
         try:
-            instance_id = await runtime.create_workspace(config)
+            instance_id = await self._runtime.create_workspace(config)
         except OperationRejectedError:
             # Refused before allocation: nothing remains to reconcile or remove.
-            self._registry.discard_reservation(reservation)
+            self.registry.discard_reservation(reservation)
             raise
         except Exception:
-            log.exception("workspace_creation_failed")
+            logger.exception(
+                "workspace_creation_failed", workspace_id=str(workspace_id)
+            )
             # A thrown error need not mean runtime creation had no effects.
             # Keep the incomplete entry for reconciliation and safe retry/removal.
-            self._registry.get_cached(workspace_id).credentials_present = None
+            self.registry.get_cached(workspace_id).credentials_present = None
             raise
-
         # Update cache with the real instance_id now that the runtime has assigned it.
-        self._registry.get_cached(workspace_id).instance_id = instance_id
+        self.registry.get_cached(workspace_id).instance_id = instance_id
+        return instance_id
 
-        credentials_present = await self._inject_with_checkpoint(
-            runtime,
-            instance_id,
-            env_vars,
-            files,
-            ssh_keys,
-            log,
+    @coordinated
+    async def create_workspace(
+        self, workspace_id: uuid.UUID, request: WorkspaceCreation
+    ) -> tuple[uuid.UUID, bool]:
+        """Create a new workspace, inject credentials, and clone repos.
+
+        The credentials persist in the workspace until a controlled stop.
+        Returns the workspace UUID and whether credentials were injected.
+        """
+        log = logger.bind(workspace_id=str(workspace_id))
+        log.info(
+            "creating_workspace",
+            repos=[redact_credentials(r) for r in request.repos],
         )
-
-        for repo_url in repos:
-            repo_label = redact_credentials(repo_url)
-            log.info("cloning_repo", repo=repo_label)
-            # Bound the guest process itself: cancelling SSH only abandons the
-            # wait and cannot prove that git stopped writing to the disk.
-            try:
-                exit_code, stdout, stderr = await asyncio.wait_for(
-                    self._exec_harness_command(
-                        workspace_id,
-                        [
-                            "timeout",
-                            "--kill-after=10s",
-                            f"{self._repo_clone_timeout:g}s",
-                            "env",
-                            "GIT_TERMINAL_PROMPT=0",
-                            "git",
-                            "clone",
-                            "--",
-                            repo_url,
-                        ],
-                    ),
-                    timeout=self._repo_clone_timeout + 15,
-                )
-            except asyncio.TimeoutError as exc:
-                raise RuntimeError(
-                    "Repository clone did not return after its execution limit"
-                ) from exc
-            if exit_code != 0:
-                log.warning(
-                    "repo_clone_failed",
-                    repo=repo_label,
-                    exit_code=exit_code,
-                    output=redact_credentials((stdout + stderr)[-_CLONE_LOG_CHARS:]),
-                )
-            else:
-                log.info("repo_cloned", repo=repo_label)
-
-        info = self._registry.get_cached(workspace_id)
+        if not request.base_image_path:
+            raise OperationRejectedError(
+                IMAGE_UNAVAILABLE, "QEMU workspace creation requires a base image path"
+            )
+        setup = request.setup
+        resources = setup.resources
+        instance_id = await self._allocate(
+            workspace_id,
+            WorkspaceConfig(
+                workspace_id=str(workspace_id),
+                image=request.base_image_path,
+                qemu_vcpus=resources.vcpus,
+                qemu_memory_mb=resources.memory_mb,
+                qemu_disk_size_gb=resources.disk_size_gb,
+                guest_os=setup.guest_os,
+            ),
+        )
+        credentials_present = await self._inject_with_checkpoint(
+            self._runtime, instance_id, setup.credentials, log
+        )
+        for repo_url in request.repos:
+            await self._clone_repo(workspace_id, repo_url, log)
+        info = self.registry.get_cached(workspace_id)
         info.status = "running"
         info.credentials_present = credentials_present
-
-        if self.checkpoint_hook is not None:
-            await self.checkpoint_hook(
-                workspace_id, credentials_present, "workspace:created"
-            )
+        await self._checkpoint(
+            workspace_id, "workspace:created", credentials_present=credentials_present
+        )
         log.info("workspace_ready", credentials_present=credentials_present)
         return workspace_id, credentials_present
+
+    async def _require_scrub_proof(
+        self, workspace_id: uuid.UUID, info: WorkspaceInfo
+    ) -> bool:
+        """Accept a stopped guest only with an exact scrub proof."""
+        if self.scrub_proof_hook is not None and await self.scrub_proof_hook(
+            workspace_id
+        ):
+            info.credentials_present = False
+            return False
+        raise OperationRejectedError(
+            CREDENTIAL_SCRUB_UNVERIFIED,
+            "Stopped guest has no exact scrub proof; "
+            "resume and stop to verify credential removal",
+        )
 
     @coordinated
     async def stop_workspace(self, workspace_id: uuid.UUID) -> bool:
@@ -315,8 +411,8 @@ class WorkspaceLifecycle:
         stays running with secrets still present.
         """
         log = logger.bind(workspace_id=str(workspace_id))
-        info = self._registry.get_cached(workspace_id)
-        runtime = self._registry.get_runtime(workspace_id)
+        info = self.registry.get_cached(workspace_id)
+        runtime = self.registry.get_runtime(workspace_id)
 
         if not info.instance_id:
             raise RuntimeError("Workspace has no instance assigned")
@@ -324,26 +420,16 @@ class WorkspaceLifecycle:
         status = await runtime.get_workspace_status(info.instance_id)
         info.status = status.status
         if info.status in {"exited", "stopped"}:
-            if self.scrub_proof_hook is not None and await self.scrub_proof_hook(
-                workspace_id
-            ):
-                info.credentials_present = False
-                return False
-            raise OperationRejectedError(
-                CREDENTIAL_SCRUB_UNVERIFIED,
-                "Stopped guest has no exact scrub proof; "
-                "resume and stop to verify credential removal",
-            )
+            return await self._require_scrub_proof(workspace_id, info)
         if info.status != "running":
             raise RuntimeError("Workspace live status is unknown or not running")
 
         info.credentials_present = None
-        if self.checkpoint_hook is not None:
-            await self.checkpoint_hook(workspace_id, None, "scrubbing")
+        await self._checkpoint(workspace_id, "scrubbing", credentials_present=None)
         await self._credentials.remove_workspace_credentials(
             runtime, info.instance_id, log
         )
-        await self._background._kill_all_background_processes(
+        await self._background.kill_all_background_processes(
             workspace_id, reason="stop"
         )
         await self._close_managed_before_end(workspace_id, "stop")
@@ -351,8 +437,7 @@ class WorkspaceLifecycle:
         await self._confirm_workspace_ended(info, "stop")
         info.status = "exited"
         info.credentials_present = False
-        if self.checkpoint_hook is not None:
-            await self.checkpoint_hook(workspace_id, False, "scrubbed")
+        await self._checkpoint(workspace_id, "scrubbed", credentials_present=False)
         log.info("workspace_stopped")
         return False
 
@@ -360,12 +445,8 @@ class WorkspaceLifecycle:
     async def resume_workspace(
         self,
         workspace_id: uuid.UUID,
-        qemu_vcpus: int | None = None,
-        qemu_memory_mb: int | None = None,
-        qemu_disk_size_gb: int | None = None,
-        env_vars: dict[str, str] | None = None,
-        files: list[dict[str, Any]] | None = None,
-        ssh_keys: list[str] | None = None,
+        resources: QemuResources,
+        credentials: WorkspaceCredentials,
     ) -> bool:
         """Resume a stopped workspace and re-inject persistent credentials.
 
@@ -373,76 +454,51 @@ class WorkspaceLifecycle:
         rejected resume leaves the stopped workspace exactly as it was.
         """
         log = logger.bind(workspace_id=str(workspace_id))
-        info = self._registry.get_cached(workspace_id)
-        runtime = self._registry.get_runtime(workspace_id)
+        info = self.registry.get_cached(workspace_id)
+        runtime = self.registry.get_runtime(workspace_id)
 
         if not info.instance_id:
             raise RuntimeError("Workspace has no instance assigned")
-        if qemu_vcpus is None or qemu_memory_mb is None or qemu_disk_size_gb is None:
-            raise OperationRejectedError(
-                INVALID_RESOURCES, "Missing QEMU resource settings for resume"
-            )
-        resources = {
-            "qemu_vcpus": qemu_vcpus,
-            "qemu_memory_mb": qemu_memory_mb,
-            "qemu_disk_size_gb": qemu_disk_size_gb,
-        }
-        await self._validate_reconfigure(runtime, info.instance_id, resources)
+        settings = _resource_settings(resources)
+        await runtime.validate_reconfigure(info.instance_id, **settings)
 
         info.credentials_present = None
-        if self.checkpoint_hook is not None:
-            await self.checkpoint_hook(workspace_id, None, "injecting")
-        await runtime.reconfigure_workspace(
-            info.instance_id, **resources, restart=False
-        )
+        await self._checkpoint(workspace_id, "injecting", credentials_present=None)
+        await runtime.reconfigure_workspace(info.instance_id, **settings, restart=False)
 
         await runtime.start_workspace(info.instance_id)
         info.status = "running"
         info.credentials_present = None
         credentials_present = await self._inject_with_checkpoint(
-            runtime,
-            info.instance_id,
-            env_vars,
-            files,
-            ssh_keys,
-            log,
+            runtime, info.instance_id, credentials, log
         )
         log.info("workspace_resumed", credentials_present=credentials_present)
         info.credentials_present = credentials_present
-        if self.checkpoint_hook is not None:
-            await self.checkpoint_hook(
-                workspace_id, credentials_present, "workspace:resumed"
-            )
+        await self._checkpoint(
+            workspace_id, "workspace:resumed", credentials_present=credentials_present
+        )
         return credentials_present
 
     @coordinated
     async def inject_credentials(
-        self,
-        workspace_id: uuid.UUID,
-        env_vars: dict[str, str] | None = None,
-        files: list[dict[str, Any]] | None = None,
-        ssh_keys: list[str] | None = None,
+        self, workspace_id: uuid.UUID, credentials: WorkspaceCredentials
     ) -> bool:
         """Replace persistent credentials on a running workspace."""
         log = logger.bind(workspace_id=str(workspace_id))
-        info = self._registry.get_cached(workspace_id)
-        runtime = self._registry.get_runtime(workspace_id)
+        info = self.registry.get_cached(workspace_id)
+        runtime = self.registry.get_runtime(workspace_id)
         if not info.instance_id:
             raise RuntimeError("Workspace has no instance assigned")
         info.credentials_present = None
         credentials_present = await self._inject_with_checkpoint(
-            runtime,
-            info.instance_id,
-            env_vars,
-            files,
-            ssh_keys,
-            log,
+            runtime, info.instance_id, credentials, log
         )
         info.credentials_present = credentials_present
-        if self.checkpoint_hook is not None:
-            await self.checkpoint_hook(
-                workspace_id, credentials_present, "workspace:credentials_injected"
-            )
+        await self._checkpoint(
+            workspace_id,
+            "workspace:credentials_injected",
+            credentials_present=credentials_present,
+        )
         return credentials_present
 
     @coordinated
@@ -455,8 +511,8 @@ class WorkspaceLifecycle:
         qemu_disk_size_gb: int,
     ) -> None:
         """Reconfigure resources for an existing QEMU workspace."""
-        info = self._registry.get_cached(workspace_id)
-        runtime = self._registry.get_runtime(workspace_id)
+        info = self.registry.get_cached(workspace_id)
+        runtime = self.registry.get_runtime(workspace_id)
         if not info.instance_id:
             raise RuntimeError("Workspace has no instance assigned")
         resources = {
@@ -464,7 +520,7 @@ class WorkspaceLifecycle:
             "qemu_memory_mb": qemu_memory_mb,
             "qemu_disk_size_gb": qemu_disk_size_gb,
         }
-        await self._validate_reconfigure(runtime, info.instance_id, resources)
+        await runtime.validate_reconfigure(info.instance_id, **resources)
         # Reconfigure restarts the VM: all in-workspace stream processes
         # die with it, so close the tracked sessions first.
         await self._streams.close_workspace_streams(
@@ -474,50 +530,66 @@ class WorkspaceLifecycle:
         # The VM rebooted: every RAM process is dead, so drop tracking.
         # Keeping entries would report stale exited rows and risk
         # signalling a reused foreign PID after the reboot.
-        await self._background._drop_background_tracking(
+        await self._background.drop_background_tracking(
             workspace_id, reason="reconfigure_resources"
         )
         info.status = "running"
 
+    async def _registry_identity(self, workspace_id: uuid.UUID) -> WorkspaceInfo | None:
+        """Return the cached workspace, recovering a partial allocation's id."""
+        info = self.registry.find_cached(workspace_id)
+        if (info is not None and info.instance_id) or not (
+            self.partial_workspace_identity
+        ):
+            return info
+        instance_id = await self.partial_workspace_identity(workspace_id)
+        if instance_id is None:
+            return info
+        if info is None:
+            info = WorkspaceInfo(workspace_id, instance_id, "creating")
+            self.registry.register_new_workspace(info)
+        else:
+            info.instance_id = instance_id
+        return info
+
+    async def _remove_without_identity(
+        self, workspace_id: uuid.UUID, info: WorkspaceInfo | None
+    ) -> None:
+        """Finish removal of a workspace the runtime proves fully absent.
+
+        QEMU can prove the exact canonical allocation is fully absent,
+        including files and network. Domain absence alone is insufficient.
+        """
+        instance_id = str(workspace_id)
+        runtime = self._runtime
+        if not isinstance(
+            runtime, RemovalVerifier
+        ) or not await runtime.workspace_removed(instance_id):
+            raise RuntimeError(
+                "Managed workspace removal requires physical registry identity"
+            )
+        if info is None:
+            info = WorkspaceInfo(workspace_id, instance_id, "removed")
+            self.registry.register_new_workspace(info)
+        else:
+            info.instance_id = instance_id
+            info.status = "removed"
+        await self._confirm_workspace_ended(info, "remove")
+        self.registry.evict(workspace_id)
+
     @coordinated
     async def remove_workspace(self, workspace_id: uuid.UUID) -> None:
         """Remove the exact guest before finalizing durable owners and cache state."""
-        info = self._registry.find_cached(workspace_id)
-        runtime = self._runtime
-        if runtime is None:
-            raise RuntimeError("Workspace runtime is unavailable")
-        if (info is None or not info.instance_id) and self.partial_workspace_identity:
-            instance_id = await self.partial_workspace_identity(workspace_id)
-            if instance_id is not None:
-                if info is None:
-                    info = WorkspaceInfo(workspace_id, instance_id, "creating")
-                    self._registry.register_new_workspace(info)
-                else:
-                    info.instance_id = instance_id
+        info = await self._registry_identity(workspace_id)
         if info is None or not info.instance_id:
-            # QEMU can prove the exact canonical allocation is fully absent,
-            # including files and network. Domain absence alone is insufficient.
-            verify_removed = getattr(runtime, "workspace_removed", None)
-            instance_id = str(workspace_id)
-            if verify_removed is None or not await verify_removed(instance_id):
-                raise RuntimeError(
-                    "Managed workspace removal requires physical registry identity"
-                )
-            if info is None:
-                info = WorkspaceInfo(workspace_id, instance_id, "removed")
-                self._registry.register_new_workspace(info)
-            else:
-                info.instance_id = instance_id
-                info.status = "removed"
-            await self._confirm_workspace_ended(info, "remove")
-            self._registry.evict(workspace_id)
+            await self._remove_without_identity(workspace_id, info)
             return
-        await self._background._kill_all_background_processes(
+        await self._background.kill_all_background_processes(
             workspace_id, reason="remove"
         )
         await self._close_managed_before_end(workspace_id, "remove")
         # Lifecycle's coordinated workspace lock fences replacement/start. Never
         # publish successful death on exceptions, or remove cache before confirmation.
-        await runtime.remove_workspace(info.instance_id)
+        await self._runtime.remove_workspace(info.instance_id)
         await self._confirm_workspace_ended(info, "remove")
-        self._registry.evict(workspace_id)
+        self.registry.evict(workspace_id)

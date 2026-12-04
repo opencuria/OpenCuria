@@ -4,22 +4,84 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from typing import Any
+from collections.abc import Awaitable
+from dataclasses import dataclass
 
 import structlog
 
+from src.runtime.base import RuntimeBackend
 from src.runtime.fencing import live_interaction
+from src.runtime.json_values import is_json_object
 
 from .guest import (
-    _BACKGROUND_STOP_GRACE_S,
-    _BACKGROUND_STOP_POLL_S,
-    _BACKGROUND_VERIFY_MAX_ENTRIES,
+    BACKGROUND_STOP_GRACE_S,
+    BACKGROUND_STOP_POLL_S,
+    BACKGROUND_VERIFY_MAX_ENTRIES,
     BackgroundGuest,
     BackgroundProcess,
-    _status_dict,
+    ProcessStatus,
+    status_dict,
 )
 
 logger = structlog.get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class _Candidate:
+    """A validated reattach candidate: id, PID and its process files."""
+
+    process_id: str
+    pid: int
+    raw: dict[str, object]
+
+    def text(self, key: str, default: str) -> str:
+        """Return an optional text field; other types fall back to *default*."""
+        value = self.raw.get(key, default)
+        return value if isinstance(value, str) else default
+
+
+def _json_int(value: object) -> int:
+    """Convert a decoded JSON number or numeric text to an int."""
+    if isinstance(value, (str, int, float)):
+        return int(value)
+    raise TypeError(f"Not a number: {value!r}")
+
+
+def _candidate(raw: object) -> _Candidate | ProcessStatus:
+    """Validate one candidate's id and PID, or report why it is unusable."""
+    if not is_json_object(raw):
+        return status_dict("", "unknown", None, None, "invalid candidate entry")
+    raw_process_id = raw.get("process_id", "")
+    try:
+        process_id = BackgroundGuest.sanitize_process_id(str(raw_process_id or ""))
+    except ValueError as exc:
+        return status_dict(str(raw_process_id or ""), "unknown", None, None, str(exc))
+    raw_pid: object = raw.get("pid")
+    try:
+        pid = _json_int(raw_pid)
+    except (TypeError, ValueError):
+        return status_dict(
+            process_id, "unknown", None, None, f"Invalid pid: {raw_pid!r}"
+        )
+    if pid <= 0:
+        return status_dict(
+            process_id, "unknown", None, pid, f"Invalid pid: {raw_pid!r}"
+        )
+    return _Candidate(process_id, pid, raw)
+
+
+def _unreachable(expected: list[object], error: Exception) -> list[ProcessStatus]:
+    """Report every candidate as unknown when the workspace cannot be reached."""
+    return [
+        status_dict(
+            str((raw.get("process_id") if is_json_object(raw) else None) or ""),
+            "unknown",
+            None,
+            None,
+            str(error),
+        )
+        for raw in expected
+    ]
 
 
 class BackgroundRecovery(BackgroundGuest):
@@ -29,8 +91,8 @@ class BackgroundRecovery(BackgroundGuest):
     async def verify_and_reattach_background_processes(
         self,
         workspace_id: uuid.UUID,
-        expected: list[dict[str, Any]],
-    ) -> list[dict[str, Any]]:
+        expected: list[object],
+    ) -> list[ProcessStatus]:
         """Verify untracked ("vanished") processes and reattach live ones.
 
         The backend sends candidate ``{process_id, pid, log_path,
@@ -51,170 +113,164 @@ class BackgroundRecovery(BackgroundGuest):
         rejected fail-closed as ``unknown`` so a hostile payload can
         neither reattach nor probe arbitrary files.
         """
-        results: list[dict[str, Any]] = []
-        if not isinstance(expected, list):
-            raise ValueError("expected must be a list")
-        if len(expected) > _BACKGROUND_VERIFY_MAX_ENTRIES:
+        if len(expected) > BACKGROUND_VERIFY_MAX_ENTRIES:
             raise ValueError(
-                f"expected must hold at most {_BACKGROUND_VERIFY_MAX_ENTRIES} entries"
+                f"expected must hold at most {BACKGROUND_VERIFY_MAX_ENTRIES} entries"
             )
         try:
-            if self._get_cached is None or self._get_runtime is None:
-                raise RuntimeError(
-                    "BackgroundProcessManager has no workspace lookup configured"
-                )
-            info = self._get_cached(workspace_id)
-            runtime = self._get_runtime(workspace_id)
-            if not info.instance_id:
-                raise RuntimeError("Workspace has no instance assigned")
-        except Exception as exc:
-            for candidate in expected:
-                raw_id = (
-                    candidate.get("process_id") if isinstance(candidate, dict) else None
-                )
-                results.append(
-                    _status_dict(str(raw_id or ""), "unknown", None, None, str(exc))
-                )
-            return results
-
-        for candidate in expected:
-            if not isinstance(candidate, dict):
-                results.append(
-                    _status_dict("", "unknown", None, None, "invalid candidate entry")
-                )
+            info, runtime = self._target(workspace_id)
+        except (ValueError, RuntimeError) as exc:
+            return _unreachable(expected, exc)
+        results: list[ProcessStatus] = []
+        for raw in expected:
+            candidate = _candidate(raw)
+            if not isinstance(candidate, _Candidate):
+                results.append(candidate)
                 continue
-            raw_process_id = candidate.get("process_id", "")
-            try:
-                cleaned_process_id = self._sanitize_process_id(
-                    str(raw_process_id or "")
+            results.append(
+                await self._verify_candidate(
+                    workspace_id, runtime, info.instance_id, candidate
                 )
-            except ValueError as exc:
-                results.append(
-                    _status_dict(
-                        str(raw_process_id or ""),
-                        "unknown",
-                        None,
-                        None,
-                        str(exc),
-                    )
-                )
-                continue
-            raw_pid = candidate.get("pid")
-            try:
-                pid = int(raw_pid)
-            except (TypeError, ValueError):
-                results.append(
-                    _status_dict(
-                        cleaned_process_id,
-                        "unknown",
-                        None,
-                        None,
-                        f"Invalid pid: {raw_pid!r}",
-                    )
-                )
-                continue
-            if pid <= 0:
-                results.append(
-                    _status_dict(
-                        cleaned_process_id,
-                        "unknown",
-                        None,
-                        pid,
-                        f"Invalid pid: {raw_pid!r}",
-                    )
-                )
-                continue
-            try:
-                log_path = self._sanitize_background_file_path(
-                    candidate.get("log_path"), ".log"
-                )
-                exit_path = self._sanitize_background_file_path(
-                    candidate.get("exit_path"), ".exit"
-                )
-                async with self._background_lock:
-                    tracked = self._background_processes.get(workspace_id, {}).get(
-                        cleaned_process_id
-                    )
-                if tracked is not None:
-                    status = await self._background_status_locked(
-                        runtime, info.instance_id, tracked
-                    )
-                    results.append(status)
-                    continue
-                if await self._probe_background_pid(runtime, info.instance_id, pid):
-                    command = candidate.get("command", "")
-                    if not isinstance(command, str):
-                        command = ""
-                    workdir = candidate.get("workdir", "/workspace")
-                    try:
-                        safe_workdir = self._sanitize_exec_workdir(workdir)
-                    except ValueError:
-                        safe_workdir = "/workspace"
-                    name = candidate.get("name", "")
-                    if not isinstance(name, str):
-                        name = ""
-                    entry = BackgroundProcess(
-                        process_id=cleaned_process_id,
-                        workspace_id=workspace_id,
-                        pid=pid,
-                        command=command.strip() if command else "",
-                        workdir=safe_workdir,
-                        log_path=log_path,
-                        exit_path=exit_path,
-                        name=name,
-                    )
-                    async with self._background_lock:
-                        existing = self._background_processes.get(workspace_id, {}).get(
-                            cleaned_process_id
-                        )
-                        if existing is None:
-                            self._background_processes.setdefault(workspace_id, {})[
-                                cleaned_process_id
-                            ] = entry
-                        else:
-                            # A concurrent start won the slot while the
-                            # probes were in flight: report the winner's
-                            # live status instead of overwriting it.
-                            winner = existing
-                    if existing is not None:
-                        status = await self._background_status_locked(
-                            runtime, info.instance_id, winner
-                        )
-                        results.append(status)
-                        continue
-                    logger.info(
-                        "background_process_reattached",
-                        workspace_id=str(workspace_id),
-                        process_id=cleaned_process_id,
-                        pid=pid,
-                    )
-                    results.append(
-                        _status_dict(cleaned_process_id, "running", None, pid)
-                    )
-                    continue
-                exit_code = await self._read_background_exit_code(
-                    runtime, info.instance_id, exit_path
-                )
-                if exit_code is None:
-                    results.append(
-                        _status_dict(cleaned_process_id, "unknown", None, pid)
-                    )
-                else:
-                    results.append(
-                        _status_dict(cleaned_process_id, "exited", exit_code, pid)
-                    )
-            except Exception as exc:
-                logger.exception(
-                    "background_process_verify_failed",
-                    workspace_id=str(workspace_id),
-                    process_id=cleaned_process_id,
-                )
-                results.append(
-                    _status_dict(cleaned_process_id, "unknown", None, pid, str(exc))
-                )
+            )
         return results
 
-    async def _kill_all_background_processes(
+    async def _verify_candidate(
+        self,
+        workspace_id: uuid.UUID,
+        runtime: RuntimeBackend,
+        instance_id: str,
+        candidate: _Candidate,
+    ) -> ProcessStatus:
+        """Report one candidate's status, reattaching it while it lives.
+
+        Any failure of this candidate (paths, guest probes) becomes its own
+        ``unknown`` entry with the error, so the rest of the batch is still
+        verified.
+        """
+        process_id, pid = candidate.process_id, candidate.pid
+        try:
+            log_path = self._sanitize_background_file_path(
+                candidate.raw.get("log_path"), ".log"
+            )
+            exit_path = self._sanitize_background_file_path(
+                candidate.raw.get("exit_path"), ".exit"
+            )
+            async with self._background_lock:
+                tracked = self._background_processes.get(workspace_id, {}).get(
+                    process_id
+                )
+            if tracked is not None:
+                return await self._background_status_locked(
+                    runtime, instance_id, tracked
+                )
+            if await self._probe_background_pid(runtime, instance_id, pid):
+                entry = self._reattach_entry(
+                    workspace_id, candidate, log_path, exit_path
+                )
+                return await self._reattach(runtime, instance_id, entry)
+            exit_code = await self._read_background_exit_code(
+                runtime, instance_id, exit_path
+            )
+        except Exception as exc:
+            logger.exception(
+                "background_process_verify_failed",
+                workspace_id=str(workspace_id),
+                process_id=process_id,
+            )
+            return status_dict(process_id, "unknown", None, pid, str(exc))
+        if exit_code is None:
+            return status_dict(process_id, "unknown", None, pid)
+        return status_dict(process_id, "exited", exit_code, pid)
+
+    def _reattach_entry(
+        self,
+        workspace_id: uuid.UUID,
+        candidate: _Candidate,
+        log_path: str,
+        exit_path: str,
+    ) -> BackgroundProcess:
+        """Build the tracking entry of a live candidate."""
+        workdir = candidate.raw.get("workdir", "/workspace")
+        if not isinstance(workdir, str):
+            if workdir:
+                raise TypeError("workdir must be text")
+            workdir = ""
+        try:
+            safe_workdir = self._sanitize_exec_workdir(workdir)
+        except ValueError:
+            safe_workdir = "/workspace"
+        return BackgroundProcess(
+            process_id=candidate.process_id,
+            workspace_id=workspace_id,
+            pid=candidate.pid,
+            command=candidate.text("command", "").strip(),
+            workdir=safe_workdir,
+            log_path=log_path,
+            exit_path=exit_path,
+            name=candidate.text("name", ""),
+        )
+
+    async def _reattach(
+        self, runtime: RuntimeBackend, instance_id: str, entry: BackgroundProcess
+    ) -> ProcessStatus:
+        """Track a live untracked process; a concurrent start keeps its slot."""
+        async with self._background_lock:
+            slots = self._background_processes.setdefault(entry.workspace_id, {})
+            winner = slots.setdefault(entry.process_id, entry)
+        if winner is not entry:
+            # A concurrent start won the slot while the probes were in
+            # flight: report the winner's live status instead of overwriting.
+            return await self._background_status_locked(runtime, instance_id, winner)
+        logger.info(
+            "background_process_reattached",
+            workspace_id=str(entry.workspace_id),
+            process_id=entry.process_id,
+            pid=entry.pid,
+        )
+        return status_dict(entry.process_id, "running", None, entry.pid)
+
+    async def _background_status_locked(
+        self,
+        runtime: RuntimeBackend,
+        instance_id: str,
+        entry: BackgroundProcess,
+        *,
+        is_running: bool | None = None,
+    ) -> ProcessStatus:
+        """Resolve status, optionally reusing a batched liveness observation."""
+        if is_running is None:
+            is_running = await self._probe_background_pid(
+                runtime, instance_id, entry.pid
+            )
+        if is_running:
+            return status_dict(entry.process_id, "running", None, entry.pid)
+        exit_code = await self._read_background_exit_code(
+            runtime, instance_id, entry.exit_path
+        )
+        if exit_code is None:
+            return status_dict(entry.process_id, "unknown", None, entry.pid)
+        return status_dict(entry.process_id, "exited", exit_code, entry.pid)
+
+    def _kill_target(self, workspace_id: uuid.UUID) -> _KillTarget | None:
+        """Return the instance and runtime to signal, ``None`` if nothing is left.
+
+        A registry cache miss (``get_cached`` raises ``ValueError`` for absent
+        ids, e.g. evicted by ``sync_from_runtime`` or a double remove) or a
+        missing runtime means nothing is left to signal. Narrow on purpose:
+        unexpected errors propagate.
+        """
+        if self._get_cached is None or self._get_runtime is None:
+            return None
+        try:
+            info = self._get_cached(workspace_id)
+            runtime = self._get_runtime(workspace_id)
+        except (ValueError, RuntimeError):
+            return None
+        if not info.instance_id:
+            return None
+        return _KillTarget(runtime, info.instance_id)
+
+    async def kill_all_background_processes(
         self,
         workspace_id: uuid.UUID,
         *,
@@ -233,115 +289,17 @@ class BackgroundRecovery(BackgroundGuest):
             entries = list(self._background_processes.get(workspace_id, {}).values())
         if not entries:
             return
-        kill_attempted = False
-        try:
-            info = (
-                self._get_cached(workspace_id) if self._get_cached is not None else None
-            )
-        except ValueError:
-            # Registry cache miss (``WorkspaceRegistry.get_cached``
-            # raises ``ValueError("... not found")`` for absent ids,
-            # e.g. evicted by ``sync_from_runtime`` or a double
-            # remove). Nothing left to signal — fall through to the
-            # kill-skipped path below. Narrow on purpose: unexpected
-            # errors must propagate, not be silently swallowed.
-            info = None
-        runtime = None
-        if info is not None and self._get_runtime is not None:
-            try:
-                runtime = self._get_runtime(workspace_id)
-            except (ValueError, RuntimeError):
-                # Expected resolution failures: cache miss in the
-                # ``get_cached``-inside-``get_runtime`` race, or a
-                # missing runtime type. Both mean nothing left to
-                # signal — fall through to kill-skipped. Narrow on
-                # purpose: unexpected errors must propagate.
-                runtime = None
-        # When the workspace is unknown, its runtime is missing, or it
-        # has no instance, there is nothing left to signal; drop tracking
-        # after logging the skip.
-        if info is None or runtime is None or not info.instance_id:
+        target = self._kill_target(workspace_id)
+        if target is None:
+            # Unknown workspace, missing runtime or no instance: nothing left
+            # to signal; drop tracking after logging the skip.
             logger.warning(
                 "background_processes_kill_skipped",
                 workspace_id=str(workspace_id),
                 reason=reason,
             )
         else:
-            kill_attempted = True
-            for entry in entries:
-                try:
-                    if await self._probe_background_pid(
-                        runtime, info.instance_id, entry.pid
-                    ):
-                        await self._kill_background_pid(
-                            runtime, info.instance_id, entry.pid, "TERM"
-                        )
-                except Exception:
-                    logger.exception(
-                        "background_process_kill_failed",
-                        workspace_id=str(workspace_id),
-                        process_id=entry.process_id,
-                        reason=reason,
-                    )
-            # Grace between TERM and KILL (the single-stop protocol).
-            elapsed = 0.0
-            while elapsed <= _BACKGROUND_STOP_GRACE_S:
-                try:
-                    alive = [
-                        entry
-                        for entry in entries
-                        if await self._probe_background_pid(
-                            runtime, info.instance_id, entry.pid
-                        )
-                    ]
-                except Exception:
-                    logger.exception(
-                        "background_process_kill_failed",
-                        workspace_id=str(workspace_id),
-                        reason=reason,
-                    )
-                    alive = list(entries)
-                if not alive:
-                    break
-                await asyncio.sleep(_BACKGROUND_STOP_POLL_S)
-                elapsed += _BACKGROUND_STOP_POLL_S
-            for entry in entries:
-                try:
-                    if await self._probe_background_pid(
-                        runtime, info.instance_id, entry.pid
-                    ):
-                        await self._kill_background_pid(
-                            runtime, info.instance_id, entry.pid, "KILL"
-                        )
-                except Exception:
-                    logger.exception(
-                        "background_process_kill_failed",
-                        workspace_id=str(workspace_id),
-                        process_id=entry.process_id,
-                        reason=reason,
-                    )
-            # Final verification: log survivors instead of silently
-            # dropping them — a setsid grandchild with its own session
-            # can escape even the group kill.
-            for entry in entries:
-                try:
-                    if await self._probe_background_pid(
-                        runtime, info.instance_id, entry.pid
-                    ):
-                        logger.warning(
-                            "background_process_survived_kill_all",
-                            workspace_id=str(workspace_id),
-                            process_id=entry.process_id,
-                            pid=entry.pid,
-                            reason=reason,
-                        )
-                except Exception:
-                    logger.exception(
-                        "background_process_kill_failed",
-                        workspace_id=str(workspace_id),
-                        process_id=entry.process_id,
-                        reason=reason,
-                    )
+            await self._kill_entries(target, entries, reason=reason)
         async with self._background_lock:
             self._background_processes.pop(workspace_id, None)
         logger.info(
@@ -349,5 +307,98 @@ class BackgroundRecovery(BackgroundGuest):
             workspace_id=str(workspace_id),
             count=len(entries),
             reason=reason,
-            kill_attempted=kill_attempted,
+            kill_attempted=target is not None,
+        )
+
+    async def _kill_entries(
+        self, target: _KillTarget, entries: list[BackgroundProcess], *, reason: str
+    ) -> None:
+        """TERM every live process, wait the grace, KILL survivors, verify."""
+        for entry in entries:
+            await _logged_kill_step(
+                self._signal_if_alive(target, entry, "TERM"), entry, reason
+            )
+        # Grace between TERM and KILL (the single-stop protocol).
+        elapsed = 0.0
+        while elapsed <= BACKGROUND_STOP_GRACE_S:
+            if not await self._alive_entries(target, entries, reason=reason):
+                break
+            await asyncio.sleep(BACKGROUND_STOP_POLL_S)
+            elapsed += BACKGROUND_STOP_POLL_S
+        for entry in entries:
+            await _logged_kill_step(
+                self._signal_if_alive(target, entry, "KILL"), entry, reason
+            )
+        # Final verification: log survivors instead of silently dropping
+        # them — a setsid grandchild with its own session can escape even
+        # the group kill.
+        for entry in entries:
+            await _logged_kill_step(
+                self._warn_if_survived(target, entry, reason), entry, reason
+            )
+
+    async def _alive_entries(
+        self, target: _KillTarget, entries: list[BackgroundProcess], *, reason: str
+    ) -> list[BackgroundProcess]:
+        """Return the entries whose PID still lives (all of them if probes fail)."""
+        try:
+            return [
+                entry
+                for entry in entries
+                if await self._probe_background_pid(
+                    target.runtime, target.instance_id, entry.pid
+                )
+            ]
+        except Exception:
+            logger.exception(
+                "background_process_kill_failed",
+                workspace_id=str(entries[0].workspace_id),
+                reason=reason,
+            )
+            return list(entries)
+
+    async def _signal_if_alive(
+        self, target: _KillTarget, entry: BackgroundProcess, signal: str
+    ) -> None:
+        """Signal one process group when its PID is still alive."""
+        runtime, instance_id = target.runtime, target.instance_id
+        if await self._probe_background_pid(runtime, instance_id, entry.pid):
+            await self._kill_background_pid(runtime, instance_id, entry.pid, signal)
+
+    async def _warn_if_survived(
+        self, target: _KillTarget, entry: BackgroundProcess, reason: str
+    ) -> None:
+        """Log a process that survived the group kill."""
+        if await self._probe_background_pid(
+            target.runtime, target.instance_id, entry.pid
+        ):
+            logger.warning(
+                "background_process_survived_kill_all",
+                workspace_id=str(entry.workspace_id),
+                process_id=entry.process_id,
+                pid=entry.pid,
+                reason=reason,
+            )
+
+
+@dataclass(frozen=True)
+class _KillTarget:
+    """The runtime and instance whose processes a bulk kill signals."""
+
+    runtime: RuntimeBackend
+    instance_id: str
+
+
+async def _logged_kill_step(
+    step: Awaitable[None], entry: BackgroundProcess, reason: str
+) -> None:
+    """Await one kill step; a failure is logged and the next step still runs."""
+    try:
+        await step
+    except Exception:
+        logger.exception(
+            "background_process_kill_failed",
+            workspace_id=str(entry.workspace_id),
+            process_id=entry.process_id,
+            reason=reason,
         )

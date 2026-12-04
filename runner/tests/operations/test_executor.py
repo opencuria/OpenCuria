@@ -16,7 +16,12 @@ from src.config import RunnerSettings
 from src.operations.commands import CommandResult, LifecycleCommands
 from src.operations.evidence import WorkspaceEvidence
 from src.operations.executor import OperationExecutor
-from src.runtime.base import RuntimeInventory, StorageResource
+from src.runtime.base import (
+    ImageBuild,
+    ProgressCallback,
+    RuntimeInventory,
+    StorageResource,
+)
 from src.runtime.recovery import _disk_helper_active
 from src.service import WorkspaceService
 from src.services.operation_journal import Journal
@@ -412,8 +417,11 @@ async def test_unrecognized_command_and_missing_identity_have_no_effect(tmp_path
 
 
 async def test_command_progress_failure_does_not_abort_image_effect(tmp_path):
-    async def build_image(**kwargs):
-        await kwargs["progress_callback"]("still working")
+    async def build_image(
+        build: ImageBuild, progress: ProgressCallback | None
+    ) -> dict[str, str | int]:
+        assert progress is not None
+        await progress("still working")
         return {"image_path": "/images/result.qcow2"}
 
     service = SimpleNamespace(
