@@ -60,6 +60,7 @@ import {
   rowColors,
 } from "./parts.android";
 import { definedProps } from "../definedProps";
+import expandMoreIcon from "../../../assets/native-icons/expand-more.xml";
 
 export function TextRow({
   row,
@@ -189,11 +190,7 @@ export function PickerRow({
             </Text>
           </ListItem.SupportingContent>
           <ListItem.TrailingContent>
-            <Icon
-              source={require("../../../assets/native-icons/expand-more.xml")}
-              tint={theme.mutedText}
-              size={24}
-            />
+            <Icon source={expandMoreIcon} tint={theme.mutedText} size={24} />
           </ListItem.TrailingContent>
         </ListItem>
       </DropdownMenu.Trigger>

@@ -1,4 +1,107 @@
 import type { ImageSourcePropType } from "react-native";
+import accountTreeIcon from "../../assets/native-icons/account-tree.xml";
+import addIcon from "../../assets/native-icons/add.xml";
+import alternateEmailIcon from "../../assets/native-icons/alternate-email.xml";
+import appsIcon from "../../assets/native-icons/apps.xml";
+import arrowCircleUpIcon from "../../assets/native-icons/arrow-circle-up.xml";
+import arrowDownwardIcon from "../../assets/native-icons/arrow-downward.xml";
+import arrowUpwardIcon from "../../assets/native-icons/arrow-upward.xml";
+import autoAwesomeIcon from "../../assets/native-icons/auto-awesome.xml";
+import badgeIcon from "../../assets/native-icons/badge.xml";
+import buildIcon from "../../assets/native-icons/build.xml";
+import calendarTodayIcon from "../../assets/native-icons/calendar-today.xml";
+import callMergeIcon from "../../assets/native-icons/call-merge.xml";
+import callSplitIcon from "../../assets/native-icons/call-split.xml";
+import cameraIcon from "../../assets/native-icons/camera.xml";
+import cancelIcon from "../../assets/native-icons/cancel.xml";
+import chatIcon from "../../assets/native-icons/chat.xml";
+import checkCircleIcon from "../../assets/native-icons/check-circle.xml";
+import checkIcon from "../../assets/native-icons/check.xml";
+import chevronLeftIcon from "../../assets/native-icons/chevron-left.xml";
+import chevronRightIcon from "../../assets/native-icons/chevron-right.xml";
+import clearAllIcon from "../../assets/native-icons/clear-all.xml";
+import closeFullscreenIcon from "../../assets/native-icons/close-fullscreen.xml";
+import closeIcon from "../../assets/native-icons/close.xml";
+import cloudUploadIcon from "../../assets/native-icons/cloud-upload.xml";
+import computerIcon from "../../assets/native-icons/computer.xml";
+import contentCopyIcon from "../../assets/native-icons/content-copy.xml";
+import contentPasteIcon from "../../assets/native-icons/content-paste.xml";
+import contrastIcon from "../../assets/native-icons/contrast.xml";
+import corporateFareIcon from "../../assets/native-icons/corporate-fare.xml";
+import deleteIcon from "../../assets/native-icons/delete.xml";
+import deployedCodeIcon from "../../assets/native-icons/deployed-code.xml";
+import descriptionIcon from "../../assets/native-icons/description.xml";
+import downloadIcon from "../../assets/native-icons/download.xml";
+import draftsIcon from "../../assets/native-icons/drafts.xml";
+import editIcon from "../../assets/native-icons/edit.xml";
+import editSquareIcon from "../../assets/native-icons/edit-square.xml";
+import errorIcon from "../../assets/native-icons/error.xml";
+import expandLessIcon from "../../assets/native-icons/expand-less.xml";
+import expandMoreIcon from "../../assets/native-icons/expand-more.xml";
+import extensionIcon from "../../assets/native-icons/extension.xml";
+import findInPageIcon from "../../assets/native-icons/find-in-page.xml";
+import formatAlignLeftIcon from "../../assets/native-icons/format-align-left.xml";
+import historyIcon from "../../assets/native-icons/history.xml";
+import infoIcon from "../../assets/native-icons/info.xml";
+import insertDriveFileIcon from "../../assets/native-icons/insert-drive-file.xml";
+import inventoryIcon from "../../assets/native-icons/inventory.xml";
+import keyIcon from "../../assets/native-icons/key.xml";
+import keyboardHideIcon from "../../assets/native-icons/keyboard-hide.xml";
+import keyboardIcon from "../../assets/native-icons/keyboard.xml";
+import languageIcon from "../../assets/native-icons/language.xml";
+import libraryAddIcon from "../../assets/native-icons/library-add.xml";
+import linkIcon from "../../assets/native-icons/link.xml";
+import linkOffIcon from "../../assets/native-icons/link-off.xml";
+import lockIcon from "../../assets/native-icons/lock.xml";
+import logoutIcon from "../../assets/native-icons/logout.xml";
+import mailIcon from "../../assets/native-icons/mail.xml";
+import markEmailUnreadIcon from "../../assets/native-icons/mark-email-unread.xml";
+import memoryIcon from "../../assets/native-icons/memory.xml";
+import menuBookIcon from "../../assets/native-icons/menu-book.xml";
+import micIcon from "../../assets/native-icons/mic.xml";
+import moreVertIcon from "../../assets/native-icons/more-vert.xml";
+import notificationsIcon from "../../assets/native-icons/notifications.xml";
+import openInNewIcon from "../../assets/native-icons/open-in-new.xml";
+import pauseIcon from "../../assets/native-icons/pause.xml";
+import pendingIcon from "../../assets/native-icons/pending.xml";
+import personIcon from "../../assets/native-icons/person.xml";
+import photoLibraryIcon from "../../assets/native-icons/photo-library.xml";
+import playCircleIcon from "../../assets/native-icons/play-circle.xml";
+import playIcon from "../../assets/native-icons/play.xml";
+import powerIcon from "../../assets/native-icons/power.xml";
+import radioButtonCheckedIcon from "../../assets/native-icons/radio-button-checked.xml";
+import refreshIcon from "../../assets/native-icons/refresh.xml";
+import removeCircleIcon from "../../assets/native-icons/remove-circle.xml";
+import removeIcon from "../../assets/native-icons/remove.xml";
+import restoreIcon from "../../assets/native-icons/restore.xml";
+import scheduleIcon from "../../assets/native-icons/schedule.xml";
+import searchIcon from "../../assets/native-icons/search.xml";
+import sendIcon from "../../assets/native-icons/send.xml";
+import settingsIcon from "../../assets/native-icons/settings.xml";
+import shareIcon from "../../assets/native-icons/share.xml";
+import stacksIcon from "../../assets/native-icons/stacks.xml";
+import stopCircleIcon from "../../assets/native-icons/stop-circle.xml";
+import stopIcon from "../../assets/native-icons/stop.xml";
+import swapVertIcon from "../../assets/native-icons/swap-vert.xml";
+import syncIcon from "../../assets/native-icons/sync.xml";
+import tableChartIcon from "../../assets/native-icons/table-chart.xml";
+import textDecreaseIcon from "../../assets/native-icons/text-decrease.xml";
+import textIncreaseIcon from "../../assets/native-icons/text-increase.xml";
+import textsmsIcon from "../../assets/native-icons/textsms.xml";
+import tuneIcon from "../../assets/native-icons/tune.xml";
+import unarchiveIcon from "../../assets/native-icons/unarchive.xml";
+import undoIcon from "../../assets/native-icons/undo.xml";
+import updateIcon from "../../assets/native-icons/update.xml";
+import verifiedUserIcon from "../../assets/native-icons/verified-user.xml";
+import visibilityIcon from "../../assets/native-icons/visibility.xml";
+import visibilityOffIcon from "../../assets/native-icons/visibility-off.xml";
+import vpnKeyIcon from "../../assets/native-icons/vpn-key.xml";
+import warningAmberIcon from "../../assets/native-icons/warning-amber.xml";
+import warningIcon from "../../assets/native-icons/warning.xml";
+import wbTwilightIcon from "../../assets/native-icons/wb-twilight.xml";
+import wifiOffIcon from "../../assets/native-icons/wifi-off.xml";
+import workspaceIcon from "../../assets/native-icons/workspace.xml";
+import wrapTextIcon from "../../assets/native-icons/wrap-text.xml";
 
 /**
  * Material vector icons for the SF Symbols used by shared row models, so
@@ -8,115 +111,115 @@ import type { ImageSourcePropType } from "react-native";
  * every path must use absolute coordinates inside its viewport.
  */
 const ICONS: Record<string, ImageSourcePropType> = {
-  plus: require("../../assets/native-icons/add.xml"),
-  minus: require("../../assets/native-icons/remove.xml"),
-  "play.fill": require("../../assets/native-icons/play.xml"),
-  "stop.fill": require("../../assets/native-icons/stop.xml"),
-  trash: require("../../assets/native-icons/delete.xml"),
-  pencil: require("../../assets/native-icons/edit.xml"),
-  "bubble.left": require("../../assets/native-icons/chat.xml"),
-  "bubble.left.fill": require("../../assets/native-icons/chat.xml"),
-  camera: require("../../assets/native-icons/camera.xml"),
-  "arrow.counterclockwise": require("../../assets/native-icons/restore.xml"),
-  "arrow.triangle.2.circlepath": require("../../assets/native-icons/update.xml"),
-  magnifyingglass: require("../../assets/native-icons/search.xml"),
-  "info.circle": require("../../assets/native-icons/info.xml"),
-  checkmark: require("../../assets/native-icons/check.xml"),
-  "exclamationmark.triangle.fill": require("../../assets/native-icons/warning.xml"),
-  "exclamationmark.triangle": require("../../assets/native-icons/warning-amber.xml"),
-  "exclamationmark.circle.fill": require("../../assets/native-icons/error.xml"),
-  "wifi.slash": require("../../assets/native-icons/wifi-off.xml"),
-  "server.rack": require("../../assets/native-icons/workspace.xml"),
-  ellipsis: require("../../assets/native-icons/more-vert.xml"),
-  "chevron.right": require("../../assets/native-icons/chevron-right.xml"),
-  "chevron.left": require("../../assets/native-icons/chevron-left.xml"),
-  "chevron.up": require("../../assets/native-icons/expand-less.xml"),
-  "chevron.down": require("../../assets/native-icons/expand-more.xml"),
-  xmark: require("../../assets/native-icons/close.xml"),
-  "calendar.badge.clock": require("../../assets/native-icons/schedule.xml"),
-  clock: require("../../assets/native-icons/schedule.xml"),
-  "pause.fill": require("../../assets/native-icons/pause.xml"),
-  "play.circle": require("../../assets/native-icons/play-circle.xml"),
-  "checkmark.circle.fill": require("../../assets/native-icons/check-circle.xml"),
-  "xmark.circle.fill": require("../../assets/native-icons/cancel.xml"),
-  "minus.circle.fill": require("../../assets/native-icons/remove-circle.xml"),
-  "circle.dashed": require("../../assets/native-icons/pending.xml"),
+  plus: addIcon,
+  minus: removeIcon,
+  "play.fill": playIcon,
+  "stop.fill": stopIcon,
+  trash: deleteIcon,
+  pencil: editIcon,
+  "bubble.left": chatIcon,
+  "bubble.left.fill": chatIcon,
+  camera: cameraIcon,
+  "arrow.counterclockwise": restoreIcon,
+  "arrow.triangle.2.circlepath": updateIcon,
+  magnifyingglass: searchIcon,
+  "info.circle": infoIcon,
+  checkmark: checkIcon,
+  "exclamationmark.triangle.fill": warningIcon,
+  "exclamationmark.triangle": warningAmberIcon,
+  "exclamationmark.circle.fill": errorIcon,
+  "wifi.slash": wifiOffIcon,
+  "server.rack": workspaceIcon,
+  ellipsis: moreVertIcon,
+  "chevron.right": chevronRightIcon,
+  "chevron.left": chevronLeftIcon,
+  "chevron.up": expandLessIcon,
+  "chevron.down": expandMoreIcon,
+  xmark: closeIcon,
+  "calendar.badge.clock": scheduleIcon,
+  clock: scheduleIcon,
+  "pause.fill": pauseIcon,
+  "play.circle": playCircleIcon,
+  "checkmark.circle.fill": checkCircleIcon,
+  "xmark.circle.fill": cancelIcon,
+  "minus.circle.fill": removeCircleIcon,
+  "circle.dashed": pendingIcon,
   // Apps agents publish.
-  "square.grid.2x2.fill": require("../../assets/native-icons/apps.xml"),
-  "square.grid.2x2": require("../../assets/native-icons/apps.xml"),
-  "arrow.down.circle": require("../../assets/native-icons/download.xml"),
+  "square.grid.2x2.fill": appsIcon,
+  "square.grid.2x2": appsIcon,
+  "arrow.down.circle": downloadIcon,
   // Git, Terminal, Files, Desktop and the composer (Material Icons).
-  "arrow.down": require("../../assets/native-icons/arrow-downward.xml"),
-  "arrow.up": require("../../assets/native-icons/arrow-upward.xml"),
-  "arrow.up.circle": require("../../assets/native-icons/arrow-circle-up.xml"),
-  "arrow.up.arrow.down": require("../../assets/native-icons/swap-vert.xml"),
-  "arrow.uturn.backward": require("../../assets/native-icons/undo.xml"),
-  "arrow.triangle.branch": require("../../assets/native-icons/call-split.xml"),
-  "arrow.triangle.merge": require("../../assets/native-icons/call-merge.xml"),
-  "arrow.down.right.and.arrow.up.left": require("../../assets/native-icons/close-fullscreen.xml"),
-  "icloud.and.arrow.up": require("../../assets/native-icons/cloud-upload.xml"),
-  "tray.and.arrow.up": require("../../assets/native-icons/unarchive.xml"),
-  "smallcircle.filled.circle": require("../../assets/native-icons/radio-button-checked.xml"),
-  "doc.text.magnifyingglass": require("../../assets/native-icons/find-in-page.xml"),
-  "text.word.spacing": require("../../assets/native-icons/wrap-text.xml"),
-  "text.alignleft": require("../../assets/native-icons/format-align-left.xml"),
-  tablecells: require("../../assets/native-icons/table-chart.xml"),
-  "text.bubble": require("../../assets/native-icons/textsms.xml"),
-  "textformat.size.larger": require("../../assets/native-icons/text-increase.xml"),
-  "textformat.size.smaller": require("../../assets/native-icons/text-decrease.xml"),
-  doc: require("../../assets/native-icons/insert-drive-file.xml"),
-  "doc.on.clipboard": require("../../assets/native-icons/content-paste.xml"),
-  at: require("../../assets/native-icons/alternate-email.xml"),
-  eraser: require("../../assets/native-icons/clear-all.xml"),
-  keyboard: require("../../assets/native-icons/keyboard.xml"),
-  "keyboard.chevron.compact.down": require("../../assets/native-icons/keyboard-hide.xml"),
-  "stop.circle": require("../../assets/native-icons/stop-circle.xml"),
-  link: require("../../assets/native-icons/link.xml"),
-  paperplane: require("../../assets/native-icons/send.xml"),
-  "photo.on.rectangle": require("../../assets/native-icons/photo-library.xml"),
-  "envelope.badge": require("../../assets/native-icons/mark-email-unread.xml"),
-  "envelope.open": require("../../assets/native-icons/drafts.xml"),
-  "eye.slash": require("../../assets/native-icons/visibility-off.xml"),
-  calendar: require("../../assets/native-icons/calendar-today.xml"),
-  sunrise: require("../../assets/native-icons/wb-twilight.xml"),
+  "arrow.down": arrowDownwardIcon,
+  "arrow.up": arrowUpwardIcon,
+  "arrow.up.circle": arrowCircleUpIcon,
+  "arrow.up.arrow.down": swapVertIcon,
+  "arrow.uturn.backward": undoIcon,
+  "arrow.triangle.branch": callSplitIcon,
+  "arrow.triangle.merge": callMergeIcon,
+  "arrow.down.right.and.arrow.up.left": closeFullscreenIcon,
+  "icloud.and.arrow.up": cloudUploadIcon,
+  "tray.and.arrow.up": unarchiveIcon,
+  "smallcircle.filled.circle": radioButtonCheckedIcon,
+  "doc.text.magnifyingglass": findInPageIcon,
+  "text.word.spacing": wrapTextIcon,
+  "text.alignleft": formatAlignLeftIcon,
+  tablecells: tableChartIcon,
+  "text.bubble": textsmsIcon,
+  "textformat.size.larger": textIncreaseIcon,
+  "textformat.size.smaller": textDecreaseIcon,
+  doc: insertDriveFileIcon,
+  "doc.on.clipboard": contentPasteIcon,
+  at: alternateEmailIcon,
+  eraser: clearAllIcon,
+  keyboard: keyboardIcon,
+  "keyboard.chevron.compact.down": keyboardHideIcon,
+  "stop.circle": stopCircleIcon,
+  link: linkIcon,
+  paperplane: sendIcon,
+  "photo.on.rectangle": photoLibraryIcon,
+  "envelope.badge": markEmailUnreadIcon,
+  "envelope.open": draftsIcon,
+  "eye.slash": visibilityOffIcon,
+  calendar: calendarTodayIcon,
+  sunrise: wbTwilightIcon,
   // Settings (Material Symbols, rounded).
-  cpu: require("../../assets/native-icons/memory.xml"),
-  sparkles: require("../../assets/native-icons/auto-awesome.xml"),
-  "book.closed": require("../../assets/native-icons/menu-book.xml"),
-  "puzzlepiece.extension": require("../../assets/native-icons/extension.xml"),
-  key: require("../../assets/native-icons/key.xml"),
-  "key.horizontal": require("../../assets/native-icons/vpn-key.xml"),
-  "slider.horizontal.3": require("../../assets/native-icons/tune.xml"),
-  "square.stack.3d.up": require("../../assets/native-icons/stacks.xml"),
-  "checkmark.shield": require("../../assets/native-icons/verified-user.xml"),
-  "circle.lefthalf.filled": require("../../assets/native-icons/contrast.xml"),
-  bell: require("../../assets/native-icons/notifications.xml"),
-  envelope: require("../../assets/native-icons/mail.xml"),
-  "building.2": require("../../assets/native-icons/corporate-fare.xml"),
-  globe: require("../../assets/native-icons/language.xml"),
-  person: require("../../assets/native-icons/person.xml"),
-  "person.badge.key": require("../../assets/native-icons/badge.xml"),
-  "rectangle.portrait.and.arrow.right": require("../../assets/native-icons/logout.xml"),
-  "doc.on.doc": require("../../assets/native-icons/content-copy.xml"),
-  "square.and.arrow.up": require("../../assets/native-icons/share.xml"),
-  "arrow.clockwise": require("../../assets/native-icons/refresh.xml"),
-  "arrow.up.right.square": require("../../assets/native-icons/open-in-new.xml"),
-  lock: require("../../assets/native-icons/lock.xml"),
-  "doc.text": require("../../assets/native-icons/description.xml"),
-  hammer: require("../../assets/native-icons/build.xml"),
-  "plus.square.on.square": require("../../assets/native-icons/library-add.xml"),
-  power: require("../../assets/native-icons/power.xml"),
-  gearshape: require("../../assets/native-icons/settings.xml"),
-  "square.and.pencil": require("../../assets/native-icons/edit-square.xml"),
-  "clock.arrow.circlepath": require("../../assets/native-icons/history.xml"),
-  eye: require("../../assets/native-icons/visibility.xml"),
-  powerplug: require("../../assets/native-icons/link-off.xml"),
-  "arrow.triangle.2.circlepath.circle": require("../../assets/native-icons/sync.xml"),
-  mic: require("../../assets/native-icons/mic.xml"),
-  desktopcomputer: require("../../assets/native-icons/computer.xml"),
-  "point.3.connected.trianglepath.dotted": require("../../assets/native-icons/account-tree.xml"),
-  shippingbox: require("../../assets/native-icons/deployed-code.xml"),
-  archivebox: require("../../assets/native-icons/inventory.xml"),
+  cpu: memoryIcon,
+  sparkles: autoAwesomeIcon,
+  "book.closed": menuBookIcon,
+  "puzzlepiece.extension": extensionIcon,
+  key: keyIcon,
+  "key.horizontal": vpnKeyIcon,
+  "slider.horizontal.3": tuneIcon,
+  "square.stack.3d.up": stacksIcon,
+  "checkmark.shield": verifiedUserIcon,
+  "circle.lefthalf.filled": contrastIcon,
+  bell: notificationsIcon,
+  envelope: mailIcon,
+  "building.2": corporateFareIcon,
+  globe: languageIcon,
+  person: personIcon,
+  "person.badge.key": badgeIcon,
+  "rectangle.portrait.and.arrow.right": logoutIcon,
+  "doc.on.doc": contentCopyIcon,
+  "square.and.arrow.up": shareIcon,
+  "arrow.clockwise": refreshIcon,
+  "arrow.up.right.square": openInNewIcon,
+  lock: lockIcon,
+  "doc.text": descriptionIcon,
+  hammer: buildIcon,
+  "plus.square.on.square": libraryAddIcon,
+  power: powerIcon,
+  gearshape: settingsIcon,
+  "square.and.pencil": editSquareIcon,
+  "clock.arrow.circlepath": historyIcon,
+  eye: visibilityIcon,
+  powerplug: linkOffIcon,
+  "arrow.triangle.2.circlepath.circle": syncIcon,
+  mic: micIcon,
+  desktopcomputer: computerIcon,
+  "point.3.connected.trianglepath.dotted": accountTreeIcon,
+  shippingbox: deployedCodeIcon,
+  archivebox: inventoryIcon,
 };
 
 /** The Material icon for an SF Symbol name, if one is bundled. */
@@ -127,4 +230,4 @@ export function androidIcon(
 }
 
 /** Icon for workspace tiles when a row names no bundled symbol. */
-export const WORKSPACE_ICON: ImageSourcePropType = ICONS["server.rack"]!;
+export const WORKSPACE_ICON: ImageSourcePropType = workspaceIcon;

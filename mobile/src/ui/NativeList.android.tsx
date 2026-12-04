@@ -23,6 +23,10 @@ import {
 } from "@expo/ui/jetpack-compose/modifiers";
 import type { NativeListProps, NativeListRow } from "./NativeList.types";
 import { useTheme, type OpenCuriaTheme } from "./theme";
+import checkIcon from "../../assets/native-icons/check.xml";
+import expandLessIcon from "../../assets/native-icons/expand-less.xml";
+import expandMoreIcon from "../../assets/native-icons/expand-more.xml";
+import moreVertIcon from "../../assets/native-icons/more-vert.xml";
 
 const TRANSPARENT = "#00000000";
 
@@ -77,11 +81,7 @@ function ListRow({ row }: { row: NativeListRow }): React.JSX.Element {
               modifiers={[size(18, 18)]}
             />
           ) : row.selected ? (
-            <Icon
-              source={require("../../assets/native-icons/check.xml")}
-              tint={theme.text}
-              size={18}
-            />
+            <Icon source={checkIcon} tint={theme.text} size={18} />
           ) : null}
           {row.actions?.length ? (
             <DropdownMenu
@@ -103,10 +103,7 @@ function ListRow({ row }: { row: NativeListRow }): React.JSX.Element {
                     }),
                   ]}
                 >
-                  <Icon
-                    source={require("../../assets/native-icons/more-vert.xml")}
-                    size={24}
-                  />
+                  <Icon source={moreVertIcon} size={24} />
                 </IconButton>
               </DropdownMenu.Trigger>
               <DropdownMenu.Items>
@@ -206,9 +203,7 @@ export function NativeList({ sections }: NativeListProps): React.JSX.Element {
                     >
                       <Icon
                         source={
-                          section.expanded
-                            ? require("../../assets/native-icons/expand-less.xml")
-                            : require("../../assets/native-icons/expand-more.xml")
+                          section.expanded ? expandLessIcon : expandMoreIcon
                         }
                         size={24}
                       />

@@ -3,9 +3,16 @@ import path from "path";
 
 // Metro bundles the XML files; Jest cannot load them, so read the mapping.
 const source = fs.readFileSync(path.join(__dirname, "androidIcons.ts"), "utf8");
+const files = new Map(
+  Array.from(
+    source.matchAll(/^import (\w+) from "([^"]+\.xml)";$/gm),
+    ([, name = "", file = ""]) => [name, path.join(__dirname, file)],
+  ),
+);
 const icons = new Map(
-  [...source.matchAll(/^\s*"?([a-z0-9.]+)"?:\s*require\("([^"]+)"\)/gm)].map(
-    (match) => [match[1]!, path.join(__dirname, match[2]!)],
+  Array.from(
+    source.matchAll(/^\s*"?([a-z0-9.]+)"?: (\w+Icon),?$/gm),
+    ([, symbol = "", name = ""]) => [symbol, files.get(name) ?? name],
   ),
 );
 
