@@ -19,6 +19,7 @@ from src.runtime.artifacts import codex_artifact as codex
 from src.runtime.artifacts import spec as artifacts
 from src.runtime.artifacts.manager import RuntimeArtifactManager
 from src.runtime.artifacts.spec import ArtifactProvisionError
+from src.runtime.managed_process import ProcessLaunch
 from tests.artifacts.codex_support import (
     LINUX_FILES,
     TARGET,
@@ -293,13 +294,15 @@ async def test_real_codex_package_local_installer_contract(tmp_path):
     home = Path("/tmp/opencuria-agent-home-" + uuid.uuid4().hex)
     env = {"CODEX_HOME": str(config_dir)}
     argv = managed_argv(
-        str(tmp_path / "managed-control"),
-        str(tmp_path),
-        env,
-        [result["path"]],
-        expected_token=current_token(),
-        process_profile="agent",
-        isolated_home=str(home),
+        ProcessLaunch(
+            command=[result["path"]],
+            workdir=str(tmp_path),
+            env=env,
+            control_path=str(tmp_path / "managed-control"),
+            expected_token=current_token(),
+            process_profile="agent",
+            isolated_home=str(home),
+        ),
         config_root=config_root,
     )
     process = await asyncio.create_subprocess_exec(

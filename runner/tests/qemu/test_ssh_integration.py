@@ -17,6 +17,7 @@ import asyncssh
 import pytest
 
 from src.runtime.base import CommandOutputLimitError, ProcessHandle
+from src.runtime.managed_process import ProcessLaunch
 from src.runtime.qemu import ssh as qemu_ssh
 from src.runtime.qemu.runtime import QemuRuntime
 
@@ -336,7 +337,7 @@ async def _wait_until(predicate, *, timeout: float = 1.0) -> None:
 
 
 async def _start_stream(runtime: QemuRuntime, marker: str) -> ProcessHandle:
-    handle = await runtime.spawn_process("vm", [marker])
+    handle = await runtime.spawn_process("vm", ProcessLaunch(command=[marker]))
     first_chunk = await asyncio.wait_for(runtime.process_read(handle), timeout=1)
     assert first_chunk == f"{marker}:ready\n".encode()
     return handle

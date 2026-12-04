@@ -15,13 +15,14 @@ import libvirt
 import pytest
 from asyncssh.constants import PTY_IUTF8
 
+from src.runtime.base import PtyLaunch
 from src.runtime.diagnostics import (
     GENERALIZE_FAILED,
     IMAGE_INVALID,
     OperationError,
     OperationRejectedError,
 )
-from src.runtime.managed_process import GUEST_TOKEN_CODE
+from src.runtime.managed_process import GUEST_INCARNATION_CODE
 from src.runtime.qemu.guest_os import (
     LINUX,
     METADATA_NS,
@@ -511,7 +512,7 @@ def _token_namespace(files: dict[str, bytes]) -> dict:
         return io.BytesIO(data) if "b" in mode else io.StringIO(data.decode())
 
     namespace = {"open": fake_open, "__builtins__": builtins}
-    exec(GUEST_TOKEN_CODE, namespace)
+    exec(GUEST_INCARNATION_CODE, namespace)
     return namespace
 
 
@@ -612,7 +613,9 @@ async def test_windows_terminals_start_through_a_single_token_launcher(
     ssh, calls = _upload_ssh()
     runtime._get_ssh = AsyncMock(return_value=ssh)
 
-    await runtime.exec_pty("ws", 100, 30, command=["/bin/bash", "-lc", "echo 'a b'"])
+    await runtime.exec_pty(
+        "ws", PtyLaunch(cols=100, rows=30, command=["/bin/bash", "-lc", "echo 'a b'"])
+    )
 
     (_, script), (launcher, _) = calls
     assert launcher.startswith("/tmp/opencuria-cmd-")
@@ -630,7 +633,7 @@ async def test_linux_terminals_keep_the_inline_command(tmp_path) -> None:
     runtime._get_ssh = AsyncMock(return_value=ssh)
     runtime.exec_with_input = AsyncMock()
 
-    await runtime.exec_pty("ws", 80, 24)
+    await runtime.exec_pty("ws", PtyLaunch(cols=80, rows=24))
 
     assert ssh.create_process.await_args.args[0].endswith(
         "&& cd -- /workspace && /bin/bash -l"
@@ -646,7 +649,7 @@ async def test_terminals_request_utf8_line_editing(tmp_path, guest) -> None:
     ssh, _ = _upload_ssh()
     runtime._get_ssh = AsyncMock(return_value=ssh)
 
-    await runtime.exec_pty("ws", 80, 24)
+    await runtime.exec_pty("ws", PtyLaunch(cols=80, rows=24))
 
     pty_request = ssh.create_process.await_args.kwargs
     assert pty_request["term_type"] == "xterm-256color"

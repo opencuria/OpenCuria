@@ -19,9 +19,13 @@ from src.runtime.agent_env import (
     isolated_agent_env,
     isolated_agent_env_preamble,
 )
-from src.runtime.managed_process import managed_isolated_argv
+from src.runtime.managed_process import ProcessLaunch, managed_isolated_argv
 from src.services.sessions.streams.manager import StreamManager
 from tests.support.streams import ManagedProcessRuntime, current_token
+
+
+#: A fixed session id: parametrize ids must be equal in every xdist worker.
+SESSION = "7102957c-b99e-497e-a345-0815176dea51"
 
 
 def codex_env():
@@ -40,12 +44,14 @@ def test_codex_profile_requires_only_explicit_config_and_optional_openrouter_key
     assert struct.unpack("!I", preamble[:4])[0] == len(preamble) - 4
     assert json.loads(preamble[4:]) == env
     argv = managed_isolated_argv(
-        "/tmp/control",
-        "/workspace",
-        ["/bin/true"],
-        env=env,
-        isolated_home="/tmp/opencuria-agent-home-" + uuid.uuid4().hex,
-        expected_token=current_token(),
+        ProcessLaunch(
+            command=["/bin/true"],
+            workdir="/workspace",
+            env=env,
+            control_path="/tmp/control",
+            expected_token=current_token(),
+            isolated_home="/tmp/opencuria-agent-home-" + uuid.uuid4().hex,
+        )
     )
     assert "private-openrouter-key" not in " ".join(argv)
     config = json.loads(argv[argv.index("start") + 1])
@@ -82,9 +88,9 @@ def test_codex_profile_rejects_other_env_and_cannot_disable_claude_auth(key):
     [
         "session/config",
         "../config",
-        f"{uuid.uuid4()}/config/../../escape",
-        f"{uuid.uuid4()}/config/",
-        f"{uuid.uuid4()}/config/resume-not-valid",
+        f"{SESSION}/config/../../escape",
+        f"{SESSION}/config/",
+        f"{SESSION}/config/resume-not-valid",
     ],
 )
 def test_codex_profile_requires_uuid_session_and_clean_config_path(suffix):
@@ -208,13 +214,19 @@ async def guest_process(tmp_path, explicit, *, actual=None, modify=None):
     home = "/tmp/opencuria-agent-home-" + uuid.uuid4().hex
     marker = tmp_path / "child-ran"
     argv = managed_isolated_argv(
-        str(tmp_path / "control"),
-        str(tmp_path),
-        [sys.executable, "-c", f"open({str(marker)!r},'w').write('executed')"],
-        env=env,
+        ProcessLaunch(
+            command=[
+                sys.executable,
+                "-c",
+                f"open({str(marker)!r},'w').write('executed')",
+            ],
+            workdir=str(tmp_path),
+            env=env,
+            control_path=str(tmp_path / "control"),
+            expected_token=current_token(),
+            isolated_home=home,
+        ),
         config_root=root,
-        isolated_home=home,
-        expected_token=current_token(),
     )
     if modify:
         modify(argv, config)
@@ -309,13 +321,17 @@ async def test_qemu_selects_profile_and_transmits_only_private_preamble(
         env["OPENCURIA_CODEX_API_KEY"] = "private-codex-key"
     await runtime.spawn_process(
         "guest",
-        ["/opt/opencuria/runtimes/codex-agent/0.166.0/bin/codex-app-server"],
-        workdir="/workspace",
-        env=env,
-        control_path="/tmp/control",
-        expected_token=current_token(),
-        process_profile=process_profile,
-        isolated_home="/tmp/opencuria-agent-home-" + uuid.uuid4().hex,
+        ProcessLaunch(
+            command=[
+                "/opt/opencuria/runtimes/codex-agent/0.166.0/bin/codex-app-server"
+            ],
+            workdir="/workspace",
+            env=env,
+            control_path="/tmp/control",
+            expected_token=current_token(),
+            process_profile=process_profile,
+            isolated_home="/tmp/opencuria-agent-home-" + uuid.uuid4().hex,
+        ),
     )
     import shlex
 

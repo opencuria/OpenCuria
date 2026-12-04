@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from pathlib import Path
 
 from src.runtime.agent_env import (
@@ -10,7 +11,7 @@ from src.runtime.agent_env import (
     isolated_agent_env_preamble,
 )
 from src.runtime.base import ProcessHandle
-from src.runtime.managed_process import managed_argv, managed_close_argv
+from src.runtime.managed_process import ProcessLaunch, managed_argv, managed_close_argv
 
 
 def current_token() -> dict[str, str]:
@@ -38,30 +39,13 @@ class ManagedProcessRuntime:
     async def probe_managed_token(self, instance_id):
         return current_token()
 
-    async def spawn_process(
-        self,
-        instance_id,
-        command,
-        workdir=None,
-        env=None,
-        *,
-        control_path=None,
-        expected_token=None,
-        process_profile=None,
-        isolated_home=None,
-    ):
+    async def spawn_process(self, instance_id, launch: ProcessLaunch):
         if self.gate:
             await self.gate.wait()
-        argv = managed_argv(
-            control_path,
-            workdir,
-            env,
-            command,
-            expected_token=expected_token or current_token(),
-            process_profile=process_profile,
-            isolated_home=isolated_home,
-            config_root=self.config_root,
+        launch = dataclasses.replace(
+            launch, expected_token=launch.expected_token or current_token()
         )
+        argv = managed_argv(launch, config_root=self.config_root)
         self.last_argv = argv
         process = await asyncio.create_subprocess_exec(
             *argv,
@@ -69,14 +53,18 @@ class ManagedProcessRuntime:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        if process_profile is not None:
+        if launch.process_profile is not None:
             process.stdin.write(
                 isolated_agent_env_preamble(
-                    env, config_root=self.config_root, process_profile=process_profile
+                    launch.env,
+                    config_root=self.config_root,
+                    process_profile=launch.process_profile,
                 )
             )
             await process.stdin.drain()
-        return ProcessHandle(instance_id, process, {"control_path": control_path})
+        return ProcessHandle(
+            instance_id, process, {"control_path": launch.control_path}
+        )
 
     async def close_managed_process(self, instance_id, control_path):
         if self.fail_close:

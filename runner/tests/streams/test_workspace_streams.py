@@ -28,15 +28,15 @@ class FakeStreamRuntime:
         self.read_chunks: dict[str, list[bytes]] = {}
         self.fail_spawn = False
 
-    async def spawn_process(self, instance_id, command, workdir=None, env=None):
+    async def spawn_process(self, instance_id, launch):
         if self.fail_spawn:
             raise FileNotFoundError("python3 missing")
         self.spawned.append(
             {
                 "instance_id": instance_id,
-                "command": list(command),
-                "workdir": workdir,
-                "env": dict(env or {}),
+                "command": list(launch.command),
+                "workdir": launch.workdir,
+                "env": dict(launch.env or {}),
             }
         )
         handle = ProcessHandle(instance_id=instance_id, handle=object())
@@ -121,10 +121,10 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
         release = asyncio.Event()
         orig_spawn = runtime.spawn_process
 
-        async def _gated_spawn(instance_id, command, workdir=None, env=None):
+        async def _gated_spawn(instance_id, launch):
             started.set()
             await release.wait()
-            return await orig_spawn(instance_id, command, workdir, env)
+            return await orig_spawn(instance_id, launch)
 
         runtime.spawn_process = _gated_spawn
         first = asyncio.ensure_future(
@@ -286,10 +286,12 @@ class QemuStreamKillTests(unittest.IsolatedAsyncioTestCase):
     async def test_qemu_close_does_eof_then_kill_then_close(self) -> None:
         from unittest.mock import MagicMock
 
+        import asyncssh
+
         from src.runtime.qemu.runtime import QemuRuntime
 
         runtime = object.__new__(QemuRuntime)
-        fake_process = MagicMock()
+        fake_process = MagicMock(spec=asyncssh.SSHClientProcess)
         fake_process.stdin = MagicMock()
         fake_process.wait_closed = AsyncMock()
         fake_process.close = MagicMock()
@@ -399,10 +401,10 @@ class StreamReservationRaceTests(unittest.IsolatedAsyncioTestCase):
         seen_handles: list[object] = []
         orig_close = runtime.process_close
 
-        async def _gated_spawn(instance_id, command, workdir=None, env=None):
+        async def _gated_spawn(instance_id, launch):
             started.set()
             await release.wait()
-            return await orig_spawn(instance_id, command, workdir, env)
+            return await orig_spawn(instance_id, launch)
 
         async def _tracking_close(handle) -> None:
             seen_handles.append(handle)

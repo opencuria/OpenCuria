@@ -16,7 +16,7 @@ import pytest
 
 from src.runtime.agent_env import ISOLATED_AGENT_PATH, isolated_agent_env_preamble
 from src.runtime.base import ProcessHandle
-from src.runtime.managed_process import managed_isolated_argv
+from src.runtime.managed_process import ProcessLaunch, managed_isolated_argv
 from src.services.sessions.desktop.lease_store import DesktopLeaseStore
 from src.services.sessions.streams.manager import StreamManager
 from tests.support.streams import ManagedProcessRuntime, current_token
@@ -232,13 +232,15 @@ async def test_guest_helper_rejects_poisoned_preamble(tmp_path: Path, key: str) 
     marker = tmp_path / "child-ran"
     home = Path("/tmp/opencuria-agent-home-" + uuid.uuid4().hex)
     argv = managed_isolated_argv(
-        str(tmp_path / "control"),
-        str(tmp_path),
-        [sys.executable, "-c", f"open({str(marker)!r}, 'w').close()"],
-        env={},
-        expected_token=current_token(),
-        isolated_home=str(home),
-        process_profile="helper",
+        ProcessLaunch(
+            command=[sys.executable, "-c", f"open({str(marker)!r}, 'w').close()"],
+            workdir=str(tmp_path),
+            env={},
+            control_path=str(tmp_path / "control"),
+            expected_token=current_token(),
+            process_profile="helper",
+            isolated_home=str(home),
+        )
     )
     proc = await asyncio.create_subprocess_exec(
         *argv,

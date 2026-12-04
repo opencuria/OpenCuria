@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass
 
 from .agent_env import (
     ISOLATED_AGENT_CONFIG_ROOT,
@@ -16,12 +17,14 @@ from .agent_env import (
     isolated_agent_profile,
     validate_config_root,
 )
+from .guest_paths import GUEST_TMP
+from .json_values import is_dict
 
 #: Guest incarnation evidence, shared by the probe and the supervisor. Linux
 #: guests: kernel boot id and init's start time. Windows guests (MSYS2 Python):
 #: the bootstrap's per-seed instance id and the kernel boot counter, so a reboot,
 #: a reset or a clone always yields a different token.
-GUEST_TOKEN_CODE = r"""
+GUEST_INCARNATION_CODE = r"""
 def guest_token():
     try:
         boot = open('/proc/sys/kernel/random/boot_id').read().strip()
@@ -37,8 +40,32 @@ def guest_token():
             'init_starttime': str(count)}
 """
 
+
+#: Isolated homes the runner generates inside the guest (never on this host).
+_ISOLATED_HOME = re.compile(re.escape(GUEST_TMP) + "/opencuria-agent-home-[0-9a-f]{32}")
+
+
+@dataclass(frozen=True)
+class ProcessLaunch:
+    """A guest process stream to start: argv, environment and supervision.
+
+    ``control_path`` makes the stream managed: a durable guest supervisor in
+    that directory fences it against ``expected_token`` (the guest incarnation
+    it was started in) and outlives runner restarts. ``process_profile`` with
+    ``isolated_home`` runs it as an isolated agent or credential-free helper.
+    """
+
+    command: list[str]
+    workdir: str | None = None
+    env: dict[str, str] | None = None
+    control_path: str | None = None
+    expected_token: dict[str, str] | None = None
+    process_profile: ProcessProfile | None = None
+    isolated_home: str | None = None
+
+
 TOKEN_PROBE_CODE = (
-    "import json\n" + GUEST_TOKEN_CODE + "print(json.dumps(guest_token()))\n"
+    "import json\n" + GUEST_INCARNATION_CODE + "print(json.dumps(guest_token()))\n"
 )
 
 
@@ -49,7 +76,7 @@ MANAGED_CODE = (
     r"""
 import fcntl, json, os, re, shutil, signal, subprocess, sys, time
 """
-    + GUEST_TOKEN_CODE
+    + GUEST_INCARNATION_CODE
     + f"""
 WINDOWS_AGENT_PATH = {WINDOWS_AGENT_PATH!r}
 WINDOWS_SYSTEM_ENV = {WINDOWS_SYSTEM_ENV!r}
@@ -301,43 +328,26 @@ else:
 
 def validate_guest_token(token: object) -> dict[str, str]:
     """Validate non-secret physical guest incarnation evidence."""
-    if (
-        not isinstance(token, dict)
-        or set(token) != {"boot_id", "init_starttime"}
-        or not all(isinstance(v, str) and 0 < len(v) <= 128 for v in token.values())
-        or not token["init_starttime"].isdigit()
+    if not is_dict(token) or set(token) != {"boot_id", "init_starttime"}:
+        raise ValueError("Invalid managed guest token")
+    boot_id, init_starttime = token["boot_id"], token["init_starttime"]
+    if not (
+        isinstance(boot_id, str)
+        and isinstance(init_starttime, str)
+        and 0 < len(boot_id) <= 128
+        and 0 < len(init_starttime) <= 128
+        and init_starttime.isdigit()
     ):
         raise ValueError("Invalid managed guest token")
-    return dict(token)
+    return {"boot_id": boot_id, "init_starttime": init_starttime}
 
 
 def managed_argv(
-    control_path: str,
-    workdir: str | None,
-    env: dict[str, str] | None,
-    command: list[str],
-    *,
-    expected_token: dict[str, str],
-    process_profile: ProcessProfile | None = None,
-    isolated_home: str | None = None,
-    config_root: str = ISOLATED_AGENT_CONFIG_ROOT,
+    launch: ProcessLaunch, *, config_root: str = ISOLATED_AGENT_CONFIG_ROOT
 ) -> list[str]:
     """Build an opaque argv launch with the predetermined durable control path."""
-    if process_profile is not None:
-        if isolated_home is None:
-            raise ValueError("Invalid isolated agent home")
-        return managed_isolated_argv(
-            control_path,
-            workdir,
-            command,
-            expected_token=expected_token,
-            isolated_home=isolated_home,
-            config_root=config_root,
-            env=env,
-            process_profile=process_profile,
-        )
-    child_env = env or {}
-    isolated = None
+    if launch.process_profile is not None:
+        return managed_isolated_argv(launch, config_root=config_root)
     return [
         "setsid",
         "--wait",
@@ -345,66 +355,45 @@ def managed_argv(
         "-u",
         "-c",
         MANAGED_CODE,
-        control_path,
+        _control_path(launch),
         "start",
         json.dumps(
             {
-                "workdir": workdir,
-                "env": child_env,
-                "isolated_agent": isolated,
-                "expected_token": validate_guest_token(expected_token),
+                "workdir": launch.workdir,
+                "env": launch.env or {},
+                "isolated_agent": None,
+                "expected_token": validate_guest_token(launch.expected_token),
             }
         ),
-        *command,
+        *launch.command,
     ]
 
 
 def managed_isolated_argv(
-    control_path: str,
-    workdir: str | None,
-    command: list[str],
-    *,
-    expected_token: dict[str, str],
-    isolated_home: str,
-    config_root: str = ISOLATED_AGENT_CONFIG_ROOT,
-    env: dict[str, str] | None = None,
-    process_profile: ProcessProfile = "agent",
+    launch: ProcessLaunch, *, config_root: str = ISOLATED_AGENT_CONFIG_ROOT
 ) -> list[str]:
     """Build the isolated agent supervisor without secret values in argv."""
-    if not isinstance(isolated_home, str) or not re.fullmatch(
-        r"/tmp/opencuria-agent-home-[0-9a-f]{32}", isolated_home
-    ):
-        raise ValueError("Invalid isolated agent home")
-    if (
-        not isinstance(command, list)
-        or not command
-        or any(
-            not isinstance(argument, str) or not argument or "\x00" in argument
-            for argument in command
-        )
-    ):
-        raise ValueError("Invalid isolated agent command")
-    if not isinstance(workdir, str) or not workdir.startswith("/") or "\x00" in workdir:
-        raise ValueError("Invalid isolated agent workdir")
+    _validate_isolated_launch(launch)
+    process_profile = launch.process_profile or "agent"
     profile = "claude"
-    if env is not None or process_profile != "agent":
+    if launch.env is not None or process_profile != "agent":
         isolated_agent_env(
-            env, config_root=config_root, process_profile=process_profile
+            launch.env, config_root=config_root, process_profile=process_profile
         )
         profile, config_root = isolated_agent_profile(
-            env or {}, config_root, process_profile=process_profile
+            launch.env or {}, config_root, process_profile=process_profile
         )
     config_root = validate_config_root(config_root)
     config = {
-        "workdir": workdir,
+        "workdir": launch.workdir,
         "env": {},
         "isolated_agent": {
-            "home": isolated_home,
+            "home": launch.isolated_home,
             "path": ISOLATED_CODEX_PATH if profile == "codex" else ISOLATED_AGENT_PATH,
             "profile": profile,
             "config_root": config_root,
         },
-        "expected_token": validate_guest_token(expected_token),
+        "expected_token": validate_guest_token(launch.expected_token),
     }
     return [
         "env",
@@ -415,11 +404,32 @@ def managed_isolated_argv(
         "-u",
         "-c",
         MANAGED_CODE,
-        control_path,
+        _control_path(launch),
         "start",
         json.dumps(config),
-        *command,
+        *launch.command,
     ]
+
+
+def _control_path(launch: ProcessLaunch) -> str:
+    """Return the durable control directory a managed launch requires."""
+    if not launch.control_path:
+        raise ValueError("Managed streams require a control path")
+    return launch.control_path
+
+
+def _validate_isolated_launch(launch: ProcessLaunch) -> None:
+    """Require the runner-generated home, a NUL-free argv and an absolute workdir."""
+    home = launch.isolated_home
+    if home is None or not _ISOLATED_HOME.fullmatch(home):
+        raise ValueError("Invalid isolated agent home")
+    if not launch.command or any(
+        not argument or "\x00" in argument for argument in launch.command
+    ):
+        raise ValueError("Invalid isolated agent command")
+    workdir = launch.workdir
+    if workdir is None or not workdir.startswith("/") or "\x00" in workdir:
+        raise ValueError("Invalid isolated agent workdir")
 
 
 def managed_close_argv(control_path: str) -> list[str]:
