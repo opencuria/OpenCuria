@@ -117,6 +117,126 @@ export function ViewerPage({
   );
 }
 
+/** One preview of the strip; large pictures keep their blurred preview. */
+function Thumbnail({
+  item,
+  position,
+  count,
+  selected,
+  state,
+  onSelect,
+}: {
+  item: MarkdownMedia;
+  position: number;
+  count: number;
+  selected: boolean;
+  state: WorkspaceMediaState | undefined;
+  onSelect: (index: number) => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const thumbUri =
+    state?.status === "ready"
+      ? state.uri
+      : placeholderState(state)?.preview.thumbnailUrl;
+  return (
+    <NativeAction
+      accessibilityRole="button"
+      accessibilityLabel={`Show image ${String(position + 1)} of ${String(count)}${item.label ? `, ${item.label}` : ""}`}
+      accessibilityState={{ selected }}
+      onPress={() => {
+        onSelect(position);
+      }}
+      style={styles.thumbButton}
+    >
+      <View
+        style={[
+          styles.thumb,
+          {
+            backgroundColor: theme.surfaceMuted,
+            borderColor: selected ? theme.text : "transparent",
+            opacity: selected ? 1 : 0.7,
+          },
+        ]}
+      >
+        {thumbUri ? (
+          <Image
+            source={{ uri: thumbUri }}
+            contentFit="cover"
+            style={styles.fill}
+            recyclingKey={mediaKey(item)}
+          />
+        ) : null}
+      </View>
+    </NativeAction>
+  );
+}
+
+/** The strip fades and slides in while the viewer's chrome shows. */
+function useStripFade(visible: boolean) {
+  const shown = useSharedValue(visible ? 1 : 0);
+  useEffect(() => {
+    shown.value = withTiming(visible ? 1 : 0, FADE);
+  }, [shown, visible]);
+  return useAnimatedStyle(() => ({
+    opacity: shown.value,
+    transform: [{ translateY: (1 - shown.value) * 12 }],
+  }));
+}
+
+/** Reports which previews are on screen whenever that range changes. */
+function useVisibleRange(
+  count: number,
+  width: number,
+  inset: number,
+  onRangeChange: (range: [number, number]) => void,
+) {
+  const range = useRef<[number, number]>([-1, -1]);
+  return useCallback(
+    (offset: number) => {
+      const first = Math.max(0, Math.floor((offset - inset) / THUMB_STEP));
+      const lastVisible = Math.min(
+        count - 1,
+        Math.floor((offset + width - inset) / THUMB_STEP),
+      );
+      if (range.current[0] === first && range.current[1] === lastVisible)
+        return;
+      range.current = [first, lastVisible];
+      onRangeChange([first, lastVisible]);
+    },
+    [inset, count, onRangeChange, width],
+  );
+}
+
+/**
+ * Keeps the shown picture centered: placed without animation once the
+ * previews are laid out, scrolled to on every change after that.
+ */
+function useStripScroll(
+  ref: React.RefObject<ScrollView | null>,
+  index: number,
+  reportRange: (offset: number) => void,
+) {
+  const placed = useRef(false);
+  useEffect(() => {
+    if (placed.current)
+      ref.current?.scrollTo({ x: index * THUMB_STEP, animated: true });
+  }, [index, ref]);
+  const place = () => {
+    // Open centered on the shown picture, without scrolling there.
+    if (placed.current) return;
+    placed.current = true;
+    ref.current?.scrollTo({ x: index * THUMB_STEP, animated: false });
+    reportRange(index * THUMB_STEP);
+  };
+  const onScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      reportRange(event.nativeEvent.contentOffset.x);
+    },
+    [reportRange],
+  );
+  return { place, onScroll };
+}
+
 /** Small previews of every picture; the shown one stays centered. */
 export function ThumbnailStrip({
   items,
@@ -138,42 +258,16 @@ export function ThumbnailStrip({
   onRangeChange: (range: [number, number]) => void;
 }): React.JSX.Element {
   const { theme } = useTheme();
-  const scrollRef = useRef<ScrollView>(null);
-  const range = useRef<[number, number]>([-1, -1]);
   const inset = Math.max(0, (width - THUMB) / 2);
-  const shown = useSharedValue(visible ? 1 : 0);
-  useEffect(() => {
-    shown.value = withTiming(visible ? 1 : 0, FADE);
-  }, [shown, visible]);
-  const fadeStyle = useAnimatedStyle(() => ({
-    opacity: shown.value,
-    transform: [{ translateY: (1 - shown.value) * 12 }],
-  }));
-  const placed = useRef(false);
-  useEffect(() => {
-    if (placed.current)
-      scrollRef.current?.scrollTo({ x: index * THUMB_STEP, animated: true });
-  }, [index]);
-  const reportRange = useCallback(
-    (offset: number) => {
-      const first = Math.max(0, Math.floor((offset - inset) / THUMB_STEP));
-      const lastVisible = Math.min(
-        items.length - 1,
-        Math.floor((offset + width - inset) / THUMB_STEP),
-      );
-      if (range.current[0] === first && range.current[1] === lastVisible)
-        return;
-      range.current = [first, lastVisible];
-      onRangeChange([first, lastVisible]);
-    },
-    [inset, items.length, onRangeChange, width],
+  const fadeStyle = useStripFade(visible);
+  const reportRange = useVisibleRange(
+    items.length,
+    width,
+    inset,
+    onRangeChange,
   );
-  const onScroll = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      reportRange(event.nativeEvent.contentOffset.x);
-    },
-    [reportRange],
-  );
+  const scrollRef = useRef<ScrollView>(null);
+  const { place, onScroll } = useStripScroll(scrollRef, index, reportRange);
   return (
     <Animated.View
       pointerEvents={visible ? "auto" : "none"}
@@ -190,61 +284,22 @@ export function ThumbnailStrip({
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: inset, gap: THUMB_GAP }}
-        onContentSizeChange={() => {
-          // Open centered on the shown picture, without scrolling there.
-          if (placed.current) return;
-          placed.current = true;
-          scrollRef.current?.scrollTo({
-            x: index * THUMB_STEP,
-            animated: false,
-          });
-          reportRange(index * THUMB_STEP);
-        }}
+        onContentSizeChange={place}
         onScroll={onScroll}
         scrollEventThrottle={100}
         testID="image-preview-thumbnails"
       >
-        {items.map((item, position) => {
-          const state = stateOf(item);
-          const selected = position === index;
-          // Large pictures keep their blurred preview here.
-          const thumbUri =
-            state?.status === "ready"
-              ? state.uri
-              : placeholderState(state)?.preview.thumbnailUrl;
-          return (
-            <NativeAction
-              key={`${mediaKey(item)}:${String(position)}`}
-              accessibilityRole="button"
-              accessibilityLabel={`Show image ${String(position + 1)} of ${String(items.length)}${item.label ? `, ${item.label}` : ""}`}
-              accessibilityState={{ selected }}
-              onPress={() => {
-                onSelect(position);
-              }}
-              style={styles.thumbButton}
-            >
-              <View
-                style={[
-                  styles.thumb,
-                  {
-                    backgroundColor: theme.surfaceMuted,
-                    borderColor: selected ? theme.text : "transparent",
-                    opacity: selected ? 1 : 0.7,
-                  },
-                ]}
-              >
-                {thumbUri ? (
-                  <Image
-                    source={{ uri: thumbUri }}
-                    contentFit="cover"
-                    style={styles.fill}
-                    recyclingKey={mediaKey(item)}
-                  />
-                ) : null}
-              </View>
-            </NativeAction>
-          );
-        })}
+        {items.map((item, position) => (
+          <Thumbnail
+            key={`${mediaKey(item)}:${String(position)}`}
+            item={item}
+            position={position}
+            count={items.length}
+            selected={position === index}
+            state={stateOf(item)}
+            onSelect={onSelect}
+          />
+        ))}
       </ScrollView>
     </Animated.View>
   );

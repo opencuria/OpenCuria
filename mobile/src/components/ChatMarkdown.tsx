@@ -21,11 +21,17 @@ import { resolveWorkspaceLinkPath } from "@opencuria/chat-core/workspaceFileRefs
 import remend from "remend";
 import { NativeAction } from "../ui/controls";
 import { useTheme } from "../ui/theme";
+import { useLatest } from "../ui/useLatest";
 import { galleryFor, type MediaGallery } from "./chatGallery";
+import {
+  chatMarkdownStyle,
+  type ChatMarkdownVariant,
+} from "./chatMarkdownStyle";
 import {
   isSafeExternalUrl,
   splitMarkdownMedia,
   type MarkdownMedia,
+  type MarkdownPiece,
 } from "./markdownMedia";
 import { MediaPlaceholder } from "./MediaPlaceholder";
 import { MediaGalleryContext, MediaViewer } from "./MediaViewer";
@@ -40,7 +46,7 @@ export interface ChatMarkdownProps {
   markdown: string;
   streaming?: boolean;
   /** `quiet` is smaller, muted text for expanded tool and reasoning details. */
-  variant?: "body" | "prompt" | "quiet";
+  variant?: ChatMarkdownVariant;
   resolveMedia?: ChatMediaResolver | undefined;
   /** Changes with the host media-cache scope (workspace/account/server). */
   mediaScopeKey?: string | number | undefined;
@@ -50,6 +56,78 @@ export interface ChatMarkdownProps {
   /** Native text selection; off where holding the text opens a menu. */
   selectable?: boolean | undefined;
   testID?: string;
+}
+
+/**
+ * The text to draw: while streaming, the latest text at most every 50 ms;
+ * otherwise the text itself.
+ */
+function useThrottledText(markdown: string, streaming: boolean): string {
+  const latest = useLatest(markdown);
+  const [streamText, setStreamText] = useState(markdown);
+  if (!streaming && streamText !== markdown) setStreamText(markdown);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (!streaming || timer.current) return;
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      setStreamText(latest());
+    }, 50);
+  }, [markdown, streaming, latest]);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
+  return streaming ? streamText : markdown;
+}
+
+/**
+ * Pictures open in the transcript's gallery of the whole chat; elsewhere
+ * (e.g. a Markdown file) the pictures of this text page through on their
+ * own. A new media scope closes that gallery.
+ */
+function useImageGallery(pieces: MarkdownPiece[], scope: string) {
+  const images = useMemo(
+    () =>
+      pieces.flatMap((piece) =>
+        piece.kind === "media" && piece.media.kind === "image"
+          ? [piece.media]
+          : [],
+      ),
+    [pieces],
+  );
+  const openChatGallery = useContext(MediaGalleryContext);
+  const [gallery, setGallery] = useState<{
+    scope: string;
+    gallery: MediaGallery;
+  } | null>(null);
+  const openImage = useCallback(
+    (image: MarkdownMedia) => {
+      if (openChatGallery) openChatGallery(image, images);
+      else setGallery({ scope, gallery: galleryFor(image, [], images) });
+    },
+    [images, openChatGallery, scope],
+  );
+  const current = gallery?.scope === scope ? gallery.gallery : null;
+  const close = useCallback(() => {
+    setGallery(null);
+  }, []);
+  return { gallery: current, openImage, close };
+}
+
+/** Opens workspace links as files and safe web links in the browser. */
+function linkHandler(onOpenFile: ((path: string) => void) | undefined) {
+  return ({ url }: { url: string }) => {
+    const path = resolveWorkspaceLinkPath(url);
+    if (path) {
+      onOpenFile?.(path);
+      return;
+    }
+    if (!isSafeExternalUrl(url)) return;
+    void Linking.openURL(url).catch(() => undefined);
+  };
 }
 
 /** Render GFM natively; workspace media is loaded only for visible chat rows. */
@@ -65,32 +143,11 @@ export function ChatMarkdown({
   testID,
 }: ChatMarkdownProps): React.JSX.Element {
   const { theme } = useTheme();
-  const latestMarkdown = useRef(markdown);
-  latestMarkdown.current = markdown;
-  const [streamText, setStreamText] = useState(markdown);
-  const textTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    if (!streaming) {
-      if (textTimer.current) clearTimeout(textTimer.current);
-      textTimer.current = null;
-      setStreamText(markdown);
-    } else if (!textTimer.current) {
-      textTimer.current = setTimeout(() => {
-        textTimer.current = null;
-        setStreamText(latestMarkdown.current);
-      }, 50);
-    }
-  }, [markdown, streaming]);
-  useEffect(
-    () => () => {
-      if (textTimer.current) clearTimeout(textTimer.current);
-    },
-    [],
-  );
+  const text = useThrottledText(markdown, streaming);
   // remend drops a still-incomplete image, so partial paths are never read.
   const source = useMemo(
-    () => (streaming ? remend(streamText) : markdown),
-    [markdown, streamText, streaming],
+    () => (streaming ? remend(text) : text),
+    [text, streaming],
   );
   const pieces = useMemo(() => splitMarkdownMedia(source), [source]);
   const paths = useMemo(
@@ -101,163 +158,18 @@ export function ChatMarkdown({
     [pieces],
   );
   const scope = String(mediaScopeKey);
-  const { media, retry, request, reportDisplayError } = useWorkspaceMedia({
+  const workspaceMedia = useWorkspaceMedia({
     paths,
     resolve: resolveMedia,
     scope,
     active: mediaVisible,
   });
-  const images = useMemo(
-    () =>
-      pieces.flatMap((piece) =>
-        piece.kind === "media" && piece.media.kind === "image"
-          ? [piece.media]
-          : [],
-      ),
-    [pieces],
+  const { gallery, openImage, close } = useImageGallery(pieces, scope);
+  const markdownStyle = useMemo(
+    () => chatMarkdownStyle(theme, variant),
+    [theme, variant],
   );
-  // The transcript opens one gallery of the whole chat; elsewhere (e.g. a
-  // Markdown file) the pictures of this text page through on their own.
-  const openChatGallery = useContext(MediaGalleryContext);
-  const [gallery, setGallery] = useState<MediaGallery | null>(null);
-  useEffect(() => {
-    setGallery(null);
-  }, [scope]);
-  const openImage = useCallback(
-    (image: MarkdownMedia) => {
-      if (openChatGallery) openChatGallery(image, images);
-      else setGallery(galleryFor(image, [], images));
-    },
-    [images, openChatGallery],
-  );
-  const markdownStyle = useMemo(() => {
-    const quiet = variant === "quiet";
-    // The transcript stays uncolored: links and quotes only differ in shape.
-    const ink = quiet ? theme.mutedText : theme.text;
-    return {
-      paragraph: {
-        color: ink,
-        fontSize: quiet ? 15 : 17,
-        lineHeight: quiet ? 22 : 26,
-        marginTop: 0,
-        marginBottom: variant === "prompt" ? 0 : quiet ? 10 : 14,
-      },
-      h1: {
-        color: theme.text,
-        fontSize: 26,
-        lineHeight: 32,
-        fontWeight: "600" as const,
-        marginTop: 20,
-        marginBottom: 8,
-      },
-      h2: {
-        color: theme.text,
-        fontSize: 22,
-        lineHeight: 29,
-        fontWeight: "600" as const,
-        marginTop: 18,
-        marginBottom: 7,
-      },
-      h3: {
-        color: theme.text,
-        fontSize: 19,
-        lineHeight: 27,
-        fontWeight: "600" as const,
-        marginTop: 16,
-        marginBottom: 6,
-      },
-      h4: {
-        color: theme.text,
-        fontSize: 17,
-        lineHeight: 24,
-        fontWeight: "600" as const,
-      },
-      h5: { color: theme.text, fontSize: 16, fontWeight: "600" as const },
-      h6: { color: theme.text, fontSize: 15, fontWeight: "600" as const },
-      strong: { color: ink },
-      em: { color: ink },
-      strikethrough: { color: ink },
-      underline: { color: ink },
-      link: { color: ink, underline: true },
-      code: {
-        color: ink,
-        backgroundColor: theme.codeBackground,
-        borderColor: theme.border,
-      },
-      inlineImage: { size: 20 },
-      taskList: {
-        checkedColor: theme.mutedText,
-        borderColor: theme.border,
-        checkmarkColor: theme.background,
-      },
-      codeBlock: {
-        color: theme.text,
-        backgroundColor: theme.codeBackground,
-        borderColor: theme.border,
-        borderWidth: 1,
-        borderRadius: 14,
-        padding: 14,
-        fontSize: 13,
-        marginBottom: 12,
-      },
-      blockquote: {
-        color: theme.mutedText,
-        borderColor: theme.border,
-        backgroundColor: theme.background,
-        borderWidth: 2,
-        borderRadius: 12,
-        padding: 12,
-        marginBottom: 10,
-      },
-      list: {
-        color: ink,
-        bulletColor: ink,
-        markerColor: ink,
-        gapWidth: 8,
-        marginLeft: 18,
-        itemSpacing: quiet ? 4 : 8,
-      },
-      table: {
-        color: theme.text,
-        headerBackgroundColor: theme.background,
-        headerTextColor: theme.text,
-        rowEvenBackgroundColor: theme.background,
-        rowOddBackgroundColor: theme.background,
-        borderColor: theme.border,
-        borderWidth: 1,
-        borderRadius: 0,
-        cellPaddingHorizontal: 12,
-        cellPaddingVertical: 12,
-      },
-      image: {
-        borderRadius: 14,
-        maxHeight: 320,
-        resizeMode: "contain" as const,
-        marginBottom: 10,
-      },
-      thematicBreak: {
-        color: theme.border,
-        height: 1,
-        marginTop: 10,
-        marginBottom: 10,
-      },
-      math: {
-        color: theme.text,
-        backgroundColor: theme.codeBackground,
-        fontSize: 16,
-      },
-      inlineMath: { color: ink },
-    };
-  }, [theme, variant]);
-  const onLinkPress = ({ url }: { url: string }) => {
-    const path = resolveWorkspaceLinkPath(url);
-    if (path) {
-      onOpenFile?.(path);
-      return;
-    }
-    if (!isSafeExternalUrl(url)) return;
-    void Linking.openURL(url).catch(() => undefined);
-  };
+  const onLinkPress = linkHandler(onOpenFile);
 
   return (
     <View testID={testID} style={styles.root}>
@@ -276,24 +188,11 @@ export function ChatMarkdown({
           <InlineMedia
             key={`media-${String(index)}`}
             media={piece.media}
-            state={
-              piece.media.path
-                ? media[piece.media.path]
-                : { status: "ready", uri: piece.media.uri ?? "" }
-            }
+            workspace={workspaceMedia}
             resolvable={Boolean(resolveMedia)}
             active={mediaVisible}
             onOpen={() => {
               openImage(piece.media);
-            }}
-            onRetry={() => {
-              if (piece.media.path) retry(piece.media.path);
-            }}
-            onRequest={() => {
-              if (piece.media.path) request(piece.media.path);
-            }}
-            onDisplayError={() => {
-              if (piece.media.path) reportDisplayError(piece.media.path);
             }}
           />
         ),
@@ -303,98 +202,88 @@ export function ChatMarkdown({
           gallery={gallery}
           resolveMedia={resolveMedia}
           scope={scope}
-          onClose={() => {
-            setGallery(null);
-          }}
+          onClose={close}
         />
       ) : null}
     </View>
   );
 }
 
-/**
- * One inline picture or video. Loading, offscreen and failed media keep the
- * loaded size, so rows do not jump when files arrive or are released.
- */
-function InlineMedia({
-  media,
-  state,
-  resolvable,
-  active,
-  onOpen,
-  onRetry,
-  onRequest,
-  onDisplayError,
-}: {
-  media: MarkdownMedia;
-  state?: WorkspaceMediaState | undefined;
-  /** Without a resolver (e.g. answered questions) workspace media shows its label. */
-  resolvable: boolean;
-  active: boolean;
-  onOpen: () => void;
-  onRetry: () => void;
-  /** Load media that waits for a tap. */
-  onRequest: () => void;
-  onDisplayError: () => void;
-}): React.JSX.Element {
+type WorkspaceMedia = ReturnType<typeof useWorkspaceMedia>;
+
+/** The caption below inline media. */
+function MediaLabel({ label }: { label: string }): React.JSX.Element {
   const { theme } = useTheme();
-  const video = media.kind === "video";
-  const uri = state?.status === "ready" ? state.uri : undefined;
-  const label = (
+  return (
     <Text
       numberOfLines={1}
       style={[styles.mediaLabel, { color: theme.subtleText }]}
     >
-      {media.label}
+      {label}
     </Text>
   );
-  if (uri && video) return <NativeVideoCard uri={uri} label={media.label} />;
-  if (uri)
-    return (
-      <NativeAction
-        accessibilityRole="button"
-        accessibilityLabel={`Open image preview ${media.label}`}
-        onPress={onOpen}
-        style={styles.inlineImageButton}
-      >
-        <Image
-          source={{ uri }}
-          contentFit="contain"
-          style={styles.inlineImage}
-          accessibilityLabel={media.label}
-          {...(media.path ? { onError: onDisplayError } : {})}
-        />
-        {label}
-      </NativeAction>
-    );
-  if (media.path && !resolvable)
-    return <View style={styles.inlineImageButton}>{label}</View>;
-  const placeholder = placeholderState(state);
-  if (placeholder)
-    return (
-      <View style={video ? styles.inlineVideoCard : styles.inlineImageButton}>
-        <MediaPlaceholder
-          state={placeholder}
-          kind={video ? "video" : "image"}
-          label={media.label}
-          onLoad={onRequest}
-          style={video ? styles.inlineVideo : styles.inlineImage}
-        />
-        {label}
-      </View>
-    );
+}
+
+/** A loaded picture opens the preview; a loaded video plays inline. */
+function ReadyMedia({
+  media,
+  uri,
+  onOpen,
+  onDisplayError,
+}: {
+  media: MarkdownMedia;
+  uri: string;
+  onOpen: () => void;
+  onDisplayError: () => void;
+}): React.JSX.Element {
+  if (media.kind === "video")
+    return <NativeVideoCard uri={uri} label={media.label} />;
+  return (
+    <NativeAction
+      accessibilityRole="button"
+      accessibilityLabel={`Open image preview ${media.label}`}
+      onPress={onOpen}
+      style={styles.inlineImageButton}
+    >
+      <Image
+        source={{ uri }}
+        contentFit="contain"
+        style={styles.inlineImage}
+        accessibilityLabel={media.label}
+        {...(media.path ? { onError: onDisplayError } : {})}
+      />
+      <MediaLabel label={media.label} />
+    </NativeAction>
+  );
+}
+
+/** A failed file offers a retry; otherwise a spinner while it loads. */
+function PendingMedia({
+  media,
+  failed,
+  active,
+  onRetry,
+}: {
+  media: MarkdownMedia;
+  failed: boolean;
+  active: boolean;
+  onRetry: () => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const video = media.kind === "video";
+  const card = video ? styles.inlineVideoCard : styles.inlineImageButton;
   const frame = [
     video ? styles.inlineVideo : styles.inlineImage,
     styles.placeholder,
     { backgroundColor: theme.surfaceMuted },
   ];
-  if (state?.status === "failed")
+  if (failed)
     return (
       <NativeAction
         accessibilityRole="button"
         accessibilityLabel={`Retry loading ${media.label}`}
         onPress={onRetry}
-        style={video ? styles.inlineVideoCard : styles.inlineImageButton}
+        style={card}
       >
         <View style={frame}>
           <Text style={[styles.placeholderText, { color: theme.mutedText }]}>
@@ -404,19 +293,108 @@ function InlineMedia({
             Tap to retry
           </Text>
         </View>
-        {label}
+        <MediaLabel label={media.label} />
       </NativeAction>
     );
   return (
-    <View
-      accessibilityLabel={`Loading ${media.label}`}
-      style={video ? styles.inlineVideoCard : styles.inlineImageButton}
-    >
+    <View accessibilityLabel={`Loading ${media.label}`} style={card}>
       <View style={frame}>
         {active ? <ActivityIndicator color={theme.subtleText} /> : null}
       </View>
-      {label}
+      <MediaLabel label={media.label} />
     </View>
+  );
+}
+
+/** Media that waits offscreen or for a tap, at its loaded size. */
+function WaitingMedia({
+  media,
+  state,
+  onLoad,
+}: {
+  media: MarkdownMedia;
+  state: NonNullable<ReturnType<typeof placeholderState>>;
+  onLoad: () => void;
+}): React.JSX.Element {
+  const video = media.kind === "video";
+  return (
+    <View style={video ? styles.inlineVideoCard : styles.inlineImageButton}>
+      <MediaPlaceholder
+        state={state}
+        kind={video ? "video" : "image"}
+        label={media.label}
+        onLoad={onLoad}
+        style={video ? styles.inlineVideo : styles.inlineImage}
+      />
+      <MediaLabel label={media.label} />
+    </View>
+  );
+}
+
+/** The load state of a piece: workspace files from the cache, URLs ready. */
+function mediaState(
+  media: MarkdownMedia,
+  loaded: WorkspaceMedia["media"],
+): WorkspaceMediaState | undefined {
+  return media.path
+    ? loaded[media.path]
+    : { status: "ready", uri: media.uri ?? "" };
+}
+
+/**
+ * One inline picture or video. Loading, offscreen and failed media keep the
+ * loaded size, so rows do not jump when files arrive or are released.
+ */
+function InlineMedia({
+  media,
+  workspace,
+  resolvable,
+  active,
+  onOpen,
+}: {
+  media: MarkdownMedia;
+  workspace: WorkspaceMedia;
+  /** Without a resolver (e.g. answered questions) workspace media shows its label. */
+  resolvable: boolean;
+  active: boolean;
+  onOpen: () => void;
+}): React.JSX.Element {
+  const state = mediaState(media, workspace.media);
+  const path = media.path;
+  const onPath = (run: (path: string) => void) => () => {
+    if (path) run(path);
+  };
+  if (state?.status === "ready" && state.uri)
+    return (
+      <ReadyMedia
+        media={media}
+        uri={state.uri}
+        onOpen={onOpen}
+        onDisplayError={onPath(workspace.reportDisplayError)}
+      />
+    );
+  if (path && !resolvable)
+    return (
+      <View style={styles.inlineImageButton}>
+        <MediaLabel label={media.label} />
+      </View>
+    );
+  const placeholder = placeholderState(state);
+  if (placeholder)
+    return (
+      <WaitingMedia
+        media={media}
+        state={placeholder}
+        onLoad={onPath(workspace.request)}
+      />
+    );
+  return (
+    <PendingMedia
+      media={media}
+      failed={state?.status === "failed"}
+      active={active}
+      onRetry={onPath(workspace.retry)}
+    />
   );
 }
 
