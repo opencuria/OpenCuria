@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { HTMLAttributes } from 'vue'
-import { useVModel } from '@vueuse/core'
-import { cn, definedProps } from '@/lib/utils'
+import { cn } from '@/lib/utils'
+import { useTextFieldModel } from './textFieldModel'
 
 const props = defineProps<{
   defaultValue?: string | number
@@ -11,10 +11,7 @@ const props = defineProps<{
 
 const emits = defineEmits<(e: 'update:modelValue', payload: string | number) => void>()
 
-const modelValue = useVModel(props, 'modelValue', emits, {
-  passive: true,
-  ...definedProps({ defaultValue: props.defaultValue }),
-})
+const modelValue = useTextFieldModel(props, emits)
 </script>
 
 <template>
