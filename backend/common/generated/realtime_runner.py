@@ -1429,3 +1429,20 @@ FILE_READ_DEFAULT_BYTES: Final = 5242880
 
 #: Most expected processes one harness:process_verify may carry.
 PROCESS_VERIFY_MAX_ENTRIES: Final = 100
+
+
+def check_frame_size(encoded: str | bytes | list[str | bytes]) -> None:
+    """Raise ``ValueError`` if an encoded Socket.IO message exceeds one frame.
+
+    Engine.IO prefixes text messages with a one-byte packet type.
+    """
+    frames = encoded if isinstance(encoded, list) else [encoded]
+    for frame in frames:
+        size = len(frame)
+        if isinstance(frame, str) and 4 * size >= SOCKETIO_MAX_FRAME_BYTES:
+            size = len(frame.encode())  # only large frames need exact bytes
+        if size + 1 > SOCKETIO_MAX_FRAME_BYTES:
+            raise ValueError(
+                f"Socket.IO message of {size} bytes exceeds the "
+                f"{SOCKETIO_MAX_FRAME_BYTES} byte frame limit"
+            )

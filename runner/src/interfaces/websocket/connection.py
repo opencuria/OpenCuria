@@ -53,17 +53,7 @@ class BoundedPacket(socketio.packet.Packet):
     def encode(self) -> str | bytes | list[str | bytes]:
         """Encode like python-socketio, then enforce the frame limit."""
         encoded: str | bytes | list[str | bytes] = super().encode()
-        frames = encoded if isinstance(encoded, list) else [encoded]
-        for frame in frames:
-            size = len(frame)
-            if isinstance(frame, str) and 4 * size >= SOCKETIO_MAX_FRAME_BYTES:
-                size = len(frame.encode())  # only large frames need exact bytes
-            # Engine.IO prefixes text messages with a one-byte packet type.
-            if size + 1 > SOCKETIO_MAX_FRAME_BYTES:
-                raise ValueError(
-                    f"Socket.IO message of {size} bytes exceeds the "
-                    f"{SOCKETIO_MAX_FRAME_BYTES} byte frame limit"
-                )
+        protocol.check_frame_size(encoded)
         return encoded
 
 

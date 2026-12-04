@@ -152,6 +152,28 @@ class {name}(str, Generic[P, A]):
 '''
 
 
+#: Rendered beside the frame limit: both ends refuse oversized messages before
+#: sending, because the receiver would close the whole connection.
+FRAME_CHECK = '''
+
+def check_frame_size(encoded: str | bytes | list[str | bytes]) -> None:
+    """Raise ``ValueError`` if an encoded Socket.IO message exceeds one frame.
+
+    Engine.IO prefixes text messages with a one-byte packet type.
+    """
+    frames = encoded if isinstance(encoded, list) else [encoded]
+    for frame in frames:
+        size = len(frame)
+        if isinstance(frame, str) and 4 * size >= SOCKETIO_MAX_FRAME_BYTES:
+            size = len(frame.encode())  # only large frames need exact bytes
+        if size + 1 > SOCKETIO_MAX_FRAME_BYTES:
+            raise ValueError(
+                f"Socket.IO message of {size} bytes exceeds the "
+                f"{SOCKETIO_MAX_FRAME_BYTES} byte frame limit"
+            )
+'''
+
+
 def header(schema: str, comment: str) -> str:
     """Return the generated-file header for *schema*."""
     return (
@@ -280,6 +302,8 @@ def catalogue(document: Json) -> str:
         lines.append(
             f"\n#: {constant['description']}\n{name}: Final = {constant['value']!r}\n"
         )
+    if "SOCKETIO_MAX_FRAME_BYTES" in constants:
+        lines.append(FRAME_CHECK)
     return "".join(lines)
 
 
