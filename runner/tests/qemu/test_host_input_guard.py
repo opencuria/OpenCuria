@@ -12,6 +12,7 @@ import libvirt
 import pytest
 
 from src.runtime.qemu import host_input_guard
+from src.runtime.qemu.host_commands import host_program, run_host_program
 from src.runtime.qemu.host_input_guard import (
     GUARD_TABLE,
     HostInputGuard,
@@ -249,8 +250,11 @@ async def test_a_guest_never_boots_when_the_guard_fails(tmp_path) -> None:
 def _private_namespaces() -> bool:
     if os.geteuid() != 0 or not shutil.which("unshare"):
         return False
-    probe = subprocess.run(["unshare", "--net", "true"], capture_output=True)
-    return probe.returncode == 0
+    try:
+        run_host_program([host_program("unshare"), "--net", "true"], timeout=10)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return False
+    return True
 
 
 @pytest.mark.skipif(not _private_namespaces(), reason="needs root and unshare")
@@ -262,9 +266,9 @@ def test_nft_applies_the_ruleset_once_in_a_private_namespace(tmp_path) -> None:
     rules = tmp_path / "guard.nft"
     rules.write_text(guard_ruleset())
     # Only a fresh network namespace is changed, never the host's ruleset.
-    result = subprocess.run(
+    result = run_host_program(
         [
-            "unshare",
+            host_program("unshare"),
             "--net",
             "--",
             "sh",
@@ -273,9 +277,6 @@ def test_nft_applies_the_ruleset_once_in_a_private_namespace(tmp_path) -> None:
             nft,
             str(rules),
         ],
-        capture_output=True,
-        text=True,
-        check=True,
         timeout=30,
     )
     assert result.stdout.count(f"table {TABLE}") == 1

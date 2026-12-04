@@ -7,7 +7,6 @@ import hashlib
 import io
 import json
 import shutil
-import subprocess
 import tarfile
 import uuid
 from pathlib import Path
@@ -20,6 +19,7 @@ from src.operations.commands import LifecycleCommands
 from src.runtime.diagnostics import WINDOWS_MEDIA_UNAVAILABLE, OperationRejectedError
 from src.runtime.guest_paths import GUEST_TMP
 from src.runtime.qemu import windows_media
+from src.runtime.qemu.host_commands import host_program, run_host_program
 from src.runtime.qemu.windows_media import (
     PinnedFile,
     WindowsMedia,
@@ -167,20 +167,16 @@ def test_setup_media_layout(tmp_path, monkeypatch) -> None:
 
     monkeypatch.setattr(media, "ensure_pinned", pinned)
     iso = media.build_setup_iso("pro", tmp_path / "setup.iso")
-    listing = subprocess.run(
-        ["isoinfo", "-J", "-f", "-i", str(iso)],
-        capture_output=True,
-        text=True,
-        check=True,
+    isoinfo = host_program("isoinfo")
+    listing = run_host_program(
+        [isoinfo, "-J", "-f", "-i", str(iso)], timeout=30
     ).stdout.split()
     assert "/autounattend.xml" in listing
     for name in windows_media.SETUP_SCRIPTS:
         assert f"/opencuria/{name}" in listing
     assert f"/installers/{windows_media.MSYS2.name}" in listing
-    manifest = subprocess.run(
-        ["isoinfo", "-J", "-x", "/opencuria/media.json", "-i", str(iso)],
-        capture_output=True,
-        check=True,
+    manifest = run_host_program(
+        [isoinfo, "-J", "-x", "/opencuria/media.json", "-i", str(iso)], timeout=30
     ).stdout
     assert json.loads(manifest)["msys2_packages"] == list(windows_media.MSYS2_PACKAGES)
     assert not (tmp_path / "setup.iso.stage").exists()

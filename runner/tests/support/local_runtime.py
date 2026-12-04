@@ -7,12 +7,64 @@ import contextlib
 import os
 import signal
 import tempfile
+from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 
 from src.runtime.base import CommandOutputLimitError
 
 GUEST_WORKSPACE = "/workspace"
+
+
+@dataclass(frozen=True)
+class LocalRun:
+    """Exit status and output of a guest command run locally."""
+
+    returncode: int
+    stdout: str
+    stderr: str
+
+
+async def run_guest_command(
+    argv: list[str],
+    *,
+    cwd: Path | str | None = None,
+    env: dict[str, str] | None = None,
+    timeout: float = 30,
+) -> LocalRun:
+    """Run a guest command (an argv list, no shell) locally and collect it."""
+    process = await asyncio.create_subprocess_exec(
+        *argv,
+        cwd=cwd,
+        env=env,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout)
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    assert process.returncode is not None
+    return LocalRun(
+        process.returncode,
+        stdout.decode("utf-8", "replace"),
+        stderr.decode("utf-8", "replace"),
+    )
+
+
+def run_guest_command_sync(
+    argv: list[str],
+    *,
+    cwd: Path | str | None = None,
+    env: dict[str, str] | None = None,
+    timeout: float = 30,
+) -> LocalRun:
+    """Run :func:`run_guest_command` from a synchronous test."""
+    return asyncio.run(run_guest_command(argv, cwd=cwd, env=env, timeout=timeout))
 
 
 def workspace_tempdir(prefix: str) -> tempfile.TemporaryDirectory[str]:

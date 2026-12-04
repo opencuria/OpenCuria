@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import subprocess
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 import libvirt
 
 from src.runtime.base import ImageBuild
+from src.runtime.qemu.host_commands import host_program, run_host_program
 from src.runtime.qemu.runtime import QemuRuntime
 
 
@@ -39,10 +39,10 @@ def make_runtime(tmp_path: Path) -> QemuRuntime:
 
 def qcow(path: Path, backing: Path | None = None) -> None:
     """Create an 8 MiB qcow2 image, optionally backed by *backing*."""
-    command = ["qemu-img", "create", "-f", "qcow2"]
+    command = [host_program("qemu-img"), "create", "-f", "qcow2"]
     if backing:
         command += ["-F", "qcow2", "-b", str(backing)]
-    subprocess.run([*command, str(path), "8M"], check=True, capture_output=True)
+    run_host_program([*command, str(path), "8M"], timeout=60)
 
 
 def build(r: QemuRuntime, image_id: str | None = None) -> asyncio.Task:

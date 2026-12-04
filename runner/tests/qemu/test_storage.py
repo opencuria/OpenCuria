@@ -3,7 +3,6 @@
 import asyncio
 import hashlib
 import io
-import subprocess
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,6 +14,7 @@ import pytest
 from src.operations.commands import CommandResult
 from src.runtime.base import WorkspaceConfig
 from src.runtime.qemu.host import libvirt
+from src.runtime.qemu.host_commands import run_tool
 from src.runtime.qemu.storage import sha256_digest, storage_mutation
 from tests.support.interface import make_executor
 from tests.support.qemu import cloud_init_domain, make_runtime, qcow, source_domain
@@ -247,10 +247,9 @@ async def test_source_scrub_survives_corrupt_output_but_not_external_disk_write(
     with pytest.raises(RuntimeError, match="Incomplete"):
         await r.remove_workspace(ws)
     journal.close()
-    subprocess.run(
+    await run_tool(
         ["qemu-io", "-f", "qcow2", "-c", "write 0 4096", str(disk)],
-        check=True,
-        capture_output=True,
+        failure="qemu-io could not write the disk",
     )
     journal = Journal(str(tmp_path / "journal"))
     assert journal.proof(ws, (await service.workspace_incarnation(ws))[0]) is None
@@ -527,7 +526,7 @@ async def test_standalone_capture_survives_origin_disk_and_seed_removal(tmp_path
     target = r._snapshot_dir / (image_id + ".qcow2")
     assert target.exists()
     assert not (await r._image_info(target)).get("backing-filename")
-    subprocess.run(["qemu-img", "check", str(target)], check=True, capture_output=True)
+    await run_tool(["qemu-img", "check", str(target)], failure="qemu-img check failed")
     scan = await r.inventory()
     assert scan.complete
     published = next(x for x in scan.resources if x.resource_id == str(target))

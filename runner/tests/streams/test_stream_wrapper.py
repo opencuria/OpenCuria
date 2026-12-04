@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import os
+import signal
 import unittest
+from collections.abc import Awaitable, Callable
+from pathlib import Path
 
 import pytest
 
@@ -65,92 +70,86 @@ class StreamWrapperTests(unittest.TestCase):
         assert "'a'\"'\"'b\"c; rm -rf /'" in quoted
 
 
-class StreamWrapperLocalProcessTests(unittest.TestCase):
+def _process_dead(pid: int) -> bool:
+    """Whether *pid* is gone; a reaped-but-unwaited zombie counts as gone."""
+    try:
+        with open(f"/proc/{pid}/stat") as stat:
+            state = stat.read().rsplit(")", 1)[1].split()[0]
+    except FileNotFoundError:
+        return True
+    if state == "Z":
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
+
+
+def _read_pidfile(path: Path) -> int | None:
+    try:
+        text = path.read_text().strip()
+    except FileNotFoundError:
+        return None
+    return int(text) if text.isdigit() else None
+
+
+async def _poll(check: Callable[[], Awaitable[bool]], timeout: float = 10) -> bool:
+    """Poll *check* every 50 ms until it holds or *timeout* passes."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        if await check():
+            return True
+        await asyncio.sleep(0.05)
+    return False
+
+
+async def test_wrapper_pidfile_matches_session_leader_and_killable(
+    tmp_path: Path,
+) -> None:
     """Real local subprocess: pidfile = session-leader PID/PGID, killable."""
+    pidfile = tmp_path / "stream-test.pid"
+    argv = stream_wrapper_argv(
+        str(pidfile),
+        str(tmp_path),
+        {"STREAM_TEST": "ok"},
+        ["sh", "-c", "echo started; exec sleep 60"],
+    )
+    process = await asyncio.create_subprocess_exec(
+        *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+    )
+    try:
 
-    def test_wrapper_pidfile_matches_session_leader_and_killable(self) -> None:
-        import os
-        import signal
-        import subprocess
-        import tempfile
-        import time
+        async def pid_written() -> bool:
+            return await asyncio.to_thread(_read_pidfile, pidfile) is not None
 
-        from src.runtime.stream_wrapper import stream_wrapper_argv
+        assert await _poll(pid_written), "pidfile was never written"
+        pid = _read_pidfile(pidfile)
+        assert pid is not None
+        # PID must be alive and lead its own session/process group
+        # (setsid session leader), even though GNU setsid forked.
+        assert os.getpgid(pid) == pid
+        assert os.getsid(pid) == pid
 
-        with tempfile.TemporaryDirectory() as tmp:
-            pidfile = os.path.join(tmp, "stream-test.pid")
-            argv = stream_wrapper_argv(
-                pidfile,
-                tmp,
-                {"STREAM_TEST": "ok"},
-                ["sh", "-c", "echo started; exec sleep 60"],
+        async def tree_dead() -> bool:
+            # setsid --wait exits only after the leader, so a finished direct
+            # child means the leader is gone too.
+            return process.returncode is not None or await asyncio.to_thread(
+                _process_dead, pid
             )
-            proc = subprocess.Popen(
-                argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-            )
-            try:
-                deadline = time.time() + 10
-                pid = None
-                while time.time() < deadline:
-                    try:
-                        with open(pidfile) as fh:
-                            text = fh.read().strip()
-                        if text.isdigit():
-                            pid = int(text)
-                            break
-                    except FileNotFoundError:
-                        pass
-                    time.sleep(0.05)
-                assert pid is not None, "pidfile was never written"
-                assert pid is not None
-                # PID must be alive and lead its own session/process group
-                # (setsid session leader), even though GNU setsid forked.
-                assert os.getpgid(pid) == pid
-                assert os.getsid(pid) == pid
 
-                def _dead(target: int) -> bool:
-                    # A reaped-but-unwaited child is a zombie: kill(pid,
-                    # 0) still succeeds, so inspect /proc state too.
-                    try:
-                        with open(f"/proc/{target}/stat") as fh:
-                            state = fh.read().rsplit(")", 1)[1].split()[0]
-                        if state == "Z":
-                            return True
-                    except FileNotFoundError:
-                        return True
-                    try:
-                        os.kill(target, 0)
-                    except ProcessLookupError:
-                        return True
-                    except PermissionError:
-                        return False
-                    # GNU setsid may fork: then our direct child already
-                    # exited and the leader is a grandchild — reap it.
-                    if proc.poll() is not None:
-                        return _dead(target) or True
-                    return False
-
-                # The whole tree dies via process-group TERM.
-                os.killpg(pid, signal.SIGTERM)
-                gone_by = time.time() + 10
-                while time.time() < gone_by:
-                    if _dead(pid):
-                        break
-                    # Reap the direct child if it already exited.
-                    proc.poll()
-                    time.sleep(0.05)
-                else:
-                    with contextlib.suppress(ProcessLookupError):
-                        os.killpg(pid, signal.SIGKILL)
-                    self.fail("stream process group did not die on TERM")
-            finally:
-                try:
-                    proc.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=10)
-                # Reap pipes to avoid ResourceWarnings.
-                if proc.stdout is not None:
-                    proc.stdout.close()
-                if proc.stderr is not None:
-                    proc.stderr.close()
+        # The whole tree dies via process-group TERM.
+        os.killpg(pid, signal.SIGTERM)
+        if not await _poll(tree_dead):
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(pid, signal.SIGKILL)
+            pytest.fail("stream process group did not die on TERM")
+    finally:
+        try:
+            await asyncio.wait_for(process.communicate(), 10)
+        except asyncio.TimeoutError:
+            process.kill()
+            await process.communicate()

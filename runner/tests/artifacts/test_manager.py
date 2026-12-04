@@ -8,7 +8,6 @@ import io
 import json
 import os
 import shutil
-import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -27,6 +26,7 @@ from src.runtime.artifacts.manager import RuntimeArtifactManager
 from src.runtime.artifacts.spec import ArtifactProvisionError
 from src.runtime.guest_paths import guest_temp_path
 from tests.support.interface import make_interface
+from tests.support.local_runtime import run_guest_command_sync
 
 
 class FakeArtifactRuntime:
@@ -161,12 +161,9 @@ def _run_platform_probe(tmp_path, system, machine):
         f'-m) printf "%s\\n" "{machine}" ;; *) exit 9 ;; esac\n'
     )
     uname.chmod(0o755)
-    result = subprocess.run(
+    result = run_guest_command_sync(
         ["sh", "-c", artifacts.GUEST_PLATFORM_PROBE],
         env={"PATH": f"{fake_bin}:/usr/bin:/bin"},
-        capture_output=True,
-        text=True,
-        check=False,
     )
     return result.returncode, result.stdout
 
@@ -362,12 +359,7 @@ def _fake_claude_release(tmp_path) -> tuple[Path, str, Path]:
 
 
 def _guest_script(script: str, *args: str) -> tuple[int, str]:
-    result = subprocess.run(
-        ["sh", "-c", script, "opencuria-test", *args],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = run_guest_command_sync(["sh", "-c", script, "opencuria-test", *args])
     return result.returncode, result.stdout
 
 

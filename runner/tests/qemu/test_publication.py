@@ -1,6 +1,7 @@
 """Failed image publication releases inventory without touching other images."""
 
 import asyncio
+import hashlib
 import json
 import os
 import signal
@@ -629,9 +630,7 @@ async def test_commit_certifies_only_bytes_read_back_from_storage(
     manifest = await r._publish_image(source, target, {"operation_id": "ok"})
     # The second pass ran on the flushed target after dropping its cached pages.
     assert (target.stat().st_ino, 0, 0, os.POSIX_FADV_DONTNEED) in dropped
-    digest = subprocess.run(
-        ["sha256sum", str(target)], check=True, capture_output=True, text=True
-    ).stdout.split()[0]
+    digest = hashlib.sha256(await asyncio.to_thread(target.read_bytes)).hexdigest()
     assert manifest["sha256"] == digest
 
     # Storage returning other bytes than the converter wrote fails the commit

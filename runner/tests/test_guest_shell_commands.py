@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -11,21 +10,15 @@ from src.runtime.guest_paths import guest_temp_path
 from src.runtime.qemu.runtime import QemuRuntime
 from src.runtime.stream_wrapper import is_env_key, stream_wrapper_argv, validated_env
 from src.services.sessions.background.manager import BackgroundProcessManager
+from tests.support.local_runtime import LocalRun, run_guest_command_sync
 
 
 def _shell(command: list[str], workdir: str | None, env: dict | None) -> str:
     return object.__new__(QemuRuntime)._build_shell_command(command, workdir, env)
 
 
-def _run(script: str, cwd: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["sh", "-c", script],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
+def _run(script: str, cwd: Path) -> LocalRun:
+    return run_guest_command_sync(["sh", "-c", script], cwd=cwd, timeout=10)
 
 
 def test_quoted_workdir_env_and_argv_reach_the_command_verbatim(tmp_path: Path):
