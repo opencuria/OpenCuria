@@ -22,7 +22,7 @@ beforeEach(resetMainScreenMocks);
 describe("steering and send later", () => {
   async function renderOpenChat(status: "busy" | "idle") {
     const client = mockClient();
-    mockUseSession.mockReturnValue(sessionValue(client) as never);
+    mockUseSession.mockReturnValue(sessionValue(client));
     const tree = render(
       <ThemeProvider>
         <MainScreen />

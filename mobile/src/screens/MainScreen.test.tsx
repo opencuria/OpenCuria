@@ -27,7 +27,7 @@ beforeEach(resetMainScreenMocks);
 
 it("selects the initial ready workspace, creates a new chat and accepts the first send without loading Claude", async () => {
   const client = mockClient();
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
+  mockUseSession.mockReturnValue(sessionValue(client));
   const tree = render(
     <ThemeProvider>
       <MainScreen />
@@ -75,7 +75,7 @@ it.each([
   client.workspaces.list.mockResolvedValue([
     { ...runningWorkspace, has_active_session: true, ...unavailable },
   ]);
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
+  mockUseSession.mockReturnValue(sessionValue(client));
   const tree = render(
     <ThemeProvider>
       <MainScreen />
@@ -112,7 +112,7 @@ it("guides through setup in place of the empty chat while there is no workspace"
   const client = mockClient();
   client.workspaces.list.mockResolvedValue([]);
   client.harness.listEngineModels.mockResolvedValue([]);
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
+  mockUseSession.mockReturnValue(sessionValue(client));
   const tree = render(
     <ThemeProvider>
       <MainScreen />
@@ -133,7 +133,7 @@ it("says why the workspace list is empty after a failed load and retries", async
   client.workspaces.list.mockRejectedValueOnce(
     new Error("Network request failed"),
   );
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
+  mockUseSession.mockReturnValue(sessionValue(client));
   const tree = render(
     <ThemeProvider>
       <MainScreen />
@@ -169,7 +169,7 @@ it("opens a cold-start notification after checking workspace and session access"
     workspaceId: runningWorkspace.id,
     sessionId: "notified-session",
   };
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
+  mockUseSession.mockReturnValue(sessionValue(client));
   const tree = render(
     <ThemeProvider>
       <MainScreen />
@@ -196,7 +196,7 @@ it("rejects a deleted notification target without navigating", async () => {
     workspaceId: runningWorkspace.id,
     sessionId: "deleted-session",
   };
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
+  mockUseSession.mockReturnValue(sessionValue(client));
   const tree = render(
     <ThemeProvider>
       <MainScreen />
@@ -222,7 +222,7 @@ it("ignores notification targets outside the selected organization", async () =>
     workspaceId: runningWorkspace.id,
     sessionId: "notified-session",
   };
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
+  mockUseSession.mockReturnValue(sessionValue(client));
   const tree = render(
     <ThemeProvider>
       <MainScreen />
@@ -240,7 +240,7 @@ it("ignores notification targets outside the selected organization", async () =>
 it("keeps a ready workspace and sendable chat if the engine catalog fails", async () => {
   const client = mockClient();
   client.harness.listEngines.mockRejectedValue(new Error("Forbidden"));
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
+  mockUseSession.mockReturnValue(sessionValue(client));
   const tree = render(
     <ThemeProvider>
       <MainScreen />
@@ -261,7 +261,7 @@ it("keeps a ready workspace and sendable chat if the engine catalog fails", asyn
 
 it("opens Git, Desktop, Terminal and Files by pulling up at the end or from the header button", async () => {
   const client = mockClient();
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
+  mockUseSession.mockReturnValue(sessionValue(client));
   const tree = render(
     <ThemeProvider>
       <MainScreen />
@@ -306,7 +306,7 @@ it("hides the previous chat during navigation and preserves the new transcript w
       last_message_at: "2026-01-01T00:00:00Z",
     } as HarnessConversation,
   ]);
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
+  mockUseSession.mockReturnValue(sessionValue(client));
   const tree = render(
     <ThemeProvider>
       <MainScreen />
@@ -361,7 +361,7 @@ it("hides the previous chat during navigation and preserves the new transcript w
 
 it("opens chat file links in the explorer viewer and closes back to chat", async () => {
   const client = mockClient();
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
+  mockUseSession.mockReturnValue(sessionValue(client));
   render(
     <ThemeProvider>
       <MainScreen />

@@ -110,12 +110,12 @@ describe("offline", () => {
   it("opens the chat saved last and offers only what works without the server", async () => {
     const client = mockClient();
     saveChat();
-    const retry = jest.fn().mockResolvedValue(undefined);
+    const retry = jest.fn(() => Promise.resolve());
     mockUseSession.mockReturnValue({
       ...sessionValue(client),
       offline: true,
       retry,
-    } as never);
+    });
     const tree = render(
       <ThemeProvider>
         <MainScreen />
@@ -171,7 +171,7 @@ describe("offline", () => {
     const client = mockClient();
     client.conversations.list.mockResolvedValue([savedRow]);
     saveChat();
-    mockUseSession.mockReturnValue(sessionValue(client) as never);
+    mockUseSession.mockReturnValue(sessionValue(client));
     const tree = render(
       <ThemeProvider>
         <MainScreen />
@@ -234,7 +234,7 @@ describe("offline", () => {
     mockUseSession.mockReturnValue({
       ...sessionValue(client),
       offline: true,
-    } as never);
+    });
     tree.rerender(
       <ThemeProvider>
         <MainScreen />
@@ -250,7 +250,7 @@ describe("offline", () => {
 
     // It comes back: the server's chat takes over again.
     mockController.openWorkspace.mockClear();
-    mockUseSession.mockReturnValue(sessionValue(client) as never);
+    mockUseSession.mockReturnValue(sessionValue(client));
     tree.rerender(
       <ThemeProvider>
         <MainScreen />

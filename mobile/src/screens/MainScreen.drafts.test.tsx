@@ -87,7 +87,7 @@ describe("drafts", () => {
         return Promise.resolve();
       },
     );
-    mockUseSession.mockReturnValue(sessionValue(client) as never);
+    mockUseSession.mockReturnValue(sessionValue(client));
     const tree = render(
       <ThemeProvider>
         <MainScreen />
@@ -225,7 +225,7 @@ it.each([
         last_message_at: "2026-01-01T00:00:00Z",
       } as HarnessConversation,
     ]);
-    mockUseSession.mockReturnValue(sessionValue(client) as never);
+    mockUseSession.mockReturnValue(sessionValue(client));
     const tree = render(
       <ThemeProvider>
         <MainScreen />

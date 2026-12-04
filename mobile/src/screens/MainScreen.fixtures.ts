@@ -555,7 +555,9 @@ export function resetMainScreenMocks(): void {
   mockController.send.mockResolvedValue({ mode: "build" });
 }
 
-export function sessionValue(client: ReturnType<typeof mockClient>) {
+export function sessionValue(
+  client: ReturnType<typeof mockClient>,
+): ReturnType<typeof useSession> {
   return {
     booting: false,
     session: {
@@ -584,5 +586,8 @@ export function sessionValue(client: ReturnType<typeof mockClient>) {
     clearError: jest.fn(),
     registerResource: jest.fn(() => jest.fn()),
     registerForegroundRefresh: jest.fn(() => jest.fn()),
+    registerSignOutCleanup: jest.fn(() => jest.fn()),
+    createOrganization: jest.fn(),
+    signingIn: false,
   };
 }
