@@ -114,6 +114,29 @@ export function BlockView({
   );
 }
 
+/** The next page of steps, while some are hidden. */
+function ShowMore({
+  hidden,
+  onPress,
+}: {
+  hidden: number;
+  onPress: () => void;
+}): React.JSX.Element | null {
+  const { theme } = useTheme();
+  if (hidden <= 0) return null;
+  return (
+    <NativeAction
+      accessibilityRole="button"
+      onPress={onPress}
+      style={styles.stepRow}
+    >
+      <Text style={[styles.stepText, { color: theme.subtleText }]}>
+        {`Show ${String(Math.min(hidden, HARNESS_PAGE_SIZE))} more`}
+      </Text>
+    </NativeAction>
+  );
+}
+
 /** Finished work uses the same quiet disclosure as exploration and commands. */
 function WorkedForBlock({
   blocks,
@@ -154,19 +177,12 @@ function WorkedForBlock({
           {blocks.slice(0, shown).map((block, index) => (
             <BlockView key={blockKey(block, index)} block={block} {...props} />
           ))}
-          {hidden > 0 ? (
-            <NativeAction
-              accessibilityRole="button"
-              onPress={() => {
-                setShown(shown + HARNESS_PAGE_SIZE);
-              }}
-              style={styles.stepRow}
-            >
-              <Text style={[styles.stepText, { color: theme.subtleText }]}>
-                {`Show ${String(Math.min(hidden, HARNESS_PAGE_SIZE))} more`}
-              </Text>
-            </NativeAction>
-          ) : null}
+          <ShowMore
+            hidden={hidden}
+            onPress={() => {
+              setShown(shown + HARNESS_PAGE_SIZE);
+            }}
+          />
         </View>
       ) : null}
     </View>
@@ -280,19 +296,12 @@ function ActivityGroup({
                 ),
               )
           )}
-          {!lone && hidden > 0 ? (
-            <NativeAction
-              accessibilityRole="button"
-              onPress={() => {
-                setShown(shown + HARNESS_PAGE_SIZE);
-              }}
-              style={styles.stepRow}
-            >
-              <Text style={[styles.stepText, { color: theme.subtleText }]}>
-                {`Show ${String(Math.min(hidden, HARNESS_PAGE_SIZE))} more`}
-              </Text>
-            </NativeAction>
-          ) : null}
+          <ShowMore
+            hidden={lone ? 0 : hidden}
+            onPress={() => {
+              setShown(shown + HARNESS_PAGE_SIZE);
+            }}
+          />
         </View>
       ) : null}
     </View>

@@ -1,11 +1,76 @@
 import React from "react";
 import { Image } from "expo-image";
 import { FileText, Sparkles, X } from "lucide-react-native";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
 import { NativeAction } from "../../ui/controls";
+import { definedProps } from "../../ui/definedProps";
 import { useTheme } from "../../ui/theme";
 import type { ComposerAttachment } from "../../platform/pickers";
 import type { ComposerSkill } from "./ChatComposer.types";
+
+/** A horizontal strip of chips above the composer's field. */
+function ChipStrip({
+  children,
+}: {
+  children: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <ScrollView
+      horizontal
+      scrollsToTop={false}
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.chips}
+    >
+      {children}
+    </ScrollView>
+  );
+}
+
+interface RemovableChipProps {
+  /** The skill icon or the attachment's thumbnail. */
+  leading: React.ReactNode;
+  name: string;
+  removeLabel: string;
+  onRemove: () => void;
+  style: StyleProp<ViewStyle>;
+  hitSlop?: number;
+}
+
+/** A chip with its name and a button that removes it. */
+function RemovableChip({
+  leading,
+  name,
+  removeLabel,
+  onRemove,
+  style,
+  hitSlop,
+}: RemovableChipProps): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <View style={[style, { backgroundColor: theme.surfaceMuted }]}>
+      {leading}
+      <Text numberOfLines={1} style={[styles.skillName, { color: theme.text }]}>
+        {name}
+      </Text>
+      <NativeAction
+        accessibilityRole="button"
+        accessibilityLabel={removeLabel}
+        {...definedProps({ hitSlop })}
+        onPress={onRemove}
+        style={styles.chipRemove}
+      >
+        <X size={14} color={theme.mutedText} />
+      </NativeAction>
+    </View>
+  );
+}
 
 /** Skills chosen for the next turn, each removable. */
 export function SkillChips({
@@ -17,38 +82,43 @@ export function SkillChips({
 }): React.JSX.Element {
   const { theme } = useTheme();
   return (
-    <ScrollView
-      horizontal
-      scrollsToTop={false}
-      showsHorizontalScrollIndicator={false}
-      contentContainerStyle={styles.chips}
-    >
+    <ChipStrip>
       {skills.map((skill) => (
-        <View
+        <RemovableChip
           key={skill.id}
-          style={[styles.skillChip, { backgroundColor: theme.surfaceMuted }]}
-        >
-          <Sparkles size={13} color={theme.primary} />
-          <Text
-            numberOfLines={1}
-            style={[styles.skillName, { color: theme.text }]}
-          >
-            {skill.name}
-          </Text>
-          <NativeAction
-            accessibilityRole="button"
-            accessibilityLabel={`Remove ${skill.name} skill`}
-            hitSlop={6}
-            onPress={() => {
-              onRemove(skill.id);
-            }}
-            style={styles.chipRemove}
-          >
-            <X size={14} color={theme.mutedText} />
-          </NativeAction>
-        </View>
+          leading={<Sparkles size={13} color={theme.primary} />}
+          name={skill.name}
+          removeLabel={`Remove ${skill.name} skill`}
+          hitSlop={6}
+          onRemove={() => {
+            onRemove(skill.id);
+          }}
+          style={styles.skillChip}
+        />
       ))}
-    </ScrollView>
+    </ChipStrip>
+  );
+}
+
+/** A picture's thumbnail, or a file icon. */
+function AttachmentPreview({
+  attachment,
+}: {
+  attachment: ComposerAttachment;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  if (!isImage(attachment))
+    return <FileText size={14} color={theme.mutedText} />;
+  return (
+    <Image
+      source={{ uri: attachment.uri }}
+      contentFit="cover"
+      style={[
+        styles.attachmentThumbnail,
+        { backgroundColor: theme.controlFill },
+      ]}
+      accessibilityLabel={`${attachment.name} preview`}
+    />
   );
 }
 
@@ -60,54 +130,21 @@ export function AttachmentChips({
   attachments: ComposerAttachment[];
   onRemove: (id: string) => void;
 }): React.JSX.Element {
-  const { theme } = useTheme();
   return (
-    <ScrollView
-      horizontal
-      scrollsToTop={false}
-      showsHorizontalScrollIndicator={false}
-      contentContainerStyle={styles.chips}
-    >
+    <ChipStrip>
       {attachments.map((attachment) => (
-        <View
+        <RemovableChip
           key={attachment.id}
-          style={[
-            styles.attachmentChip,
-            { backgroundColor: theme.surfaceMuted },
-          ]}
-        >
-          {isImage(attachment) ? (
-            <Image
-              source={{ uri: attachment.uri }}
-              contentFit="cover"
-              style={[
-                styles.attachmentThumbnail,
-                { backgroundColor: theme.controlFill },
-              ]}
-              accessibilityLabel={`${attachment.name} preview`}
-            />
-          ) : (
-            <FileText size={14} color={theme.mutedText} />
-          )}
-          <Text
-            numberOfLines={1}
-            style={[styles.skillName, { color: theme.text }]}
-          >
-            {attachment.name}
-          </Text>
-          <NativeAction
-            accessibilityRole="button"
-            accessibilityLabel={`Remove ${attachment.name}`}
-            onPress={() => {
-              onRemove(attachment.id);
-            }}
-            style={styles.chipRemove}
-          >
-            <X size={14} color={theme.mutedText} />
-          </NativeAction>
-        </View>
+          leading={<AttachmentPreview attachment={attachment} />}
+          name={attachment.name}
+          removeLabel={`Remove ${attachment.name}`}
+          onRemove={() => {
+            onRemove(attachment.id);
+          }}
+          style={styles.attachmentChip}
+        />
       ))}
-    </ScrollView>
+    </ChipStrip>
   );
 }
 
@@ -119,7 +156,6 @@ function isImage(attachment: ComposerAttachment): boolean {
 }
 
 const styles = StyleSheet.create({
-  settings: { flex: 1, flexDirection: "row", minWidth: 0 },
   chips: {
     alignItems: "center",
     gap: 7,
