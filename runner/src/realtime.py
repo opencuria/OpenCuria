@@ -9,7 +9,7 @@ backend ignores them as well) and nothing is coerced.
 
 from __future__ import annotations
 
-from typing import Any, TypeVar, cast
+from typing import Any, TypeGuard, TypeVar
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -24,13 +24,18 @@ class PayloadContractError(ValueError):
     """A payload assembled for the backend does not conform to its event."""
 
 
+def _is_object(data: object) -> TypeGuard[dict[str, Any]]:
+    """Whether decoded JSON is an object (its keys are strings)."""
+    return isinstance(data, dict)
+
+
 def json_object(data: object) -> dict[str, Any] | None:
     """Return a backend payload that is a JSON object, otherwise ``None``.
 
     Handlers stay total on malformed input: they answer a payload of another
     type, or one missing keys, with a structured error instead of raising.
     """
-    return cast("dict[str, Any]", data) if isinstance(data, dict) else None
+    return data if _is_object(data) else None
 
 
 def conform(

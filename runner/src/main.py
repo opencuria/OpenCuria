@@ -15,8 +15,19 @@ from typing import Annotated
 import structlog
 import typer
 from pydantic import ValidationError
+from typing_extensions import TypedDict
 
+from .application import RunnerApplication
 from .config import RunnerSettings
+from .runtime.qemu.runtime import QemuRuntime
+from .service import WorkspaceService
+
+
+class _Overrides(TypedDict, total=False):
+    """Settings given on the command line; they win over the environment."""
+
+    backend_url: str
+    api_token: str
 
 
 def _configure_logging(settings: RunnerSettings) -> None:
@@ -48,7 +59,7 @@ def _configure_logging(settings: RunnerSettings) -> None:
     )
 
 
-def _load_settings(**overrides: str) -> RunnerSettings:
+def _load_settings(overrides: _Overrides) -> RunnerSettings:
     """Return the settings with CLI *overrides*; exit with code 2 if invalid."""
     try:
         return RunnerSettings(**overrides)
@@ -85,12 +96,12 @@ def serve(
     ] = None,
 ) -> None:
     """Start the runner in daemon mode, connecting to the backend via WebSocket."""
-    overrides: dict[str, str] = {}
+    overrides: _Overrides = {}
     if backend_url:
         overrides["backend_url"] = backend_url
     if api_token:
         overrides["api_token"] = api_token
-    settings = _load_settings(**overrides)
+    settings = _load_settings(overrides)
 
     _configure_logging(settings)
     log = structlog.get_logger("runner")
@@ -100,10 +111,6 @@ def serve(
         sys.exit(1)
 
     async def _run() -> None:
-        from .application import RunnerApplication
-        from .runtime.qemu.runtime import QemuRuntime
-        from .service import WorkspaceService
-
         runtime = QemuRuntime(settings=settings)
         await runtime.prepare_host()
         service = WorkspaceService(runtime, settings)

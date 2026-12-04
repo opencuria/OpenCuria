@@ -78,10 +78,11 @@ def make_executor(socket, journal, reconciler=None, observer=None) -> OperationE
         journal,
         _HandlerCommands(dict(socket.handlers["/"])),
         socket.emit,
-        reconciler=reconciler,
         observer=observer,
         is_connected=lambda: getattr(socket, "connected", True),
     )
+    if reconciler is not None:
+        executor.reconciler = reconciler
     for event in COMMANDS:
         socket.on(event, partial(executor.execute, event))
     socket.on("operation:ack", executor.acknowledge)

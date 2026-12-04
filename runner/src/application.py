@@ -55,7 +55,6 @@ class RunnerApplication:
                 journal,
                 commands,
                 publisher,
-                reconciler=getattr(service, "publication_evidence", None),
                 observer=service,
                 is_connected=lambda: sio.connected,
             )
