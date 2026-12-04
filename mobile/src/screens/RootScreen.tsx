@@ -6,9 +6,12 @@ import { useTheme } from "../ui/theme";
 import { OfflineAppsButton } from "../apps/OfflineAppsButton";
 import { LoginScreen } from "./LoginScreen";
 import { MainScreen } from "./MainScreen";
+import type { NativeAuthSession } from "../platform/storage";
 import { useSession } from "../state/session/SessionContext";
 
-type RootView = "login" | "loading" | "error" | "main";
+type RootView =
+  | { view: "login" | "loading" | "main" }
+  | { view: "error"; session: NativeAuthSession };
 
 /** Which screen the session's state calls for. */
 function rootView({
@@ -20,16 +23,20 @@ function rootView({
   sessionExpired,
 }: ReturnType<typeof useSession>): RootView {
   // Signing in keeps the form, its input and its busy action on screen.
-  if (signingIn && !user) return "login";
-  if (booting && (!session || !user)) return "loading";
-  if (sessionExpired || !session) return "login";
-  if (error || !user) return "error";
-  return "main";
+  if (signingIn && !user) return { view: "login" };
+  if (booting && (!session || !user)) return { view: "loading" };
+  if (sessionExpired || !session) return { view: "login" };
+  if (error || !user) return { view: "error", session };
+  return { view: "main" };
 }
 
 /** The profile could not load: retry, open installed apps or sign out. */
-function SessionErrorScreen(): React.JSX.Element {
-  const { booting, session, client, error, retry, signOut } = useSession();
+function SessionErrorScreen({
+  session,
+}: {
+  session: NativeAuthSession;
+}): React.JSX.Element {
+  const { booting, client, error, retry, signOut } = useSession();
   const { theme } = useTheme();
   return (
     <View style={[styles.errorScreen, { backgroundColor: theme.background }]}>
@@ -64,9 +71,9 @@ function SessionErrorScreen(): React.JSX.Element {
 
 /** The screen at `/`: login, the session's loading or error state, or the main screen. */
 export function RootScreen(): React.JSX.Element {
-  const session = useSession();
+  const root = rootView(useSession());
   const { theme } = useTheme();
-  switch (rootView(session)) {
+  switch (root.view) {
     case "login":
       return <LoginScreen />;
     case "loading":
@@ -76,7 +83,7 @@ export function RootScreen(): React.JSX.Element {
         </View>
       );
     case "error":
-      return <SessionErrorScreen />;
+      return <SessionErrorScreen session={root.session} />;
     case "main":
       return <MainScreen />;
   }

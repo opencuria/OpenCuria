@@ -242,7 +242,7 @@ function LoginSheet({
   fieldsStyle,
 }: {
   form: LoginForm;
-  fieldsStyle: ReturnType<typeof useAnimatedStyle>;
+  fieldsStyle: ReturnType<typeof useLoginFeedback>["fieldsStyle"];
 }): React.JSX.Element {
   const { theme } = useTheme();
   const { error } = useSession();
