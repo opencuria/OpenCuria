@@ -9,6 +9,7 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 from src.application import RunnerApplication
+from src.operations.commands import CommandResult
 from src.operations.executor import COMMANDS, OperationExecutor
 from src.services.operation_journal import Journal
 
@@ -16,7 +17,7 @@ WORKSPACE = str(uuid.UUID(int=101))
 OPERATION = str(uuid.UUID(int=102))
 
 
-def command(operation_id: str = OPERATION, target: str = WORKSPACE) -> dict:
+def command(operation_id: str = OPERATION, target: str = WORKSPACE) -> dict[str, Any]:
     """Return the envelope the backend sends for one durable operation."""
     return {
         "operation_id": operation_id,
@@ -55,16 +56,21 @@ class Socket:
         self.handlers["/"][event] = handler
 
 
+class _HandlerCommands:
+    """Command port that runs the transport's registered handler per event."""
+
+    def __init__(self, handlers: dict[str, Any]) -> None:
+        self._handlers = handlers
+
+    async def execute(self, event: str, data: dict[str, Any]) -> CommandResult:
+        return await self._handlers[event](data)
+
+
 def make_executor(socket, journal, reconciler=None, observer=None) -> OperationExecutor:
     """Wire fake transport callbacks and typed handlers without modifying emit."""
-    handlers = dict(socket.handlers["/"])
-
-    async def execute(event, data):
-        return await handlers[event](data)
-
     executor = OperationExecutor(
         journal,
-        SimpleNamespace(execute=execute),
+        _HandlerCommands(dict(socket.handlers["/"])),
         socket.emit,
         reconciler=reconciler,
         observer=observer,

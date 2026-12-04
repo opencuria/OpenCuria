@@ -32,7 +32,7 @@ class ManagedProcessRuntime:
 
     def __init__(self):
         self.fail_close = False
-        self.gate = None
+        self.gate: asyncio.Event | None = None
         self.last_argv = None
         self.config_root = ISOLATED_AGENT_CONFIG_ROOT
 
@@ -54,6 +54,7 @@ class ManagedProcessRuntime:
             stderr=asyncio.subprocess.PIPE,
         )
         if launch.process_profile is not None:
+            assert process.stdin is not None
             process.stdin.write(
                 isolated_agent_env_preamble(
                     launch.env,

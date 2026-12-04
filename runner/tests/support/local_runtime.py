@@ -125,9 +125,12 @@ class LocalFileRuntime:
                 data += chunk
             return bytes(data)
 
+        stdout_pipe, stderr_pipe = process.stdout, process.stderr
+        assert stdout_pipe is not None
+        assert stderr_pipe is not None
         readers = [
-            asyncio.ensure_future(drain(process.stdout)),
-            asyncio.ensure_future(drain(process.stderr)),
+            asyncio.ensure_future(drain(stdout_pipe)),
+            asyncio.ensure_future(drain(stderr_pipe)),
         ]
         try:
             stdout, stderr = await asyncio.gather(*readers)
@@ -138,7 +141,7 @@ class LocalFileRuntime:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGKILL)
             # Discard what the killed group left in the pipes, then reap it.
-            await asyncio.gather(process.stdout.read(), process.stderr.read())
+            await asyncio.gather(stdout_pipe.read(), stderr_pipe.read())
             await process.wait()
             raise
         await process.wait()

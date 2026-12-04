@@ -7,6 +7,7 @@ import os
 import tempfile
 import unittest
 import uuid
+from typing import Any
 from unittest import mock
 from unittest.mock import AsyncMock
 
@@ -28,7 +29,7 @@ class FakeHarnessService:
     """Minimal fake WorkspaceService for harness handler tests."""
 
     def __init__(self) -> None:
-        self.exec_calls: list[dict] = []
+        self.exec_calls: list[dict[str, object]] = []
         self.list_calls: list[tuple[str, str]] = []
         self.find_calls: list[tuple[object, str, object]] = []
         self.read_calls: list[tuple[str, str, object]] = []
@@ -87,7 +88,7 @@ class FakeHarnessService:
     class _FakeDesktop:
         def __init__(self, outer: FakeHarnessService) -> None:
             self._outer = outer
-            self._desktop_sessions: dict = {}
+            self._desktop_sessions: dict[object, Any] = {}
             self.epoch = "fake-desktop-epoch"
 
         async def desktop_action(self, workspace_id, action, args=None):
@@ -106,8 +107,11 @@ class FakeHarnessService:
         def get_desktop_network_name(self, workspace_id):
             return f"opencuria-ws-{workspace_id}"
 
-    async def _desktop_action_impl(self, workspace_id, action, args=None):
+    async def _desktop_action_impl(
+        self, workspace_id, action, args: dict[str, Any] | None = None
+    ):
         self.desktop_action_calls.append((workspace_id, action, args))
+        args = args or {}
         if action == "binding":
             return {"ok": True, "display": ":1", "port": 6901}
         if action == "hold":
@@ -265,7 +269,9 @@ def harness_interface(service: FakeHarnessService) -> WebSocketInterface:
     return interface
 
 
-def harness_payload(workspace_id: uuid.UUID, request_id: str, **extra) -> dict:
+def harness_payload(
+    workspace_id: uuid.UUID, request_id: str, **extra: object
+) -> dict[str, object]:
     return {
         "workspace_id": str(workspace_id),
         "request_id": request_id,
