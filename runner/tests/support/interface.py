@@ -222,3 +222,11 @@ class FakeWorkspaceService:
         return bool(
             kwargs.get("env_vars") or kwargs.get("ssh_keys") or kwargs.get("files")
         )
+
+
+class ProxyEvents:
+    """Desktop proxy transport double: connection state and recorded emits."""
+
+    def __init__(self, *, connected: bool = True, emit: AsyncMock | None = None):
+        self.connected = connected
+        self.emit = emit or AsyncMock()

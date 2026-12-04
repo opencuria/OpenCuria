@@ -9,18 +9,22 @@ import tempfile
 import unittest
 import uuid
 from contextlib import asynccontextmanager
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from typing_extensions import override
 
 from src.config import RunnerSettings
 from src.interfaces.desktop_proxy import DesktopLookups, DesktopProxy, QemuDisplays
-from src.models import WorkspaceInfo
+from src.models import DesktopSession, WorkspaceInfo
+from src.runtime.base import GuestCommand
 from src.runtime.display_stream import DisplayStream, novnc_file
 from src.runtime.qemu.display import RFBClient, RFBError
+from src.runtime.qemu.guest_os import GuestOS, WindowsGuest
 from src.service import WorkspaceService
 from src.services.capture_fence import CaptureFence
+from tests.support.interface import ProxyEvents
+from tests.support.runtime import FakeRuntime
 
 
 class FakeQemuDisplay:
@@ -77,7 +81,9 @@ async def test_display_that_requires_authentication_is_refused() -> None:
 
 
 def test_pinned_novnc_files_are_served_by_path_only() -> None:
-    assert novnc_file("/vnc.html").startswith(b"<!DOCTYPE html>")
+    page = novnc_file("/vnc.html")
+    assert page is not None
+    assert page.startswith(b"<!DOCTYPE html>")
     assert novnc_file("/core/rfb.js")
     for path in (
         "/../vnc.html",
@@ -92,12 +98,12 @@ def test_pinned_novnc_files_are_served_by_path_only() -> None:
 
 
 async def test_proxy_forwards_viewer_bytes_to_the_qemu_display() -> None:
-    frames: asyncio.Queue = asyncio.Queue()
+    frames: asyncio.Queue[tuple[str, dict[str, str]]] = asyncio.Queue()
 
-    async def emit(event: str, payload: dict) -> None:
+    async def emit(event: str, payload: dict[str, str]) -> None:
         await frames.put((event, payload))
 
-    server_bytes = asyncio.Queue()
+    server_bytes: asyncio.Queue[bytes] = asyncio.Queue()
 
     async def serve(reader, writer):
         writer.write(b"RFB 003.008\n")
@@ -111,11 +117,11 @@ async def test_proxy_forwards_viewer_bytes_to_the_qemu_display() -> None:
     async def open_display(_):
         return DisplayStream(*await asyncio.open_connection("127.0.0.1", port))
 
-    events = SimpleNamespace(connected=True, emit=AsyncMock(side_effect=emit))
+    events = ProxyEvents(emit=AsyncMock(side_effect=emit))
     proxy = DesktopProxy(
         DesktopLookups(
             lambda _: pytest.fail("Windows desktops never dial the guest"),
-            lambda _: SimpleNamespace(generation=3),
+            lambda workspace_id: DesktopSession(workspace_id, "guest", generation=3),
         ),
         events,
         CaptureFence(),
@@ -128,7 +134,9 @@ async def test_proxy_forwards_viewer_bytes_to_the_qemu_display() -> None:
     try:
         page = await proxy.fetch_http(workspace, "/vnc.html")
         assert page["status"] == 200
-        assert base64.b64decode(page["body"]) == novnc_file("/vnc.html")
+        body = page["body"]
+        assert isinstance(body, str)
+        assert base64.b64decode(body) == novnc_file("/vnc.html")
         assert (await proxy.fetch_http(workspace, "/nope.js"))["status"] == 404
 
         assert await proxy.open_tunnel(workspace, "t1", ["binary"]) == {
@@ -152,7 +160,7 @@ async def test_proxy_forwards_viewer_bytes_to_the_qemu_display() -> None:
 async def test_guest_desktops_keep_their_upstream_and_files() -> None:
     proxy = DesktopProxy(
         DesktopLookups(lambda _: "10.0.0.5", lambda _: None),
-        SimpleNamespace(connected=False, emit=AsyncMock()),
+        ProxyEvents(connected=False),
         displays=QemuDisplays(
             kind=AsyncMock(return_value="guest"),
             open=AsyncMock(side_effect=AssertionError("no QEMU display")),
@@ -163,14 +171,21 @@ async def test_guest_desktops_keep_their_upstream_and_files() -> None:
     assert await proxy._display_stream(uuid.uuid4()) is None
 
 
-class _Runtime:
+class _Runtime(FakeRuntime):
     def __init__(self, server: FakeQemuDisplay | None):
-        self.exec_command_wait = AsyncMock(side_effect=AssertionError("no guest exec"))
+        self.guest_commands: list[GuestCommand] = []
         self.server = server
         self.display_sizes: list[tuple[int, int]] = []
         self.clipboard = "guest clipboard"
         self.clipboard_calls: list[tuple[str, str, bool]] = []
         self.clipboard_fails = False
+
+    @override
+    async def _run_command(
+        self, instance_id: str, command: GuestCommand
+    ) -> tuple[int, str]:
+        self.guest_commands.append(command)
+        raise AssertionError("no guest exec")
 
     async def desktop_kind(self, instance_id: str) -> str:
         return "qemu"
@@ -205,7 +220,8 @@ class WindowsDesktopSessionTests(unittest.IsolatedAsyncioTestCase):
         self.state_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.state_dir.cleanup)
         self.service = WorkspaceService(
-            self.runtime, RunnerSettings(state_dir=self.state_dir.name)
+            self.runtime,
+            RunnerSettings.model_validate({"state_dir": self.state_dir.name}),
         )
         self.service.configure_desktop_leases(self.state_dir.name, "windows-epoch")
         self.workspace_id = uuid.uuid4()
@@ -225,7 +241,7 @@ class WindowsDesktopSessionTests(unittest.IsolatedAsyncioTestCase):
             self.workspace_id, expected_session=session
         )
         assert self.desktop.get_desktop_session(self.workspace_id) is None
-        self.runtime.exec_command_wait.assert_not_awaited()
+        assert self.runtime.guest_commands == []
         assert await self.desktop.desktop_kind(self.workspace_id) == "qemu"
 
     async def test_unreachable_display_is_not_live(self):
@@ -250,7 +266,7 @@ class WindowsDesktopSessionTests(unittest.IsolatedAsyncioTestCase):
             ("read", "", False),
             ("copy", "", True),
         ]
-        self.runtime.exec_command_wait.assert_not_awaited()
+        assert self.runtime.guest_commands == []
 
     async def test_clipboard_failures_are_reported_without_details(self):
         self.runtime.clipboard_fails = True
@@ -303,8 +319,8 @@ async def test_session_task_requests_run_one_at_a_time() -> None:
             return 0, "0", ""
         return 0, '{"ok": true, "text": "", "error": ""}', ""
 
-    async def resolve_guest(instance_id):
-        return SimpleNamespace(desktop="qemu")
+    async def resolve_guest(instance_id: str) -> GuestOS:
+        return WindowsGuest()
 
     runtime.exec_with_input = exec_with_input
     runtime._resolve_guest = resolve_guest

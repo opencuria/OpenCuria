@@ -10,13 +10,14 @@ import shutil
 import tarfile
 import uuid
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from typing_extensions import override
 
 from src.config import RunnerSettings
 from src.operations.commands import LifecycleCommands
+from src.operations.evidence import WorkspaceEvidence
 from src.runtime.diagnostics import WINDOWS_MEDIA_UNAVAILABLE, OperationRejectedError
 from src.runtime.guest_paths import GUEST_TMP
 from src.runtime.qemu import windows_media
@@ -27,12 +28,14 @@ from src.runtime.qemu.windows_media import (
     render_autounattend,
     windows_edition,
 )
+from src.service import WorkspaceService
 from src.services.operation_journal import SECRET_FIELDS, Journal
 from src.services.windows_activation import (
     WindowsActivationService,
     _parse_result,
     validate_activation,
 )
+from tests.support.runtime import FakeRuntime, running, runtime_of
 
 
 def _media(tmp_path: Path, **settings: object) -> WindowsMedia:
@@ -247,25 +250,37 @@ def test_results_come_only_from_the_scripts_json_line() -> None:
     }
 
 
-class _Runtime:
+class _Runtime(FakeRuntime):
     def __init__(self, stdout: str = '{"status":"activated","code":""}') -> None:
         self.archives: list[tuple[str, bytes]] = []
         self.calls: list[tuple[list[str], bytes]] = []
         self.stdout = stdout
+        self.error: Exception | None = None
+        self.delay = 0.0
 
+    @override
     async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
         self.archives.append((path, data))
 
+    @override
     async def exec_with_input(
-        self, instance_id, command, data, workdir=None, *, max_output: int
-    ):
+        self,
+        instance_id: str,
+        command: list[str],
+        data: bytes,
+        workdir: str | None = None,
+        *,
+        max_output: int,
+    ) -> tuple[int, str, str]:
         self.calls.append((command, data))
+        await asyncio.sleep(self.delay)
+        if self.error is not None:
+            raise self.error
         return 0, self.stdout, ""
 
 
-def _service(runtime) -> WindowsActivationService:
-    info = SimpleNamespace(instance_id="guest")
-    return WindowsActivationService(lambda _: info, lambda _: runtime)
+def _service(runtime: _Runtime) -> WindowsActivationService:
+    return WindowsActivationService(running("guest"), runtime_of(runtime))
 
 
 async def test_product_key_travels_on_stdin_only() -> None:
@@ -303,16 +318,14 @@ async def test_failures_are_reported_never_raised(monkeypatch) -> None:
         "status": "failed",
         "code": "invalid_request",
     }
-    runtime.exec_with_input = AsyncMock(side_effect=OSError("ssh lost"))
+    runtime.error = OSError("ssh lost")
     assert await _service(runtime).activate(uuid.uuid4(), {"mode": "none"}) == {
         "status": "failed",
         "code": "runner_error",
     }
 
-    async def slow(*args, **kwargs):
-        await asyncio.sleep(10)
-
-    runtime.exec_with_input = slow
+    runtime.error = None
+    runtime.delay = 10
     monkeypatch.setattr("src.services.windows_activation.ACTIVATION_TIMEOUT", 0.01)
     assert await _service(runtime).activate(uuid.uuid4(), {"mode": "none"}) == {
         "status": "failed",
@@ -358,18 +371,20 @@ def test_journal_keeps_the_outcome_but_not_the_request(tmp_path) -> None:
         journal.close()
 
 
-async def test_lifecycle_results_carry_the_activation_outcome() -> None:
+async def test_lifecycle_results_carry_the_activation_outcome(tmp_path) -> None:
     workspace_id = uuid.uuid4()
-    activation = SimpleNamespace(
-        activate=AsyncMock(return_value={"status": "failed", "code": "0xC004F074"})
+    settings = RunnerSettings.model_validate({"state_dir": str(tmp_path)})
+    service = WorkspaceService(FakeRuntime(), settings)
+    activate = AsyncMock(return_value={"status": "failed", "code": "0xC004F074"})
+    create_workspace = AsyncMock(return_value=(workspace_id, False))
+    resume_workspace = AsyncMock(return_value=False)
+    service.windows_activation.activate = activate
+    service.lifecycle.create_workspace = create_workspace
+    service.lifecycle.resume_workspace = resume_workspace
+    journal = Journal(str(tmp_path), defer_recovery=True)
+    commands = LifecycleCommands(
+        service, WorkspaceEvidence(service, journal), AsyncMock()
     )
-    lifecycle = SimpleNamespace(
-        create_workspace=AsyncMock(return_value=(workspace_id, False)),
-        resume_workspace=AsyncMock(return_value=False),
-    )
-    service = SimpleNamespace(lifecycle=lifecycle, windows_activation=activation)
-    commands = LifecycleCommands.__new__(LifecycleCommands)
-    commands._service = service
 
     created = await commands.on_create_workspace(
         {
@@ -384,10 +399,13 @@ async def test_lifecycle_results_carry_the_activation_outcome() -> None:
         "status": "failed",
         "code": "0xC004F074",
     }
-    assert lifecycle.create_workspace.await_args.kwargs["guest_os"] == "windows"
+    create_workspace.assert_awaited_once()
+    assert create_workspace.await_args_list[0].kwargs["guest_os"] == "windows"
 
     resumed = await commands.on_resume_workspace(
         {"task_id": "t", "workspace_id": str(workspace_id)}
     )
     assert "windows_activation_result" not in resumed.data
-    activation.activate.assert_awaited_once()
+    activate.assert_awaited_once()
+    resume_workspace.assert_awaited_once()
+    journal.close()
