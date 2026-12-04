@@ -15,6 +15,7 @@ import {
   useEndPull,
   useEndPullState,
 } from "../EndPull";
+import { useContentStable } from "../../ui/useContentStable";
 import { useLatest } from "../../ui/useLatest";
 import { TranscriptReadyContext } from "../PromptFlight";
 import { chatImages, galleryFor, type MediaGallery } from "../chatGallery";
@@ -41,7 +42,6 @@ import {
   TranscriptList,
 } from "./TranscriptList";
 import {
-  useContentStable,
   useLatestHandler,
   useListReady,
   useOrderedMessages,

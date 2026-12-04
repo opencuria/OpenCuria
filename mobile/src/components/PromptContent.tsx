@@ -16,7 +16,7 @@ import type {
 import { workspaceRelativePath } from "@opencuria/chat-core/harnessMentions";
 import { resolveWorkspaceLinkPath } from "@opencuria/chat-core/workspaceFileRefs";
 import { NativeAction } from "../ui/controls";
-import { useTheme } from "../ui/theme";
+import { useTheme, type OpenCuriaTheme } from "../ui/theme";
 import { WorkspaceFileIcon } from "./WorkspaceFileIcon";
 import { galleryFor, type MediaGallery } from "./chatGallery";
 import { isSafeExternalUrl, type MarkdownMedia } from "./markdownMedia";
@@ -26,6 +26,7 @@ import {
   placeholderState,
   useWorkspaceMedia,
   type ChatMediaResolver,
+  type WorkspaceMediaState,
 } from "./useWorkspaceMedia";
 import type { PromptRun } from "./promptBlocks";
 import { shortFileName } from "./composer/composerDisplay";
@@ -59,35 +60,15 @@ export function PromptParagraph({
       {runs.map((run, index) =>
         run.kind === "mention" ? (
           <MentionChip
-            key={`mention:${index}`}
+            key={`mention:${String(index)}`}
             token={run.token}
             onOpenFile={onOpenFile}
           />
         ) : (
           <Text
-            key={`text:${index}`}
-            onPress={
-              run.href
-                ? () => {
-                    openLink(run.href!);
-                  }
-                : undefined
-            }
-            style={[
-              run.strong && styles.strong,
-              run.em && styles.em,
-              (run.strike || run.href) && {
-                textDecorationLine: run.strike
-                  ? run.href
-                    ? "underline line-through"
-                    : "line-through"
-                  : "underline",
-              },
-              run.code && [
-                styles.code,
-                { backgroundColor: theme.codeBackground },
-              ],
-            ]}
+            key={`text:${String(index)}`}
+            {...linkPress(run.href, openLink)}
+            style={runStyle(run, theme)}
           >
             {run.text}
           </Text>
@@ -95,6 +76,39 @@ export function PromptParagraph({
       )}
     </Text>
   );
+}
+
+type TextRun = Extract<PromptRun, { kind: "text" }>;
+
+/** A linked run opens its target when pressed. */
+function linkPress(
+  href: string | undefined,
+  open: (href: string) => void,
+): { onPress?: () => void } {
+  if (!href) return {};
+  return {
+    onPress: () => {
+      open(href);
+    },
+  };
+}
+
+/** Underline for links, strike-through for deletions, both when both. */
+function decoration(
+  run: TextRun,
+): "underline" | "line-through" | "underline line-through" | null {
+  if (run.strike) return run.href ? "underline line-through" : "line-through";
+  return run.href ? "underline" : null;
+}
+
+function runStyle(run: TextRun, theme: OpenCuriaTheme) {
+  const line = decoration(run);
+  return [
+    run.strong && styles.strong,
+    run.em && styles.em,
+    line && { textDecorationLine: line },
+    run.code && [styles.code, { backgroundColor: theme.codeBackground }],
+  ];
 }
 
 /** The webapp's mention badge: file icon and name, or the agent. */
@@ -150,6 +164,115 @@ function MentionChip({
   );
 }
 
+/** A thumbnail's file icon and name, while it cannot show the picture. */
+function ThumbnailName({
+  path,
+  label,
+}: {
+  path: string;
+  label: string;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <>
+      <WorkspaceFileIcon path={path} size={16} />
+      <Text
+        numberOfLines={1}
+        style={[styles.thumbnailLabel, { color: theme.mutedText }]}
+      >
+        {label}
+      </Text>
+    </>
+  );
+}
+
+interface ThumbnailProps {
+  path: string;
+  item: MarkdownMedia;
+  state: WorkspaceMediaState | undefined;
+  loading: boolean;
+  media: Pick<
+    ReturnType<typeof useWorkspaceMedia>,
+    "retry" | "request" | "reportDisplayError"
+  >;
+  onOpen: () => void;
+}
+
+/** One picture: shown, its preview to load, a retry or loading. */
+function PromptThumbnail({
+  path,
+  item,
+  state,
+  loading,
+  media,
+  onOpen,
+}: ThumbnailProps): React.JSX.Element {
+  const { theme } = useTheme();
+  const frame = [
+    styles.thumbnail,
+    { backgroundColor: theme.surfaceMuted, borderColor: theme.border },
+  ];
+  if (state?.status === "ready")
+    return (
+      <NativeAction
+        accessibilityRole="button"
+        accessibilityLabel={`Open image preview ${item.label}`}
+        onPress={onOpen}
+        style={frame}
+      >
+        <Image
+          source={{ uri: state.uri }}
+          contentFit="cover"
+          style={styles.thumbnailImage}
+          accessibilityLabel={item.label}
+          onError={() => {
+            media.reportDisplayError(path);
+          }}
+        />
+      </NativeAction>
+    );
+  const placeholder = placeholderState(state);
+  if (placeholder)
+    return (
+      <MediaPlaceholder
+        state={placeholder}
+        kind="image"
+        label={item.label}
+        fit="cover"
+        compact
+        onLoad={() => {
+          media.request(path);
+        }}
+        style={frame}
+      />
+    );
+  if (state?.status === "failed")
+    return (
+      <NativeAction
+        accessibilityRole="button"
+        accessibilityLabel={`Retry loading ${item.label}`}
+        onPress={() => {
+          media.retry(path);
+        }}
+        style={[frame, styles.thumbnailFallback]}
+      >
+        <ThumbnailName path={path} label={item.label} />
+      </NativeAction>
+    );
+  return (
+    <View
+      accessibilityLabel={`Loading ${item.label}`}
+      style={[frame, styles.thumbnailFallback]}
+    >
+      {loading ? (
+        <ActivityIndicator color={theme.subtleText} />
+      ) : (
+        <ThumbnailName path={path} label={item.label} />
+      )}
+    </View>
+  );
+}
+
 /**
  * Thumbnails of the pictures a prompt mentions, below its bubble as in the
  * webapp. A tap opens the chat's gallery.
@@ -167,19 +290,22 @@ export function PromptImages({
   mediaScopeKey?: string | number | undefined;
   testID?: string;
 }): React.JSX.Element {
-  const { theme } = useTheme();
   const scope = String(mediaScopeKey ?? "");
-  const items = useMemo<MarkdownMedia[]>(
+  const entries = useMemo(
     () =>
       images.map((image) => ({
-        kind: "image",
         path: image.path,
-        label: image.name,
+        item: {
+          kind: "image",
+          path: image.path,
+          label: image.name,
+        } satisfies MarkdownMedia,
       })),
     [images],
   );
+  const items = useMemo(() => entries.map((entry) => entry.item), [entries]);
   const paths = useMemo(() => images.map((image) => image.path), [images]);
-  const { media, retry, request, reportDisplayError } = useWorkspaceMedia({
+  const media = useWorkspaceMedia({
     paths,
     resolve: resolveMedia,
     scope,
@@ -189,93 +315,20 @@ export function PromptImages({
   const [gallery, setGallery] = useState<MediaGallery | null>(null);
   return (
     <View testID={testID} style={styles.images}>
-      {items.map((item) => {
-        const state = media[item.path!];
-        const frame = [
-          styles.thumbnail,
-          { backgroundColor: theme.surfaceMuted, borderColor: theme.border },
-        ];
-        if (state?.status === "ready")
-          return (
-            <NativeAction
-              key={item.path}
-              accessibilityRole="button"
-              accessibilityLabel={`Open image preview ${item.label}`}
-              onPress={() => {
-                if (openChatGallery) openChatGallery(item, items);
-                else setGallery(galleryFor(item, [], items));
-              }}
-              style={frame}
-            >
-              <Image
-                source={{ uri: state.uri }}
-                contentFit="cover"
-                style={styles.thumbnailImage}
-                accessibilityLabel={item.label}
-                onError={() => {
-                  reportDisplayError(item.path!);
-                }}
-              />
-            </NativeAction>
-          );
-        const placeholder = placeholderState(state);
-        if (placeholder)
-          return (
-            <MediaPlaceholder
-              key={item.path}
-              state={placeholder}
-              kind="image"
-              label={item.label}
-              fit="cover"
-              compact
-              onLoad={() => {
-                request(item.path!);
-              }}
-              style={frame}
-            />
-          );
-        if (state?.status === "failed")
-          return (
-            <NativeAction
-              key={item.path}
-              accessibilityRole="button"
-              accessibilityLabel={`Retry loading ${item.label}`}
-              onPress={() => {
-                retry(item.path!);
-              }}
-              style={[frame, styles.thumbnailFallback]}
-            >
-              <WorkspaceFileIcon path={item.path!} size={16} />
-              <Text
-                numberOfLines={1}
-                style={[styles.thumbnailLabel, { color: theme.mutedText }]}
-              >
-                {item.label}
-              </Text>
-            </NativeAction>
-          );
-        return (
-          <View
-            key={item.path}
-            accessibilityLabel={`Loading ${item.label}`}
-            style={[frame, styles.thumbnailFallback]}
-          >
-            {resolveMedia && mediaVisible ? (
-              <ActivityIndicator color={theme.subtleText} />
-            ) : (
-              <>
-                <WorkspaceFileIcon path={item.path!} size={16} />
-                <Text
-                  numberOfLines={1}
-                  style={[styles.thumbnailLabel, { color: theme.mutedText }]}
-                >
-                  {item.label}
-                </Text>
-              </>
-            )}
-          </View>
-        );
-      })}
+      {entries.map(({ path, item }) => (
+        <PromptThumbnail
+          key={path}
+          path={path}
+          item={item}
+          state={media.media[path]}
+          loading={Boolean(resolveMedia) && mediaVisible}
+          media={media}
+          onOpen={() => {
+            if (openChatGallery) openChatGallery(item, items);
+            else setGallery(galleryFor(item, [], items));
+          }}
+        />
+      ))}
       {gallery ? (
         <MediaViewer
           gallery={gallery}

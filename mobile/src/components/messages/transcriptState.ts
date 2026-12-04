@@ -41,17 +41,6 @@ export function useVisibleMessages() {
   return { visible, onViewableItemsChanged };
 }
 
-/**
- * The value of the latest render whose content (by its JSON) changed: hosts
- * pass a fresh clone per snapshot, but only new content should render again.
- */
-export function useContentStable<T>(value: T): T {
-  const key = JSON.stringify(value);
-  const [stable, setStable] = useState({ key, value });
-  if (stable.key !== key) setStable({ key, value });
-  return stable.key === key ? stable.value : value;
-}
-
 /** Live replies have no server position yet; the shared rule keeps them last. */
 export function useOrderedMessages(
   messages: HarnessMessage[],

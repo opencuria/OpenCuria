@@ -8,6 +8,7 @@ import {
   toolDisplayLabel,
 } from "@opencuria/chat-core/toolDisplay";
 
+import { nonEmpty } from "@opencuria/chat-core/text";
 import type { RenderPublishedApp } from "./ChatMessages.types";
 
 /**
@@ -21,8 +22,10 @@ export const PublishedAppContext = React.createContext<
 /** Message actions keep native touch targets; their glyphs align with the text. */
 export const ACTION_SIZE = Platform.OS === "ios" ? 44 : 36;
 export const ACTION_ICON = 17;
-/** A prompt bubble fills at most this share of its row. */
-export const USER_BUBBLE_SHARE = 0.82;
+/** A prompt bubble fills at most this much of its row. */
+const USER_BUBBLE_MAX_WIDTH = "82%";
+/** The same as a share, for widths computed from the measured row. */
+export const USER_BUBBLE_SHARE = Number.parseFloat(USER_BUBBLE_MAX_WIDTH) / 100;
 export const USER_BUBBLE_RADIUS = 24;
 /** How long the iOS context menu takes to close after an action. */
 export const MENU_DISMISS_MS = 350;
@@ -42,7 +45,8 @@ function formatData(value: Record<string, unknown>): string {
   try {
     return JSON.stringify(value, null, 2);
   } catch {
-    return String(value);
+    // Not JSON (a cycle or a BigInt): name what it holds.
+    return Object.keys(value).join(", ");
   }
 }
 /** Tool arguments for the detail panel, without the redundant tool id. */
@@ -54,42 +58,67 @@ export function toolInput(part: HarnessPart): string {
   const shown = Object.keys(args).length ? args : rest;
   return Object.keys(shown).length ? formatData(shown) : "";
 }
+
+interface StepLabel {
+  label: string;
+  note: string;
+}
+
+function textOf(value: unknown): string | undefined {
+  return typeof value === "string" ? nonEmpty(value) : undefined;
+}
+
+/** "+12 −3", the lines a patch added and removed. */
+function lineCounts(part: HarnessPart): string[] {
+  const additions = part.display?.additions ?? 0;
+  const deletions = part.display?.deletions ?? 0;
+  return [
+    additions ? `+${String(additions)}` : "",
+    deletions ? `−${String(deletions)}` : "",
+  ];
+}
+
+function patchStep(part: HarnessPart, failed: string): StepLabel {
+  const path =
+    textOf(part.display?.path) ?? textOf(part.meta?.["path"]) ?? part.title;
+  return {
+    label: path ? `Edited ${basename(path)}` : "Edited file",
+    note: [...lineCounts(part), failed].filter(Boolean).join(" "),
+  };
+}
+
+/** Detail-less timeline parts may name their tool only in the projection. */
+function toolStep(part: HarnessPart, failed: string): StepLabel {
+  const shownTool = part.display?.tool;
+  const named = part.tool || !shownTool ? part : { ...part, tool: shownTool };
+  return { label: toolDisplayLabel(named), note: failed };
+}
+
+const STEP_LABELS: Partial<
+  Record<HarnessPart["type"], (part: HarnessPart, failed: string) => StepLabel>
+> = {
+  patch: patchStep,
+  reasoning: (part) => ({
+    label: "Thought",
+    note: part.display?.summary ?? "",
+  }),
+  compaction: (part) => ({
+    label: nonEmpty(part.title) ?? "Context compacted",
+    note: "",
+  }),
+  tool: toolStep,
+};
+
 /** One-line label and quiet note for a step inside an activity run. */
-export function stepLabel(part: HarnessPart): { label: string; note: string } {
+export function stepLabel(part: HarnessPart): StepLabel {
   const failed = part.state === "error" ? "failed" : "";
-  if (part.type === "patch") {
-    const path = String(
-      part.display?.path || part.meta?.["path"] || part.title || "",
-    );
-    const additions = Number(part.display?.additions ?? 0);
-    const deletions = Number(part.display?.deletions ?? 0);
-    return {
-      label: path ? `Edited ${basename(path)}` : "Edited file",
-      note: [
-        additions ? `+${additions}` : "",
-        deletions ? `−${deletions}` : "",
-        failed,
-      ]
-        .filter(Boolean)
-        .join(" "),
-    };
-  }
-  if (part.type === "reasoning")
-    return { label: "Thought", note: String(part.display?.summary ?? "") };
-  if (part.type === "compaction")
-    return { label: part.title || "Context compacted", note: "" };
-  if (part.type === "tool") {
-    // Detail-less timeline parts may name their tool only in the projection.
-    const named =
-      part.tool || !part.display?.tool
-        ? part
-        : { ...part, tool: String(part.display.tool) };
-    return { label: toolDisplayLabel(named), note: failed };
-  }
-  return { label: part.title || part.type, note: failed };
+  const label = STEP_LABELS[part.type];
+  return label
+    ? label(part, failed)
+    : { label: nonEmpty(part.title) ?? part.type, note: failed };
 }
 function basename(path: string): string {
-  return path.replace(/\/+$/, "").split("/").pop() || path;
+  return nonEmpty(path.replace(/\/+$/, "").split("/").pop()) ?? path;
 }
 export function formatTime(value: string): string {
   const date = new Date(value);
@@ -100,10 +129,12 @@ export function formatTime(value: string): string {
   }).format(date);
 }
 export function blockKey(block: ActivityMessageBlock, index: number): string {
-  if (block.kind === "workedFor")
-    return `workedFor:${blockKey(block.blocks[0]!, index)}`;
+  if (block.kind === "workedFor") {
+    const first = block.blocks[0];
+    return `workedFor:${first ? blockKey(first, index) : String(index)}`;
+  }
   if (block.kind === "activity")
-    return `activity:${block.parts[0]?.id ?? index}`;
+    return `activity:${block.parts[0]?.id ?? String(index)}`;
   return `${block.kind}:${block.part.id}`;
 }
 
@@ -135,7 +166,7 @@ export const styles = StyleSheet.create({
   userFrame: { alignSelf: "flex-end", alignItems: "flex-end" },
   assistantFrame: { alignSelf: "flex-start", alignItems: "flex-start" },
   userBubble: {
-    maxWidth: `${USER_BUBBLE_SHARE * 100}%`,
+    maxWidth: USER_BUBBLE_MAX_WIDTH,
     minWidth: 48,
     borderRadius: USER_BUBBLE_RADIUS,
     paddingVertical: 13,
