@@ -5,8 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { visiblePrimaryAction } from "../ui/formStates";
 import { ModalPrimaryAction } from "../ui/ModalPrimaryAction.android";
 import { NativeForm } from "../ui/NativeForm.android";
-import { NativeToolbar } from "../ui/NativeToolbar.android";
-import { SearchField } from "../ui/SearchField.android";
+import { ScreenToolbar } from "../ui/ScreenToolbar.android";
 import { useTheme } from "../ui/theme";
 import { useSettingsNavigation } from "./SettingsContext";
 import type { SettingsPageProps } from "./SettingsPage.types";
@@ -50,27 +49,16 @@ export function SettingsPage({
         backgroundColor: theme.background,
       }}
     >
-      {/* The native toolbar parses colors with Color.parseColor: hex only. */}
-      <NativeToolbar
+      <ScreenToolbar
         title={title}
         subtitle=""
-        titleColor={theme.text}
-        subtitleColor={theme.mutedText}
-        surfaceColor={theme.background}
-        tintColor={theme.text}
         showClose
         navigationIcon={root ? "close" : "back"}
-        menuItems={(actions ?? []).map((action) => ({
-          id: action.id,
-          title: action.title,
-          enabled: !action.disabled,
-          checked: Boolean(action.selected),
-        }))}
         onClose={root ? navigation.close : navigation.pop}
-        onMenuAction={({ nativeEvent }) => onAction?.(nativeEvent.id)}
-        style={{ height: 56, width: "100%" }}
+        actions={actions}
+        onAction={onAction}
+        search={search}
       />
-      {search ? <SearchField search={search} /> : null}
       {/* Edge-to-edge screens do not resize for the keyboard by themselves. */}
       <ImeAvoidingView behavior="padding" automaticOffset style={{ flex: 1 }}>
         <View style={{ flex: 1, paddingBottom: insets.bottom }}>

@@ -2,8 +2,7 @@ import React from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ModalFrameProps } from "./ModalFrame.types";
-import { NativeToolbar } from "./NativeToolbar.android";
-import { SearchField } from "./SearchField.android";
+import { ScreenToolbar } from "./ScreenToolbar.android";
 import { useTheme } from "./theme";
 
 /**
@@ -31,26 +30,15 @@ export function ModalFrame({
         backgroundColor: theme.background,
       }}
     >
-      {/* The native toolbar parses colors with Color.parseColor: hex only. */}
-      <NativeToolbar
+      <ScreenToolbar
         title={title}
         subtitle={subtitle ?? ""}
-        titleColor={theme.text}
-        subtitleColor={theme.mutedText}
-        surfaceColor={theme.background}
-        tintColor={theme.text}
         showClose={Boolean(onClose)}
-        menuItems={(actions ?? []).map((action) => ({
-          id: action.id,
-          title: action.title,
-          enabled: !action.disabled,
-          checked: Boolean(action.selected),
-        }))}
         onClose={() => onClose?.()}
-        onMenuAction={({ nativeEvent }) => onAction?.(nativeEvent.id)}
-        style={{ height: 56, width: "100%" }}
+        actions={actions}
+        onAction={onAction}
+        search={search}
       />
-      {search ? <SearchField search={search} /> : null}
       {children}
     </View>
   );
