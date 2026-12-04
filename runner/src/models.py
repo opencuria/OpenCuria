@@ -46,7 +46,7 @@ class DesktopSession:
     display: str = ":1"
     port: int = 6901
     viewer_held: bool = False
-    computeruse_run_ids: set[str] = field(default_factory=set)
+    computeruse_run_ids: set[str] = field(default_factory=set[str])
     started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     generation: int = 0
     mcp_active: bool = False

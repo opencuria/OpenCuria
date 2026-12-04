@@ -13,12 +13,16 @@ import uuid
 from collections.abc import Callable
 from functools import wraps
 from pathlib import Path
-from typing import Any, ParamSpec, TypeVar
+from typing import Concatenate, ParamSpec, TypeAlias, TypeVar
 
 from src.runtime.diagnostics import CODES, INTERRUPTED, failure_code
+from src.runtime.json_values import JsonObject
 
 _P = ParamSpec("_P")
 _T = TypeVar("_T")
+
+#: One journal record: identity, terminal event and terminal result.
+OperationRecord: TypeAlias = tuple[JsonObject, "str | None", "JsonObject | None"]
 
 #: Payload fields that carry secrets or recipe contents. They are resolved anew
 #: at delivery and never written to the journal.
@@ -27,22 +31,48 @@ SECRET_FIELDS = frozenset(
 )
 
 
-def serialized(method: Callable[..., Any]) -> Callable[..., Any]:
+def serialized(
+    method: Callable[Concatenate[Journal, _P], _T],
+) -> Callable[Concatenate[Journal, _P], _T]:
     """Keep synchronous callers and the journal worker on one transaction owner."""
 
     @wraps(method)
-    def wrapped(self: Journal, *args: Any, **kwargs: Any) -> Any:
-        with self._mutex:
+    def wrapped(self: Journal, /, *args: _P.args, **kwargs: _P.kwargs) -> _T:
+        with self.mutex:
             return method(self, *args, **kwargs)
 
     return wrapped
+
+
+async def _wait_shielded(work: asyncio.Task[_T]) -> bool:
+    """Wait for *work* without cancelling it; return whether we were cancelled.
+
+    The worker's own failure ends the wait as well: the caller reads it from
+    the finished task.
+    """
+    try:
+        await asyncio.shield(work)
+    except asyncio.CancelledError:
+        return True
+    except BaseException:  # noqa: BLE001 -- drain worker before unlock
+        return False
+    return False
+
+
+def _running_identity(value: JsonObject) -> JsonObject:
+    """Return a runtime identity without the disk fields normal writes change."""
+    identity: JsonObject = json.loads(json.dumps(value))
+    for disk in identity.get("metadata", {}).get("disks", []):
+        for key in ("size", "mtime_ns", "ctime_ns"):
+            disk.pop(key, None)
+    return identity
 
 
 class Journal:
     """SQLite FULL sync; acknowledged tombstones are retained indefinitely."""
 
     def __init__(self, state_dir: str, *, defer_recovery: bool = False) -> None:
-        self._mutex = threading.RLock()
+        self.mutex = threading.RLock()
         self._io_lock = asyncio.Lock()
         path = Path(state_dir).expanduser()
         path.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -82,12 +112,7 @@ class Journal:
             work = asyncio.create_task(asyncio.to_thread(method, *args, **kwargs))
             cancelled = False
             while not work.done():
-                try:
-                    await asyncio.shield(work)
-                except asyncio.CancelledError:
-                    cancelled = True
-                except BaseException:  # noqa: BLE001 -- drain worker before unlock
-                    break
+                cancelled = await _wait_shielded(work) or cancelled
             if cancelled:
                 # Consume a worker exception but preserve cancellation authority.
                 if not work.cancelled():
@@ -96,7 +121,7 @@ class Journal:
             return work.result()
 
     @serialized
-    def lookup(self, op_id: str | None) -> tuple[dict, str | None, dict | None] | None:
+    def lookup(self, op_id: str | None) -> OperationRecord | None:
         """Read a complete operation record under the transaction mutex."""
         row = self.db.execute(
             "SELECT identity,event,result FROM operations WHERE id=?", (op_id,)
@@ -106,7 +131,7 @@ class Journal:
         return json.loads(row[0]), row[1], json.loads(row[2]) if row[2] else None
 
     @serialized
-    def seal(self, identity: dict) -> None:
+    def seal(self, identity: JsonObject) -> None:
         """Permanently reject delayed execution of an inspected missing identity."""
         with self.db:
             self.db.execute(
@@ -133,7 +158,7 @@ class Journal:
             )
 
     @serialized
-    def unfinished(self) -> list[tuple[str, dict]]:
+    def unfinished(self) -> list[tuple[str, JsonObject]]:
         """Read identities only; no execution recipes or credentials are persisted."""
         return [
             (op, json.loads(identity))
@@ -196,7 +221,7 @@ class Journal:
         self._lock_file.close()
 
     @serialized
-    def begin(self, event: str, data: dict) -> bool:
+    def begin(self, event: str, data: JsonObject) -> bool:
         """Reserve identity before any runtime effect; reject payload collisions."""
         identity = {
             k: data[k]
@@ -247,7 +272,7 @@ class Journal:
         return True
 
     @serialized
-    def finish(self, op_id: str, event: str, data: dict) -> None:
+    def finish(self, op_id: str, event: str, data: JsonObject) -> None:
         """Persist terminal evidence before emitting, with sanitized errors.
 
         Raw messages may contain paths or secrets: only a generic text and a
@@ -282,7 +307,9 @@ class Journal:
             )
 
     @serialized
-    def checkpoint(self, workspace_id: str, incarnation: dict, proof: dict) -> None:
+    def checkpoint(
+        self, workspace_id: str, incarnation: JsonObject, proof: JsonObject
+    ) -> None:
         """Persist only runtime identity and scrub/readiness evidence, never secrets."""
         with self.db:
             self.db.execute(
@@ -308,32 +335,25 @@ class Journal:
             self.invalidate_checkpoint(workspace_id)
 
     @serialized
-    def proof(self, workspace_id: str, incarnation: dict) -> dict | None:
+    def proof(self, workspace_id: str, incarnation: JsonObject) -> JsonObject | None:
         """Trust a checkpoint only for an exact unchanged runtime incarnation."""
         row = self.db.execute(
             "SELECT incarnation,proof FROM checkpoints WHERE workspace_id=?",
             (workspace_id,),
         ).fetchone()
-        if row:
-            saved, proof = json.loads(row[0]), json.loads(row[1])
-            # Running readiness is identity-bound: normal writes are expected.
-            if proof.get("state") == "running" and proof.get("initialized"):
-
-                def identity(value):
-                    value = json.loads(json.dumps(value))
-                    for disk in value.get("metadata", {}).get("disks", []):
-                        for key in ("size", "mtime_ns", "ctime_ns"):
-                            disk.pop(key, None)
-                    return value
-
-                if identity(saved) == identity(incarnation):
-                    return proof
-            elif saved == incarnation:
-                return proof
-        return None
+        if row is None:
+            return None
+        saved: JsonObject = json.loads(row[0])
+        proof: JsonObject = json.loads(row[1])
+        # Running readiness is identity-bound: normal writes are expected.
+        if proof.get("state") == "running" and proof.get("initialized"):
+            matches = _running_identity(saved) == _running_identity(incarnation)
+        else:
+            matches = saved == incarnation
+        return proof if matches else None
 
     @serialized
-    def pending(self, op_id: str | None = None) -> list:
+    def pending(self, op_id: str | None = None) -> list[tuple[str, JsonObject]]:
         """Read terminal replay records, optionally including acknowledged result."""
         sql = "SELECT event,result FROM operations WHERE result IS NOT NULL"
         sql += " AND id=?" if op_id else " AND ack=0"
@@ -343,7 +363,7 @@ class Journal:
         ]
 
     @serialized
-    def acknowledge(self, data: dict) -> None:
+    def acknowledge(self, data: JsonObject) -> None:
         """ACK requires the same attempt/target, not merely an operation UUID."""
         row = self.db.execute(
             "SELECT identity FROM operations WHERE id=?", (data.get("operation_id"),)

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -124,7 +124,7 @@ class WorkspaceRegistry:
         )
 
     @asynccontextmanager
-    async def lifecycle(self, workspace_id: uuid.UUID) -> AsyncIterator[None]:
+    async def lifecycle(self, workspace_id: uuid.UUID) -> AsyncGenerator[None, None]:
         """Serialize one resource, not heartbeats or unrelated workspaces.
 
         Epochs fence inventory which started before/during an awaited operation.
@@ -141,7 +141,9 @@ class WorkspaceRegistry:
                 self._epochs[workspace_id] += 1
 
     @asynccontextmanager
-    async def live_boundary(self, workspace_id: uuid.UUID) -> AsyncIterator[None]:
+    async def live_boundary(
+        self, workspace_id: uuid.UUID
+    ) -> AsyncGenerator[None, None]:
         """Admit live work after pending lifecycle effects, rejecting stale waits.
 
         Share the lifecycle mutex only for admission, not the runtime operation:

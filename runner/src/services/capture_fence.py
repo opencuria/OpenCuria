@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
@@ -38,7 +38,7 @@ class CaptureFence:
     @asynccontextmanager
     async def interaction(
         self, workspace_id: uuid.UUID, *, coordinated: bool = False
-    ) -> AsyncIterator[None]:
+    ) -> AsyncGenerator[None, None]:
         """Admit after the lifecycle boundary, rejecting stale queued work.
 
         Coordinated callers already own the registry lock. Nested calls reuse
@@ -79,7 +79,7 @@ class CaptureFence:
                 raise RuntimeError("Workspace lifecycle changed while waiting")
 
     @asynccontextmanager
-    async def capture(self, workspace_id: uuid.UUID) -> AsyncIterator[None]:
+    async def capture(self, workspace_id: uuid.UUID) -> AsyncGenerator[None, None]:
         """Hold capture admission until exit, releasing on errors/cancellation.
 
         The caller must acquire the existing lifecycle context before draining,

@@ -8,7 +8,7 @@ provided ``store_workspace`` callback.
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -95,7 +95,9 @@ class ImageManager:
         )
 
     @asynccontextmanager
-    async def _capture_context(self, workspace_id: uuid.UUID) -> AsyncIterator[None]:
+    async def _capture_context(
+        self, workspace_id: uuid.UUID
+    ) -> AsyncGenerator[None, None]:
         fence = self.capture_fence
         if fence is None:
             if self.lifecycle_context is None:
