@@ -1,17 +1,14 @@
 import React from "react";
-import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
-import { GlassView, isGlassEffectAPIAvailable } from "expo-glass-effect";
-import { AdaptiveInkScope } from "./ink";
+import { StyleSheet, type StyleProp, type ViewStyle } from "react-native";
+import { GLASS_AVAILABLE, GlassSurface } from "./GlassSurface";
 import { useTheme } from "./theme";
-
-const GLASS = isGlassEffectAPIAvailable();
 
 /**
  * Glass cannot sample glass beneath it, so with liquid glass the sheet stack
  * floats above the composer as its own card. Opaque sheets run under the
  * composer's top edge instead.
  */
-export const composerSheetsFloat = GLASS;
+export const composerSheetsFloat = GLASS_AVAILABLE;
 
 /**
  * Interactive liquid glass, as on system bars: it reacts to touches and
@@ -24,27 +21,19 @@ export function ComposerSurface({
   children,
 }: React.PropsWithChildren): React.JSX.Element {
   const { theme } = useTheme();
-  if (GLASS)
-    return (
-      <GlassView
-        isInteractive
-        glassEffectStyle="regular"
-        colorScheme={theme.scheme}
-        style={styles.surface}
-      >
-        <AdaptiveInkScope>{children}</AdaptiveInkScope>
-      </GlassView>
-    );
   return (
-    <View
-      style={[
+    <GlassSurface
+      interactive
+      adaptiveInk
+      glassStyle={styles.surface}
+      opaqueStyle={[
         styles.surface,
         styles.opaque,
         { backgroundColor: theme.surfaceMuted },
       ]}
     >
       {children}
-    </View>
+    </GlassSurface>
   );
 }
 
@@ -60,27 +49,18 @@ export function ComposerSheetSurface({
   style?: StyleProp<ViewStyle>;
 }>): React.JSX.Element {
   const { theme } = useTheme();
-  if (GLASS)
-    return (
-      <GlassView
-        isInteractive
-        glassEffectStyle="regular"
-        colorScheme={theme.scheme}
-        style={[styles.card, style]}
-      >
-        {children}
-      </GlassView>
-    );
   return (
-    <View
-      style={[
+    <GlassSurface
+      interactive
+      glassStyle={[styles.card, style]}
+      opaqueStyle={[
         styles.sheet,
         { backgroundColor: theme.raised, borderColor: theme.border },
         style,
       ]}
     >
       {children}
-    </View>
+    </GlassSurface>
   );
 }
 
@@ -91,17 +71,10 @@ export function ComposerSheetPeek({
   style?: StyleProp<ViewStyle>;
 }): React.JSX.Element {
   const { theme } = useTheme();
-  if (GLASS)
-    return (
-      <GlassView
-        glassEffectStyle="regular"
-        colorScheme={theme.scheme}
-        style={[styles.peek, style]}
-      />
-    );
   return (
-    <View
-      style={[
+    <GlassSurface
+      glassStyle={[styles.peek, style]}
+      opaqueStyle={[
         styles.peek,
         styles.peekOpaque,
         { backgroundColor: theme.surfaceMuted, borderColor: theme.border },

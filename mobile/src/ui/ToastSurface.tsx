@@ -1,10 +1,7 @@
 import React from "react";
-import { StyleSheet, View } from "react-native";
-import { GlassView, isGlassEffectAPIAvailable } from "expo-glass-effect";
-import { AdaptiveInkScope } from "./ink";
+import { StyleSheet } from "react-native";
+import { GlassSurface } from "./GlassSurface";
 import { useTheme } from "./theme";
-
-const GLASS = isGlassEffectAPIAvailable();
 
 /**
  * Liquid glass, like a system notification on iOS 26, with adaptive ink;
@@ -14,26 +11,18 @@ export function ToastSurface({
   children,
 }: React.PropsWithChildren): React.JSX.Element {
   const { theme } = useTheme();
-  if (GLASS)
-    return (
-      <GlassView
-        glassEffectStyle="regular"
-        colorScheme={theme.scheme}
-        style={styles.surface}
-      >
-        <AdaptiveInkScope>{children}</AdaptiveInkScope>
-      </GlassView>
-    );
   return (
-    <View
-      style={[
+    <GlassSurface
+      adaptiveInk
+      glassStyle={styles.surface}
+      opaqueStyle={[
         styles.surface,
         styles.raised,
         { backgroundColor: theme.raised, borderColor: theme.border },
       ]}
     >
       {children}
-    </View>
+    </GlassSurface>
   );
 }
 
