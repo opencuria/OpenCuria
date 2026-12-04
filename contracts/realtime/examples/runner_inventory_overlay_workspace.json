@@ -1,0 +1,187 @@
+{
+  "description": "runner:inventory of a QEMU runner holding one published qcow2 image, a stopped workspace whose disk is a qcow2 overlay of that image, and the workspace's cloud-init seed. Recorded from the real runner (qemu-img creates and inspects the disks, libvirt is mocked): runner/tests/qemu/test_inventory_example.py holds the runner's payload to it, the backend's storage and deletion policy tests consume it. Matching: a string is a template whose {placeholder}s bind once per payload; an integer is a measured value whose type is fixed; every other value is exact.",
+  "schema": "runner",
+  "event": "runner:inventory",
+  "placeholders": {
+    "storage_root": {
+      "description": "Directory holding the runner's disks/ and snapshots/ storage roots.",
+      "sample": "/var/lib/opencuria/qemu"
+    },
+    "workspace_id": {
+      "description": "The workspace's backend id.",
+      "sample": "3f6c1d2e-8a4b-4c7d-9e0f-1a2b3c4d5e6f"
+    },
+    "image_instance_id": {
+      "description": "The published image version's backend id.",
+      "sample": "7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e"
+    },
+    "operation_id": {
+      "description": "Backend task id of the operation that published the image.",
+      "sample": "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f"
+    },
+    "domain_uuid": {
+      "description": "libvirt UUID of the workspace domain.",
+      "sample": "0e1f2a3b-4c5d-4e6f-8a7b-9c0d1e2f3a4b"
+    },
+    "filesystem_id": {
+      "description": "Device number of the filesystem holding the storage roots.",
+      "sample": "64769"
+    },
+    "overlay_inode": {
+      "description": "Inode of the workspace's overlay disk.",
+      "sample": "3938611"
+    },
+    "seed_inode": {
+      "description": "Inode of the workspace's cloud-init seed.",
+      "sample": "3938612"
+    },
+    "image_inode": {
+      "description": "Inode of the published image.",
+      "sample": "3938614"
+    },
+    "image_sha256": {
+      "description": "SHA-256 of the published image file.",
+      "sample": "ef9e6e7ed2651bf83c7d81d839bb62ba52fd77c80e6224667e30d3e1747d85e5"
+    },
+    "collected_at": {
+      "description": "ISO 8601 time the scan finished.",
+      "sample": "2026-12-04T21:05:08.856657+00:00"
+    },
+    "inventory_epoch": {
+      "description": "Identity of the runner process's inventory scans.",
+      "sample": "5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d"
+    }
+  },
+  "payload": {
+    "schema_version": 1,
+    "complete": true,
+    "runtimes": [
+      {
+        "complete": true,
+        "collected_at": "{collected_at}",
+        "resources": [
+          {
+            "resource_id": "domain:opencuria-workspace-{workspace_id}",
+            "kind": "workspace",
+            "managed": true,
+            "aliases": [],
+            "dependencies": [
+              "{storage_root}/disks/{workspace_id}.qcow2",
+              "{storage_root}/disks/{workspace_id}-cloud-init.iso"
+            ],
+            "state": "exited",
+            "allocated_bytes": null,
+            "logical_bytes": null,
+            "virtual_bytes": null,
+            "shared_bytes": null,
+            "reclaimable_bytes": null,
+            "provenance": "inspection",
+            "metadata": {
+              "workspace_id": "{workspace_id}",
+              "domain_uuid": "{domain_uuid}",
+              "disks": [
+                {
+                  "path": "{storage_root}/disks/{workspace_id}.qcow2",
+                  "device": 64769,
+                  "inode": 3938611
+                },
+                {
+                  "path": "{storage_root}/disks/{workspace_id}-cloud-init.iso",
+                  "device": 64769,
+                  "inode": 3938612
+                }
+              ]
+            }
+          },
+          {
+            "resource_id": "{storage_root}/disks/{workspace_id}-cloud-init.iso",
+            "kind": "disk",
+            "managed": true,
+            "aliases": [
+              "{storage_root}/disks/{workspace_id}-cloud-init.iso"
+            ],
+            "dependencies": [],
+            "state": "observed",
+            "allocated_bytes": 4096,
+            "logical_bytes": 2063,
+            "virtual_bytes": 2560,
+            "shared_bytes": null,
+            "reclaimable_bytes": null,
+            "provenance": "inspection",
+            "metadata": {
+              "filesystem_id": "{filesystem_id}",
+              "file_identity": "{filesystem_id}:{seed_inode}",
+              "workspace_id": "{workspace_id}",
+              "role": "cloud_init"
+            }
+          },
+          {
+            "resource_id": "{storage_root}/disks/{workspace_id}.qcow2",
+            "kind": "disk",
+            "managed": true,
+            "aliases": [
+              "{storage_root}/disks/{workspace_id}.qcow2"
+            ],
+            "dependencies": [
+              "{storage_root}/snapshots/published.qcow2"
+            ],
+            "state": "observed",
+            "allocated_bytes": 200704,
+            "logical_bytes": 196616,
+            "virtual_bytes": 8388608,
+            "shared_bytes": null,
+            "reclaimable_bytes": null,
+            "provenance": "inspection",
+            "metadata": {
+              "filesystem_id": "{filesystem_id}",
+              "file_identity": "{filesystem_id}:{overlay_inode}",
+              "workspace_id": "{workspace_id}"
+            }
+          },
+          {
+            "resource_id": "{storage_root}/snapshots/published.qcow2",
+            "kind": "image",
+            "managed": true,
+            "aliases": [
+              "{storage_root}/snapshots/published.qcow2"
+            ],
+            "dependencies": [],
+            "state": "ready",
+            "allocated_bytes": 200704,
+            "logical_bytes": 196616,
+            "virtual_bytes": 8388608,
+            "shared_bytes": null,
+            "reclaimable_bytes": null,
+            "provenance": "inspection",
+            "metadata": {
+              "image_instance_id": "{image_instance_id}",
+              "operation_id": "{operation_id}",
+              "sha256": "{image_sha256}",
+              "version": 1,
+              "image_path": "{storage_root}/snapshots/published.qcow2",
+              "size_bytes": 196616,
+              "self_contained": true,
+              "virtual_size_bytes": 8388608,
+              "min_disk_size_gb": 1,
+              "filesystem_id": "{filesystem_id}",
+              "file_identity": "{filesystem_id}:{image_inode}"
+            }
+          }
+        ],
+        "errors": [],
+        "filesystems": [
+          {
+            "filesystem_id": "{filesystem_id}",
+            "path": "{storage_root}/disks",
+            "capacity_bytes": 107374182400,
+            "available_bytes": 53687091200,
+            "used_bytes": 53687091200
+          }
+        ],
+        "foreign_resource_count": 0
+      }
+    ],
+    "inventory_epoch": "{inventory_epoch}",
+    "inventory_sequence": 1
+  }
+}
