@@ -86,6 +86,8 @@ ignore = [
 "push-proxy/push_proxy/providers.py" = ["TID251"]
 # logging.getLogger: logging setup quiets third-party stdlib loggers.
 "push-proxy/push_proxy/__main__.py" = ["TID251"]
+# urllib.request: the runner's HTTPS downloads of pinned images and installers.
+"runner/src/runtime/qemu/downloads.py" = ["TID251"]
 # libvirt: the QEMU runtime modules that talk to libvirt.
 "runner/src/runtime/qemu/builds.py" = ["TID251"]
 "runner/src/runtime/qemu/display.py" = ["TID251"]

@@ -15,8 +15,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
-import urllib.request
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +24,8 @@ import structlog
 
 from src.runtime.diagnostics import WINDOWS_MEDIA_UNAVAILABLE, OperationRejectedError
 
+from .downloads import download
+from .host_commands import run_host_program
 from .storage import FILE_MODE, ensure_directory, sha256_digest
 
 if TYPE_CHECKING:
@@ -243,11 +243,8 @@ class WindowsMedia:
     ) -> None:
         temp = target.with_name(target.name + f".{uuid.uuid4().hex}.tmp")
         try:
-            with (
-                urllib.request.urlopen(url, timeout=300) as response,
-                temp.open("wb") as out,
-            ):
-                shutil.copyfileobj(response, out, length=4 * 1024 * 1024)
+            with temp.open("wb") as out:
+                download(url, out, timeout=300)
             self._verify(temp, size=size, sha256=sha256)
             temp.chmod(FILE_MODE)
             os.replace(temp, target)
@@ -377,7 +374,7 @@ class WindowsMedia:
             tool = shutil.which("genisoimage") or shutil.which("mkisofs")
             if tool is None:
                 raise RuntimeError("Neither genisoimage nor mkisofs found")
-            subprocess.run(
+            run_host_program(
                 [
                     tool,
                     "-quiet",
@@ -390,8 +387,6 @@ class WindowsMedia:
                     "-rock",
                     str(stage),
                 ],
-                check=True,
-                capture_output=True,
                 timeout=600,
             )
             target.chmod(FILE_MODE)

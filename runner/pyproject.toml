@@ -211,7 +211,7 @@ layers = [
   "disks | network",
   "host",
   "host_input_guard | windows_media",
-  "guest_os | network_filter | storage",
+  "downloads | guest_os | host_commands | network_filter | storage",
 ]
 
 [[tool.importlinter.contracts]]

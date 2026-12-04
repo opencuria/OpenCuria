@@ -242,21 +242,18 @@ def test_cloud_cache_publication_preserves_concurrently_published_inode(
 
     r = make_runtime(tmp_path)
     target = tmp_path / "images" / "ubuntu-24.04-server-cloudimg-amd64.img"
-    response = MagicMock()
-    response.__enter__.return_value = response
-    response.read.side_effect = [b"downloaded-image", b""]
     winner = []
 
-    def publish_during_download(*args, **kwargs):
+    def publish_during_download(url, destination, *, timeout):
         target.write_bytes(b"another-validated-downloader")
         winner.append(target.stat().st_ino)
-        return response
+        destination.write(b"downloaded-image")
 
-    monkeypatch.setattr(disks.urllib.request, "urlopen", publish_during_download)
+    monkeypatch.setattr(disks, "download", publish_during_download)
     monkeypatch.setattr(
-        disks.subprocess,
-        "run",
-        MagicMock(return_value=SimpleNamespace(stdout=b'{"format":"qcow2"}')),
+        disks,
+        "run_host_program",
+        MagicMock(return_value=SimpleNamespace(stdout='{"format":"qcow2"}')),
     )
     assert r._ensure_ubuntu_cloud_image("24.04") == target
     assert target.stat().st_ino == winner[0]

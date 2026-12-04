@@ -7,8 +7,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
-import urllib.request
 import uuid
 from pathlib import Path
 
@@ -22,8 +20,10 @@ from src.runtime.diagnostics import (
     OperationRejectedError,
 )
 
+from .downloads import download
 from .guest_os import LINUX, GuestOS, SeedSpec, guest_for
 from .host import QemuHost
+from .host_commands import host_program, run_host_program
 from .storage import FILE_MODE, IMAGE_FILE_MODE
 
 logger = structlog.get_logger(__name__)
@@ -147,10 +147,8 @@ class QemuDisks(QemuHost):
         def validate(path: Path) -> None:
             if path.is_symlink():
                 raise RuntimeError("Symlink cloud image refused")
-            proc = subprocess.run(
-                ["qemu-img", "info", "--output=json", str(path)],
-                capture_output=True,
-                check=True,
+            proc = run_host_program(
+                [host_program("qemu-img"), "info", "--output=json", str(path)],
                 timeout=60,
             )
             info = json.loads(proc.stdout)
@@ -170,13 +168,8 @@ class QemuDisks(QemuHost):
         )
         tmp_target = target.with_suffix(f"{target.suffix}.{uuid.uuid4().hex}.tmp")
         try:
-            with urllib.request.urlopen(url, timeout=300) as response:
-                with tmp_target.open("wb") as f:
-                    while True:
-                        chunk = response.read(1024 * 1024)
-                        if not chunk:
-                            break
-                        f.write(chunk)
+            with tmp_target.open("wb") as f:
+                download(url, f, timeout=300)
             validate(tmp_target)
             tmp_target.chmod(IMAGE_FILE_MODE)
             with tmp_target.open("rb") as downloaded:

@@ -440,5 +440,6 @@ def guest_main() -> None:
 if __name__ == "__main__":
     try:
         guest_main()
-    except Exception:  # noqa: BLE001 -- guest failure output must be sanitized
-        sys.exit(4)  # Never expose guest output, paths or environment on failure.
+    except Exception as exc:
+        # Exit status only: never expose guest output, paths or environment.
+        raise SystemExit(4) from exc

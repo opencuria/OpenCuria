@@ -10,7 +10,11 @@ from typing import Any
 import structlog
 
 from src.generated import realtime_runner as protocol
-from src.interfaces.file_transfers import UploadTarget, emit_chunked_read
+from src.interfaces.file_transfers import (
+    UploadChunk,
+    UploadTarget,
+    emit_chunked_read,
+)
 from src.realtime import conform, json_object
 from src.services.files import FILE_UPLOAD_MAX_SIZE, FileManager
 
@@ -160,11 +164,13 @@ class FileHandlers(Connection):
             self._uploads.append(
                 _HARNESS_WRITE,
                 echo.request_id,
-                workspace_id=str(workspace_id),
-                path=echo.path,
-                index=data.get("index", -1),
-                total_chunks=data.get("total_chunks", -1),
-                content=data.get("content", ""),
+                UploadChunk(
+                    workspace_id=str(workspace_id),
+                    path=echo.path,
+                    index=data.get("index", -1),
+                    total_chunks=data.get("total_chunks", -1),
+                    content=data.get("content", ""),
+                ),
             )
         except Exception as exc:
             await self._abort_write(echo, exc)

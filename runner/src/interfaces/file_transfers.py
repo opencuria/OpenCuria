@@ -95,13 +95,24 @@ class UploadTarget:
     mode: int = 0o644
 
 
+@dataclass(frozen=True)
+class UploadChunk:
+    """One announced chunk of an upload, as the backend sent it (unvalidated)."""
+
+    workspace_id: str
+    path: str
+    index: object
+    total_chunks: object
+    content: object
+
+
 @dataclass
 class _PendingUpload:
     target: UploadTarget
     total_chunks: int
     max_size: int
     created_at: float
-    chunks: dict[int, str] = field(default_factory=dict)
+    chunks: dict[int, str] = field(default_factory=dict[int, str])
     buffered_chars: int = 0
 
 
@@ -156,37 +167,14 @@ class UploadTransfers:
             created_at=time.monotonic(),
         )
 
-    def append(
-        self,
-        kind: UploadKind,
-        request_id: str,
-        *,
-        workspace_id: str,
-        path: str,
-        index: object,
-        total_chunks: object,
-        content: object,
-    ) -> None:
+    def append(self, kind: UploadKind, request_id: str, chunk: UploadChunk) -> None:
         """Validate and buffer one chunk; callers discard on protocol errors."""
         upload = self._uploads.get((kind, request_id))
         if upload is None:
             raise ValueError("unknown upload transfer")
-        if upload.target.workspace_id != workspace_id:
-            raise ValueError("workspace mismatch for upload")
-        if upload.target.path != path:
-            raise ValueError("path mismatch for upload")
-        try:
-            index_n = _as_int(index)
-            total_n = _as_int(total_chunks)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("invalid chunk index/total") from exc
-        if total_n != upload.total_chunks:
-            raise ValueError("total_chunks mismatch for upload")
-        if index_n < 0 or index_n >= total_n:
-            raise ValueError("chunk index out of range")
-        if index_n in upload.chunks:
-            raise ValueError(f"duplicate chunk {index_n}")
-        clean = normalize_base64(str(content or ""))
+        self._check_target(upload, chunk.workspace_id, chunk.path, label="upload")
+        index_n = self._chunk_index(upload, chunk)
+        clean = normalize_base64(str(chunk.content or ""))
         if not clean:
             raise ValueError(f"empty chunk {index_n}")
         if len(clean) > CHUNK_B64_SIZE:
@@ -230,6 +218,22 @@ class UploadTransfers:
                 f"incomplete upload: missing {len(missing)} of {total} chunks"
             )
         return upload.target, "".join(upload.chunks[i] for i in range(total))
+
+    @staticmethod
+    def _chunk_index(upload: _PendingUpload, chunk: UploadChunk) -> int:
+        """Return the chunk's index once it is new and within the transfer."""
+        try:
+            index_n = _as_int(chunk.index)
+            total_n = _as_int(chunk.total_chunks)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("invalid chunk index/total") from exc
+        if total_n != upload.total_chunks:
+            raise ValueError("total_chunks mismatch for upload")
+        if index_n < 0 or index_n >= total_n:
+            raise ValueError("chunk index out of range")
+        if index_n in upload.chunks:
+            raise ValueError(f"duplicate chunk {index_n}")
+        return index_n
 
     @staticmethod
     def _check_target(

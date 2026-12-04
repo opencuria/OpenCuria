@@ -6,7 +6,7 @@ import unittest
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import libvirt
 import pytest
@@ -291,20 +291,18 @@ class QemuRuntimeBuildBaseImageTests(unittest.TestCase):
                 qemu_image_cache_dir=str(images_dir)
             )
 
-            response = MagicMock()
-            response.read.side_effect = [b"chunk-1", b"chunk-2", b""]
-            response.__enter__.return_value = response
-            response.__exit__.return_value = False
+            def fake_download(url, destination, *, timeout):
+                destination.write(b"chunk-1")
+                destination.write(b"chunk-2")
 
             with (
                 patch.object(self.runtime, "_ensure_host_directory") as ensure_dir_mock,
                 patch(
-                    "src.runtime.qemu.disks.urllib.request.urlopen",
-                    return_value=response,
-                ) as urlopen_mock,
+                    "src.runtime.qemu.disks.download", side_effect=fake_download
+                ) as download_mock,
                 patch(
-                    "src.runtime.qemu.disks.subprocess.run",
-                    return_value=SimpleNamespace(stdout=b'{"format": "qcow2"}'),
+                    "src.runtime.qemu.disks.run_host_program",
+                    return_value=SimpleNamespace(stdout='{"format": "qcow2"}'),
                 ),
             ):
                 target = self.runtime._ensure_ubuntu_cloud_image("24.04")
@@ -315,8 +313,9 @@ class QemuRuntimeBuildBaseImageTests(unittest.TestCase):
             # A backing image: libvirt's QEMU user may read, never write it.
             assert target.stat().st_mode & 511 == 256
             ensure_dir_mock.assert_called_once()
-            urlopen_mock.assert_called_once_with(
+            download_mock.assert_called_once_with(
                 "https://cloud-images.ubuntu.com/releases/server/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img",
+                ANY,
                 timeout=300,
             )
 

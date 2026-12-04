@@ -157,14 +157,14 @@ async def test_subnet_allocation_fails_closed_on_incomplete_network_observation(
         network.XMLDesc.side_effect = libvirt.libvirtError("unavailable")
     elif failure == "host":
         monkeypatch.setattr(
-            qemu_network.subprocess,
-            "run",
+            qemu_network,
+            "run_host_program",
             MagicMock(side_effect=OSError("unavailable")),
         )
     elif failure == "malformed-host":
         monkeypatch.setattr(
-            qemu_network.subprocess,
-            "run",
+            qemu_network,
+            "run_host_program",
             MagicMock(return_value=SimpleNamespace(stdout="malformed")),
         )
     else:

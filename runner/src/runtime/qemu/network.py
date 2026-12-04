@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
-import subprocess
 import xml.etree.ElementTree as ET
 
 import libvirt
 import structlog
 
 from .host import QemuHost
+from .host_commands import host_program, run_host_program
 from .network_filter import (
     WORKSPACE_FILTER,
     WORKSPACE_POOL,
@@ -80,12 +80,8 @@ class QemuNetwork(QemuHost):
     @staticmethod
     def _host_ipv4_interfaces() -> list[ipaddress.IPv4Interface]:
         """Return every IPv4 address of this host with its prefix (blocking)."""
-        result = subprocess.run(
-            ["ip", "-o", "-f", "inet", "addr", "show"],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=10,
+        result = run_host_program(
+            [host_program("ip"), "-o", "-f", "inet", "addr", "show"], timeout=10
         )
         interfaces: list[ipaddress.IPv4Interface] = []
         for line in result.stdout.splitlines():

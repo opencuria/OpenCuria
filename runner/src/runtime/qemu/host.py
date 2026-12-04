@@ -25,6 +25,7 @@ from .guest_os import (
     guest_for,
     validate_guest_os,
 )
+from .host_commands import host_program, run_host_program
 from .host_input_guard import HostInputGuard
 from .network_filter import GuestNetwork, interface_xml
 from .storage import ensure_directory, restrict_tree, sha256_digest
@@ -212,12 +213,10 @@ class QemuHost(RuntimeBackend):
     def _ensure_ssh_keypair(self) -> None:
         """Generate an Ed25519 SSH keypair if it doesn't exist."""
         if not self._ssh_key_path.exists():
-            import subprocess
-
             self._ssh_key_path.parent.mkdir(parents=True, exist_ok=True)
-            subprocess.run(
+            run_host_program(
                 [
-                    "ssh-keygen",
+                    host_program("ssh-keygen"),
                     "-t",
                     "ed25519",
                     "-f",
@@ -227,8 +226,7 @@ class QemuHost(RuntimeBackend):
                     "-C",
                     "opencuria-qemu-runtime",
                 ],
-                check=True,
-                capture_output=True,
+                timeout=60,
             )
             logger.info("ssh_keypair_generated", path=str(self._ssh_key_path))
 

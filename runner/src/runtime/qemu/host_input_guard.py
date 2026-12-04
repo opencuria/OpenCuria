@@ -24,6 +24,7 @@ from collections.abc import Callable, Sequence
 
 import structlog
 
+from .host_commands import run_host_program
 from .network_filter import WORKSPACE_BRIDGE_PREFIX
 
 logger = structlog.get_logger(__name__)
@@ -81,14 +82,7 @@ def find_nft(path: str | None = None) -> str:
 def run_command(argv: Sequence[str], stdin: str) -> None:
     """Run ``argv`` with ``stdin`` (blocking); raise with its error output."""
     try:
-        subprocess.run(
-            list(argv),
-            input=stdin,
-            text=True,
-            capture_output=True,
-            check=True,
-            timeout=_TIMEOUT_SECONDS,
-        )
+        run_host_program(argv, timeout=_TIMEOUT_SECONDS, stdin=stdin)
     except subprocess.CalledProcessError as exc:
         detail = (exc.stderr or "").strip() or f"exit status {exc.returncode}"
         raise HostInputGuardError(f"{argv[0]} failed: {detail}") from exc
