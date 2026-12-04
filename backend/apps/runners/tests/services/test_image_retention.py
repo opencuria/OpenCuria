@@ -70,8 +70,13 @@ def test_apply_continues_after_expected_deletion_rejection(
         ImageLineRepository.line_of(images[0]), runner.organization_id
     )
     assert request.call_count == 2
-    assert requested == [str(request.call_args.args[3])]
-    assert request.call_args.args[:3] == (runner.organization_id, None, "image")
+    target, requester = request.call_args.args
+    assert requested == [str(target.target_id)]
+    assert (target.organization_id, target.kind, requester) == (
+        runner.organization_id,
+        "image",
+        None,
+    )
     assert request.call_args.kwargs == {"mode": "deferred"}
 
 
@@ -87,7 +92,7 @@ def test_unexpected_failure_rolls_back_the_whole_line(
 
     def request(*args, **kwargs) -> dict:
         assert connection.in_atomic_block
-        calls.append(args[3])
+        calls.append(args[0].target_id)
         if len(calls) == 2:
             raise RuntimeError("unexpected failure")
         return original(*args, **kwargs)

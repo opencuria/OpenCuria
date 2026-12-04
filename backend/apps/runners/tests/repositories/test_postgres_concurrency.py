@@ -14,6 +14,7 @@ import pytest
 from django.db import connection, connections, transaction
 from django.utils import timezone
 
+from apps.runners.domain.deletion import DeletionTarget
 from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
@@ -184,7 +185,7 @@ def test_cancel_and_build_completion_reconcile_under_runner_lock(runner, user):
         definition=definition, runner=runner, created_by=user, rendered_input={}
     )
     plan = DeletionRepository.request(
-        runner.organization_id, user, "assignment", job.id
+        DeletionTarget(runner.organization_id, "assignment", job.id), user
     )
     results = race(
         runner,

@@ -77,6 +77,9 @@ class InventoryResource(models.Model):
     image_id: uuid.UUID | None
     workspace = models.ForeignKey(Workspace, null=True, on_delete=models.SET_NULL)
     workspace_id: uuid.UUID | None
+    aliases: RelatedManager[InventoryAlias]
+    dependencies: RelatedManager[InventoryEdge]
+    dependents: RelatedManager[InventoryEdge]
 
     class Meta:
         constraints = [

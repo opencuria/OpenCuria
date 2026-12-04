@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import builtins
+import uuid
+from datetime import datetime
+from typing import TYPE_CHECKING, TypedDict
+
 from django.db import transaction
 from django.utils import timezone
 
+from apps.runners.domain.deletion import DeletionTarget
 from apps.runners.models.images import (
     CapturedImage,
     ImageBuildJob,
@@ -15,98 +21,137 @@ from apps.runners.models.images import (
 from apps.runners.models.workspaces import Task, Workspace
 from common.exceptions import ConflictError
 
-from .deletion_graph import DONE, DeletionGraphRepository
+from .deletion_graph import (
+    DONE,
+    DeletionGraph,
+    DeletionGraphRepository,
+    request_target,
+)
 from .image_generations import ImageGenerationRepository
+
+if TYPE_CHECKING:
+    from apps.accounts.models import User
+
+#: Deletion modes: retire now and wait for dependents, or cascade now.
+DELETION_MODES = ["deferred", "force"]
+
+
+class DeletionRequestView(TypedDict):
+    """A persisted deletion request and the graph it was approved with."""
+
+    id: str
+    target_type: str
+    target_id: str
+    mode: str
+    phase: str
+    diagnostic: str
+    fingerprint: str
+    can_cancel: bool
+    released_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    children: dict[str, str]
+    #: The approved graph; retries add their bookkeeping keys.
+    approval: DeletionGraph
+
+
+def _retry_failed_children(old: ImageDeletionRequest) -> None:
+    """Reopen the failed leaves of a request that failed after its retries.
+
+    A completed bounded retry series is a normal retryable failure. Keep the
+    original dependency approval and completed children; a repeated delete
+    request retries failed leaves.
+    """
+    failed = {
+        key: task_id
+        for key, task_id in old.children.items()
+        if Task.objects.filter(pk=task_id, status="failed").exists()
+    }
+    for key in failed:
+        resource_type, identity = key.split(":", 1)
+        model = Workspace if resource_type == "workspace" else ImageInstance
+        model.objects.filter(pk=identity, status="delete_failed").update(
+            status="pending_deletion"
+        )
+    old.approval = {
+        **old.approval,
+        "retry_counts": {},
+        "failed_children": old.approval.get("failed_children", [])
+        + list(failed.values()),
+    }
+    old.children = {
+        key: task_id for key, task_id in old.children.items() if key not in failed
+    }
+    old.phase, old.diagnostic = "waiting_inventory", ""
+    old.save()
 
 
 class DeletionRepository:
     """Approve, retire and cancel image deletion requests atomically."""
 
     @staticmethod
-    def preview(org_id, kind, target_id):
+    def preview(target: DeletionTarget) -> DeletionGraph:
         """Read-only accurate graph; force is refused whenever blockers exist."""
-        return DeletionGraphRepository.graph(org_id, kind, target_id)
+        return DeletionGraphRepository.graph(target)
 
     @staticmethod
-    def request(org_id, user, kind, target_id, mode="deferred", fingerprint=""):
+    def request(
+        target: DeletionTarget,
+        user: User | None,
+        *,
+        mode: str = "deferred",
+        fingerprint: str = "",
+    ) -> DeletionRequestView:
         """Retire immediately; approval and reservations commit together."""
-        if mode not in ["deferred", "force"]:
+        if mode not in DELETION_MODES:
             raise ConflictError("Mode must be deferred or force")
         with transaction.atomic():
-            DeletionGraphRepository.lock_runners(org_id, kind, target_id)
+            DeletionGraphRepository.lock_runners(target)
             old = (
                 ImageDeletionRequest.objects.filter(
-                    organization_id=org_id, target_type=kind, target_id=target_id
+                    organization_id=target.organization_id,
+                    target_type=target.kind,
+                    target_id=target.target_id,
                 )
                 .exclude(phase__in=DONE)
                 .first()
             )
-            graph = DeletionGraphRepository.graph(org_id, kind, target_id)
+            graph = DeletionGraphRepository.graph(target)
             if mode == "force" and (
                 graph["blockers"] or fingerprint != graph["fingerprint"]
             ):
                 raise ConflictError(
                     "Fresh unblocked preview and matching fingerprint required"
                 )
-            if old:
-                if old.phase == "failed":
-                    # A completed bounded retry series is a normal retryable
-                    # failure. Keep the original dependency approval and completed
-                    # children; a repeated delete request retries failed leaves.
-                    failed = {
-                        key: task_id
-                        for key, task_id in old.children.items()
-                        if Task.objects.filter(pk=task_id, status="failed").exists()
-                    }
-                    for key in failed:
-                        resource_type, identity = key.split(":", 1)
-                        model = (
-                            Workspace if resource_type == "workspace" else ImageInstance
-                        )
-                        model.objects.filter(
-                            pk=identity, status="delete_failed"
-                        ).update(status="pending_deletion")
-                    old.approval = {
-                        **old.approval,
-                        "retry_counts": {},
-                        "failed_children": old.approval.get("failed_children", [])
-                        + list(failed.values()),
-                    }
-                    old.children = {
-                        key: task_id
-                        for key, task_id in old.children.items()
-                        if key not in failed
-                    }
-                    old.phase, old.diagnostic = "waiting_inventory", ""
-                    old.save()
-                if mode == "force" and (
-                    old.phase == "reconfirmation_required"
-                    or (old.mode == "deferred" and not old.released_at)
-                ):
-                    old.mode = "force"
-                    old.approval = graph
-                    old.fingerprint = fingerprint
-                    old.phase = "waiting_dependency"
-                    old.save()
-                    DeletionRepository._retire(old, graph)
-                return DeletionRepository.output(old)
-            plan = ImageDeletionRequest.objects.create(
-                organization_id=org_id,
-                requested_by=user,
-                target_type=kind,
-                target_id=target_id,
-                mode=mode,
-                approval=graph,
-                fingerprint=fingerprint,
-            )
-            DeletionRepository._retire(plan, graph)
-            return DeletionRepository.output(plan)
+            if old is None:
+                plan = ImageDeletionRequest.objects.create(
+                    organization_id=target.organization_id,
+                    requested_by=user,
+                    target_type=target.kind,
+                    target_id=target.target_id,
+                    mode=mode,
+                    approval=graph,
+                    fingerprint=fingerprint,
+                )
+                DeletionRepository._retire(plan, graph)
+                return DeletionRepository.output(plan)
+            if old.phase == "failed":
+                _retry_failed_children(old)
+            if mode == "force" and (
+                old.phase == "reconfirmation_required"
+                or (old.mode == "deferred" and not old.released_at)
+            ):
+                old.mode = "force"
+                old.approval = graph
+                old.fingerprint = fingerprint
+                old.phase = "waiting_dependency"
+                old.save()
+                DeletionRepository._retire(old, graph)
+            return DeletionRepository.output(old)
 
     @staticmethod
-    def _retire(plan, graph) -> None:
-        _, _roots, jobs = DeletionGraphRepository.target(
-            plan.organization_id, plan.target_type, plan.target_id
-        )
+    def _retire(plan: ImageDeletionRequest, graph: DeletionGraph) -> None:
+        jobs = DeletionGraphRepository.resolve(request_target(plan)).jobs
         image_ids = (
             graph["roots"]
             if plan.mode == "deferred"
@@ -161,68 +206,21 @@ class DeletionRepository:
         plan.save(update_fields=["previous"])
 
     @staticmethod
-    def cancel(org_id, request_id):
-        """Cancellation is possible only before releasing any physical child."""
+    def cancel(
+        organization_id: uuid.UUID, request_id: uuid.UUID | str
+    ) -> DeletionRequestView:
+        """Cancel a request; possible only before releasing any physical child."""
         with transaction.atomic():
             plan = ImageDeletionRequest.objects.get(
-                pk=request_id, organization_id=org_id
+                pk=request_id, organization_id=organization_id
             )
-            DeletionGraphRepository.lock_runners(
-                org_id, plan.target_type, plan.target_id
-            )
+            DeletionGraphRepository.lock_runners(request_target(plan))
             plan = ImageDeletionRequest.objects.select_for_update().get(pk=plan.id)
             if plan.released_at or plan.children:
                 raise ConflictError("Physical deletion has begun; no undo")
             if plan.phase not in DONE:
-                # Runner -> assignment -> image -> task, matching build callbacks.
-                image_ids = [
-                    key.split(":", 1)[1]
-                    for key in plan.previous
-                    if key.startswith("image:")
-                ]
-                job_ids = {
-                    key.split(":", 1)[1]
-                    for key in plan.previous
-                    if key.startswith("assignment:")
-                } | {
-                    str(identity)
-                    for identity in ImageInstance.objects.filter(
-                        pk__in=image_ids, build_job__isnull=False
-                    ).values_list("build_job_id", flat=True)
-                }
-                jobs = list(
-                    ImageBuildJob.objects.select_for_update()
-                    .filter(pk__in=job_ids)
-                    .order_by("id")
-                )
-                reserved = {
-                    key
-                    for other in ImageDeletionRequest.objects.exclude(
-                        pk=plan.id
-                    ).exclude(phase__in=DONE)
-                    for key in other.previous
-                }
-                for key, state in plan.previous.items():
-                    if key in reserved:
-                        continue
-                    kind, identity = key.split(":", 1)
-                    model = {
-                        "image": ImageInstance,
-                        "assignment": ImageBuildJob,
-                        "definition": ImageDefinition,
-                        "captured_image": CapturedImage,
-                    }[kind]
-                    # Never overwrite a later user/worker state or resurrect bytes.
-                    if kind == "image" and state in ["building", "capturing"]:
-                        image = ImageInstance.objects.get(pk=identity)
-                        child = Task.objects.filter(pk=image.creating_task_id).first()
-                        if child and child.status == "completed":
-                            state = "ready"
-                        elif child and child.status == "failed":
-                            state = "failed"
-                    model.objects.filter(pk=identity, status="pending_deletion").update(
-                        status=state
-                    )
+                jobs = _lock_reserved_jobs(plan)
+                _restore_previous_states(plan)
                 plan.phase = "cancelled"
                 plan.diagnostic = ""
                 plan.save()
@@ -232,7 +230,7 @@ class DeletionRepository:
             return DeletionRepository.output(plan)
 
     @staticmethod
-    def output(plan):
+    def output(plan: ImageDeletionRequest) -> DeletionRequestView:
         """Stable API/MCP contract, with child task identities and idle diagnostics."""
         return {
             "id": str(plan.id),
@@ -253,10 +251,85 @@ class DeletionRepository:
         }
 
     @staticmethod
-    def list(org_id, request_id=None):
-        rows = ImageDeletionRequest.objects.filter(organization_id=org_id).order_by(
-            "-created_at"
-        )
+    def list(
+        organization_id: uuid.UUID, request_id: uuid.UUID | None = None
+    ) -> builtins.list[DeletionRequestView]:
+        """List the deletion requests of an organization, newest first, or one."""
+        rows = ImageDeletionRequest.objects.filter(
+            organization_id=organization_id
+        ).order_by("-created_at")
         if request_id:
             rows = rows.filter(pk=request_id)
         return [DeletionRepository.output(p) for p in rows]
+
+
+def _reserved_keys(plan: ImageDeletionRequest, prefix: str) -> list[str]:
+    return [key.split(":", 1)[1] for key in plan.previous if key.startswith(prefix)]
+
+
+def _lock_reserved_jobs(plan: ImageDeletionRequest) -> list[ImageBuildJob]:
+    """Lock runner assignments: runner -> assignment -> image -> task order.
+
+    This matches the build callbacks.
+    """
+    image_ids = _reserved_keys(plan, "image:")
+    job_ids = set(_reserved_keys(plan, "assignment:")) | {
+        str(identity)
+        for identity in ImageInstance.objects.filter(
+            pk__in=image_ids, build_job__isnull=False
+        ).values_list("build_job_id", flat=True)
+    }
+    return list(
+        ImageBuildJob.objects.select_for_update().filter(pk__in=job_ids).order_by("id")
+    )
+
+
+_RESERVED_MODELS: dict[
+    str,
+    type[ImageInstance]
+    | type[ImageBuildJob]
+    | type[ImageDefinition]
+    | type[CapturedImage],
+] = {
+    "image": ImageInstance,
+    "assignment": ImageBuildJob,
+    "definition": ImageDefinition,
+    "captured_image": CapturedImage,
+}
+
+
+def _restored_image_state(identity: str, state: str) -> str:
+    """Never resurrect bytes: a finished creation decides the restored state."""
+    if state not in ["building", "capturing"]:
+        return state
+    image = ImageInstance.objects.get(pk=identity)
+    child = Task.objects.filter(pk=image.creating_task_id).first()
+    if child and child.status == "completed":
+        return "ready"
+    if child and child.status == "failed":
+        return "failed"
+    return state
+
+
+def _restore_previous_states(plan: ImageDeletionRequest) -> None:
+    """Restore retired objects other live requests do not reserve.
+
+    Never overwrite a later user/worker state or resurrect bytes.
+    """
+    reserved = {
+        key
+        for other in ImageDeletionRequest.objects.exclude(pk=plan.id).exclude(
+            phase__in=DONE
+        )
+        for key in other.previous
+    }
+    for key, previous in plan.previous.items():
+        if key in reserved:
+            continue
+        kind, identity = key.split(":", 1)
+        state = (
+            _restored_image_state(identity, previous) if kind == "image" else previous
+        )
+        _RESERVED_MODELS[kind].objects.filter(
+            pk=identity, status="pending_deletion"
+        ).update(status=state)

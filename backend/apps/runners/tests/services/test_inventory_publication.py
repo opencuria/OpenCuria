@@ -90,6 +90,7 @@ def test_untrusted_publication_observation_cannot_mutate_image(runner, user, uns
 
 
 def test_corrupt_publication_preserves_workspace_dependencies(runner, workspace, user):
+    from apps.runners.domain.deletion import DeletionTarget
     from apps.runners.models.inventory import InventoryEdge
     from apps.runners.repositories.deletion import DeletionRepository
 
@@ -116,7 +117,9 @@ def test_corrupt_publication_preserves_workspace_dependencies(runner, workspace,
         InventoryEdge.objects.get(source__physical_id="domain").target.image_id
         == image.id
     )
-    preview = DeletionRepository.preview(runner.organization_id, "image", image.id)
+    preview = DeletionRepository.preview(
+        DeletionTarget(runner.organization_id, "image", image.id)
+    )
     assert {row["id"] for row in preview["workspaces"]} == {str(workspace.id)}
 
 

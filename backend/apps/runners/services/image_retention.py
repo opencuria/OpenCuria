@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import structlog
 
+from apps.runners.domain.deletion import DeletionTarget
 from apps.runners.repositories.deletion import DeletionRepository
 from apps.runners.repositories.image_lines import (
     ImageLine,
@@ -38,7 +39,7 @@ class ImageRetentionService:
 
     @staticmethod
     def keep_for(org_id: uuid.UUID) -> int:
-        """Configured retention of an organization (at least one version)."""
+        """Return the configured retention of an organization (at least one)."""
         keep = RetentionRepository.configured_keep(org_id)
         return max(int(keep or 1), 1)
 
@@ -98,7 +99,7 @@ class ImageRetentionService:
             for image in ImageRetentionService._candidates(line, keep):
                 try:
                     DeletionRepository.request(
-                        org_id, None, "image", image.id, mode="deferred"
+                        DeletionTarget(org_id, "image", image.id), None, mode="deferred"
                     )
                 except (ConflictError, NotFoundError):
                     continue
@@ -134,7 +135,7 @@ class ImageRetentionService:
 
     @staticmethod
     def heal(line: CapturedImage) -> list[str]:
-        """A line being deleted always converges: orphaned versions get a request."""
+        """Request deletion of orphaned versions so a deleted line converges."""
         if RetentionRepository.has_line_deletion(line.id):
             return []
         requested = []
@@ -145,7 +146,9 @@ class ImageRetentionService:
                     continue
                 try:
                     DeletionRepository.request(
-                        line.organization_id, None, "image", image.id, mode="deferred"
+                        DeletionTarget(line.organization_id, "image", image.id),
+                        None,
+                        mode="deferred",
                     )
                 except (ConflictError, NotFoundError):
                     continue

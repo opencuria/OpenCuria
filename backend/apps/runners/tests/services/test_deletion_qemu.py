@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from apps.runners.domain.deletion import DeletionTarget
 from apps.runners.models.images import ImageDeletionRequest
 from apps.runners.repositories.deletion import DeletionRepository as Repo
 from apps.runners.repositories.deletion_progress import (
@@ -42,7 +43,7 @@ def test_real_qemu_domain_and_disk_join(runner, user):
         "dependencies": [base.runner_ref],
     }
     observe(runner, [resource(base), domain, disk])
-    preview = Repo.preview(runner.organization_id, "image", base.id)
+    preview = Repo.preview(DeletionTarget(runner.organization_id, "image", base.id))
     assert not preview["blockers"]
     assert preview["counts"] == {"images": 1, "workspaces": 1}
     request_deletion(runner, user, base, True)
@@ -81,8 +82,7 @@ def test_force_real_qcow_overlay_domain_and_cloud_init(runner, user, tmp_path):
 import asyncio, json, sys
 from pathlib import Path
 from dataclasses import asdict
-from tests.qemu.test_storage import cloud_init_domain
-from tests.support.qemu import make_runtime, qcow
+from tests.support.qemu import cloud_init_domain, make_runtime, qcow
 async def run():
     r = make_runtime(Path(sys.argv[1]))
     base = r._snapshot_dir / 'published.qcow2'
@@ -119,7 +119,7 @@ asyncio.run(run())
     base.runner_ref = str(tmp_path / "snapshots/published.qcow2")
     base.save(update_fields=["runner_ref"])
     observe(runner, scan["resources"])
-    graph = Repo.preview(runner.organization_id, "image", base.id)
+    graph = Repo.preview(DeletionTarget(runner.organization_id, "image", base.id))
     assert not graph["blockers"]
     assert graph["counts"] == {"images": 1, "workspaces": 1}
     assert len(graph["resources"]) == 4  # image -> overlay -> domain + seed

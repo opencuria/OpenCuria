@@ -14,6 +14,7 @@ from django.db import connection, connections, transaction
 from django.utils import timezone
 
 from apps.credentials.services.credentials import CredentialSvc
+from apps.runners.domain.deletion import DeletionTarget
 from apps.runners.enums import TaskType
 from apps.runners.models.images import ImageDefinition, ImageInstance
 from apps.runners.models.inventory import InventorySnapshot
@@ -235,14 +236,14 @@ def observe(runner: Runner, resources: list[dict], complete: bool = True) -> Non
 
 def request_deletion(runner: Runner, user: Any, root: Any, force: bool = False):
     """Request deletion of the image ``root`` (forced with the previewed graph)."""
-    graph = DeletionRepository.preview(runner.organization_id, "image", root.id)
+    graph = DeletionRepository.preview(
+        DeletionTarget(runner.organization_id, "image", root.id)
+    )
     return DeletionRepository.request(
-        runner.organization_id,
+        DeletionTarget(runner.organization_id, "image", root.id),
         user,
-        "image",
-        root.id,
-        "force" if force else "deferred",
-        graph["fingerprint"] if force else "",
+        mode="force" if force else "deferred",
+        fingerprint=graph["fingerprint"] if force else "",
     )
 
 

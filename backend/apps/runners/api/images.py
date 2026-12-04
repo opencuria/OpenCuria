@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 
 from asgiref.sync import sync_to_async
 from django.http import HttpRequest
 from ninja import Router, Status
 
-from apps.accounts.api_auth import check_api_key_permission
-from apps.accounts.models import APIKeyPermission
+from apps.accounts.api_auth import authenticated_user, check_api_key_permission
+from apps.accounts.models import APIKeyPermission, User
 from apps.organizations.services import OrganizationService
 from apps.plugins.services.workspace_selection import WorkspacePluginService
+from apps.runners.domain.deletion import DeletionTarget
 from apps.runners.exceptions import RunnerOfflineError
 from apps.runners.schemas.images import (
     CapturedImageOut,
@@ -25,6 +27,7 @@ from apps.runners.schemas.images import (
     WorkspaceFromImageInstanceOut,
 )
 from apps.runners.services.composition import get_runner_service
+from apps.runners.services.deletion import DeletionService
 from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.request_context import get_organization_id
@@ -44,14 +47,15 @@ workspace_image_instance_router = Router(tags=["image-instances"])
 image_instance_router = Router(tags=["image-instances"])
 
 
-def _deletion_response(request, action, *args):
-    from apps.runners.services.deletion import DeletionService
-
+def _deletion_response(
+    request: HttpRequest,
+    call: Callable[[DeletionService, User, uuid.UUID], object],
+):
     if not check_api_key_permission(request, APIKeyPermission.IMAGES_DELETE):
         return api_key_permission_denied(APIKeyPermission.IMAGES_DELETE.value)
     try:
-        return getattr(DeletionService(), action)(
-            request.user, get_organization_id(request), *args
+        return call(
+            DeletionService(), authenticated_user(request), get_organization_id(request)
         )
     except AuthenticationError as exc:
         return error_status(403, exc)
@@ -68,7 +72,10 @@ def _deletion_response(request, action, *args):
 def preview_image_deletion(request: HttpRequest, payload: ImageDeletionIn):
     """Read-only structural cascade preview; no retirement or tasks."""
     return _deletion_response(
-        request, "preview", payload.target_type, payload.target_id
+        request,
+        lambda service, user, org_id: service.preview(
+            user, DeletionTarget(org_id, payload.target_type, payload.target_id)
+        ),
     )
 
 
@@ -80,11 +87,12 @@ def request_image_deletion(request: HttpRequest, payload: ImageDeletionIn):
     """Retire now and persist deferred or exact fingerprint-approved force intent."""
     return _deletion_response(
         request,
-        "request",
-        payload.target_type,
-        payload.target_id,
-        payload.mode,
-        payload.fingerprint,
+        lambda service, user, org_id: service.request(
+            user,
+            DeletionTarget(org_id, payload.target_type, payload.target_id),
+            mode=payload.mode,
+            fingerprint=payload.fingerprint,
+        ),
     )
 
 
@@ -98,7 +106,9 @@ def request_image_deletion(request: HttpRequest, payload: ImageDeletionIn):
     },
 )
 def list_image_deletions(request: HttpRequest):
-    return _deletion_response(request, "list")
+    return _deletion_response(
+        request, lambda service, user, org_id: service.list(user, org_id)
+    )
 
 
 @image_instance_router.post(
@@ -106,7 +116,10 @@ def list_image_deletions(request: HttpRequest):
     response={200: DeletionRequestOut, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
 )
 def cancel_image_deletion(request: HttpRequest, request_id: uuid.UUID):
-    return _deletion_response(request, "cancel", request_id)
+    return _deletion_response(
+        request,
+        lambda service, user, org_id: service.cancel(user, org_id, request_id),
+    )
 
 
 captured_image_router = Router(tags=["captured-images"])

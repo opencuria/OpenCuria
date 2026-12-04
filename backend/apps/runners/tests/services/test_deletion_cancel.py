@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from apps.runners.domain.deletion import DeletionTarget
 from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
@@ -31,11 +32,13 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_cancel_retirement_and_changed_preview(runner, user):
     base = published_image(runner, user)
     observe(runner, [resource(base)])
-    preview = Repo.preview(runner.organization_id, "image", base.id)
+    preview = Repo.preview(DeletionTarget(runner.organization_id, "image", base.id))
     # Refreshing timestamps/sequences alone must not change fingerprint.
     observe(runner, [resource(base)])
     assert (
-        Repo.preview(runner.organization_id, "image", base.id)["fingerprint"]
+        Repo.preview(DeletionTarget(runner.organization_id, "image", base.id))[
+            "fingerprint"
+        ]
         == preview["fingerprint"]
     )
     plan = request_deletion(runner, user, base, True)
@@ -57,16 +60,17 @@ def test_cancel_retirement_and_changed_preview(runner, user):
     assert not dispatched().exists()
     with pytest.raises(ConflictError):
         Repo.request(
-            runner.organization_id,
+            DeletionTarget(runner.organization_id, "image", base.id),
             user,
-            "image",
-            base.id,
-            "force",
-            preview["fingerprint"],
+            mode="force",
+            fingerprint=preview["fingerprint"],
         )
-    fresh = Repo.preview(runner.organization_id, "image", base.id)
+    fresh = Repo.preview(DeletionTarget(runner.organization_id, "image", base.id))
     Repo.request(
-        runner.organization_id, user, "image", base.id, "force", fresh["fingerprint"]
+        DeletionTarget(runner.organization_id, "image", base.id),
+        user,
+        mode="force",
+        fingerprint=fresh["fingerprint"],
     )
     Progress.tick()
     assert dispatched().get().workspace_id == ws.id
@@ -87,9 +91,12 @@ def test_reconfirmation_new_leaves_preserves_prepared_task(runner, user):
     )
     observe(runner, [resource(base), resource(ws, [base.runner_ref])])
     assert not Progress.delivery_allowed(original.id)
-    fresh = Repo.preview(runner.organization_id, "image", base.id)
+    fresh = Repo.preview(DeletionTarget(runner.organization_id, "image", base.id))
     Repo.request(
-        runner.organization_id, user, "image", base.id, "force", fresh["fingerprint"]
+        DeletionTarget(runner.organization_id, "image", base.id),
+        user,
+        mode="force",
+        fingerprint=fresh["fingerprint"],
     )
     Progress.tick()
     assert dispatched().count() == 2
@@ -140,7 +147,7 @@ def test_cancel_reconciles_latest_build(runner, user, target, rebuild, failed):
     identity = {"assignment": job.id, "definition": definition.id, "image": latest.id}[
         target
     ]
-    plan = Repo.request(runner.organization_id, user, target, identity)
+    plan = Repo.request(DeletionTarget(runner.organization_id, target, identity), user)
     assert Generations.finish(
         task_id=task.id,
         build_job_id=job.id,
@@ -182,10 +189,12 @@ def test_cancel_preserves_deactivation_and_superseded_build(
     )
     ImageBuildJob.objects.filter(pk=job.id).update(status="deactivated")
     plan = Repo.request(
-        runner.organization_id,
+        DeletionTarget(
+            runner.organization_id,
+            target,
+            job.id if target == "assignment" else definition.id,
+        ),
         user,
-        target,
-        job.id if target == "assignment" else definition.id,
     )
     assert Generations.finish(
         task_id=task.id,
@@ -226,13 +235,17 @@ def test_cancel_then_independent_generation_retirement(runner, user, target):
         definition=definition, runner=runner, rendered_input={}
     )
     plan = Repo.request(
-        runner.organization_id,
+        DeletionTarget(
+            runner.organization_id,
+            target,
+            job.id if target == "assignment" else definition.id,
+        ),
         user,
-        target,
-        job.id if target == "assignment" else definition.id,
     )
     Repo.cancel(runner.organization_id, plan["id"])
-    separate = Repo.request(runner.organization_id, user, "image", latest.id)
+    separate = Repo.request(
+        DeletionTarget(runner.organization_id, "image", latest.id), user
+    )
     assert Generations.finish(
         task_id=task.id,
         build_job_id=job.id,

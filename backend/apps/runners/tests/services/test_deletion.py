@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 from django.utils import timezone
 
+from apps.runners.domain.deletion import DeletionTarget
 from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
@@ -152,7 +153,7 @@ def test_force_physical_chain_excludes_independent_capture(runner, user):
         resource(independent),
     ]
     observe(runner, actual)
-    preview = Repo.preview(runner.organization_id, "image", base.id)
+    preview = Repo.preview(DeletionTarget(runner.organization_id, "image", base.id))
     assert preview["counts"] == {"images": 2, "workspaces": 2}
     assert str(independent.id) not in [i["id"] for i in preview["images"]]
     base.refresh_from_db()
@@ -232,16 +233,14 @@ def test_bad_evidence_blocks_even_force(runner, user, bad):
         InventorySnapshot.objects.update(
             received_at=timezone.now() - timedelta(minutes=10)
         )
-    graph = Repo.preview(runner.organization_id, "image", base.id)
+    graph = Repo.preview(DeletionTarget(runner.organization_id, "image", base.id))
     assert graph["blockers"]
     with pytest.raises(ConflictError):
         Repo.request(
-            runner.organization_id,
+            DeletionTarget(runner.organization_id, "image", base.id),
             user,
-            "image",
-            base.id,
-            "force",
-            graph["fingerprint"],
+            mode="force",
+            fingerprint=graph["fingerprint"],
         )
     request_deletion(runner, user, base)
     Progress.tick()
@@ -276,7 +275,9 @@ def test_assignment_all_generations_retired(runner, user):
     a = published_image(runner, user, "a", build_job=job)
     b = published_image(runner, user, "b", build_job=job)
     observe(runner, [resource(a), resource(b)])
-    plan = Repo.request(runner.organization_id, user, "assignment", job.id)
+    plan = Repo.request(
+        DeletionTarget(runner.organization_id, "assignment", job.id), user
+    )
     assert (
         ImageInstance.objects.filter(build_job=job, status="pending_deletion").count()
         == 2
@@ -303,8 +304,15 @@ def test_failed_build_without_image_is_removed_through_the_runner(runner, user):
     """An issued build that failed never blocks deletion; the runner confirms."""
     job, failed = _failed_build(runner, user, "failed")
     observe(runner, [])
-    assert Repo.preview(runner.organization_id, "assignment", job.id)["blockers"] == []
-    plan = Repo.request(runner.organization_id, user, "assignment", job.id)
+    assert (
+        Repo.preview(DeletionTarget(runner.organization_id, "assignment", job.id))[
+            "blockers"
+        ]
+        == []
+    )
+    plan = Repo.request(
+        DeletionTarget(runner.organization_id, "assignment", job.id), user
+    )
 
     Progress.tick()
 
@@ -325,7 +333,7 @@ def test_missing_image_of_a_running_build_still_blocks(runner, user):
     job, failed = _failed_build(runner, user, "in_progress")
     observe(runner, [])
 
-    graph = Repo.preview(runner.organization_id, "assignment", job.id)
+    graph = Repo.preview(DeletionTarget(runner.organization_id, "assignment", job.id))
 
     assert "missing_image:" + str(failed.id) in graph["blockers"]
 
@@ -400,7 +408,9 @@ def test_definition_own_assignments_and_global_readonly(runner, user):
     a = published_image(runner, user, "a", build_job=job)
     b = published_image(runner, user, "b", build_job=job)
     observe(runner, [resource(a), resource(b)])
-    plan = Repo.request(runner.organization_id, user, "definition", definition.id)
+    plan = Repo.request(
+        DeletionTarget(runner.organization_id, "definition", definition.id), user
+    )
     service = RunnerService(sio_server=AsyncMock())
     for _ in range(2):
         Progress.tick()
@@ -417,7 +427,9 @@ def test_definition_own_assignments_and_global_readonly(runner, user):
     assert job.status == definition.status == "deleted"
     global_recipe = ImageDefinition.objects.create(name="global")
     with pytest.raises(NotFoundError):
-        Repo.request(runner.organization_id, user, "definition", global_recipe.id)
+        Repo.request(
+            DeletionTarget(runner.organization_id, "definition", global_recipe.id), user
+        )
 
 
 def test_runner_finished_failures_bounded_but_unknown_never_retry(runner, user):

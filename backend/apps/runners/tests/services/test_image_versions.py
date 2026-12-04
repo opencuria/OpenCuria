@@ -5,6 +5,7 @@ from django.contrib.auth import get_user_model
 
 from apps.harness.models.sessions import HarnessSession
 from apps.organizations.models import Membership, MembershipRole
+from apps.runners.domain.deletion import DeletionTarget
 from apps.runners.models.images import (
     CapturedImage,
     ImageInstance,
@@ -347,7 +348,7 @@ def test_definition_generations_follow_the_same_retention(runner, user):
 def test_image_deletion_retires_line_and_cancel_restores(runner, user):
     line, (_v1, v2) = make_line(runner, user, ("ready", "ready"))
     plan = DeletionRepository.request(
-        runner.organization_id, user, "captured_image", line.id
+        DeletionTarget(runner.organization_id, "captured_image", line.id), user
     )
     line.refresh_from_db()
     assert line.status == "pending_deletion"
@@ -380,6 +381,10 @@ def test_latest_version_is_only_removed_with_the_image(runner, user):
     )
     _, (v1, v2) = make_line(runner, user, ("ready", "ready"))
     with pytest.raises(ConflictError, match="deleting the image"):
-        DeletionService().request(user, runner.organization_id, "image", v2.id)
-    plan = DeletionService().request(user, runner.organization_id, "image", v1.id)
+        DeletionService().request(
+            user, DeletionTarget(runner.organization_id, "image", v2.id)
+        )
+    plan = DeletionService().request(
+        user, DeletionTarget(runner.organization_id, "image", v1.id)
+    )
     assert plan["target_id"] == str(v1.id)
