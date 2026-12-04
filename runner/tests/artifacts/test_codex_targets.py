@@ -126,6 +126,7 @@ def test_codex_windows_package_size_limit_is_enforced(tmp_path, monkeypatch):
     not WINDOWS_REAL_PACKAGE, reason="official Windows package not available locally"
 )
 def test_real_windows_codex_package_matches_pin_and_layout():
+    assert WINDOWS_REAL_PACKAGE is not None
     path = Path(WINDOWS_REAL_PACKAGE)
     spec = codex.TARGETS[WINDOWS_TARGET]
     assert path.stat().st_size == spec.size

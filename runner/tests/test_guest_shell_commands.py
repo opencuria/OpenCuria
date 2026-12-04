@@ -13,7 +13,7 @@ from src.services.sessions.background.manager import BackgroundProcessManager
 from tests.support.local_runtime import LocalRun, run_guest_command_sync
 
 
-def _shell(command: list[str], workdir: str | None, env: dict | None) -> str:
+def _shell(command: list[str], workdir: str | None, env: dict[str, str] | None) -> str:
     return object.__new__(QemuRuntime)._build_shell_command(command, workdir, env)
 
 

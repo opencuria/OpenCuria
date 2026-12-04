@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from src.config import RunnerSettings
 from src.operations.commands import LifecycleCommands
 from src.runtime.diagnostics import WINDOWS_MEDIA_UNAVAILABLE, OperationRejectedError
 from src.runtime.guest_paths import GUEST_TMP
@@ -34,8 +35,12 @@ from src.services.windows_activation import (
 )
 
 
-def _media(tmp_path: Path, **settings) -> WindowsMedia:
-    return WindowsMedia(SimpleNamespace(qemu_image_cache_dir=str(tmp_path), **settings))
+def _media(tmp_path: Path, **settings: object) -> WindowsMedia:
+    return WindowsMedia(
+        RunnerSettings.model_validate(
+            {"qemu_image_cache_dir": str(tmp_path), **settings}
+        )
+    )
 
 
 def test_editions_from_base_distros() -> None:
@@ -276,7 +281,9 @@ async def test_product_key_travels_on_stdin_only() -> None:
     assert path == GUEST_TMP
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         (member,) = tar.getmembers()
-        script = tar.extractfile(member).read().decode()
+        extracted = tar.extractfile(member)
+        assert extracted is not None
+        script = extracted.read().decode()
     assert member.name.endswith(".ps1")
     assert member.mode == 0o600
     assert KEY not in script
