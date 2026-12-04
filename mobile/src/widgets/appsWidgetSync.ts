@@ -3,6 +3,12 @@ import type { AppsWidgetTarget } from "./appsWidget.types";
 import { appsWidgetSnapshot, widgetApps } from "./appsWidgetSnapshot";
 import { prepareWidgetIcons } from "./widgetIcons";
 
+/** What the widget follows of the installer. */
+type WidgetInstaller = Pick<
+  AppInstaller,
+  "installed" | "subscribe" | "iconUri"
+>;
+
 /**
  * Keeps the home screen widget in step with the apps installed for the
  * signed-in account: after installs, updates, removals and opens, and when
@@ -17,7 +23,7 @@ export class AppsWidgetSync {
   private published: string | null = null;
 
   constructor(
-    private readonly installer: AppInstaller,
+    private readonly installer: WidgetInstaller,
     private readonly widget: AppsWidgetTarget,
     private readonly icons: typeof prepareWidgetIcons = prepareWidgetIcons,
   ) {}

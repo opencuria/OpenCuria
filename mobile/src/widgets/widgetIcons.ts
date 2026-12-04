@@ -16,7 +16,7 @@ const WIDGET_ICON_PIXELS = 256;
  */
 export async function prepareWidgetIcons(
   apps: InstalledApp[],
-  installer: AppInstaller,
+  installer: Pick<AppInstaller, "iconUri">,
   directory: Directory,
 ): Promise<Record<string, string>> {
   if (!directory.exists)

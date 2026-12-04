@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { AppInstaller, InstalledApp } from "../apps/appInstaller";
+import type { InstalledApp } from "../apps/appInstaller";
 import type { AppsWidgetTarget } from "./appsWidget.types";
 import type { AppsWidgetSnapshot } from "./appsWidgetSnapshot";
 import { AppsWidgetSync } from "./appsWidgetSync";
@@ -28,7 +28,8 @@ function fakeInstaller(apps: InstalledApp[]) {
   const listeners = new Set<() => void>();
   return {
     apps,
-    installed: vi.fn(async () => [...apps]),
+    installed: vi.fn(() => Promise.resolve([...apps])),
+    iconUri: () => null,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -43,9 +44,10 @@ function fakeWidget(available = true) {
   const published: AppsWidgetSnapshot[] = [];
   const widget: AppsWidgetTarget = {
     available,
-    iconDirectory: async () => null,
-    publish: async (snapshot) => {
+    iconDirectory: () => Promise.resolve(null),
+    publish: (snapshot) => {
       published.push(snapshot);
+      return Promise.resolve();
     },
   };
   return { widget, published };
@@ -54,11 +56,7 @@ function fakeWidget(available = true) {
 function setup(apps: InstalledApp[], available = true) {
   const installer = fakeInstaller(apps);
   const { widget, published } = fakeWidget(available);
-  const sync = new AppsWidgetSync(
-    installer as unknown as AppInstaller,
-    widget,
-    async () => ({}),
-  );
+  const sync = new AppsWidgetSync(installer, widget, () => Promise.resolve({}));
   return { installer, published, sync };
 }
 
