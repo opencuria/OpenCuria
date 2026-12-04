@@ -139,9 +139,7 @@ async def test_codex_download_cap_is_per_target(
         if size_target == "limit"
         else codex.TARGETS[size_target].size
     )
-    manager = RuntimeArtifactManager(
-        lambda _: None, lambda _: None, tmp_path / "state"
-    )
+    manager = RuntimeArtifactManager(lambda _: None, lambda _: None, tmp_path / "state")
     reached = []
 
     def session(**_kwargs):
