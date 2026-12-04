@@ -38,14 +38,20 @@ import type {
   NativeFormItemRow,
   NativeFormQuickAction,
 } from "../NativeForm.types";
-import { statusColor } from "../statusColors";
 import { useTheme } from "../theme";
-import { itemRowLabel, toneColor } from "./shared";
+import {
+  headerStatusLine,
+  itemRowLabel,
+  renderItemLeading,
+  type ItemLeadingViews,
+  type LeadingTimesView,
+} from "./shared";
 import {
   AccessoryButton,
   CLEAR,
   LeadingSymbol,
   QUICK_ACTION_STYLE,
+  RowButton,
   RowSurface,
   StatusLine,
   SwipeButtons,
@@ -54,56 +60,21 @@ import {
 import { MenuActionButton } from "../MenuActionButton.ios";
 import { definedProps } from "../definedProps";
 
-/** Leading times, a tile or image, or a plain symbol. */
-function ItemLeading({
-  row,
-}: {
-  row: NativeFormItemRow;
-}): React.JSX.Element | null {
-  const { theme } = useTheme();
-  if (row.leadingText) return <LeadingTimes row={row} text={row.leadingText} />;
-  if (row.image || (row.symbol && row.tile))
-    return (
-      <Tile
-        symbol={row.symbol}
-        image={row.image}
-        size={40}
-        radius={10}
-        fill={theme.controlFill}
-        symbolSize={18}
-      />
-    );
-  if (!row.symbol) return null;
-  return (
-    <LeadingSymbol
-      symbol={row.symbol}
-      color={
-        row.symbolStatus ? statusColor(row.symbolStatus, theme) : undefined
-      }
-    />
-  );
-}
-
 /**
  * Tabular figures in a minimum width keep an agenda's times aligned; larger
  * Dynamic Type sizes may widen the column.
  */
 function LeadingTimes({
-  row,
-  text,
+  times,
 }: {
-  row: NativeFormItemRow;
-  text: string;
+  times: LeadingTimesView;
 }): React.JSX.Element {
-  const { theme } = useTheme();
-  const color = toneColor(theme, row.leadingTone ?? "default");
+  const { text, caption, color } = times;
   return (
     <HStack
       alignment="firstTextBaseline"
       spacing={2}
-      modifiers={[
-        frame({ minWidth: row.leadingCaption ? 84 : 62, alignment: "leading" }),
-      ]}
+      modifiers={[frame({ minWidth: caption ? 84 : 62, alignment: "leading" })]}
     >
       <Text
         modifiers={[
@@ -115,7 +86,7 @@ function LeadingTimes({
       >
         {text}
       </Text>
-      {row.leadingCaption ? (
+      {caption ? (
         <Text
           modifiers={[
             font({ textStyle: "caption", weight: "semibold" }),
@@ -123,11 +94,35 @@ function LeadingTimes({
             lineLimit(1),
           ]}
         >
-          {row.leadingCaption}
+          {caption}
         </Text>
       ) : null}
     </HStack>
   );
+}
+
+const LEADING_VIEWS: ItemLeadingViews = {
+  times: (times) => <LeadingTimes times={times} />,
+  tile: (art, theme) => (
+    <Tile
+      {...art}
+      size={40}
+      radius={10}
+      fill={theme.controlFill}
+      symbolSize={18}
+    />
+  ),
+  symbol: (symbol, color) => <LeadingSymbol symbol={symbol} color={color} />,
+};
+
+/** Leading times, a tile or image, or a plain symbol. */
+function ItemLeading({
+  row,
+}: {
+  row: NativeFormItemRow;
+}): React.JSX.Element | null {
+  const { theme } = useTheme();
+  return renderItemLeading(row, theme, LEADING_VIEWS);
 }
 
 function Checkmark(): React.JSX.Element {
@@ -248,18 +243,13 @@ function ItemBody({
 }): React.JSX.Element {
   return (
     <HStack spacing={8} modifiers={modifiers}>
-      <Button
-        {...definedProps({ onPress: row.onPress })}
-        testID={row.testID ?? row.id}
-        modifiers={[
-          buttonStyle("borderless"),
-          disabled(row.disabled === true || !row.onPress),
-          accessibilityLabel(itemRowLabel(row)),
-          accessibilityAddTraits(row.selected ? ["isSelected"] : []),
-        ]}
+      <RowButton
+        row={row}
+        label={itemRowLabel(row)}
+        modifiers={[accessibilityAddTraits(row.selected ? ["isSelected"] : [])]}
       >
         <ItemContent row={row} />
-      </Button>
+      </RowButton>
       {row.accessory ? (
         <>
           <AccessoryButton accessory={row.accessory} inactive={row.disabled} />
@@ -387,6 +377,7 @@ export function HeaderRow({
   row: NativeFormHeaderRow;
 }): React.JSX.Element {
   const { theme } = useTheme();
+  const statusLine = headerStatusLine(row);
   return (
     <VStack
       spacing={14}
@@ -415,15 +406,7 @@ export function HeaderRow({
         >
           {row.title}
         </Text>
-        {row.subtitle ? (
-          <StatusLine
-            text={row.subtitle}
-            tone={row.subtitleTone}
-            status={row.status}
-            busy={row.busy}
-            centered
-          />
-        ) : null}
+        {statusLine ? <StatusLine {...statusLine} /> : null}
       </VStack>
       {row.actions.length ? (
         <GlassEffectContainer spacing={10}>

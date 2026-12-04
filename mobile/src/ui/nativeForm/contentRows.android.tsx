@@ -5,7 +5,6 @@ import {
   Button,
   Column,
   DropdownMenu,
-  DropdownMenuItem,
   Icon,
   ListItem,
   Row,
@@ -26,7 +25,10 @@ import {
 } from "@expo/ui/jetpack-compose/modifiers";
 import { androidIcon, bundledIcon } from "../androidIcons";
 import { useFormNavigation } from "../formNavigation";
-import type { NativeMenuAction } from "../NativeMenu";
+import {
+  ActionMenuItem,
+  type ActionMenuItemProps,
+} from "../ActionMenuItem.android";
 import type {
   NativeFormCardRow,
   NativeFormLinkRow,
@@ -34,9 +36,7 @@ import type {
 } from "../NativeForm.types";
 import { useTheme } from "../theme";
 import { spokenLabel, toneColor } from "./shared";
-
-import { Spinner, menuItemColors, rowColors } from "./parts.android";
-import { definedProps } from "../definedProps";
+import { HeroColumn, HeroTitle, Spinner, rowColors } from "./parts.android";
 
 /** Opens another settings page: icon, title, supporting text, value, chevron. */
 export function LinkRow({
@@ -126,17 +126,7 @@ export function ProfileRow({
 }): React.JSX.Element {
   const { theme } = useTheme();
   return (
-    <Column
-      horizontalAlignment="center"
-      verticalArrangement={{ spacedBy: 12 }}
-      modifiers={[
-        fillMaxWidth(),
-        padding(16, top, 16, 8),
-        semantics({
-          contentDescription: spokenLabel(row.title, row.subtitle),
-        }),
-      ]}
-    >
+    <HeroColumn top={top} description={spokenLabel(row.title, row.subtitle)}>
       <Box
         contentAlignment="center"
         modifiers={[size(88, 88), clip(Shapes.Circle), background(theme.card)]}
@@ -153,18 +143,7 @@ export function ProfileRow({
         horizontalAlignment="center"
         verticalArrangement={{ spacedBy: 2 }}
       >
-        <Text
-          color={theme.text}
-          maxLines={1}
-          overflow="ellipsis"
-          style={{
-            typography: "headlineSmall",
-            fontWeight: "600",
-            textAlign: "center",
-          }}
-        >
-          {row.title}
-        </Text>
+        <HeroTitle title={row.title} maxLines={1} />
         {row.subtitle ? (
           <Text
             color={theme.mutedText}
@@ -176,7 +155,7 @@ export function ProfileRow({
           </Text>
         ) : null}
       </Column>
-    </Column>
+    </HeroColumn>
   );
 }
 
@@ -200,22 +179,12 @@ function CardText({ row }: { row: NativeFormCardRow }): React.JSX.Element {
 function ChoiceMenuItem({
   action,
   onSelect,
-}: {
-  action: NativeMenuAction;
-  onSelect: (id: string) => void;
-}): React.JSX.Element {
-  const { theme } = useTheme();
+}: Omit<ActionMenuItemProps, "label" | "trailingIcon">): React.JSX.Element {
   return (
-    <DropdownMenuItem
-      enabled={!action.disabled}
-      {...definedProps({
-        elementColors: menuItemColors(theme, action.destructive),
-      })}
-      onClick={() => {
-        onSelect(action.id);
-      }}
-    >
-      <DropdownMenuItem.Text>
+    <ActionMenuItem
+      action={action}
+      onSelect={onSelect}
+      label={
         <Text
           style={{
             typography: "labelLarge",
@@ -224,13 +193,13 @@ function ChoiceMenuItem({
         >
           {action.title}
         </Text>
-      </DropdownMenuItem.Text>
-      {action.selected ? (
-        <DropdownMenuItem.TrailingIcon>
+      }
+      trailingIcon={
+        action.selected ? (
           <Icon source={bundledIcon("checkmark")} size={20} />
-        </DropdownMenuItem.TrailingIcon>
-      ) : null}
-    </DropdownMenuItem>
+        ) : null
+      }
+    />
   );
 }
 

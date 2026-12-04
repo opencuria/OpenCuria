@@ -24,26 +24,13 @@ import type {
 } from "../NativeForm.types";
 import { useTheme } from "../theme";
 import { buttonRowColor, gaugeColor, toneColor, unitProgress } from "./shared";
-import { LeadingIcon, Spinner, rowColors } from "./parts.android";
+import {
+  RowHeadline,
+  Spinner,
+  listRowModifiers,
+  rowColors,
+} from "./parts.android";
 import { NavigationRow } from "./fieldRows.android";
-
-function ValueLabel({ row }: { row: NativeFormValueRow }): React.JSX.Element {
-  const { theme } = useTheme();
-  return (
-    <>
-      {row.symbol ? (
-        <ListItem.LeadingContent>
-          <LeadingIcon symbol={row.symbol} />
-        </ListItem.LeadingContent>
-      ) : null}
-      <ListItem.HeadlineContent>
-        <Text color={theme.text} style={{ typography: "bodyLarge" }}>
-          {row.label}
-        </Text>
-      </ListItem.HeadlineContent>
-    </>
-  );
-}
 
 /** Long or code-like values sit below their label. */
 function StackedValueRow({
@@ -55,13 +42,9 @@ function StackedValueRow({
   return (
     <ListItem
       colors={rowColors(theme)}
-      modifiers={[
-        fillMaxWidth(),
-        composeTestID(row.testID ?? row.id),
-        semantics({ contentDescription: `${row.label}, ${row.value}` }),
-      ]}
+      modifiers={listRowModifiers(row, `${row.label}, ${row.value}`)}
     >
-      <ValueLabel row={row} />
+      <RowHeadline label={row.label} symbol={row.symbol} />
       <ListItem.SupportingContent>
         <Text
           color={toneColor(
@@ -90,11 +73,8 @@ export function ValueRow({
     return <NavigationRow row={{ ...row, onPress: row.onPress }} />;
   if (row.monospace || row.stacked) return <StackedValueRow row={row} />;
   return (
-    <ListItem
-      colors={rowColors(theme)}
-      modifiers={[fillMaxWidth(), composeTestID(row.testID ?? row.id)]}
-    >
-      <ValueLabel row={row} />
+    <ListItem colors={rowColors(theme)} modifiers={listRowModifiers(row)}>
+      <RowHeadline label={row.label} symbol={row.symbol} />
       <ListItem.TrailingContent>
         <Text
           color={toneColor(theme, row.tone)}

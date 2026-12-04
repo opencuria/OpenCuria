@@ -25,15 +25,19 @@ import type {
 } from "./SidebarControls.types";
 import { useTheme } from "./theme";
 
-/** A tonal Material icon button, e.g. Search. */
-export function SidebarIconButton({
-  symbol,
+/** A 48 dp tonal circle in its own Compose host, around an icon or initials. */
+function TonalCircleButton({
   label,
   onPress,
   testID,
-}: SidebarIconButtonProps): React.JSX.Element {
+  children,
+}: {
+  label: string;
+  onPress: () => void;
+  testID: string | undefined;
+  children: React.ReactNode;
+}): React.JSX.Element {
   const { theme } = useTheme();
-  const icon = androidIcon(symbol);
   return (
     <View testID={testID} style={{ width: 48, height: 48 }}>
       <Host
@@ -50,10 +54,25 @@ export function SidebarIconButton({
           }}
           modifiers={[size(48, 48), semantics({ contentDescription: label })]}
         >
-          {icon ? <Icon source={icon} size={24} /> : null}
+          {children}
         </FilledTonalIconButton>
       </Host>
     </View>
+  );
+}
+
+/** A tonal Material icon button, e.g. Search. */
+export function SidebarIconButton({
+  symbol,
+  label,
+  onPress,
+  testID,
+}: SidebarIconButtonProps): React.JSX.Element {
+  const icon = androidIcon(symbol);
+  return (
+    <TonalCircleButton label={label} onPress={onPress} testID={testID}>
+      {icon ? <Icon source={icon} size={24} /> : null}
+    </TonalCircleButton>
   );
 }
 
@@ -64,29 +83,12 @@ export function AccountButton({
   onPress,
   testID,
 }: AccountButtonProps): React.JSX.Element {
-  const { theme } = useTheme();
   return (
-    <View testID={testID} style={{ width: 48, height: 48 }}>
-      <Host
-        style={{ width: 48, height: 48 }}
-        colorScheme={theme.scheme}
-        seedColor={theme.seed}
-        ignoreSafeAreaKeyboardInsets
-      >
-        <FilledTonalIconButton
-          onClick={onPress}
-          colors={{
-            containerColor: theme.surfaceMuted,
-            contentColor: theme.text,
-          }}
-          modifiers={[size(48, 48), semantics({ contentDescription: label })]}
-        >
-          <Text style={{ typography: "titleMedium", fontWeight: "600" }}>
-            {initials}
-          </Text>
-        </FilledTonalIconButton>
-      </Host>
-    </View>
+    <TonalCircleButton label={label} onPress={onPress} testID={testID}>
+      <Text style={{ typography: "titleMedium", fontWeight: "600" }}>
+        {initials}
+      </Text>
+    </TonalCircleButton>
   );
 }
 

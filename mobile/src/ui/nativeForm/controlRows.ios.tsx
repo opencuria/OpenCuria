@@ -30,7 +30,7 @@ import type {
 import { switchOnColor } from "../statusColors";
 import { useTheme } from "../theme";
 import { pickerOption, spokenLabel, toneColor } from "./shared";
-import { LeadingSymbol, type RowSurface } from "./parts.ios";
+import { LeadingSymbol, segmentTags, type RowSurface } from "./parts.ios";
 
 interface RowProps<Row> {
   row: Row;
@@ -184,19 +184,7 @@ export function SegmentedRow({
         ...surface,
       ]}
     >
-      {row.options.map((option) => (
-        <Text
-          key={option.value}
-          modifiers={[
-            tag(option.value),
-            ...(option.accessibilityLabel
-              ? [accessibilityLabel(option.accessibilityLabel)]
-              : []),
-          ]}
-        >
-          {option.label}
-        </Text>
-      ))}
+      {segmentTags(row.options)}
     </Picker>
   );
 }

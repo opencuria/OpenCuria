@@ -4,9 +4,11 @@ import {
   Box,
   Button,
   CircularProgressIndicator,
+  Column,
   DropdownMenuItem,
   Icon,
   Image,
+  ListItem,
   Row,
   Shape,
   Text,
@@ -14,21 +16,26 @@ import {
 import {
   Shapes,
   background,
+  clickable,
   clip,
   defaultMinSize,
+  fillMaxWidth,
+  padding,
   semantics,
   size,
   testID as composeTestID,
+  type ModifierConfig,
 } from "@expo/ui/jetpack-compose/modifiers";
 import { WORKSPACE_ICON, androidIcon } from "../androidIcons";
-import type {
-  NativeFormAccessory,
-  NativeFormStatus,
-  NativeFormTone,
-} from "../NativeForm.types";
+import type { NativeFormStatus, NativeFormTone } from "../NativeForm.types";
 import { statusColor } from "../statusColors";
 import { useTheme, type OpenCuriaTheme } from "../theme";
-import { toneColor } from "./shared";
+import {
+  accessoryLabel,
+  toneColor,
+  type AccessoryButtonProps,
+  type StatusLineProps,
+} from "./shared";
 
 export const TRANSPARENT = "#00000000";
 
@@ -228,13 +235,7 @@ export function StatusLine({
   status,
   busy,
   centered,
-}: {
-  text: string;
-  tone?: NativeFormTone | undefined;
-  status?: NativeFormStatus | undefined;
-  busy?: boolean | undefined;
-  centered?: boolean;
-}): React.JSX.Element {
+}: StatusLineProps): React.JSX.Element {
   const { theme } = useTheme();
   return (
     <Row verticalAlignment="center" horizontalArrangement={{ spacedBy: 6 }}>
@@ -258,6 +259,128 @@ export function StatusLine({
   );
 }
 
+/**
+ * The centered column atop a page, e.g. a workspace's tile or the account's
+ * initials above the title; `description` is what a screen reader says.
+ */
+export function HeroColumn({
+  top,
+  description,
+  children,
+}: {
+  top: number;
+  description?: string;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <Column
+      horizontalAlignment="center"
+      verticalArrangement={{ spacedBy: 12 }}
+      modifiers={[
+        fillMaxWidth(),
+        padding(16, top, 16, 8),
+        ...(description
+          ? [semantics({ contentDescription: description })]
+          : []),
+      ]}
+    >
+      {children}
+    </Column>
+  );
+}
+
+/** The large centered title of a hero column. */
+export function HeroTitle({
+  title,
+  maxLines,
+}: {
+  title: string;
+  maxLines: number;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <Text
+      color={theme.text}
+      maxLines={maxLines}
+      overflow="ellipsis"
+      style={{
+        typography: "headlineSmall",
+        fontWeight: "600",
+        textAlign: "center",
+      }}
+    >
+      {title}
+    </Text>
+  );
+}
+
+/**
+ * A full-width list row: found by its test id, spoken as `description`, and
+ * clickable when it has `onClick`.
+ */
+export function listRowModifiers(
+  row: { id: string; testID?: string | undefined },
+  description?: string,
+  onClick?: (() => void) | null,
+): ModifierConfig[] {
+  return [
+    fillMaxWidth(),
+    composeTestID(row.testID ?? row.id),
+    ...(description === undefined
+      ? []
+      : [semantics({ contentDescription: description })]),
+    ...(onClick ? [clickable(onClick)] : []),
+  ];
+}
+
+/** A row's leading icon and its label, quiet while the row is disabled. */
+export function RowHeadline({
+  label,
+  symbol,
+  inactive,
+}: {
+  label: string;
+  symbol?: string | undefined;
+  inactive?: boolean | undefined;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <>
+      {symbol ? (
+        <ListItem.LeadingContent>
+          <LeadingIcon symbol={symbol} />
+        </ListItem.LeadingContent>
+      ) : null}
+      <ListItem.HeadlineContent>
+        <Text
+          color={inactive ? theme.subtleText : theme.text}
+          style={{ typography: "bodyLarge" }}
+        >
+          {label}
+        </Text>
+      </ListItem.HeadlineContent>
+    </>
+  );
+}
+
+/** A row's secondary text in the ink of its tone. */
+export function RowSupportingText({
+  text,
+  tone,
+}: {
+  text: string;
+  tone?: NativeFormTone | undefined;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <ListItem.SupportingContent>
+      <Text color={toneColor(theme, tone)} style={{ typography: "bodyMedium" }}>
+        {text}
+      </Text>
+    </ListItem.SupportingContent>
+  );
+}
+
 /** A plain Material icon in ink, when one is bundled. */
 export function LeadingIcon({
   symbol,
@@ -276,12 +399,9 @@ export function LeadingIcon({
 export function AccessoryButton({
   accessory,
   inactive,
-}: {
-  accessory: NativeFormAccessory;
-  inactive?: boolean | undefined;
-}): React.JSX.Element {
+}: AccessoryButtonProps): React.JSX.Element {
   const { theme } = useTheme();
-  const label = accessory.accessibilityLabel ?? accessory.title;
+  const label = accessoryLabel(accessory);
   if (accessory.busy)
     return (
       <Box

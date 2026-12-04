@@ -30,13 +30,20 @@ import type {
   NativeFormItemRow,
   NativeFormQuickAction,
 } from "../NativeForm.types";
-import { statusColor } from "../statusColors";
 import { useTheme } from "../theme";
-import { itemRowLabel, toneColor } from "./shared";
+import {
+  headerStatusLine,
+  itemRowLabel,
+  renderItemLeading,
+  type ItemLeadingViews,
+  type LeadingTimesView,
+} from "./shared";
 
 import {
   AccessoryButton,
   CAPSULE,
+  HeroColumn,
+  HeroTitle,
   Spinner,
   StatusLine,
   Tile,
@@ -73,19 +80,16 @@ function rowMenu(row: NativeFormItemRow): RowMenuEntry[] {
 
 /** Roboto figures are tabular, so a column of times aligns. */
 function LeadingTimes({
-  row,
-  text,
+  times,
 }: {
-  row: NativeFormItemRow;
-  text: string;
+  times: LeadingTimesView;
 }): React.JSX.Element {
-  const { theme } = useTheme();
-  const color = toneColor(theme, row.leadingTone ?? "default");
+  const { text, caption, color } = times;
   return (
     <Row
       verticalAlignment="bottom"
       horizontalArrangement={{ spacedBy: 3 }}
-      modifiers={[defaultMinSize({ minWidth: row.leadingCaption ? 92 : 72 })]}
+      modifiers={[defaultMinSize({ minWidth: caption ? 92 : 72 })]}
     >
       <Text
         color={color}
@@ -95,7 +99,7 @@ function LeadingTimes({
       >
         {text}
       </Text>
-      {row.leadingCaption ? (
+      {caption ? (
         <Text
           color={color}
           maxLines={1}
@@ -103,12 +107,32 @@ function LeadingTimes({
           style={{ typography: "labelMedium", fontWeight: "600" }}
           modifiers={[padding(0, 0, 0, 3)]}
         >
-          {row.leadingCaption}
+          {caption}
         </Text>
       ) : null}
     </Row>
   );
 }
+
+const LEADING_VIEWS: ItemLeadingViews = {
+  times: (times) => <LeadingTimes times={times} />,
+  tile: (art, theme) => (
+    <Tile
+      {...art}
+      edge={40}
+      radius={12}
+      fill={theme.controlFill}
+      iconSize={22}
+    />
+  ),
+  symbol: (symbol, color, theme) => (
+    <Icon
+      source={androidIcon(symbol) ?? WORKSPACE_ICON}
+      tint={color ?? theme.text}
+      size={24}
+    />
+  ),
+};
 
 function LeadingVisual({
   row,
@@ -116,28 +140,7 @@ function LeadingVisual({
   row: NativeFormItemRow;
 }): React.JSX.Element | null {
   const { theme } = useTheme();
-  if (row.leadingText) return <LeadingTimes row={row} text={row.leadingText} />;
-  if (row.image || (row.symbol && row.tile))
-    return (
-      <Tile
-        symbol={row.symbol}
-        image={row.image}
-        edge={40}
-        radius={12}
-        fill={theme.controlFill}
-        iconSize={22}
-      />
-    );
-  if (!row.symbol) return null;
-  return (
-    <Icon
-      source={androidIcon(row.symbol) ?? WORKSPACE_ICON}
-      tint={
-        row.symbolStatus ? statusColor(row.symbolStatus, theme) : theme.text
-      }
-      size={24}
-    />
-  );
+  return renderItemLeading(row, theme, LEADING_VIEWS);
 }
 
 function Badge({ text }: { text: string }): React.JSX.Element {
@@ -467,12 +470,9 @@ export function HeaderRow({
   top: number;
 }): React.JSX.Element {
   const { theme } = useTheme();
+  const statusLine = headerStatusLine(row);
   return (
-    <Column
-      horizontalAlignment="center"
-      verticalArrangement={{ spacedBy: 12 }}
-      modifiers={[fillMaxWidth(), padding(16, top, 16, 8)]}
-    >
+    <HeroColumn top={top}>
       <Tile
         symbol={row.symbol}
         image={row.image}
@@ -485,27 +485,8 @@ export function HeaderRow({
         horizontalAlignment="center"
         verticalArrangement={{ spacedBy: 4 }}
       >
-        <Text
-          color={theme.text}
-          maxLines={2}
-          overflow="ellipsis"
-          style={{
-            typography: "headlineSmall",
-            fontWeight: "600",
-            textAlign: "center",
-          }}
-        >
-          {row.title}
-        </Text>
-        {row.subtitle ? (
-          <StatusLine
-            text={row.subtitle}
-            tone={row.subtitleTone}
-            status={row.status}
-            busy={row.busy}
-            centered
-          />
-        ) : null}
+        <HeroTitle title={row.title} maxLines={2} />
+        {statusLine ? <StatusLine {...statusLine} /> : null}
       </Column>
       {row.actions.length ? (
         // Fixed columns keep five actions on a 360 dp phone.
@@ -518,6 +499,6 @@ export function HeaderRow({
           ))}
         </Row>
       ) : null}
-    </Column>
+    </HeroColumn>
   );
 }

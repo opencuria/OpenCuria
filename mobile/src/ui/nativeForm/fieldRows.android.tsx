@@ -54,7 +54,8 @@ import {
 } from "../wallClock";
 
 import {
-  LeadingIcon,
+  RowHeadline,
+  listRowModifiers,
   menuItemColors,
   pickerColors,
   rowColors,
@@ -151,28 +152,17 @@ function PickerTrigger({
   return (
     <ListItem
       colors={rowColors(theme)}
-      modifiers={[
-        fillMaxWidth(),
-        composeTestID(row.testID ?? row.id),
-        semantics({
-          contentDescription: `${row.label}, ${selected?.label ?? ""}`,
-        }),
-        ...(row.disabled ? [] : [clickable(onOpen)]),
-      ]}
+      modifiers={listRowModifiers(
+        row,
+        `${row.label}, ${selected?.label ?? ""}`,
+        row.disabled ? null : onOpen,
+      )}
     >
-      {row.symbol ? (
-        <ListItem.LeadingContent>
-          <LeadingIcon symbol={row.symbol} />
-        </ListItem.LeadingContent>
-      ) : null}
-      <ListItem.HeadlineContent>
-        <Text
-          color={row.disabled ? theme.subtleText : theme.text}
-          style={{ typography: "bodyLarge" }}
-        >
-          {row.label}
-        </Text>
-      </ListItem.HeadlineContent>
+      <RowHeadline
+        label={row.label}
+        symbol={row.symbol}
+        inactive={row.disabled}
+      />
       <ListItem.SupportingContent>
         <Text
           color={theme.mutedText}
@@ -305,26 +295,17 @@ export function NavigationRow({
   return (
     <ListItem
       colors={rowColors(theme)}
-      modifiers={[
-        fillMaxWidth(),
-        composeTestID(row.testID ?? row.id),
-        semantics({ contentDescription: `${row.label}, ${row.value}` }),
-        ...(row.disabled ? [] : [clickable(row.onPress)]),
-      ]}
+      modifiers={listRowModifiers(
+        row,
+        `${row.label}, ${row.value}`,
+        row.disabled ? null : row.onPress,
+      )}
     >
-      {row.symbol ? (
-        <ListItem.LeadingContent>
-          <LeadingIcon symbol={row.symbol} />
-        </ListItem.LeadingContent>
-      ) : null}
-      <ListItem.HeadlineContent>
-        <Text
-          color={row.disabled ? theme.subtleText : theme.text}
-          style={{ typography: "bodyLarge" }}
-        >
-          {row.label}
-        </Text>
-      </ListItem.HeadlineContent>
+      <RowHeadline
+        label={row.label}
+        symbol={row.symbol}
+        inactive={row.disabled}
+      />
       <ListItem.SupportingContent>
         <Text
           color={toneColor(theme, row.tone)}

@@ -7,14 +7,11 @@ import {
   ListItem,
   Row,
   Switch,
-  Text,
 } from "@expo/ui/jetpack-compose";
 import {
-  clickable,
   fillMaxWidth,
   padding,
   semantics,
-  testID as composeTestID,
 } from "@expo/ui/jetpack-compose/modifiers";
 import { bundledIcon } from "../androidIcons";
 import type {
@@ -24,28 +21,14 @@ import type {
 } from "../NativeForm.types";
 import { SegmentedChoiceRow } from "../SegmentedChoiceRow.android";
 import { useTheme, type OpenCuriaTheme } from "../theme";
-import { spokenLabel, toneColor } from "./shared";
-import { LeadingIcon, rowColors, switchColors } from "./parts.android";
-
-function RowLabel({
-  label,
-  inactive,
-}: {
-  label: string;
-  inactive: boolean | undefined;
-}): React.JSX.Element {
-  const { theme } = useTheme();
-  return (
-    <ListItem.HeadlineContent>
-      <Text
-        color={inactive ? theme.subtleText : theme.text}
-        style={{ typography: "bodyLarge" }}
-      >
-        {label}
-      </Text>
-    </ListItem.HeadlineContent>
-  );
-}
+import { spokenLabel } from "./shared";
+import {
+  RowHeadline,
+  RowSupportingText,
+  listRowModifiers,
+  rowColors,
+  switchColors,
+} from "./parts.android";
 
 export function ToggleRow({
   row,
@@ -53,39 +36,25 @@ export function ToggleRow({
   row: NativeFormToggleRow;
 }): React.JSX.Element {
   const { theme } = useTheme();
+  const toggle = () => {
+    row.onChange(!row.value);
+  };
   return (
     <ListItem
       colors={rowColors(theme)}
-      modifiers={[
-        fillMaxWidth(),
-        composeTestID(row.testID ?? row.id),
-        semantics({
-          contentDescription: spokenLabel(row.label, row.subtitle),
-        }),
-        ...(row.disabled
-          ? []
-          : [
-              clickable(() => {
-                row.onChange(!row.value);
-              }),
-            ]),
-      ]}
+      modifiers={listRowModifiers(
+        row,
+        spokenLabel(row.label, row.subtitle),
+        row.disabled ? null : toggle,
+      )}
     >
-      {row.symbol ? (
-        <ListItem.LeadingContent>
-          <LeadingIcon symbol={row.symbol} />
-        </ListItem.LeadingContent>
-      ) : null}
-      <RowLabel label={row.label} inactive={row.disabled} />
+      <RowHeadline
+        label={row.label}
+        symbol={row.symbol}
+        inactive={row.disabled}
+      />
       {row.subtitle ? (
-        <ListItem.SupportingContent>
-          <Text
-            color={toneColor(theme, row.subtitleTone)}
-            style={{ typography: "bodyMedium" }}
-          >
-            {row.subtitle}
-          </Text>
-        </ListItem.SupportingContent>
+        <RowSupportingText text={row.subtitle} tone={row.subtitleTone} />
       ) : null}
       <ListItem.TrailingContent>
         <Switch
@@ -146,20 +115,13 @@ export function StepperRow({
   return (
     <ListItem
       colors={rowColors(theme)}
-      modifiers={[
-        fillMaxWidth(),
-        composeTestID(row.testID ?? row.id),
-        semantics({
-          contentDescription: `${row.label}, ${row.format(row.value)}`,
-        }),
-      ]}
+      modifiers={listRowModifiers(
+        row,
+        `${row.label}, ${row.format(row.value)}`,
+      )}
     >
-      <RowLabel label={row.label} inactive={row.disabled} />
-      <ListItem.SupportingContent>
-        <Text color={theme.mutedText} style={{ typography: "bodyMedium" }}>
-          {row.format(row.value)}
-        </Text>
-      </ListItem.SupportingContent>
+      <RowHeadline label={row.label} inactive={row.disabled} />
+      <RowSupportingText text={row.format(row.value)} />
       <ListItem.TrailingContent>
         <Row verticalAlignment="center" horizontalArrangement={{ spacedBy: 8 }}>
           <StepButton row={row} direction={-1} />

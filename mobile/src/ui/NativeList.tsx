@@ -27,6 +27,7 @@ import {
 import type { NativeListProps, NativeListRow } from "./NativeList.types";
 import { useTheme } from "./theme";
 import { definedProps } from "./definedProps";
+import { RowButton } from "./nativeForm/parts.ios";
 
 /** Title, subtitle and the row's state: a spinner or the selection mark. */
 function ListRowLabel({ row }: { row: NativeListRow }): React.JSX.Element {
@@ -81,20 +82,15 @@ function ListRowBody({
     <HStack
       modifiers={row.selected ? [listRowBackground(theme.surfaceMuted)] : []}
     >
-      <Button
-        {...definedProps({ onPress: row.onPress })}
-        testID={row.testID ?? row.id}
+      <RowButton
+        row={row}
+        label={[row.title, row.subtitle].filter(Boolean).join(", ")}
         modifiers={[
-          buttonStyle("borderless"),
-          disabled(row.disabled === true || !row.onPress),
-          accessibilityLabel(
-            [row.title, row.subtitle].filter(Boolean).join(", "),
-          ),
           frame({ maxWidth: Infinity, alignment: "leading", minHeight: 44 }),
         ]}
       >
         <ListRowLabel row={row} />
-      </Button>
+      </RowButton>
       {actions.length ? (
         <Menu
           label={

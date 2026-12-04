@@ -23,7 +23,6 @@ import {
   padding,
   pickerStyle,
   shapes,
-  tag,
 } from "@expo/ui/swift-ui/modifiers";
 import type {
   NativeOptionProps,
@@ -33,6 +32,7 @@ import type {
 import { useInk } from "./ink";
 import { useTheme } from "./theme";
 import { definedProps } from "./definedProps";
+import { segmentTags } from "./nativeForm/parts.ios";
 
 /** A title3 symbol beside a body label (17 pt). */
 export const OPTION_ROW: OptionRowMetrics = {
@@ -68,19 +68,7 @@ export function NativeSegmentedPicker(
         }}
         modifiers={[pickerStyle("segmented")]}
       >
-        {props.options.map((option) => (
-          <Text
-            key={option.value}
-            modifiers={[
-              tag(option.value),
-              ...(option.accessibilityLabel
-                ? [accessibilityLabel(option.accessibilityLabel)]
-                : []),
-            ]}
-          >
-            {option.label}
-          </Text>
-        ))}
+        {segmentTags(props.options)}
       </Picker>
     </Host>
   );

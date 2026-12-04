@@ -1,11 +1,15 @@
 /** Rules both platform renderings of `NativeForm` share. */
 
 import type React from "react";
+import type { NativeSymbol } from "../controls.types";
 import type {
+  NativeFormAccessory,
   NativeFormButtonRow,
+  NativeFormHeaderRow,
   NativeFormItemRow,
   NativeFormPickerRow,
   NativeFormRow,
+  NativeFormStatus,
   NativeFormTone,
 } from "../NativeForm.types";
 import { statusColor } from "../statusColors";
@@ -66,6 +70,78 @@ export function itemRowLabel(row: NativeFormItemRow): string {
     .filter(Boolean)
     .join(" ");
   return spokenLabel(leading, row.title, row.subtitle);
+}
+
+/** An agenda row's times and caption, in the ink of its tone. */
+export interface LeadingTimesView {
+  text: string;
+  caption: string | undefined;
+  color: string;
+}
+
+/** A platform's views for what leads an item row. */
+export interface ItemLeadingViews {
+  times: (times: LeadingTimesView) => React.JSX.Element;
+  /** The symbol on a tile, or the image filling it. */
+  tile: (
+    art: Pick<NativeFormItemRow, "symbol" | "image">,
+    theme: OpenCuriaTheme,
+  ) => React.JSX.Element;
+  symbol: (
+    symbol: NativeSymbol,
+    color: string | undefined,
+    theme: OpenCuriaTheme,
+  ) => React.JSX.Element;
+}
+
+/** What leads an item row, in this order: times, a tile or image, a symbol. */
+export function renderItemLeading(
+  row: NativeFormItemRow,
+  theme: OpenCuriaTheme,
+  views: ItemLeadingViews,
+): React.JSX.Element | null {
+  if (row.leadingText) {
+    const color = toneColor(theme, row.leadingTone ?? "default");
+    const caption = row.leadingCaption;
+    return views.times({ text: row.leadingText, caption, color });
+  }
+  if (row.image || (row.symbol && row.tile))
+    return views.tile({ symbol: row.symbol, image: row.image }, theme);
+  if (!row.symbol) return null;
+  const status = row.symbolStatus;
+  const color = status ? statusColor(status, theme) : undefined;
+  return views.symbol(row.symbol, color, theme);
+}
+
+/** A secondary line, led by a status dot or by a spinner while busy. */
+export interface StatusLineProps {
+  text: string;
+  tone?: NativeFormTone | undefined;
+  status?: NativeFormStatus | undefined;
+  busy?: boolean | undefined;
+  /** Under a header: centered, wrapping to a second line. */
+  centered?: boolean;
+}
+
+/** The status line under a header's title, when it has a subtitle. */
+export function headerStatusLine(
+  row: NativeFormHeaderRow,
+): StatusLineProps | null {
+  if (!row.subtitle) return null;
+  const { subtitleTone: tone, status, busy } = row;
+  return { text: row.subtitle, tone, status, busy, centered: true };
+}
+
+/** A row's trailing capsule with its own target, e.g. "Install". */
+export interface AccessoryButtonProps {
+  accessory: NativeFormAccessory;
+  /** The row is disabled, and its capsule with it. */
+  inactive?: boolean | undefined;
+}
+
+/** What a screen reader says for an accessory. */
+export function accessoryLabel(accessory: NativeFormAccessory): string {
+  return accessory.accessibilityLabel ?? accessory.title;
 }
 
 /** The option of a picker with `value`, if any. */
