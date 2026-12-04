@@ -171,7 +171,7 @@ def test_fresh_runtime_cache_permission_failure_is_explicit(tmp_path, monkeypatc
     keypair = MagicMock()
     monkeypatch.setattr(QemuRuntime, "_ensure_ssh_keypair", keypair)
     monkeypatch.setattr(QemuRuntime, "_build_image_dir", tmp_path / "base-images")
-    with pytest.raises(RuntimeError, match="Missing permissions.*image-cache"):
+    with pytest.raises(RuntimeError, match=r"Missing permissions.*image-cache"):
         QemuRuntime(settings)
     keypair.assert_not_called()
 

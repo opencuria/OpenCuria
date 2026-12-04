@@ -76,7 +76,9 @@ async def test_workspace_absence_never_hides_unavailable_observation(tmp_path, f
         )
     else:
         r._disk_dir.rmdir()
-    with pytest.raises(OSError):
+    with pytest.raises(
+        OSError, match=r"No such file or directory|domain offline|network offline"
+    ):
         await r.workspace_removed("removed-guest")
 
 
@@ -231,7 +233,7 @@ async def test_invalid_publication_does_not_block_unrelated_workspace_removal(
     assert damaged.metadata["diagnostic_code"] == "invalid_publication"
     with pytest.raises(RuntimeError, match="Unknown image"):
         await r.delete_image_instance("damaged")
-    with pytest.raises((RuntimeError, ValueError), match="manifest|JSON|property"):
+    with pytest.raises((RuntimeError, ValueError), match=r"manifest|JSON|property"):
         await r.create_workspace_from_image_instance(
             "damaged", WorkspaceConfig(workspace_id=str(uuid.uuid4()), image="damaged")
         )
@@ -542,7 +544,7 @@ async def test_workspace_remove_checks_graph_before_destroy(
         r._libvirt_conn.return_value.listAllDomains.side_effect = libvirt.libvirtError(
             "offline"
         )
-    with pytest.raises(RuntimeError, match="dependents|Incomplete"):
+    with pytest.raises(RuntimeError, match=r"dependents|Incomplete"):
         await r.remove_workspace(workspace_id)
     domain.destroy.assert_not_called()
     domain.undefineFlags.assert_not_called()

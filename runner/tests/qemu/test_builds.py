@@ -150,7 +150,9 @@ def test_backend_build_path_is_managed_without_cache_override(tmp_path):
         "/var/lib/opencuria/base-images/../disks/vm.qcow2",
         "/var/lib/opencuria/base-images-foreign/image.qcow2",
     ):
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError, match=r"Image outside managed storage|Invalid image path"
+        ):
             r._managed_image_path(invalid)
 
 

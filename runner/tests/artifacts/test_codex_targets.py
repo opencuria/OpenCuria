@@ -96,10 +96,10 @@ def test_codex_package_layout_must_match_its_target(tmp_path, target, layout):
     path.write_bytes(package_bytes(target=target, layout=layout))
     if layout is None:
         assert set(codex.inspect_package(path, target)) == WINDOWS_FILES
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Unexpected Codex archive entry"):
             codex.inspect_package(path, TARGET)
     else:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Unexpected Codex archive entry"):
             codex.inspect_package(path, target)
 
 
@@ -230,7 +230,7 @@ def test_cygwin_publication_fails_closed_without_renameat2(tmp_path, monkeypatch
     monkeypatch.setattr(codex.ctypes, "CDLL", cdll)
     stage, final = tmp_path / "stage", tmp_path / "final"
     stage.mkdir()
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match="renameat2 is unavailable"):
         codex.publish_directory(stage, final)
     assert stage.exists()
     assert not final.exists()
@@ -254,7 +254,7 @@ def test_ntfs_verification_accepts_synthesized_modes_but_not_changes(
     tmp_path, monkeypatch
 ):
     root, hashes = _ntfs_like_install(tmp_path)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Unsafe installed Codex directory"):
         codex.verify_tree(root, hashes)  # Strict POSIX modes on Linux.
     monkeypatch.setattr(codex, "cygwin_runtime", lambda: True)
     codex.verify_tree(root, hashes)
@@ -268,7 +268,7 @@ def test_ntfs_verification_accepts_synthesized_modes_but_not_changes(
         codex.verify_tree(root, hashes)
     (tmp_path / "second-link").unlink()
     (root / "bin" / "extra.exe").write_bytes(b"x")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Changed installed Codex package"):
         codex.verify_tree(root, hashes)
     (root / "bin" / "extra.exe").unlink()
     helper.chmod(0o644)

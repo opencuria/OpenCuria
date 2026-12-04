@@ -223,7 +223,10 @@ def test_requests_are_validated() -> None:
         {"mode": "kms", "kms_host": "host; reboot"},
         {"mode": "other"},
     ):
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError,
+            match=r"Invalid (KMS host|Windows activation|Windows product key)",
+        ):
             validate_activation(invalid)
 
 

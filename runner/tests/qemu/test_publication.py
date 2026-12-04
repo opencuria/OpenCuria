@@ -158,7 +158,7 @@ async def test_clone_rejects_invalid_publication_before_allocating_guest(
         }[corruption]
         marker.write_text(json.dumps({**manifest, key: invalid}))
     r._create_workspace_network = AsyncMock()
-    with pytest.raises(RuntimeError, match="manifest|self-contained"):
+    with pytest.raises(RuntimeError, match=r"manifest|self-contained"):
         await r.create_workspace_from_image_instance(
             "published", WorkspaceConfig(workspace_id="clone", image="published")
         )
@@ -514,7 +514,7 @@ async def test_crash_cleanup_refuses_changed_ownership_or_physical_dependents(
             r._disk_path("dependent"),
             stage / "disk.part.owner" if change == "anchor_dependent" else disk,
         )
-    with pytest.raises(RuntimeError, match="ownership|identity|dependents"):
+    with pytest.raises(RuntimeError, match=r"ownership|identity|dependents"):
         await r.recover_image_publication(
             {
                 "operation_id": operation_id,

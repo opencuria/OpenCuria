@@ -180,7 +180,10 @@ def test_allowed_networks_are_ipv4_cidrs_only() -> None:
         ipaddress.IPv4Network("192.168.5.7/32"),
     )
     for value in ("fd00::/8", "10.1.0.0/33", "mirror.lan"):
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError,
+            match=r"does not appear to be an IPv4 or IPv6 network|Only IPv4 networks",
+        ):
             parse_allowed_networks(value)
     with pytest.raises(ValidationError):
         RunnerSettings(workspace_allowed_cidrs="10.0.0.0/8,nope")
@@ -195,7 +198,7 @@ def test_ephemeral_port_range_is_read_from_the_host(tmp_path) -> None:
     path.write_text("1024\t2048\n")
     assert ephemeral_port_range(path) == (1024, 2048)
     path.write_text("4000 100\n")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Invalid ephemeral port range"):
         ephemeral_port_range(path)
 
 
@@ -293,5 +296,5 @@ def test_bridges_are_named_by_their_block_within_the_interface_limit() -> None:
     last = workspace_bridge_name(str(WORKSPACE_POOL.broadcast_address - 2))
     assert last == "ocws-16383"
     assert len(last) <= 15
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Gateway outside the workspace pool"):
         workspace_bridge_name("192.168.122.1")

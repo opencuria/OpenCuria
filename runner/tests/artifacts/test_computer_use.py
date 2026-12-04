@@ -67,7 +67,7 @@ async def test_windows_guests_are_refused_before_any_download(tmp_path):
     manager._download = AsyncMock()
 
     with pytest.raises(
-        ArtifactRequestError, match="^Computer Use requires a Linux workspace$"
+        ArtifactRequestError, match=r"^Computer Use requires a Linux workspace$"
     ):
         await manager.ensure_runtime_artifact(
             uuid.uuid4(), "computer-use", package.VERSION

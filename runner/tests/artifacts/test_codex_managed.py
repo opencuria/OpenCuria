@@ -79,7 +79,7 @@ def test_codex_profile_requires_only_explicit_config_and_optional_openrouter_key
 def test_codex_profile_rejects_other_env_and_cannot_disable_claude_auth(key):
     env = codex_env()
     env[key] = "untrusted"
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Unsupported environment variable"):
         isolated_agent_env_preamble(env)
 
 
@@ -94,7 +94,7 @@ def test_codex_profile_rejects_other_env_and_cannot_disable_claude_auth(key):
     ],
 )
 def test_codex_profile_requires_uuid_session_and_clean_config_path(suffix):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Invalid Claude config directory"):
         isolated_agent_env_preamble(
             {"CODEX_HOME": ISOLATED_CODEX_CONFIG_ROOT + "/" + suffix}
         )
@@ -102,7 +102,7 @@ def test_codex_profile_requires_uuid_session_and_clean_config_path(suffix):
 
 @pytest.mark.parametrize("value", [guest_temp_path("config"), "", None, "\x00"])
 def test_codex_profile_rejects_wrong_config_root(value):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Invalid Claude config directory"):
         isolated_agent_env_preamble({"CODEX_HOME": value})
 
 

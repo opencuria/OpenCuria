@@ -109,7 +109,7 @@ async def test_publication_marker_enospc_rolls_back_and_rejects_invalid_path(
         original(fd)
 
     monkeypatch.setattr(os, "fsync", fail)
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match="ENOSPC"):
         await r._publish_image(disk, target, {"operation_id": "op"})
     assert not target.exists()
     assert not target.with_suffix(".manifest.json").exists()
@@ -118,11 +118,13 @@ async def test_publication_marker_enospc_rolls_back_and_rejects_invalid_path(
     assert scan.complete, scan.errors
     assert disk.exists()
     for reference in ("../escape", "/srv/foreign.qcow2", "x/y"):
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError, match=r"Image outside managed storage|Invalid image ID"
+        ):
             r._managed_image_path(reference)
     link = r._snapshot_dir / "link.qcow2"
     link.symlink_to(disk)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Symlink image path refused"):
         r._managed_image_path(str(link))
 
 

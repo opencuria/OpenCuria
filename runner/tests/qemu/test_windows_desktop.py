@@ -254,13 +254,13 @@ class WindowsDesktopSessionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_clipboard_failures_are_reported_without_details(self):
         self.runtime.clipboard_fails = True
-        with pytest.raises(RuntimeError, match="^Failed to write desktop clipboard$"):
+        with pytest.raises(RuntimeError, match=r"^Failed to write desktop clipboard$"):
             await self.desktop.write_desktop_clipboard(self.workspace_id, "x")
-        with pytest.raises(RuntimeError, match="^Failed to read desktop clipboard$"):
+        with pytest.raises(RuntimeError, match=r"^Failed to read desktop clipboard$"):
             await self.desktop.read_desktop_clipboard(self.workspace_id)
 
     async def test_recording_is_refused(self):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Desktop recording is not available"):
             await self.desktop._managed_record_start(self.workspace_id, {})
 
 

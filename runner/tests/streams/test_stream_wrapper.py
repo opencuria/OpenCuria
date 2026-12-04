@@ -56,7 +56,7 @@ class StreamWrapperTests(unittest.TestCase):
         assert evil not in body
 
     def test_empty_command_rejected(self) -> None:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="command must not be empty"):
             stream_wrapper_argv(guest_temp_path("pid"), None, None, [])
 
     def test_shell_quote_argv_keeps_values_opaque(self) -> None:

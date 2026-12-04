@@ -162,7 +162,7 @@ async def test_restart_intents_no_secrets_and_failure_retained(tmp_path, kind):
     assert await restarted.close_owner_streams(owner["lease_id"])
     assert (await restarted.stream_record("stdio"))["workspace_id"] == str(workspace)
     await session.handle.handle.wait()
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Stream owner has ended"):
         await restarted.stream_start_process(workspace, "other", ["true"], owner=owner)
 
 
@@ -193,7 +193,7 @@ async def test_close_joins_spawn_and_multiple_callers(tmp_path):
     assert not a.done()
     assert not b.done()
     runtime.gate.set()
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Duplicate connection_id"):
         await start
     assert (await a)["closed"]
     assert (await b)["closed"]
@@ -360,15 +360,15 @@ async def test_lease_expiry_capability_and_epoch_rejected(tmp_path):
     m = manager(tmp_path, runtime, workspace, owner, info)
     original = await m.lease_store.get(owner["lease_id"])
     original["expires_at"] = time.time() - 1
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Invalid or ended stream lease"):
         await m.stream_start_process(workspace, "expired", ["true"], owner=owner)
     original["expires_at"] = time.time() + 180
     runtime.supports_managed_process = False
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Invalid or ended stream lease"):
         await m.stream_start_process(workspace, "unsupported", ["true"], owner=owner)
     runtime.supports_managed_process = True
     m.epoch = "new-runner-epoch"
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Invalid or ended stream lease"):
         await m.stream_start_process(workspace, "old-epoch", ["true"], owner=owner)
     assert not m._streams
     assert await m.stream_record("expired") is None
@@ -530,7 +530,7 @@ async def test_confirm_workspace_ended_durable_without_cache(
         "closed" if expected else "closing"
     )
     if expected:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Stream owner has ended"):
             await m.intent_store.reserve(
                 dict(
                     owner,

@@ -131,9 +131,9 @@ def test_split_base64_chunks_shape_and_roundtrip() -> None:
 def test_split_base64_chunks_edge_cases() -> None:
     assert split_base64_chunks("") == []
     assert split_base64_chunks("  \n\t") == []
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="chunk size must be positive"):
         split_base64_chunks("QUJD", size=0)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="chunk size must be positive"):
         split_base64_chunks("QUJD", size=-8)
 
 

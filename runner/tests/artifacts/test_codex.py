@@ -223,7 +223,7 @@ def test_codex_rejects_hostile_archive_entries(tmp_path, name, kind):
     )
     path = tmp_path / "package.tar.gz"
     path.write_bytes(package_bytes(extra=member))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Unexpected Codex archive entry"):
         codex.inspect_package(path, TARGET)
     assert not (tmp_path / "escape").exists()
 
@@ -249,7 +249,10 @@ def test_codex_rejects_wrong_layout_target_and_bombs(tmp_path, monkeypatch, chan
         payload = package_bytes(omit="codex-package.json")
     path = tmp_path / "package.tar.gz"
     path.write_bytes(payload)
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match=r"exceeds size limit|Incomplete Codex package|Invalid Codex package metadata",
+    ):
         codex.inspect_package(path, TARGET)
 
 

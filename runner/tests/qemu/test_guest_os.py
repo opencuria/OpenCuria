@@ -252,7 +252,7 @@ def test_windows_first_boot_state() -> None:
     assert windows.first_boot_state(0, '{"status": "ready"}') == "done"
     with pytest.raises(GuestBootstrapError):
         windows.first_boot_state(0, '{"status": "failed", "detail": "x"}')
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Expected bootstrap status object"):
         windows.first_boot_state(0, "[]")
 
 
@@ -271,7 +271,7 @@ def test_guest_selection() -> None:
     assert guest_for_distro("ubuntu:24.04").name == LINUX
     assert guest_for_distro(" Windows:11-Enterprise ").name == WINDOWS
     assert validate_guest_os(None) == LINUX
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Unknown guest OS"):
         validate_guest_os("macos")
     windows = guest_for(WINDOWS)
     assert windows.dhcp
@@ -691,5 +691,5 @@ async def test_clipboard_text_travels_on_stdin_to_the_session_task(tmp_path) -> 
     )
     with pytest.raises(RuntimeError):
         await runtime.guest_clipboard("ws", "read")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Unknown clipboard action"):
         await runtime.guest_clipboard("ws", "paste")
