@@ -1,7 +1,6 @@
 import React, { useState } from "react";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
 import { showToast } from "../../../ui/toast";
-import { useResource } from "../../resources";
 import { errorMessage } from "../../../state/errors";
 import { route } from "../../routes";
 import { pendingSection } from "../../sections";
@@ -17,39 +16,85 @@ import {
   type PermissionForm,
 } from "./apiKeys";
 import { permissionSections } from "./permissionSections";
-import { API_KEYS, API_KEY_PERMISSIONS } from "./resources";
+import { useApiKeys } from "./resources";
+import type { Resource } from "../../resources";
+import type { ApiKey } from "@opencuria/client/types/credentials";
 
 /** Resource key of a new key's one-time secret, kept in memory only. */
 export const apiKeySecret = (id: string) => `api-key-secret:${id}`;
 
-/** Creates an API key; its secret is shown once on the next page. */
-export function NewApiKeyPage(): React.JSX.Element {
+interface KeyDraft {
+  name: string;
+  expiry: ExpiryChoice;
+  customDate: string;
+}
+
+function keySection(
+  draft: KeyDraft,
+  edit: (next: Partial<KeyDraft>) => void,
+  dateValid: boolean,
+): NativeFormSection {
+  return {
+    id: "key",
+    footer: dateValid
+      ? "Expiry cannot be changed later."
+      : "Choose a date from today on.",
+    footerTone: dateValid ? "muted" : "danger",
+    rows: [
+      {
+        kind: "text",
+        id: "key-name",
+        label: "Name",
+        placeholder: "e.g. n8n prod",
+        value: draft.name,
+        autoFocus: true,
+        onChange: (name) => {
+          edit({ name });
+        },
+      },
+      {
+        kind: "picker",
+        id: "expiry",
+        label: "Expires",
+        value: draft.expiry,
+        groups: [{ options: [...EXPIRY_CHOICES] }],
+        onChange: (value) => {
+          edit({ expiry: value as ExpiryChoice });
+        },
+      },
+      ...(draft.expiry === "custom"
+        ? [
+            {
+              kind: "date" as const,
+              id: "expiry-date",
+              label: "Expiry date",
+              mode: "date" as const,
+              value: draft.customDate,
+              minimumDate: localDay(0),
+              onChange: (customDate: string) => {
+                edit({ customDate });
+              },
+            },
+          ]
+        : []),
+    ],
+  };
+}
+
+/** Creates the key; its secret goes to the next page, kept in memory only. */
+function useCreateKey(
+  keys: Resource<ApiKey[]>,
+): [boolean, (draft: KeyDraft, permissions: string[]) => Promise<void>] {
   const { client, resources } = useSettings();
   const navigation = useSettingsNavigation();
-  const keys = useResource(resources, API_KEYS, () => client.apiKeys.list());
-  const permissions = useResource(resources, API_KEY_PERMISSIONS, () =>
-    client.apiKeys.permissions(),
-  );
-  const [name, setName] = useState("");
-  const [expiry, setExpiry] = useState<ExpiryChoice>("never");
-  const [customDate, setCustomDate] = useState(() => localDay(30));
-  const [access, setAccess] = useState<PermissionForm>({
-    full: true,
-    selected: [],
-  });
   const [busy, setBusy] = useState(false);
-  const payload = permissionsPayload(access);
-  const dateValid = expiry !== "custom" || isValidExpiryDate(customDate);
-  const valid = Boolean(name.trim()) && payload !== null && dateValid;
-
-  const create = async () => {
-    if (!valid || payload === null) return;
+  const create = async (draft: KeyDraft, permissions: string[]) => {
     setBusy(true);
     try {
       const created = await client.apiKeys.create({
-        name: name.trim(),
-        expires_at: expiresAt(expiry, customDate),
-        permissions: payload,
+        name: draft.name.trim(),
+        expires_at: expiresAt(draft.expiry, draft.customDate),
+        permissions,
       });
       const { key, ...stored } = created;
       resources.set(apiKeySecret(created.id), key);
@@ -65,49 +110,30 @@ export function NewApiKeyPage(): React.JSX.Element {
       setBusy(false);
     }
   };
+  return [busy, create];
+}
 
+/** Creates an API key; its secret is shown once on the next page. */
+export function NewApiKeyPage(): React.JSX.Element {
+  const { keys, permissions } = useApiKeys();
+  const [draft, setDraft] = useState<KeyDraft>(() => ({
+    name: "",
+    expiry: "never",
+    customDate: localDay(30),
+  }));
+  const [access, setAccess] = useState<PermissionForm>({
+    full: true,
+    selected: [],
+  });
+  const [busy, create] = useCreateKey(keys);
+  const payload = permissionsPayload(access);
+  const dateValid =
+    draft.expiry !== "custom" || isValidExpiryDate(draft.customDate);
+  const edit = (next: Partial<KeyDraft>) => {
+    setDraft((current) => ({ ...current, ...next }));
+  };
   const sections: NativeFormSection[] = [
-    {
-      id: "key",
-      footer: dateValid
-        ? "Expiry cannot be changed later."
-        : "Choose a date from today on.",
-      footerTone: dateValid ? "muted" : "danger",
-      rows: [
-        {
-          kind: "text",
-          id: "key-name",
-          label: "Name",
-          placeholder: "e.g. n8n prod",
-          value: name,
-          autoFocus: true,
-          onChange: setName,
-        },
-        {
-          kind: "picker",
-          id: "expiry",
-          label: "Expires",
-          value: expiry,
-          groups: [{ options: [...EXPIRY_CHOICES] }],
-          onChange: (value) => {
-            setExpiry(value as ExpiryChoice);
-          },
-        },
-        ...(expiry === "custom"
-          ? [
-              {
-                kind: "date" as const,
-                id: "expiry-date",
-                label: "Expiry date",
-                mode: "date" as const,
-                value: customDate,
-                minimumDate: localDay(0),
-                onChange: setCustomDate,
-              },
-            ]
-          : []),
-      ],
-    },
+    keySection(draft, edit, dateValid),
     ...(permissions.data
       ? permissionSections(access, permissions.data, setAccess, {
           footer:
@@ -121,16 +147,18 @@ export function NewApiKeyPage(): React.JSX.Element {
           }),
         ]),
   ];
-
+  const ready = Boolean(draft.name.trim()) && dateValid && payload !== null;
   return (
     <SettingsPage
       title="New API key"
       sections={sections}
       primaryAction={{
         title: "Create",
-        onPress: () => void create(),
+        onPress: () => {
+          if (ready) void create(draft, payload);
+        },
         busy,
-        disabled: !valid || busy || (!access.full && !permissions.data),
+        disabled: !ready || busy || (!access.full && !permissions.data),
         testID: "create-api-key",
       }}
       testID="settings-new-api-key"

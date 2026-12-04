@@ -4,7 +4,7 @@ import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { TextPage } from "../TextPage";
 import { accessSummary } from "./apiKeys";
 import { apiKeySecret } from "./NewApiKeyPage";
-import { API_KEYS, API_KEY_PERMISSIONS } from "./resources";
+import { useApiKeys } from "./resources";
 
 /** A new key's secret, shown once; OpenCuria only stores a hash. */
 export function ApiKeyCreatedPage({
@@ -12,20 +12,16 @@ export function ApiKeyCreatedPage({
 }: {
   keyId: string;
 }): React.JSX.Element {
-  const { client, resources } = useSettings();
+  const { resources } = useSettings();
   const navigation = useSettingsNavigation();
+  // Only the creating page sets the secret; nothing loads it.
   const secret = useResource<string>(
     resources,
     apiKeySecret(keyId),
-    async () => "",
-    {
-      enabled: false,
-    },
+    () => Promise.resolve(""),
+    { enabled: false },
   );
-  const keys = useResource(resources, API_KEYS, () => client.apiKeys.list());
-  const permissions = useResource(resources, API_KEY_PERMISSIONS, () =>
-    client.apiKeys.permissions(),
-  );
+  const { keys, permissions } = useApiKeys();
   const key = keys.data?.find((entry) => entry.id === keyId);
   return (
     <TextPage

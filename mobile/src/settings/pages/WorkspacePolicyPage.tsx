@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import type { OrganizationDetail } from "@opencuria/client/types/account";
 import { formatMinutesAsDuration } from "@opencuria/chat-core/workspaceLifecycle";
 import type {
@@ -28,7 +28,7 @@ function toForm(organization: OrganizationDetail): PolicyForm {
   return {
     stopInactive: minutes != null,
     minutes: String(minutes ?? DEFAULT_TIMEOUT_MINUTES),
-    versions: organization.image_versions_to_keep ?? 2,
+    versions: organization.image_versions_to_keep,
   };
 }
 
@@ -39,41 +39,168 @@ function parseTimeoutMinutes(text: string): number | null {
   return value >= 1 && value <= MAX_TIMEOUT_MINUTES ? value : null;
 }
 
-/**
- * Organization-wide workspace policy ("General" in the webapp): auto-stop
- * after inactivity and how many image versions to keep. Admin-only (members
- * never reach it); changes save automatically.
- */
-export function WorkspacePolicyPage(): React.JSX.Element {
-  const { client, organizationId, organization, resources } = useSettings();
-  const policy = useResource(
-    resources,
-    `organization:${organizationId ?? ""}`,
-    () => client.organizations.get(organizationId!),
-    { enabled: Boolean(organizationId) },
-  );
-  const [form, setForm] = useState<PolicyForm | null>(null);
-  const [custom, setCustom] = useState(false);
-  useEffect(() => {
-    if (policy.data && !form) {
-      const initial = toForm(policy.data);
-      setForm(initial);
-      setCustom(!PRESETS.includes(Number(initial.minutes)));
-    }
-  }, [policy.data, form]);
+function isValidPolicy(form: PolicyForm | null): boolean {
+  if (!form) return false;
+  if (form.stopInactive && parseTimeoutMinutes(form.minutes) === null)
+    return false;
+  return form.versions >= 1 && form.versions <= 20;
+}
 
-  const minutes = form ? parseTimeoutMinutes(form.minutes) : null;
-  const valid = Boolean(
-    form &&
-    (!form.stopInactive || minutes !== null) &&
-    form.versions >= 1 &&
-    form.versions <= 20,
+/** How the page edits the form. */
+interface PolicyEditing {
+  form: PolicyForm;
+  custom: boolean;
+  setCustom: (custom: boolean) => void;
+  edit: (next: Partial<PolicyForm>) => void;
+}
+
+/** "Stop after" with the presets and Custom, then the custom minutes. */
+function timeoutRows({
+  form,
+  custom,
+  setCustom,
+  edit,
+}: PolicyEditing): NativeFormRow[] {
+  if (!form.stopInactive) return [];
+  const picker: NativeFormRow = {
+    kind: "picker",
+    id: "timeout",
+    label: "Stop after",
+    value: custom ? CUSTOM : form.minutes,
+    groups: [
+      {
+        options: [
+          ...PRESETS.map((value) => ({
+            value: String(value),
+            label: formatMinutesAsDuration(value),
+          })),
+          { value: CUSTOM, label: "Custom" },
+        ],
+      },
+    ],
+    onChange: (value) => {
+      setCustom(value === CUSTOM);
+      if (value !== CUSTOM) edit({ minutes: value });
+    },
+  };
+  if (!custom) return [picker];
+  return [
+    picker,
+    {
+      kind: "text",
+      id: "timeout-minutes",
+      label: "Minutes",
+      placeholder: "Minutes (1–10080)",
+      keyboard: "number",
+      value: form.minutes,
+      onChange: (value: string) => {
+        edit({ minutes: value });
+      },
+    },
+  ];
+}
+
+function stopSubtitle(form: PolicyForm, minutes: number | null) {
+  if (!form.stopInactive)
+    return "Inactive workspaces keep running until someone stops them.";
+  return minutes !== null
+    ? `Inactive workspaces stop after ${formatMinutesAsDuration(minutes)}.`
+    : undefined;
+}
+
+function autoStopSection(
+  editing: PolicyEditing,
+  name: string | undefined,
+): NativeFormSection {
+  const { form, edit } = editing;
+  const minutes = parseTimeoutMinutes(form.minutes);
+  const invalid = form.stopInactive && minutes === null;
+  return {
+    id: "auto-stop",
+    title: "Inactive workspaces",
+    footer: invalid
+      ? "Enter a whole number of minutes between 1 and 10080."
+      : `Applies to all workspaces${name ? ` in ${name}` : ""}. Inactivity means no prompts, terminal input, or file interactions. Active prompt sessions prevent auto-stop until they finish.`,
+    footerTone: invalid ? "danger" : "muted",
+    rows: [
+      {
+        kind: "toggle",
+        id: "stop-inactive",
+        label: "Stop inactive workspaces",
+        subtitle: stopSubtitle(form, minutes),
+        value: form.stopInactive,
+        onChange: (value) => {
+          edit({ stopInactive: value });
+        },
+      },
+      ...timeoutRows(editing),
+    ],
+  };
+}
+
+function imagesSection({ form, edit }: PolicyEditing): NativeFormSection {
+  return {
+    id: "images",
+    title: "Images",
+    footer:
+      "Older versions are deleted automatically once no workspace uses them.",
+    rows: [
+      {
+        kind: "stepper",
+        id: "versions",
+        label: "Versions to keep",
+        value: form.versions,
+        min: 1,
+        max: 20,
+        step: 1,
+        format: (value) => String(value),
+        onChange: (value) => {
+          edit({ versions: value });
+        },
+      },
+    ],
+  };
+}
+
+/**
+ * The form of a loaded policy: the server's values until the first edit, and
+ * whether the timeout is a custom value (at first: not one of the presets).
+ */
+function usePolicyForm(data: OrganizationDetail | undefined) {
+  const [edited, setEdited] = useState<PolicyForm | null>(null);
+  const [customChoice, setCustom] = useState<boolean | null>(null);
+  const form = edited ?? (data ? toForm(data) : null);
+  const custom =
+    customChoice ?? (form ? !PRESETS.includes(Number(form.minutes)) : false);
+  const edit = (next: Partial<PolicyForm>) => {
+    setEdited((current) => {
+      const base = current ?? (data ? toForm(data) : null);
+      return base ? { ...base, ...next } : null;
+    });
+  };
+  return { form, custom, setCustom, edit };
+}
+
+const POLICY_PAGE = {
+  title: "Workspace policy",
+  testID: "settings-policy",
+} as const;
+
+function PolicyEditor({
+  organizationId,
+}: {
+  organizationId: string;
+}): React.JSX.Element {
+  const { client, organization, resources } = useSettings();
+  const policy = useResource(resources, `organization:${organizationId}`, () =>
+    client.organizations.get(organizationId),
   );
+  const { form, custom, setCustom, edit } = usePolicyForm(policy.data);
   const autosave = useAutosave(
     form,
     async (value) => {
       const saved = await client.organizations.updateWorkspacePolicy(
-        organizationId!,
+        organizationId,
         {
           workspace_auto_stop_timeout_minutes: value.stopInactive
             ? parseTimeoutMinutes(value.minutes)
@@ -84,120 +211,39 @@ export function WorkspacePolicyPage(): React.JSX.Element {
       policy.set(saved);
     },
     {
-      valid,
-      enabled: Boolean(organizationId),
+      valid: isValidPolicy(form),
       failure: "Failed to update workspace policy",
     },
   );
-
-  const edit = (next: Partial<PolicyForm>) => {
-    setForm((current) => (current ? { ...current, ...next } : current));
-  };
   const name = policy.data?.name ?? organization?.name;
-  const timeoutRows: NativeFormRow[] =
-    form?.stopInactive && form
-      ? [
-          {
-            kind: "picker",
-            id: "timeout",
-            label: "Stop after",
-            value: custom ? CUSTOM : form.minutes,
-            groups: [
-              {
-                options: [
-                  ...PRESETS.map((value) => ({
-                    value: String(value),
-                    label: formatMinutesAsDuration(value),
-                  })),
-                  { value: CUSTOM, label: "Custom" },
-                ],
-              },
-            ],
-            onChange: (value) => {
-              setCustom(value === CUSTOM);
-              if (value !== CUSTOM) edit({ minutes: value });
-            },
-          },
-          ...(custom
-            ? [
-                {
-                  kind: "text" as const,
-                  id: "timeout-minutes",
-                  label: "Minutes",
-                  placeholder: "Minutes (1–10080)",
-                  keyboard: "number" as const,
-                  value: form.minutes,
-                  onChange: (value: string) => {
-                    edit({ minutes: value });
-                  },
-                },
-              ]
-            : []),
-        ]
-      : [];
-
+  const failure = form ? undefined : loadFailure("workspace policy", policy);
   const sections: NativeFormSection[] = form
     ? [
-        {
-          id: "auto-stop",
-          title: "Inactive workspaces",
-          footer:
-            form.stopInactive && minutes === null
-              ? "Enter a whole number of minutes between 1 and 10080."
-              : `Applies to all workspaces${name ? ` in ${name}` : ""}. Inactivity means no prompts, terminal input, or file interactions. Active prompt sessions prevent auto-stop until they finish.`,
-          footerTone:
-            form.stopInactive && minutes === null ? "danger" : "muted",
-          rows: [
-            {
-              kind: "toggle",
-              id: "stop-inactive",
-              label: "Stop inactive workspaces",
-              subtitle: form.stopInactive
-                ? minutes !== null
-                  ? `Inactive workspaces stop after ${formatMinutesAsDuration(minutes)}.`
-                  : undefined
-                : "Inactive workspaces keep running until someone stops them.",
-              value: form.stopInactive,
-              onChange: (value) => {
-                edit({ stopInactive: value });
-              },
-            },
-            ...timeoutRows,
-          ],
-        },
-        {
-          id: "images",
-          title: "Images",
-          footer:
-            "Older versions are deleted automatically once no workspace uses them.",
-          rows: [
-            {
-              kind: "stepper",
-              id: "versions",
-              label: "Versions to keep",
-              value: form.versions,
-              min: 1,
-              max: 20,
-              step: 1,
-              format: (value) => String(value),
-              onChange: (value) => {
-                edit({ versions: value });
-              },
-            },
-          ],
-        },
+        autoStopSection({ form, custom, setCustom, edit }, name),
+        imagesSection({ form, custom, setCustom, edit }),
         autosaveSection(autosave),
       ]
     : [];
-  const failure = form ? undefined : loadFailure("workspace policy", policy);
-
   return (
     <SettingsPage
-      title="Workspace policy"
+      {...POLICY_PAGE}
       sections={failure ? [] : sections}
       empty={failure}
       loading={!form && !policy.error}
-      testID="settings-policy"
     />
+  );
+}
+
+/**
+ * Organization-wide workspace policy ("General" in the webapp): auto-stop
+ * after inactivity and how many image versions to keep. Admin-only (members
+ * never reach it); changes save automatically.
+ */
+export function WorkspacePolicyPage(): React.JSX.Element {
+  const { organizationId } = useSettings();
+  return organizationId ? (
+    <PolicyEditor organizationId={organizationId} />
+  ) : (
+    <SettingsPage {...POLICY_PAGE} sections={[]} loading />
   );
 }
