@@ -202,9 +202,8 @@ export function PromptImages({
               accessibilityRole="button"
               accessibilityLabel={`Open image preview ${item.label}`}
               onPress={() => {
-                openChatGallery
-                  ? openChatGallery(item, items)
-                  : setGallery(galleryFor(item, [], items));
+                if (openChatGallery) openChatGallery(item, items);
+                else setGallery(galleryFor(item, [], items));
               }}
               style={frame}
             >

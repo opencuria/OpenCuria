@@ -19,7 +19,7 @@ export type OpenSubtask = (childSessionId: string) => void;
 export type RequestPartDetail = (
   sessionId: string,
   partId: string,
-) => Promise<HarnessPart | void>;
+) => Promise<HarnessPart | undefined>;
 export type OpenFile = (path: string) => void;
 /** Renders an app the agent sent to the phone, e.g. with an install button. */
 export type RenderPublishedApp = (

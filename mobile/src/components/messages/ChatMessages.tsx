@@ -1,48 +1,21 @@
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import {
-  ActivityIndicator,
-  Animated,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-  type GestureResponderEvent,
-} from "react-native";
-import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
-import Reanimated, { useAnimatedStyle } from "react-native-reanimated";
-import type {
-  LegendListRef,
-  OnViewableItemsChangedInfo,
-} from "@legendapp/list/react-native";
-import { ArrowDown } from "lucide-react-native";
+import React, { useCallback, useMemo, useRef, useState } from "react";
+import { View } from "react-native";
+import type { LegendListRef } from "@legendapp/list/react-native";
 import type {
   HarnessMessage,
   HarnessSession,
   HarnessTodo,
 } from "@opencuria/chat-core/harness";
-import { findTodoAnchor } from "@opencuria/chat-core/harnessActivity";
-import { sortHarnessMessages } from "@opencuria/chat-core/harnessSnapshots";
 import { messageRenderKey } from "@opencuria/chat-core/optimisticPrompts";
-import { useChromeTopInset, useHiddenBottom } from "../../ui/chromeInset";
+import { useChromeTopInset } from "../../ui/chromeInset";
 import { useChatLayout } from "../ChatLayout";
 import {
-  END_SLOP,
   EndPullArea,
   EndPullHint,
-  distanceFromEnd,
   useEndPull,
   useEndPullState,
-  type EndPullScrollHandlers,
 } from "../EndPull";
-import { useTheme } from "../../ui/theme";
-import { IconButton } from "../../ui/controls";
+import { useLatest } from "../../ui/useLatest";
 import { TranscriptReadyContext } from "../PromptFlight";
 import { chatImages, galleryFor, type MediaGallery } from "../chatGallery";
 import {
@@ -62,6 +35,21 @@ import type {
 } from "./ChatMessages.types";
 import type { ChatMediaResolver } from "../useWorkspaceMedia";
 import { MessageRow } from "./MessageRow";
+import {
+  EmptyTranscript,
+  JumpToLatest,
+  TranscriptList,
+} from "./TranscriptList";
+import {
+  useContentStable,
+  useLatestHandler,
+  useListReady,
+  useOrderedMessages,
+  usePromptSelection,
+  useTodoAnchor,
+  useTranscriptEnd,
+  useVisibleMessages,
+} from "./transcriptState";
 import {
   PromptSelectionContext,
   PublishedAppContext,
@@ -108,114 +96,30 @@ export interface ChatMessagesProps {
   testID?: string | undefined;
 }
 
-const VIEWABILITY = { itemVisiblePercentThreshold: 1 };
-/** Stay pinned to the newest output while it streams in and grows. */
-const FOLLOW_END = {
-  animated: false,
-  on: { dataChange: true, itemLayout: true, layout: true },
-};
+const NO_TODOS: HarnessTodo[] = [];
+const NO_PART_DETAIL: Promise<undefined> = Promise.resolve(undefined);
 
 /**
- * Native ordered transcript. It fills the chat and scrolls beneath the header
- * and the docked composer; the keyboard shifts its content, never its layout.
- * While the reader stays at the end it follows new and streaming output.
+ * A tapped picture opens in a gallery of every picture in the chat, read
+ * from the messages so it also reaches rows that are not rendered.
  */
-export function ChatMessages({
-  messages,
-  todos = [],
-  busy = false,
-  loading = false,
-  streamingMessageId,
-  disabled = false,
+function useChatGallery({
+  ordered,
   resolveMedia,
-  onEdit,
-  editingMessageId = null,
-  onFork,
-  onCopy,
-  onOpenSubtask,
-  onRequestPartDetail,
-  onOpenFile,
   mediaScopeKey,
-  contentInsetTop = 0,
-  onPullUpAtEnd,
-  pullUpLabel = "Workspace tools",
-  renderPublishedApp,
-  emptyText = "What can I help with?",
-  emptyContent,
-  testID = "chat-messages",
-}: ChatMessagesProps): React.JSX.Element {
-  const { theme } = useTheme();
-  const layout = useChatLayout();
-  const pullState = useEndPullState();
-  const pull = useEndPull(pullState, loading ? undefined : onPullUpAtEnd);
-  // Messages scroll beneath translucent navigation chrome and host overlays.
-  const topInset = useChromeTopInset() + contentInsetTop;
-  const listRef = useRef<LegendListRef>(null);
-  const promptSelection = useRef<SelectionTouch | null>(null);
-  const touchTranscript = useCallback(
-    (event: GestureResponderEvent) =>
-      promptSelection.current?.(
-        event.nativeEvent.pageX,
-        event.nativeEvent.pageY,
-      ),
-    [],
-  );
-  const { registerScrollToEnd } = layout;
-  useEffect(
-    () =>
-      registerScrollToEnd(async () => {
-        await listRef.current?.scrollToEnd({ animated: true });
-      }),
-    [registerScrollToEnd],
-  );
-  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
-  const visibleMessageIds = useRef(new Set<string>());
-  const [visibleMessageIdsState, setVisibleMessageIdsState] = useState(
-    new Set<string>(),
-  );
-  const onViewableItemsChanged = useCallback(
-    ({ viewableItems }: OnViewableItemsChangedInfo<HarnessMessage>) => {
-      const next = new Set(
-        viewableItems
-          .filter((item) => item.isViewable)
-          .map((item) => messageRenderKey(item.item)),
-      );
-      visibleMessageIds.current = next;
-      setVisibleMessageIdsState((previous) =>
-        previous.size === next.size && [...next].every((id) => previous.has(id))
-          ? previous
-          : next,
-      );
-    },
-    [],
-  );
-  // Live replies have no server position yet; the shared rule keeps them last.
-  // An edit replaces everything after its prompt, so that is hidden meanwhile.
-  const ordered = useMemo(() => {
-    const sorted = sortHarnessMessages(messages);
-    const edited = editingMessageId
-      ? sorted.findIndex((message) => message.id === editingMessageId)
-      : -1;
-    return edited < 0 ? sorted : sorted.slice(0, edited + 1);
-  }, [editingMessageId, messages]);
-  // The prompt being edited becomes the end of the transcript.
-  useEffect(() => {
-    if (!editingMessageId) return;
-    const frame = requestAnimationFrame(() => {
-      void listRef.current?.scrollToEnd({ animated: true });
-    });
-    return () => {
-      cancelAnimationFrame(frame);
-    };
-  }, [editingMessageId]);
-  // A tapped picture opens in a gallery of every picture in the chat, read
-  // from the messages so it also reaches rows that are not rendered.
-  const orderedRef = useRef(ordered);
-  orderedRef.current = ordered;
+}: {
+  ordered: HarnessMessage[];
+  resolveMedia: ChatMediaResolver | undefined;
+  mediaScopeKey: string | number | undefined;
+}) {
+  const latestOrdered = useLatest(ordered);
   const [gallery, setGallery] = useState<MediaGallery | null>(null);
-  const openGallery = useCallback<OpenMediaGallery>((media, siblings) => {
-    setGallery(galleryFor(media, chatImages(orderedRef.current), siblings));
-  }, []);
+  const openGallery = useCallback<OpenMediaGallery>(
+    (media, siblings) => {
+      setGallery(galleryFor(media, chatImages(latestOrdered()), siblings));
+    },
+    [latestOrdered],
+  );
   const viewer = gallery ? (
     <MediaViewer
       gallery={gallery}
@@ -226,375 +130,304 @@ export function ChatMessages({
       }}
     />
   ) : null;
-  // `todos` is a fresh clone per snapshot; its content decides the to-do card.
-  const todosKey = JSON.stringify(todos);
-  const liveTodos = useMemo(() => todos, [todosKey]);
-  // The latest to-do call shows the session list in place of that call.
-  const todoAnchor = useMemo(
-    () => (liveTodos.length ? findTodoAnchor(ordered) : null),
-    [liveTodos.length, ordered],
+  return { openGallery, viewer };
+}
+
+/** What every transcript row shares, besides its message. */
+interface RowContext {
+  visible: Set<string>;
+  mediaScopeKey: string | number | undefined;
+  disabled: boolean;
+  busy: boolean;
+  streamingMessageId: string | null | undefined;
+  resolveMedia: ChatMediaResolver | undefined;
+  todoMessageId: string | null;
+  todos: HarnessTodo[];
+  todoPartId: string | null;
+  editingMessageId: string | null;
+  handlers: RowHandlers;
+}
+
+interface RowHandlers {
+  onEdit: EditMessage | undefined;
+  onFork: ForkMessage | undefined;
+  onCopy: CopyMessage | undefined;
+  onOpenSubtask: OpenSubtask | undefined;
+  onRequestPartDetail: RequestPartDetail | undefined;
+  onOpenFile: OpenFile | undefined;
+}
+
+function isStreaming(item: HarnessMessage, row: RowContext): boolean {
+  if (!row.busy || item.role !== "assistant") return false;
+  return row.streamingMessageId
+    ? item.id === row.streamingMessageId
+    : item.completed_at == null;
+}
+
+function renderRow(item: HarnessMessage, row: RowContext): React.JSX.Element {
+  const hostsTodos = item.id === row.todoMessageId;
+  return (
+    <MessageRow
+      message={item}
+      mediaVisible={row.visible.has(messageRenderKey(item))}
+      mediaScopeKey={row.mediaScopeKey ?? item.session_id}
+      disabled={row.disabled || row.busy}
+      streaming={isStreaming(item, row)}
+      resolveMedia={row.resolveMedia}
+      todos={hostsTodos ? row.todos : undefined}
+      todoPartId={hostsTodos ? row.todoPartId : undefined}
+      editing={item.id === row.editingMessageId}
+      {...row.handlers}
+    />
   );
-  const todoMessageId = todoAnchor?.messageId ?? null;
-  const todoPartId = todoAnchor?.partId ?? null;
-  // Hosts often pass inline handlers. Stable ones keep `renderItem` unchanged
-  // while a reply streams, so only the growing message renders again.
-  const handleEdit = useLatestHandler(onEdit);
-  const handleFork = useLatestHandler(onFork);
-  const handleCopy = useLatestHandler(onCopy);
-  const handleOpenSubtask = useLatestHandler(onOpenSubtask);
-  const handleRequestPartDetail = useLatestHandler(onRequestPartDetail);
-  const handleOpenFile = useLatestHandler(onOpenFile);
-  const renderItem = useCallback(
-    ({ item }: { item: HarnessMessage }) => (
-      <MessageRow
-        message={item}
-        mediaVisible={visibleMessageIds.current.has(messageRenderKey(item))}
-        mediaScopeKey={mediaScopeKey ?? item.session_id}
-        disabled={disabled || busy}
-        streaming={
-          busy &&
-          item.role === "assistant" &&
-          (streamingMessageId
-            ? item.id === streamingMessageId
-            : item.completed_at == null)
-        }
-        resolveMedia={resolveMedia}
-        todos={item.id === todoMessageId ? liveTodos : undefined}
-        todoPartId={item.id === todoMessageId ? todoPartId : undefined}
-        editing={item.id === editingMessageId}
-        onEdit={handleEdit}
-        onFork={handleFork}
-        onCopy={handleCopy}
-        onOpenSubtask={handleOpenSubtask}
-        onRequestPartDetail={handleRequestPartDetail}
-        onOpenFile={handleOpenFile}
-      />
-    ),
-    [
-      busy,
-      disabled,
-      editingMessageId,
-      handleCopy,
-      handleEdit,
-      handleFork,
-      handleOpenFile,
-      handleOpenSubtask,
-      handleRequestPartDetail,
-      liveTodos,
-      resolveMedia,
-      streamingMessageId,
-      todoMessageId,
-      todoPartId,
-      visibleMessageIdsState,
-      mediaScopeKey,
-    ],
+}
+
+/**
+ * Hosts often pass inline handlers. Stable ones keep `renderItem` unchanged
+ * while a reply streams, so only the growing message renders again.
+ */
+function useRowHandlers(props: ChatMessagesProps): RowHandlers {
+  const onEdit = useLatestHandler(props.onEdit, undefined);
+  const onFork = useLatestHandler(props.onFork, undefined);
+  const onCopy = useLatestHandler(props.onCopy, undefined);
+  const onOpenSubtask = useLatestHandler(props.onOpenSubtask, undefined);
+  const onRequestPartDetail = useLatestHandler(
+    props.onRequestPartDetail,
+    NO_PART_DETAIL,
   );
-  // A sent prompt keeps its row when the server's copy replaces it.
-  const keyExtractor = useCallback(
-    (message: HarnessMessage) => messageRenderKey(message),
-    [],
-  );
-  // "Scroll to latest" follows the list's own end tracking, which includes the
-  // keyboard and composer insets and also reacts to content growing below.
-  const hasMessages = !loading && ordered.length > 0;
-  // A list mounting with its first rows hides them until they are placed.
-  const [listReady, setListReady] = useState(false);
-  if (!hasMessages && listReady) setListReady(false);
-  const onListReady = useCallback(() => {
-    setListReady(true);
-  }, []);
-  /**
-   * The pull arms at the end with a little slack: the list's own flag is
-   * exact to a point, while insets and fractional offsets keep a resting list
-   * a few points short of it.
-   */
-  const updateAtEnd = useCallback(() => {
-    const state = listRef.current?.getState();
-    pullState.atEnd.value =
-      !state || state.isAtEnd || state.distanceFromEnd <= END_SLOP;
-  }, [pullState]);
-  useEffect(() => {
-    const state = hasMessages ? listRef.current?.getState() : undefined;
-    if (!state) {
-      setShowJumpToLatest(false);
-      pullState.atEnd.value = true;
-      return;
-    }
-    setShowJumpToLatest(!state.isNearEnd);
-    updateAtEnd();
-    const stopNearEnd = state.listen("isNearEnd", (nearEnd) => {
-      setShowJumpToLatest(!nearEnd);
-      updateAtEnd();
-    });
-    const stopAtEnd = state.listen("isAtEnd", updateAtEnd);
-    return () => {
-      stopNearEnd();
-      stopAtEnd();
-    };
-  }, [hasMessages, pullState, updateAtEnd]);
-  const pullScroll = pull.scroll;
-  const scrollHandlers = useMemo<EndPullScrollHandlers>(
+  const onOpenFile = useLatestHandler(props.onOpenFile, undefined);
+  return useMemo(
     () => ({
-      ...pullScroll,
-      onScroll: (event) => {
-        pullState.atEnd.value =
-          distanceFromEnd(event) <= END_SLOP ||
-          Boolean(listRef.current?.getState().isAtEnd);
-        pullScroll.onScroll(event);
-      },
+      onEdit,
+      onFork,
+      onCopy,
+      onOpenSubtask,
+      onRequestPartDetail,
+      onOpenFile,
     }),
-    [pullScroll, pullState],
+    [onEdit, onFork, onCopy, onOpenSubtask, onRequestPartDetail, onOpenFile],
   );
-  const pullHint =
-    !loading && onPullUpAtEnd ? (
-      <EndPullHint
-        progress={pull.progress}
-        ready={pull.ready}
-        label={pullUpLabel}
-        bottom={layout.dockOffset + 12}
-      />
-    ) : null;
-  const jumpToLatest = useCallback(() => {
-    setShowJumpToLatest(false);
-    void listRef.current?.scrollToEnd({ animated: true });
-  }, []);
+}
 
-  if (!hasMessages) {
-    return (
-      <View style={styles.listRoot}>
-        <EndPullArea gesture={pull.gesture}>
-          <View style={styles.listRoot} collapsable={false}>
-            <EmptyTranscript
-              loading={loading}
-              text={emptyText}
-              content={emptyContent}
-              topInset={topInset}
-              testID={testID}
-              scrollHandlers={pullScroll}
-            />
-          </View>
-        </EndPullArea>
-        {pullHint}
-      </View>
-    );
-  }
-
+/** Context providers every rendered transcript row reads. */
+function TranscriptContexts({
+  openGallery,
+  renderPublishedApp,
+  listReady,
+  promptSelection,
+  children,
+}: {
+  openGallery: OpenMediaGallery;
+  renderPublishedApp: RenderPublishedApp | undefined;
+  listReady: boolean;
+  promptSelection: React.RefObject<SelectionTouch | null>;
+  children: React.ReactNode;
+}): React.JSX.Element {
   return (
     <MediaGalleryContext.Provider value={openGallery}>
       <PublishedAppContext.Provider value={renderPublishedApp ?? null}>
         <TranscriptReadyContext.Provider value={listReady}>
           <PromptSelectionContext.Provider value={promptSelection}>
-            <View style={styles.listRoot} onTouchStart={touchTranscript}>
-              <EndPullArea gesture={pull.gesture}>
-                <View style={styles.listRoot} collapsable={false}>
-                  <KeyboardAwareLegendList
-                    ref={listRef}
-                    testID={testID}
-                    data={ordered}
-                    renderItem={renderItem}
-                    // Rendered rows update only for new item data or extraData, not for
-                    // a new renderItem. Row state such as media visibility lives in its
-                    // closure, so the callback itself is the extra data.
-                    extraData={renderItem}
-                    keyExtractor={keyExtractor}
-                    estimatedItemSize={220}
-                    drawDistance={600}
-                    onViewableItemsChanged={onViewableItemsChanged}
-                    viewabilityConfig={VIEWABILITY}
-                    initialScrollAtEnd
-                    onReady={onListReady}
-                    maintainScrollAtEnd={FOLLOW_END}
-                    maintainVisibleContentPosition
-                    recycleItems={false}
-                    contentInsetEndAdjustment={layout.dockHeight}
-                    keyboardOffset={layout.keyboardOffset}
-                    keyboardLiftBehavior="whenAtEnd"
-                    // Short transcripts must stay draggable in the inset area, so the
-                    // keyboard can be pulled down from anywhere (facebook/react-native#54123).
-                    applyWorkaroundForContentInsetHitTestBug={
-                      Platform.OS === "ios"
-                    }
-                    keyboardDismissMode={layout.keyboardDismissMode}
-                    keyboardShouldPersistTaps="handled"
-                    // Insets are owned by the keyboard-aware list, never by UIKit.
-                    automaticallyAdjustContentInsets={false}
-                    contentInsetAdjustmentBehavior="never"
-                    showsVerticalScrollIndicator={false}
-                    contentContainerStyle={[
-                      styles.listContent,
-                      { paddingTop: styles.listContent.paddingTop + topInset },
-                    ]}
-                    style={{ backgroundColor: theme.background }}
-                    {...scrollHandlers}
-                    scrollEventThrottle={16}
-                  />
-                </View>
-              </EndPullArea>
-              <JumpToLatest visible={showJumpToLatest} onPress={jumpToLatest} />
-              {pullHint}
-            </View>
+            {children}
           </PromptSelectionContext.Provider>
         </TranscriptReadyContext.Provider>
       </PublishedAppContext.Provider>
-      {viewer}
     </MediaGalleryContext.Provider>
   );
 }
 
-/** Floats just above the composer and rides along with the keyboard. */
-function JumpToLatest({
-  visible,
-  onPress,
-}: {
-  visible: boolean;
-  onPress: () => void;
-}): React.JSX.Element {
-  const { theme } = useTheme();
-  const { dockOffset, dockTranslateY } = useChatLayout();
-  const lift = useHiddenBottomLift(1);
-  const appearance = useRef(new Animated.Value(visible ? 1 : 0)).current;
-  useEffect(() => {
-    Animated.spring(appearance, {
-      toValue: visible ? 1 : 0,
-      speed: 28,
-      bounciness: 0,
-      useNativeDriver: true,
-    }).start();
-  }, [appearance, visible]);
-  const style = useMemo(
-    () => [
-      styles.jumpButton,
-      {
-        opacity: appearance,
-        transform: [
-          { translateY: Animated.add(dockTranslateY, -(dockOffset + 10)) },
-          {
-            scale: appearance.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0.8, 1],
-            }),
-          },
-        ],
-      },
+/**
+ * The list's row renderer. It changes only with what rows show, so a reply
+ * streaming in renders only the growing message again.
+ */
+function useRenderItem(
+  props: ChatMessagesProps,
+  ordered: HarnessMessage[],
+  visible: Set<string>,
+): (info: { item: HarnessMessage }) => React.JSX.Element {
+  const todos = useContentStable(props.todos ?? NO_TODOS);
+  const { todoMessageId, todoPartId } = useTodoAnchor(ordered, todos);
+  const handlers = useRowHandlers(props);
+  const { mediaScopeKey, streamingMessageId, resolveMedia } = props;
+  const disabled = props.disabled ?? false;
+  const busy = props.busy ?? false;
+  const editingMessageId = props.editingMessageId ?? null;
+  return useCallback(
+    ({ item }: { item: HarnessMessage }) =>
+      renderRow(item, {
+        visible,
+        mediaScopeKey,
+        disabled,
+        busy,
+        streamingMessageId,
+        resolveMedia,
+        todos,
+        todoMessageId,
+        todoPartId,
+        editingMessageId,
+        handlers,
+      }),
+    [
+      visible,
+      mediaScopeKey,
+      disabled,
+      busy,
+      streamingMessageId,
+      resolveMedia,
+      todos,
+      todoMessageId,
+      todoPartId,
+      editingMessageId,
+      handlers,
     ],
-    [appearance, dockOffset, dockTranslateY],
   );
+}
+
+/** The pull hint, while a pull up past the end can open something. */
+function PullHint({
+  pull,
+  enabled,
+  label,
+}: {
+  pull: ReturnType<typeof useEndPull>;
+  enabled: boolean;
+  label: string | undefined;
+}): React.JSX.Element | null {
+  const layout = useChatLayout();
+  if (!enabled) return null;
   return (
-    <Reanimated.View
-      pointerEvents="box-none"
-      style={[StyleSheet.absoluteFill, lift]}
-    >
-      <Animated.View
-        pointerEvents={visible ? "box-none" : "none"}
-        accessibilityElementsHidden={!visible}
-        importantForAccessibility={visible ? "auto" : "no-hide-descendants"}
-        style={style}
-      >
-        <IconButton
-          icon={<ArrowDown size={20} color={theme.text} />}
-          symbol="arrow.down"
-          tone="floating"
-          label="Scroll to latest message"
-          onPress={onPress}
-          testID="chat-scroll-to-latest"
-        />
-      </Animated.View>
-    </Reanimated.View>
+    <EndPullHint
+      progress={pull.progress}
+      ready={pull.ready}
+      label={label ?? "Workspace tools"}
+      bottom={layout.dockOffset + 12}
+    />
   );
 }
 
-/**
- * Raises content by a share of the layout's part below the visible area
- * (`HiddenBottomContext`), on the UI thread: 1 keeps it above the docked
- * composer, ½ centers it in what remains visible.
- */
-function useHiddenBottomLift(share: number) {
-  const hiddenBottom = useHiddenBottom();
-  return useAnimatedStyle(() => ({
-    transform: [{ translateY: -hiddenBottom.value * share }],
-  }));
-}
-
-/**
- * New chats greet in the middle of the space left between header, composer
- * and keyboard. It still scrolls, so the keyboard can be dragged away here too.
- */
-function EmptyTranscript({
+/** A chat without messages: the greeting, the setup guide or loading. */
+function EmptyChat({
+  pull,
   loading,
   text,
   content,
   topInset,
   testID,
-  scrollHandlers,
+  children,
 }: {
+  pull: ReturnType<typeof useEndPull>;
   loading: boolean;
-  text: string;
-  content?: React.ReactNode;
+  text: string | undefined;
+  content: React.ReactNode;
   topInset: number;
   testID: string;
-  scrollHandlers: EndPullScrollHandlers;
+  /** The pull hint. */
+  children: React.ReactNode;
 }): React.JSX.Element {
-  const { theme } = useTheme();
-  const { dockOffset, dockTranslateY, keyboardDismissMode } = useChatLayout();
-  const lift = useHiddenBottomLift(0.5);
-  const centered = useMemo(
-    () => ({
-      transform: [
-        {
-          translateY: Animated.add(
-            Animated.multiply(dockTranslateY, 0.5),
-            (topInset - dockOffset) / 2,
-          ),
-        },
-      ],
-    }),
-    [dockOffset, dockTranslateY, topInset],
-  );
   return (
-    <ScrollView
-      testID={testID}
-      style={{ backgroundColor: theme.background }}
-      contentContainerStyle={[
-        styles.empty,
-        content ? styles.emptyContent : null,
-      ]}
-      keyboardDismissMode={keyboardDismissMode}
-      keyboardShouldPersistTaps="handled"
-      showsVerticalScrollIndicator={false}
-      alwaysBounceVertical
-      scrollEventThrottle={16}
-      {...scrollHandlers}
-    >
-      <Reanimated.View style={[lift, content ? styles.emptyFill : null]}>
-        <Animated.View style={[centered, content ? styles.emptyFill : null]}>
-          {loading ? (
-            <ActivityIndicator
-              testID="chat-loading"
-              accessibilityLabel="Loading chat"
-              color={theme.mutedText}
-            />
-          ) : (
-            (content ?? (
-              <Text style={[styles.emptyTitle, { color: theme.text }]}>
-                {text}
-              </Text>
-            ))
-          )}
-        </Animated.View>
-      </Reanimated.View>
-    </ScrollView>
+    <View style={styles.listRoot}>
+      <EndPullArea gesture={pull.gesture}>
+        <View style={styles.listRoot} collapsable={false}>
+          <EmptyTranscript
+            loading={loading}
+            text={text ?? "What can I help with?"}
+            content={content}
+            topInset={topInset}
+            testID={testID}
+            scrollHandlers={pull.scroll}
+          />
+        </View>
+      </EndPullArea>
+      {children}
+    </View>
   );
 }
 
-/** A stable callback that calls the latest handler; `undefined` without one. */
-function useLatestHandler<Handler extends (...args: never[]) => unknown>(
-  handler: Handler | undefined,
-): Handler | undefined {
-  const latest = useRef(handler);
-  latest.current = handler;
-  const stable = useCallback(
-    (...args: Parameters<Handler>) => latest.current?.(...args),
-    [],
-  ) as unknown as Handler;
-  return handler ? stable : undefined;
+/**
+ * Native ordered transcript. It fills the chat and scrolls beneath the header
+ * and the docked composer; the keyboard shifts its content, never its layout.
+ * While the reader stays at the end it follows new and streaming output.
+ */
+export function ChatMessages(props: ChatMessagesProps): React.JSX.Element {
+  const { loading = false, onPullUpAtEnd } = props;
+  const testID = props.testID ?? "chat-messages";
+  const pullState = useEndPullState();
+  const pull = useEndPull(pullState, loading ? undefined : onPullUpAtEnd);
+  // Messages scroll beneath translucent navigation chrome and host overlays.
+  const topInset = useChromeTopInset() + (props.contentInsetTop ?? 0);
+  const listRef = useRef<LegendListRef>(null);
+  const { promptSelection, touchTranscript } = usePromptSelection();
+  const { visible, onViewableItemsChanged } = useVisibleMessages();
+  const ordered = useOrderedMessages(
+    props.messages,
+    props.editingMessageId ?? null,
+    listRef,
+  );
+  const { openGallery, viewer } = useChatGallery({
+    ordered,
+    resolveMedia: props.resolveMedia,
+    mediaScopeKey: props.mediaScopeKey,
+  });
+  const renderItem = useRenderItem(props, ordered, visible);
+  const hasMessages = !loading && ordered.length > 0;
+  const { listReady, onListReady } = useListReady(hasMessages);
+  const end = useTranscriptEnd({
+    listRef,
+    hasMessages,
+    pullState,
+    pullScroll: pull.scroll,
+  });
+  const pullHint = (
+    <PullHint
+      pull={pull}
+      enabled={!loading && Boolean(onPullUpAtEnd)}
+      label={props.pullUpLabel}
+    />
+  );
+
+  if (!hasMessages)
+    return (
+      <EmptyChat
+        pull={pull}
+        loading={loading}
+        text={props.emptyText}
+        content={props.emptyContent}
+        topInset={topInset}
+        testID={testID}
+      >
+        {pullHint}
+      </EmptyChat>
+    );
+
+  return (
+    <TranscriptContexts
+      openGallery={openGallery}
+      renderPublishedApp={props.renderPublishedApp}
+      listReady={listReady}
+      promptSelection={promptSelection}
+    >
+      <View style={styles.listRoot} onTouchStart={touchTranscript}>
+        <EndPullArea gesture={pull.gesture}>
+          <View style={styles.listRoot} collapsable={false}>
+            <TranscriptList
+              listRef={listRef}
+              testID={testID}
+              data={ordered}
+              renderItem={renderItem}
+              onViewableItemsChanged={onViewableItemsChanged}
+              onReady={onListReady}
+              topInset={topInset}
+              scrollHandlers={end.scrollHandlers}
+            />
+          </View>
+        </EndPullArea>
+        <JumpToLatest
+          visible={end.showJumpToLatest}
+          onPress={end.jumpToLatest}
+        />
+        {pullHint}
+      </View>
+      {viewer}
+    </TranscriptContexts>
+  );
 }

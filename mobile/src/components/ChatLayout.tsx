@@ -55,8 +55,7 @@ const IS_IOS = Platform.OS === "ios";
  * Android 11+ hands keyboard insets to the gesture area so the IME follows the
  * finger; iOS uses the transcript's native interactive dismissal.
  */
-const ANDROID_INTERACTIVE =
-  Platform.OS === "android" && Number(Platform.Version) >= 30;
+const ANDROID_INTERACTIVE = Platform.OS === "android" && Platform.Version >= 30;
 /**
  * On iPhone the dismiss area extends up to the composer, so a drag reaching the
  * composer takes the keyboard along. iPad skips it: a minimized hardware
@@ -70,6 +69,11 @@ const EXTENDS_DISMISS_AREA = Platform.OS === "ios" && !Platform.isPad;
  */
 export type TranscriptScrollToEnd = () => Promise<void>;
 
+/** One translation of the dock's movement (several add up). */
+interface DockTransform {
+  translateY: Animated.AnimatedInterpolation<number>;
+}
+
 export interface ChatLayoutValue {
   /**
    * Docked composer, its sheet stack and bottom inset, plus the layout's part
@@ -79,10 +83,11 @@ export interface ChatLayoutValue {
   /** The same height for layout on the JavaScript side. */
   dockOffset: number;
   /**
-   * Vertical dock translation, negative while the keyboard is open. Natively
-   * driven by keyboard frames, so it never waits for JavaScript or React.
+   * Transforms that move content with the dock: `share` 1 follows it, ½
+   * moves half as far. Negative while the keyboard is open; natively driven
+   * by keyboard frames, so it never waits for JavaScript or React.
    */
-  dockTranslateY: Animated.AnimatedInterpolation<number>;
+  dockShift: (share: number) => DockTransform[];
   /** Visible keyboard height, for gesture worklets. */
   keyboardHeight: DerivedValue<number>;
   /** Bottom inset the open keyboard covers; matches the dock's offset. */
@@ -107,10 +112,7 @@ const unbounded = makeMutable(Number.MAX_SAFE_INTEGER);
 const DETACHED: ChatLayoutValue = {
   dockHeight: zero,
   dockOffset: 0,
-  dockTranslateY: new Animated.Value(0).interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, 1],
-  }),
+  dockShift: () => [],
   keyboardHeight: zero,
   keyboardOffset: 0,
   keyboardDismissMode: IS_IOS ? "interactive" : "on-drag",
@@ -139,6 +141,188 @@ export interface ChatLayoutProps {
   overlay?: React.ReactNode;
 }
 
+/** Heights the composer and its sheet stack report, mirrored on the UI thread. */
+function useDockHeights(docked: boolean, restingInset: number) {
+  const [composerHeight, setComposerHeight] = useState(
+    ESTIMATED_COMPOSER_HEIGHT,
+  );
+  const [sheetsHeight, setSheetsHeight] = useState(0);
+  const heights = useRef({ composer: ESTIMATED_COMPOSER_HEIGHT, sheets: 0 });
+  const dockOffset =
+    (docked ? composerHeight + sheetsHeight : 0) + restingInset;
+  /** The dock's own height; `dockHeight` adds the hidden bottom to it. */
+  const dockBase = useSharedValue(dockOffset);
+  useEffect(() => {
+    dockBase.set(dockOffset);
+  }, [dockBase, dockOffset]);
+  const hiddenBottom = useHiddenBottom();
+  const dockHeight = useSharedValue(dockOffset);
+  // A sheet moving between its heights changes this every frame; the
+  // transcript's end follows on the UI thread like it follows the keyboard.
+  useAnimatedReaction(
+    () => dockBase.get() + hiddenBottom.get(),
+    (height) => {
+      dockHeight.set(height);
+    },
+    [dockBase, dockHeight, hiddenBottom],
+  );
+  const report = useCallback(
+    (part: "composer" | "sheets", height: number) => {
+      heights.current[part] = height;
+      // The transcript inset follows on the UI thread before React re-renders.
+      dockBase.set(
+        heights.current.composer + heights.current.sheets + restingInset,
+      );
+      if (part === "composer") setComposerHeight(height);
+      else setSheetsHeight(height);
+    },
+    [dockBase, restingInset],
+  );
+  const onComposerLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      report("composer", Math.round(event.nativeEvent.layout.height));
+    },
+    [report],
+  );
+  const onSheetsHeight = useCallback(
+    (height: number) => {
+      report("sheets", Math.max(0, Math.round(height)));
+    },
+    [report],
+  );
+  return {
+    composerHeight,
+    sheetsHeight,
+    dockOffset,
+    dockHeight,
+    onComposerLayout,
+    onSheetsHeight,
+  };
+}
+
+/**
+ * The dock's movement with the keyboard: the keyboard's height plus the same
+ * proportional offset as the transcript's keyboard padding, so the composer
+ * and the newest message move as one.
+ */
+function useDockShift(
+  keyboardOffset: number,
+): (share: number) => DockTransform[] {
+  const keyboard = useKeyboardAnimation();
+  return useCallback(
+    (share: number) => [
+      {
+        translateY: keyboard.height.interpolate({
+          inputRange: [0, 1],
+          outputRange: [0, share],
+        }),
+      },
+      {
+        translateY: keyboard.progress.interpolate({
+          inputRange: [0, 1],
+          outputRange: [0, share * keyboardOffset],
+        }),
+      },
+    ],
+    [keyboard.height, keyboard.progress, keyboardOffset],
+  );
+}
+
+/** Tallest the sheet stack may grow while keeping some transcript visible. */
+function useSheetMaxHeight({
+  layoutHeight,
+  composerHeight,
+  restingInset,
+}: {
+  layoutHeight: number;
+  composerHeight: number;
+  restingInset: number;
+}): DerivedValue<number> {
+  const chromeTop = useChromeTopInset();
+  const hiddenBottom = useHiddenBottom();
+  const { height: keyboardShift } = useReanimatedKeyboardAnimation();
+  return useDerivedValue(() => {
+    const visibleHeight = layoutHeight - Math.max(0, hiddenBottom.get());
+    return Math.max(
+      SHEET_MIN_HEIGHT,
+      Math.min(
+        visibleHeight * SHEET_MAX_SHARE,
+        visibleHeight -
+          chromeTop -
+          SHEET_TRANSCRIPT_GAP -
+          composerHeight -
+          Math.max(-keyboardShift.get() + KEYBOARD_GAP, restingInset),
+      ),
+    );
+  }, [chromeTop, composerHeight, hiddenBottom, layoutHeight, restingInset]);
+}
+
+/** The transcript's way to its end, and closing the keyboard after a send. */
+function useTranscriptReveal() {
+  const scrollToEnd = useRef<TranscriptScrollToEnd | null>(null);
+  const registerScrollToEnd = useCallback((next: TranscriptScrollToEnd) => {
+    scrollToEnd.current = next;
+    return () => {
+      if (scrollToEnd.current === next) scrollToEnd.current = null;
+    };
+  }, []);
+  const dismissKeyboard = useCallback(
+    ({ revealLatest = false }: { revealLatest?: boolean } = {}) => {
+      const closing = KeyboardController.dismiss().catch(() => undefined);
+      // At the end, the transcript already lowers with the closing keyboard
+      // and keeps following; otherwise it scrolls once the keyboard is down.
+      if (revealLatest)
+        void closing.then(() => scrollToEnd.current?.()).catch(() => undefined);
+    },
+    [],
+  );
+  return { registerScrollToEnd, dismissKeyboard };
+}
+
+const KEYBOARD_DISMISS_MODE: ChatLayoutValue["keyboardDismissMode"] = IS_IOS
+  ? "interactive"
+  : ANDROID_INTERACTIVE
+    ? "none"
+    : "on-drag";
+
+/**
+ * The composer docked at the visible bottom edge (the layout may reach below
+ * it), riding on the keyboard above a scrim that fades out the transcript.
+ */
+function Dock({
+  style,
+  children,
+}: {
+  style: { paddingBottom: number; transform: DockTransform[] };
+  children: React.ReactNode;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const hiddenBottom = useHiddenBottom();
+  const liftStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: -hiddenBottom.get() }],
+  }));
+  return (
+    <Reanimated.View
+      pointerEvents="box-none"
+      style={[styles.dock, liftStyle]}
+      testID="chat-dock"
+    >
+      <Animated.View pointerEvents="box-none" style={style}>
+        <View
+          pointerEvents="none"
+          style={[
+            styles.scrim,
+            {
+              experimental_backgroundImage: `linear-gradient(to bottom, ${theme.background}00 0%, ${theme.background}99 45%, ${theme.background}E6 100%)`,
+            },
+          ]}
+        />
+        {children}
+      </Animated.View>
+    </Reanimated.View>
+  );
+}
+
 /**
  * Chat surface in the style of native messengers: the transcript keeps a fixed
  * layout and only shifts its content, while the composer floats above it and
@@ -151,134 +335,37 @@ export function ChatLayout({
 }: ChatLayoutProps): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const chromeTop = useChromeTopInset();
   const restingInset = insets.bottom > 0 ? insets.bottom : 12;
   const keyboardOffset = Math.max(0, restingInset - KEYBOARD_GAP);
   const docked = composer != null;
-
-  const [composerHeight, setComposerHeight] = useState(
-    ESTIMATED_COMPOSER_HEIGHT,
-  );
-  const [sheetsHeight, setSheetsHeight] = useState(0);
+  const dock = useDockHeights(docked, restingInset);
   const [layoutHeight, setLayoutHeight] = useState(0);
-  const heights = useRef({ composer: composerHeight, sheets: sheetsHeight });
-  const dockOffset =
-    (docked ? composerHeight + sheetsHeight : 0) + restingInset;
-  /** The dock's own height; `dockHeight` adds the hidden bottom to it. */
-  const dockBase = useSharedValue(dockOffset);
-  useEffect(() => {
-    dockBase.value = dockOffset;
-  }, [dockBase, dockOffset]);
-  const hiddenBottom = useHiddenBottom();
-  const dockHeight = useSharedValue(dockOffset);
-  // A sheet moving between its heights changes this every frame; the
-  // transcript's end follows on the UI thread like it follows the keyboard.
-  useAnimatedReaction(
-    () => dockBase.value + hiddenBottom.value,
-    (height) => {
-      dockHeight.value = height;
-    },
-    [dockBase, dockHeight, hiddenBottom],
-  );
-  const onComposerLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      const height = Math.round(event.nativeEvent.layout.height);
-      heights.current.composer = height;
-      // The transcript inset follows on the UI thread before React re-renders.
-      dockBase.value = height + heights.current.sheets + restingInset;
-      setComposerHeight(height);
-    },
-    [dockBase, restingInset],
-  );
-  const onSheetsHeight = useCallback(
-    (height: number) => {
-      const rounded = Math.max(0, Math.round(height));
-      heights.current.sheets = rounded;
-      dockBase.value = heights.current.composer + rounded + restingInset;
-      setSheetsHeight(rounded);
-    },
-    [dockBase, restingInset],
-  );
   const onRootLayout = useCallback((event: LayoutChangeEvent) => {
     setLayoutHeight(Math.round(event.nativeEvent.layout.height));
   }, []);
-  const dismissArea = composerHeight + sheetsHeight + KEYBOARD_GAP;
-
-  // Same proportional offset as the transcript's keyboard padding, so the
-  // composer and the newest message move as one.
-  const keyboard = useKeyboardAnimation();
-  const dockTranslateY = useMemo(
-    () =>
-      Animated.add(
-        keyboard.height,
-        Animated.multiply(keyboard.progress, keyboardOffset),
-      ),
-    [keyboard.height, keyboard.progress, keyboardOffset],
-  );
+  const dismissArea = dock.composerHeight + dock.sheetsHeight + KEYBOARD_GAP;
+  const dockShift = useDockShift(keyboardOffset);
   const dockStyle = useMemo(
-    () => ({
-      paddingBottom: restingInset,
-      transform: [{ translateY: dockTranslateY }],
-    }),
-    [dockTranslateY, restingInset],
+    () => ({ paddingBottom: restingInset, transform: dockShift(1) }),
+    [dockShift, restingInset],
   );
   const { height: keyboardShift } = useReanimatedKeyboardAnimation();
-  const keyboardHeight = useDerivedValue(() => -keyboardShift.value);
-  const sheetMaxHeight = useDerivedValue(() => {
-    const visibleHeight = layoutHeight - Math.max(0, hiddenBottom.value);
-    return Math.max(
-      SHEET_MIN_HEIGHT,
-      Math.min(
-        visibleHeight * SHEET_MAX_SHARE,
-        visibleHeight -
-          chromeTop -
-          SHEET_TRANSCRIPT_GAP -
-          composerHeight -
-          Math.max(-keyboardShift.value + KEYBOARD_GAP, restingInset),
-      ),
-    );
-  }, [chromeTop, composerHeight, hiddenBottom, layoutHeight, restingInset]);
-  // The dock stays at the visible bottom edge while the layout reaches below it.
-  const liftStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: -hiddenBottom.value }],
-  }));
-
-  const scrollToEndRef = useRef<TranscriptScrollToEnd | null>(null);
-  const registerScrollToEnd = useCallback(
-    (scrollToEnd: TranscriptScrollToEnd) => {
-      scrollToEndRef.current = scrollToEnd;
-      return () => {
-        if (scrollToEndRef.current === scrollToEnd)
-          scrollToEndRef.current = null;
-      };
-    },
-    [],
-  );
-  const dismissKeyboard = useCallback(
-    ({ revealLatest = false }: { revealLatest?: boolean } = {}) => {
-      const closing = KeyboardController.dismiss().catch(() => undefined);
-      // At the end, the transcript already lowers with the closing keyboard
-      // and keeps following; otherwise it scrolls once the keyboard is down.
-      if (revealLatest)
-        void closing
-          .then(() => scrollToEndRef.current?.())
-          .catch(() => undefined);
-    },
-    [],
-  );
-
+  const keyboardHeight = useDerivedValue(() => -keyboardShift.get());
+  const sheetMaxHeight = useSheetMaxHeight({
+    layoutHeight,
+    composerHeight: dock.composerHeight,
+    restingInset,
+  });
+  const { registerScrollToEnd, dismissKeyboard } = useTranscriptReveal();
+  const { dockHeight, dockOffset, onComposerLayout, onSheetsHeight } = dock;
   const value = useMemo<ChatLayoutValue>(
     () => ({
       dockHeight,
       dockOffset,
-      dockTranslateY,
+      dockShift,
       keyboardHeight,
       keyboardOffset,
-      keyboardDismissMode: IS_IOS
-        ? "interactive"
-        : ANDROID_INTERACTIVE
-          ? "none"
-          : "on-drag",
+      keyboardDismissMode: KEYBOARD_DISMISS_MODE,
       onComposerLayout,
       onSheetsHeight,
       sheetMaxHeight,
@@ -289,7 +376,7 @@ export function ChatLayout({
       dismissKeyboard,
       dockHeight,
       dockOffset,
-      dockTranslateY,
+      dockShift,
       keyboardHeight,
       keyboardOffset,
       onComposerLayout,
@@ -315,30 +402,69 @@ export function ChatLayout({
         >
           {children}
         </KeyboardGestureArea>
-        {docked ? (
-          <Reanimated.View
-            pointerEvents="box-none"
-            style={[styles.dock, liftStyle]}
-            testID="chat-dock"
-          >
-            <Animated.View pointerEvents="box-none" style={dockStyle}>
-              <View
-                pointerEvents="none"
-                style={[
-                  styles.scrim,
-                  {
-                    experimental_backgroundImage: `linear-gradient(to bottom, ${theme.background}00 0%, ${theme.background}99 45%, ${theme.background}E6 100%)`,
-                  },
-                ]}
-              />
-              {composer}
-            </Animated.View>
-          </Reanimated.View>
-        ) : null}
+        {docked ? <Dock style={dockStyle}>{composer}</Dock> : null}
         {overlay}
       </View>
     </ChatLayoutContext.Provider>
   );
+}
+
+/** A quick downward pull that does not hold and stays roughly vertical. */
+function pullDecision(
+  dx: number,
+  dy: number,
+  heldMs: number,
+): "fail" | "activate" | null {
+  "worklet";
+  if (heldMs > 450 || dy < -8 || Math.abs(dx) > 16) return "fail";
+  if (dy >= COMPOSER_PULL && dy > Math.abs(dx) * 1.5) return "activate";
+  return null;
+}
+
+function composerPullGesture({
+  enabled,
+  keyboardHeight,
+  start,
+  dismiss,
+}: {
+  enabled: boolean;
+  keyboardHeight: DerivedValue<number>;
+  start: SharedValue<{ x: number; y: number; time: number }>;
+  dismiss: () => void;
+}) {
+  return Gesture.Pan()
+    .enabled(enabled)
+    .manualActivation(true)
+    .onTouchesDown((event, manager) => {
+      "worklet";
+      const touch = event.allTouches[0];
+      if (!touch || event.numberOfTouches > 1 || keyboardHeight.get() <= 0) {
+        manager.fail();
+        return;
+      }
+      start.set({ x: touch.absoluteX, y: touch.absoluteY, time: Date.now() });
+    })
+    .onTouchesMove((event, manager) => {
+      "worklet";
+      const touch = event.allTouches[0];
+      if (!touch) return;
+      const origin = start.get();
+      const decision = pullDecision(
+        touch.absoluteX - origin.x,
+        touch.absoluteY - origin.y,
+        Date.now() - origin.time,
+      );
+      if (decision === "fail") manager.fail();
+      else if (decision === "activate") manager.activate();
+    })
+    .onTouchesUp((_event, manager) => {
+      "worklet";
+      manager.fail();
+    })
+    .onStart(() => {
+      "worklet";
+      runOnJS(dismiss)();
+    });
 }
 
 /**
@@ -361,50 +487,7 @@ export function ComposerDismissArea({
     dismissKeyboard();
   }, [dismissKeyboard]);
   const pull = useMemo(
-    () =>
-      Gesture.Pan()
-        .enabled(enabled)
-        .manualActivation(true)
-        .onTouchesDown((event, manager) => {
-          "worklet";
-          const touch = event.allTouches[0];
-          if (
-            !touch ||
-            event.numberOfTouches > 1 ||
-            keyboardHeight.value <= 0
-          ) {
-            manager.fail();
-            return;
-          }
-          start.value = {
-            x: touch.absoluteX,
-            y: touch.absoluteY,
-            time: Date.now(),
-          };
-        })
-        .onTouchesMove((event, manager) => {
-          "worklet";
-          const touch = event.allTouches[0];
-          if (!touch) return;
-          const dx = touch.absoluteX - start.value.x;
-          const dy = touch.absoluteY - start.value.y;
-          if (
-            Date.now() - start.value.time > 450 ||
-            dy < -8 ||
-            Math.abs(dx) > 16
-          )
-            manager.fail();
-          else if (dy >= COMPOSER_PULL && dy > Math.abs(dx) * 1.5)
-            manager.activate();
-        })
-        .onTouchesUp((_event, manager) => {
-          "worklet";
-          manager.fail();
-        })
-        .onStart(() => {
-          "worklet";
-          runOnJS(dismiss)();
-        }),
+    () => composerPullGesture({ enabled, keyboardHeight, start, dismiss }),
     [dismiss, enabled, keyboardHeight, start],
   );
   if (ANDROID_INTERACTIVE)

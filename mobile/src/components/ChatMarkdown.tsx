@@ -286,11 +286,15 @@ export function ChatMarkdown({
             onOpen={() => {
               openImage(piece.media);
             }}
-            onRetry={() => piece.media.path && retry(piece.media.path)}
-            onRequest={() => piece.media.path && request(piece.media.path)}
-            onDisplayError={() =>
-              piece.media.path && reportDisplayError(piece.media.path)
-            }
+            onRetry={() => {
+              if (piece.media.path) retry(piece.media.path);
+            }}
+            onRequest={() => {
+              if (piece.media.path) request(piece.media.path);
+            }}
+            onDisplayError={() => {
+              if (piece.media.path) reportDisplayError(piece.media.path);
+            }}
           />
         ),
       )}

@@ -582,10 +582,12 @@ export function MediaViewer({
                         onSize={(naturalWidth, naturalHeight) => {
                           rememberSize(key, naturalWidth, naturalHeight);
                         }}
-                        onRetry={() => item.path && retry(item.path)}
-                        onDisplayError={() =>
-                          item.path && reportDisplayError(item.path)
-                        }
+                        onRetry={() => {
+                          if (item.path) retry(item.path);
+                        }}
+                        onDisplayError={() => {
+                          if (item.path) reportDisplayError(item.path);
+                        }}
                       />
                     );
                   })}
