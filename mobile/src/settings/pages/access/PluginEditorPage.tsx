@@ -233,7 +233,7 @@ export function PluginEditorPage({
           return {
             kind: "link" as const,
             id: `server-${mcp.uid}`,
-            title: mcp.name.trim() || `MCP server #${index + 1}`,
+            title: mcp.name.trim() || `MCP server #${String(index + 1)}`,
             subtitle: problems[0] ?? (mcpFormSubtitle(mcp) || undefined),
             subtitleTone: problems.length
               ? ("danger" as const)

@@ -157,7 +157,7 @@ export function DeletionPage({
   const requestForce = () => {
     Alert.alert(
       "Delete permanently?",
-      `${graph?.counts.images ?? 0} images and ${graph?.counts.workspaces ?? 0} workspaces will be removed, including other owners' data. This cannot be undone.`,
+      `${String(graph?.counts.images ?? 0)} images and ${String(graph?.counts.workspaces ?? 0)} workspaces will be removed, including other owners' data. This cannot be undone.`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -250,7 +250,7 @@ export function DeletionPage({
                 kind: "value" as const,
                 id: "counts",
                 label: "Removes",
-                value: `${graph.counts.images} images · ${graph.counts.workspaces} workspaces`,
+                value: `${String(graph.counts.images)} images · ${String(graph.counts.workspaces)} workspaces`,
               },
               ...graph.images.map(
                 (image): NativeFormRow => ({
@@ -272,7 +272,7 @@ export function DeletionPage({
               ...graph.blockers.map(
                 (blocker, index): NativeFormRow => ({
                   kind: "note",
-                  id: `blocker-${index}`,
+                  id: `blocker-${String(index)}`,
                   text: blocker,
                   tone: "danger",
                 }),

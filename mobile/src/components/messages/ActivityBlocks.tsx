@@ -160,7 +160,7 @@ function WorkedForBlock({
               style={styles.stepRow}
             >
               <Text style={[styles.stepText, { color: theme.subtleText }]}>
-                {`Show ${Math.min(hidden, HARNESS_PAGE_SIZE)} more`}
+                {`Show ${String(Math.min(hidden, HARNESS_PAGE_SIZE))} more`}
               </Text>
             </NativeAction>
           ) : null}
@@ -284,7 +284,7 @@ function ActivityGroup({
               style={styles.stepRow}
             >
               <Text style={[styles.stepText, { color: theme.subtleText }]}>
-                {`Show ${Math.min(hidden, HARNESS_PAGE_SIZE)} more`}
+                {`Show ${String(Math.min(hidden, HARNESS_PAGE_SIZE))} more`}
               </Text>
             </NativeAction>
           ) : null}
@@ -439,7 +439,7 @@ function PartDetail({
       ) : null}
       {attachments.map((attachment, index) => (
         <ToolAttachmentCard
-          key={`${attachment.filename}-${index}`}
+          key={`${attachment.filename ?? "attachment"}-${String(index)}`}
           attachment={attachment}
           onOpenFile={onOpenFile}
           resolveMedia={resolveMedia}

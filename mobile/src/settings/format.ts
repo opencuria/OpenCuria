@@ -8,7 +8,7 @@ export function count(
   singular: string,
   plural?: string,
 ): string {
-  return `${value} ${value === 1 ? singular : (plural ?? `${singular}s`)}`;
+  return `${String(value)} ${value === 1 ? singular : (plural ?? `${singular}s`)}`;
 }
 
 /** A timestamp as a local calendar date, e.g. "Nov 4, 2026"; "—" when missing. */
@@ -41,8 +41,8 @@ export function formatRelative(
   if (Number.isNaN(time)) return fallback;
   const seconds = Math.max(0, Math.floor((now - time) / 1000));
   if (seconds < 60) return "Just now";
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-  if (seconds < 86_400) return `${Math.floor(seconds / 3600)}h ago`;
+  if (seconds < 3600) return `${String(Math.floor(seconds / 60))}m ago`;
+  if (seconds < 86_400) return `${String(Math.floor(seconds / 3600))}h ago`;
   const days = Math.floor((now - time) / DAY_MS);
-  return days < 30 ? `${days}d ago` : formatDate(iso);
+  return days < 30 ? `${String(days)}d ago` : formatDate(iso);
 }

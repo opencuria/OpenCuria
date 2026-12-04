@@ -98,7 +98,7 @@ describe("apps widget snapshot", () => {
 
   it("keeps no more apps than the largest widget shows", () => {
     const many = Array.from({ length: MAX_WIDGET_APPS + 5 }, (_, index) =>
-      app(`app${index}`, `App ${index}`),
+      app(`app${String(index)}`, `App ${String(index)}`),
     );
     expect(widgetApps(many, SCOPE)).toHaveLength(MAX_WIDGET_APPS);
   });

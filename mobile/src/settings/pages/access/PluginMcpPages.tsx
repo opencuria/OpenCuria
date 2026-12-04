@@ -91,7 +91,7 @@ function variableSections(
           {
             kind: "text",
             id: `variable-key-${row.uid}`,
-            label: `${noun} ${index + 1} name`,
+            label: `${noun} ${String(index + 1)} name`,
             placeholder: "Name",
             monospace: true,
             value: row.key,
@@ -141,7 +141,7 @@ function variableSections(
                 {
                   kind: "text" as const,
                   id: `variable-value-${row.uid}`,
-                  label: `${noun} ${index + 1} value`,
+                  label: `${noun} ${String(index + 1)} value`,
                   placeholder: isSavedSecret(row)
                     ? `Saved · ${row.credentialName}`
                     : "Value",

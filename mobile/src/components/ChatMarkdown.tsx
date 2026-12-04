@@ -264,7 +264,7 @@ export function ChatMarkdown({
       {pieces.map((piece, index) =>
         piece.kind === "markdown" ? (
           <EnrichedMarkdownText
-            key={`markdown-${index}`}
+            key={`markdown-${String(index)}`}
             flavor="github"
             markdown={piece.text}
             markdownStyle={markdownStyle}
@@ -274,7 +274,7 @@ export function ChatMarkdown({
           />
         ) : (
           <InlineMedia
-            key={`media-${index}`}
+            key={`media-${String(index)}`}
             media={piece.media}
             state={
               piece.media.path

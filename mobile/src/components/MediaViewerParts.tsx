@@ -214,9 +214,9 @@ export function ThumbnailStrip({
               : placeholderState(state)?.preview.thumbnailUrl;
           return (
             <NativeAction
-              key={`${mediaKey(item)}:${position}`}
+              key={`${mediaKey(item)}:${String(position)}`}
               accessibilityRole="button"
-              accessibilityLabel={`Show image ${position + 1} of ${items.length}${item.label ? `, ${item.label}` : ""}`}
+              accessibilityLabel={`Show image ${String(position + 1)} of ${String(items.length)}${item.label ? `, ${item.label}` : ""}`}
               accessibilityState={{ selected }}
               onPress={() => {
                 onSelect(position);

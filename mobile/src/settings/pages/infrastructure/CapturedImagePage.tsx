@@ -8,13 +8,7 @@ import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { deletionRoute } from "../DeletionPage";
 import { CAPTURED_IMAGES } from "./CapturedImagesPage";
-import {
-  canDeleteVersion,
-  capturedImageSubtitle,
-  isVersionBusy,
-  versionSubtitle,
-  versionTitle,
-} from "./images";
+import { canDeleteVersion, capturedImageSubtitle, versionRow } from "./images";
 import { CreateWorkspaceOverlay } from "./sheets";
 
 /** One captured image: new workspaces from it, renaming, its versions and deletion. */
@@ -106,44 +100,14 @@ export function CapturedImagePage({
       footer: active
         ? "Swipe or long-press an older version to delete it. The latest version is deleted with the image."
         : undefined,
-      rows: image.versions.map((version) => {
-        const deletable = canDeleteVersion(version, active);
-        const target = deletionRoute(
-          { target_type: "image", target_id: version.id },
-          `${image.name} · v${version.version ?? "?"}`,
-        );
-        return {
-          kind: "item" as const,
-          id: `version-${version.id}`,
-          testID: `version-${version.id}`,
-          title: versionTitle(version),
-          subtitle: versionSubtitle(version),
-          busy: isVersionBusy(version),
-          actions: deletable
-            ? [
-                {
-                  id: "delete",
-                  title: `Delete v${version.version ?? "?"}`,
-                  symbol: "trash",
-                  destructive: true,
-                },
-              ]
-            : undefined,
-          trailingSwipe: deletable
-            ? [
-                {
-                  id: "delete",
-                  title: "Delete",
-                  symbol: "trash" as const,
-                  destructive: true,
-                },
-              ]
-            : undefined,
-          onAction: () => {
-            navigation.push(target);
-          },
-        };
-      }),
+      rows: image.versions.map((version) =>
+        versionRow(
+          version,
+          image.name,
+          canDeleteVersion(version, active),
+          navigation.push,
+        ),
+      ),
     },
     {
       id: "delete",

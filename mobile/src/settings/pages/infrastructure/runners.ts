@@ -28,9 +28,9 @@ export function usageTone(value: number): NativeFormTone {
 /** "CPU 12% · RAM 40% · Disk 55%". */
 export function metricsSummary(metrics: RunnerSystemMetrics): string {
   return [
-    `CPU ${Math.round(metrics.cpu_usage_percent)}%`,
-    `RAM ${percent(metrics.ram_used_bytes, metrics.ram_total_bytes)}%`,
-    `Disk ${percent(metrics.disk_used_bytes, metrics.disk_total_bytes)}%`,
+    `CPU ${String(Math.round(metrics.cpu_usage_percent))}%`,
+    `RAM ${String(percent(metrics.ram_used_bytes, metrics.ram_total_bytes))}%`,
+    `Disk ${String(percent(metrics.disk_used_bytes, metrics.disk_total_bytes))}%`,
   ].join(" · ");
 }
 
@@ -66,14 +66,14 @@ export const QEMU_RESOURCES: Record<
 
 /** "4 vCPU", "8 GiB" (memory in MiB shown in GiB when whole), "50 GiB". */
 export function formatResource(resource: QemuResource, value: number): string {
-  if (resource === "vcpus") return `${value} vCPU`;
+  if (resource === "vcpus") return `${String(value)} vCPU`;
   if (resource === "memory")
     return value >= 1024 && value % 1024 === 0
-      ? `${value / 1024} GiB`
+      ? `${String(value / 1024)} GiB`
       : value >= 1024
         ? `${(value / 1024).toFixed(1)} GiB`
-        : `${value} MiB`;
-  return `${value} GiB`;
+        : `${String(value)} MiB`;
+  return `${String(value)} GiB`;
 }
 
 /** The runner's stored limits as an editable form. */

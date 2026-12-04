@@ -5,8 +5,12 @@ import type {
   CapturedImage,
   ImageInstance,
 } from "@opencuria/client/types/images";
-import type { NativeFormTone } from "../../../ui/NativeForm.types";
+import type {
+  NativeFormItemRow,
+  NativeFormTone,
+} from "../../../ui/NativeForm.types";
 import { count, formatDate } from "../../format";
+import { deletionRoute } from "../DeletionPage";
 
 const NATIVE_TONES: Record<ImageStatusTone, NativeFormTone> = {
   success: "success",
@@ -34,6 +38,11 @@ export function isVersionBusy(version: Pick<ImageInstance, "status">): boolean {
   return BUSY.has(version.status);
 }
 
+/** "v3", or "v?" for a version without a number. */
+export function versionName(version: Pick<ImageInstance, "version">): string {
+  return `v${version.version === null ? "?" : String(version.version)}`;
+}
+
 /** "v3 · Latest", "v2 · Removed when unused" or "v4 · Capturing…". */
 export function versionTitle(version: ImageInstance): string {
   const label = isVersionBusy(version)
@@ -41,7 +50,7 @@ export function versionTitle(version: ImageInstance): string {
       ? "Building…"
       : "Capturing…"
     : retentionLabel(version);
-  return [`v${version.version ?? "?"}`, label].filter(Boolean).join(" · ");
+  return [versionName(version), label].filter(Boolean).join(" · ");
 }
 
 /**
@@ -62,6 +71,47 @@ export function versionSubtitle(version: ImageInstance): string {
     .join(" · ");
 }
 
+/**
+ * The row of a version of the image `imageName`. A deletable version offers
+ * a delete action and swipe, both handed to `open` as its deletion page.
+ */
+export function versionRow(
+  version: ImageInstance,
+  imageName: string,
+  deletable: boolean,
+  open: (route: string) => void,
+): NativeFormItemRow {
+  const name = versionName(version);
+  const target = deletionRoute(
+    { target_type: "image", target_id: version.id },
+    `${imageName} · ${name}`,
+  );
+  return {
+    kind: "item",
+    id: `version-${version.id}`,
+    testID: `version-${version.id}`,
+    title: versionTitle(version),
+    subtitle: versionSubtitle(version),
+    busy: isVersionBusy(version),
+    actions: deletable
+      ? [
+          {
+            id: "delete",
+            title: `Delete ${name}`,
+            symbol: "trash",
+            destructive: true,
+          },
+        ]
+      : undefined,
+    trailingSwipe: deletable
+      ? [{ id: "delete", title: "Delete", symbol: "trash", destructive: true }]
+      : undefined,
+    onAction: () => {
+      open(target);
+    },
+  };
+}
+
 /** Older versions of an active image can be deleted; the latest goes with the image. */
 export function canDeleteVersion(
   version: ImageInstance,
@@ -76,7 +126,9 @@ export function capturedImageSubtitle(image: CapturedImage): string {
     (version) => version.status === "capturing",
   );
   return [
-    image.latest_version ? `v${image.latest_version}` : "No ready version",
+    image.latest_version
+      ? `v${String(image.latest_version)}`
+      : "No ready version",
     count(image.versions.length, "version"),
     formatStorageBytes(image.total_size_bytes ?? null),
     image.workspace_count

@@ -14,7 +14,7 @@ export function ChoicePage({
   const term = query.trim().toLowerCase();
   const sections: NativeFormSection[] = choice.groups
     .map((group, index) => ({
-      id: `group-${index}`,
+      id: `group-${String(index)}`,
       title: group.title,
       rows: group.options
         .filter(

@@ -27,10 +27,9 @@ import { deletionRoute } from "../DeletionPage";
 import { IMAGE_DEFINITIONS, RUNNERS } from "./ImageDefinitionsPage";
 import {
   canDeleteVersion,
-  isVersionBusy,
   nativeTone,
-  versionSubtitle,
-  versionTitle,
+  versionName,
+  versionRow,
 } from "./images";
 
 const ACTION_SYMBOLS: Record<RunnerBuildActionId, NativeSymbol> = {
@@ -200,7 +199,7 @@ export function ImageDefinitionPage({
                 kind: "value" as const,
                 id: `latest-${runner.id}`,
                 label: "Latest",
-                value: `v${current.version ?? "?"}`,
+                value: versionName(current),
               },
             ]
           : []),
@@ -217,43 +216,14 @@ export function ImageDefinitionPage({
             runnerAction(runner, build, action.id);
           },
         })),
-        ...(build?.versions ?? []).map((version) => {
-          const deletable = isAdmin && canDeleteVersion(version, !locked);
-          const target = deletionRoute(
-            { target_type: "image", target_id: version.id },
-            `${definition.name} · v${version.version ?? "?"}`,
-          );
-          return {
-            kind: "item" as const,
-            id: `version-${version.id}`,
-            title: versionTitle(version),
-            subtitle: versionSubtitle(version),
-            busy: isVersionBusy(version),
-            actions: deletable
-              ? [
-                  {
-                    id: "delete",
-                    title: `Delete v${version.version ?? "?"}`,
-                    symbol: "trash",
-                    destructive: true,
-                  },
-                ]
-              : undefined,
-            trailingSwipe: deletable
-              ? [
-                  {
-                    id: "delete",
-                    title: "Delete",
-                    symbol: "trash" as const,
-                    destructive: true,
-                  },
-                ]
-              : undefined,
-            onAction: () => {
-              navigation.push(target);
-            },
-          };
-        }),
+        ...(build?.versions ?? []).map((version) =>
+          versionRow(
+            version,
+            definition.name,
+            isAdmin && canDeleteVersion(version, !locked),
+            navigation.push,
+          ),
+        ),
       ],
     };
   };

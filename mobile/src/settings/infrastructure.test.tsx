@@ -44,7 +44,7 @@ describe("resources", () => {
         "credentials:list",
         async () => ++version,
       );
-      return <Text>{`version ${resource.data ?? 0}`}</Text>;
+      return <Text>{`version ${String(resource.data ?? 0)}`}</Text>;
     }
     render(<Page />);
     expect(await screen.findByText("version 1")).toBeTruthy();

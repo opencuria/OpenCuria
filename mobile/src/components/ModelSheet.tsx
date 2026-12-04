@@ -210,7 +210,7 @@ export function ModelSheet({
                 {
                   id: "show-all-models",
                   title: "All models",
-                  subtitle: `${models.length} available`,
+                  subtitle: `${String(models.length)} available`,
                   symbol: "magnifyingglass" as const,
                   onPress: () => {
                     setShowAll(true);

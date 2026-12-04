@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useLatest } from "../ui/useLatest";
 import { errorMessage } from "../state/errors";
 
 export interface ResourceState<T> {
@@ -19,6 +20,11 @@ const IDLE: ResourceState<never> = {
   error: null,
   loading: false,
 };
+
+/** Loaded (or failed) and not changed on the server since. */
+function isSettled(entry: Entry<unknown>): boolean {
+  return !entry.stale && (entry.data !== undefined || Boolean(entry.error));
+}
 
 /**
  * Server data shared by the settings pages of one session, keyed by name:
@@ -44,13 +50,7 @@ export class ResourceStore {
   load<T>(key: string, loader: () => Promise<T>, force = false): Promise<void> {
     const current = this.entries.get(key) as Entry<T> | undefined;
     if (current?.flight) return current.flight;
-    if (
-      current &&
-      !force &&
-      !current.stale &&
-      (current.data !== undefined || current.error)
-    )
-      return Promise.resolve();
+    if (current && !force && isSettled(current)) return Promise.resolve();
     const generation = (current?.generation ?? 0) + 1;
     const entry: Entry<T> = {
       data: current?.data,
@@ -100,13 +100,13 @@ export class ResourceStore {
     });
   }
 
-  private settle<T>(
+  private settle(
     key: string,
     generation: number,
-    result: { data: T | undefined; error: string | null },
+    result: { data: unknown; error: string | null },
   ) {
     const current = this.entries.get(key);
-    if (!current || current.generation !== generation) {
+    if (current?.generation !== generation) {
       if (current?.flight)
         this.write(key, { ...current, flight: null, loading: false });
       return;
@@ -142,14 +142,13 @@ export function useResource<T>(
   const snapshot = useCallback(() => store.get<T>(key), [store, key]);
   const state = useSyncExternalStore(subscribe, snapshot, snapshot);
   // The loader changes every render; the key names the data it loads.
-  const latest = useRef(loader);
-  latest.current = loader;
+  const latest = useLatest(loader);
   useEffect(() => {
-    if (enabled) void store.load(key, () => latest.current());
-  }, [store, key, enabled, state.stale]);
+    if (enabled) void store.load(key, () => latest()());
+  }, [store, key, enabled, state.stale, latest]);
   const reload = useCallback(
-    () => store.load(key, () => latest.current(), true),
-    [store, key],
+    () => store.load(key, () => latest()(), true),
+    [store, key, latest],
   );
   const set = useCallback(
     (update: T | ((previous: T | undefined) => T)) => {

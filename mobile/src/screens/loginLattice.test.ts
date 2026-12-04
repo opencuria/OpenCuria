@@ -20,7 +20,7 @@ describe("latticeCells", () => {
   it("places the first ring edge to edge with the mark", () => {
     const neighbors = latticeCells(1000, 1000)
       .filter((cell) => cell.ring === 1)
-      .map(({ x, y }) => `${x},${y}`)
+      .map(({ x, y }) => `${String(x)},${String(y)}`)
       .sort();
     expect(neighbors).toEqual(
       ["-14,-26", "-14,26", "-28,0", "14,-26", "14,26", "28,0"].sort(),

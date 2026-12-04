@@ -34,7 +34,7 @@ const DELETING = new Set(["pending_deletion", "deleting", "deleted"]);
 /** "node-dev · v3" for a generation. */
 function generationTitle(generation: RunnerStorageGeneration): string {
   const name = generation.line_name || generation.name;
-  return generation.generation ? `${name} · v${generation.generation}` : name;
+  return generation.generation ? `${name} · v${String(generation.generation)}` : name;
 }
 
 /** Whether the latest complete inventory arrived after a scan was requested. */
@@ -138,7 +138,7 @@ export function RunnerPage({
           id: "cpu",
           label: "CPU",
           value: sample.cpu_usage_percent / 100,
-          valueLabel: `${Math.round(sample.cpu_usage_percent)}%`,
+          valueLabel: `${String(Math.round(sample.cpu_usage_percent))}%`,
           tone: usageTone(sample.cpu_usage_percent),
         },
         {
@@ -194,7 +194,7 @@ export function RunnerPage({
             id: `operation:${operationId}`,
             title:
               activity.operation_ids.length > 1
-                ? `Check operation ${index + 1}`
+                ? `Check operation ${String(index + 1)}`
                 : "Check status",
             symbol: "info.circle",
           })),
@@ -221,10 +221,10 @@ export function RunnerPage({
       const entries = activities.filter((activity) => activity.state === state);
       return {
         id: `activities-${state}`,
-        title: `${title} · ${entries.length}`,
+        title: `${title} · ${String(entries.length)}`,
         footer:
           state === "history" && entries.length > HISTORY_LIMIT
-            ? `Showing the latest ${HISTORY_LIMIT} entries.`
+            ? `Showing the latest ${String(HISTORY_LIMIT)} entries.`
             : undefined,
         rows: (state === "history"
           ? entries.slice(0, HISTORY_LIMIT)
@@ -402,7 +402,7 @@ export function RunnerPage({
         ...filesystems.map(
           (filesystem, index): NativeFormRow => ({
             kind: "gauge",
-            id: `filesystem-${index}`,
+            id: `filesystem-${String(index)}`,
             label: filesystem.path,
             value:
               filesystem.capacity_bytes && filesystem.used_bytes !== null

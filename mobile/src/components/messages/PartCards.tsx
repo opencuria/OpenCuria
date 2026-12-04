@@ -180,7 +180,7 @@ export function TodoCard({
     >
       <NativeAction
         accessibilityRole="button"
-        accessibilityLabel={`To-dos, ${done} of ${todos.length} done`}
+        accessibilityLabel={`To-dos, ${String(done)} of ${String(todos.length)} done`}
         accessibilityState={{ expanded: open }}
         onPress={() => {
           setOverride(!open);
@@ -190,7 +190,7 @@ export function TodoCard({
         <Text style={[styles.todoText, { color: theme.text }]}>
           To-dos
           <Text style={{ color: theme.subtleText }}>
-            {`\u2002${done}/${todos.length}`}
+            {`\u2002${String(done)}/${String(todos.length)}`}
           </Text>
         </Text>
       </NativeAction>

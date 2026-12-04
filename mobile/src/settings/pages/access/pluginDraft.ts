@@ -15,5 +15,5 @@ let drafts = 0;
 /** A route-safe key for a new draft. */
 export function newDraftKey(): string {
   drafts += 1;
-  return `${Date.now().toString(36)}${drafts}`;
+  return `${Date.now().toString(36)}${String(drafts)}`;
 }

@@ -256,7 +256,7 @@ export function WorkspaceSidebar({
             title="Workspaces"
             icon={<Layers size={20} color={theme.text} />}
             meta={String(countableWorkspaces(workspaces).length)}
-            accessibilityLabel={`All workspaces, ${countableWorkspaces(workspaces).length}`}
+            accessibilityLabel={`All workspaces, ${String(countableWorkspaces(workspaces).length)}`}
             onPress={onAllWorkspaces}
             testID="all-workspaces"
           />
@@ -291,7 +291,7 @@ export function WorkspaceSidebar({
             icon={<LayoutGrid size={20} color={theme.text} />}
             meta={pendingApps ? String(pendingApps) : undefined}
             accessibilityLabel={
-              pendingApps ? `Apps, ${pendingApps} to install or update` : "Apps"
+              pendingApps ? `Apps, ${String(pendingApps)} to install or update` : "Apps"
             }
             onPress={onApps}
             testID="apps"
@@ -369,7 +369,7 @@ export function WorkspaceSidebar({
                   {next > 0 ? (
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`Show ${next} more ${next === 1 ? "chat" : "chats"} in ${group.name}`}
+                      accessibilityLabel={`Show ${String(next)} more ${next === 1 ? "chat" : "chats"} in ${group.name}`}
                       onPress={() => {
                         setVisibleCounts((current) => ({
                           ...current,

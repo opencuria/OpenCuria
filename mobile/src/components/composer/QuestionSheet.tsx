@@ -143,7 +143,7 @@ export function QuestionSheet({
                 .join(" · ");
               return (
                 <View
-                  key={`${request.request_id}-${index}`}
+                  key={`${request.request_id}-${String(index)}`}
                   onLayout={(event) => {
                     inView.onQuestionLayout(index, event);
                   }}

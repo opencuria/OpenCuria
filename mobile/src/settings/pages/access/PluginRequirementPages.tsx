@@ -65,7 +65,7 @@ export function PluginRequirementsPage({
               return {
                 kind: "link" as const,
                 id: `requirement-${requirement.uid}`,
-                title: requirement.reqKey.trim() || `Requirement #${index + 1}`,
+                title: requirement.reqKey.trim() || `Requirement #${String(index + 1)}`,
                 subtitle:
                   problems[0] ??
                   [

@@ -18,7 +18,7 @@ import { NativeAction } from "../ui/controls";
 import { useTheme } from "../ui/theme";
 import type { MediaPlaceholderState } from "./useWorkspaceMedia";
 
-const TOO_LARGE = `Too large to show (max ${FILE_TRANSFER_MAX_BYTES / MEBIBYTE} MB)`;
+const TOO_LARGE = `Too large to show (max ${String(FILE_TRANSFER_MAX_BYTES / MEBIBYTE)} MB)`;
 const SCRIM = "rgba(0, 0, 0, 0.55)";
 
 /**

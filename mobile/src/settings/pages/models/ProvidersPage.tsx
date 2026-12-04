@@ -117,7 +117,7 @@ export function ProvidersPage(): React.JSX.Element {
         subtitleTone: own.some((account) => account.is_active)
           ? "success"
           : "muted",
-        value: models ? `${models} models` : undefined,
+        value: models ? `${String(models)} models` : undefined,
         route: route("provider", provider.id),
       };
     },

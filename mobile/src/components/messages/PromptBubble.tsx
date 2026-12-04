@@ -65,13 +65,13 @@ export function UserMessageContent({
       {blocks.map((block, index) =>
         block.kind === "paragraph" ? (
           <PromptParagraph
-            key={`paragraph:${index}`}
+            key={`paragraph:${String(index)}`}
             runs={block.runs}
             onOpenFile={onOpenFile}
           />
         ) : (
           <ChatMarkdown
-            key={`markdown:${index}`}
+            key={`markdown:${String(index)}`}
             markdown={block.markdown}
             variant="prompt"
             selectable={selectable}

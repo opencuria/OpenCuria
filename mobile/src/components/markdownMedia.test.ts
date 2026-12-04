@@ -6,7 +6,7 @@ function shape(markdown: string): string[] {
   return splitMarkdownMedia(markdown).map((piece: MarkdownPiece) =>
     piece.kind === "markdown"
       ? piece.text
-      : `[${piece.media.kind}:${piece.media.path ?? piece.media.uri}]`,
+      : `[${piece.media.kind}:${piece.media.path ?? piece.media.uri ?? ""}]`,
   );
 }
 
