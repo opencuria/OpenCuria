@@ -55,7 +55,8 @@ class ImageManager:
         self._store_workspace = store_workspace
         self._discard_workspace = discard_workspace
         self.lifecycle_context = None
-        self.scrub_proof_hook = None
+        #: Whether durable evidence proves the workspace credential-clean.
+        self.scrub_proof_hook: Callable[[uuid.UUID], Awaitable[bool]] | None = None
         self.checkpoint_hook = None
         self._credentials_injector = credentials_injector
 

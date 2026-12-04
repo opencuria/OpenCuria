@@ -17,7 +17,13 @@ from src.runtime.qemu.host import libvirt
 from src.runtime.qemu.host_commands import run_tool
 from src.runtime.qemu.storage import sha256_digest, storage_mutation
 from tests.support.interface import make_executor
-from tests.support.qemu import cloud_init_domain, make_runtime, qcow, source_domain
+from tests.support.qemu import (
+    cloud_init_domain,
+    incarnation,
+    make_runtime,
+    qcow,
+    source_domain,
+)
 
 
 async def test_capture_self_contained_stopped_scrubbed_and_exclusive(tmp_path):
@@ -27,7 +33,7 @@ async def test_capture_self_contained_stopped_scrubbed_and_exclusive(tmp_path):
     disk = r._disk_dir / "workspace.qcow2"
     qcow(disk, source)
     domain = MagicMock()
-    r._get_domain = lambda _: domain
+    r._get_domain = lambda instance_id: domain
     domain.state.return_value = (libvirt.VIR_DOMAIN_RUNNING, 0)
     image_id = str(uuid.uuid4())
     with pytest.raises(RuntimeError, match="shut off"):
@@ -83,7 +89,11 @@ async def test_capture_descendant_and_unreadable_scan_block_delete(tmp_path):
     child.unlink()
     bad = r._disk_dir / "broken.qcow2"
     bad.write_bytes(b"broken")  # qemu info may treat raw, force an actual failure
-    r._libvirt_conn.side_effect = libvirt.libvirtError("offline")
+
+    def offline() -> libvirt.virConnect:
+        raise libvirt.libvirtError("offline")
+
+    r._libvirt_conn = offline
     with pytest.raises(RuntimeError, match="Incomplete"):
         await r.delete_image_instance("parent")
     assert source.exists()
@@ -243,7 +253,7 @@ async def test_source_scrub_survives_corrupt_output_but_not_external_disk_write(
     with output.open("r+b") as stream:
         stream.truncate(80)
     assert not (await r.inventory()).complete
-    assert journal.proof(ws, (await service.workspace_incarnation(ws))[0])
+    assert journal.proof(ws, await incarnation(service, ws))
     with pytest.raises(RuntimeError, match="Incomplete"):
         await r.remove_workspace(ws)
     journal.close()
@@ -252,7 +262,7 @@ async def test_source_scrub_survives_corrupt_output_but_not_external_disk_write(
         failure="qemu-io could not write the disk",
     )
     journal = Journal(str(tmp_path / "journal"))
-    assert journal.proof(ws, (await service.workspace_incarnation(ws))[0]) is None
+    assert journal.proof(ws, await incarnation(service, ws)) is None
     journal.close()
 
 
@@ -269,10 +279,9 @@ async def test_truncated_conversion_failure_retains_safe_source_evidence(tmp_pat
     source_domain(r, ws, disk)
     service = WorkspaceService(r, RunnerSettings())
     journal = Journal(str(tmp_path / "journal"))
-    observed = await service.workspace_incarnation(ws)
     journal.checkpoint(
         ws,
-        observed[0],
+        await incarnation(service, ws),
         {"state": "exited", "event": "scrubbed", "credentials_present": False},
     )
     journal.close()
@@ -322,19 +331,22 @@ async def test_image_manager_never_bypasses_latest_scrub_proof(cached_clean):
     from src.services.images import ImageManager
 
     ws = uuid.uuid4()
-    info = SimpleNamespace(credentials_present=not cached_clean, instance_id=str(ws))
-    runtime = SimpleNamespace(
+    info = MagicMock(credentials_present=not cached_clean, instance_id=str(ws))
+    runtime = MagicMock(
         create_image_instance=AsyncMock(side_effect=RuntimeError("scrub required")),
     )
-    manager = ImageManager(get_cached=lambda _: info, get_runtime=lambda _: runtime)
+    manager = ImageManager(
+        get_cached=lambda workspace_id: info, get_runtime=lambda workspace_id: runtime
+    )
     # Caller/cache booleans cannot replace durable source evidence.
     with pytest.raises(RuntimeError, match="scrub"):
         await manager.create_image_instance(ws, "capture", credential_clean=True)
     assert runtime.create_image_instance.call_args.kwargs["credential_clean"] is False
-    manager.scrub_proof_hook = AsyncMock(return_value=False)
+    scrub_proof = AsyncMock(return_value=False)
+    manager.scrub_proof_hook = scrub_proof
     with pytest.raises(RuntimeError, match="scrub"):
         await manager.create_image_instance(ws, "capture")
-    manager.scrub_proof_hook.assert_awaited_once_with(ws)
+    scrub_proof.assert_awaited_once_with(ws)
     assert runtime.create_image_instance.call_args.kwargs["credential_clean"] is False
 
 
@@ -479,7 +491,7 @@ async def test_cloud_init_shared_consumer_blocks_workspace_unlink(tmp_path, late
     foreign.XMLDesc.return_value = (
         f"<domain><devices><disk><source file='{iso}'/></disk></devices></domain>"
     )
-    domains = r._libvirt_conn.return_value.listAllDomains.return_value
+    domains = r.conn.listAllDomains.return_value
     if late:
 
         def undefine(_flags: int) -> None:
@@ -514,10 +526,10 @@ async def test_standalone_capture_survives_origin_disk_and_seed_removal(tmp_path
     )
     r._ssh_states = {}
     r._host_key_cache = {}
-    r._host_key_file = lambda _: tmp_path / "host-key"
+    r._host_key_file = lambda instance_id: tmp_path / "host-key"
     r._destroy_workspace_network = AsyncMock()
     domain.undefineFlags.side_effect = lambda _: setattr(
-        r._libvirt_conn.return_value.listAllDomains, "return_value", []
+        r.conn.listAllDomains, "return_value", []
     )
     await r.remove_workspace(ws)
     assert not disk.exists()
@@ -637,7 +649,8 @@ async def test_qemu_external_backing_filesystem_and_unavailable_capacity(
 @pytest.mark.parametrize("content", [b"", b"publication", b"x" * (3 * 1024 * 1024 + 7)])
 def test_stream_digest_matches_sha256_without_unbounded_reads(content):
     class BoundedStream(io.BytesIO):
-        def read(self, size: int = -1) -> bytes:
+        def read(self, size: int | None = -1, /) -> bytes:
+            assert size is not None
             assert 0 < size <= 1024 * 1024
             return super().read(size)
 
@@ -646,7 +659,7 @@ def test_stream_digest_matches_sha256_without_unbounded_reads(content):
 
 def test_unreadable_stream_does_not_publish_partial_hash():
     class BrokenStream(io.BytesIO):
-        def read(self, size: int = -1) -> bytes:
+        def read(self, size: int | None = -1, /) -> bytes:
             raise OSError("unreadable publication")
 
     with pytest.raises(OSError, match="unreadable publication"):

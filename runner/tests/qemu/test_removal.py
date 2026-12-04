@@ -21,7 +21,7 @@ async def test_domain_discovery_failure_is_never_authoritative_absence(tmp_path)
     domain = MagicMock()
     domain.name.return_value = "opencuria-workspace-guest"
     domain.state.side_effect = libvirt.libvirtError("connection lost during scan")
-    r._libvirt_conn.return_value.listAllDomains.return_value = [domain]
+    r.conn.listAllDomains.return_value = [domain]
     with pytest.raises(libvirt.libvirtError, match="connection lost"):
         await r.list_workspaces()
 
@@ -35,7 +35,7 @@ async def test_workspace_absence_requires_every_canonical_resource_gone(
     from unittest.mock import MagicMock
 
     r = make_runtime(tmp_path)
-    r._libvirt_conn.return_value.listAllNetworks.return_value = []
+    r.conn.listAllNetworks.return_value = []
     instance_id = "removed-guest"
     assert await r.workspace_removed(instance_id)
     paths = {
@@ -49,10 +49,10 @@ async def test_workspace_absence_requires_every_canonical_resource_gone(
         item = MagicMock()
         if resource == "domain":
             item.name.return_value = r._domain_name(instance_id)
-            r._libvirt_conn.return_value.listAllDomains.return_value = [item]
+            r.conn.listAllDomains.return_value = [item]
         else:
             item.name.return_value = r._workspace_network_name(instance_id)
-            r._libvirt_conn.return_value.listAllNetworks.return_value = [item]
+            r.conn.listAllNetworks.return_value = [item]
     elif resource == "seed":
         paths[resource].mkdir()
     elif resource == "symlink":
@@ -65,15 +65,11 @@ async def test_workspace_absence_requires_every_canonical_resource_gone(
 @pytest.mark.parametrize("failure", ["domain", "network", "storage"])
 async def test_workspace_absence_never_hides_unavailable_observation(tmp_path, failure):
     r = make_runtime(tmp_path)
-    r._libvirt_conn.return_value.listAllNetworks.return_value = []
+    r.conn.listAllNetworks.return_value = []
     if failure == "domain":
-        r._libvirt_conn.return_value.listAllDomains.side_effect = OSError(
-            "domain offline"
-        )
+        r.conn.listAllDomains.side_effect = OSError("domain offline")
     elif failure == "network":
-        r._libvirt_conn.return_value.listAllNetworks.side_effect = OSError(
-            "network offline"
-        )
+        r.conn.listAllNetworks.side_effect = OSError("network offline")
     else:
         r._disk_dir.rmdir()
     with pytest.raises(
@@ -331,7 +327,7 @@ async def test_failed_remove_retains_disk(tmp_path):
     dom = MagicMock()
     dom.state.return_value = (libvirt.VIR_DOMAIN_RUNNING, 0)
     dom.destroy.side_effect = libvirt.libvirtError("failure")
-    r._get_domain = lambda _: dom
+    r._get_domain = lambda instance_id: dom
     with pytest.raises(RuntimeError, match="retained"):
         await r.remove_workspace("workspace")
     assert disk.exists()
@@ -341,9 +337,13 @@ async def test_explicit_partial_create_removal_preserves_unrelated_disk(tmp_path
     r = make_runtime(tmp_path)
     r._ssh_states = {}
     r._host_key_cache = {}
-    r._host_key_file = lambda instance: tmp_path / (instance + ".pub")
+    r._host_key_file = lambda instance_id: tmp_path / (instance_id + ".pub")
     r._destroy_workspace_network = AsyncMock()
-    r._get_domain = lambda _: (_ for _ in ()).throw(RuntimeError("not defined"))
+
+    def undefined(instance_id: str) -> libvirt.virDomain:
+        raise RuntimeError("not defined")
+
+    r._get_domain = undefined
     workspace_id = str(uuid.uuid4())
     disk = r._disk_dir / (workspace_id + ".qcow2")
     other = r._disk_dir / "other.qcow2"
@@ -372,7 +372,7 @@ async def test_workspace_remove_confirms_domain_gone_before_cleanup(
     disk = r._disk_path(ws)
     qcow(disk)
     domain, iso = cloud_init_domain(r, ws, disk)
-    domains = r._libvirt_conn.return_value.listAllDomains.return_value
+    domains = r.conn.listAllDomains.return_value
     active = state != libvirt.VIR_DOMAIN_SHUTOFF
     domain.state.return_value = (state, 0)
     domain.isActive.return_value = active
@@ -381,7 +381,7 @@ async def test_workspace_remove_confirms_domain_gone_before_cleanup(
     r._host_key_cache = {ws: "host-key"}
     key = tmp_path / "host-key"
     key.write_text("host-key")
-    r._host_key_file = lambda _: key
+    r._host_key_file = lambda instance_id: key
 
     def destroy() -> None:
         assert disk.exists()
@@ -431,14 +431,14 @@ async def test_unverified_domain_removal_retains_network_disk_seed_and_key(
     disk = r._disk_path(ws)
     qcow(disk)
     domain, iso = cloud_init_domain(r, ws, disk)
-    domains = r._libvirt_conn.return_value.listAllDomains.return_value
+    domains = r.conn.listAllDomains.return_value
     domain.state.return_value = (libvirt.VIR_DOMAIN_PAUSED, 0)
     domain.isActive.return_value = True
     r._ssh_states = {}
     r._host_key_cache = {ws: "host-key"}
     key = tmp_path / "host-key"
     key.write_text("host-key")
-    r._host_key_file = lambda _: key
+    r._host_key_file = lambda instance_id: key
     r._destroy_workspace_network = AsyncMock()
 
     if failure == "destroy":
@@ -448,7 +448,7 @@ async def test_unverified_domain_removal_retains_network_disk_seed_and_key(
     elif failure == "present":
         domain.undefineFlags.side_effect = None
     else:
-        r._libvirt_conn.return_value.listAllDomains.side_effect = [
+        r.conn.listAllDomains.side_effect = [
             domains,
             libvirt.libvirtError("enumeration denied"),
         ]
@@ -485,7 +485,7 @@ async def test_paused_workspace_removal_with_libvirt_test_driver(
         r._libvirt_conn = lambda: connection
         r._ssh_states = {}
         r._host_key_cache = {}
-        r._host_key_file = lambda _: tmp_path / "host-key"
+        r._host_key_file = lambda instance_id: tmp_path / "host-key"
         r._destroy_workspace_network = AsyncMock()
         ws = str(uuid.uuid4())
         disk = r._disk_path(ws)
@@ -537,13 +537,11 @@ async def test_workspace_remove_checks_graph_before_destroy(
         foreign = MagicMock()
         foreign.name.return_value = "foreign"
         foreign.XMLDesc.return_value = domain.XMLDesc.return_value
-        r._libvirt_conn.return_value.listAllDomains.return_value.append(foreign)
+        r.conn.listAllDomains.return_value.append(foreign)
     elif blocker == "overlay":
         qcow(r._snapshot_dir / "descendant.qcow2", disk)
     else:
-        r._libvirt_conn.return_value.listAllDomains.side_effect = libvirt.libvirtError(
-            "offline"
-        )
+        r.conn.listAllDomains.side_effect = libvirt.libvirtError("offline")
     with pytest.raises(RuntimeError, match=r"dependents|Incomplete"):
         await r.remove_workspace(workspace_id)
     domain.destroy.assert_not_called()
@@ -561,7 +559,7 @@ async def test_workspace_delete_rechecks_after_undefine(tmp_path):
     r._destroy_workspace_network = AsyncMock()
 
     def undefine(_flags: int) -> None:
-        r._libvirt_conn.return_value.listAllDomains.return_value.remove(domain)
+        r.conn.listAllDomains.return_value.remove(domain)
         qcow(r._snapshot_dir / "late.qcow2", disk)
 
     domain.undefineFlags.side_effect = undefine

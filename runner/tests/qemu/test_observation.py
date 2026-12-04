@@ -5,13 +5,13 @@ import os
 import threading
 import uuid
 from pathlib import Path
-from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import libvirt
 import pytest
 
 from src.config import RunnerSettings
-from src.runtime.qemu.host import QemuHost
+from src.runtime.qemu.runtime import QemuRuntime
 from tests.support.qemu import make_runtime, qcow, state_runtime
 
 _OBSERVATION_STATES = [
@@ -42,7 +42,7 @@ def _observed_domain_runtime(tmp_path, state):
     # Even when libvirt says the domain has allocated resources, it need not be
     # able to run commands. The power-state observation must own usability.
     domain.isActive.return_value = True
-    r._libvirt_conn.return_value.listAllDomains.return_value = [domain]
+    r.conn.listAllDomains.return_value = [domain]
     return r, domain, instance_id
 
 
@@ -121,44 +121,40 @@ async def test_slow_inventory_filesystem_probe_does_not_block_heartbeat(
 async def test_fresh_runtime_initializes_cache_before_first_inventory(
     tmp_path, monkeypatch
 ):
-    from unittest.mock import MagicMock
-
-    from src.runtime.qemu.runtime import QemuRuntime
-
     cache = tmp_path / "fresh" / "image-cache"
-    settings = RunnerSettings(
-        _env_file=None,
-        qemu_disk_dir=str(tmp_path / "disks"),
-        qemu_snapshot_dir=str(tmp_path / "snapshots"),
-        qemu_image_cache_dir=str(cache),
-        qemu_ssh_key_path=str(tmp_path / "ssh" / "runner-key"),
+    settings = RunnerSettings.model_validate(
+        {
+            "qemu_disk_dir": str(tmp_path / "disks"),
+            "qemu_snapshot_dir": str(tmp_path / "snapshots"),
+            "qemu_image_cache_dir": str(cache),
+            "qemu_ssh_key_path": str(tmp_path / "ssh" / "runner-key"),
+        }
     )
     assert not cache.exists()
     monkeypatch.setattr(QemuRuntime, "_ensure_ssh_keypair", MagicMock())
     monkeypatch.setattr(QemuRuntime, "_build_image_dir", tmp_path / "base-images")
     runtime = QemuRuntime(settings)
-    runtime._libvirt_conn = MagicMock()
-    runtime._libvirt_conn.return_value.listAllDomains.return_value = []
-    runtime._resolve_build_base_image = MagicMock()
+    conn = MagicMock()
+    conn.listAllDomains.return_value = []
+    runtime._libvirt_conn = lambda: conn
+    resolve_base = MagicMock()
+    runtime._resolve_build_base_image = resolve_base
     scan = await runtime.inventory()
     assert cache.is_dir()
     assert cache.stat().st_mode & 0o777 == 0o711
     assert scan.complete, scan.errors
     assert scan.resources == []
-    runtime._resolve_build_base_image.assert_not_called()
+    resolve_base.assert_not_called()
 
 
 def test_fresh_runtime_cache_permission_failure_is_explicit(tmp_path, monkeypatch):
-    from unittest.mock import MagicMock
-
-    from src.runtime.qemu.runtime import QemuRuntime
-
     cache = tmp_path / "image-cache"
-    settings = RunnerSettings(
-        _env_file=None,
-        qemu_disk_dir=str(tmp_path / "disks"),
-        qemu_snapshot_dir=str(tmp_path / "snapshots"),
-        qemu_image_cache_dir=str(cache),
+    settings = RunnerSettings.model_validate(
+        {
+            "qemu_disk_dir": str(tmp_path / "disks"),
+            "qemu_snapshot_dir": str(tmp_path / "snapshots"),
+            "qemu_image_cache_dir": str(cache),
+        }
     )
     mkdir = Path.mkdir
 
@@ -182,10 +178,18 @@ def test_libvirt_errors_raise_without_a_stderr_report(monkeypatch):
     monkeypatch.setattr(
         libvirt, "registerErrorHandler", lambda handler, ctx: handlers.append(handler)
     )
-    monkeypatch.setattr(libvirt, "open", lambda uri: SimpleNamespace(uri=uri))
+    opened = MagicMock()
+    uris: list[str] = []
 
-    connection = QemuHost._libvirt_conn(SimpleNamespace(_conn=None))
+    def open_connection(uri: str) -> libvirt.virConnect:
+        uris.append(uri)
+        return opened
 
-    assert connection.uri == "qemu:///system"
+    monkeypatch.setattr(libvirt, "open", open_connection)
+    host = object.__new__(QemuRuntime)
+    host._conn = None
+
+    assert host._libvirt_conn() is opened
+    assert uris == ["qemu:///system"]
     assert len(handlers) == 1
     assert handlers[0](None, ("error",)) is None

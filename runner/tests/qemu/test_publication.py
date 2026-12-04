@@ -327,7 +327,7 @@ async def test_capture_of_capture_has_no_backing_file(tmp_path):
     r = make_runtime(tmp_path)
     domain = MagicMock()
     domain.state.return_value = (libvirt.VIR_DOMAIN_SHUTOFF, 0)
-    r._get_domain = lambda _: domain
+    r._get_domain = lambda instance_id: domain
 
     first_disk = r._disk_dir / "source.qcow2"
     qcow(first_disk)

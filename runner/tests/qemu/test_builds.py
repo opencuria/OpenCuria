@@ -18,7 +18,7 @@ from src.runtime.base import ImageBuild
 from src.runtime.diagnostics import OperationRejectedError
 from src.runtime.qemu.network_filter import workspace_bridge_name
 from src.runtime.qemu.runtime import QemuRuntime
-from tests.support.qemu import build, make_runtime
+from tests.support.qemu import build, make_runtime, xml_attr
 
 
 async def test_parallel_builds_have_distinct_networks_and_inventory_stays_available(
@@ -48,15 +48,15 @@ async def test_parallel_builds_have_distinct_networks_and_inventory_stays_availa
             for instance_id in instances
         ]
         assert len({n.findtext("name") for n in networks}) == 2
-        gateways = {n.find("ip").get("address") for n in networks}
+        gateways = {xml_attr(n, "ip", "address") for n in networks}
         assert len(gateways) == 2
         # Bridges carry their /30 block, never a truncated instance ID.
-        assert {n.find("bridge").get("name") for n in networks} == {
+        assert {xml_attr(n, "bridge", "name") for n in networks} == {
             workspace_bridge_name(gateway) for gateway in gateways
         }
         for network in networks:
-            assert network.find("dns").get("enable") == "yes"
-            assert network.find("dns").get("forwardPlainNames") == "yes"
+            assert xml_attr(network, "dns", "enable") == "yes"
+            assert xml_attr(network, "dns", "forwardPlainNames") == "yes"
             assert network.findall("dns/forwarder") == []
         scan = await asyncio.wait_for(r.inventory(), 5)
         assert scan.complete, scan.errors
@@ -197,7 +197,7 @@ def test_build_budget_rejects_non_positive_values():
         "qemu_build_script_timeout",
     ):
         with pytest.raises(ValidationError):
-            RunnerSettings(_env_file=None, **{field: 0})
+            RunnerSettings.model_validate({field: 0})
 
 
 async def test_cloud_init_readonly_probe_retries_running_and_ssh_restart(
@@ -444,4 +444,4 @@ async def test_hanging_recipe_fails_cleans_guest_and_releases_build_slot(
     operation.side_effect = None
     r._settings.qemu_build_script_timeout = 5
     result = await asyncio.wait_for(build(r), timeout=10)
-    assert await asyncio.to_thread(Path(result["image_path"]).exists)
+    assert await asyncio.to_thread(Path(str(result["image_path"])).exists)

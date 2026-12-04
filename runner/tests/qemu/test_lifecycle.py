@@ -4,6 +4,8 @@ import asyncio
 import os
 import subprocess
 import uuid
+from dataclasses import dataclass, replace
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -13,8 +15,16 @@ from defusedxml.ElementTree import fromstring as parse_xml
 
 from src.runtime.base import WorkspaceConfig
 from src.runtime.diagnostics import OperationRejectedError
+from src.runtime.qemu.guest_os import GuestOS
 from src.runtime.qemu.network_filter import GuestNetwork
-from tests.support.qemu import make_runtime, qcow, state_runtime
+from tests.support.qemu import (
+    ScratchRuntime,
+    make_runtime,
+    qcow,
+    scratch_settings,
+    state_runtime,
+    xml_node,
+)
 
 
 async def test_guest_readiness_allows_inventory_and_other_guest_lifecycles(builder):
@@ -280,24 +290,30 @@ async def test_runner_leaves_capacity_admission_to_the_control_plane(builder):
     r = builder
     instance_id = str(uuid.uuid4())
     base = r._resolve_build_base_image.return_value
-    oversized = {
-        "qemu_vcpus": (os.cpu_count() or 1) + 1,
-        "qemu_memory_mb": 1024 * 1024,
-        "qemu_disk_size_gb": 1,
-    }
+    vcpus = (os.cpu_count() or 1) + 1
     try:
         await r.create_workspace(
-            WorkspaceConfig(workspace_id=instance_id, image=str(base), **oversized)
+            WorkspaceConfig(
+                workspace_id=instance_id,
+                image=str(base),
+                qemu_vcpus=vcpus,
+                qemu_memory_mb=1024 * 1024,
+                qemu_disk_size_gb=1,
+            )
         )
         await r.stop_workspace(instance_id)
         await r.reconfigure_workspace(
-            instance_id, restart=False, **{**oversized, "qemu_memory_mb": 2 * 1024**2}
+            instance_id,
+            restart=False,
+            qemu_vcpus=vcpus,
+            qemu_memory_mb=2 * 1024**2,
+            qemu_disk_size_gb=1,
         )
         await r.start_workspace(instance_id)
         domain = r._get_domain(instance_id)
         assert domain.state()[0] == libvirt.VIR_DOMAIN_RUNNING
         assert domain.info()[1] == 2 * 1024**3
-        assert domain.maxVcpus() == oversized["qemu_vcpus"]
+        assert domain.maxVcpus() == vcpus
     finally:
         await r.remove_workspace(instance_id)
 
@@ -339,6 +355,8 @@ _HYPERVISOR_STATES = [
 )
 async def test_hypervisor_state_start(tmp_path, name, state):
     r, domain, current = state_runtime(tmp_path, state)
+    wait_for_ssh = AsyncMock()
+    r._wait_for_ssh = wait_for_ssh
     if name in ("nostate", "shutdown", "crashed"):
         with pytest.raises(RuntimeError, match="cannot start from libvirt state"):
             await r.start_workspace("guest")
@@ -351,9 +369,7 @@ async def test_hypervisor_state_start(tmp_path, name, state):
     assert domain.create.call_count == int(name == "shutoff")
     assert domain.resume.call_count == int(name == "paused")
     assert domain.pMWakeup.call_count == int(name == "suspended")
-    assert r._wait_for_ssh.await_count == int(
-        name in ("shutoff", "paused", "suspended")
-    )
+    assert wait_for_ssh.await_count == int(name in ("shutoff", "paused", "suspended"))
     domain.destroy.assert_not_called()
 
 
@@ -416,12 +432,15 @@ async def test_quiesce_interrupted_workspace_rejects_unverified_identity(
     original = domain.XMLDesc(0)
     root = parse_xml(original)
     if corruption == "metadata":
-        node = root.find(
-            "./metadata/{https://opencuria.dev/libvirt}workspace/{https://opencuria.dev/libvirt}workspace-id"
+        node = xml_node(
+            root,
+            "./metadata/{https://opencuria.dev/libvirt}workspace/{https://opencuria.dev/libvirt}workspace-id",
         )
         node.text = str(uuid.uuid4())
     else:
-        root.find("./devices/disk[@device='disk']/source").set("file", "/foreign.qcow2")
+        xml_node(root, "./devices/disk[@device='disk']/source").set(
+            "file", "/foreign.qcow2"
+        )
     # Redefining a running domain changes only its next-boot definition. Boot
     # the corrupt definition so the recovery's initial live observation sees it.
     domain.destroy()
@@ -546,18 +565,21 @@ async def test_invalid_initial_resources_have_no_effects(builder, activation, in
     }
     activate = (
         r.create_workspace(
-            WorkspaceConfig(
-                workspace_id=instance_id,
-                image=str(r._resolve_build_base_image.return_value),
+            replace(
+                WorkspaceConfig(
+                    workspace_id=instance_id,
+                    image=str(r._resolve_build_base_image.return_value),
+                ),
                 **resources,
             )
         )
         if activation == "create"
         else r.create_workspace_from_image_instance(
             "not-needed-before-validation",
-            WorkspaceConfig(
-                workspace_id=instance_id,
-                image="not-needed-before-validation",
+            replace(
+                WorkspaceConfig(
+                    workspace_id=instance_id, image="not-needed-before-validation"
+                ),
                 **resources,
             ),
         )
@@ -573,34 +595,50 @@ async def test_invalid_initial_resources_have_no_effects(builder, activation, in
     )
 
 
-def qemu_ready(tmp_path):
+@dataclass
+class _ReadyRuntime:
+    """A runtime whose guest networking, SSH and seed media are fakes."""
+
+    runtime: ScratchRuntime
+    destroy_network: AsyncMock
+    create_network: AsyncMock
+
+
+def qemu_ready(tmp_path: Path) -> _ReadyRuntime:
     r = make_runtime(tmp_path)
     r._ssh_states = {}
     r._host_key_cache = {}
-    r._destroy_workspace_network = AsyncMock()
-    r._create_workspace_network = AsyncMock(
+    destroy_network = AsyncMock()
+    create_network = AsyncMock(
         return_value=GuestNetwork("net", "10.100.1.1", "10.100.1.2")
     )
+    r._destroy_workspace_network = destroy_network
+    r._create_workspace_network = create_network
     r._wait_for_ssh = AsyncMock(return_value="10.100.1.2")
     r._wait_for_cloud_init = AsyncMock()
-    r._settings = SimpleNamespace(
-        qemu_image_cache_dir=str(tmp_path / "images"),
-        qemu_vcpus=2,
-        qemu_memory_mb=2048,
-        qemu_disk_size_gb=1,
+    r._settings = scratch_settings(
+        tmp_path / "images", qemu_vcpus=2, qemu_memory_mb=2048
     )
 
-    async def write_iso(instance_id, **_kwargs):
+    async def write_iso(
+        instance_id: str,
+        vm_ip: str | None = None,
+        gateway: str | None = None,
+        *,
+        guest: GuestOS | None = None,
+        action: str = "boot",
+    ) -> Path:
         path = r._cloud_init_iso_path(instance_id)
-        path.write_bytes(b"cidata")
+        await asyncio.to_thread(path.write_bytes, b"cidata")
         return path
 
     r._create_cloud_init_iso = write_iso
-    return r
+    return _ReadyRuntime(r, destroy_network, create_network)
 
 
 async def test_same_id_remove_then_create_clears_disk_iso_key(tmp_path):
-    r = qemu_ready(tmp_path)
+    ready = qemu_ready(tmp_path)
+    r = ready.runtime
     workspace_id = str(uuid.uuid4())
     base = r._snapshot_dir / "base.qcow2"
     qcow(base)
@@ -611,17 +649,21 @@ async def test_same_id_remove_then_create_clears_disk_iso_key(tmp_path):
     key = r._host_key_file(workspace_id)
     key.write_text("10.100.1.2 ssh-ed25519 AAAA")
     r._host_key_cache[workspace_id] = key.read_text()
-    r._get_domain = lambda _: (_ for _ in ()).throw(RuntimeError("absent"))
+
+    def absent(instance_id: str) -> libvirt.virDomain:
+        raise RuntimeError("absent")
+
+    r._get_domain = absent
 
     await r.remove_workspace(workspace_id)
     assert not disk.exists()
     assert not iso.exists()
     assert not key.exists()
     assert workspace_id not in r._host_key_cache
-    r._destroy_workspace_network.assert_awaited_once_with(workspace_id)
+    ready.destroy_network.assert_awaited_once_with(workspace_id)
 
     domain = MagicMock()
-    r._libvirt_conn.return_value.defineXML.return_value = domain
+    r.conn.defineXML.return_value = domain
     created = await r.create_workspace(
         WorkspaceConfig(
             workspace_id=workspace_id,
@@ -632,7 +674,7 @@ async def test_same_id_remove_then_create_clears_disk_iso_key(tmp_path):
     assert created == workspace_id
     assert r._disk_path(workspace_id).exists()
     assert r._cloud_init_iso_path(workspace_id).exists()
-    r._create_workspace_network.assert_awaited_with(workspace_id)
+    ready.create_network.assert_awaited_with(workspace_id)
     domain.create.assert_called_once()
     info = await r._image_info(r._disk_path(workspace_id))
     assert info.get("backing-filename")

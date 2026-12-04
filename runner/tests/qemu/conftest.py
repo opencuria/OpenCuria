@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import shutil
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import libvirt
@@ -32,12 +31,6 @@ def builder(tmp_path, monkeypatch):
             domain.destroy()
         domain.undefine()
     r = make_runtime(tmp_path)
-    r._settings = SimpleNamespace(
-        qemu_image_cache_dir=str(tmp_path / "images"),
-        qemu_disk_size_gb=1,
-        qemu_vcpus=1,
-        qemu_memory_mb=128,
-    )
     r._ssh_states = {}
     r._host_key_cache = {}
     r._libvirt_conn = lambda: connection
