@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 import pytest
 from django.utils import timezone
 
+from apps.runners.enums import TaskType
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.workspaces import (
     CaptureRequest,
@@ -18,6 +19,7 @@ from apps.runners.models.workspaces import (
 )
 from apps.runners.repositories.lifecycle import (
     LIFECYCLE_TYPES,
+    NewTask,
     OperationRepository,
     TaskRepository,
 )
@@ -51,11 +53,13 @@ def operation(kind, runner, workspace, user, definition):
         job, image, task = request_build(definition, runner, user)
     else:
         task = TaskRepository.create(
-            task_id=uuid.uuid4(),
-            runner=runner,
-            workspace=None if kind == "delete_image" else workspace,
-            task_type=kind,
-            operation_payload={"workspace_id": str(workspace.id)},
+            NewTask(
+                task_id=uuid.uuid4(),
+                runner=runner,
+                workspace=None if kind == "delete_image" else workspace,
+                task_type=kind,
+                operation_payload={"workspace_id": str(workspace.id)},
+            )
         )
         if kind in {"create_image_instance", "delete_image"}:
             image = ImageInstance.objects.create(
@@ -404,10 +408,12 @@ def test_never_delivered_offline_stays_queued(runner, workspace, user, definitio
 
 def test_unreproducible_input_fails_without_fence(runner, workspace):
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="create_workspace",
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.CREATE_WORKSPACE,
+        )
     )
     command = OperationRepository.prepare(
         str(task.id),
@@ -427,10 +433,12 @@ def test_unreproducible_input_fails_without_fence(runner, workspace):
 
 def test_direct_delivery_boundary(runner, workspace):
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="stop_workspace",
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.STOP_WORKSPACE,
+        )
     )
     assert OperationRepository.claim_direct_delivery(task.id) == runner.sid
     command = LifecycleCommand.objects.get(task=task)
@@ -447,10 +455,12 @@ def test_direct_delivery_boundary(runner, workspace):
 
 def test_direct_delivery_uses_current_session(runner, workspace):
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="stop_workspace",
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.STOP_WORKSPACE,
+        )
     )
     type(runner).objects.filter(pk=runner.id).update(sid="newer-session")
     assert OperationRepository.claim_direct_delivery(task.id) == "newer-session"

@@ -7,13 +7,18 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from apps.organizations.models import Membership
+from apps.runners.enums import TaskType
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import (
     LifecycleCommand,
     Workspace,
 )
 from apps.runners.repositories.disposition import DispositionRepository
-from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
+from apps.runners.repositories.lifecycle import (
+    NewTask,
+    OperationRepository,
+    TaskRepository,
+)
 from apps.runners.services.disposition import DispositionService
 from common.exceptions import AuthenticationError, ConflictError
 
@@ -22,10 +27,12 @@ pytestmark = pytest.mark.django_db
 
 def _operation(runner: Runner, workspace: Workspace) -> LifecycleCommand:
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="stop_workspace",
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.STOP_WORKSPACE,
+        )
     )
     return LifecycleCommand.objects.select_related(
         "task__runner", "task__workspace"

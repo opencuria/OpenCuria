@@ -7,12 +7,17 @@ from unittest.mock import Mock
 
 import pytest
 
+from apps.runners.enums import TaskType
 from apps.runners.models.workspaces import (
     LifecycleCommand,
     Task,
     Workspace,
 )
-from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
+from apps.runners.repositories.lifecycle import (
+    NewTask,
+    OperationRepository,
+    TaskRepository,
+)
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.operation_results import apply_result
 from apps.runners.services.runner_diagnostics import FAILED
@@ -24,10 +29,12 @@ pytestmark = pytest.mark.django_db
 def pending_result(runner, workspace) -> tuple[Task, dict]:
     """Allocate a bound stop result without delivering it to a runner."""
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="stop_workspace",
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.STOP_WORKSPACE,
+        )
     )
     command = LifecycleCommand.objects.get(task=task)
     return task, OperationRepository.envelope(command, command.payload)

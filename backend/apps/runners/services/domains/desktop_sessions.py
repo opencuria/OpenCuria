@@ -17,6 +17,7 @@ from apps.runners.exceptions import (
     RunnerOfflineError,
     WorkspaceStateError,
 )
+from apps.runners.repositories.lifecycle import NewTask
 from apps.runners.services.desktop_tickets import issue_desktop_ticket
 from common.exceptions import ConflictError
 from common.generated import realtime_runner as runner_events
@@ -257,10 +258,12 @@ class DesktopSessionsService:
 
         task_id = generate_uuid()
         task = await sync_to_async(self.tasks.create)(
-            task_id=task_id,
-            runner=runner,
-            task_type=TaskType.START_DESKTOP,
-            workspace=workspace,
+            NewTask(
+                task_id=task_id,
+                runner=runner,
+                task_type=TaskType.START_DESKTOP,
+                workspace=workspace,
+            )
         )
 
         await self.runner_transport.emit_to_runner(
@@ -310,10 +313,12 @@ class DesktopSessionsService:
 
         task_id = generate_uuid()
         task = await sync_to_async(self.tasks.create)(
-            task_id=task_id,
-            runner=runner,
-            task_type=TaskType.STOP_DESKTOP,
-            workspace=workspace,
+            NewTask(
+                task_id=task_id,
+                runner=runner,
+                task_type=TaskType.STOP_DESKTOP,
+                workspace=workspace,
+            )
         )
 
         await self.runner_transport.emit_to_runner(

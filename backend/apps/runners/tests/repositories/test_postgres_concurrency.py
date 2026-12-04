@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from apps.runners.domain.deletion import DeletionTarget
 from apps.runners.domain.image_results import BuildResult
+from apps.runners.enums import TaskType
 from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
@@ -31,7 +32,11 @@ from apps.runners.repositories.deletion_progress import DeletionProgressReposito
 from apps.runners.repositories.image_generations import (
     ImageGenerationRepository as Generations,
 )
-from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
+from apps.runners.repositories.lifecycle import (
+    NewTask,
+    OperationRepository,
+    TaskRepository,
+)
 from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.operation_results import apply_result
@@ -93,10 +98,12 @@ def test_duplicate_operation_claim(runner, workspace):
     runner.last_heartbeat_at = timezone.now()
     runner.save()
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="stop_workspace",
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.STOP_WORKSPACE,
+        )
     )
     OperationRepository.prepare(
         str(task.id),
@@ -114,10 +121,12 @@ def test_duplicate_operation_claim(runner, workspace):
 
 def test_duplicate_callbacks(runner, workspace):
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="stop_workspace",
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.STOP_WORKSPACE,
+        )
     )
     row = OperationRepository.prepare(
         str(task.id),
@@ -432,10 +441,12 @@ def test_credential_injection_admission_vs_capture(runner, workspace):
     def inject():
         try:
             TaskRepository.create(
-                task_id=injection_id,
-                runner=runner,
-                workspace=workspace,
-                task_type="inject_credentials",
+                NewTask(
+                    task_id=injection_id,
+                    runner=runner,
+                    workspace=workspace,
+                    task_type=TaskType.INJECT_CREDENTIALS,
+                )
             )
             return True
         except ConflictError:

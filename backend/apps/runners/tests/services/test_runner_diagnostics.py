@@ -9,11 +9,16 @@ from django.contrib.auth import get_user_model
 
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.models import Membership
+from apps.runners.enums import TaskType
 from apps.runners.models.workspaces import (
     LifecycleCommand,
     Task,
 )
-from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
+from apps.runners.repositories.lifecycle import (
+    NewTask,
+    OperationRepository,
+    TaskRepository,
+)
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.disposition import DispositionService
 from apps.runners.services.operation_results import apply_result
@@ -37,11 +42,13 @@ IMAGE = "The image is missing on the runner. Rebuild the image or choose another
 def lifecycle(runner, workspace, kind: str) -> tuple[Task, dict]:
     """Allocate a delivered lifecycle operation and its exact result envelope."""
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type=kind,
-        operation_payload={"workspace_id": str(workspace.id)},
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=kind,
+            operation_payload={"workspace_id": str(workspace.id)},
+        )
     )
     command = LifecycleCommand.objects.get(task=task)
     return task, OperationRepository.envelope(
@@ -141,10 +148,12 @@ def test_failed_create_keeps_reason_until_next_operation(runner, user):
 
     # The next lifecycle attempt supersedes the stale failure reason.
     TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="remove_workspace",
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.REMOVE_WORKSPACE,
+        )
     )
     workspace.refresh_from_db()
     assert workspace.lifecycle_diagnostic == ""

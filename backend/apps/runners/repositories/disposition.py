@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -25,7 +25,7 @@ from apps.runners.repositories.locking import lock_runner
 
 from .deletion import DeletionRepository
 from .images import ImageAssignmentRepository
-from .lifecycle import OperationRepository, TaskRepository
+from .lifecycle import NewTask, OperationRepository, TaskRepository
 
 
 @dataclass(frozen=True)
@@ -105,7 +105,7 @@ class DispositionRepository:
 
     @staticmethod
     @contextmanager
-    def locked(state: DispositionState) -> Iterator[DispositionRepository]:
+    def locked(state: DispositionState) -> Generator[DispositionRepository, None, None]:
         """Keep the existing allocation/callback lock order through all writes.
 
         Policy validation and retry allocation run inside this transaction so
@@ -224,11 +224,16 @@ class DispositionRepository:
     def create_retry(self, retry_count: int) -> uuid.UUID:
         """Allocate a new task identity inside the disposition transaction."""
         new = TaskRepository.create(
-            task_id=uuid.uuid4(),
-            runner=self._task.runner,
-            task_type=self._task.type,
-            workspace=self._workspace,
-            operation_payload={**self._command.payload, "_retry_count": retry_count},
+            NewTask(
+                task_id=uuid.uuid4(),
+                runner=self._task.runner,
+                task_type=self._task.type,
+                workspace=self._workspace,
+                operation_payload={
+                    **self._command.payload,
+                    "_retry_count": retry_count,
+                },
+            )
         )
         return new.id
 

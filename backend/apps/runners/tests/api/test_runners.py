@@ -10,10 +10,10 @@ import pytest
 from django.utils import timezone
 
 from apps.accounts.models import APIKeyPermission
-from apps.runners.enums import RunnerStatus
+from apps.runners.enums import RunnerStatus, TaskType
 from apps.runners.models.images import ImageBuildJob, ImageInstance
 from apps.runners.models.runners import Runner, RunnerSystemMetrics
-from apps.runners.repositories.lifecycle import TaskRepository
+from apps.runners.repositories.lifecycle import NewTask, TaskRepository
 from apps.runners.services.composition import get_runner_service
 from apps.runners.tests.factories import (
     api_client,
@@ -197,10 +197,12 @@ def test_operation_inspection_hides_payload_and_retry_needs_its_task_scope(
 ):
     workspace = create_workspace(runner=offline_runner, created_by=owner)
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=offline_runner,
-        workspace=workspace,
-        task_type="stop_workspace",
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=offline_runner,
+            workspace=workspace,
+            task_type=TaskType.STOP_WORKSPACE,
+        )
     )
     reader = api_client(owner, organization, [APIKeyPermission.RUNNERS_READ])
     retry_url = f"/api/v1/runners/operations/{task.id}/retry/"

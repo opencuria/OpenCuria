@@ -27,7 +27,7 @@ LifecycleEvent: TypeAlias = runner_events.BackendToRunnerCall[
 class ProvisioningCommand:
     """Task type, Socket.IO event and secret-free payload for one provisioning."""
 
-    task_type: str
+    task_type: TaskType
     event: LifecycleEvent
     payload: dict[str, Any]
 

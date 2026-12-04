@@ -12,6 +12,7 @@ from asgiref.sync import sync_to_async
 from apps.credentials.services.credentials import CredentialSvc, ResolvedCredentials
 from apps.runners.enums import TaskStatus, TaskType
 from apps.runners.exceptions import RunnerOfflineError
+from apps.runners.repositories.lifecycle import NewTask
 from apps.runners.services.runner_diagnostics import failure_message
 from common.exceptions import ConflictError
 from common.generated import realtime_runner as runner_events
@@ -162,10 +163,12 @@ class CredentialSyncService:
 
         task_id = generate_uuid()
         task = await sync_to_async(self.tasks.create)(
-            task_id=task_id,
-            runner=runner,
-            task_type=TaskType.INJECT_CREDENTIALS,
-            workspace=workspace,
+            NewTask(
+                task_id=task_id,
+                runner=runner,
+                task_type=TaskType.INJECT_CREDENTIALS,
+                workspace=workspace,
+            )
         )
         payload = {
             "task_id": str(task_id),

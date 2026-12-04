@@ -5,8 +5,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from apps.runners.enums import TaskType
 from apps.runners.repositories.disposition import DispositionRepository
-from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
+from apps.runners.repositories.lifecycle import (
+    NewTask,
+    OperationRepository,
+    TaskRepository,
+)
 from apps.runners.services.disposition import DispositionService
 from common.exceptions import ConflictError
 
@@ -16,11 +21,13 @@ pytestmark = pytest.mark.django_db
 def test_acknowledge_preserves_failed_create_disk_and_releases_fence(runner, workspace):
     prior_pin = workspace.base_image_instance_id
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="create_workspace",
-        operation_payload={"workspace_id": str(workspace.id), "repos": ["repo"]},
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.CREATE_WORKSPACE,
+            operation_payload={"workspace_id": str(workspace.id), "repos": ["repo"]},
+        )
     )
     OperationRepository.intervene(task, "Unknown; manual intervention required")
     row = task.lifecyclecommand
@@ -54,10 +61,12 @@ def test_acknowledge_preserves_failed_create_disk_and_releases_fence(runner, wor
 
 def test_retry_new_identity_bounded_and_no_create_retry(runner, workspace):
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="stop_workspace",
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.STOP_WORKSPACE,
+        )
     )
     row = task.lifecyclecommand
     evidence = {
@@ -98,10 +107,12 @@ async def test_offline_inspection_never_dispatches(
         runner.status = "offline"
         runner.save()
         return TaskRepository.create(
-            task_id=uuid.uuid4(),
-            runner=runner,
-            workspace=workspace,
-            task_type="stop_workspace",
+            NewTask(
+                task_id=uuid.uuid4(),
+                runner=runner,
+                workspace=workspace,
+                task_type=TaskType.STOP_WORKSPACE,
+            )
         )
 
     task = await sync_to_async(setup)()
@@ -125,10 +136,12 @@ def test_retry_permission_maps_task_types(runner, workspace, user):
         ("resume_workspace", APIKeyPermission.WORKSPACES_RESUME),
     ]:
         task = TaskRepository.create(
-            task_id=uuid.uuid4(),
-            runner=runner,
-            workspace=workspace,
-            task_type=task_type,
+            NewTask(
+                task_id=uuid.uuid4(),
+                runner=runner,
+                workspace=workspace,
+                task_type=task_type,
+            )
         )
         assert (
             DispositionService.retry_permission(user, runner.organization_id, task.id)
@@ -157,10 +170,12 @@ def test_unrecorded_interrupted_allocation_release_requires_current_scan(
     runner, workspace
 ):
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="create_workspace",
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.CREATE_WORKSPACE,
+        )
     )
     OperationRepository.intervene(task, "Unknown allocation interruption")
     row = task.lifecyclecommand
@@ -201,10 +216,12 @@ def test_other_owner_requires_admin_and_other_org_hidden(runner, workspace, user
         user=other, organization=runner.organization, role="member"
     )
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="stop_workspace",
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.STOP_WORKSPACE,
+        )
     )
     with pytest.raises(AuthenticationError):
         DispositionService.authorized(other, runner.organization_id, task.id)
@@ -227,10 +244,12 @@ def test_permitted_actions_are_current_evidence_not_task_status(
     runner, workspace, organization
 ):
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="stop_workspace",
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.STOP_WORKSPACE,
+        )
     )
     row = task.lifecyclecommand
     assert (

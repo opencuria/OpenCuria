@@ -8,6 +8,7 @@ import pytest
 from django.db import connection
 from django.utils import timezone
 
+from apps.runners.enums import TaskType
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import (
     LifecycleCommand,
@@ -15,7 +16,11 @@ from apps.runners.models.workspaces import (
     Workspace,
 )
 from apps.runners.repositories.deletion_progress import DeletionProgressRepository
-from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
+from apps.runners.repositories.lifecycle import (
+    NewTask,
+    OperationRepository,
+    TaskRepository,
+)
 from apps.runners.services.recovery import RecoveryService
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -27,10 +32,12 @@ def command(runner: Runner, workspace: Workspace) -> LifecycleCommand:
     runner.last_heartbeat_at = timezone.now()
     runner.save(update_fields=["last_heartbeat_at"])
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="stop_workspace",
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.STOP_WORKSPACE,
+        )
     )
     return OperationRepository.prepare(
         str(task.id),

@@ -9,6 +9,7 @@ from threading import Barrier
 import pytest
 from django.db import connections
 
+from apps.runners.enums import TaskType
 from apps.runners.models.workspaces import (
     CaptureRequest,
     LifecycleCommand,
@@ -16,7 +17,11 @@ from apps.runners.models.workspaces import (
     Workspace,
 )
 from apps.runners.repositories.capacity import WorkspaceCapacityRepository
-from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
+from apps.runners.repositories.lifecycle import (
+    NewTask,
+    OperationRepository,
+    TaskRepository,
+)
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.recreate import RecreateService
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService
@@ -360,17 +365,21 @@ def test_delete_failed_retains_resource_capacity(runner, workspace, user):
 
 def test_new_attempt_does_not_inherit_absence_proof(runner, workspace, user):
     first = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="stop_workspace",
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.STOP_WORKSPACE,
+        )
     )
     OperationRepository.fail_unissued(first, "Never delivered")
     second = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="resume_workspace",
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.RESUME_WORKSPACE,
+        )
     )
     TaskRepository.fail(second, "Known attempt failed without runtime observation")
     Workspace.objects.filter(pk=workspace.id).update(status="failed")
@@ -407,10 +416,12 @@ def test_terminal_result_records_runtime_evidence(
     from apps.runners.services.operation_results import apply_result
 
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type=kind,
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=kind,
+        )
     )
     command = LifecycleCommand.objects.get(task=task)
     data = OperationRepository.envelope(
@@ -484,11 +495,13 @@ def test_unissued_existing_guest_never_claims_absence(runner, workspace, kind, s
     Workspace.objects.filter(pk=workspace.id).update(status=status)
     workspace.refresh_from_db()
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type=kind,
-        operation_payload={},
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=kind,
+            operation_payload={},
+        )
     )
     OperationRepository.fail_unissued(task, "Payload preparation failed locally")
     command = LifecycleCommand.objects.get(task=task)
@@ -523,19 +536,23 @@ def test_disk_settings_cannot_shrink_retained_volume(runner, workspace, user, st
 def test_unissued_remove_is_failed_and_retryable(runner, workspace):
     Workspace.objects.filter(pk=workspace.id).update(status="deleting")
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="remove_workspace",
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.REMOVE_WORKSPACE,
+        )
     )
     OperationRepository.fail_unissued(task, "Preparation failed before delivery")
     workspace.refresh_from_db()
     assert workspace.status == "delete_failed"
     assert workspace.current_task_id is None
     retry = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="remove_workspace",
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.REMOVE_WORKSPACE,
+        )
     )
     assert retry.id != task.id

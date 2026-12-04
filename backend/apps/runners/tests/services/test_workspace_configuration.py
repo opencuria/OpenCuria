@@ -29,7 +29,7 @@ from apps.runners.models.workspaces import (
     Workspace,
     WorkspaceProcess,
 )
-from apps.runners.repositories.lifecycle import TaskRepository
+from apps.runners.repositories.lifecycle import NewTask, TaskRepository
 from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
 from common.exceptions import ConflictError, NotFoundError
@@ -151,8 +151,8 @@ def test_late_task_failure_rolls_back_all_configuration(
     create_task = TaskRepository.create
     workspace_id = uuid.uuid4() if operation == "create" else workspace.id
 
-    def fail_after_task(**kwargs: Any) -> None:
-        create_task(**kwargs)
+    def fail_after_task(new: NewTask) -> None:
+        create_task(new)
         raise RuntimeError("late allocation failure")
 
     monkeypatch.setattr(TaskRepository, "create", fail_after_task)

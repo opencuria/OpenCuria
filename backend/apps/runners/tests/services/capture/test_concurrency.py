@@ -9,13 +9,18 @@ from asgiref.sync import async_to_sync
 from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.permissions.models import PermissionRequest
+from apps.runners.enums import TaskType
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.workspaces import (
     CaptureRequest,
     LifecycleCommand,
     Task,
 )
-from apps.runners.repositories.lifecycle import OperationRepository
+from apps.runners.repositories.lifecycle import (
+    NewTask,
+    OperationRepository,
+    TaskRepository,
+)
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.operation_results import apply_result
 from apps.runners.tests.support import has_busy_agent, result
@@ -206,13 +211,13 @@ def test_unknown_stop_preserves_scrub_fence(service, runner, workspace):
 @pytest.mark.parametrize("task_status", ["pending", "in_progress"])
 def test_admitted_credential_sync_blocks_capture(runner, workspace, task_status):
     """A reconciliation admitted first must settle before capture can own scrub."""
-    from apps.runners.repositories.lifecycle import TaskRepository
-
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="inject_credentials",
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.INJECT_CREDENTIALS,
+        )
     )
     Task.objects.filter(pk=task.id).update(status=task_status)
     with pytest.raises(ConflictError, match="unresolved capture/lifecycle operation"):
@@ -227,17 +232,17 @@ def test_admitted_credential_sync_blocks_capture(runner, workspace, task_status)
 
 
 def test_capture_admitted_first_blocks_delayed_credential_sync(runner, workspace):
-    from apps.runners.repositories.lifecycle import TaskRepository
-
     _, child = CaptureService.allocate(
         workspace.id, "capture", has_busy_agent=has_busy_agent
     )
     with pytest.raises(ConflictError, match="capturing image"):
         TaskRepository.create(
-            task_id=uuid.uuid4(),
-            runner=runner,
-            workspace=workspace,
-            task_type="inject_credentials",
+            NewTask(
+                task_id=uuid.uuid4(),
+                runner=runner,
+                workspace=workspace,
+                task_type=TaskType.INJECT_CREDENTIALS,
+            )
         )
     assert Task.objects.filter(workspace=workspace).count() == 1
     workspace.refresh_from_db()

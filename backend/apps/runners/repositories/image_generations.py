@@ -36,7 +36,7 @@ from .images import (
     ImageBuildJobRepository,
     ImageInstanceRepository,
 )
-from .lifecycle import OperationRepository, TaskRepository
+from .lifecycle import NewTask, OperationRepository, TaskRepository
 from .workspaces import WorkspaceRepository
 
 if TYPE_CHECKING:
@@ -100,7 +100,9 @@ class ImageGenerationRepository:
             )
             number = (job.generations.aggregate(n=Max("generation"))["n"] or 0) + 1
             task = TaskRepository.create(
-                task_id=uuid.uuid4(), runner=runner, task_type=TaskType.BUILD_IMAGE
+                NewTask(
+                    task_id=uuid.uuid4(), runner=runner, task_type=TaskType.BUILD_IMAGE
+                )
             )
             image_id = uuid.uuid4()
             runner_ref = f"/var/lib/opencuria/base-images/{image_id}.qcow2"

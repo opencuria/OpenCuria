@@ -20,6 +20,7 @@ from apps.runners.exceptions import (
     WorkspaceNotFoundError,
     WorkspaceStateError,
 )
+from apps.runners.repositories.lifecycle import NewTask
 from apps.runners.services.qemu_resources import (
     resolve_qemu_resources,
     validate_runner_qemu_limits,
@@ -356,10 +357,12 @@ class WorkspaceLifecycleService:
 
             task_id = generate_uuid()
             task = await sync_to_async(self.tasks.create)(
-                task_id=task_id,
-                runner=runner,
-                task_type=TaskType.STOP_WORKSPACE,
-                workspace=workspace,
+                NewTask(
+                    task_id=task_id,
+                    runner=runner,
+                    task_type=TaskType.STOP_WORKSPACE,
+                    workspace=workspace,
+                )
             )
 
             await self.task_dispatch.dispatch_workspace_task(
@@ -567,10 +570,12 @@ class WorkspaceLifecycleService:
         runner = workspace.runner
         task_id = generate_uuid()
         task = await sync_to_async(self.tasks.create)(
-            task_id=task_id,
-            runner=runner,
-            task_type=TaskType.REMOVE_WORKSPACE,
-            workspace=workspace,
+            NewTask(
+                task_id=task_id,
+                runner=runner,
+                task_type=TaskType.REMOVE_WORKSPACE,
+                workspace=workspace,
+            )
         )
 
         if runner.is_online:

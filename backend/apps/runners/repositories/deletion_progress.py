@@ -29,7 +29,7 @@ from .deletion_graph import (
     request_target,
 )
 from .image_lines import ImageLineRepository
-from .lifecycle import OperationRepository, TaskRepository
+from .lifecycle import NewTask, OperationRepository, TaskRepository
 
 log = structlog.get_logger(__name__)
 
@@ -344,10 +344,12 @@ class _Progress:
 
     def _remove_workspace(self, key: str, workspace: Workspace) -> bool:
         task = TaskRepository.create(
-            task_id=uuid.uuid4(),
-            runner=workspace.runner,
-            task_type=TaskType.REMOVE_WORKSPACE,
-            workspace=workspace,
+            NewTask(
+                task_id=uuid.uuid4(),
+                runner=workspace.runner,
+                task_type=TaskType.REMOVE_WORKSPACE,
+                workspace=workspace,
+            )
         )
         Workspace.objects.filter(pk=workspace.id).update(status="deleting")
         OperationRepository.prepare(
@@ -371,7 +373,11 @@ class _Progress:
                 "Never-created placeholder retired without physical command",
             )
         task = TaskRepository.create(
-            task_id=uuid.uuid4(), runner=image.runner, task_type=TaskType.DELETE_IMAGE
+            NewTask(
+                task_id=uuid.uuid4(),
+                runner=image.runner,
+                task_type=TaskType.DELETE_IMAGE,
+            )
         )
         ImageInstance.objects.filter(pk=image.id).update(
             status="deleting", deleting_task=task

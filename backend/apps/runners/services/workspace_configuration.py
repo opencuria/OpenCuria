@@ -13,7 +13,7 @@ from apps.plugins.services.workspace_selection import (
 )
 from apps.runners.domain.provisioning import disk_size_for
 from apps.runners.enums import TaskType
-from apps.runners.repositories.lifecycle import TaskRepository
+from apps.runners.repositories.lifecycle import NewTask, TaskRepository
 from apps.runners.repositories.workspace_configuration import (
     WorkspaceConfigurationRepository,
 )
@@ -108,11 +108,13 @@ class WorkspaceConfigurationService:
                 workspace.id, plugin_ids, enabled_by=user
             )
             task = self.tasks.create(
-                task_id=task_id,
-                runner=runner,
-                task_type=task_type,
-                workspace=workspace,
-                operation_payload=operation_payload,
+                NewTask(
+                    task_id=task_id,
+                    runner=runner,
+                    task_type=task_type,
+                    workspace=workspace,
+                    operation_payload=operation_payload,
+                )
             )
             return self.workspaces.get_by_id(workspace.id), task
 
@@ -204,13 +206,15 @@ class WorkspaceConfigurationService:
             workspace = self.workspaces.get_by_id(workspace.id)
             if qemu_values is not None and workspace.status == "running":
                 workspace._lifecycle_task = self.tasks.create(
-                    task_id=generate_uuid(),
-                    runner=workspace.runner,
-                    task_type=TaskType.UPDATE_WORKSPACE,
-                    workspace=workspace,
-                    operation_payload={
-                        "_previous_qemu_resources": previous_resources,
-                    },
+                    NewTask(
+                        task_id=generate_uuid(),
+                        runner=workspace.runner,
+                        task_type=TaskType.UPDATE_WORKSPACE,
+                        workspace=workspace,
+                        operation_payload={
+                            "_previous_qemu_resources": previous_resources,
+                        },
+                    )
                 )
             return workspace
 

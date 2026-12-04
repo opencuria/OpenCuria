@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
+from typing import TYPE_CHECKING
 
 from django.db import transaction
 
+from apps.runners.enums import TaskType
 from apps.runners.models.images import CapturedImage, ImageInstance
 from apps.runners.models.workspaces import (
     LifecycleCommand,
@@ -22,8 +24,17 @@ from .image_lines import (
     ImageLineRepository,
 )
 from .images import ImageInstanceRepository
-from .lifecycle import TaskRepository, fence_unknown_child
+from .lifecycle import (
+    ChildFenceNotice,
+    NewTask,
+    TaskRepository,
+    fence_unknown_child,
+    lock_request_child,
+)
 from .workspace_operations import REQUEST_TERMINAL_PHASES
+
+if TYPE_CHECKING:
+    from apps.accounts.models import User
 
 
 class RecreateRepository:
@@ -31,14 +42,16 @@ class RecreateRepository:
 
     @staticmethod
     @contextmanager
-    def lock_workspace(workspace_id: uuid.UUID) -> Iterator[Workspace]:
+    def lock_workspace(workspace_id: uuid.UUID) -> Generator[Workspace, None, None]:
         """Keep admission, target pinning and the first child in one transaction."""
         with transaction.atomic():
             yield lock_workspace_on_runner(workspace_id)
 
     @staticmethod
     @contextmanager
-    def lock_request(request_id: uuid.UUID) -> Iterator[WorkspaceRecreateRequest]:
+    def lock_request(
+        request_id: uuid.UUID,
+    ) -> Generator[WorkspaceRecreateRequest, None, None]:
         """Keep phase progression under the runner -> request lock order."""
         with transaction.atomic():
             runner_id = WorkspaceRecreateRequest.objects.values_list(
@@ -54,14 +67,9 @@ class RecreateRepository:
         request: WorkspaceRecreateRequest,
     ) -> tuple[Workspace, Task, LifecycleCommand]:
         """Load progress in workspace -> child order within lock_request."""
-        ws = (
-            Workspace.objects.select_for_update(of=("self",))
-            .select_related("runner", "base_image_instance")
-            .get(pk=request.workspace_id)
+        return lock_request_child(
+            request.workspace_id, request.child_id, "runner", "base_image_instance"
         )
-        child = Task.objects.select_for_update().get(pk=request.child_id)
-        command = LifecycleCommand.objects.get(task=child)
-        return ws, child, command
 
     @staticmethod
     def lock_image(runner_id: uuid.UUID, image_id: uuid.UUID) -> ImageInstance | None:
@@ -90,7 +98,7 @@ class RecreateRepository:
         *,
         reason: str,
         final_running: bool,
-        requested_by: object | None = None,
+        requested_by: User | None = None,
     ) -> WorkspaceRecreateRequest:
         """Persist the initial reservation within the caller's transaction."""
         return WorkspaceRecreateRequest.objects.create(
@@ -106,17 +114,19 @@ class RecreateRepository:
         request: WorkspaceRecreateRequest,
         ws: Workspace,
         phase: str,
-        task_type: str,
-        operation_payload: dict | None,
+        task_type: TaskType,
+        operation_payload: Mapping[str, object] | None,
     ) -> Task:
         """Persist a service-selected child and its prepared lifecycle command."""
         task = TaskRepository.create(
-            task_id=uuid.uuid4(),
-            runner=ws.runner,
-            task_type=task_type,
-            workspace=ws,
-            operation_payload=operation_payload,
-            recreate_request_id=request.id,
+            NewTask(
+                task_id=uuid.uuid4(),
+                runner=ws.runner,
+                task_type=task_type,
+                workspace=ws,
+                operation_payload=operation_payload,
+                recreate_request_id=request.id,
+            )
         )
         request.child = task
         request.phase = phase
@@ -138,7 +148,7 @@ class RecreateRepository:
         ws: Workspace,
         child: Task,
         command: LifecycleCommand,
-    ) -> tuple[bool, dict | None]:
+    ) -> tuple[bool, ChildFenceNotice | None]:
         """Persist the shared lifecycle fence for an ambiguous child outcome."""
         return fence_unknown_child(request, ws, child, command)
 
@@ -153,7 +163,9 @@ class RecreateRepository:
         ws.save(update_fields=fields)
 
     @staticmethod
-    def update_workspace(workspace_id: uuid.UUID, updates: dict) -> None:
+    def update_workspace(
+        workspace_id: uuid.UUID, updates: Mapping[str, object]
+    ) -> None:
         """Apply confirmed removal changes without mutating a caller's snapshot."""
         Workspace.objects.filter(pk=workspace_id).update(**updates)
 

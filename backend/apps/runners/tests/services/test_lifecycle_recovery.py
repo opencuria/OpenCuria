@@ -14,7 +14,11 @@ from apps.runners.models.workspaces import (
     Task,
 )
 from apps.runners.repositories.deletion_progress import DeletionProgressRepository
-from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
+from apps.runners.repositories.lifecycle import (
+    NewTask,
+    OperationRepository,
+    TaskRepository,
+)
 from apps.runners.services.operation_results import apply_result
 from apps.runners.services.recovery import RecoveryService
 from common.exceptions import ConflictError
@@ -24,7 +28,9 @@ pytestmark = pytest.mark.django_db
 
 def allocate(runner, workspace, kind=TaskType.STOP_WORKSPACE):
     return TaskRepository.create(
-        task_id=uuid.uuid4(), runner=runner, workspace=workspace, task_type=kind
+        NewTask(
+            task_id=uuid.uuid4(), runner=runner, workspace=workspace, task_type=kind
+        )
     )
 
 

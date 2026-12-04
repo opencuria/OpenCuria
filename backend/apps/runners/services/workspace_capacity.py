@@ -9,7 +9,7 @@ from apps.licensing.services.admission import WindowsLicenseAdmission
 from apps.runners.enums import TaskType
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
 from apps.runners.repositories.capacity import WorkspaceCapacityRepository
-from apps.runners.repositories.lifecycle import TaskRepository
+from apps.runners.repositories.lifecycle import NewTask, TaskRepository
 from apps.runners.repositories.runners import RunnerRepository
 from apps.runners.repositories.workspace_configuration import (
     WorkspaceConfigurationRepository,
@@ -152,9 +152,11 @@ class WorkspaceCapacityService:
                 qemu_disk_size_gb=disk_size_gb,
             )
             task = TaskRepository.create(
-                task_id=task_id,
-                runner=workspace.runner,
-                workspace=workspace,
-                task_type=TaskType.RESUME_WORKSPACE,
+                NewTask(
+                    task_id=task_id,
+                    runner=workspace.runner,
+                    workspace=workspace,
+                    task_type=TaskType.RESUME_WORKSPACE,
+                )
             )
             return workspace, task

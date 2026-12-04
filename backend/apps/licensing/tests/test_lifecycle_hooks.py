@@ -17,7 +17,11 @@ from apps.runners.models.workspaces import (
     WorkspaceRecreateRequest,
 )
 from apps.runners.repositories.disposition import DispositionRepository
-from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
+from apps.runners.repositories.lifecycle import (
+    NewTask,
+    OperationRepository,
+    TaskRepository,
+)
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.disposition import DispositionService
@@ -56,10 +60,12 @@ def test_start_retry_is_admitted_again(runner, admin, member, licenses):
     )
 
     start = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type=TaskType.RESUME_WORKSPACE,
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.RESUME_WORKSPACE,
+        )
     )
 
     with pytest.raises(ConflictError) as error:

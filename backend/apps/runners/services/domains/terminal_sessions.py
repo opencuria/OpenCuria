@@ -15,6 +15,7 @@ from apps.runners.exceptions import (
     WorkspaceNotFoundError,
     WorkspaceStateError,
 )
+from apps.runners.repositories.lifecycle import NewTask
 from apps.runners.services.session_state import TerminalRoute, TerminalStart
 from common import realtime
 from common.generated import realtime_frontend as frontend_events
@@ -121,10 +122,12 @@ class TerminalSessionsService:
 
         task_id = generate_uuid()
         task = await sync_to_async(self.tasks.create)(
-            task_id=task_id,
-            runner=runner,
-            task_type=TaskType.START_TERMINAL,
-            workspace=workspace,
+            NewTask(
+                task_id=task_id,
+                runner=runner,
+                task_type=TaskType.START_TERMINAL,
+                workspace=workspace,
+            )
         )
 
         self._remember_terminal_start(

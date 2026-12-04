@@ -11,6 +11,7 @@ import pytest
 import socketio
 
 from apps.runners.realtime import frontend_socket
+from apps.runners.repositories.lifecycle import NewTask
 from apps.runners.services.composition import RunnerRepositories, RunnerService
 from common import realtime
 from common.workspace_lifecycle import WorkspaceStatus
@@ -47,11 +48,10 @@ def terminals(frontends):
     service.workspaces.get_by_id.return_value = workspace
     tasks: dict[uuid.UUID, SimpleNamespace] = {}
 
-    def create_task(**kwargs):
+    def create_task(new: NewTask) -> SimpleNamespace:
+        assert new.workspace is not None
         task = SimpleNamespace(
-            id=kwargs["task_id"],
-            runner_id=kwargs["runner"].id,
-            workspace_id=kwargs["workspace"].id,
+            id=new.task_id, runner_id=new.runner.id, workspace_id=new.workspace.id
         )
         tasks[task.id] = task
         return task

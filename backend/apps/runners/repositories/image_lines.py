@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 
@@ -341,7 +341,7 @@ class RetentionRepository:
 
     @staticmethod
     @contextmanager
-    def lock_line(runner_id: uuid.UUID) -> Iterator[None]:
+    def lock_line(runner_id: uuid.UUID) -> Generator[None, None, None]:
         """Keep selection and retirement atomic with capture and workspace pins."""
         with transaction.atomic():
             lock_runner(runner_id)

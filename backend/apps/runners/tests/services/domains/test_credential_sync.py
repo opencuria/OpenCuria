@@ -20,7 +20,11 @@ from apps.credentials.services.credentials import CredentialSvc, ResolvedCredent
 from apps.runners.enums import TaskType
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import LifecycleCommand, Task
-from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
+from apps.runners.repositories.lifecycle import (
+    NewTask,
+    OperationRepository,
+    TaskRepository,
+)
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.disposition import DispositionService
@@ -363,10 +367,12 @@ async def test_lost_ack_keeps_a_durable_fence_until_recovery_redelivers(
     assert "SECRET_WRITE" not in json.dumps(command.payload)
     with pytest.raises(ConflictError, match="unresolved lifecycle"):
         service.tasks.create(
-            task_id=uuid.uuid4(),
-            runner=runner,
-            workspace=workspace,
-            task_type="inject_credentials",
+            NewTask(
+                task_id=uuid.uuid4(),
+                runner=runner,
+                workspace=workspace,
+                task_type=TaskType.INJECT_CREDENTIALS,
+            )
         )
     with pytest.raises(ConflictError):
         CaptureService.allocate(workspace.id, "blocked", has_busy_agent=has_busy_agent)
@@ -394,11 +400,13 @@ async def test_lost_ack_keeps_a_durable_fence_until_recovery_redelivers(
 
 def _inject_task(runner, workspace) -> Task:
     return TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="inject_credentials",
-        operation_payload={},
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.INJECT_CREDENTIALS,
+            operation_payload={},
+        )
     )
 
 

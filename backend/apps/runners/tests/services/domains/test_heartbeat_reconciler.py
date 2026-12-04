@@ -15,7 +15,7 @@ from apps.runners.enums import ProcessStatus
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Task, Workspace, WorkspaceProcess
 from apps.runners.repositories.capacity import WorkspaceCapacityRepository
-from apps.runners.repositories.lifecycle import TaskRepository
+from apps.runners.repositories.lifecycle import NewTask, TaskRepository
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError
@@ -115,10 +115,12 @@ def test_stale_snapshots_cannot_overwrite_newer_lifecycle_state(
     if change.endswith("_task"):
         task_type = f"{change.removesuffix('_task')}_workspace"
         TaskRepository.create(
-            task_id=uuid.uuid4(),
-            runner=runner,
-            workspace=workspace,
-            task_type=task_type,
+            NewTask(
+                task_id=uuid.uuid4(),
+                runner=runner,
+                workspace=workspace,
+                task_type=task_type,
+            )
         )
         expected = "running"
     else:

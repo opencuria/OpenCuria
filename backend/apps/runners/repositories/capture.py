@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 
 from django.db import transaction
 
+from apps.runners.enums import TaskType
 from apps.runners.models.images import CapturedImage, ImageInstance
 from apps.runners.models.workspaces import (
     CaptureRequest,
@@ -20,7 +21,14 @@ from apps.runners.repositories.locking import lock_runner, lock_workspace_on_run
 from .image_lines import (
     ImageLineRepository,
 )
-from .lifecycle import OperationRepository, TaskRepository, fence_unknown_child
+from .lifecycle import (
+    ChildFenceNotice,
+    NewTask,
+    OperationRepository,
+    TaskRepository,
+    fence_unknown_child,
+    lock_request_child,
+)
 from .processes import WorkspaceProcessRepository
 
 
@@ -29,14 +37,14 @@ class CaptureRepository:
 
     @staticmethod
     @contextmanager
-    def lock_workspace(workspace_id: uuid.UUID) -> Iterator[Workspace]:
+    def lock_workspace(workspace_id: uuid.UUID) -> Generator[Workspace, None, None]:
         """Keep admission checks and the initial child in one transaction."""
         with transaction.atomic():
             yield lock_workspace_on_runner(workspace_id)
 
     @staticmethod
     @contextmanager
-    def lock_request(request_id: uuid.UUID) -> Iterator[CaptureRequest]:
+    def lock_request(request_id: uuid.UUID) -> Generator[CaptureRequest, None, None]:
         """Keep progression and replacement under the existing runner lock."""
         with transaction.atomic():
             runner_id = CaptureRequest.objects.values_list(
@@ -52,14 +60,7 @@ class CaptureRepository:
     @staticmethod
     def lock_child(request: CaptureRequest) -> tuple[Workspace, Task, LifecycleCommand]:
         """Load progress in workspace -> child order within lock_request."""
-        ws = (
-            Workspace.objects.select_for_update(of=("self",))
-            .select_related("runner")
-            .get(pk=request.workspace_id)
-        )
-        child = Task.objects.select_for_update().get(pk=request.child_id)
-        command = LifecycleCommand.objects.get(task=child)
-        return ws, child, command
+        return lock_request_child(request.workspace_id, request.child_id, "runner")
 
     @staticmethod
     def image_unavailable(image_id: uuid.UUID) -> bool:
@@ -136,17 +137,22 @@ class CaptureRepository:
 
     @staticmethod
     def create_child(
-        request: CaptureRequest, ws: Workspace, phase: str, task_type: str
+        request: CaptureRequest, ws: Workspace, phase: str, task_type: TaskType
     ) -> Task:
         """Persist a correlated child and its prepared lifecycle command atomically."""
         task = TaskRepository.create(
-            task_id=uuid.uuid4(),
-            runner=ws.runner,
-            task_type=task_type,
-            workspace=ws,
-            capture_request_id=request.id,
+            NewTask(
+                task_id=uuid.uuid4(),
+                runner=ws.runner,
+                task_type=task_type,
+                workspace=ws,
+                capture_request_id=request.id,
+            )
         )
-        payload = {"task_id": str(task.id), "workspace_id": str(ws.id)}
+        payload: dict[str, object] = {
+            "task_id": str(task.id),
+            "workspace_id": str(ws.id),
+        }
         if phase == "capture":
             payload.update(
                 image_instance_id=str(request.image_id), name=request.image.name
@@ -170,7 +176,7 @@ class CaptureRepository:
     @staticmethod
     def fence_child(
         request: CaptureRequest, ws: Workspace, child: Task, command: LifecycleCommand
-    ) -> tuple[bool, dict | None]:
+    ) -> tuple[bool, ChildFenceNotice | None]:
         """Persist the shared lifecycle fence for an ambiguous child outcome."""
         return fence_unknown_child(request, ws, child, command)
 

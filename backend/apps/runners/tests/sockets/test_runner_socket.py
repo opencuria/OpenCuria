@@ -18,7 +18,11 @@ from apps.runners.models.runners import (
 )
 from apps.runners.realtime import frontend_socket, sio_server
 from apps.runners.realtime.frontend_socket import _frontend_user_can_access_workspace
-from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
+from apps.runners.repositories.lifecycle import (
+    NewTask,
+    OperationRepository,
+    TaskRepository,
+)
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.operation_results import RESULT_METHODS
 from apps.runners.tests.factories import create_member, create_user, create_workspace
@@ -73,7 +77,9 @@ async def test_direct_rpc_errors_remain_authenticated(
     runner_sio, runner, workspace, kind
 ):
     task = TaskRepository.create(
-        task_id=uuid.uuid4(), runner=runner, workspace=workspace, task_type=kind
+        NewTask(
+            task_id=uuid.uuid4(), runner=runner, workspace=workspace, task_type=kind
+        )
     )
     receive = runner_sio.handlers["/"]["workspace:error"]
     data = {"task_id": str(task.id), "error": "RPC failed"}
@@ -97,10 +103,12 @@ async def test_lifecycle_completion_requires_bound_result(
     runner_sio, runner, workspace
 ):
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type=TaskType.STOP_WORKSPACE,
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.STOP_WORKSPACE,
+        )
     )
     command = task.lifecyclecommand
     data = OperationRepository.envelope(
@@ -279,10 +287,12 @@ async def test_operation_heartbeat_marks_only_the_bound_attempt_executing(
     runner_sio, runner, workspace
 ):
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type=TaskType.STOP_WORKSPACE,
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.STOP_WORKSPACE,
+        )
     )
     command = task.lifecyclecommand
     phase = command.phase

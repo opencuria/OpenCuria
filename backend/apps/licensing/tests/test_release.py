@@ -15,7 +15,11 @@ from apps.runners.models.workspaces import (
     Task,
     Workspace,
 )
-from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
+from apps.runners.repositories.lifecycle import (
+    NewTask,
+    OperationRepository,
+    TaskRepository,
+)
 from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.operation_results import apply_result
@@ -50,10 +54,12 @@ def _remove_result(service, runner, workspace, task: Task, result: str) -> bool:
 
 def _delete(service, runner, workspace, result: str = "deleted") -> None:
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type=TaskType.REMOVE_WORKSPACE,
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.REMOVE_WORKSPACE,
+        )
     )
     WorkspaceRepository.mark_deleting(workspace.id)
     assert _remove_result(service, runner, workspace, task, result)

@@ -14,6 +14,7 @@ import structlog
 from apps.credentials.services.credentials import CredentialSvc
 from apps.licensing.services.admission import WindowsLicenseAdmission
 from apps.runners.domain.provisioning import disk_size_for
+from apps.runners.enums import TaskType
 from apps.runners.models.images import CapturedImage
 from apps.runners.models.workspaces import (
     CaptureRequest,
@@ -143,9 +144,9 @@ class CaptureService:
     def _child(request: CaptureRequest, ws: Workspace, phase: str) -> Task:
         """Allocate the next workflow-selected child inside the current lock."""
         kind = {
-            "stop": "stop_workspace",
-            "capture": "create_image_instance",
-            "resume": "resume_workspace",
+            "stop": TaskType.STOP_WORKSPACE,
+            "capture": TaskType.CREATE_IMAGE_INSTANCE,
+            "resume": TaskType.RESUME_WORKSPACE,
         }[phase]
         return CaptureRepository.create_child(request, ws, phase, kind)
 

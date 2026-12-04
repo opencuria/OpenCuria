@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 
@@ -44,7 +44,7 @@ class OperationResultRepository:
     @contextmanager
     def locked(
         runner_id: str, operation_id: str
-    ) -> Iterator[OperationResultRepository | None]:
+    ) -> Generator[OperationResultRepository | None, None, None]:
         """Keep runner → workspace → image → task locks through callback writes.
 
         The transaction includes callback writes; callback errors roll it back,

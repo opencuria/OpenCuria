@@ -26,6 +26,7 @@ from apps.runners.models.workspaces import (
 from apps.runners.repositories.lifecycle import (
     SECRET_PAYLOAD_KEYS,
     WINDOWS_ACTIVATION_KEY,
+    NewTask,
     TaskRepository,
 )
 from apps.runners.services.composition import RunnerService, get_runner_service
@@ -214,10 +215,12 @@ def test_transport_delivers_live_activation_only(runner, user, key):
     sio = AsyncMock()
     workspace = _workspace(runner, user, key=key)
     task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type=TaskType.RESUME_WORKSPACE,
+        NewTask(
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=TaskType.RESUME_WORKSPACE,
+        )
     )
 
     async_to_sync(RunnerService(sio_server=sio).runner_transport.emit_to_runner)(
@@ -249,10 +252,12 @@ def test_recovery_resolves_activation_for_every_redelivery(runner, user, key):
     )
     for workspace in (windows, linux):
         TaskRepository.create(
-            task_id=uuid.uuid4(),
-            runner=runner,
-            workspace=workspace,
-            task_type=TaskType.RESUME_WORKSPACE,
+            NewTask(
+                task_id=uuid.uuid4(),
+                runner=runner,
+                workspace=workspace,
+                task_type=TaskType.RESUME_WORKSPACE,
+            )
         )
     transport = AsyncMock()
 

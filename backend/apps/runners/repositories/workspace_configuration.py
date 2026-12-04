@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -26,7 +26,9 @@ class WorkspaceConfigurationRepository:
 
     @staticmethod
     @contextmanager
-    def creating(runner_id: uuid.UUID, image_id: uuid.UUID) -> Iterator[ImageInstance]:
+    def creating(
+        runner_id: uuid.UUID, image_id: uuid.UUID
+    ) -> Generator[ImageInstance, None, None]:
         """Lock runner then image selection until creation commits or rolls back."""
         with transaction.atomic():
             lock_runner(runner_id)
@@ -34,7 +36,7 @@ class WorkspaceConfigurationRepository:
 
     @staticmethod
     @contextmanager
-    def updating(workspace_id: uuid.UUID) -> Iterator[Workspace]:
+    def updating(workspace_id: uuid.UUID) -> Generator[Workspace, None, None]:
         """Reload under runner → workspace locks and hold them through validation.
 
         The initial read finds the runner only. Policy must use the second read,

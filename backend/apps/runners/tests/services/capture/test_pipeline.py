@@ -227,7 +227,7 @@ def test_full_success_holds_parent_until_recovery(
 
     from apps.runners.models.images import ImageInstance
     from apps.runners.models.workspaces import Task
-    from apps.runners.repositories.lifecycle import TaskRepository
+    from apps.runners.repositories.lifecycle import NewTask, TaskRepository
     from apps.runners.repositories.workspaces import WorkspaceRepository
     from apps.runners.services.recovery import RecoveryService
 
@@ -311,10 +311,12 @@ def test_full_success_holds_parent_until_recovery(
         ]:
             with pytest.raises(ConflictError):
                 TaskRepository.create(
-                    task_id=uuid.uuid4(),
-                    runner=runner,
-                    task_type=kind,
-                    workspace=workspace,
+                    NewTask(
+                        task_id=uuid.uuid4(),
+                        runner=runner,
+                        task_type=kind,
+                        workspace=workspace,
+                    )
                 )
         workspace.refresh_from_db()
         assert {
