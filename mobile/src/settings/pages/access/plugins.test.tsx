@@ -7,14 +7,15 @@ import { pluginToForm } from "@opencuria/chat-core/pluginFormPayloads";
 import type { Plugin, PluginUpdateIn } from "@opencuria/chat-core/plugins";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ResourceStore } from "../../resources";
-import type { SettingsChoice } from "../../SettingsContext";
 import {
   confirmAlert,
   mockClient,
+  pushedChoice,
   renderSettingsPage,
   testCredential,
   testService,
 } from "../../testUtils";
+import { first, prop } from "../../../ui/testing.fixtures";
 import { PluginEditorPage } from "./PluginEditorPage";
 import { PluginMcpPage } from "./PluginMcpPages";
 import { PluginSkillPage } from "./PluginSkillPage";
@@ -122,6 +123,13 @@ describe("plugins", () => {
     }),
   ];
 
+  /** The form of draft "d1", which every editor test creates first. */
+  function draftForm(resources: ResourceStore): PluginDraft["form"] {
+    const draft = resources.get<PluginDraft>("plugin-draft:d1").data;
+    if (!draft) throw new Error("No plugin draft d1.");
+    return draft.form;
+  }
+
   /** A draft as the editor pages share it. */
   function draftStore(form: PluginDraft["form"], pluginId: string | null) {
     const resources = new ResourceStore();
@@ -131,32 +139,34 @@ describe("plugins", () => {
   const editorClient = (plugins: Partial<OpenCuriaClient["plugins"]> = {}) =>
     mockClient({
       credentials: {
-        listServices: jest.fn(async () => [testService({})]),
-        list: jest.fn(async () => [
-          testCredential({}),
-          testCredential({
-            id: "cred-team",
-            name: "Team key",
-            scope: "organization",
-            service_id: "svc-team",
-            service_name: "Team key",
-          }),
-        ]),
+        listServices: jest.fn(() => Promise.resolve([testService({})])),
+        list: jest.fn(() =>
+          Promise.resolve([
+            testCredential({}),
+            testCredential({
+              id: "cred-team",
+              name: "Team key",
+              scope: "organization",
+              service_id: "svc-team",
+              service_name: "Team key",
+            }),
+          ]),
+        ),
       },
-      plugins: { list: jest.fn(async () => []), ...plugins },
+      plugins: { list: jest.fn(() => Promise.resolve([])), ...plugins },
     });
 
   it("groups plugins by owner and lets members create their own", async () => {
     const { navigation } = renderSettingsPage(<PluginsPage />, {
       admin: false,
       client: mockClient({
-        plugins: { list: jest.fn(async () => catalog) },
+        plugins: { list: jest.fn(() => Promise.resolve(catalog)) },
       }),
     });
     expect(await screen.findByText("Your plugins")).toBeTruthy();
     const titles = screen
       .getAllByTestId(/^form-section-/)
-      .map((section) => section.props.testID);
+      .map((section) => prop(section, "testID"));
     expect(titles).toEqual([
       "form-section-personal",
       "form-section-organization",
@@ -176,16 +186,16 @@ describe("plugins", () => {
   });
 
   it("releases a plugin, shows its contents, opens a credential and deletes it", async () => {
-    const setActive = jest.fn(async () =>
-      plugin({ org_enabled: true, available: true }),
+    const setActive = jest.fn(() =>
+      Promise.resolve(plugin({ org_enabled: true, available: true })),
     );
-    const remove = jest.fn(async () => undefined);
+    const remove = jest.fn(() => Promise.resolve());
     const { navigation, environment } = renderSettingsPage(
       <PluginPage pluginId="p1" />,
       {
         client: mockClient({
           plugins: {
-            list: jest.fn(async () => [plugin()]),
+            list: jest.fn(() => Promise.resolve([plugin()])),
             setActive,
             delete: remove,
           },
@@ -238,7 +248,7 @@ describe("plugins", () => {
     renderSettingsPage(<PluginPage pluginId="p3" />, {
       admin: false,
       client: mockClient({
-        plugins: { list: jest.fn(async () => catalog) },
+        plugins: { list: jest.fn(() => Promise.resolve(catalog)) },
       }),
     });
     expect(await screen.findByText("Skills")).toBeTruthy();
@@ -248,10 +258,10 @@ describe("plugins", () => {
   });
 
   it("creates a personal plugin as a member, without the sharing choice", async () => {
-    const create = jest.fn(async () => plugin({ id: "p9" }));
+    const create = jest.fn(() => Promise.resolve(plugin({ id: "p9" })));
     const resources = draftStore(emptyPluginForm(), null);
     const client = editorClient({ create });
-    const first = renderSettingsPage(<PluginEditorPage draftKey="d1" />, {
+    const newPlugin = renderSettingsPage(<PluginEditorPage draftKey="d1" />, {
       admin: false,
       client,
       environment: { resources },
@@ -260,12 +270,11 @@ describe("plugins", () => {
     expect(screen.getByText("Enter a plugin name.")).toBeTruthy();
     fireEvent.changeText(screen.getByLabelText("Name"), "Notes");
     fireEvent.press(screen.getByRole("button", { name: "Add skill" }));
-    const uid =
-      resources.get<PluginDraft>("plugin-draft:d1").data!.form.skills[0]!.uid;
-    expect(first.navigation.push).toHaveBeenCalledWith(
+    const uid = first(draftForm(resources).skills).uid;
+    expect(newPlugin.navigation.push).toHaveBeenCalledWith(
       `plugin-skill:d1:${uid}`,
     );
-    first.unmount();
+    newPlugin.unmount();
 
     const skill = renderSettingsPage(
       <PluginSkillPage draftKey="d1" uid={uid} />,
@@ -331,7 +340,7 @@ describe("plugins", () => {
   });
 
   it("lets admins share a new plugin with the organization", async () => {
-    const create = jest.fn(async () => plugin({ id: "p9" }));
+    const create = jest.fn(() => Promise.resolve(plugin({ id: "p9" })));
     renderSettingsPage(<PluginEditorPage draftKey="d1" />, {
       client: editorClient({ create }),
       environment: {
@@ -357,17 +366,17 @@ describe("plugins", () => {
   });
 
   it("saves an edited plugin and keeps saved secrets", async () => {
-    const update = jest.fn(async () => plugin());
+    const update = jest.fn(() => Promise.resolve(plugin()));
     const resources = draftStore(pluginToForm(plugin()), "p1");
     const client = editorClient({ update });
-    const uid =
-      resources.get<PluginDraft>("plugin-draft:d1").data!.form.mcps[0]!.uid;
+    const uid = first(draftForm(resources).mcps).uid;
     const server = renderSettingsPage(
       <PluginMcpPage draftKey="d1" uid={uid} />,
       { client, environment: { resources } },
     );
     // One command line; no timeouts, working directory or desktop.
-    expect(screen.getByLabelText("Command line").props.value).toBe(
+    expect(screen.getByLabelText("Command line")).toHaveProp(
+      "value",
       "npx -y browser-mcp",
     );
     expect(screen.queryByText(/timeout/i)).toBeNull();
@@ -455,8 +464,7 @@ describe("plugins", () => {
     fireEvent.changeText(screen.getByLabelText("Header 1 name"), "X-Api-Key");
     expect(screen.getByRole("switch", { name: "Secret" })).toBeChecked();
     fireEvent.changeText(screen.getByLabelText("Header 1 value"), "s3cret");
-    let saved =
-      resources.get<PluginDraft>("plugin-draft:d1").data!.form.mcps[0]!;
+    let saved = first(draftForm(resources).mcps);
     expect(saved).toMatchObject({
       kind: "url",
       url: "https://docs.example/sse",
@@ -474,7 +482,7 @@ describe("plugins", () => {
     fireEvent.press(
       await screen.findByRole("button", { name: "Comes from, Entered value" }),
     );
-    const choice = navigation.choose.mock.calls[0]![0] as SettingsChoice;
+    const choice = pushedChoice(navigation);
     expect(
       choice.groups.flatMap((group) => group.options).map((o) => o.label),
     ).toEqual([
@@ -486,7 +494,7 @@ describe("plugins", () => {
     act(() => {
       choice.onSelect("cred-team");
     });
-    saved = resources.get<PluginDraft>("plugin-draft:d1").data!.form.mcps[0]!;
+    saved = first(draftForm(resources).mcps);
     expect(saved.variables[0]).toMatchObject({
       source: "credential",
       value: "",

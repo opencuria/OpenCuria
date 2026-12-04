@@ -1,16 +1,26 @@
-import { Alert, Linking, type AlertButton } from "react-native";
+import { Linking } from "react-native";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import type { ProviderModel } from "@opencuria/chat-core/harnessModels";
 import type { AgentConfig } from "@opencuria/chat-core/harnessAgents";
-import type { ProviderAccount } from "@opencuria/chat-core/providerAccounts";
+import type {
+  ChatGptOAuthStatus,
+  ProviderAccount,
+  ProviderAccountInfo,
+} from "@opencuria/chat-core/providerAccounts";
 import type {
   ComputerUseConfig,
   ProviderConfig,
   ProviderConfigInput,
   SubagentConfig,
 } from "@opencuria/client/types/harness";
-import type { SettingsChoice } from "../../SettingsContext";
-import { mockClient, renderSettingsPage } from "../../testUtils";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import {
+  confirmAlert,
+  mockClient,
+  pushedChoice,
+  renderSettingsPage,
+} from "../../testUtils";
+import { actAsync } from "../../../ui/testing.fixtures";
 import { AgentsPage } from "./AgentsPage";
 import { ProviderAccountPage } from "./ProviderAccountPage";
 import { ProvidersPage } from "./ProvidersPage";
@@ -18,16 +28,28 @@ import { providerAccountInfo } from "@opencuria/chat-core/providerAccounts";
 import { buildProviderAccount } from "@opencuria/chat-core/providerAccounts.fixtures";
 import { buildProviderModel } from "@opencuria/chat-core/harnessModels.fixtures";
 
-jest.mock(
-  "lucide-react-native",
-  () => new Proxy({}, { get: () => () => null }),
+type Fixtures = typeof import("../../../ui/testing.fixtures");
+
+jest.mock("lucide-react-native", () =>
+  jest
+    .requireActual<Fixtures>("../../../ui/testing.fixtures")
+    .lucideIconsHidden(),
 );
-jest.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
-}));
-jest.mock("expo-clipboard", () => ({
-  setStringAsync: jest.fn(async () => true),
-}));
+jest.mock("react-native-safe-area-context", () =>
+  jest
+    .requireActual<Fixtures>("../../../ui/testing.fixtures")
+    .noSafeAreaInsets(),
+);
+jest.mock("expo-clipboard", () =>
+  jest.requireActual<Fixtures>("../../../ui/testing.fixtures").expoClipboard(),
+);
+
+/** The settings a provider's account page shows; every tested one has them. */
+function accountInfo(provider: string): ProviderAccountInfo {
+  const info = providerAccountInfo(provider);
+  if (!info) throw new Error(`Unknown provider ${provider}.`);
+  return info;
+}
 
 const model = (
   id: string,
@@ -70,48 +92,41 @@ function echoProviderConfig(
   });
 }
 
-function confirmAlert(button: string) {
-  const alert = jest.spyOn(Alert, "alert");
-  return {
-    async press() {
-      const buttons = alert.mock.calls.at(-1)![2]!;
-      await act(async () => {
-        buttons.find((entry) => entry.text === button)!.onPress!();
-      });
-      alert.mockRestore();
-    },
-  };
-}
-
 describe("provider & models", () => {
   function providersClient(saveDefaultConfig = jest.fn(echoProviderConfig)) {
     return mockClient({
       providerAccounts: {
-        list: jest.fn(async () => [
-          account(),
-          account({
-            id: "acc-2",
-            provider: "chatgpt",
-            label: "Plus",
-            is_active: false,
-          }),
-        ]),
+        list: jest.fn(() =>
+          Promise.resolve([
+            account(),
+            account({
+              id: "acc-2",
+              provider: "chatgpt",
+              label: "Plus",
+              is_active: false,
+            }),
+          ]),
+        ),
       },
       harness: {
-        listEngineModels: jest.fn(async (engine: string) =>
-          engine === "native" ? catalog : [model("claude/opus", "claude")],
+        listEngineModels: jest.fn((engine: string) =>
+          Promise.resolve(
+            engine === "native" ? catalog : [model("claude/opus", "claude")],
+          ),
         ),
-        getDefaultConfig: jest.fn(async () => {
-          throw Object.assign(new Error("Provider config not found"), {
-            status: 404,
-          });
-        }),
+        getDefaultConfig: jest.fn(() =>
+          Promise.reject(
+            Object.assign(new Error("Provider config not found"), {
+              status: 404,
+            }),
+          ),
+        ),
         saveDefaultConfig,
       },
       agentSettings: {
-        getVoiceSettings: jest.fn(async () => {
-          throw new Error("Voice unavailable");
-        }),
+        getVoiceSettings: jest.fn(() =>
+          Promise.reject(new Error("Voice unavailable")),
+        ),
       },
     });
   }
@@ -147,7 +162,7 @@ describe("provider & models", () => {
       client: providersClient(saveDefaultConfig),
     });
     fireEvent.press(await screen.findByRole("button", { name: "Model, None" }));
-    const choice = navigation.choose.mock.calls[0]![0] as SettingsChoice;
+    const choice = pushedChoice(navigation);
     expect(choice.groups.map((group) => group.title)).toEqual([
       undefined,
       "OpenRouter",
@@ -177,16 +192,19 @@ describe("provider & models", () => {
 });
 
 describe("provider accounts", () => {
-  const openrouter = providerAccountInfo("openrouter")!;
+  const openrouter = accountInfo("openrouter");
 
   it("adds an account with only the provider's fields and validates the name", async () => {
-    const create = jest.fn(async () => account());
+    const create = jest.fn(() => Promise.resolve(account()));
     const { navigation } = renderSettingsPage(
       <ProviderAccountPage provider={openrouter} accountId={null} />,
       {
         admin: false,
         client: mockClient({
-          providerAccounts: { list: jest.fn(async () => []), create },
+          providerAccounts: {
+            list: jest.fn(() => Promise.resolve([])),
+            create,
+          },
         }),
       },
     );
@@ -210,16 +228,19 @@ describe("provider accounts", () => {
     });
   });
 
-  it("requires a token for a new Claude Agent account", async () => {
+  it("requires a token for a new Claude Agent account", () => {
     const create = jest.fn();
     renderSettingsPage(
       <ProviderAccountPage
-        provider={providerAccountInfo("claude-agent")!}
+        provider={accountInfo("claude-agent")}
         accountId={null}
       />,
       {
         client: mockClient({
-          providerAccounts: { list: jest.fn(async () => []), create },
+          providerAccounts: {
+            list: jest.fn(() => Promise.resolve([])),
+            create,
+          },
         }),
       },
     );
@@ -231,12 +252,12 @@ describe("provider accounts", () => {
   });
 
   it("never offers sharing for Claude Agent accounts", async () => {
-    const claude = providerAccountInfo("claude-agent")!;
+    const claude = accountInfo("claude-agent");
     renderSettingsPage(
       <ProviderAccountPage provider={claude} accountId={null} />,
       {
         client: mockClient({
-          providerAccounts: { list: jest.fn(async () => []) },
+          providerAccounts: { list: jest.fn(() => Promise.resolve([])) },
         }),
       },
     );
@@ -247,13 +268,15 @@ describe("provider accounts", () => {
   });
 
   it("confirms unsharing an organization account and keeps its secrets", async () => {
-    const update = jest.fn(async () => account());
+    const update = jest.fn(() => Promise.resolve(account()));
     renderSettingsPage(
       <ProviderAccountPage provider={openrouter} accountId="acc-1" />,
       {
         client: mockClient({
           providerAccounts: {
-            list: jest.fn(async () => [account({ scope: "organization" })]),
+            list: jest.fn(() =>
+              Promise.resolve([account({ scope: "organization" })]),
+            ),
             update,
           },
         }),
@@ -276,35 +299,43 @@ describe("provider accounts", () => {
 
   it("connects ChatGPT with the device code and reports a denied login", async () => {
     jest.useFakeTimers();
-    const statuses = [{ status: "pending" }, { status: "denied" }];
-    const startChatGptOAuth = jest.fn(async () => ({
-      flow_id: "flow-1",
-      user_code: "ABCD-1234",
-      verification_url: "https://auth.openai.com/device",
-      interval: 2,
-      expires_in: 600,
-    }));
-    const chatGptOAuthStatus = jest.fn(async () => statuses.shift()!);
+    const statuses: ChatGptOAuthStatus[] = [
+      { account_id: "", status: "pending" },
+      { account_id: "", status: "denied" },
+    ];
+    const startChatGptOAuth = jest.fn(() =>
+      Promise.resolve({
+        flow_id: "flow-1",
+        user_code: "ABCD-1234",
+        verification_url: "https://auth.openai.com/device",
+        interval: 2,
+        expires_in: 600,
+      }),
+    );
+    const chatGptOAuthStatus = jest.fn(() => {
+      const next = statuses.shift();
+      return next ? Promise.resolve(next) : Promise.reject(new Error("done"));
+    });
     const openURL = jest.spyOn(Linking, "openURL").mockResolvedValue(true);
     renderSettingsPage(
       <ProviderAccountPage
-        provider={providerAccountInfo("chatgpt")!}
+        provider={accountInfo("chatgpt")}
         accountId={null}
       />,
       {
         client: mockClient({
           providerAccounts: {
-            list: jest.fn(async () => []),
+            list: jest.fn(() => Promise.resolve([])),
             startChatGptOAuth,
             chatGptOAuthStatus,
-            cancelChatGptOAuth: jest.fn(async () => undefined),
+            cancelChatGptOAuth: jest.fn(() => Promise.resolve()),
           },
         }),
       },
     );
     expect(screen.queryByTestId("save-provider-account")).toBeNull();
     fireEvent.changeText(screen.getByLabelText("Account name"), "Plus");
-    await act(async () => {
+    await actAsync(() => {
       fireEvent.press(screen.getByTestId("connect-chatgpt"));
     });
     expect(startChatGptOAuth).toHaveBeenCalledWith({
@@ -316,10 +347,10 @@ describe("provider accounts", () => {
       screen.getByRole("button", { name: "Open authorization page" }),
     );
     expect(openURL).toHaveBeenCalledWith("https://auth.openai.com/device");
-    await act(async () => {
+    await actAsync(() => {
       jest.advanceTimersByTime(2000);
     });
-    await act(async () => {
+    await actAsync(() => {
       jest.advanceTimersByTime(2000);
     });
     expect(chatGptOAuthStatus).toHaveBeenCalledTimes(2);
@@ -354,24 +385,34 @@ describe("agents", () => {
     },
   ];
 
-  function agentsClient(overrides: Record<string, jest.Mock> = {}) {
+  function agentsClient(
+    overrides: Partial<
+      Pick<OpenCuriaClient["harness"], "saveAgentConfigs"> &
+        Pick<
+          OpenCuriaClient["agentSettings"],
+          "saveSubagentConfig" | "saveComputerUseConfig"
+        >
+    > = {},
+  ) {
     return mockClient({
       harness: {
-        listAgentConfigs: jest.fn(async () => configs),
-        listEngineModels: jest.fn(async () => catalog),
+        listAgentConfigs: jest.fn(() => Promise.resolve(configs)),
+        listEngineModels: jest.fn(() => Promise.resolve(catalog)),
         saveAgentConfigs:
-          overrides.saveAgentConfigs ?? jest.fn(async () => configs),
+          overrides.saveAgentConfigs ?? jest.fn(() => Promise.resolve(configs)),
       },
       agentSettings: {
-        getSubagentConfig: jest.fn(async () => ({ max_depth: 2 })),
+        getSubagentConfig: jest.fn(() => Promise.resolve({ max_depth: 2 })),
         saveSubagentConfig:
           overrides.saveSubagentConfig ??
           jest.fn((input: SubagentConfig) => Promise.resolve(input)),
-        getComputerUseConfig: jest.fn(async () => ({
-          max_steps: 15,
-          enable_recording: false,
-          screenshot_max_dimension: 2400,
-        })),
+        getComputerUseConfig: jest.fn(() =>
+          Promise.resolve({
+            max_steps: 15,
+            enable_recording: false,
+            screenshot_max_dimension: 2400,
+          }),
+        ),
         saveComputerUseConfig:
           overrides.saveComputerUseConfig ??
           jest.fn((input: Partial<ComputerUseConfig>) =>
@@ -387,13 +428,13 @@ describe("agents", () => {
   }
 
   it("saves only the changed agent with a snapped effort", async () => {
-    const saveAgentConfigs = jest.fn(async () => configs);
+    const saveAgentConfigs = jest.fn(() => Promise.resolve(configs));
     const { navigation, environment } = renderSettingsPage(<AgentsPage />, {
       client: agentsClient({ saveAgentConfigs }),
     });
     fireEvent.press(await screen.findByTestId("build-model"));
-    const choice = navigation.choose.mock.calls[0]![0] as SettingsChoice;
-    expect(choice.groups[0]!.title).toBe("OpenRouter");
+    const choice = pushedChoice(navigation);
+    expect(choice.groups[0]?.title).toBe("OpenRouter");
     act(() => {
       choice.onSelect("openrouter/gpt-mini");
     });

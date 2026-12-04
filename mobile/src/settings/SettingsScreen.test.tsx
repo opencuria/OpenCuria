@@ -1,6 +1,4 @@
-import { Alert, type AlertButton } from "react-native";
 import {
-  act,
   fireEvent,
   render,
   screen,
@@ -19,19 +17,21 @@ import { DeletionPage } from "./pages/DeletionPage";
 import { WorkspacePolicyPage } from "./pages/WorkspacePolicyPage";
 import { SettingsScreen } from "./SettingsScreen";
 import {
+  confirmAlert,
   mockClient,
   renderSettingsPage,
   testOrganization,
   testUser,
 } from "./testUtils";
 
-jest.mock(
-  "lucide-react-native",
-  () => new Proxy({}, { get: () => () => null }),
+type Fixtures = typeof import("../ui/testing.fixtures");
+
+jest.mock("lucide-react-native", () =>
+  jest.requireActual<Fixtures>("../ui/testing.fixtures").lucideIconsHidden(),
 );
-jest.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
-}));
+jest.mock("react-native-safe-area-context", () =>
+  jest.requireActual<Fixtures>("../ui/testing.fixtures").noSafeAreaInsets(),
+);
 
 function screenProps(role = "admin", offline = false) {
   const organizations = [
@@ -48,11 +48,11 @@ function screenProps(role = "admin", offline = false) {
     serverUrl: "https://curia.example",
     offline,
     workspaces: [],
-    refreshWorkspaces: jest.fn(async () => undefined),
+    refreshWorkspaces: jest.fn(() => Promise.resolve()),
     onCatalogChanged: jest.fn(),
     onOpenWorkspace: jest.fn(),
     selectOrganization: jest.fn(),
-    createOrganization: jest.fn(async () => undefined),
+    createOrganization: jest.fn(() => Promise.resolve()),
     signOut: jest.fn(),
   };
 }
@@ -96,12 +96,14 @@ it("shows members only the areas they can change something in", () => {
 it("closes an admin-only page when the user is no longer an admin", async () => {
   const client = mockClient({
     organizations: {
-      get: jest.fn(async () => ({
-        ...testOrganization,
-        role: "admin",
-        workspace_auto_stop_timeout_minutes: null,
-        image_versions_to_keep: 2,
-      })),
+      get: jest.fn(() =>
+        Promise.resolve({
+          ...testOrganization,
+          role: "admin",
+          workspace_auto_stop_timeout_minutes: null,
+          image_versions_to_keep: 2,
+        }),
+      ),
     },
   });
   const admin = { ...screenProps("admin"), client };
@@ -123,8 +125,8 @@ it("closes an admin-only page when the user is no longer an admin", async () => 
 
 it("lets members create their own plugins", async () => {
   const client = mockClient({
-    plugins: { list: jest.fn(async () => []) },
-    credentials: { listServices: jest.fn(async () => []) },
+    plugins: { list: jest.fn(() => Promise.resolve([])) },
+    credentials: { listServices: jest.fn(() => Promise.resolve([])) },
   });
   render(
     <ThemeProvider>
@@ -137,7 +139,7 @@ it("lets members create their own plugins", async () => {
   expect(screen.queryByText("Page unavailable")).toBeNull();
 });
 
-it("offers only appearance and the account while offline", () => {
+it("offers only appearance and the account while offline", async () => {
   const props = renderScreen("admin", true);
   expect(screen.getByText("Ada Lovelace")).toBeTruthy();
   expect(screen.getByText(/You’re offline/)).toBeTruthy();
@@ -148,14 +150,10 @@ it("offers only appearance and the account while offline", () => {
     ).toBeNull();
   expect(screen.getByText("Email: ada@example.com")).toBeTruthy();
 
-  const alert = jest.spyOn(Alert, "alert");
+  const alert = confirmAlert("Sign out");
   fireEvent.press(screen.getByTestId("sign-out"));
-  const buttons = alert.mock.calls[0]![2]!;
-  act(() => {
-    buttons.find((button) => button.text === "Sign out")!.onPress!();
-  });
+  await alert.press();
   expect(props.signOut).toHaveBeenCalled();
-  alert.mockRestore();
 });
 
 describe("workspace policy", () => {
@@ -180,7 +178,7 @@ describe("workspace policy", () => {
     renderSettingsPage(<WorkspacePolicyPage />, {
       client: mockClient({
         organizations: {
-          get: jest.fn(async () => organization),
+          get: jest.fn(() => Promise.resolve(organization)),
           updateWorkspacePolicy,
         },
       }),
@@ -261,12 +259,18 @@ describe("deletion", () => {
   });
 
   it("requests a deferred deletion and cancels it", async () => {
-    const request = jest.fn(async () => pending);
-    const cancel = jest.fn(async () => ({ ...pending, phase: "cancelled" }));
+    const request = jest.fn(() => Promise.resolve(pending));
+    const cancel = jest.fn(() =>
+      Promise.resolve({ ...pending, phase: "cancelled" }),
+    );
     renderSettingsPage(<DeletionPage target={target} name="node-dev" />, {
       admin: false,
       client: mockClient({
-        deletions: { list: jest.fn(async () => []), request, cancel },
+        deletions: {
+          list: jest.fn(() => Promise.resolve([])),
+          request,
+          cancel,
+        },
       }),
     });
     // Requesting waits until a pending request is ruled out.
@@ -290,15 +294,17 @@ describe("deletion", () => {
   });
 
   it("lets admins force exactly the previewed deletion after approval", async () => {
-    const request = jest.fn(async () => ({
-      ...pending,
-      mode: "force" as const,
-    }));
+    const request = jest.fn(() =>
+      Promise.resolve({
+        ...pending,
+        mode: "force" as const,
+      }),
+    );
     renderSettingsPage(<DeletionPage target={target} name="node-dev" />, {
       client: mockClient({
         deletions: {
-          list: jest.fn(async () => []),
-          preview: jest.fn(async () => graph),
+          list: jest.fn(() => Promise.resolve([])),
+          preview: jest.fn(() => Promise.resolve(graph)),
           request,
         },
       }),
@@ -313,13 +319,9 @@ describe("deletion", () => {
         name: "Approve permanent deletion of exactly this preview",
       }),
     );
-    const alert = jest.spyOn(Alert, "alert");
+    const alert = confirmAlert("Delete permanently");
     fireEvent.press(screen.getByRole("button", { name: "Delete permanently" }));
-    const buttons = alert.mock.calls[0]![2]!;
-    await act(async () => {
-      buttons.find((b) => b.style === "destructive")!.onPress!();
-    });
+    await alert.press();
     expect(request).toHaveBeenCalledWith(target, "force", "fp");
-    alert.mockRestore();
   });
 });

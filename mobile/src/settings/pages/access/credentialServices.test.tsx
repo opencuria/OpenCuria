@@ -12,11 +12,13 @@ jest.mock("react-native-safe-area-context", () => ({
 
 describe("credential services", () => {
   it("activates services and creates an organization service", async () => {
-    const setActive = jest.fn(async () => testService({ is_active: false }));
+    const setActive = jest.fn(() =>
+      Promise.resolve(testService({ is_active: false })),
+    );
     renderSettingsPage(<CredentialServicesPage />, {
       client: mockClient({
         credentialServices: {
-          list: jest.fn(async () => [testService({})]),
+          list: jest.fn(() => Promise.resolve([testService({})])),
           setActive,
         },
       }),

@@ -5,6 +5,7 @@ import type {
 } from "@opencuria/client/types/credentials";
 import { ResourceStore } from "../../resources";
 import { confirmAlert, mockClient, renderSettingsPage } from "../../testUtils";
+import { actAsync } from "../../../ui/testing.fixtures";
 import { ApiKeyCreatedPage } from "./ApiKeyCreatedPage";
 import { ApiKeyPage } from "./ApiKeyPage";
 import { ApiKeysPage } from "./ApiKeysPage";
@@ -18,7 +19,7 @@ jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
 jest.mock("expo-clipboard", () => ({
-  setStringAsync: jest.fn(async () => true),
+  setStringAsync: jest.fn(() => Promise.resolve(true)),
 }));
 
 describe("API keys", () => {
@@ -55,7 +56,10 @@ describe("API keys", () => {
       .mockRejectedValueOnce(new Error("Server unavailable"))
       .mockResolvedValueOnce([key()]);
     const client = mockClient({
-      apiKeys: { list, permissions: jest.fn(async () => permissions) },
+      apiKeys: {
+        list,
+        permissions: jest.fn(() => Promise.resolve(permissions)),
+      },
     });
     const { environment } = renderSettingsPage(<ApiKeysPage />, { client });
     expect(await screen.findByTestId("key-k1")).toBeTruthy();
@@ -65,7 +69,7 @@ describe("API keys", () => {
     expect(screen.getByText("Server unavailable")).toBeTruthy();
     expect(screen.getByTestId("key-k1")).toBeTruthy();
     expect(screen.queryByText("Couldn’t load API keys")).toBeNull();
-    await act(async () => {
+    await actAsync(() => {
       fireEvent.press(screen.getByRole("button", { name: "Retry" }));
     });
     expect(list).toHaveBeenCalledTimes(3);
@@ -74,14 +78,16 @@ describe("API keys", () => {
 
   it("creates a restricted key only with a selection and shows the secret once", async () => {
     const resources = new ResourceStore();
-    const create = jest.fn(async () => ({
-      ...key({ permissions: ["skills:read"] }),
-      key: "kai_secret",
-    }));
+    const create = jest.fn(() =>
+      Promise.resolve({
+        ...key({ permissions: ["skills:read"] }),
+        key: "kai_secret",
+      }),
+    );
     const client = mockClient({
       apiKeys: {
-        list: jest.fn(async () => []),
-        permissions: jest.fn(async () => permissions),
+        list: jest.fn(() => Promise.resolve([])),
+        permissions: jest.fn(() => Promise.resolve(permissions)),
         create,
       },
     });
@@ -113,22 +119,22 @@ describe("API keys", () => {
   });
 
   it("treats a key with every permission as full access and revokes it", async () => {
-    const revoke = jest.fn(async () => undefined);
-    const updatePermissions = jest.fn(async () =>
-      key({ permissions: ["skills:read"] }),
+    const revoke = jest.fn(() => Promise.resolve());
+    const updatePermissions = jest.fn(() =>
+      Promise.resolve(key({ permissions: ["skills:read"] })),
     );
     renderSettingsPage(<ApiKeyPage keyId="k1" />, {
       client: mockClient({
         apiKeys: {
-          list: jest.fn(async () => [key()]),
-          permissions: jest.fn(async () => permissions),
+          list: jest.fn(() => Promise.resolve([key()])),
+          permissions: jest.fn(() => Promise.resolve(permissions)),
           revoke,
           updatePermissions,
         },
       }),
     });
     const full = await screen.findByRole("switch", { name: "Full access" });
-    expect(full.props.accessibilityState.checked).toBe(true);
+    expect(full).toBeChecked();
     fireEvent.press(full);
     fireEvent.press(screen.getByRole("switch", { name: "skills:write" }));
     await waitFor(() => {

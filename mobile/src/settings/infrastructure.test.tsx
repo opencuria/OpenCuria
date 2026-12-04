@@ -3,6 +3,7 @@ import { act, render, screen } from "@testing-library/react-native";
 import { isOrganizationAdmin } from "./profile";
 import { ResourceStore, useResource } from "./resources";
 import { useAutosave, autosaveText } from "./useAutosave";
+import { actAsync } from "../ui/testing.fixtures";
 
 jest.mock("../ui/toast", () => ({ showToast: jest.fn() }));
 
@@ -29,7 +30,7 @@ describe("resources", () => {
     void store.load("skills", loader);
     expect(loader).toHaveBeenCalledTimes(1);
     store.set("skills", "saved");
-    await act(async () => {
+    await actAsync(() => {
       finish("stale");
     });
     expect(store.get("skills").data).toBe("saved");
@@ -39,10 +40,8 @@ describe("resources", () => {
     const store = new ResourceStore();
     let version = 0;
     function Page() {
-      const resource = useResource(
-        store,
-        "credentials:list",
-        async () => ++version,
+      const resource = useResource(store, "credentials:list", () =>
+        Promise.resolve(++version),
       );
       return <Text>{`version ${String(resource.data ?? 0)}`}</Text>;
     }

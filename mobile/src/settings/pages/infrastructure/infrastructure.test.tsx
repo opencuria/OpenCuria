@@ -5,9 +5,9 @@ import type {
 } from "@opencuria/client/types/images";
 import type { Runner, RunnerStorage } from "@opencuria/client/types/runners";
 import type { Workspace } from "@opencuria/client/types/workspaces";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ResourceStore } from "../../resources";
-import type { SettingsChoice } from "../../SettingsContext";
-import { mockClient, renderSettingsPage } from "../../testUtils";
+import { mockClient, pushedChoice, renderSettingsPage } from "../../testUtils";
 import { CapturedImagePage } from "./CapturedImagePage";
 import { CapturedImagesPage } from "./CapturedImagesPage";
 import { ImageDefinitionEditorPage } from "./ImageDefinitionEditorPage";
@@ -31,16 +31,21 @@ import {
 } from "@opencuria/client/types/runners.fixtures";
 import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
 
-jest.mock(
-  "lucide-react-native",
-  () => new Proxy({}, { get: () => () => null }),
+type Fixtures = typeof import("../../../ui/testing.fixtures");
+
+jest.mock("lucide-react-native", () =>
+  jest
+    .requireActual<Fixtures>("../../../ui/testing.fixtures")
+    .lucideIconsHidden(),
 );
-jest.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
-}));
-jest.mock("expo-clipboard", () => ({
-  setStringAsync: jest.fn(async () => true),
-}));
+jest.mock("react-native-safe-area-context", () =>
+  jest
+    .requireActual<Fixtures>("../../../ui/testing.fixtures")
+    .noSafeAreaInsets(),
+);
+jest.mock("expo-clipboard", () =>
+  jest.requireActual<Fixtures>("../../../ui/testing.fixtures").expoClipboard(),
+);
 
 const runner: Runner = buildRunner({
   id: "r1",
@@ -98,7 +103,7 @@ describe("captured images", () => {
   it("captures a capturable workspace in the existing sheet", async () => {
     const { navigation } = renderSettingsPage(<CapturedImagesPage />, {
       client: mockClient({
-        images: { listCaptured: jest.fn(async () => [image]) },
+        images: { listCaptured: jest.fn(() => Promise.resolve([image])) },
       }),
       environment: {
         workspaces: [
@@ -117,8 +122,8 @@ describe("captured images", () => {
       }),
     ).toBeTruthy();
     fireEvent.press(screen.getByTestId("capture-image"));
-    const choice = navigation.choose.mock.calls[0]![0] as SettingsChoice;
-    expect(choice.groups[0]!.options.map((option) => option.label)).toEqual([
+    const choice = pushedChoice(navigation);
+    expect(choice.groups[0]?.options.map((option) => option.label)).toEqual([
       "api",
     ]);
     act(() => {
@@ -132,7 +137,7 @@ describe("captured images", () => {
       <CapturedImagePage imageId="img" />,
       {
         client: mockClient({
-          images: { listCaptured: jest.fn(async () => [image]) },
+          images: { listCaptured: jest.fn(() => Promise.resolve([image])) },
         }),
       },
     );
@@ -184,31 +189,45 @@ describe("image definitions", () => {
     current_generation_id: "g2",
   });
 
-  function definitionClient(overrides: Record<string, jest.Mock> = {}) {
+  function definitionClient(
+    overrides: Partial<
+      Pick<
+        OpenCuriaClient["images"],
+        "updateRunnerBuild" | "createRunnerBuild" | "duplicateDefinition"
+      >
+    > = {},
+  ) {
     return mockClient({
       images: {
-        listDefinitions: jest.fn(async () => [definition]),
+        listDefinitions: jest.fn(() => Promise.resolve([definition])),
         listRunnerBuilds: jest.fn(() => Promise.resolve([listedBuild])),
         updateRunnerBuild:
-          overrides.updateRunnerBuild ?? jest.fn(async () => build),
+          overrides.updateRunnerBuild ?? jest.fn(() => Promise.resolve(build)),
         createRunnerBuild:
-          overrides.createRunnerBuild ?? jest.fn(async () => build),
+          overrides.createRunnerBuild ?? jest.fn(() => Promise.resolve(build)),
         duplicateDefinition:
           overrides.duplicateDefinition ??
-          jest.fn(async () => ({ ...definition, id: "d2" })),
+          jest.fn(() => Promise.resolve({ ...definition, id: "d2" })),
       },
       runners: {
-        list: jest.fn(async () => [
-          runner,
-          buildRunner({ ...runner, id: "r2", name: "Lab", status: "offline" }),
-        ]),
+        list: jest.fn(() =>
+          Promise.resolve([
+            runner,
+            buildRunner({
+              ...runner,
+              id: "r2",
+              name: "Lab",
+              status: "offline",
+            }),
+          ]),
+        ),
       },
     });
   }
 
   it("offers lifecycle actions per runner to admins", async () => {
-    const updateRunnerBuild = jest.fn(async () => build);
-    const createRunnerBuild = jest.fn(async () => build);
+    const updateRunnerBuild = jest.fn(() => Promise.resolve(build));
+    const createRunnerBuild = jest.fn(() => Promise.resolve(build));
     const { navigation } = renderSettingsPage(
       <ImageDefinitionPage definitionId="d1" />,
       {
@@ -256,13 +275,15 @@ describe("image definitions", () => {
   });
 
   it("validates environment lines and creates a definition", async () => {
-    const createDefinition = jest.fn(async () => ({ ...definition, id: "d3" }));
+    const createDefinition = jest.fn(() =>
+      Promise.resolve({ ...definition, id: "d3" }),
+    );
     const { navigation } = renderSettingsPage(
       <ImageDefinitionEditorPage definitionId={null} />,
       {
         client: mockClient({
           images: {
-            listDefinitions: jest.fn(async () => []),
+            listDefinitions: jest.fn(() => Promise.resolve([])),
             createDefinition,
           },
         }),
@@ -347,8 +368,8 @@ describe("runners", () => {
     const { navigation } = renderSettingsPage(<RunnersPage />, {
       client: mockClient({
         runners: {
-          list: jest.fn(async () => [runner, offline]),
-          latestMetrics: jest.fn(async () => null),
+          list: jest.fn(() => Promise.resolve([runner, offline])),
+          latestMetrics: jest.fn(() => Promise.resolve(null)),
         },
       }),
     });
@@ -369,7 +390,7 @@ describe("runners", () => {
     const { navigation } = renderSettingsPage(<RunnerPage runnerId="r1" />, {
       client: mockClient({
         runners: {
-          list: jest.fn(async () => [runner]),
+          list: jest.fn(() => Promise.resolve([runner])),
           latestMetrics: jest.fn(() =>
             Promise.resolve(
               buildRunnerSystemMetrics({
@@ -383,7 +404,7 @@ describe("runners", () => {
               }),
             ),
           ),
-          storage: jest.fn(async () => storage),
+          storage: jest.fn(() => Promise.resolve(storage)),
         },
         images: { updateRunnerBuild },
         deletions: { cancel },
@@ -422,14 +443,16 @@ describe("runners", () => {
 
   it("registers a runner and shows its token once", async () => {
     const resources = new ResourceStore();
-    const create = jest.fn(async () => ({
-      id: "r9",
-      name: "lab",
-      api_token: "tok_123",
-      control_plane_version: "1.0.0",
-    }));
+    const create = jest.fn(() =>
+      Promise.resolve({
+        id: "r9",
+        name: "lab",
+        api_token: "tok_123",
+        control_plane_version: "1.0.0",
+      }),
+    );
     const client = mockClient({
-      runners: { list: jest.fn(async () => []), create },
+      runners: { list: jest.fn(() => Promise.resolve([])), create },
     });
     const { navigation, unmount } = renderSettingsPage(<NewRunnerPage />, {
       client,

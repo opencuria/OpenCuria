@@ -6,14 +6,15 @@ import {
   waitFor,
   within,
 } from "@testing-library/react-native";
-import type { SettingsChoice } from "../../SettingsContext";
 import {
   confirmAlert,
   mockClient,
+  pushedChoice,
   renderSettingsPage,
   testCredential,
   testService,
 } from "../../testUtils";
+import { prop } from "../../../ui/testing.fixtures";
 import { CredentialPage } from "./CredentialPage";
 import { CredentialsPage } from "./CredentialsPage";
 import { NewCredentialPage } from "./NewCredentialPage";
@@ -31,16 +32,18 @@ describe("credentials", () => {
     const { navigation } = renderSettingsPage(<CredentialsPage />, {
       client: mockClient({
         credentials: {
-          list: jest.fn(async () => [
-            testCredential({}),
-            testCredential({
-              id: "cred-2",
-              name: "Notion",
-              credential_type: "mcp_oauth",
-              service_name: "Notion",
-              oauth_reconnect_required: true,
-            }),
-          ]),
+          list: jest.fn(() =>
+            Promise.resolve([
+              testCredential({}),
+              testCredential({
+                id: "cred-2",
+                name: "Notion",
+                credential_type: "mcp_oauth",
+                service_name: "Notion",
+                oauth_reconnect_required: true,
+              }),
+            ]),
+          ),
         },
       }),
     });
@@ -53,15 +56,15 @@ describe("credentials", () => {
   });
 
   it("sends only changed fields and deletes after confirmation", async () => {
-    const update = jest.fn(async () => testCredential({}));
-    const remove = jest.fn(async () => undefined);
+    const update = jest.fn(() => Promise.resolve(testCredential({})));
+    const remove = jest.fn(() => Promise.resolve());
     const { navigation } = renderSettingsPage(
       <CredentialPage credentialId="cred-1" />,
       {
         admin: false,
         client: mockClient({
           credentials: {
-            list: jest.fn(async () => [testCredential({})]),
+            list: jest.fn(() => Promise.resolve([testCredential({})])),
             update,
             delete: remove,
           },
@@ -79,10 +82,12 @@ describe("credentials", () => {
     });
     // Destructive actions stand alone in the last section.
     const sections = screen.getAllByTestId(/^form-section-/);
-    expect(sections.at(-1)!.props.testID).toBe("form-section-danger");
+    expect(sections.map((section) => prop(section, "testID")).at(-1)).toBe(
+      "form-section-danger",
+    );
     const alert = confirmAlert("Delete");
     fireEvent.press(
-      within(sections.at(-1)!).getByRole("button", {
+      within(screen.getByTestId("form-section-danger")).getByRole("button", {
         name: "Delete credential",
       }),
     );
@@ -112,9 +117,11 @@ describe("credentials", () => {
       admin: false,
       client: mockClient({
         credentials: {
-          list: jest.fn(async () => [
-            testCredential({ scope: "organization", created_by_id: 99 }),
-          ]),
+          list: jest.fn(() =>
+            Promise.resolve([
+              testCredential({ scope: "organization", created_by_id: 99 }),
+            ]),
+          ),
         },
       }),
     });
@@ -127,18 +134,20 @@ describe("credentials", () => {
 
   it("reconnects OAuth in the browser and disconnects after confirmation", async () => {
     const openURL = jest.spyOn(Linking, "openURL").mockResolvedValue(true);
-    const disconnectOAuth = jest.fn(async () => undefined);
+    const disconnectOAuth = jest.fn(() => Promise.resolve());
     renderSettingsPage(<CredentialPage credentialId="cred-2" />, {
       client: mockClient({
         credentials: {
-          list: jest.fn(async () => [
-            testCredential({
-              id: "cred-2",
-              credential_type: "mcp_oauth",
-              env_var_name: "",
-              oauth_reconnect_required: true,
-            }),
-          ]),
+          list: jest.fn(() =>
+            Promise.resolve([
+              testCredential({
+                id: "cred-2",
+                credential_type: "mcp_oauth",
+                env_var_name: "",
+                oauth_reconnect_required: true,
+              }),
+            ]),
+          ),
           disconnectOAuth,
         },
       }),
@@ -157,22 +166,24 @@ describe("credentials", () => {
   });
 
   it("creates a shared environment credential for an active service", async () => {
-    const create = jest.fn(async () => testCredential({}));
+    const create = jest.fn(() => Promise.resolve(testCredential({})));
     const { navigation } = renderSettingsPage(<NewCredentialPage />, {
       client: mockClient({
         credentials: {
-          list: jest.fn(async () => []),
-          listServices: jest.fn(async () => [
-            testService({}),
-            testService({ id: "svc-off", name: "Old", is_active: false }),
-          ]),
+          list: jest.fn(() => Promise.resolve([])),
+          listServices: jest.fn(() =>
+            Promise.resolve([
+              testService({}),
+              testService({ id: "svc-off", name: "Old", is_active: false }),
+            ]),
+          ),
           create,
         },
       }),
     });
     fireEvent.press(await screen.findByTestId("credential-service"));
-    const choice = navigation.choose.mock.calls[0]![0] as SettingsChoice;
-    expect(choice.groups[0]!.options.map((option) => option.label)).toEqual([
+    const choice = pushedChoice(navigation);
+    expect(choice.groups[0]?.options.map((option) => option.label)).toEqual([
       "GitHub",
     ]);
     act(() => {

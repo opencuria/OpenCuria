@@ -1,15 +1,17 @@
 import React from "react";
 import { Alert } from "react-native";
-import { act, render } from "@testing-library/react-native";
+import { render } from "@testing-library/react-native";
 import type { AuthUser, Organization } from "@opencuria/client/types/account";
 import type { Credential } from "@opencuria/client/types/credentials";
 import type { CredentialService } from "@opencuria/chat-core/plugins";
 import type { OpenCuriaClient } from "@opencuria/client/client";
+import { actAsync } from "../ui/testing.fixtures";
 import { ThemeProvider } from "../ui/theme";
 import { ResourceStore } from "./resources";
 import {
   SettingsEnvironmentContext,
   SettingsNavigationContext,
+  type SettingsChoice,
   type SettingsEnvironment,
   type SettingsNavigation,
 } from "./SettingsContext";
@@ -82,11 +84,11 @@ export function renderSettingsPage(
     offline: false,
     resources: new ResourceStore(),
     workspaces: [],
-    refreshWorkspaces: jest.fn(async () => undefined),
+    refreshWorkspaces: jest.fn(() => Promise.resolve()),
     onCatalogChanged: jest.fn(),
     onOpenWorkspace: jest.fn(),
     selectOrganization: jest.fn(),
-    createOrganization: jest.fn(async () => undefined),
+    createOrganization: jest.fn(() => Promise.resolve()),
     signOut: jest.fn(),
     ...environment,
   };
@@ -102,14 +104,26 @@ export function renderSettingsPage(
   return { ...result, navigation, environment: value };
 }
 
+/** The choice page a settings page pushed `index`-th. */
+export function pushedChoice(
+  navigation: jest.Mocked<SettingsNavigation>,
+  index = 0,
+): SettingsChoice {
+  const choice = navigation.choose.mock.calls[index]?.[0];
+  if (!choice) throw new Error(`No choice page number ${String(index)}.`);
+  return choice;
+}
+
 /** Spies on the next Alert and presses its button `button` on demand. */
 export function confirmAlert(button: string) {
   const alert = jest.spyOn(Alert, "alert");
   return {
     async press() {
-      const buttons = alert.mock.calls.at(-1)![2]!;
-      await act(async () => {
-        buttons.find((entry) => entry.text === button)!.onPress!();
+      const buttons = alert.mock.lastCall?.[2] ?? [];
+      const { onPress } = buttons.find((entry) => entry.text === button) ?? {};
+      if (!onPress) throw new Error(`The last alert has no "${button}".`);
+      await actAsync(() => {
+        onPress();
       });
       alert.mockRestore();
     },

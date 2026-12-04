@@ -36,6 +36,13 @@ export function field(value: unknown, key: string): unknown {
     : undefined;
 }
 
+/** The first item; the test fails when there is none. */
+export function first<T>(items: readonly T[]): T {
+  const [item] = items;
+  if (item === undefined) throw new Error("Expected at least one item.");
+  return item;
+}
+
 /** An element's prop, to narrow or compare in a test. */
 export function prop(element: HostElement, name: string): unknown {
   return field(element.props, name);
@@ -78,6 +85,11 @@ export function expoVideoViews() {
     useVideoPlayer: (source: string) => ({ source }),
     VideoView: (props: ViewProps) => React.createElement(View, props),
   };
+}
+
+/** expo-clipboard: copying always succeeds. */
+export function expoClipboard() {
+  return { setStringAsync: jest.fn(() => Promise.resolve(true)) };
 }
 
 /** react-native-safe-area-context without insets. */
