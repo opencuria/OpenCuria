@@ -27,7 +27,6 @@ import {
 } from '@opencuria/chat-core/desktopSurface'
 import { isTrustedDesktopMessage } from '@/lib/desktopSurfaceRecovery'
 import { desktopPixels, fitDesktopScale } from './desktopScale'
-import { viewerScriptError } from './desktopViewerErrors'
 import { Button } from '@/components/ui/button'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import { registerPointingDesktop } from '@/services/voicePointing'
@@ -65,7 +64,6 @@ const placement = useFixedOverlayPlacement({
 const { style: surfaceStyle, width: viewportWidth, height: viewportHeight } = placement
 const refreshHostBounds = placement.refresh
 let iframeKeydownCleanup: (() => void) | null = null
-let iframeErrorCleanup: (() => void) | null = null
 let iframeConnectionCleanup: (() => void) | null = null
 let disposed = false
 let recoveryPending = false
@@ -121,18 +119,15 @@ async function loadViewerSrc(): Promise<void> {
 function clearIframeListeners(): void {
   iframeKeydownCleanup?.()
   iframeKeydownCleanup = null
-  iframeErrorCleanup?.()
-  iframeErrorCleanup = null
   clipboardReader.cancel()
 }
 
 function bindDesktopIframeListeners(): void {
   clearIframeListeners()
   const iframe = desktopIframeRef.value
-  const win = iframe?.contentWindow
   // Cross-origin viewers report state through postMessage, but do not expose
   // their document or Window event listeners to the parent.
-  if (!iframe || !win || !iframe.contentDocument) return
+  if (!iframe?.contentWindow || !iframe.contentDocument) return
   iframeKeydownCleanup = bindDesktopClipboard(iframe, {
     enabled: () =>
       desktopStore.isConnected &&
@@ -149,14 +144,6 @@ function bindDesktopIframeListeners(): void {
     paste: pasteToVmClipboard,
     copySelectionDuringGesture,
   })
-
-  const onFrameError = (event: ErrorEvent) => {
-    console.error('Desktop viewer script error', viewerScriptError(event))
-  }
-  win.addEventListener('error', onFrameError)
-  iframeErrorCleanup = () => {
-    win.removeEventListener('error', onFrameError)
-  }
 }
 
 // --- KasmVNC status, recovery and page visibility ---
