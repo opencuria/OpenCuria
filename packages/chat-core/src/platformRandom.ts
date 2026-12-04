@@ -1,7 +1,7 @@
 /**
  * Web Crypto randomness where the runtime offers it. Hermes, older Safari and
- * non-secure pages lack parts of it, whatever the DOM types declare, so both
- * helpers report "not available" instead of throwing.
+ * non-secure pages lack parts of it, whatever the DOM types declare, so a
+ * missing or failing part reads as "not available" instead of throwing.
  */
 
 /** The parts of Web Crypto the helpers use; either may be missing. */
@@ -25,7 +25,7 @@ export function platformRandomUuid(): string | undefined {
 }
 
 /** `length` random bytes, or undefined where getRandomValues is missing or throws. */
-export function platformRandomBytes(length: number): Uint8Array | undefined {
+function platformRandomBytes(length: number): Uint8Array | undefined {
   try {
     const bytes = platformCrypto()?.getRandomValues?.(new Uint8Array(length));
     return bytes?.length === length ? bytes : undefined;
