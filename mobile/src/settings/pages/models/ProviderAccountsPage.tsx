@@ -1,34 +1,25 @@
 import React, { useState } from "react";
-import type { ProviderAccountInfo } from "@opencuria/chat-core/providerAccounts";
-import type { NativeFormSection } from "../../../ui/NativeForm.types";
+import type {
+  ProviderAccount,
+  ProviderAccountInfo,
+} from "@opencuria/chat-core/providerAccounts";
+import type {
+  NativeFormRow,
+  NativeFormSection,
+} from "../../../ui/NativeForm.types";
 import { showToast } from "../../../ui/toast";
-import { useResource } from "../../resources";
 import { errorMessage } from "../../../state/errors";
 import { route } from "../../routes";
 import { loadFailure, refreshError } from "../../sections";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
-import { PROVIDER_ACCOUNTS } from "./catalog";
+import { useProviderAccounts } from "./resources";
 
-/**
- * The accounts of one provider: tap a connected account to use it for new
- * responses, edit your own (admins also shared ones), or add another.
- */
-export function ProviderAccountsPage({
-  provider,
-}: {
-  provider: ProviderAccountInfo;
-}): React.JSX.Element {
-  const { client, resources, onCatalogChanged } = useSettings();
-  const navigation = useSettingsNavigation();
-  const accounts = useResource(resources, PROVIDER_ACCOUNTS, () =>
-    client.providerAccounts.list(),
-  );
+/** Makes an account (or none) the one new responses use. */
+function useSelectAccount(provider: ProviderAccountInfo) {
+  const { client, onCatalogChanged } = useSettings();
+  const accounts = useProviderAccounts();
   const [busy, setBusy] = useState<string | null>(null);
-  const own = (accounts.data ?? []).filter(
-    (account) => account.provider === provider.id,
-  );
-
   const select = async (accountId: string | null) => {
     setBusy(accountId ?? "none");
     try {
@@ -45,42 +36,75 @@ export function ProviderAccountsPage({
       setBusy(null);
     }
   };
+  return { busy, select };
+}
 
+function accountRow(
+  account: ProviderAccount,
+  view: {
+    busy: string | null;
+    select: (accountId: string) => void;
+    edit: (account: ProviderAccount) => void;
+  },
+): NativeFormRow {
+  return {
+    kind: "item",
+    id: `account-${account.id}`,
+    testID: `account-${account.id}`,
+    title: account.label,
+    subtitle: [
+      account.scope === "organization" ? "Organization shared" : "Personal",
+      account.connected ? "" : "Not connected",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    subtitleTone: account.connected ? "muted" : "warning",
+    selected: account.is_active,
+    busy: view.busy === account.id,
+    disabled: Boolean(view.busy),
+    onPress:
+      account.connected && !account.is_active
+        ? () => {
+            view.select(account.id);
+          }
+        : undefined,
+    onInfo: account.can_manage
+      ? () => {
+          view.edit(account);
+        }
+      : undefined,
+    infoLabel: `Edit ${account.label}`,
+  };
+}
+
+/**
+ * The accounts of one provider: tap a connected account to use it for new
+ * responses, edit your own (admins also shared ones), or add another.
+ */
+export function ProviderAccountsPage({
+  provider,
+}: {
+  provider: ProviderAccountInfo;
+}): React.JSX.Element {
+  const navigation = useSettingsNavigation();
+  const accounts = useProviderAccounts();
+  const { busy, select } = useSelectAccount(provider);
+  const own = (accounts.data ?? []).filter(
+    (account) => account.provider === provider.id,
+  );
+  const view = {
+    busy,
+    select: (accountId: string) => void select(accountId),
+    edit: (account: ProviderAccount) => {
+      navigation.push(route("provider-account", provider.id, account.id));
+    },
+  };
   const sections: NativeFormSection[] = own.length
     ? [
         {
           id: "accounts",
           footer: "New responses use the selected account.",
-          rows: own.map((account) => ({
-            kind: "item" as const,
-            id: `account-${account.id}`,
-            testID: `account-${account.id}`,
-            title: account.label,
-            subtitle: [
-              account.scope === "organization"
-                ? "Organization shared"
-                : "Personal",
-              account.connected ? "" : "Not connected",
-            ]
-              .filter(Boolean)
-              .join(" · "),
-            subtitleTone: account.connected ? "muted" : "warning",
-            selected: account.is_active,
-            busy: busy === account.id,
-            disabled: Boolean(busy),
-            onPress:
-              account.connected && !account.is_active
-                ? () => void select(account.id)
-                : undefined,
-            onInfo: account.can_manage
-              ? () => {
-                  navigation.push(
-                    route("provider-account", provider.id, account.id),
-                  );
-                }
-              : undefined,
-            infoLabel: `Edit ${account.label}`,
-          })),
+          rows: own.map((account) => accountRow(account, view)),
         },
         {
           id: "none",

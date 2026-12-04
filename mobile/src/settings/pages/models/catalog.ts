@@ -4,56 +4,8 @@ import {
   resolveCatalogModel,
   type ProviderModel,
 } from "@opencuria/chat-core/harnessModels";
-import { ApiRequestError } from "@opencuria/client/api";
-import type { OpenCuriaClient } from "@opencuria/client/client";
-import type { ProviderConfig } from "@opencuria/client/types/harness";
 import type { NativeFormOptionGroup } from "../../../ui/NativeForm.types";
 import type { SettingsChoice } from "../../SettingsContext";
-
-/** Resource keys shared by the model pages. */
-export const NATIVE_MODELS = "models:native";
-export const ENGINE_MODELS = "models:engines";
-export const PROVIDER_ACCOUNTS = "provider-accounts";
-export const PROVIDER_CONFIG = "provider-config";
-
-/** The native catalog; an unavailable catalog is empty, not an error. */
-export function loadNativeModels(
-  client: OpenCuriaClient,
-): Promise<ProviderModel[]> {
-  return client.harness.listEngineModels("native").catch(() => []);
-}
-
-/** Claude and Codex catalogs, only counted on the provider rows. */
-export async function loadEngineModels(
-  client: OpenCuriaClient,
-): Promise<ProviderModel[][]> {
-  return Promise.all(
-    ["claude", "codex"].map((engine) =>
-      client.harness.listEngineModels(engine).catch(() => []),
-    ),
-  );
-}
-
-/** Organization defaults; a server without stored defaults has none. */
-export async function loadProviderConfig(
-  client: OpenCuriaClient,
-): Promise<ProviderConfig> {
-  try {
-    return await client.harness.getDefaultConfig();
-  } catch (error) {
-    if (
-      (error instanceof ApiRequestError && error.status === 404) ||
-      (error instanceof Error && /not found/i.test(error.message))
-    )
-      return {
-        small_model: "",
-        small_effort: "",
-        speech_model: "",
-        voice_cleanup_model: "",
-      };
-    throw error;
-  }
-}
 
 /** The catalog name of a model, its raw id, or `empty` when none is set. */
 export function modelLabel(
