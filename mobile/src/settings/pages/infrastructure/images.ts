@@ -130,7 +130,7 @@ export function capturedImageSubtitle(image: CapturedImage): string {
       ? `v${String(image.latest_version)}`
       : "No ready version",
     count(image.versions.length, "version"),
-    formatStorageBytes(image.total_size_bytes ?? null),
+    formatStorageBytes(image.total_size_bytes),
     image.workspace_count
       ? `used by ${count(image.workspace_count, "workspace")}`
       : "",

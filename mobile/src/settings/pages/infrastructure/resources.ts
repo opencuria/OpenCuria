@@ -1,5 +1,6 @@
 /** Server data shared by the image and runner pages. */
 import { visibleImageDefinitions } from "@opencuria/chat-core/imageDefinitionLifecycle";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { RunnerSystemMetrics } from "@opencuria/client/types/runners";
 import { useResource, type ResourceStore } from "../../resources";
 import { useSettings } from "../../SettingsContext";
@@ -23,6 +24,11 @@ export function useImageDefinitions() {
     visibleImageDefinitions(await client.images.listDefinitions()),
   );
 }
+
+/** A runner build as listed for its definition, with its versions. */
+export type ListedBuild = Awaited<
+  ReturnType<OpenCuriaClient["images"]["listRunnerBuilds"]>
+>[number];
 
 /** The builds of one definition on every runner. */
 export function useRunnerBuilds(definitionId: string) {
