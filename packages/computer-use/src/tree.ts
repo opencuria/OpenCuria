@@ -1,14 +1,19 @@
 /** Accessibility tree queries and element results. */
 
 export type Vec2 = [number, number];
-export type Pattern = string | RegExp;
+type Pattern = string | RegExp;
+/**
+ * A text field of a query. Agent code passes fields unchecked: numbers,
+ * booleans and null match as their text, so `{ name: 5 }` finds "Button 5".
+ */
+export type TextPattern = Pattern | number | boolean | null;
 interface QueryObject {
   role?: Pattern;
-  name?: Pattern;
-  text?: Pattern;
-  value?: Pattern;
-  description?: Pattern;
-  context?: Pattern;
+  name?: TextPattern;
+  text?: TextPattern;
+  value?: TextPattern;
+  description?: TextPattern;
+  context?: TextPattern;
   states?: string[];
   id?: number;
   within?: Target;
@@ -149,8 +154,9 @@ export function describe(value: unknown): string {
   return String(value);
 }
 
+/** A RegExp tests the text; anything else matches as a case-insensitive substring. */
 export function textMatches(
-  pattern: Pattern | undefined,
+  pattern: TextPattern | undefined,
   value: string,
 ): boolean {
   if (pattern === undefined) return true;
@@ -158,7 +164,7 @@ export function textMatches(
     pattern.lastIndex = 0;
     return pattern.test(value);
   }
-  return value.toLowerCase().includes(pattern.toLowerCase());
+  return value.toLowerCase().includes(String(pattern).toLowerCase());
 }
 
 function compactRole(value: string): string {
@@ -202,13 +208,17 @@ function fieldsMatch(node: Node, query: QueryObject): boolean {
   );
 }
 
-/** Every listed state is set; `!state` requires it to be unset. */
-function statesMatch(node: Node, states: readonly string[]): boolean {
-  return states.every((state) => {
+/**
+ * Every listed state is set; `!state` requires it to be unset. Agent code
+ * passes the field unchecked, so any iterable lists states.
+ */
+function statesMatch(node: Node, query: QueryObject): boolean {
+  for (const state of query.states ?? []) {
     const negated = state.startsWith("!");
     const name = (negated ? state.slice(1) : state).toLowerCase();
-    return node.states.includes(name) !== negated;
-  });
+    if (node.states.includes(name) === negated) return false;
+  }
+  return true;
 }
 
 export function nodeMatches(node: Node, query: Query): boolean {
@@ -218,7 +228,7 @@ export function nodeMatches(node: Node, query: Query): boolean {
   return (
     roleMatches(query.role, node) &&
     fieldsMatch(node, query) &&
-    statesMatch(node, query.states ?? [])
+    statesMatch(node, query)
   );
 }
 

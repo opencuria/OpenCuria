@@ -22,7 +22,7 @@ import {
   type Vec2,
 } from "./tree.js";
 import { baseline, diff, limit, render, type Baseline } from "./treeText.js";
-import { windowLine, type WindowInfo } from "./windowMatching.js";
+import { windowIdOf, windowLine, type WindowInfo } from "./windowMatching.js";
 import type { ResolveWindow } from "./windows.js";
 
 /** Native I/O and window lookup that an app handle works with. */
@@ -139,12 +139,7 @@ export class AppSession {
     public window: WindowInfo,
     private binding: NativeReply,
   ) {
-    this.byQuery = !(
-      typeof target === "object" &&
-      target !== null &&
-      !(target instanceof RegExp) &&
-      "windowId" in target
-    );
+    this.byQuery = windowIdOf(target) === undefined;
   }
 
   /** Bind the window that `target` names. */

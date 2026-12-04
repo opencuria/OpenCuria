@@ -87,8 +87,13 @@ async function imageInput(
   value: unknown,
 ): Promise<{ bytes: unknown; mimeType: string | undefined }> {
   const { bytes, mimeType } =
-    isRecord(value) && "bytes" in value
-      ? { bytes: value["bytes"], mimeType: declaredType(value["mimeType"]) }
+    typeof value === "object" && value !== null && "bytes" in value
+      ? {
+          bytes: value.bytes,
+          mimeType: declaredType(
+            "mimeType" in value ? value.mimeType : undefined,
+          ),
+        }
       : { bytes: value, mimeType: undefined };
   if (typeof bytes !== "string") return { bytes, mimeType };
   if (bytes.startsWith("file:"))

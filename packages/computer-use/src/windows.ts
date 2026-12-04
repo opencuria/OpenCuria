@@ -2,11 +2,12 @@
 
 import { setTimeout as sleep } from "node:timers/promises";
 import { installedAppWindow, launchableName, type Desktop } from "./launch.js";
-import { isRecord, type Native, type Write } from "./protocol.js";
+import type { Native, Write } from "./protocol.js";
 import { windowsOf } from "./replies.js";
 import { describe } from "./tree.js";
 import {
   matchingWindows,
+  windowIdOf,
   windowLine,
   type WindowInfo,
   type WindowQuery,
@@ -25,13 +26,6 @@ function isWindowQuery(target: unknown): target is WindowQuery {
     target instanceof RegExp ||
     (typeof target === "object" && target !== null)
   );
-}
-
-/** The `windowId` a target names, or undefined when it is a query. */
-function windowIdOf(target: unknown): { windowId: unknown } | undefined {
-  return isRecord(target) && "windowId" in target
-    ? { windowId: target["windowId"] }
-    : undefined;
 }
 
 export function createWindows(

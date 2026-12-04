@@ -137,6 +137,20 @@ export function definedEnvironment(values) {
 }
 
 /**
+ * Call an API method by name with unchecked arguments, as agent code may.
+ * @param {object} target
+ * @param {string} method
+ * @param {unknown[]} args
+ * @returns {Promise<unknown>}
+ */
+export async function callMethod(target, method, args) {
+  /** @type {unknown} */
+  const fn = Reflect.get(target, method);
+  if (typeof fn !== "function") throw new Error(`${method} is not a method`);
+  return await Reflect.apply(fn, target, args);
+}
+
+/**
  * The agent API (src/api.ts) bundled for Node, as the worker loads it.
  * @returns {Promise<typeof import("../src/api.js").createCua>}
  */

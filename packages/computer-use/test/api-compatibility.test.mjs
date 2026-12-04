@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { loadCreateCua } from "./support.mjs";
+import { callMethod, loadCreateCua } from "./support.mjs";
 
 const root =
   process.env["CUA_REFERENCE_ROOT"] ?? "/usr/lib/chatgpt/resources/cua_node";
@@ -19,20 +19,6 @@ const normalize = (value) =>
           Object.entries(value).map(([key, item]) => [key, normalize(item)]),
         )
       : value;
-
-/**
- * Call an API method by name, as agent code may.
- * @param {object} app
- * @param {string} method
- * @param {unknown[]} args
- * @returns {Promise<unknown>}
- */
-async function callMethod(app, method, args) {
-  /** @type {unknown} */
-  const fn = Reflect.get(app, method);
-  if (typeof fn !== "function") throw new Error(`${method} is not a method`);
-  return await Reflect.apply(fn, app, args);
-}
 
 test(
   "same native app inputs produce the reference observations, return values and validation errors",

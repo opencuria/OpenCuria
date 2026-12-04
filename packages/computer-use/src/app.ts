@@ -86,7 +86,7 @@ function observationMethods(session: AppSession) {
         throw new Error("timeoutMs must be a non-negative number.");
       return await session.waitFor(query, {
         timeout,
-        gone: options.gone === true,
+        gone: Boolean(options.gone),
         emit: options.emit !== false,
       });
     },

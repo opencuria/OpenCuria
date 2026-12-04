@@ -1,6 +1,6 @@
 /** Desktop windows and installed apps: their shapes, query matching and lines. */
 
-import { textMatches, type Pattern } from "./tree.js";
+import { textMatches, type TextPattern } from "./tree.js";
 
 export interface WindowInfo {
   id: number;
@@ -13,8 +13,8 @@ export interface WindowInfo {
 }
 interface WindowQueryObject {
   windowId?: number;
-  app?: Pattern;
-  title?: Pattern;
+  app?: TextPattern;
+  title?: TextPattern;
   type?: string;
   modal?: boolean;
 }
@@ -34,6 +34,19 @@ const POPUP_WINDOWS = new Set([
   "notification",
   "dnd",
 ]);
+
+/**
+ * The `windowId` a getApp target names, or undefined when the target is a
+ * query: any object but a RegExp that has the key names a window.
+ */
+export function windowIdOf(target: unknown): { windowId: unknown } | undefined {
+  return typeof target === "object" &&
+    target !== null &&
+    !(target instanceof RegExp) &&
+    "windowId" in target
+    ? { windowId: target.windowId }
+    : undefined;
+}
 
 function unsetOrEqual<T>(wanted: T | undefined, actual: T): boolean {
   return wanted === undefined || wanted === actual;

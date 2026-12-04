@@ -148,9 +148,11 @@ export function createCua(
         await native("launch_app", input);
       },
     },
-    rewriteDocumentation: () => {
-      documentation.rewrite();
-      return Promise.resolve();
-    },
+    // An async method: a failed write rejects the call instead of throwing.
+    rewriteDocumentation: () =>
+      new Promise<void>((resolve) => {
+        documentation.rewrite();
+        resolve();
+      }),
   };
 }
