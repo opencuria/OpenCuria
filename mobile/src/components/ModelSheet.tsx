@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import {
   formatContextLength,
@@ -75,122 +75,116 @@ export interface ModelSheetProps {
 }
 
 /**
- * One sheet for the composer's agent, model and reasoning effort: mode and
- * engine on top, recent models in the middle and the effort pinned below, so
- * every choice is visible without scrolling. The full catalog opens as a
- * search in place.
+ * The full-catalog search of the sheet; it closes (and its query clears)
+ * when the sheet does.
  */
-export function ModelSheet({
-  visible,
-  onClose,
-  models,
-  recentModelIds,
-  model,
-  effort,
-  engines,
-  engine,
-  mode,
-  unavailableMessage,
-  onUnavailablePress,
-  onModelChange,
-  onEffortChange,
-  onAgentChange,
-}: ModelSheetProps): React.JSX.Element {
-  const { theme } = useTheme();
+function useModelSearch(visible: boolean) {
   const [showAll, setShowAll] = useState(false);
   const [query, setQuery] = useState("");
-  useEffect(() => {
-    if (visible) return;
-    setShowAll(false);
-    setQuery("");
-  }, [visible]);
-
-  const selected = resolveCatalogModel(models, model);
-  const quick = useMemo(
-    () => quickModels(models, recentModelIds, model),
-    [models, recentModelIds, model],
-  );
-  const hasRecent = useMemo(
-    () => recentModelIds.some((id) => models.some((item) => item.id === id)),
-    [models, recentModelIds],
-  );
-  const term = query.trim().toLowerCase();
-  const matching = useMemo(
-    () =>
-      term
-        ? models.filter((item) =>
-            [item.name, item.id, providerDisplayName(item.provider)]
-              .join(" ")
-              .toLowerCase()
-              .includes(term),
-          )
-        : models,
-    [models, term],
-  );
+  const [shown, setShown] = useState(visible);
+  if (shown !== visible) {
+    setShown(visible);
+    if (!visible) {
+      setShowAll(false);
+      setQuery("");
+    }
+  }
   const closeSearch = () => {
     setShowAll(false);
     setQuery("");
   };
-  const modelRow = (item: ProviderModel) => ({
-    id: `model-${item.id}`,
-    title: item.name,
-    subtitle: modelDetail(item),
-    selected: item.id === model,
-    onPress: () => {
-      onModelChange(item.id);
-      closeSearch();
-    },
-  });
+  return { showAll, setShowAll, query, setQuery, closeSearch };
+}
 
-  if (showAll)
-    return (
-      <NativeSheet
-        visible={visible}
-        onClose={onClose}
-        keyboard
-        testID="model-sheet"
-      >
-        <View style={styles.search}>
-          <NativeTextField
-            label="Search models"
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Search models"
-          />
-        </View>
-        <NativeList
-          sections={[
-            {
-              id: "back",
-              rows: [
-                {
-                  id: "recent-models",
-                  title: "Recent models",
-                  symbol: "chevron.left",
-                  onPress: closeSearch,
-                },
-              ],
-            },
-            {
-              id: "all-models",
-              title: "All models",
-              rows: matching.length
-                ? matching.map(modelRow)
-                : [
-                    {
-                      id: "no-models-found",
-                      title: "No results",
-                      subtitle: `Nothing matches “${query.trim()}”.`,
-                    },
-                  ],
-            },
-          ]}
+function matchingModels(models: ProviderModel[], term: string) {
+  if (!term) return models;
+  return models.filter((item) =>
+    [item.name, item.id, providerDisplayName(item.provider)]
+      .join(" ")
+      .toLowerCase()
+      .includes(term),
+  );
+}
+
+type ModelRow = (item: ProviderModel) => NativeListSection["rows"][number];
+
+/** The whole catalog with a search field and a way back to the recents. */
+function ModelSearch({
+  visible,
+  onClose,
+  models,
+  search,
+  modelRow,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  models: ProviderModel[];
+  search: ReturnType<typeof useModelSearch>;
+  modelRow: ModelRow;
+}): React.JSX.Element {
+  const { query, setQuery, closeSearch } = search;
+  const term = query.trim().toLowerCase();
+  const matching = useMemo(() => matchingModels(models, term), [models, term]);
+  return (
+    <NativeSheet
+      visible={visible}
+      onClose={onClose}
+      keyboard
+      testID="model-sheet"
+    >
+      <View style={styles.search}>
+        <NativeTextField
+          label="Search models"
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Search models"
         />
-      </NativeSheet>
-    );
+      </View>
+      <NativeList
+        sections={[
+          {
+            id: "back",
+            rows: [
+              {
+                id: "recent-models",
+                title: "Recent models",
+                symbol: "chevron.left",
+                onPress: closeSearch,
+              },
+            ],
+          },
+          {
+            id: "all-models",
+            title: "All models",
+            rows: matching.length
+              ? matching.map(modelRow)
+              : [
+                  {
+                    id: "no-models-found",
+                    title: "No results",
+                    subtitle: `Nothing matches “${query.trim()}”.`,
+                  },
+                ],
+          },
+        ]}
+      />
+    </NativeSheet>
+  );
+}
 
+/** Mode and engine, each shown only when there is a choice. */
+function AgentPickers({
+  engines,
+  engine,
+  mode,
+  onAgentChange,
+}: Pick<
+  ModelSheetProps,
+  "engines" | "engine" | "mode" | "onAgentChange"
+>): React.JSX.Element | null {
   const current = engines.find((item) => item.id === engine);
   const modes = current?.modes ?? [];
+  if (modes.length <= 1 && engines.length <= 1) return null;
   const selectEngine = (id: string) => {
     const next = engines.find((item) => item.id === id);
     if (!next || next.disabled || next.id === engine) return;
@@ -199,109 +193,183 @@ export function ModelSheet({
       next.modes.includes(mode) ? mode : (next.modes[0] ?? mode),
     );
   };
-  const modelSection: NativeListSection = models.length
-    ? {
-        id: "model",
-        title: hasRecent ? "Recent" : "Models",
-        rows: [
-          ...quick.map(modelRow),
-          ...(models.length > quick.length
-            ? [
-                {
-                  id: "show-all-models",
-                  title: "All models",
-                  subtitle: `${String(models.length)} available`,
-                  symbol: "magnifyingglass" as const,
-                  onPress: () => {
-                    setShowAll(true);
-                  },
-                },
-              ]
-            : []),
-        ],
-      }
-    : {
-        id: "model",
-        rows: [
-          {
-            id: "models-unavailable",
-            title: unavailableMessage ?? "No models available",
-            ...(onUnavailablePress
-              ? { symbol: "gearshape" as const, onPress: onUnavailablePress }
-              : {}),
-          },
-        ],
-      };
-  const efforts = selected?.reasoning_efforts ?? [];
-
+  const name = current?.name ?? engine;
   return (
-    <NativeSheet visible={visible} onClose={onClose} testID="model-sheet">
-      {modes.length > 1 || engines.length > 1 ? (
-        <View style={styles.agent}>
-          {modes.length > 1 ? (
-            <View style={styles.modes}>
-              <NativeSegmentedPicker
-                label="Mode"
-                value={mode}
-                options={modes.map((value) => ({
-                  value,
-                  label: MODE_LABELS[value],
-                }))}
-                onChange={(value) => {
-                  onAgentChange(engine, value as HarnessSessionMode);
-                }}
-                testID="model-sheet-mode"
-              />
-            </View>
-          ) : null}
-          {engines.length > 1 ? (
-            <PickerPill
-              value={current?.name ?? engine}
-              accessibilityLabel={`Engine: ${current?.name ?? engine}`}
-              menu={{
-                title: "Engine",
-                actions: engines.map((item) => ({
-                  id: item.id,
-                  title: item.name,
-                  ...(item.note === undefined ? {} : { subtitle: item.note }),
-                  ...(item.disabled === undefined
-                    ? {}
-                    : { disabled: item.disabled }),
-                  selected: item.id === engine,
-                })),
-                onSelect: selectEngine,
-              }}
-              testID="model-sheet-engine"
-            />
-          ) : null}
-        </View>
-      ) : null}
-      <NativeList plain sections={[modelSection]} />
-      {efforts.length ? (
-        <View style={[styles.effort, { borderTopColor: theme.border }]}>
-          <View style={styles.effortHeader}>
-            <Text style={[styles.effortTitle, { color: theme.text }]}>
-              Effort
-            </Text>
-            {effort ? (
-              <Text style={[styles.effortValue, { color: theme.mutedText }]}>
-                {formatEffort(effort)}
-              </Text>
-            ) : null}
-          </View>
+    <View style={styles.agent}>
+      {modes.length > 1 ? (
+        <View style={styles.modes}>
           <NativeSegmentedPicker
-            label="Effort"
-            value={effort}
-            options={efforts.map((value) => ({
+            label="Mode"
+            value={mode}
+            options={modes.map((value) => ({
               value,
-              label: formatEffortShort(value),
-              accessibilityLabel: formatEffort(value),
+              label: MODE_LABELS[value],
             }))}
-            onChange={onEffortChange}
-            testID="model-sheet-effort"
+            onChange={(value) => {
+              onAgentChange(engine, value as HarnessSessionMode);
+            }}
+            testID="model-sheet-mode"
           />
         </View>
       ) : null}
+      {engines.length > 1 ? (
+        <PickerPill
+          value={name}
+          accessibilityLabel={`Engine: ${name}`}
+          menu={{
+            title: "Engine",
+            actions: engines.map((item) => ({
+              id: item.id,
+              title: item.name,
+              ...(item.note === undefined ? {} : { subtitle: item.note }),
+              ...(item.disabled === undefined
+                ? {}
+                : { disabled: item.disabled }),
+              selected: item.id === engine,
+            })),
+            onSelect: selectEngine,
+          }}
+          testID="model-sheet-engine"
+        />
+      ) : null}
+    </View>
+  );
+}
+
+/** The selected model's reasoning efforts, pinned below the list. */
+function EffortPicker({
+  efforts,
+  effort,
+  onEffortChange,
+}: {
+  efforts: string[];
+  effort: string;
+  onEffortChange: (effort: string) => void;
+}): React.JSX.Element | null {
+  const { theme } = useTheme();
+  if (!efforts.length) return null;
+  return (
+    <View style={[styles.effort, { borderTopColor: theme.border }]}>
+      <View style={styles.effortHeader}>
+        <Text style={[styles.effortTitle, { color: theme.text }]}>Effort</Text>
+        {effort ? (
+          <Text style={[styles.effortValue, { color: theme.mutedText }]}>
+            {formatEffort(effort)}
+          </Text>
+        ) : null}
+      </View>
+      <NativeSegmentedPicker
+        label="Effort"
+        value={effort}
+        options={efforts.map((value) => ({
+          value,
+          label: formatEffortShort(value),
+          accessibilityLabel: formatEffort(value),
+        }))}
+        onChange={onEffortChange}
+        testID="model-sheet-effort"
+      />
+    </View>
+  );
+}
+
+/** Recent models and All models, or why there are none. */
+function modelSection(
+  props: Pick<
+    ModelSheetProps,
+    | "models"
+    | "recentModelIds"
+    | "model"
+    | "unavailableMessage"
+    | "onUnavailablePress"
+  >,
+  modelRow: ModelRow,
+  showAll: () => void,
+): NativeListSection {
+  const { models, recentModelIds, model } = props;
+  if (!models.length)
+    return {
+      id: "model",
+      rows: [
+        {
+          id: "models-unavailable",
+          title: props.unavailableMessage ?? "No models available",
+          ...(props.onUnavailablePress
+            ? {
+                symbol: "gearshape" as const,
+                onPress: props.onUnavailablePress,
+              }
+            : {}),
+        },
+      ],
+    };
+  const quick = quickModels(models, recentModelIds, model);
+  const hasRecent = recentModelIds.some((id) =>
+    models.some((item) => item.id === id),
+  );
+  const more =
+    models.length > quick.length
+      ? [
+          {
+            id: "show-all-models",
+            title: "All models",
+            subtitle: `${String(models.length)} available`,
+            symbol: "magnifyingglass" as const,
+            onPress: showAll,
+          },
+        ]
+      : [];
+  return {
+    id: "model",
+    title: hasRecent ? "Recent" : "Models",
+    rows: [...quick.map(modelRow), ...more],
+  };
+}
+
+/**
+ * One sheet for the composer's agent, model and reasoning effort: mode and
+ * engine on top, recent models in the middle and the effort pinned below, so
+ * every choice is visible without scrolling. The full catalog opens as a
+ * search in place.
+ */
+export function ModelSheet(props: ModelSheetProps): React.JSX.Element {
+  const { visible, onClose, models, model, onModelChange } = props;
+  const search = useModelSearch(visible);
+  const modelRow: ModelRow = (item) => ({
+    id: `model-${item.id}`,
+    title: item.name,
+    subtitle: modelDetail(item),
+    selected: item.id === model,
+    onPress: () => {
+      onModelChange(item.id);
+      search.closeSearch();
+    },
+  });
+
+  if (search.showAll)
+    return (
+      <ModelSearch
+        visible={visible}
+        onClose={onClose}
+        models={models}
+        search={search}
+        modelRow={modelRow}
+      />
+    );
+
+  const section = modelSection(props, modelRow, () => {
+    search.setShowAll(true);
+  });
+  const selected = resolveCatalogModel(models, model);
+  return (
+    <NativeSheet visible={visible} onClose={onClose} testID="model-sheet">
+      <AgentPickers {...props} />
+      <NativeList plain sections={[section]} />
+      <EffortPicker
+        efforts={selected?.reasoning_efforts ?? []}
+        effort={props.effort}
+        onEffortChange={props.onEffortChange}
+      />
     </NativeSheet>
   );
 }
@@ -323,7 +391,10 @@ function quickModels(
   }
   if (byId.has(selectedId) && !ids.includes(selectedId))
     ids.splice(0, ids.length, selectedId, ...ids.slice(0, -1));
-  return ids.map((id) => byId.get(id)!);
+  return ids.flatMap((id) => {
+    const item = byId.get(id);
+    return item ? [item] : [];
+  });
 }
 
 function modelDetail(item: ProviderModel): string {

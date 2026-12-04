@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -22,6 +22,7 @@ import {
   extractInboxConversations,
   groupConversationsByWorkspace,
   WORKSPACE_CONVERSATION_PAGE_SIZE,
+  type WorkspaceConversationGroup,
 } from "@opencuria/chat-core/conversationGroups";
 import { groupSavedConversations } from "../offline/savedChats";
 import { OpenCuriaMark } from "../ui/OpenCuriaMark";
@@ -33,7 +34,12 @@ import {
   SidebarSearchField,
 } from "../ui/SidebarControls";
 import { useTheme } from "../ui/theme";
-
+import {
+  conversationMatcher,
+  matchingGroups,
+  useSidebarState,
+  visibleCount,
+} from "./sidebarState";
 import {
   ConversationRow,
   HeaderAction,
@@ -84,81 +90,244 @@ export interface WorkspaceSidebarProps {
   onDismissError?: (() => void) | undefined;
 }
 
-/**
- * Sidebar in the style of the Claude app: brand and search on top, compact
- * icon rows, chats grouped by workspace as in the webapp, and floating account
- * and New chat controls. Long-press a chat for its native context menu.
- */
-export function WorkspaceSidebar({
+type Group = WorkspaceConversationGroup<Workspace>;
+type Sidebar = ReturnType<typeof useSidebarState>;
+
+/** The brand and the search button, or the search field while searching. */
+function SidebarHeader({
+  sidebar,
+  closeSearch,
+}: {
+  sidebar: Sidebar;
+  closeSearch: () => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+      {sidebar.searching ? (
+        <SidebarSearchField
+          value={sidebar.search}
+          onChange={sidebar.setSearch}
+          onCancel={closeSearch}
+          placeholder="Search chats"
+          accessibilityLabel="Search workspaces and conversations"
+          testID="sidebar-search-field"
+        />
+      ) : (
+        <>
+          <View style={styles.brand} accessibilityRole="header">
+            <OpenCuriaMark size={30} />
+            <Text style={[styles.brandText, { color: theme.text }]}>
+              OpenCuria
+            </Text>
+          </View>
+          <SidebarIconButton
+            symbol="magnifyingglass"
+            label="Search chats"
+            onPress={() => {
+              sidebar.setSearching(true);
+            }}
+            testID="sidebar-search"
+          />
+        </>
+      )}
+    </View>
+  );
+}
+
+function scheduledLabel(tasks: WorkspaceSidebarProps["scheduledTasks"]) {
+  return [
+    "Scheduled tasks",
+    tasks?.count ? String(tasks.count) : "",
+    tasks?.running ? "Running" : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+/** Workspaces, Scheduled tasks and Apps, each where the host offers it. */
+function ShortcutRows({
   workspaces,
-  conversations,
-  activeWorkspaceId,
-  activeSessionId,
-  scopeKey,
-  canCreate,
-  offline = false,
-  onCreate,
-  onWorkspace,
-  onConversation,
-  onConversationAction,
   onAllWorkspaces,
   scheduledTasks,
   onScheduledTasks,
   pendingApps,
   onApps,
-  onMarkAllRead,
+}: Pick<
+  WorkspaceSidebarProps,
+  | "workspaces"
+  | "onAllWorkspaces"
+  | "scheduledTasks"
+  | "onScheduledTasks"
+  | "pendingApps"
+  | "onApps"
+>): React.JSX.Element {
+  const { theme } = useTheme();
+  const count = String(countableWorkspaces(workspaces).length);
+  return (
+    <>
+      {onAllWorkspaces ? (
+        <SidebarRow
+          title="Workspaces"
+          icon={<Layers size={20} color={theme.text} />}
+          meta={count}
+          accessibilityLabel={`All workspaces, ${count}`}
+          onPress={onAllWorkspaces}
+          testID="all-workspaces"
+        />
+      ) : null}
+      {onScheduledTasks ? (
+        <SidebarRow
+          title="Scheduled tasks"
+          icon={
+            scheduledTasks?.running ? (
+              <ActivityIndicator size="small" color={theme.mutedText} />
+            ) : (
+              <CalendarClock size={20} color={theme.text} />
+            )
+          }
+          meta={
+            scheduledTasks?.count ? String(scheduledTasks.count) : undefined
+          }
+          accessibilityLabel={scheduledLabel(scheduledTasks)}
+          onPress={onScheduledTasks}
+          testID="scheduled-tasks"
+        />
+      ) : null}
+      {onApps ? (
+        <SidebarRow
+          title="Apps"
+          icon={<LayoutGrid size={20} color={theme.text} />}
+          meta={pendingApps ? String(pendingApps) : undefined}
+          accessibilityLabel={
+            pendingApps
+              ? `Apps, ${String(pendingApps)} to install or update`
+              : "Apps"
+          }
+          onPress={onApps}
+          testID="apps"
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** One workspace: its header and, unless collapsed, a page of its chats. */
+function WorkspaceGroup({
+  group,
+  rows,
+  sidebar,
+  active,
+  offline,
+  onWorkspace,
+  renderRow,
+}: {
+  group: Group;
+  rows: HarnessConversation[];
+  sidebar: Sidebar;
+  active: boolean;
+  offline: boolean;
+  onWorkspace: (workspace: Workspace) => void;
+  renderRow: (row: HarnessConversation) => React.JSX.Element;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const expanded = !sidebar.collapsed[group.workspaceId];
+  const count = visibleCount(sidebar.visibleCounts, group.workspaceId);
+  const next = Math.min(WORKSPACE_CONVERSATION_PAGE_SIZE, rows.length - count);
+  return (
+    <View testID={`section-${group.workspaceId}`}>
+      <WorkspaceHeader
+        group={group}
+        expanded={expanded}
+        offline={offline}
+        active={active}
+        onToggle={() => {
+          sidebar.toggle(group.workspaceId, expanded);
+        }}
+        onCreate={() => {
+          if (group.workspace) onWorkspace(group.workspace);
+        }}
+      />
+      {expanded ? (
+        <>
+          {rows.slice(0, count).map(renderRow)}
+          {!rows.length ? (
+            <Text style={[styles.empty, { color: theme.subtleText }]}>
+              No chats yet
+            </Text>
+          ) : null}
+          {next > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Show ${String(next)} more ${next === 1 ? "chat" : "chats"} in ${group.name}`}
+              onPress={() => {
+                sidebar.showMore(group.workspaceId);
+              }}
+              style={({ pressed }) => [
+                styles.more,
+                pressed && { opacity: 0.5 },
+              ]}
+            >
+              <Text style={[styles.moreText, { color: theme.mutedText }]}>
+                Show {next} more
+              </Text>
+            </Pressable>
+          ) : null}
+        </>
+      ) : null}
+    </View>
+  );
+}
+
+/** Settings and New chat, floating above the end of the list. */
+function SidebarFooter({
   profileTitle,
   profileInitials,
   onProfile,
-  error,
-  onDismissError,
-}: WorkspaceSidebarProps): React.JSX.Element {
+  onCreate,
+  canCreate,
+}: Pick<
+  WorkspaceSidebarProps,
+  "profileTitle" | "profileInitials" | "onProfile" | "onCreate" | "canCreate"
+>): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const [searching, setSearching] = useState(false);
-  const [search, setSearch] = useState("");
-  const [visibleCounts, setVisibleCounts] = useState<Record<string, number>>(
-    {},
+  return (
+    <View
+      pointerEvents="box-none"
+      style={[
+        styles.footer,
+        {
+          paddingBottom: Math.max(insets.bottom, 12),
+          experimental_backgroundImage: `linear-gradient(to bottom, ${theme.sidebar}00 0%, ${theme.sidebar} 45%)`,
+        },
+      ]}
+    >
+      <AccountButton
+        initials={profileInitials}
+        label={`Settings, ${profileTitle}`}
+        onPress={onProfile}
+        testID="drawer-profile"
+      />
+      <NewChatButton
+        onPress={onCreate}
+        disabled={!canCreate}
+        testID="drawer-new-chat"
+      />
+    </View>
   );
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const groups = useMemo(
-    () =>
-      offline
-        ? groupSavedConversations(workspaces, conversations)
-        : groupConversationsByWorkspace(workspaces, conversations),
-    [offline, workspaces, conversations],
-  );
-  useEffect(() => {
-    setSearching(false);
-    setSearch("");
-    setVisibleCounts({});
-    setCollapsed({});
-  }, [scopeKey]);
-  useEffect(() => {
-    for (const group of groups) {
-      const index = group.conversations.findIndex(
-        (row) => row.session_id === activeSessionId,
-      );
-      if (index < 0) continue;
-      const count =
-        Math.ceil((index + 1) / WORKSPACE_CONVERSATION_PAGE_SIZE) *
-        WORKSPACE_CONVERSATION_PAGE_SIZE;
-      setVisibleCounts((current) =>
-        (current[group.workspaceId] ?? WORKSPACE_CONVERSATION_PAGE_SIZE) >=
-        count
-          ? current
-          : { ...current, [group.workspaceId]: count },
-      );
-    }
-  }, [groups, activeSessionId]);
+}
 
-  const query = search.trim().toLowerCase();
-  const matches = (row: HarnessConversation) =>
-    `${row.title} ${row.workspace_name}`.toLowerCase().includes(query);
-  const mutationsDisabled = (id: string) => {
-    const item = workspaces.find((workspace) => workspace.id === id);
-    return Boolean(item?.active_operation || item?.intervention_required);
-  };
+/** Unread chats of running workspaces (none offline) and Mark all as read. */
+function useInbox(
+  props: Pick<
+    WorkspaceSidebarProps,
+    "workspaces" | "conversations" | "offline" | "onMarkAllRead"
+  >,
+  query: string,
+) {
+  const { workspaces, conversations, offline, onMarkAllRead } = props;
   const running = new Set(
     workspaces
       .filter((item) => item.status === "running")
@@ -167,76 +336,178 @@ export function WorkspaceSidebar({
   // Offline there is nothing new to read.
   const inbox = offline
     ? []
-    : extractInboxConversations(conversations, running).filter(matches);
-  const canMarkAllRead = Boolean(
-    onMarkAllRead &&
-    conversations.some((row) => row.unread && running.has(row.workspace_id)),
+    : extractInboxConversations(conversations, running).filter(
+        conversationMatcher(query),
+      );
+  const unread = conversations.some(
+    (row) => row.unread && running.has(row.workspace_id),
   );
-  const visibleGroups = groups.flatMap((group) => {
-    const rows = group.conversations.filter(matches);
-    return query && !rows.length && !group.name.toLowerCase().includes(query)
-      ? []
-      : [{ group, rows }];
-  });
+  return { inbox, markAllRead: unread ? onMarkAllRead : undefined };
+}
+
+function InboxSection({
+  inbox,
+  markAllRead,
+  renderRow,
+}: {
+  inbox: HarnessConversation[];
+  markAllRead: (() => void) | undefined;
+  renderRow: (row: HarnessConversation) => React.JSX.Element;
+}): React.JSX.Element | null {
+  const { theme } = useTheme();
+  if (!inbox.length) return null;
+  return (
+    <View testID="section-inbox">
+      <SectionHeader
+        title="Inbox"
+        count={inbox.length}
+        trailing={
+          markAllRead ? (
+            <HeaderAction
+              label="Mark all as read"
+              onPress={markAllRead}
+              theme={theme}
+            >
+              <CheckCheck size={18} color={theme.mutedText} />
+            </HeaderAction>
+          ) : null
+        }
+      />
+      {inbox.map(renderRow)}
+    </View>
+  );
+}
+
+function ErrorNotice({
+  error,
+  onDismiss,
+}: {
+  error: string | null | undefined;
+  onDismiss: (() => void) | undefined;
+}): React.JSX.Element | null {
+  if (!error) return null;
+  return (
+    <View style={styles.notice}>
+      <Banner tone="error" message={error} onDismiss={onDismiss} />
+    </View>
+  );
+}
+
+/** Why the list shows no chats: none at all, or none matching the search. */
+function listNote({
+  offline,
+  noGroups,
+  noMatches,
+}: {
+  offline: boolean;
+  noGroups: boolean;
+  noMatches: boolean;
+}): string[] {
+  return [
+    noGroups ? (offline ? "No saved chats" : "No running workspaces") : "",
+    noMatches ? "No matching chats" : "",
+  ].filter(Boolean);
+}
+
+function ListNote({ note }: { note: string[] }): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <>
+      {note.map((text) => (
+        <Text
+          key={text}
+          style={[styles.placeholder, { color: theme.subtleText }]}
+        >
+          {text}
+        </Text>
+      ))}
+    </>
+  );
+}
+
+/** Workspaces whose chats cannot change while an operation or fix is pending. */
+function lockedWorkspaces(workspaces: Workspace[]): Set<string> {
+  return new Set(
+    workspaces
+      .filter(
+        (item) => Boolean(item.active_operation) || item.intervention_required,
+      )
+      .map((item) => item.id),
+  );
+}
+
+/** Draws a chat row; opening it closes the search first. */
+function rowRenderer(
+  sidebar: Pick<
+    WorkspaceSidebarProps,
+    | "workspaces"
+    | "offline"
+    | "activeSessionId"
+    | "onConversation"
+    | "onConversationAction"
+  >,
+  closeSearch: () => void,
+): (row: HarnessConversation, inboxRow?: boolean) => React.JSX.Element {
+  const { activeSessionId, onConversation, onConversationAction } = sidebar;
+  const locked = lockedWorkspaces(sidebar.workspaces);
+  const offline = sidebar.offline ?? false;
+  return function conversationRow(row, inboxRow = false) {
+    return (
+      <ConversationRow
+        key={`${inboxRow ? "inbox-" : ""}${row.session_id}`}
+        conversation={row}
+        inbox={inboxRow}
+        selected={row.session_id === activeSessionId}
+        actionsDisabled={locked.has(row.workspace_id)}
+        offline={offline}
+        onPress={() => {
+          closeSearch();
+          onConversation(row);
+        }}
+        onAction={(action) => {
+          onConversationAction(row, action);
+        }}
+      />
+    );
+  };
+}
+
+/**
+ * Sidebar in the style of the Claude app: brand and search on top, compact
+ * icon rows, chats grouped by workspace as in the webapp, and floating account
+ * and New chat controls. Long-press a chat for its native context menu.
+ */
+export function WorkspaceSidebar(
+  props: WorkspaceSidebarProps,
+): React.JSX.Element {
+  const { workspaces, conversations, activeSessionId } = props;
+  const offline = props.offline ?? false;
+  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  const groups = useMemo(
+    () =>
+      offline
+        ? groupSavedConversations(workspaces, conversations)
+        : groupConversationsByWorkspace(workspaces, conversations),
+    [offline, workspaces, conversations],
+  );
+  const sidebar = useSidebarState(props.scopeKey, groups, activeSessionId);
+  const query = sidebar.search.trim().toLowerCase();
+  const { inbox, markAllRead } = useInbox(props, query);
+  const visibleGroups = matchingGroups(groups, query);
   const closeSearch = () => {
     // Close the keyboard first; Android would hand focus to the chat composer.
     void KeyboardController.dismiss().catch(() => undefined);
-    setSearching(false);
-    setSearch("");
+    sidebar.closeSearch();
   };
-  const conversationRow = (row: HarnessConversation, inboxRow = false) => (
-    <ConversationRow
-      key={`${inboxRow ? "inbox-" : ""}${row.session_id}`}
-      conversation={row}
-      inbox={inboxRow}
-      selected={row.session_id === activeSessionId}
-      actionsDisabled={mutationsDisabled(row.workspace_id)}
-      offline={offline}
-      onPress={() => {
-        closeSearch();
-        onConversation(row);
-      }}
-      onAction={(action) => {
-        onConversationAction(row, action);
-      }}
-    />
-  );
+  const conversationRow = rowRenderer(props, closeSearch);
 
   return (
     <View
       style={[styles.root, { backgroundColor: theme.sidebar }]}
       testID="workspace-conversation-list"
     >
-      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        {searching ? (
-          <SidebarSearchField
-            value={search}
-            onChange={setSearch}
-            onCancel={closeSearch}
-            placeholder="Search chats"
-            accessibilityLabel="Search workspaces and conversations"
-            testID="sidebar-search-field"
-          />
-        ) : (
-          <>
-            <View style={styles.brand} accessibilityRole="header">
-              <OpenCuriaMark size={30} />
-              <Text style={[styles.brandText, { color: theme.text }]}>
-                OpenCuria
-              </Text>
-            </View>
-            <SidebarIconButton
-              symbol="magnifyingglass"
-              label="Search chats"
-              onPress={() => {
-                setSearching(true);
-              }}
-              testID="sidebar-search"
-            />
-          </>
-        )}
-      </View>
-
+      <SidebarHeader sidebar={sidebar} closeSearch={closeSearch} />
       <ScrollView
         style={styles.root}
         contentContainerStyle={{
@@ -246,180 +517,34 @@ export function WorkspaceSidebar({
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
       >
-        {error ? (
-          <View style={styles.notice}>
-            <Banner tone="error" message={error} onDismiss={onDismissError} />
-          </View>
-        ) : null}
-        {onAllWorkspaces ? (
-          <SidebarRow
-            title="Workspaces"
-            icon={<Layers size={20} color={theme.text} />}
-            meta={String(countableWorkspaces(workspaces).length)}
-            accessibilityLabel={`All workspaces, ${String(countableWorkspaces(workspaces).length)}`}
-            onPress={onAllWorkspaces}
-            testID="all-workspaces"
+        <ErrorNotice error={props.error} onDismiss={props.onDismissError} />
+        <ShortcutRows {...props} />
+        <InboxSection
+          inbox={inbox}
+          markAllRead={markAllRead}
+          renderRow={(row) => conversationRow(row, true)}
+        />
+        <ListNote
+          note={listNote({
+            offline,
+            noGroups: !groups.length,
+            noMatches: Boolean(query) && !inbox.length && !visibleGroups.length,
+          })}
+        />
+        {visibleGroups.map(({ group, rows }) => (
+          <WorkspaceGroup
+            key={group.workspaceId}
+            group={group}
+            rows={rows}
+            sidebar={sidebar}
+            active={props.activeWorkspaceId === group.workspaceId}
+            offline={offline}
+            onWorkspace={props.onWorkspace}
+            renderRow={(row) => conversationRow(row)}
           />
-        ) : null}
-        {onScheduledTasks ? (
-          <SidebarRow
-            title="Scheduled tasks"
-            icon={
-              scheduledTasks?.running ? (
-                <ActivityIndicator size="small" color={theme.mutedText} />
-              ) : (
-                <CalendarClock size={20} color={theme.text} />
-              )
-            }
-            meta={
-              scheduledTasks?.count ? String(scheduledTasks.count) : undefined
-            }
-            accessibilityLabel={[
-              "Scheduled tasks",
-              scheduledTasks?.count ? String(scheduledTasks.count) : "",
-              scheduledTasks?.running ? "Running" : "",
-            ]
-              .filter(Boolean)
-              .join(", ")}
-            onPress={onScheduledTasks}
-            testID="scheduled-tasks"
-          />
-        ) : null}
-        {onApps ? (
-          <SidebarRow
-            title="Apps"
-            icon={<LayoutGrid size={20} color={theme.text} />}
-            meta={pendingApps ? String(pendingApps) : undefined}
-            accessibilityLabel={
-              pendingApps
-                ? `Apps, ${String(pendingApps)} to install or update`
-                : "Apps"
-            }
-            onPress={onApps}
-            testID="apps"
-          />
-        ) : null}
-
-        {inbox.length ? (
-          <View testID="section-inbox">
-            <SectionHeader
-              title="Inbox"
-              count={inbox.length}
-              trailing={
-                canMarkAllRead ? (
-                  <HeaderAction
-                    label="Mark all as read"
-                    onPress={onMarkAllRead!}
-                    theme={theme}
-                  >
-                    <CheckCheck size={18} color={theme.mutedText} />
-                  </HeaderAction>
-                ) : null
-              }
-            />
-            {inbox.map((row) => conversationRow(row, true))}
-          </View>
-        ) : null}
-
-        {!groups.length ? (
-          <Text style={[styles.placeholder, { color: theme.subtleText }]}>
-            {offline ? "No saved chats" : "No running workspaces"}
-          </Text>
-        ) : null}
-        {query && !inbox.length && !visibleGroups.length ? (
-          <Text style={[styles.placeholder, { color: theme.subtleText }]}>
-            No matching chats
-          </Text>
-        ) : null}
-        {visibleGroups.map(({ group, rows }) => {
-          const expanded = !collapsed[group.workspaceId];
-          const count =
-            visibleCounts[group.workspaceId] ??
-            WORKSPACE_CONVERSATION_PAGE_SIZE;
-          const next = Math.min(
-            WORKSPACE_CONVERSATION_PAGE_SIZE,
-            rows.length - count,
-          );
-          return (
-            <View
-              key={group.workspaceId}
-              testID={`section-${group.workspaceId}`}
-            >
-              <WorkspaceHeader
-                group={group}
-                expanded={expanded}
-                offline={offline}
-                active={activeWorkspaceId === group.workspaceId}
-                onToggle={() => {
-                  setCollapsed((current) => ({
-                    ...current,
-                    [group.workspaceId]: expanded,
-                  }));
-                }}
-                onCreate={() => {
-                  if (group.workspace) onWorkspace(group.workspace);
-                }}
-              />
-              {expanded ? (
-                <>
-                  {rows.slice(0, count).map((row) => conversationRow(row))}
-                  {!rows.length ? (
-                    <Text style={[styles.empty, { color: theme.subtleText }]}>
-                      No chats yet
-                    </Text>
-                  ) : null}
-                  {next > 0 ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Show ${String(next)} more ${next === 1 ? "chat" : "chats"} in ${group.name}`}
-                      onPress={() => {
-                        setVisibleCounts((current) => ({
-                          ...current,
-                          [group.workspaceId]:
-                            count + WORKSPACE_CONVERSATION_PAGE_SIZE,
-                        }));
-                      }}
-                      style={({ pressed }) => [
-                        styles.more,
-                        pressed && { opacity: 0.5 },
-                      ]}
-                    >
-                      <Text
-                        style={[styles.moreText, { color: theme.mutedText }]}
-                      >
-                        Show {next} more
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                </>
-              ) : null}
-            </View>
-          );
-        })}
+        ))}
       </ScrollView>
-
-      <View
-        pointerEvents="box-none"
-        style={[
-          styles.footer,
-          {
-            paddingBottom: Math.max(insets.bottom, 12),
-            experimental_backgroundImage: `linear-gradient(to bottom, ${theme.sidebar}00 0%, ${theme.sidebar} 45%)`,
-          },
-        ]}
-      >
-        <AccountButton
-          initials={profileInitials}
-          label={`Settings, ${profileTitle}`}
-          onPress={onProfile}
-          testID="drawer-profile"
-        />
-        <NewChatButton
-          onPress={onCreate}
-          disabled={!canCreate}
-          testID="drawer-new-chat"
-        />
-      </View>
+      <SidebarFooter {...props} />
     </View>
   );
 }
