@@ -5,7 +5,7 @@ import { resetWorkspaceFiles, workspaceFiles } from '@/services/workspaceFiles.f
 import { CHAT_UPLOAD_DIR } from '@opencuria/chat-core/chatUploads'
 import { FileTransferError } from '@opencuria/client/files'
 import { composerTask, editorText, mountInput, setupComposer } from './HarnessChatInput.fixtures'
-import { nth, present } from '@/components/queries.fixtures'
+import { nth } from '@/components/queries.fixtures'
 
 vi.mock('@/services/workspaceFiles', () => import('@/services/workspaceFiles.fixtures'))
 
@@ -15,16 +15,25 @@ vi.mock('@/services/harness.api', async () =>
   (await import('./composerModules.fixtures')).harnessApiModule(),
 )
 
-/** Build a FileList-like with real File objects (jsdom has File but no DataTransfer). */
-function makeFileList(files: File[]): FileList {
-  const list = {
-    length: files.length,
-    item: (index: number) => files[index] ?? null,
-  } as unknown as FileList & Record<number, File>
-  for (let i = 0; i < files.length; i++) {
-    list[i] = present(files[i])
+/** A FileList over real File objects (jsdom has File but no DataTransfer). */
+class TestFileList implements FileList {
+  [index: number]: File
+  readonly length: number
+
+  constructor(private readonly files: File[]) {
+    this.length = files.length
+    files.forEach((file, index) => {
+      this[index] = file
+    })
   }
-  return list
+
+  item(index: number): File | null {
+    return this.files[index] ?? null
+  }
+
+  [Symbol.iterator]() {
+    return this.files[Symbol.iterator]()
+  }
 }
 
 describe('HarnessChatInput chat upload', () => {
@@ -64,7 +73,7 @@ describe('HarnessChatInput chat upload', () => {
     const input = wrapper.find('[data-testid="composer-file-input"]')
     Object.defineProperty(input.element, 'files', {
       configurable: true,
-      value: makeFileList(picked),
+      value: new TestFileList(picked),
     })
     await input.trigger('change')
   }
@@ -97,7 +106,7 @@ describe('HarnessChatInput chat upload', () => {
     const file = new File(['hi'], 'drop.txt', { type: 'text/plain' })
     const event = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent
     Object.defineProperty(event, 'dataTransfer', {
-      value: { files: makeFileList([file]), types: ['Files'] },
+      value: { files: new TestFileList([file]), types: ['Files'] },
     })
     card.element.dispatchEvent(event)
     await vi.waitFor(() => {
@@ -112,11 +121,9 @@ describe('HarnessChatInput chat upload', () => {
   it('uploads a doubly-handled drop only once (composer card + parent zone)', async () => {
     const pending = holdUploads()
     const wrapper = mountInput()
-    const vm = wrapper.vm as unknown as {
-      uploadChatFiles: (files: File[] | FileList) => Promise<void>
-    }
+    const vm = wrapper.vm
 
-    const list = makeFileList([new File(['hi'], 'drop.txt', { type: 'text/plain' })])
+    const list = new TestFileList([new File(['hi'], 'drop.txt', { type: 'text/plain' })])
     // The composer card handler runs first; before it finishes, the parent
     // panel/home forwarder calls `uploadChatFiles` again with the same files.
     const first = vm.uploadChatFiles(list)
@@ -169,8 +176,7 @@ describe('HarnessChatInput chat upload', () => {
   it('cancels its pending scheduled upload when the workspace changes', async () => {
     const pending = holdUploads()
     const wrapper = mountInput({ task: composerTask({ filesAvailable: true }) })
-    const vm = wrapper.vm as unknown as { uploadChatFiles: (files: File[]) => Promise<void> }
-    const upload = vm.uploadChatFiles([new File(['hi'], 'task.txt')])
+    const upload = wrapper.vm.uploadChatFiles([new File(['hi'], 'task.txt')])
     await vi.waitFor(() => {
       expect(pending).toHaveLength(1)
     })
@@ -185,7 +191,7 @@ describe('HarnessChatInput chat upload', () => {
     const { toast } = await import('vue-sonner')
     expect(vi.mocked(toast.error)).not.toHaveBeenCalled()
 
-    const retry = vm.uploadChatFiles([new File(['hi'], 'retry.txt')])
+    const retry = wrapper.vm.uploadChatFiles([new File(['hi'], 'retry.txt')])
     await vi.waitFor(() => {
       expect(pending).toHaveLength(2)
     })

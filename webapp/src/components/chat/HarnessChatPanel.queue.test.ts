@@ -12,10 +12,23 @@ import { onEvent } from '@/services/socket'
 import { clearComposerTransition } from '@/lib/composerTransition'
 import type { HarnessScheduledMessage, HarnessSession } from '@opencuria/chat-core/harness'
 import type { ScheduledTask } from '@opencuria/chat-core/scheduledTasks'
+import type { ServerEvents } from '@opencuria/chat-core/generated/realtimeFrontend'
 import { HarnessChatInputStub, makeSession, stubs } from './HarnessChatPanel.fixtures'
 import { present } from '@/components/queries.fixtures'
 
 enableAutoUnmount(afterEach)
+
+type SocketHandlers = { [E in keyof ServerEvents]?: (data: ServerEvents[E]) => void }
+
+/** Record the workspace socket handlers the panel registers, by event. */
+function socketHandlers(): SocketHandlers {
+  const handlers: SocketHandlers = {}
+  vi.mocked(onEvent).mockImplementation((event, handler) => {
+    handlers[event] = handler
+    return () => undefined
+  })
+  return handlers
+}
 
 vi.mock('@/services/socket', async () => (await import('./chatPanelModules.fixtures')).socketModule)
 
@@ -55,15 +68,6 @@ describe('HarnessChatPanel queues', () => {
 
     function makeSteer(id: string, content = `Steer ${id}`) {
       return { id, content, created_at: '2026-10-16T10:00:00Z' }
-    }
-
-    function socketHandlers(): Record<string, (data: unknown) => void> {
-      const handlers: Record<string, (data: unknown) => void> = {}
-      vi.mocked(onEvent).mockImplementation(((event: string, handler: (data: unknown) => void) => {
-        handlers[event] = handler
-        return () => undefined
-      }) as unknown as typeof onEvent)
-      return handlers
     }
 
     it('sends a busy-session message as a steer, never as a new turn', async () => {
@@ -339,11 +343,7 @@ describe('HarnessChatPanel queues', () => {
     })
 
     it('applies scheduled-message snapshots from the workspace socket only', async () => {
-      const handlers: Record<string, (data: unknown) => void> = {}
-      vi.mocked(onEvent).mockImplementation(((event: string, handler: (data: unknown) => void) => {
-        handlers[event] = handler
-        return () => undefined
-      }) as unknown as typeof onEvent)
+      const handlers = socketHandlers()
       const { store } = await mountPanel([makeSession()])
 
       present(handlers['harness.scheduled_messages'])({

@@ -132,13 +132,10 @@ export async function setEditorText(wrapper: VueWrapper, text: string): Promise<
   await wrapper.get(selector).trigger('input')
 }
 export function editorText(wrapper: VueWrapper): string {
-  return (wrapper.findComponent(ComposerRichEditor).vm as unknown as { value(): string }).value()
+  return wrapper.findComponent(ComposerRichEditor).vm.value()
 }
 export function editorCursor(wrapper: VueWrapper, offset: number): void {
-  const editor = wrapper.findComponent(ComposerRichEditor).vm as unknown as {
-    setCursor(offset: number): void
-  }
-  editor.setCursor(offset)
+  wrapper.findComponent(ComposerRichEditor).vm.setCursor(offset)
 }
 
 export const codexModels: ProviderModel[] = [

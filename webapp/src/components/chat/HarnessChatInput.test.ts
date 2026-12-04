@@ -96,8 +96,7 @@ describe('HarnessChatInput', () => {
   it('renders inline badges and removes only the selected mention via its icon X', async () => {
     const wrapper = mountInput()
     await flushPromises()
-    const vm = wrapper.vm as unknown as { setPrompt(text: string): void }
-    vm.setPrompt('Review @file:/workspace/src/shell.py with @agent:plan please')
+    wrapper.vm.setPrompt('Review @file:/workspace/src/shell.py with @agent:plan please')
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-testid="composer-file-badge"]').text()).toContain('shell.py')
     expect(wrapper.get('[data-testid="composer-file-badge"]').attributes('title')).toBe(
@@ -432,9 +431,7 @@ describe('HarnessChatInput', () => {
 
     it('restores text without losing a draft: replace by default, append after a blank line', async () => {
       const wrapper = mountInput({ stoppable: true, sessionId: 'session-1' })
-      const vm = wrapper.vm as unknown as {
-        setPrompt(text: string, options?: { append?: boolean; focus?: boolean }): void
-      }
+      const vm = wrapper.vm
 
       vm.setPrompt('first')
       await wrapper.vm.$nextTick()
@@ -464,9 +461,7 @@ describe('HarnessChatInput', () => {
           },
         ],
       })
-      const vm = wrapper.vm as unknown as {
-        setPrompt(text: string, options?: { append?: boolean; skillIds?: string[] }): void
-      }
+      const vm = wrapper.vm
       vm.setPrompt('Refactor auth', { skillIds: ['skill-1'] })
       await wrapper.vm.$nextTick()
       await editor(wrapper).trigger('keydown', { key: 'Enter' })
@@ -506,10 +501,7 @@ describe('HarnessChatInput', () => {
     it('schedules the draft with its run options and clears the composer', async () => {
       const wrapper = mountInput({ sessionId: 'session-1', skillOptions: [linear] })
       await flushPromises()
-      const vm = wrapper.vm as unknown as {
-        setPrompt(text: string, options?: { skillIds?: string[] }): void
-      }
-      vm.setPrompt('Ship it', { skillIds: ['skill-1'] })
+      wrapper.vm.setPrompt('Ship it', { skillIds: ['skill-1'] })
       await flushPromises()
 
       await wrapper.get('[data-testid="send-later-tomorrow"]').trigger('click')

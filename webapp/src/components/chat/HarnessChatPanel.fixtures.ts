@@ -1,25 +1,28 @@
+import { defineComponent } from 'vue'
 import type { HarnessSession } from '@opencuria/chat-core/harness'
 import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
 
 /** Stand-in for the composer: records props and turns setPrompt into a `prefill` event. */
-export const HarnessChatInputStub = {
+export const HarnessChatInputStub = defineComponent({
   name: 'HarnessChatInput',
-  template: '<div data-testid="harness-chat-input"><div data-testid="composer-card" /></div>',
-  props: ['session', 'selection', 'run', 'uploadDrag', 'context'],
+  props: {
+    session: { type: Object, default: undefined },
+    selection: { type: Object, default: undefined },
+    run: { type: Object, default: undefined },
+    uploadDrag: { type: Object, default: undefined },
+    context: { type: Object, default: undefined },
+  },
   emits: ['prefill', 'send', 'schedule', 'stop', 'update:harnessId', 'update:mode'],
   methods: {
-    setPrompt(prompt: string, options?: { append?: boolean; focus?: boolean }) {
-      ;(this as unknown as { $emit: (event: string, ...args: unknown[]) => void }).$emit(
-        'prefill',
-        prompt,
-        ...(options ? [options] : []),
-      )
+    setPrompt(prompt: string, options?: { append?: boolean; focus?: boolean }): void {
+      this.$emit('prefill', prompt, ...(options ? [options] : []))
     },
-    uploadChatFiles() {
+    uploadChatFiles(): Promise<void> {
       return Promise.resolve()
     },
   },
-}
+  template: '<div data-testid="harness-chat-input"><div data-testid="composer-card" /></div>',
+})
 
 export const stubs = {
   HarnessChatContainer: true,
