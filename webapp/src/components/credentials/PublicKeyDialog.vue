@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { ref } from 'vue'
 import { Button } from '@/components/ui/button'
 import CopyButton from '@/components/common/CopyButton.vue'
 import {
@@ -12,42 +12,34 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useCredentialStore } from '@/stores/credentials'
-import type { Credential } from '@opencuria/client/types/credentials'
+import { useCredentialDialog } from './credentialDialog'
+import type { CredentialDialogEmits, CredentialDialogProps } from './credentialDialog'
 
-const props = defineProps<{
-  credential: Credential | null
-}>()
-
-const emit = defineEmits<{
-  close: []
-}>()
+const props = defineProps<CredentialDialogProps>()
+const emit = defineEmits<CredentialDialogEmits>()
 
 const credentialStore = useCredentialStore()
 
-const open = ref(false)
 const publicKey = ref('')
 const loading = ref(false)
 
-watch(
-  () => props.credential,
-  async (cred) => {
-    if (cred?.has_public_key) {
-      open.value = true
-      loading.value = true
-      const key = await credentialStore.getPublicKey(cred.id)
-      publicKey.value = key ?? ''
-      loading.value = false
-    }
-  },
-)
-
-function handleClose(): void {
-  open.value = false
-  setTimeout(() => {
-    publicKey.value = ''
-    emit('close')
-  }, 200)
+async function loadPublicKey(credentialId: string): Promise<void> {
+  loading.value = true
+  const key = await credentialStore.getPublicKey(credentialId)
+  publicKey.value = key ?? ''
+  loading.value = false
 }
+
+const { open, close: handleClose } = useCredentialDialog(props, emit, {
+  accepts: (credential) => credential.has_public_key,
+  onOpen: (credential) => {
+    void loadPublicKey(credential.id)
+  },
+  onClosed: () => {
+    publicKey.value = ''
+  },
+  closeDelayMs: 200,
+})
 </script>
 
 <template>

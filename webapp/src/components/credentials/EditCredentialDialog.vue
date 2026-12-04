@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { ref } from 'vue'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -14,22 +14,34 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { useCredentialStore } from '@/stores/credentials'
 import type { Credential } from '@opencuria/client/types/credentials'
+import { useCredentialDialog } from './credentialDialog'
+import type { CredentialDialogEmits, CredentialDialogProps } from './credentialDialog'
 
-const props = defineProps<{
-  credential: Credential | null
-}>()
-
-const emit = defineEmits<{
-  close: []
-}>()
+const props = defineProps<CredentialDialogProps>()
+const emit = defineEmits<CredentialDialogEmits>()
 
 const credentialStore = useCredentialStore()
 
-const open = ref(false)
 const name = ref('')
 const value = ref('')
 const submitting = ref(false)
 const error = ref<string | null>(null)
+
+function resetForm(nameValue: string): void {
+  name.value = nameValue
+  value.value = ''
+  error.value = null
+}
+
+const { open, close } = useCredentialDialog(props, emit, {
+  immediate: true,
+  onOpen: (credential) => {
+    resetForm(credential.name)
+  },
+  onClosed: () => {
+    resetForm('')
+  },
+})
 
 function credentialDescriptor(credential: Credential): string {
   if (credential.credential_type === 'mcp_oauth') return 'OAuth'
@@ -37,19 +49,6 @@ function credentialDescriptor(credential: Credential): string {
   if (credential.credential_type === 'ssh_key') return 'SSH key pair'
   return credential.env_var_name
 }
-
-watch(
-  () => props.credential,
-  (cred) => {
-    if (cred) {
-      open.value = true
-      name.value = cred.name
-      value.value = ''
-      error.value = null
-    }
-  },
-  { immediate: true },
-)
 
 /** The fields the form changed: a new name, a replacement value. */
 function changes(credential: Credential): { name?: string; value?: string } {
@@ -83,12 +82,7 @@ async function handleSubmit(): Promise<void> {
 }
 
 function handleClose(): void {
-  if (submitting.value) return
-  open.value = false
-  name.value = ''
-  value.value = ''
-  error.value = null
-  emit('close')
+  if (!submitting.value) close()
 }
 </script>
 

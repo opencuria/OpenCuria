@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { ref } from 'vue'
 import { useCredentialStore } from '@/stores/credentials'
-import type { Credential } from '@opencuria/client/types/credentials'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -12,28 +11,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { useCredentialDialog } from './credentialDialog'
+import type { CredentialDialogEmits, CredentialDialogProps } from './credentialDialog'
 
-const props = defineProps<{
-  credential: Credential | null
-}>()
-
-const emit = defineEmits<{
-  close: []
-}>()
+const props = defineProps<CredentialDialogProps>()
+const emit = defineEmits<CredentialDialogEmits>()
 
 const credentialStore = useCredentialStore()
 
-const open = ref(false)
 const deleting = ref(false)
-
-watch(
-  () => props.credential,
-  (cred) => {
-    if (cred) {
-      open.value = true
-    }
-  },
-)
+const { open, close: handleClose } = useCredentialDialog(props, emit, { closeDelayMs: 200 })
 
 async function handleDelete(): Promise<void> {
   if (!props.credential) return
@@ -42,13 +29,6 @@ async function handleDelete(): Promise<void> {
   const deleted = await credentialStore.deleteCredential(props.credential.id)
   deleting.value = false
   if (deleted) handleClose()
-}
-
-function handleClose(): void {
-  open.value = false
-  setTimeout(() => {
-    emit('close')
-  }, 200)
 }
 </script>
 
