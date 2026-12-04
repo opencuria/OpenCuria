@@ -35,6 +35,7 @@ import type {
   SidebarSearchFieldProps,
 } from "./SidebarControls.types";
 import { useTheme } from "./theme";
+import { definedProps } from "./definedProps";
 
 /** iOS 26 floats sidebar controls as liquid glass; earlier systems use bordered buttons. */
 const GLASS = isLiquidGlassAvailable();
@@ -57,7 +58,7 @@ export function SidebarIconButton({
       <Button
         label={label}
         systemImage={symbol}
-        testID={testID}
+        {...definedProps({ testID })}
         onPress={onPress}
         modifiers={[
           buttonStyle(GLASS ? "glass" : "bordered"),
@@ -90,7 +91,7 @@ export function AccountButton({
     >
       <Button
         onPress={onPress}
-        testID={testID}
+        {...definedProps({ testID })}
         modifiers={[
           buttonStyle(GLASS ? "glass" : "bordered"),
           buttonBorderShape("circle"),
@@ -130,7 +131,7 @@ export function NewChatButton({
     >
       <Button
         onPress={onPress}
-        testID={testID}
+        {...definedProps({ testID })}
         modifiers={[
           buttonStyle(GLASS ? "glassProminent" : "borderedProminent"),
           buttonBorderShape("capsule"),
@@ -212,7 +213,7 @@ export function SidebarSearchField({
             text={text}
             autoFocus
             placeholder={placeholder}
-            testID={testID}
+            {...definedProps({ testID })}
             onTextChange={change}
             modifiers={[
               accessibilityLabel(label),

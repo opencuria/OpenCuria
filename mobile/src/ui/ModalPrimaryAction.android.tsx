@@ -22,6 +22,7 @@ import {
 import { androidIcon } from "./androidIcons";
 import type { ModalPrimaryAction as Action } from "./ModalFrame.types";
 import { useTheme } from "./theme";
+import { definedProps } from "./definedProps";
 
 /**
  * Material places a screen's main action at the bottom: an ink extended
@@ -85,7 +86,10 @@ export function ModalPrimaryAction({
       <Host matchContents colorScheme={theme.scheme} seedColor={theme.seed}>
         <ExtendedFloatingActionButton
           containerColor={theme.primary}
-          onClick={action.disabled || action.busy ? undefined : action.onPress}
+          {...definedProps({
+            onClick:
+              action.disabled || action.busy ? undefined : action.onPress,
+          })}
           modifiers={[
             semantics({ contentDescription: action.title }),
             ...(action.testID ? [testID(action.testID)] : []),

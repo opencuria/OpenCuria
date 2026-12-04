@@ -204,10 +204,10 @@ export function LoginStage({
             {/* The lattice dissolves into the ground away from the mark. */}
             <Rect width={width} height={height} fill="url(#oc-fade)" />
             <Ghost paths={paths.mark} intro={intro} />
-            {FACETS.map((facet, index) => (
+            {paths.facets.map((facet, index) => (
               <Facet
                 key={index}
-                d={paths.facets[index]}
+                d={facet.d}
                 fill={facet.fill}
                 order={index}
                 lit={lit[facet.side]}

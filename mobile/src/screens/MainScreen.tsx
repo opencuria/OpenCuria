@@ -39,6 +39,7 @@ import { releaseTerminalSessions } from "../tools/terminal/terminalSession";
 import { useWorkspaceChat } from "../workspaceChat/useWorkspaceChat";
 import { HIDDEN_WORKSPACE_STATES } from "../workspaceChat/useWorkspaceOverview";
 import { errorMessage } from "../state/errors";
+import { definedProps } from "../ui/definedProps";
 
 /** Sheets that stay open offline; every other sheet needs the server. */
 const OFFLINE_SHEETS = new Set(["drawer", "apps"]);
@@ -494,20 +495,20 @@ export function MainScreen(): React.JSX.Element {
         <WorkspaceChatView
           chat={chat}
           scopeKey={scopeKey}
-          composerWorkspace={newChatWorkspace}
+          {...definedProps({ composerWorkspace: newChatWorkspace })}
           renderPublishedApp={renderPublishedApp}
           onOpenSettings={openSettings}
           onRetryConnection={() => {
             void retry();
           }}
           reconnecting={reconnecting}
-          emptyText={
-            offline
-              ? conversations.length
-                ? "Open a saved chat from the sidebar."
-                : "No chats are saved on this device yet."
-              : undefined
-          }
+          {...(offline
+            ? {
+                emptyText: conversations.length
+                  ? "Open a saved chat from the sidebar."
+                  : "No chats are saved on this device yet.",
+              }
+            : {})}
           emptyContent={
             chat.needsSetup ? (
               <WorkspaceSetupGuide
@@ -527,13 +528,13 @@ export function MainScreen(): React.JSX.Element {
               />
             ) : undefined
           }
-          onPullUpAtEnd={
-            toolsAvailable
-              ? () => {
+          {...(toolsAvailable
+            ? {
+                onPullUpAtEnd: () => {
                   openSheet("tools");
-                }
-              : undefined
-          }
+                },
+              }
+            : {})}
           pullUpLabel="Git, Desktop, Terminal & Files"
         />
       </Drawer>
@@ -548,7 +549,7 @@ export function MainScreen(): React.JSX.Element {
           workspaceId={workspace.id}
           workspaceName={workspace.name}
           media={chat.media}
-          onInsertIntoChat={chat.insertIntoChat}
+          {...definedProps({ onInsertIntoChat: chat.insertIntoChat })}
         />
       ) : null}
 

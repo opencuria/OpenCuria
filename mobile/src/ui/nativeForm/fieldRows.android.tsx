@@ -59,6 +59,7 @@ import {
   pickerColors,
   rowColors,
 } from "./parts.android";
+import { definedProps } from "../definedProps";
 
 export function TextRow({
   row,
@@ -77,11 +78,13 @@ export function TextRow({
   return (
     <OutlinedTextField
       value={text}
-      autoFocus={row.autoFocus}
+      {...definedProps({ autoFocus: row.autoFocus })}
       enabled={!row.disabled}
       singleLine={!row.multiline}
-      minLines={row.multiline ? (row.lines?.[0] ?? 2) : undefined}
-      maxLines={row.multiline ? (row.lines?.[1] ?? 6) : undefined}
+      {...definedProps({
+        minLines: row.multiline ? (row.lines?.[0] ?? 2) : undefined,
+        maxLines: row.multiline ? (row.lines?.[1] ?? 6) : undefined,
+      })}
       onValueChange={(value) => {
         latest.current = value;
         row.onChange(value);
@@ -89,7 +92,7 @@ export function TextRow({
       shape={outlinedFieldShape()}
       colors={outlinedFieldColors(theme)}
       textSelectionColors={fieldSelectionColors(theme)}
-      textStyle={row.monospace ? { fontFamily: "monospace" } : undefined}
+      {...(row.monospace ? { textStyle: { fontFamily: "monospace" } } : {})}
       visualTransformation={row.secure ? "password" : "none"}
       keyboardOptions={{
         capitalization: row.prose ? "sentences" : "none",
@@ -106,7 +109,7 @@ export function TextRow({
         // Enter starts a new line in multiline prose.
         imeAction: row.multiline && row.prose ? "default" : "done",
       }}
-      keyboardActions={row.onSubmit ? { onDone: row.onSubmit } : undefined}
+      {...(row.onSubmit ? { keyboardActions: { onDone: row.onSubmit } } : {})}
       modifiers={[
         fillMaxWidth(),
         padding(16, 8, 16, 14),
@@ -219,7 +222,7 @@ export function PickerRow({
               <DropdownMenuItem
                 key={`${index}-${option.value}`}
                 enabled={!option.disabled}
-                elementColors={menuItemColors(theme)}
+                {...definedProps({ elementColors: menuItemColors(theme) })}
                 onClick={() => {
                   setOpen(false);
                   row.onChange(option.value);
@@ -448,11 +451,11 @@ export function DateRow({
       {open && row.mode === "date" ? (
         <DatePickerDialog
           initialDate={`${row.value}T00:00:00Z`}
-          selectableDates={
-            row.minimumDate
+          {...definedProps({
+            selectableDates: row.minimumDate
               ? { start: new Date(`${row.minimumDate}T00:00:00Z`) }
-              : undefined
-          }
+              : undefined,
+          })}
           // The tint also colors the dialog's buttons.
           color={theme.primary}
           elementColors={pickerColors(theme)}

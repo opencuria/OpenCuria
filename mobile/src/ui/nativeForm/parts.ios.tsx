@@ -40,6 +40,7 @@ import type {
 import { actionFill, statusColor } from "../statusColors";
 import { useTheme } from "../theme";
 import { toneColor } from "./shared";
+import { definedProps } from "../definedProps";
 
 /** Glass on iOS 26 for floating controls; bordered styles before it. */
 const GLASS = isLiquidGlassAvailable();
@@ -64,8 +65,8 @@ export function Tile({
   fill,
   symbolSize,
 }: {
-  symbol?: NativeSymbol;
-  image?: string;
+  symbol?: NativeSymbol | undefined;
+  image?: string | undefined;
   size: number;
   radius: number;
   fill: string;
@@ -109,7 +110,7 @@ export function LeadingSymbol({
   color,
 }: {
   symbol: NativeSymbol;
-  color?: string;
+  color?: string | undefined;
 }): React.JSX.Element {
   const { theme } = useTheme();
   return (
@@ -151,9 +152,9 @@ export function StatusLine({
   centered,
 }: {
   text: string;
-  tone?: NativeFormTone;
-  status?: NativeFormStatus;
-  busy?: boolean;
+  tone?: NativeFormTone | undefined;
+  status?: NativeFormStatus | undefined;
+  busy?: boolean | undefined;
   centered?: boolean;
 }): React.JSX.Element {
   const { theme } = useTheme();
@@ -183,7 +184,7 @@ export function SwipeButtons({
   onAction,
 }: {
   actions: NativeFormSwipeAction[];
-  onAction?: (id: string) => void;
+  onAction?: ((id: string) => void) | undefined;
 }): React.JSX.Element[] {
   const { theme } = useTheme();
   return actions.map((action) => (
@@ -191,7 +192,9 @@ export function SwipeButtons({
       key={action.id}
       label={action.title}
       systemImage={action.symbol}
-      role={action.destructive ? "destructive" : undefined}
+      {...definedProps({
+        role: action.destructive ? ("destructive" as const) : undefined,
+      })}
       onPress={() => onAction?.(action.id)}
       modifiers={
         action.destructive
@@ -220,14 +223,14 @@ export function AccessoryButton({
   inactive,
 }: {
   accessory: NativeFormAccessory;
-  inactive?: boolean;
+  inactive?: boolean | undefined;
 }): React.JSX.Element {
   const { theme } = useTheme();
   const label = accessory.accessibilityLabel ?? accessory.title;
   if (accessory.busy)
     return (
       <ProgressView
-        testID={accessory.testID}
+        {...definedProps({ testID: accessory.testID })}
         modifiers={[accessibilityLabel(label)]}
       />
     );
@@ -245,7 +248,7 @@ export function AccessoryButton({
   return (
     <Button
       onPress={accessory.onPress}
-      testID={accessory.testID}
+      {...definedProps({ testID: accessory.testID })}
       modifiers={[
         buttonStyle("borderless"),
         disabled(off),

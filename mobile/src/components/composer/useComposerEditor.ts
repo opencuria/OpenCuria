@@ -61,13 +61,13 @@ export function useComposerEditor({
   draft: string;
   onDraftChange: ChatComposerProps["onDraftChange"];
   onSearchMentions?: ChatComposerProps["onSearchMentions"];
-  proposals?: MentionCandidate[];
+  proposals?: MentionCandidate[] | undefined;
   skills: ComposerSkill[];
   steering: boolean;
   selectedSkillIds: string[];
-  onSelectedSkillIdsChange?: (ids: string[]) => void;
+  onSelectedSkillIdsChange?: ((ids: string[]) => void) | undefined;
   /** A sent prompt taken in for editing; a new id focuses the field. */
-  editingId?: string;
+  editingId?: string | undefined;
   clearError: () => void;
   /** The host replaced the draft (reset or prefill), not a native edit. */
   onParentDraft: () => void;

@@ -75,13 +75,13 @@ export function ComposerToolbar({
   sources: AttachmentSource[];
   attachDisabled: boolean;
   onAttach: (source: AttachmentSource) => void;
-  settings?: ComposerSettingsSummary;
-  onSettings?: () => void;
+  settings?: ComposerSettingsSummary | undefined;
+  onSettings?: (() => void) | undefined;
   busy: boolean;
   steering: boolean;
   hasDraft: boolean;
   stopping: boolean;
-  onStop?: () => void;
+  onStop?: (() => void) | undefined;
   sendDisabled: boolean;
   missingModel: boolean;
   onSend: () => void;
@@ -89,7 +89,7 @@ export function ComposerToolbar({
   schedulable: boolean;
   onSendLater: (id: string) => void;
   /** Dictation; undefined hides the microphone. */
-  onDictate?: () => void;
+  onDictate?: (() => void) | undefined;
 }): React.JSX.Element {
   const { width: windowWidth } = useWindowDimensions();
   const primaryIsStop = busy && !(steering && hasDraft);

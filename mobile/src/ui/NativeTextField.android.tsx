@@ -17,6 +17,7 @@ import {
   outlinedFieldColors,
   outlinedFieldShape,
 } from "./outlinedField.android";
+import { definedProps } from "./definedProps";
 
 export function NativeTextField(
   props: NativeTextFieldProps,
@@ -48,7 +49,7 @@ export function NativeTextField(
     >
       <OutlinedTextField
         ref={field}
-        autoFocus={props.autoFocus}
+        {...definedProps({ autoFocus: props.autoFocus })}
         value={text}
         singleLine
         shape={outlinedFieldShape()}
@@ -74,11 +75,11 @@ export function NativeTextField(
                 : "text",
           imeAction: props.returnKeyType ?? "done",
         }}
-        keyboardActions={
-          props.onSubmitEditing
+        {...definedProps({
+          keyboardActions: props.onSubmitEditing
             ? { onDone: submit, onNext: submit, onGo: submit }
-            : undefined
-        }
+            : undefined,
+        })}
         modifiers={[
           fillMaxWidth(),
           semantics({

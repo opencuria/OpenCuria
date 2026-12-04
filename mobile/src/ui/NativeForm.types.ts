@@ -28,11 +28,11 @@ export type NativeFormStatus = StatusTone;
 export interface NativeFormAccessory {
   title: string;
   onPress: () => void;
-  prominent?: boolean;
-  busy?: boolean;
-  disabled?: boolean;
-  accessibilityLabel?: string;
-  testID?: string;
+  prominent?: boolean | undefined;
+  busy?: boolean | undefined;
+  disabled?: boolean | undefined;
+  accessibilityLabel?: string | undefined;
+  testID?: string | undefined;
 }
 
 /**
@@ -41,15 +41,17 @@ export interface NativeFormAccessory {
  */
 export interface NativeFormEmptyState {
   title: string;
-  description?: string;
+  description?: string | undefined;
   symbol: NativeSymbol;
-  action?: {
-    title: string;
-    onPress: () => void;
-    symbol?: NativeSymbol;
-    busy?: boolean;
-    testID?: string;
-  };
+  action?:
+    | {
+        title: string;
+        onPress: () => void;
+        symbol?: NativeSymbol | undefined;
+        busy?: boolean | undefined;
+        testID?: string | undefined;
+      }
+    | undefined;
 }
 
 /** A swipe (iOS) or overflow (Android) action of an item row. */
@@ -57,8 +59,8 @@ export interface NativeFormSwipeAction {
   id: string;
   title: string;
   symbol: NativeSymbol;
-  tone?: NativeFormTone;
-  destructive?: boolean;
+  tone?: NativeFormTone | undefined;
+  destructive?: boolean | undefined;
 }
 
 /** A labelled icon button in a header row (liquid glass on iOS 26). */
@@ -66,19 +68,19 @@ export interface NativeFormQuickAction {
   id: string;
   title: string;
   symbol: NativeSymbol;
-  disabled?: boolean;
-  destructive?: boolean;
+  disabled?: boolean | undefined;
+  destructive?: boolean | undefined;
 }
 
 export interface NativeFormOptionGroup {
-  title?: string;
-  options: { value: string; label: string; disabled?: boolean }[];
+  title?: string | undefined;
+  options: { value: string; label: string; disabled?: boolean | undefined }[];
 }
 
 interface RowBase {
   id: string;
-  testID?: string;
-  disabled?: boolean;
+  testID?: string | undefined;
+  disabled?: boolean | undefined;
 }
 
 /**
@@ -90,46 +92,46 @@ export interface NativeFormItemRow extends RowBase {
   kind: "item";
   title: string;
   subtitle?: string | undefined;
-  subtitleTone?: NativeFormTone;
+  subtitleTone?: NativeFormTone | undefined;
   /** Colored dot before the subtitle, e.g. a workspace that is running. */
-  status?: NativeFormStatus;
+  status?: NativeFormStatus | undefined;
   /** Leading symbol: plain ink, or on a neutral tile with `tile`. */
-  symbol?: NativeSymbol;
+  symbol?: NativeSymbol | undefined;
   /** Colors a plain leading symbol by status, e.g. a failed run. */
-  symbolStatus?: NativeFormStatus;
+  symbolStatus?: NativeFormStatus | undefined;
   /**
    * Places the symbol on a neutral rounded tile, for entities with an
    * identity such as workspaces and apps. Implied by `image`.
    */
-  tile?: boolean;
+  tile?: boolean | undefined;
   /**
    * A small local image (`file://`) that fills the leading tile in place of
    * the symbol, e.g. an app icon. Native lists read it while they draw, so
    * keep it to a few KB.
    */
-  image?: string;
+  image?: string | undefined;
   /**
    * Short leading text in place of the tile, e.g. the time of an agenda
    * entry, in tabular figures so that a column of them aligns.
    */
-  leadingText?: string;
+  leadingText?: string | undefined;
   /** Smaller text after the leading text, e.g. "AM". */
-  leadingCaption?: string;
-  leadingTone?: NativeFormTone;
-  selected?: boolean;
-  busy?: boolean;
+  leadingCaption?: string | undefined;
+  leadingTone?: NativeFormTone | undefined;
+  selected?: boolean | undefined;
+  busy?: boolean | undefined;
   /** Short trailing chip, e.g. "Update". */
-  badge?: string;
+  badge?: string | undefined;
   /** Trailing capsule button; replaces the badge. */
-  accessory?: NativeFormAccessory;
-  onPress?: () => void;
+  accessory?: NativeFormAccessory | undefined;
+  onPress?: (() => void) | undefined;
   /** Trailing detail button (ⓘ). */
-  onInfo?: () => void;
-  infoLabel?: string;
-  actions?: NativeMenuAction[];
-  leadingSwipe?: NativeFormSwipeAction[];
-  trailingSwipe?: NativeFormSwipeAction[];
-  onAction?: (id: string) => void;
+  onInfo?: (() => void) | undefined;
+  infoLabel?: string | undefined;
+  actions?: NativeMenuAction[] | undefined;
+  leadingSwipe?: NativeFormSwipeAction[] | undefined;
+  trailingSwipe?: NativeFormSwipeAction[] | undefined;
+  onAction?: ((id: string) => void) | undefined;
 }
 
 /**
@@ -139,14 +141,14 @@ export interface NativeFormItemRow extends RowBase {
 export interface NativeFormHeaderRow extends RowBase {
   kind: "header";
   title: string;
-  subtitle?: string;
-  subtitleTone?: NativeFormTone;
+  subtitle?: string | undefined;
+  subtitleTone?: NativeFormTone | undefined;
   /** Colored dot before the subtitle. */
-  status?: NativeFormStatus;
+  status?: NativeFormStatus | undefined;
   symbol: NativeSymbol;
   /** A small local image filling the tile in place of the symbol. */
-  image?: string;
-  busy?: boolean;
+  image?: string | undefined;
+  busy?: boolean | undefined;
   actions: NativeFormQuickAction[];
   onAction: (id: string) => void;
 }
@@ -156,27 +158,27 @@ export interface NativeFormTextRow extends RowBase {
   label: string;
   value: string;
   onChange: (value: string) => void;
-  placeholder?: string;
-  keyboard?: "default" | "url" | "email" | "number";
+  placeholder?: string | undefined;
+  keyboard?: "default" | "url" | "email" | "number" | undefined;
   /** Masks the value, e.g. an API key or password. */
-  secure?: boolean;
-  multiline?: boolean;
+  secure?: boolean | undefined;
+  multiline?: boolean | undefined;
   /** Visible lines of a multiline field: [minimum, maximum]. */
-  lines?: [number, number];
+  lines?: [number, number] | undefined;
   /** Natural-language text such as a prompt: sentence case and autocorrection. */
-  prose?: boolean;
+  prose?: boolean | undefined;
   /** Code-like text such as a cron expression, set in a monospaced font. */
-  monospace?: boolean;
-  autoFocus?: boolean;
-  onSubmit?: () => void;
+  monospace?: boolean | undefined;
+  autoFocus?: boolean | undefined;
+  onSubmit?: (() => void) | undefined;
 }
 
 interface NativeFormToggleRow extends RowBase {
   kind: "toggle";
   label: string;
-  symbol?: NativeSymbol;
-  subtitle?: string;
-  subtitleTone?: NativeFormTone;
+  symbol?: NativeSymbol | undefined;
+  subtitle?: string | undefined;
+  subtitleTone?: NativeFormTone | undefined;
   value: boolean;
   onChange: (value: boolean) => void;
 }
@@ -184,7 +186,7 @@ interface NativeFormToggleRow extends RowBase {
 export interface NativeFormPickerRow extends RowBase {
   kind: "picker";
   label: string;
-  symbol?: NativeSymbol;
+  symbol?: NativeSymbol | undefined;
   value: string;
   groups: NativeFormOptionGroup[];
   onChange: (value: string) => void;
@@ -205,14 +207,14 @@ export interface NativeFormValueRow extends RowBase {
   kind: "value";
   label: string;
   value: string;
-  tone?: NativeFormTone;
-  symbol?: NativeSymbol;
+  tone?: NativeFormTone | undefined;
+  symbol?: NativeSymbol | undefined;
   /** Shows the value wrapped below the label, e.g. an email address. */
-  stacked?: boolean;
+  stacked?: boolean | undefined;
   /** Code-like values such as tokens: stacked, monospaced and selectable. */
-  monospace?: boolean;
+  monospace?: boolean | undefined;
   /** Turns the row into a navigation row (chevron) that opens a choice. */
-  onPress?: () => void;
+  onPress?: (() => void) | undefined;
 }
 
 /** A few mutually exclusive, always visible choices. */
@@ -225,7 +227,7 @@ interface NativeFormSegmentedRow extends RowBase {
     value: string;
     label: string;
     /** Spoken label when the visible one is abbreviated. */
-    accessibilityLabel?: string;
+    accessibilityLabel?: string | undefined;
   }[];
   onChange: (value: string) => void;
 }
@@ -235,7 +237,7 @@ export interface NativeFormWeekdaysRow extends RowBase {
   kind: "weekdays";
   label: string;
   /** Short summary of the selection, e.g. "Weekdays". */
-  summary?: string;
+  summary?: string | undefined;
   /** Selected days, 0 = Monday … 6 = Sunday. */
   value: number[];
   onChange: (value: number[]) => void;
@@ -250,9 +252,9 @@ export interface NativeFormDateRow extends RowBase {
   value: string;
   onChange: (value: string) => void;
   /** Earliest selectable YYYY-MM-DD of a `date` picker. */
-  minimumDate?: string;
+  minimumDate?: string | undefined;
   /** Removes this entry from a list, e.g. one of several run times. */
-  onRemove?: () => void;
+  onRemove?: (() => void) | undefined;
 }
 
 /** Linear capacity meter, e.g. storage in use. */
@@ -262,15 +264,15 @@ interface NativeFormGaugeRow extends RowBase {
   /** Share in use, 0–1. */
   value: number;
   valueLabel: string;
-  tone?: NativeFormTone;
+  tone?: NativeFormTone | undefined;
 }
 
 interface NativeFormButtonRow extends RowBase {
   kind: "button";
   title: string;
   symbol?: NativeSymbol | undefined;
-  destructive?: boolean;
-  busy?: boolean;
+  destructive?: boolean | undefined;
+  busy?: boolean | undefined;
   onPress: () => void;
 }
 
@@ -283,13 +285,13 @@ export interface NativeFormLinkRow extends RowBase {
   kind: "link";
   title: string;
   /** Second line below the title, e.g. an email address. */
-  subtitle?: string;
-  subtitleTone?: NativeFormTone;
+  subtitle?: string | undefined;
+  subtitleTone?: NativeFormTone | undefined;
   /** Short trailing value, e.g. "Admin" or "3". */
-  value?: string;
-  valueTone?: NativeFormTone;
-  symbol?: NativeSymbol;
-  busy?: boolean;
+  value?: string | undefined;
+  valueTone?: NativeFormTone | undefined;
+  symbol?: NativeSymbol | undefined;
+  busy?: boolean | undefined;
   /** Route of the pushed page. */
   route: string;
 }
@@ -302,19 +304,19 @@ export interface NativeFormProfileRow extends RowBase {
   kind: "profile";
   initials: string;
   title: string;
-  subtitle?: string;
+  subtitle?: string | undefined;
 }
 
 /** A highlighted card with a capsule action or menu, e.g. the organization. */
 export interface NativeFormCardRow extends RowBase {
   kind: "card";
   title: string;
-  subtitle?: string;
+  subtitle?: string | undefined;
   actionTitle: string;
   /** A plain action; without it the capsule opens `actions` as a menu. */
-  onAction?: () => void;
-  actions?: NativeMenuAction[];
-  onSelect?: (id: string) => void;
+  onAction?: (() => void) | undefined;
+  actions?: NativeMenuAction[] | undefined;
+  onSelect?: ((id: string) => void) | undefined;
 }
 
 /**
@@ -325,9 +327,9 @@ export interface NativeFormCardRow extends RowBase {
 interface NativeFormNoteRow extends RowBase {
   kind: "note";
   text: string;
-  tone?: NativeFormTone;
-  symbol?: NativeSymbol;
-  busy?: boolean;
+  tone?: NativeFormTone | undefined;
+  symbol?: NativeSymbol | undefined;
+  busy?: boolean | undefined;
 }
 
 export type NativeFormRow =
@@ -354,24 +356,24 @@ export type NativeFormRow =
  */
 export interface NativeFormSection {
   id: string;
-  title?: string;
-  footer?: string;
-  footerTone?: NativeFormTone;
+  title?: string | undefined;
+  footer?: string | undefined;
+  footerTone?: NativeFormTone | undefined;
   rows: NativeFormRow[];
 }
 
 export interface NativeFormProps {
   sections: NativeFormSection[];
   /** Pull to refresh. */
-  onRefresh?: () => Promise<void>;
+  onRefresh?: (() => Promise<void>) | undefined;
   /** Shown instead of the sections when there are none. */
-  empty?: NativeFormEmptyState;
+  empty?: NativeFormEmptyState | undefined;
   /**
    * The first load is still running: a centered progress indicator replaces
    * the empty state while there are no sections.
    */
-  loading?: boolean;
+  loading?: boolean | undefined;
   /** Extra space below the last section for a floating action button. */
-  contentInsetBottom?: number;
-  testID?: string;
+  contentInsetBottom?: number | undefined;
+  testID?: string | undefined;
 }

@@ -47,11 +47,11 @@ export function UserMessageContent({
 }: {
   markdown: string;
   /** `promptLayout(markdown)`, when the host already has it. */
-  layout?: PromptLayout;
+  layout?: PromptLayout | undefined;
   resolveMedia?: ChatMediaResolver | undefined;
   onOpenFile?: OpenFile | undefined;
   mediaVisible?: boolean;
-  mediaScopeKey?: string | number;
+  mediaScopeKey?: string | number | undefined;
   /** Native text selection (default); off inside a bubble with a menu. */
   selectable?: boolean;
   testID?: string;
@@ -101,10 +101,10 @@ export function PromptBubble({
   messageId: string;
   /** The prompt as sent: copied, shared and offered for selection. */
   text: string | null;
-  sentAt?: string | null;
+  sentAt?: string | null | undefined;
   onCopy: () => void;
   /** Hidden when undefined. */
-  onEdit?: () => void;
+  onEdit?: (() => void) | undefined;
 }>): React.JSX.Element {
   const { theme } = useTheme();
   const window = useWindowDimensions();
@@ -299,7 +299,7 @@ export function SteerBubble({
   resolveMedia?: ChatMediaResolver | undefined;
   onOpenFile?: OpenFile | undefined;
   mediaVisible: boolean;
-  mediaScopeKey?: string | number;
+  mediaScopeKey?: string | number | undefined;
 }): React.JSX.Element {
   const { theme } = useTheme();
   const layout = useMemo(() => promptLayout(markdown), [markdown]);
@@ -345,7 +345,7 @@ export function MentionImage({
   name: string;
   resolveMedia?: ChatMediaResolver | undefined;
   mediaVisible: boolean;
-  mediaScopeKey?: string | number;
+  mediaScopeKey?: string | number | undefined;
 }): React.JSX.Element {
   return (
     <ChatMarkdown

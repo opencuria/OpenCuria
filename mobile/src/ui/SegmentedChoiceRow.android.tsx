@@ -29,7 +29,7 @@ const TRANSPARENT = "#00000000";
  * inside an existing Compose host, e.g. a form row.
  */
 export function SegmentedChoiceRow(
-  props: NativeSegmentedPickerProps & { disabled?: boolean },
+  props: NativeSegmentedPickerProps & { disabled?: boolean | undefined },
 ): React.JSX.Element {
   const { theme } = useTheme();
   return (

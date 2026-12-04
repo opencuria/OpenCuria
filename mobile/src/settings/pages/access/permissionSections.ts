@@ -18,7 +18,7 @@ export function permissionSections(
   form: PermissionForm,
   available: ApiKeyPermission[],
   onChange: (form: PermissionForm) => void,
-  options: { disabled?: boolean; footer?: string } = {},
+  options: { disabled?: boolean; footer?: string | undefined } = {},
 ): NativeFormSection[] {
   return [
     {

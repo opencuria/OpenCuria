@@ -46,7 +46,7 @@ export function QueueSheet({
   steers: HarnessSteer[];
   scheduled: HarnessScheduledMessage[];
   queue: ComposerQueue;
-  onChangeTime?: (message: HarnessScheduledMessage) => void;
+  onChangeTime?: ((message: HarnessScheduledMessage) => void) | undefined;
 }): React.JSX.Element {
   const { theme } = useTheme();
   return (
@@ -99,7 +99,7 @@ function ScheduledRow({
 }: {
   message: HarnessScheduledMessage;
   queue: ComposerQueue;
-  onChangeTime?: (message: HarnessScheduledMessage) => void;
+  onChangeTime?: ((message: HarnessScheduledMessage) => void) | undefined;
 }): React.JSX.Element {
   const { theme } = useTheme();
   const sending = message.status === "sending";
@@ -169,7 +169,7 @@ function QueueText({
   text,
 }: {
   caption: string;
-  captionColor?: string;
+  captionColor?: string | undefined;
   text: string;
 }): React.JSX.Element {
   const { theme } = useTheme();

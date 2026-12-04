@@ -32,16 +32,16 @@ import {
 import { blockKey, stepLabel, styles, toolInput } from "./transcriptShared";
 
 interface BlockProps {
-  resolveMedia?: ChatMediaResolver;
-  onOpenFile?: OpenFile;
-  onOpenSubtask?: OpenSubtask;
-  onRequestPartDetail?: RequestPartDetail;
+  resolveMedia?: ChatMediaResolver | undefined;
+  onOpenFile?: OpenFile | undefined;
+  onOpenSubtask?: OpenSubtask | undefined;
+  onRequestPartDetail?: RequestPartDetail | undefined;
   block: ActivityMessageBlock;
   elapsedLabel: string;
   streaming: boolean;
   mediaVisible: boolean;
-  mediaScopeKey?: string | number;
-  todos?: HarnessTodo[];
+  mediaScopeKey?: string | number | undefined;
+  todos?: HarnessTodo[] | undefined;
 }
 
 export function BlockView({
@@ -338,7 +338,7 @@ function SubtaskStep({
 }): React.JSX.Element {
   const { theme } = useTheme();
   const child = resolveChildSessionId(part) ?? "";
-  const agent = String(part.meta?.agent ?? part.display?.agent ?? "Agent");
+  const agent = String(part.meta?.["agent"] ?? part.display?.agent ?? "Agent");
   const status =
     part.state === "running"
       ? "Working"

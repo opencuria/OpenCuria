@@ -50,6 +50,8 @@ import {
   SwipeButtons,
   Tile,
 } from "./parts.ios";
+import { MenuActionButton } from "../MenuActionButton.ios";
+import { definedProps } from "../definedProps";
 
 export function ItemRow({
   row,
@@ -180,7 +182,7 @@ export function ItemRow({
   const body = (
     <HStack spacing={8} modifiers={swipes || menus ? [] : surface}>
       <Button
-        onPress={row.onPress}
+        {...definedProps({ onPress: row.onPress })}
         testID={row.testID ?? row.id}
         modifiers={[
           buttonStyle("borderless"),
@@ -225,17 +227,10 @@ export function ItemRow({
       <ContextMenu.Trigger>{body}</ContextMenu.Trigger>
       <ContextMenu.Items>
         {row.actions.map((action) => (
-          <Button
+          <MenuActionButton
             key={action.id}
-            label={action.title}
-            systemImage={
-              action.symbol as React.ComponentProps<
-                typeof Button
-              >["systemImage"]
-            }
-            role={action.destructive ? "destructive" : undefined}
-            modifiers={[disabled(Boolean(action.disabled))]}
-            onPress={() => row.onAction?.(action.id)}
+            action={action}
+            onSelect={(id) => row.onAction?.(id)}
           />
         ))}
       </ContextMenu.Items>
@@ -325,7 +320,11 @@ export function HeaderRow({
                     row.onAction(action.id);
                   }}
                   testID={`${row.id}-${action.id}`}
-                  role={action.destructive ? "destructive" : undefined}
+                  {...definedProps({
+                    role: action.destructive
+                      ? ("destructive" as const)
+                      : undefined,
+                  })}
                   modifiers={[
                     buttonStyle(QUICK_ACTION_STYLE),
                     tint(theme.text),

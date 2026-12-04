@@ -41,14 +41,14 @@ export interface ChatMarkdownProps {
   streaming?: boolean;
   /** `quiet` is smaller, muted text for expanded tool and reasoning details. */
   variant?: "body" | "prompt" | "quiet";
-  resolveMedia?: ChatMediaResolver;
+  resolveMedia?: ChatMediaResolver | undefined;
   /** Changes with the host media-cache scope (workspace/account/server). */
-  mediaScopeKey?: string | number;
+  mediaScopeKey?: string | number | undefined;
   /** Parent list viewability gate; offscreen rows do not fetch workspace media. */
   mediaVisible?: boolean;
-  onOpenFile?: (workspacePath: string) => void;
+  onOpenFile?: ((workspacePath: string) => void) | undefined;
   /** Native text selection; off where holding the text opens a menu. */
-  selectable?: boolean;
+  selectable?: boolean | undefined;
   testID?: string;
 }
 
@@ -323,7 +323,7 @@ function InlineMedia({
   onDisplayError,
 }: {
   media: MarkdownMedia;
-  state?: WorkspaceMediaState;
+  state?: WorkspaceMediaState | undefined;
   /** Without a resolver (e.g. answered questions) workspace media shows its label. */
   resolvable: boolean;
   active: boolean;
@@ -358,7 +358,7 @@ function InlineMedia({
           contentFit="contain"
           style={styles.inlineImage}
           accessibilityLabel={media.label}
-          onError={media.path ? onDisplayError : undefined}
+          {...(media.path ? { onError: onDisplayError } : {})}
         />
         {label}
       </NativeAction>

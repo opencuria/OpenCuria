@@ -32,6 +32,7 @@ import type {
 } from "./selection.types";
 import { useInk } from "./ink";
 import { useTheme } from "./theme";
+import { definedProps } from "./definedProps";
 
 /** A title3 symbol beside a body label (17 pt). */
 export const OPTION_ROW: OptionRowMetrics = {
@@ -54,14 +55,14 @@ export function NativeSegmentedPicker(
   return (
     <Host
       matchContents={{ vertical: true }}
-      colorScheme={ink.scheme}
+      {...definedProps({ colorScheme: ink.scheme })}
       seedColor={ink.primary}
       ignoreSafeArea="all"
     >
       <Picker
         label={props.label}
         selection={props.value}
-        testID={props.testID}
+        {...definedProps({ testID: props.testID })}
         onSelectionChange={(value: string) => {
           if (value !== props.value) props.onChange(value);
         }}

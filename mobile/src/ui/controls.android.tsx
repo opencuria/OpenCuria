@@ -30,6 +30,7 @@ import {
   hugsContent,
 } from "./controlLayout";
 import { useTheme, type OpenCuriaTheme } from "./theme";
+import { definedProps } from "./definedProps";
 
 const TRANSPARENT = "#00000000";
 
@@ -231,17 +232,21 @@ export function NativeAction({
         ignoreSafeAreaKeyboardInsets
       >
         <Surface
-          onClick={onLongPress ? undefined : () => onPress?.()}
+          {...definedProps({
+            onClick: onLongPress ? undefined : () => onPress?.(),
+          })}
           enabled={!disabled}
           color="transparent"
           modifiers={[
             fillMaxSize(),
             ...(onLongPress
               ? [
-                  combinedClickable({
-                    onClick: disabled ? undefined : onPress,
-                    onLongClick: disabled ? undefined : onLongPress,
-                  }),
+                  combinedClickable(
+                    definedProps({
+                      onClick: disabled ? undefined : onPress,
+                      onLongClick: disabled ? undefined : onLongPress,
+                    }),
+                  ),
                 ]
               : []),
             ...(accessibilityLabel

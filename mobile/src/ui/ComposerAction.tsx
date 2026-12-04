@@ -75,8 +75,8 @@ export function ComposerAction({
 }: ComposerActionContentProps & {
   label: string;
   onPress: () => void;
-  onLongPress?: () => void;
-  accessibilityHint?: string;
+  onLongPress?: (() => void) | undefined;
+  accessibilityHint?: string | undefined;
   testID?: string;
 }): React.JSX.Element {
   const inactive = Boolean(content.disabled || content.busy);

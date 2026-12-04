@@ -16,11 +16,12 @@ import {
   tint,
   type ModifierConfig,
 } from "@expo/ui/swift-ui/modifiers";
-import type { NativeSymbol } from "./controls.types";
 import type { ModalPrimaryAction, ModalSearch } from "./ModalFrame.types";
 import type { NativeMenuAction } from "./NativeMenu";
 import { ProminentLabel } from "./ProminentLabel.ios";
 import { useTheme } from "./theme";
+import { MenuActionButton } from "./MenuActionButton.ios";
+import { definedProps } from "./definedProps";
 
 /** A confirmation is a prominent liquid-glass capsule on iOS 26, filled before it. */
 const CONFIRM_STYLE = isLiquidGlassAvailable()
@@ -64,10 +65,10 @@ export function ModalToolbarItems({
   actions,
   onAction,
 }: {
-  onClose?: () => void;
-  primaryAction?: ModalPrimaryAction;
-  actions?: NativeMenuAction[];
-  onAction?: (id: string) => void;
+  onClose?: (() => void) | undefined;
+  primaryAction?: ModalPrimaryAction | undefined;
+  actions?: NativeMenuAction[] | undefined;
+  onAction?: ((id: string) => void) | undefined;
 }): React.JSX.Element {
   const { theme } = useTheme();
   const inactive = Boolean(primaryAction?.disabled);
@@ -98,7 +99,7 @@ export function ModalToolbarItems({
             <Button
               label={primaryAction.title}
               systemImage={primaryAction.symbol}
-              testID={primaryAction.testID}
+              {...definedProps({ testID: primaryAction.testID })}
               onPress={primaryAction.onPress}
               modifiers={[
                 labelStyle("iconOnly"),
@@ -111,7 +112,7 @@ export function ModalToolbarItems({
             // SwiftUI draws white on the tint, which vanishes on the
             // near-white ink of dark mode; the label sets its own color.
             <Button
-              testID={primaryAction.testID}
+              {...definedProps({ testID: primaryAction.testID })}
               onPress={primaryAction.onPress}
               modifiers={[
                 buttonStyle(CONFIRM_STYLE),
@@ -133,17 +134,11 @@ export function ModalToolbarItems({
             modifiers={[labelStyle("iconOnly")]}
           >
             {actions.map((action) => (
-              <Button
+              <MenuActionButton
                 key={action.id}
-                label={action.title}
-                systemImage={
-                  action.selected
-                    ? "checkmark"
-                    : (action.symbol as NativeSymbol | undefined)
-                }
-                role={action.destructive ? "destructive" : undefined}
-                modifiers={[disabled(Boolean(action.disabled))]}
-                onPress={() => onAction?.(action.id)}
+                action={action}
+                marksSelection
+                onSelect={(id) => onAction?.(id)}
               />
             ))}
           </Menu>

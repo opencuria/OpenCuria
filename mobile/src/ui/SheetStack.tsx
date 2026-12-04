@@ -24,11 +24,9 @@ import type {
   SheetStackProps,
 } from "./SheetStack.types";
 import { useTheme } from "./theme";
+import { definedProps } from "./definedProps";
 
-interface Routes {
-  root: undefined;
-  detail: undefined;
-}
+type Routes = Record<"root" | "detail", undefined>;
 type PageKey = keyof Routes;
 const Stack = createNativeStackNavigator<Routes>();
 /** iOS 26 bar items float as liquid glass above content; older systems blur the bar. */
@@ -61,12 +59,14 @@ function menuAction(
   return {
     type: "action",
     label: action.title,
-    description: action.subtitle,
-    icon: action.symbol
-      ? { type: "sfSymbol", name: action.symbol as NativeSymbol }
-      : undefined,
-    destructive: action.destructive,
-    disabled: action.disabled,
+    ...definedProps({
+      description: action.subtitle,
+      icon: action.symbol
+        ? { type: "sfSymbol" as const, name: action.symbol as NativeSymbol }
+        : undefined,
+      destructive: action.destructive,
+      disabled: action.disabled,
+    }),
     // Commands carry no state; toggles show UIKit's checkmark.
     ...(action.selected === undefined
       ? {}
@@ -123,10 +123,12 @@ export function SheetStack(props: SheetStackProps): React.JSX.Element {
         type: "button",
         label: action.label,
         icon: { type: "sfSymbol", name: action.symbol },
-        tintColor: action.tint,
-        disabled: action.disabled,
+        ...definedProps({
+          tintColor: action.tint,
+          disabled: action.disabled,
+          accessibilityHint: action.accessibilityHint,
+        }),
         accessibilityLabel: action.label,
-        accessibilityHint: action.accessibilityHint,
         ...(action.standalone ? { sharesBackground: false } : {}),
         onPress: () => actionOf(key, action.id)?.onPress(),
       }),
@@ -166,16 +168,18 @@ export function SheetStack(props: SheetStackProps): React.JSX.Element {
     const back = key === "detail";
     return {
       title: page.title,
-      headerTitle: page.subtitle
-        ? () => (
-            <NavigationTitle
-              title={page.title}
-              subtitle={page.subtitle}
-              maxWidth={titleWidth(width, page, back)}
-              testID={page.testID ? `${page.testID}-title` : undefined}
-            />
-          )
-        : undefined,
+      ...(page.subtitle
+        ? {
+            headerTitle: () => (
+              <NavigationTitle
+                title={page.title}
+                subtitle={page.subtitle}
+                maxWidth={titleWidth(width, page, back)}
+                testID={page.testID ? `${page.testID}-title` : undefined}
+              />
+            ),
+          }
+        : {}),
       headerBackVisible: back,
       headerBackButtonDisplayMode: "minimal",
       headerTransparent: true,
@@ -242,7 +246,7 @@ function SheetScene({
   testID,
 }: React.PropsWithChildren<{
   onBarHeight: (height: number) => void;
-  testID?: string;
+  testID?: string | undefined;
 }>): React.JSX.Element {
   const height = useHeaderHeight();
   useEffect(() => {

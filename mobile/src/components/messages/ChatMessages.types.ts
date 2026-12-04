@@ -28,9 +28,9 @@ export type RenderPublishedApp = (
 
 /** What a part's detail needs: lazy detail loading, media and file links. */
 export interface PartDetailProps {
-  onRequestPartDetail?: RequestPartDetail;
-  resolveMedia?: ChatMediaResolver;
-  onOpenFile?: OpenFile;
+  onRequestPartDetail?: RequestPartDetail | undefined;
+  resolveMedia?: ChatMediaResolver | undefined;
+  onOpenFile?: OpenFile | undefined;
   mediaVisible?: boolean;
-  mediaScopeKey?: string | number;
+  mediaScopeKey?: string | number | undefined;
 }

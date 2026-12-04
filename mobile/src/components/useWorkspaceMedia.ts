@@ -53,11 +53,11 @@ const MEDIA_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
 
 interface Entry {
   state: WorkspaceMediaState;
-  release?: () => void;
+  release?: (() => void) | undefined;
   failures: number;
   /** Ready files that the image view could not display. */
   displayFailures: number;
-  timer?: ReturnType<typeof setTimeout>;
+  timer?: ReturnType<typeof setTimeout> | undefined;
   /** Invalidates in-flight reads and timers of a superseded attempt. */
   attempt: number;
 }
@@ -99,7 +99,7 @@ export function useWorkspaceMedia({
   active,
 }: {
   paths: readonly string[];
-  resolve?: ChatMediaResolver;
+  resolve?: ChatMediaResolver | undefined;
   scope: string;
   active: boolean;
 }): {

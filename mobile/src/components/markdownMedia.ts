@@ -24,6 +24,7 @@ interface LexToken {
   raw?: string;
   href?: string;
   text?: string;
+  tokens?: unknown;
   [key: string]: unknown;
 }
 

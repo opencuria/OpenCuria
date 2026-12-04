@@ -1,5 +1,5 @@
 import React from "react";
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { isLiquidGlassAvailable } from "expo-glass-effect";
 import {
   Button as SwiftButton,
@@ -21,11 +21,13 @@ import {
   labelStyle,
   onLongPressGesture,
   tint,
+  type ModifierConfig,
 } from "@expo/ui/swift-ui/modifiers";
 import type {
   ButtonProps,
   IconButtonProps,
   NativeActionProps,
+  NativeSymbol,
 } from "./controls.types";
 import {
   controlContentStyle,
@@ -35,10 +37,68 @@ import {
 import { useInk } from "./ink";
 import { statusColor } from "./statusColors";
 import { ProminentLabel } from "./ProminentLabel.ios";
-import { useTheme } from "./theme";
+import { useTheme, type OpenCuriaTheme } from "./theme";
+import { definedProps } from "./definedProps";
 
 /** Floating controls are liquid glass on iOS 26 and bordered before it. */
 const FLOATING_STYLE = isLiquidGlassAvailable() ? "glass" : "bordered";
+
+type SwiftButtonStyle = Parameters<typeof buttonStyle>[0];
+type ButtonVariant = NonNullable<ButtonProps["variant"]>;
+type IconTone = NonNullable<IconButtonProps["tone"]>;
+
+const BUTTON_STYLES: Record<ButtonVariant, SwiftButtonStyle> = {
+  primary: "borderedProminent",
+  danger: "borderedProminent",
+  ghost: "borderless",
+  secondary: "bordered",
+  outline: "bordered",
+};
+
+const ICON_BUTTON_STYLES: Record<IconTone, SwiftButtonStyle> = {
+  primary: "borderedProminent",
+  floating: FLOATING_STYLE,
+  neutral: "borderless",
+  danger: "borderless",
+  quiet: "borderless",
+};
+
+function iconTint(tone: IconTone, theme: OpenCuriaTheme): string {
+  if (tone === "danger") return theme.danger;
+  if (tone === "floating") return theme.text;
+  if (tone === "quiet") return theme.mutedText;
+  return theme.primary;
+}
+
+function buttonModifiers({
+  variant,
+  compact,
+  shape,
+  hug,
+  inactive,
+  label,
+  theme,
+}: {
+  variant: ButtonVariant;
+  compact: boolean;
+  shape: ButtonProps["shape"];
+  hug: boolean;
+  inactive: boolean;
+  label: string;
+  theme: OpenCuriaTheme;
+}): ModifierConfig[] {
+  return [
+    buttonStyle(BUTTON_STYLES[variant]),
+    controlSize(compact ? "regular" : "large"),
+    ...(shape ? [buttonBorderShape(shape)] : []),
+    frame(hug ? { minHeight: 44 } : { maxWidth: Infinity, minHeight: 44 }),
+    // Danger fills with the system red (white label in both modes);
+    // the others take the ink (a primary label sets its own color).
+    tint(variant === "danger" ? statusColor("critical", theme) : theme.primary),
+    disabled(inactive),
+    accessibilityLabel(label),
+  ];
+}
 
 /** SwiftUI owns highlighting, hit testing, disabled state and button appearance. */
 export function Button({
@@ -57,8 +117,24 @@ export function Button({
   const { theme } = useTheme();
   const layout = controlLayout(style);
   const hug = hugsContent(layout);
-  const prominent = variant === "primary";
   const label = busy ? `${title}…` : title;
+  const blocked = inactive === true || busy === true;
+  const shared = {
+    onPress: () => onPress?.(),
+    modifiers: buttonModifiers({
+      variant,
+      compact: Boolean(compact),
+      shape,
+      hug,
+      inactive: blocked,
+      label: accessibleLabel ?? title,
+      theme,
+    }),
+    ...definedProps({
+      testID,
+      role: variant === "danger" ? ("destructive" as const) : undefined,
+    }),
+  };
   return (
     <Host
       matchContents={{ vertical: true, horizontal: hug }}
@@ -67,45 +143,46 @@ export function Button({
       ignoreSafeArea="all"
       style={[{ alignSelf: "stretch" }, layout]}
     >
-      <SwiftButton
-        label={prominent ? undefined : label}
-        systemImage={prominent ? undefined : symbol}
-        testID={testID}
-        role={variant === "danger" ? "destructive" : undefined}
-        onPress={() => onPress?.()}
-        modifiers={[
-          buttonStyle(
-            variant === "primary" || variant === "danger"
-              ? "borderedProminent"
-              : variant === "ghost"
-                ? "borderless"
-                : "bordered",
-          ),
-          controlSize(compact ? "regular" : "large"),
-          ...(shape ? [buttonBorderShape(shape)] : []),
-          frame(
-            hug ? { minHeight: 44 } : { maxWidth: Infinity, minHeight: 44 },
-          ),
-          // Danger fills with the system red (white label in both modes);
-          // the others take the ink (a primary label sets its own color).
-          tint(
-            variant === "danger"
-              ? statusColor("critical", theme)
-              : theme.primary,
-          ),
-          disabled(Boolean(inactive || busy)),
-          accessibilityLabel(accessibleLabel ?? title),
-        ]}
-      >
-        {prominent ? (
-          <ProminentLabel
-            title={label}
-            symbol={symbol}
-            enabled={!inactive && !busy}
-          />
-        ) : undefined}
-      </SwiftButton>
+      {variant === "primary" ? (
+        <SwiftButton {...shared}>
+          <ProminentLabel title={label} symbol={symbol} enabled={!blocked} />
+        </SwiftButton>
+      ) : (
+        <SwiftButton
+          {...shared}
+          label={label}
+          {...definedProps({ systemImage: symbol })}
+        />
+      )}
     </Host>
+  );
+}
+
+/** The symbol drawn by the button itself, or the custom icon it hosts. */
+function IconButtonContent({
+  filled,
+  icon,
+  inactive,
+}: {
+  filled: NativeSymbol | undefined;
+  icon: React.ReactNode;
+  inactive: boolean;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  if (filled)
+    return (
+      <Image
+        systemName={filled}
+        modifiers={[
+          font({ textStyle: "body", weight: "semibold" }),
+          ...(inactive ? [] : [foregroundStyle(theme.primaryForeground)]),
+        ]}
+      />
+    );
+  return (
+    <RNHostView matchContents>
+      <View style={styles.icon}>{icon}</View>
+    </RNHostView>
   );
 }
 
@@ -125,6 +202,28 @@ export function IconButton({
   const { theme } = useTheme();
   // A filled ink circle draws its symbol itself, in the label-on-ink color.
   const filled = tone === "primary" ? symbol : undefined;
+  const shared = {
+    ...definedProps({
+      label: symbol && !filled ? label : undefined,
+      systemImage: filled ? undefined : symbol,
+      testID,
+    }),
+    onPress: () => onPress?.(),
+    modifiers: [
+      buttonStyle(ICON_BUTTON_STYLES[tone]),
+      buttonBorderShape("circle"),
+      labelStyle("iconOnly"),
+      controlSize("large"),
+      // Quiet symbols follow the subheadline size instead of the large control.
+      ...(tone === "quiet" ? [font({ textStyle: "subheadline" })] : []),
+      frame({ minWidth: 44, minHeight: 44 }),
+      disabled(Boolean(inactive)),
+      tint(iconTint(tone, theme)),
+      accessibilityLabel(label),
+      ...(hint ? [accessibilityHint(hint)] : []),
+      ...(value?.text ? [accessibilityValue(value.text)] : []),
+    ],
+  };
   return (
     <Host
       colorScheme={theme.scheme}
@@ -132,63 +231,17 @@ export function IconButton({
       ignoreSafeArea="all"
       style={{ width: Math.max(44, size), height: Math.max(44, size) }}
     >
-      <SwiftButton
-        label={symbol && !filled ? label : undefined}
-        systemImage={filled ? undefined : symbol}
-        testID={testID}
-        onPress={() => onPress?.()}
-        modifiers={[
-          buttonStyle(
-            tone === "primary"
-              ? "borderedProminent"
-              : tone === "floating"
-                ? FLOATING_STYLE
-                : "borderless",
-          ),
-          buttonBorderShape("circle"),
-          labelStyle("iconOnly"),
-          controlSize("large"),
-          // Quiet symbols follow the subheadline size instead of the large control.
-          ...(tone === "quiet" ? [font({ textStyle: "subheadline" })] : []),
-          frame({ minWidth: 44, minHeight: 44 }),
-          disabled(Boolean(inactive)),
-          tint(
-            tone === "danger"
-              ? theme.danger
-              : tone === "floating"
-                ? theme.text
-                : tone === "quiet"
-                  ? theme.mutedText
-                  : theme.primary,
-          ),
-          accessibilityLabel(label),
-          ...(hint ? [accessibilityHint(hint)] : []),
-          ...(value?.text ? [accessibilityValue(value.text)] : []),
-        ]}
-      >
-        {filled ? (
-          <Image
-            systemName={filled}
-            modifiers={[
-              font({ textStyle: "body", weight: "semibold" }),
-              ...(inactive ? [] : [foregroundStyle(theme.primaryForeground)]),
-            ]}
+      {filled || !symbol ? (
+        <SwiftButton {...shared}>
+          <IconButtonContent
+            filled={filled}
+            icon={icon}
+            inactive={Boolean(inactive)}
           />
-        ) : !symbol ? (
-          <RNHostView matchContents>
-            <View
-              style={{
-                width: 24,
-                height: 24,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              {icon}
-            </View>
-          </RNHostView>
-        ) : undefined}
-      </SwiftButton>
+        </SwiftButton>
+      ) : (
+        <SwiftButton {...shared} />
+      )}
     </Host>
   );
 }
@@ -212,13 +265,13 @@ export function NativeAction({
       <Host
         style={fitContent ? undefined : { width: "100%" }}
         matchContents={fitContent ? true : { vertical: true }}
-        colorScheme={ink.scheme}
+        {...definedProps({ colorScheme: ink.scheme })}
         seedColor={ink.primary}
         ignoreSafeArea="all"
       >
         <SwiftButton
           onPress={() => onPress?.()}
-          testID={testID}
+          {...definedProps({ testID })}
           modifiers={[
             buttonStyle("borderless"),
             disabled(Boolean(inactive)),
@@ -235,3 +288,12 @@ export function NativeAction({
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  icon: {
+    width: 24,
+    height: 24,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+});

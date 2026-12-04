@@ -26,6 +26,7 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import type { NativeListProps, NativeListRow } from "./NativeList.types";
 import { useTheme } from "./theme";
+import { definedProps } from "./definedProps";
 
 function ListRow({ row }: { row: NativeListRow }): React.JSX.Element {
   const { theme } = useTheme();
@@ -33,7 +34,9 @@ function ListRow({ row }: { row: NativeListRow }): React.JSX.Element {
     <Button
       key={action.id}
       label={action.title}
-      role={action.destructive ? "destructive" : undefined}
+      {...definedProps({
+        role: action.destructive ? ("destructive" as const) : undefined,
+      })}
       modifiers={[disabled(Boolean(action.disabled))]}
       onPress={() => row.onAction?.(action.id)}
     />
@@ -43,7 +46,7 @@ function ListRow({ row }: { row: NativeListRow }): React.JSX.Element {
       modifiers={row.selected ? [listRowBackground(theme.surfaceMuted)] : []}
     >
       <Button
-        onPress={row.onPress}
+        {...definedProps({ onPress: row.onPress })}
         testID={row.testID ?? row.id}
         modifiers={[
           buttonStyle("borderless"),
@@ -134,7 +137,9 @@ export function NativeList({
         {sections.map((section) => (
           <Section
             key={section.id}
-            title={section.onPress ? undefined : section.title}
+            {...definedProps({
+              title: section.onPress ? undefined : section.title,
+            })}
             header={
               section.onPress ? (
                 <Button
@@ -161,8 +166,10 @@ export function NativeList({
                 </Button>
               ) : undefined
             }
-            isExpanded={section.expanded}
-            onIsExpandedChange={section.onExpandedChange}
+            {...definedProps({
+              isExpanded: section.expanded,
+              onIsExpandedChange: section.onExpandedChange,
+            })}
           >
             {section.rows.map((row) => (
               <ListRow key={row.id} row={row} />

@@ -309,11 +309,9 @@ export function ChatLayout({
           style={styles.root}
           interpolator="ios"
           offset={docked ? dismissArea : 0}
-          textInputNativeID={
-            EXTENDS_DISMISS_AREA && docked
-              ? COMPOSER_INPUT_NATIVE_ID
-              : undefined
-          }
+          {...(EXTENDS_DISMISS_AREA && docked
+            ? { textInputNativeID: COMPOSER_INPUT_NATIVE_ID }
+            : {})}
         >
           {children}
         </KeyboardGestureArea>

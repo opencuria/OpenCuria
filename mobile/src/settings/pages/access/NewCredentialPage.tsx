@@ -21,7 +21,7 @@ export function NewCredentialPage({
   serviceId: initialServiceId,
 }: {
   /** A service chosen beforehand, e.g. from a plugin's requirements. */
-  serviceId?: string;
+  serviceId?: string | undefined;
 }): React.JSX.Element {
   const { client, resources, isAdmin, serverUrl } = useSettings();
   const navigation = useSettingsNavigation();

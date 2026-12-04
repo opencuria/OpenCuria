@@ -59,7 +59,7 @@ export function stepLabel(part: HarnessPart): { label: string; note: string } {
   const failed = part.state === "error" ? "failed" : "";
   if (part.type === "patch") {
     const path = String(
-      part.display?.path || part.meta?.path || part.title || "",
+      part.display?.path || part.meta?.["path"] || part.title || "",
     );
     const additions = Number(part.display?.additions ?? 0);
     const deletions = Number(part.display?.deletions ?? 0);

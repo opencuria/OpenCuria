@@ -15,7 +15,7 @@ export function ProminentLabel({
   enabled = true,
 }: {
   title: string;
-  symbol?: NativeSymbol;
+  symbol?: NativeSymbol | undefined;
   enabled?: boolean;
 }): React.JSX.Element {
   const { theme } = useTheme();

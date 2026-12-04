@@ -15,15 +15,15 @@ export interface SettingsPageProps {
    */
   root?: boolean;
   /** "Save", "Add" (+) and similar: navigation bar on iOS, button or FAB on Android. */
-  primaryAction?: ModalPrimaryAction;
+  primaryAction?: ModalPrimaryAction | undefined;
   /** Overflow ("…") menu. */
-  actions?: NativeMenuAction[];
+  actions?: NativeMenuAction[] | undefined;
   onAction?: (id: string) => void;
   onRefresh?: () => Promise<void>;
   empty?: NativeFormProps["empty"];
   /** Shows a spinner until the page's first load finished. */
   loading?: boolean;
   /** Native search: in the navigation bar on iOS, a docked bar on Android. */
-  search?: ModalSearch;
-  testID?: string;
+  search?: ModalSearch | undefined;
+  testID?: string | undefined;
 }

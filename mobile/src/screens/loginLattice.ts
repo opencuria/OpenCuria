@@ -90,13 +90,20 @@ export interface CubePaths {
   edges: string;
 }
 
+/** One facet of the mark: where it is drawn, its fill and what lights it. */
+interface FacetPath {
+  d: string;
+  fill: string;
+  side: FacetSide;
+}
+
 export interface StagePaths {
   /** The lattice by ring, nearest first. */
   rings: CubePaths[];
   /** The mark before its facets light. */
   mark: CubePaths;
-  /** The mark's facets, in {@link FACETS} order. */
-  facets: string[];
+  /** The mark's facets with their path data, in {@link FACETS} order. */
+  facets: FacetPath[];
 }
 
 /**
@@ -112,12 +119,17 @@ export function stagePaths(
   const cy = height / 2;
   const rings = Array.from({ length: LATTICE_RINGS }, emptyPaths);
   for (const cell of latticeCells(width / unit, height / unit)) {
-    addCube(rings[cell.ring - 1], cx + cell.x * unit, cy + cell.y * unit, unit);
+    const ring = rings[cell.ring - 1];
+    if (ring) addCube(ring, cx + cell.x * unit, cy + cell.y * unit, unit);
   }
   const mark = emptyPaths();
   addCube(mark, cx, cy, unit);
   const at = pointAt(cx, cy, unit);
-  const facets = FACETS.map((facet) => `M${facet.points.map(at).join("L")}Z`);
+  const facets = FACETS.map((facet) => ({
+    d: `M${facet.points.map(at).join("L")}Z`,
+    fill: facet.fill,
+    side: facet.side,
+  }));
   return { rings, mark, facets };
 }
 

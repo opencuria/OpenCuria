@@ -8,13 +8,14 @@ import {
 } from "react-native";
 import { MenuView, type MenuComponentRef } from "@react-native-menu/menu";
 import { useTheme } from "./theme";
+import { definedProps } from "./definedProps";
 
 export interface NativeMenuAction {
   id: string;
   title: string;
   /** Quieter detail, e.g. why the action is disabled. */
   subtitle?: string;
-  symbol?: string;
+  symbol?: string | undefined;
   destructive?: boolean;
   disabled?: boolean;
   selected?: boolean;
@@ -39,7 +40,7 @@ export function NativeMenu({
   onSelect: (id: string) => void;
   longPress?: boolean;
   style?: StyleProp<ViewStyle>;
-  testID?: string;
+  testID?: string | undefined;
 }>): React.JSX.Element {
   const { theme } = useTheme();
   const menuRef = useRef<MenuComponentRef>(null);
@@ -47,7 +48,7 @@ export function NativeMenu({
     <MenuView
       ref={menuRef}
       style={Platform.OS === "android" ? StyleSheet.absoluteFill : style}
-      testID={testID}
+      {...definedProps({ testID })}
       title={label}
       themeVariant={theme.scheme}
       shouldOpenOnLongPress={longPress}
@@ -62,10 +63,17 @@ export function NativeMenu({
             Platform.OS === "android" && subtitle
               ? `${title} · ${subtitle}`
               : title,
-          subtitle: Platform.OS === "ios" ? subtitle : undefined,
-          image: Platform.OS === "ios" ? symbol : undefined,
-          attributes: { destructive, disabled },
-          state: selected === undefined ? undefined : selected ? "on" : "off",
+          ...definedProps({
+            subtitle: Platform.OS === "ios" ? subtitle : undefined,
+            image: Platform.OS === "ios" ? symbol : undefined,
+            state:
+              selected === undefined
+                ? undefined
+                : selected
+                  ? ("on" as const)
+                  : ("off" as const),
+          }),
+          attributes: definedProps({ destructive, disabled }),
         }),
       )}
     >

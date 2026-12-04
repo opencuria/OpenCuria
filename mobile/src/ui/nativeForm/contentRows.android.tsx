@@ -35,6 +35,7 @@ import { useTheme } from "../theme";
 import { spokenLabel, toneColor } from "./shared";
 
 import { Spinner, menuItemColors, rowColors } from "./parts.android";
+import { definedProps } from "../definedProps";
 
 /** Opens another settings page: icon, title, supporting text, value, chevron. */
 export function LinkRow({
@@ -238,7 +239,9 @@ export function CardRow({
               <DropdownMenuItem
                 key={action.id}
                 enabled={!action.disabled}
-                elementColors={menuItemColors(theme, action.destructive)}
+                {...definedProps({
+                  elementColors: menuItemColors(theme, action.destructive),
+                })}
                 onClick={() => {
                   setOpen(false);
                   row.onSelect?.(action.id);

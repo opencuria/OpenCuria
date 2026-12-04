@@ -44,7 +44,7 @@ export function PromptParagraph({
   testID,
 }: {
   runs: PromptRun[];
-  onOpenFile?: (path: string) => void;
+  onOpenFile?: ((path: string) => void) | undefined;
   testID?: string;
 }): React.JSX.Element {
   const { theme } = useTheme();
@@ -103,7 +103,7 @@ function MentionChip({
   onOpenFile,
 }: {
   token: ComposerToken;
-  onOpenFile?: (path: string) => void;
+  onOpenFile?: ((path: string) => void) | undefined;
 }): React.JSX.Element {
   const { theme } = useTheme();
   const file = token.kind === "file";
@@ -162,9 +162,9 @@ export function PromptImages({
   testID = "prompt-images",
 }: {
   images: ComposerFileToken[];
-  resolveMedia?: ChatMediaResolver;
+  resolveMedia?: ChatMediaResolver | undefined;
   mediaVisible?: boolean;
-  mediaScopeKey?: string | number;
+  mediaScopeKey?: string | number | undefined;
   testID?: string;
 }): React.JSX.Element {
   const { theme } = useTheme();

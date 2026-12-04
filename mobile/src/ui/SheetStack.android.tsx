@@ -8,6 +8,7 @@ import { NativeMenu } from "./NativeMenu";
 import { NavigationTitle } from "./NavigationTitle";
 import type { SheetPage, SheetStackProps } from "./SheetStack.types";
 import { useTheme } from "./theme";
+import { definedProps } from "./definedProps";
 
 const PUSH_MS = 240;
 const POP_MS = 200;
@@ -48,9 +49,11 @@ export function SheetStack({
       </View>
       {showDetail ? (
         <Animated.View
-          entering={
-            mounted.current ? SlideInRight.duration(PUSH_MS) : undefined
-          }
+          {...definedProps({
+            entering: mounted.current
+              ? SlideInRight.duration(PUSH_MS)
+              : undefined,
+          })}
           exiting={SlideOutRight.duration(POP_MS)}
           style={[
             StyleSheet.absoluteFill,

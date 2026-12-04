@@ -36,7 +36,7 @@ import {
   tryNormalizeServerUrl,
 } from "../state/session/serverConfig";
 
-const DEFAULT_SERVER_URL = process.env.EXPO_PUBLIC_DEFAULT_SERVER_URL ?? "";
+const DEFAULT_SERVER_URL = process.env["EXPO_PUBLIC_DEFAULT_SERVER_URL"] ?? "";
 
 /** The sheet's top corners; it overlaps the stage by as much. */
 const SHEET_RADIUS = 32;

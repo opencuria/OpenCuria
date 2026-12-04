@@ -100,9 +100,9 @@ export interface RecordingBarProps {
   atTop: boolean;
   onAtTopChange: (atTop: boolean) => void;
   /** Shown for a few seconds as the bar appears, while it offers modes. */
-  hint?: string;
+  hint?: string | undefined;
   /** Rests this far above the bottom edge, e.g. above a thumbnail strip. */
-  bottomOffset?: number;
+  bottomOffset?: number | undefined;
 }
 
 /**

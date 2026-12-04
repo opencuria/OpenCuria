@@ -18,6 +18,7 @@ import {
 import { androidIcon } from "./androidIcons";
 import type { ModalSearch } from "./ModalFrame.types";
 import { useTheme } from "./theme";
+import { definedProps } from "./definedProps";
 
 const TRANSPARENT = "#00000000";
 
@@ -62,7 +63,7 @@ export function SearchField({
       <TextField
         ref={field}
         value={text}
-        autoFocus={autoFocus}
+        {...definedProps({ autoFocus })}
         singleLine
         shape={Shape.Pill({})}
         colors={{

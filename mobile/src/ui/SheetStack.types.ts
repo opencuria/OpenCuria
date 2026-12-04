@@ -40,7 +40,7 @@ export interface SheetPageMenu {
 export interface SheetPage {
   title: string;
   /** Quieter second line, e.g. the workspace. */
-  subtitle?: string;
+  subtitle?: string | undefined;
   actions?: SheetPageAction[];
   menu?: SheetPageMenu;
   /** Scrolls beneath the translucent bar; it pads by `useChromeTopInset`. */

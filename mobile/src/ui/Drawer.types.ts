@@ -34,5 +34,5 @@ export interface DrawerProps {
    * Set inside a subagent chat: Back replaces the sidebar button, the title
    * names the subagent, and only the overflow menu stays on the trailing side.
    */
-  detail?: DrawerDetail;
+  detail?: DrawerDetail | undefined;
 }

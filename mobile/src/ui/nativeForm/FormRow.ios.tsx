@@ -45,6 +45,7 @@ import {
   TextRow,
   WeekdaysRow,
 } from "./rows.ios";
+import { definedProps } from "../definedProps";
 
 export function Row({ row }: { row: NativeFormRow }): React.JSX.Element {
   const { theme } = useTheme();
@@ -354,7 +355,9 @@ export function Row({ row }: { row: NativeFormRow }): React.JSX.Element {
         <Button
           onPress={row.onPress}
           testID={row.testID ?? row.id}
-          role={row.destructive ? "destructive" : undefined}
+          {...definedProps({
+            role: row.destructive ? ("destructive" as const) : undefined,
+          })}
           modifiers={[
             disabled(Boolean(row.disabled || row.busy)),
             accessibilityLabel(row.title),

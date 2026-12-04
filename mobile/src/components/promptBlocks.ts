@@ -13,7 +13,7 @@ interface PromptRunStyle {
   strike?: boolean;
   code?: boolean;
   /** Link target; the run is pressable. */
-  href?: string;
+  href?: string | undefined;
 }
 
 /** A run of a prompt paragraph: styled text, or a mention drawn as a chip. */

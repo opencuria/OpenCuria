@@ -88,7 +88,7 @@ export function ViewerPage({
             onLoad={({ source }) => {
               onSize(source.width, source.height);
             }}
-            onError={item.path ? onDisplayError : undefined}
+            {...(item.path ? { onError: onDisplayError } : {})}
           />
         </Animated.View>
       ) : placeholder ? (

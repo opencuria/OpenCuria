@@ -56,8 +56,8 @@ export interface ComposerNotice {
 export interface ComposerSheetStackProps {
   /** Ordered by `buildComposerSheets`; only the first sheet is interactive. */
   sheets: ComposerSheet[];
-  gates?: ComposerGates;
-  queue?: ComposerQueue;
+  gates?: ComposerGates | undefined;
+  queue?: ComposerQueue | undefined;
   onDismissNotice?: ComposerNotice["onDismiss"];
   /** Opens a date and time picker for a scheduled message. */
   onChangeTime?: (message: HarnessScheduledMessage) => void;

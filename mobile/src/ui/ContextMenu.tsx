@@ -1,17 +1,16 @@
 import React from "react";
 import { View } from "react-native";
 import {
-  Button,
   ContextMenu,
   Group,
   Host,
   RNHostView,
   Section,
 } from "@expo/ui/swift-ui";
-import { contentShape, disabled, shapes } from "@expo/ui/swift-ui/modifiers";
+import { contentShape, shapes } from "@expo/ui/swift-ui/modifiers";
 import type { NativeContextMenuProps } from "./ContextMenu.types";
-import type { NativeSymbol } from "./controls.types";
 import { useTheme } from "./theme";
+import { MenuActionButton } from "./MenuActionButton.ios";
 
 /** UIContextMenu that lifts the content on long press; taps reach the content. */
 export function NativeContextMenu({
@@ -63,15 +62,10 @@ export function NativeContextMenu({
         <ContextMenu.Items>
           <Section title={label}>
             {actions.map((action) => (
-              <Button
+              <MenuActionButton
                 key={action.id}
-                label={action.title}
-                systemImage={action.symbol as NativeSymbol | undefined}
-                role={action.destructive ? "destructive" : undefined}
-                modifiers={[disabled(Boolean(action.disabled))]}
-                onPress={() => {
-                  onSelect(action.id);
-                }}
+                action={action}
+                onSelect={onSelect}
               />
             ))}
           </Section>

@@ -41,6 +41,7 @@ import {
   menuItemColors,
   rowColors,
 } from "./parts.android";
+import { definedProps } from "../definedProps";
 
 export function ItemRow({
   row,
@@ -85,14 +86,16 @@ export function ItemRow({
         }),
         ...(!row.disabled && (row.onPress || menu.length)
           ? [
-              combinedClickable({
-                onClick: row.onPress,
-                onLongClick: menu.length
-                  ? () => {
-                      setMenuOpen(true);
-                    }
-                  : undefined,
-              }),
+              combinedClickable(
+                definedProps({
+                  onClick: row.onPress,
+                  onLongClick: menu.length
+                    ? () => {
+                        setMenuOpen(true);
+                      }
+                    : undefined,
+                }),
+              ),
             ]
           : []),
       ]}
@@ -261,7 +264,12 @@ export function ItemRow({
                     <DropdownMenuItem
                       key={action.id}
                       enabled={!action.disabled}
-                      elementColors={menuItemColors(theme, action.destructive)}
+                      {...definedProps({
+                        elementColors: menuItemColors(
+                          theme,
+                          action.destructive,
+                        ),
+                      })}
                       onClick={() => {
                         setMenuOpen(false);
                         row.onAction?.(action.id);

@@ -171,8 +171,8 @@ export function Tile({
   fill,
   iconSize,
 }: {
-  symbol?: string;
-  image?: string;
+  symbol?: string | undefined;
+  image?: string | undefined;
   edge: number;
   radius: number;
   fill: string;
@@ -230,9 +230,9 @@ export function StatusLine({
   centered,
 }: {
   text: string;
-  tone?: NativeFormTone;
-  status?: NativeFormStatus;
-  busy?: boolean;
+  tone?: NativeFormTone | undefined;
+  status?: NativeFormStatus | undefined;
+  busy?: boolean | undefined;
   centered?: boolean;
 }): React.JSX.Element {
   const { theme } = useTheme();
@@ -278,7 +278,7 @@ export function AccessoryButton({
   inactive,
 }: {
   accessory: NativeFormAccessory;
-  inactive?: boolean;
+  inactive?: boolean | undefined;
 }): React.JSX.Element {
   const { theme } = useTheme();
   const label = accessory.accessibilityLabel ?? accessory.title;

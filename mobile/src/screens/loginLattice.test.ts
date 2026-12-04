@@ -40,7 +40,7 @@ describe("stagePaths", () => {
     const paths = stagePaths(200, 300, 2);
     expect(paths.facets).toHaveLength(FACETS.length);
     // The front corner of the mark is the stage's center.
-    expect(paths.facets[0]).toContain("L100.0 150.0Z");
+    expect(paths.facets[0]?.d).toContain("L100.0 150.0Z");
     expect(paths.rings).toHaveLength(LATTICE_RINGS);
     expect(paths.rings[0].edges).not.toBe("");
   });

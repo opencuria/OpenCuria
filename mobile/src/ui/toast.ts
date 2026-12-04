@@ -13,7 +13,7 @@ export interface ToastOptions {
 export interface Toast {
   id: number;
   title: string;
-  message?: string;
+  message?: string | undefined;
   tone: ToastTone;
   /** Milliseconds it stays once a host shows it. */
   duration: number;

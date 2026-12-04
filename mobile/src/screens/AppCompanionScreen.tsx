@@ -486,13 +486,13 @@ function CompanionWorkspace({
         onRetryConnection={() => void retry()}
         reconnecting={reconnecting}
         offlineMessage="You’re offline. Saved chats of this workspace still open."
-        emptyText={
-          chat.offline
-            ? conversations.length
-              ? "Open a saved chat from the chat list."
-              : "No chats of this workspace are saved on this device."
-            : undefined
-        }
+        {...(chat.offline
+          ? {
+              emptyText: conversations.length
+                ? "Open a saved chat from the chat list."
+                : "No chats of this workspace are saved on this device.",
+            }
+          : {})}
       />
     ),
   };

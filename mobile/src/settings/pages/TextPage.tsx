@@ -23,9 +23,9 @@ export interface TextPageProps {
   /** Code-like text in a monospaced font (default). */
   monospace?: boolean;
   /** Shown above the text, e.g. a one-time secret warning. */
-  notice?: string;
+  notice?: string | undefined;
   noticeTone?: NativeFormTone;
-  footer?: string;
+  footer?: string | undefined;
   /** Shown when the text is empty. */
   emptyText?: string;
   copyTitle?: string;

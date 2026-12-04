@@ -41,7 +41,6 @@ import {
   type ModifierConfig,
 } from "@expo/ui/swift-ui/modifiers";
 import { ProminentLabel } from "../ProminentLabel.ios";
-import type { NativeSymbol } from "../controls.types";
 import type {
   NativeFormCardRow,
   NativeFormDateRow,
@@ -60,6 +59,8 @@ import {
   wallClockValue,
 } from "../wallClock";
 import { CLEAR, LeadingSymbol, RowSurface } from "./parts.ios";
+import { MenuActionButton } from "../MenuActionButton.ios";
+import { definedProps } from "../definedProps";
 
 const KEYBOARDS = {
   default: "default",
@@ -87,7 +88,7 @@ export function TextRow({
     text,
     testID: row.testID ?? row.id,
     placeholder: row.placeholder ?? row.label,
-    autoFocus: row.autoFocus,
+    ...definedProps({ autoFocus: row.autoFocus }),
     onTextChange: (value: string) => {
       latest.current = value;
       row.onChange(value);
@@ -290,7 +291,7 @@ export function CardRow({
       <Spacer />
       {row.onAction || !row.actions?.length ? (
         <Button
-          onPress={row.onAction}
+          {...definedProps({ onPress: row.onAction })}
           testID={row.testID ?? row.id}
           modifiers={[...capsule, accessibilityLabel(row.actionTitle)]}
         >
@@ -307,17 +308,11 @@ export function CardRow({
           ]}
         >
           {row.actions.map((action) => (
-            <Button
+            <MenuActionButton
               key={action.id}
-              label={action.title}
-              systemImage={
-                action.selected
-                  ? "checkmark"
-                  : (action.symbol as NativeSymbol | undefined)
-              }
-              role={action.destructive ? "destructive" : undefined}
-              modifiers={[disabled(Boolean(action.disabled))]}
-              onPress={() => row.onSelect?.(action.id)}
+              action={action}
+              marksSelection
+              onSelect={(id) => row.onSelect?.(id)}
             />
           ))}
         </Menu>
@@ -403,11 +398,11 @@ export function DateRow({
       title={row.label}
       selection={wallClockDate(row.mode, row.value)}
       displayedComponents={[row.mode === "date" ? "date" : "hourAndMinute"]}
-      range={
-        row.minimumDate
+      {...definedProps({
+        range: row.minimumDate
           ? { start: wallClockDate("date", row.minimumDate) }
-          : undefined
-      }
+          : undefined,
+      })}
       onDateChange={(date) => {
         const value = wallClockValue(row.mode, date);
         if (value !== row.value) row.onChange(value);

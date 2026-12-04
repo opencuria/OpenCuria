@@ -29,10 +29,10 @@ import { HeaderChromeInset, navigationTheme } from "./NativeScreen";
 import { NavigationTitle } from "./NavigationTitle";
 import { SlideDrawer } from "./SlideDrawer";
 import { useTheme } from "./theme";
+import { MenuActionButton } from "./MenuActionButton.ios";
+import { definedProps } from "./definedProps";
 
-interface Routes {
-  chat: undefined;
-}
+type Routes = Record<"chat", undefined>;
 const Stack = createNativeStackNavigator<Routes>();
 /** iOS 26 bar items float as liquid glass above content; older systems blur the bar. */
 const LIQUID_GLASS = Number.parseInt(String(Platform.Version), 10) >= 26;
@@ -125,14 +125,16 @@ function ChatStack(props: DrawerProps): React.JSX.Element {
               items: props.menuActions.map((action) => ({
                 type: "action" as const,
                 label: action.title,
-                icon: action.symbol
-                  ? {
-                      type: "sfSymbol" as const,
-                      name: action.symbol as NativeSymbol,
-                    }
-                  : undefined,
-                destructive: action.destructive,
-                disabled: action.disabled,
+                ...definedProps({
+                  icon: action.symbol
+                    ? {
+                        type: "sfSymbol" as const,
+                        name: action.symbol as NativeSymbol,
+                      }
+                    : undefined,
+                  destructive: action.destructive,
+                  disabled: action.disabled,
+                }),
                 onPress: () => {
                   latest.current.onMenuAction(action.id);
                 },
@@ -163,16 +165,18 @@ function ChatStack(props: DrawerProps): React.JSX.Element {
                 ? undefined
                 : "systemChromeMaterial",
               scrollEdgeEffects: { top: "soft" },
-              headerTitle: detail
-                ? () => (
-                    <NavigationTitle
-                      title={detail.title}
-                      subtitle={detail.subtitle}
-                      maxWidth={width - 2 * TITLE_SIDE_INSET}
-                      testID="chat-detail-title"
-                    />
-                  )
-                : undefined,
+              ...(detail
+                ? {
+                    headerTitle: () => (
+                      <NavigationTitle
+                        title={detail.title}
+                        subtitle={detail.subtitle}
+                        maxWidth={width - 2 * TITLE_SIDE_INSET}
+                        testID="chat-detail-title"
+                      />
+                    ),
+                  }
+                : {}),
               unstable_headerLeftItems: leftItems,
               unstable_headerRightItems: rightItems,
             }}
@@ -287,15 +291,10 @@ function SplitDrawer(props: DrawerProps): React.JSX.Element {
                     modifiers={[labelStyle("iconOnly")]}
                   >
                     {props.menuActions.map((action) => (
-                      <SwiftButton
+                      <MenuActionButton
                         key={action.id}
-                        label={action.title}
-                        systemImage={action.symbol as NativeSymbol | undefined}
-                        role={action.destructive ? "destructive" : undefined}
-                        modifiers={[disabled(Boolean(action.disabled))]}
-                        onPress={() => {
-                          props.onMenuAction(action.id);
-                        }}
+                        action={action}
+                        onSelect={props.onMenuAction}
                       />
                     ))}
                   </Menu>

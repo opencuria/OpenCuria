@@ -150,11 +150,11 @@ export function ChatComposer({
           query && candidates.length
             ? { candidates: candidates.slice(0, 10), activeIndex: -1 }
             : null,
-        questions: gates?.questions,
-        permissions: gates?.permissions,
-        queue: queue?.steers,
-        scheduled: queue?.scheduled,
-        notice: notice?.notice,
+        questions: gates?.questions ?? [],
+        permissions: gates?.permissions ?? [],
+        queue: queue?.steers ?? [],
+        scheduled: queue?.scheduled ?? [],
+        notice: notice?.notice ?? null,
       }),
     [
       candidates,

@@ -36,6 +36,7 @@ import { useTheme } from "../theme";
 import { Row } from "./FormRow.ios";
 import { PROMINENT_STYLE } from "./parts.ios";
 import { toneColor } from "./shared";
+import { definedProps } from "../definedProps";
 
 function FormSection({
   section,
@@ -45,7 +46,7 @@ function FormSection({
   const { theme } = useTheme();
   return (
     <Section
-      title={section.title}
+      {...definedProps({ title: section.title })}
       // Every header is the sentence-case, bold ink header of the sheet.
       modifiers={[headerProminence("increased")]}
       footer={
@@ -112,13 +113,13 @@ function EmptyState({
       {action ? (
         action.busy ? (
           <ProgressView
-            testID={action.testID}
+            {...definedProps({ testID: action.testID })}
             modifiers={[accessibilityLabel(action.title), padding({ top: 14 })]}
           />
         ) : (
           <Button
             onPress={action.onPress}
-            testID={action.testID}
+            {...definedProps({ testID: action.testID })}
             modifiers={[
               buttonStyle(PROMINENT_STYLE),
               buttonBorderShape("capsule"),
@@ -155,7 +156,7 @@ export function NativeFormContent({
     return (
       // Fills the host or page so the state sits in the middle of the canvas.
       <VStack
-        testID={testID}
+        {...definedProps({ testID })}
         modifiers={[
           frame({ maxWidth: Infinity, maxHeight: Infinity }),
           background(theme.background),
@@ -166,7 +167,7 @@ export function NativeFormContent({
     );
   return (
     <Form
-      testID={testID}
+      {...definedProps({ testID })}
       modifiers={[
         scrollContentBackground("hidden"),
         background(theme.background),

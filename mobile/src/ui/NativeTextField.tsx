@@ -27,6 +27,7 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import type { NativeTextFieldProps } from "./NativeTextField.types";
 import { useTheme } from "./theme";
+import { definedProps } from "./definedProps";
 
 export function NativeTextField(
   props: NativeTextFieldProps,
@@ -48,8 +49,7 @@ export function NativeTextField(
   }));
   const common = {
     text,
-    autoFocus: props.autoFocus,
-    testID: props.testID,
+    ...definedProps({ autoFocus: props.autoFocus, testID: props.testID }),
     // A grouped row has no label of its own; its placeholder names it.
     placeholder: props.grouped
       ? props.label
@@ -95,7 +95,7 @@ export function NativeTextField(
           {input}
           <Button
             onPress={action.onPress}
-            testID={action.testID}
+            {...definedProps({ testID: action.testID })}
             modifiers={[
               buttonStyle("borderless"),
               accessibilityLabel(action.label),

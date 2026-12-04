@@ -77,7 +77,7 @@ export const MediaGalleryContext = createContext<OpenMediaGallery | null>(null);
 
 export interface MediaViewerProps {
   gallery: MediaGallery;
-  resolveMedia?: ChatMediaResolver;
+  resolveMedia?: ChatMediaResolver | undefined;
   /** Media-cache scope, as for the transcript's inline pictures. */
   scope: string;
   onClose: () => void;

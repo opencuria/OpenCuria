@@ -43,20 +43,20 @@ import {
 interface MessageRowProps {
   message: HarnessMessage;
   disabled?: boolean;
-  resolveMedia?: ChatMediaResolver;
-  onEdit?: EditMessage;
-  onFork?: ForkMessage;
-  onCopy?: CopyMessage;
-  onOpenSubtask?: OpenSubtask;
-  onRequestPartDetail?: RequestPartDetail;
-  onOpenFile?: OpenFile;
+  resolveMedia?: ChatMediaResolver | undefined;
+  onEdit?: EditMessage | undefined;
+  onFork?: ForkMessage | undefined;
+  onCopy?: CopyMessage | undefined;
+  onOpenSubtask?: OpenSubtask | undefined;
+  onRequestPartDetail?: RequestPartDetail | undefined;
+  onOpenFile?: OpenFile | undefined;
   streaming: boolean;
   mediaVisible: boolean;
   mediaScopeKey?: string | number;
   /** Session to-dos, passed only to the message that hosts the to-do card. */
-  todos?: HarnessTodo[];
+  todos?: HarnessTodo[] | undefined;
   /** The hosting `todowrite` part; null appends the card after the message. */
-  todoPartId?: string | null;
+  todoPartId?: string | null | undefined;
   /** This prompt is being edited in the composer. */
   editing: boolean;
 }
@@ -92,7 +92,10 @@ export const MessageRow = memo(function MessageRow({
         [...message.parts].sort(
           (left, right) => (left.position ?? 0) - (right.position ?? 0),
         ),
-        { todoPartId: showTodos ? todoPartId : null, finished: !streaming },
+        {
+          todoPartId: showTodos ? (todoPartId ?? null) : null,
+          finished: !streaming,
+        },
       ),
     [message.parts, showTodos, todoPartId, streaming],
   );
