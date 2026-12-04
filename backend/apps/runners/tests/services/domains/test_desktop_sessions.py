@@ -18,7 +18,8 @@ from apps.runners.realtime import sio_server
 from apps.runners.realtime.desktop_proxy import build_vnc_redirect_url
 from apps.runners.realtime.desktop_stream import viewer_query
 from apps.runners.schemas.workspaces import DesktopViewerIntentIn
-from apps.runners.services.composition import RunnerRepositories, RunnerService
+from apps.runners.services.composition import RunnerService
+from apps.runners.services.ports import RunnerRepositories
 from apps.runners.services.domains.desktop_sessions import DesktopSessionsService
 from apps.runners.tests.factories import create_member, create_runner, create_workspace
 from common.exceptions import ConflictError

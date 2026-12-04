@@ -329,7 +329,7 @@ class ImageBuildJobRepository:
     """Data access for runner image build records."""
 
     @staticmethod
-    def activate(job_id: uuid.UUID) -> ImageBuildJob | None:
+    def activate(job_id: uuid.UUID) -> ImageBuildJob:
         """Make an assignment selectable again unless it is being removed."""
         job = ImageBuildJob.objects.get(pk=job_id)
         if job.status in ASSIGNMENT_REMOVAL_STATES:
@@ -337,7 +337,7 @@ class ImageBuildJobRepository:
         ImageBuildJob.objects.filter(id=job_id).update(
             status="active", deactivated_at=None
         )
-        return ImageBuildJobRepository.get_by_id(job_id)
+        return ImageBuildJobRepository.require(job_id)
 
     @staticmethod
     def ensure_inactive(definition: ImageDefinition, runner: Runner) -> ImageBuildJob:

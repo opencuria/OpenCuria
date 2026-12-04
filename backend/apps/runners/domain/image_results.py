@@ -18,7 +18,8 @@ class BuildResult:
     runner_id: ReportedId | None
     runner_ref: str = ""
     error: str | None = None
-    min_disk_size_gb: int | None = None
+    #: Reported value; the repository accepts only a positive integer.
+    min_disk_size_gb: object = None
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,8 @@ class CaptureResult:
     workspace_id: ReportedId
     runner_id: ReportedId | None
     runner_ref: str = ""
-    size_bytes: int | None = None
+    #: Reported values; the repository accepts only non-negative and positive
+    #: integers.
+    size_bytes: object = None
     error: str | None = None
-    min_disk_size_gb: int | None = None
+    min_disk_size_gb: object = None

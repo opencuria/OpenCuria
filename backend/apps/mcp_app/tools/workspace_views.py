@@ -176,7 +176,7 @@ def _guest_facts(guest_os: str | None, min_disk_gb: int | None = None) -> dict:
 def _selectable_images(ctx: ToolContext) -> list[dict[str, Any]]:
     """Images a new workspace can start from right now, with their runners."""
     images: list[dict[str, Any]] = []
-    definitions = ImageDefinitionService(get_runner_service())
+    definitions = ImageDefinitionService(get_runner_service().image_lifecycle)
     for definition in definitions.list_visible(ctx.user, ctx.organization_id):
         if not definition.is_active or definition.status in _HIDDEN_DEFINITION_STATUSES:
             continue

@@ -12,7 +12,8 @@ import socketio
 
 from apps.runners.realtime import frontend_socket
 from apps.runners.repositories.lifecycle import NewTask
-from apps.runners.services.composition import RunnerRepositories, RunnerService
+from apps.runners.services.composition import RunnerService
+from apps.runners.services.ports import RunnerRepositories
 from common import realtime
 from common.workspace_lifecycle import WorkspaceStatus
 

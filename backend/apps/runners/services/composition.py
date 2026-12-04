@@ -7,21 +7,8 @@ Socket.IO, MCP, harness) call the owning service directly, e.g.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 
-from apps.runners.repositories.images import (
-    ImageBuildJobRepository,
-    ImageDefinitionRepository,
-    ImageInstanceRepository,
-)
-from apps.runners.repositories.lifecycle import TaskRepository
-from apps.runners.repositories.processes import WorkspaceProcessRepository
-from apps.runners.repositories.runners import (
-    RunnerRepository,
-    RunnerSystemMetricsRepository,
-)
-from apps.runners.repositories.workspaces import WorkspaceRepository
 from common.realtime import get_sio_server
 
 from .domains.credential_sync import CredentialSyncService
@@ -52,22 +39,8 @@ from .infra.runner_transport import RunnerTransportService
 from .infra.session_store import SessionStoreService
 from .infra.task_dispatch import TaskDispatchService
 from .operation_results import apply_result
-from .ports import CredentialResolver, HarnessGateway
+from .ports import CredentialResolver, HarnessGateway, RunnerRepositories
 from .session_state import InteractiveSessionState
-
-
-@dataclass(frozen=True)
-class RunnerRepositories:
-    """Persistence adapters selected once at composition time."""
-
-    runners: type[RunnerRepository] = RunnerRepository
-    runner_metrics: type[RunnerSystemMetricsRepository] = RunnerSystemMetricsRepository
-    workspaces: type[WorkspaceRepository] = WorkspaceRepository
-    tasks: type[TaskRepository] = TaskRepository
-    image_instances: type[ImageInstanceRepository] = ImageInstanceRepository
-    image_definitions: type[ImageDefinitionRepository] = ImageDefinitionRepository
-    build_jobs: type[ImageBuildJobRepository] = ImageBuildJobRepository
-    processes: type[WorkspaceProcessRepository] = WorkspaceProcessRepository
 
 
 class RunnerService:
@@ -129,11 +102,7 @@ class RunnerService:
             credential_resolver=credential_resolver,
         )
         self.image_lifecycle = ImageLifecycleService(
-            build_jobs=repositories.build_jobs,
-            image_definitions=repositories.image_definitions,
-            image_instances=repositories.image_instances,
-            tasks=repositories.tasks,
-            workspaces=repositories.workspaces,
+            repositories,
             frontend_bus=self.frontend_bus,
             harness=self._harness,
             runner_transport=self.runner_transport,

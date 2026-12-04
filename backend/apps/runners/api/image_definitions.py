@@ -8,7 +8,7 @@ from asgiref.sync import sync_to_async
 from django.http import HttpRequest
 from ninja import Router, Status
 
-from apps.accounts.api_auth import check_api_key_permission
+from apps.accounts.api_auth import authenticated_user, check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.runners.exceptions import (
     AdminRoleRequiredError,
@@ -27,7 +27,7 @@ from apps.runners.schemas.images import (
     RunnerBuildLogOut,
 )
 from apps.runners.services.composition import get_runner_service
-from apps.runners.services.image_definitions import ImageDefinitionService
+from apps.runners.services.image_definitions import BuildKey, ImageDefinitionService
 from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import ConflictError, ServiceError
 from common.request_context import get_organization_id
@@ -52,7 +52,7 @@ _IMAGE_RECIPE_ERRORS = (
 
 
 def _image_definitions() -> ImageDefinitionService:
-    return ImageDefinitionService(get_runner_service())
+    return ImageDefinitionService(get_runner_service().image_lifecycle)
 
 
 def _image_recipe_error(exc: ServiceError) -> Status[ErrorOut]:
@@ -77,7 +77,7 @@ def list_image_definitions(request: HttpRequest):
     if not check_api_key_permission(request, APIKeyPermission.IMAGE_DEFINITIONS_READ):
         return api_key_permission_denied(APIKeyPermission.IMAGE_DEFINITIONS_READ.value)
     definitions = _image_definitions().list_visible(
-        request.user, get_organization_id(request)
+        authenticated_user(request), get_organization_id(request)
     )
     return Status(200, [image_definition_to_out(d) for d in definitions])
 
@@ -92,7 +92,7 @@ def create_image_definition(request: HttpRequest, payload: ImageDefinitionCreate
         return api_key_permission_denied(APIKeyPermission.IMAGE_DEFINITIONS_WRITE.value)
     try:
         definition = _image_definitions().create(
-            request.user, get_organization_id(request), payload.model_dump()
+            authenticated_user(request), get_organization_id(request), payload
         )
     except _IMAGE_RECIPE_ERRORS as exc:
         return _image_recipe_error(exc)
@@ -113,7 +113,10 @@ def duplicate_image_definition(
         return api_key_permission_denied(APIKeyPermission.IMAGE_DEFINITIONS_WRITE.value)
     try:
         copied = _image_definitions().duplicate(
-            request.user, get_organization_id(request), definition_id, payload.name
+            authenticated_user(request),
+            get_organization_id(request),
+            definition_id,
+            payload.name,
         )
     except _IMAGE_RECIPE_ERRORS as exc:
         return _image_recipe_error(exc)
@@ -138,10 +141,10 @@ def update_image_definition(
         return api_key_permission_denied(APIKeyPermission.IMAGE_DEFINITIONS_WRITE.value)
     try:
         definition = _image_definitions().update(
-            request.user,
+            authenticated_user(request),
             get_organization_id(request),
             definition_id,
-            payload.model_dump(),
+            payload,
         )
     except _IMAGE_RECIPE_ERRORS as exc:
         return _image_recipe_error(exc)
@@ -159,7 +162,7 @@ async def activate_image_definition(request: HttpRequest, definition_id: uuid.UU
         return api_key_permission_denied(APIKeyPermission.IMAGE_DEFINITIONS_WRITE.value)
     try:
         definition = await _image_definitions().activate(
-            request.user, get_organization_id(request), definition_id
+            authenticated_user(request), get_organization_id(request), definition_id
         )
     except _IMAGE_RECIPE_ERRORS as exc:
         return _image_recipe_error(exc)
@@ -176,7 +179,7 @@ def list_image_definition_runner_builds(request: HttpRequest, definition_id: uui
         return api_key_permission_denied(APIKeyPermission.IMAGE_DEFINITIONS_READ.value)
     try:
         builds = _image_definitions().list_builds(
-            request.user, get_organization_id(request), definition_id
+            authenticated_user(request), get_organization_id(request), definition_id
         )
     except _IMAGE_RECIPE_ERRORS as exc:
         return _image_recipe_error(exc)
@@ -199,10 +202,9 @@ async def create_image_definition_runner_build(
         )
     try:
         build = await _image_definitions().create_build(
-            request.user,
+            authenticated_user(request),
             get_organization_id(request),
-            definition_id,
-            payload.runner_id,
+            BuildKey(definition_id, payload.runner_id),
             activate=payload.activate,
             message=payload.message,
         )
@@ -230,10 +232,9 @@ async def update_image_definition_runner_build(
         )
     try:
         build = await _image_definitions().update_build(
-            request.user,
+            authenticated_user(request),
             get_organization_id(request),
-            definition_id,
-            runner_id,
+            BuildKey(definition_id, runner_id),
             payload.action,
             message=payload.message,
         )
@@ -254,7 +255,9 @@ def get_image_definition_runner_build_log(
         return api_key_permission_denied(APIKeyPermission.IMAGE_DEFINITIONS_READ.value)
     try:
         build_log = _image_definitions().build_log(
-            request.user, get_organization_id(request), definition_id, runner_id
+            authenticated_user(request),
+            get_organization_id(request),
+            BuildKey(definition_id, runner_id),
         )
     except _IMAGE_RECIPE_ERRORS as exc:
         return _image_recipe_error(exc)

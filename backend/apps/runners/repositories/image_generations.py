@@ -162,10 +162,9 @@ class ImageGenerationRepository:
                 if retiring
                 else ("ready" if result.error is None else "failed")
             )
-            if result.error is None and result.min_disk_size_gb is not None:
-                image.min_disk_size_gb = max(
-                    image.min_disk_size_gb or 0, result.min_disk_size_gb
-                )
+            floor = result.min_disk_size_gb
+            if result.error is None and isinstance(floor, int):
+                image.min_disk_size_gb = max(image.min_disk_size_gb or 0, floor)
             image.save(update_fields=["status", "min_disk_size_gb", "updated_at"])
             _finish_task(attempt.task, result.error)
             ImageGenerationRepository.reconcile_assignment(attempt.job)
@@ -340,7 +339,7 @@ def _reported_by(runner_id: ReportedId | None, owner_id: uuid.UUID) -> bool:
     return runner_id is None or str(owner_id) == str(runner_id)
 
 
-def _valid_disk_floor(min_disk_size_gb: int | None) -> bool:
+def _valid_disk_floor(min_disk_size_gb: object) -> bool:
     """Tell whether a reported disk floor is absent or a positive integer."""
     return min_disk_size_gb is None or (
         type(min_disk_size_gb) is int and min_disk_size_gb > 0
@@ -438,9 +437,10 @@ def _accepts_capture(attempt: _Attempt, result: CaptureResult) -> bool:
 
 def _valid_capture(result: CaptureResult) -> bool:
     """Tell whether a successful capture names its image and plausible sizes."""
+    size = result.size_bytes
     return (
         bool(result.runner_ref)
-        and (result.size_bytes is None or result.size_bytes >= 0)
+        and (size is None or (type(size) is int and size >= 0))
         and _valid_disk_floor(result.min_disk_size_gb)
     )
 
@@ -448,15 +448,13 @@ def _valid_capture(result: CaptureResult) -> bool:
 def _complete_capture(task: Task, image: ImageInstance, result: CaptureResult) -> None:
     """Store the captured image and raise the workspace's disk to its floor."""
     image.runner_ref = result.runner_ref
-    image.size_bytes = result.size_bytes
-    if result.min_disk_size_gb is not None:
-        image.min_disk_size_gb = max(
-            image.min_disk_size_gb or 0, result.min_disk_size_gb
-        )
+    image.size_bytes = result.size_bytes if isinstance(result.size_bytes, int) else None
+    floor = result.min_disk_size_gb
+    if isinstance(floor, int):
+        image.min_disk_size_gb = max(image.min_disk_size_gb or 0, floor)
         Workspace.objects.filter(pk=task.workspace_id).filter(
-            Q(qemu_disk_size_gb__lt=result.min_disk_size_gb)
-            | Q(qemu_disk_size_gb__isnull=True)
-        ).update(qemu_disk_size_gb=result.min_disk_size_gb, updated_at=timezone.now())
+            Q(qemu_disk_size_gb__lt=floor) | Q(qemu_disk_size_gb__isnull=True)
+        ).update(qemu_disk_size_gb=floor, updated_at=timezone.now())
     image.status = "pending_deletion" if image.status == "pending_deletion" else "ready"
     image.save(update_fields=["runner_ref", "size_bytes", "status", "min_disk_size_gb"])
     TaskRepository.complete(task)

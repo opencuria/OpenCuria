@@ -9,7 +9,8 @@ from unittest.mock import Mock
 import pytest
 
 from apps.runners.domain.provisioning import disk_size_for
-from apps.runners.services.composition import RunnerRepositories, RunnerService
+from apps.runners.services.composition import RunnerService
+from apps.runners.services.ports import RunnerRepositories
 from apps.runners.services.qemu_resources import (
     resolve_qemu_resources,
     validate_runner_qemu_limits,

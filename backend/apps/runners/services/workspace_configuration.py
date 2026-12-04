@@ -263,7 +263,9 @@ class WorkspaceConfigurationService:
                 "Missing required credentials for selected plugins", gaps
             )
 
-    def credential_deletion_blockers(self, credential: Credential) -> list[CredentialRemovalGap]:
+    def credential_deletion_blockers(
+        self, credential: Credential
+    ) -> list[CredentialRemovalGap]:
         """Return effective plugin requirements that still need *credential*.
 
         Covers every workspace with the credential attached, each evaluated

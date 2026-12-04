@@ -31,12 +31,29 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol, TypeAlias, TypeVar, overload
 
+from apps.runners.repositories.images import (
+    ImageBuildJobRepository,
+    ImageDefinitionRepository,
+    ImageInstanceRepository,
+)
+from apps.runners.repositories.lifecycle import TaskRepository
+from apps.runners.repositories.processes import WorkspaceProcessRepository
+from apps.runners.repositories.runners import (
+    RunnerRepository,
+    RunnerSystemMetricsRepository,
+)
+from apps.runners.repositories.workspaces import WorkspaceRepository
 from common.generated import realtime_runner as protocol
 
 if TYPE_CHECKING:
+    from apps.accounts.models import User
+    from apps.credentials.services.credentials import ResolvedCredentials
+    from apps.runners.models.images import ImageBuildJob, ImageDefinition
     from apps.runners.models.runners import Runner
+    from apps.runners.models.workspaces import Workspace
 
 P = TypeVar("P")
 
@@ -44,6 +61,54 @@ P = TypeVar("P")
 LifecycleEvent: TypeAlias = protocol.BackendToRunnerCall[
     protocol.LifecycleCommand, protocol.CommandAck
 ]
+
+
+@dataclass(frozen=True)
+class RunnerRepositories:
+    """Persistence adapters selected once at composition time."""
+
+    runners: type[RunnerRepository] = RunnerRepository
+    runner_metrics: type[RunnerSystemMetricsRepository] = RunnerSystemMetricsRepository
+    workspaces: type[WorkspaceRepository] = WorkspaceRepository
+    tasks: type[TaskRepository] = TaskRepository
+    image_instances: type[ImageInstanceRepository] = ImageInstanceRepository
+    image_definitions: type[ImageDefinitionRepository] = ImageDefinitionRepository
+    build_jobs: type[ImageBuildJobRepository] = ImageBuildJobRepository
+    processes: type[WorkspaceProcessRepository] = WorkspaceProcessRepository
+
+
+class ImageBuilds(Protocol):
+    """The runner image build flows that recipe management starts."""
+
+    async def activate_image_definition(self, definition_id: uuid.UUID) -> None:
+        """Make a deactivated recipe selectable again."""
+        ...
+
+    async def trigger_build_job(
+        self,
+        *,
+        image_definition: ImageDefinition,
+        runner: Runner,
+        activate: bool = True,
+        created_by: User | None = None,
+        message: str = "",
+    ) -> ImageBuildJob:
+        """Assign a recipe to a runner and, when active, request a build."""
+        ...
+
+    def deactivate_runner_image(self, build: ImageBuildJob) -> ImageBuildJob:
+        """Disable a runner build's selection without touching its versions."""
+        ...
+
+    async def activate_build_job(
+        self,
+        build: ImageBuildJob,
+        *,
+        created_by: User | None = None,
+        message: str = "",
+    ) -> ImageBuildJob:
+        """Make a runner build selectable again, building it if needed."""
+        ...
 
 
 class RunnerTransport(Protocol):
@@ -95,7 +160,7 @@ class RunnerTransport(Protocol):
         ...
 
     def route_harness_reply(
-        self, event: str, data: dict, runner_id: str | None = None
+        self, event: str, data: dict[str, object], runner_id: str | None = None
     ) -> bool | None:
         """Return None for unrelated events, otherwise reply acceptance."""
         ...
@@ -110,7 +175,9 @@ class CredentialResolver(Protocol):
     called via ``sync_to_async``) instead of constructing ``CredentialSvc()``.
     """
 
-    def resolve_workspace_credentials(self, workspace: Any) -> Any:
+    def resolve_workspace_credentials(
+        self, workspace: Workspace
+    ) -> ResolvedCredentials:
         """Return the resolved credentials for *workspace*."""
         ...
 
@@ -123,27 +190,27 @@ class HarnessGateway(Protocol):
     True when the payload reached a live harness waiter.
     """
 
-    def owns_runner_reply(self, event: str, data: dict) -> bool:
+    def owns_runner_reply(self, event: str, data: dict[str, object]) -> bool:
         """Return whether this process owns the live request or stream."""
         ...
 
-    def route_harness_result(self, data: dict) -> bool:
+    def route_harness_result(self, data: dict[str, object]) -> bool:
         """Route a ``harness:*_result`` payload to its waiting accessor."""
         ...
 
-    def route_harness_file_chunk(self, data: dict) -> bool:
+    def route_harness_file_chunk(self, data: dict[str, object]) -> bool:
         """Route a ``harness:read_file_chunk`` payload to its accessor."""
         ...
 
-    def route_stream_output(self, data: dict) -> bool:
+    def route_stream_output(self, data: dict[str, object]) -> bool:
         """Route a ``workspace:stream_output`` chunk to its byte stream."""
         ...
 
-    def route_stream_closed(self, data: dict) -> bool:
+    def route_stream_closed(self, data: dict[str, object]) -> bool:
         """Route a ``workspace:stream_closed`` notice to its byte stream."""
         ...
 
-    async def wait_stream_capacity(self, data: dict) -> None:
+    async def wait_stream_capacity(self, data: dict[str, object]) -> None:
         """Hold an accepted output ACK while the stream's consumer lags."""
         ...
 
@@ -154,8 +221,12 @@ class HarnessGateway(Protocol):
         ...
 
     async def desktop_action(
-        self, runner_service: Any, workspace_id: str, action: str, args: dict
-    ) -> dict:
+        self,
+        runner_service: object,
+        workspace_id: str,
+        action: str,
+        args: dict[str, object],
+    ) -> dict[str, object]:
         """Run a correlated desktop action in *workspace_id*.
 
         Raises:

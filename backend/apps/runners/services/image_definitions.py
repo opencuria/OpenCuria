@@ -9,7 +9,8 @@ stays on the injected :class:`RunnerService`. Removal uses ``DeletionService``.
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
 
@@ -25,8 +26,15 @@ from apps.runners.repositories.images import (
     ImageDefinitionRepository,
 )
 from apps.runners.repositories.runners import RunnerRepository
+from apps.runners.schemas.images import ImageDefinitionCreateIn, ImageDefinitionUpdateIn
 from apps.runners.services.image_recipes import validate_recipe
 from common.exceptions import ConflictError
+
+if TYPE_CHECKING:
+    from apps.accounts.models import User
+    from apps.runners.models.images import ImageBuildJob, ImageDefinition
+    from apps.runners.models.runners import Runner
+    from apps.runners.services.ports import ImageBuilds
 
 #: Recipe fields an organization admin may set on create and update.
 RECIPE_FIELDS = (
@@ -40,6 +48,14 @@ RECIPE_FIELDS = (
 )
 
 
+@dataclass(frozen=True)
+class BuildKey:
+    """One recipe's build on one runner."""
+
+    definition_id: uuid.UUID
+    runner_id: uuid.UUID
+
+
 class ImageDefinitionService:
     """Authorize and orchestrate image recipe and runner build requests.
 
@@ -47,40 +63,44 @@ class ImageDefinitionService:
     organization but only org-owned recipes can be edited or removed.
     """
 
-    def __init__(self, runner_service: Any) -> None:
-        self._runner_service = runner_service
+    def __init__(self, builds: ImageBuilds) -> None:
+        self._builds = builds
         self._organizations = OrganizationService()
 
     # -- Recipes ---------------------------------------------------------
 
     @staticmethod
-    def build_summary(definition) -> dict[str, int]:
+    def build_summary(definition: ImageDefinition) -> dict[str, int]:
         """Return per-status runner build counts for a recipe."""
         return ImageDefinitionRepository.build_summary(definition)
 
-    def list_visible(self, user, organization_id: uuid.UUID) -> list:
+    def list_visible(
+        self, user: User, organization_id: uuid.UUID
+    ) -> list[ImageDefinition]:
         """List global and org-owned recipes that are not deleted."""
         self._organizations.require_membership(user, organization_id)
         return list(ImageDefinitionRepository.list_by_org(organization_id))
 
-    def create(self, user, organization_id: uuid.UUID, recipe: dict[str, Any]):
+    def create(
+        self, user: User, organization_id: uuid.UUID, recipe: ImageDefinitionCreateIn
+    ) -> ImageDefinition:
         """Create an org-owned recipe without requesting a build."""
         self._require_admin(user, organization_id)
-        self._validate_base_distro(recipe["base_distro"])
-        validate_recipe(recipe["base_distro"], recipe["packages"], recipe["env_vars"])
+        self._validate_base_distro(recipe.base_distro)
+        validate_recipe(recipe.base_distro, recipe.packages, recipe.env_vars)
         return ImageDefinitionRepository.create(
             organization_id=organization_id,
             created_by=user,
-            **{field: recipe[field] for field in RECIPE_FIELDS},
+            **recipe.model_dump(include=set(RECIPE_FIELDS)),
         )
 
     def duplicate(
         self,
-        user,
+        user: User,
         organization_id: uuid.UUID,
         definition_id: uuid.UUID,
         name: str | None = None,
-    ):
+    ) -> ImageDefinition:
         """Copy a visible recipe into the organization under a unique name."""
         self._require_admin(user, organization_id)
         source = self._visible_definition(definition_id, organization_id)
@@ -102,16 +122,16 @@ class ImageDefinitionService:
 
     def update(
         self,
-        user,
+        user: User,
         organization_id: uuid.UUID,
         definition_id: uuid.UUID,
-        values: dict[str, Any],
-    ):
+        changes: ImageDefinitionUpdateIn,
+    ) -> ImageDefinition:
         """Apply the given non-``None`` recipe fields; never auto-builds."""
         definition = self._owned_definition_for_admin(
             user, organization_id, definition_id
         )
-        base_distro = values.get("base_distro") or definition.base_distro
+        base_distro = changes.base_distro or definition.base_distro
         self._validate_base_distro(base_distro)
         if distro_guest_os(base_distro) != distro_guest_os(
             definition.base_distro
@@ -122,36 +142,37 @@ class ImageDefinitionService:
                 code="image_os_immutable",
             )
         if any(
-            values.get(field) is not None
-            for field in ("base_distro", "packages", "env_vars")
+            value is not None
+            for value in (changes.base_distro, changes.packages, changes.env_vars)
         ):
             validate_recipe(
                 base_distro,
-                self._value_or(values, "packages", definition.packages or []),
-                self._value_or(values, "env_vars", definition.env_vars or {}),
+                definition.packages or []
+                if changes.packages is None
+                else changes.packages,
+                definition.env_vars or {}
+                if changes.env_vars is None
+                else changes.env_vars,
             )
         return ImageDefinitionRepository.update_recipe(
-            definition.id,
-            {field: values[field] for field in RECIPE_FIELDS if field in values},
+            definition.id, changes.model_dump(include=set(RECIPE_FIELDS))
         )
 
     async def activate(
-        self, user, organization_id: uuid.UUID, definition_id: uuid.UUID
-    ):
+        self, user: User, organization_id: uuid.UUID, definition_id: uuid.UUID
+    ) -> ImageDefinition | None:
         """Make a deactivated recipe selectable again and return its state."""
         definition = await sync_to_async(self._owned_definition_for_admin)(
             user, organization_id, definition_id
         )
-        await self._runner_service.image_lifecycle.activate_image_definition(
-            definition.id
-        )
+        await self._builds.activate_image_definition(definition.id)
         return await sync_to_async(ImageDefinitionRepository.get_by_id)(definition.id)
 
     # -- Runner builds ---------------------------------------------------
 
     def list_builds(
-        self, user, organization_id: uuid.UUID, definition_id: uuid.UUID
-    ) -> list:
+        self, user: User, organization_id: uuid.UUID, definition_id: uuid.UUID
+    ) -> list[ImageBuildJob]:
         """List a visible recipe's runner builds (``build_log`` deferred)."""
         self._organizations.require_membership(user, organization_id)
         self._visible_definition(definition_id, organization_id)
@@ -161,33 +182,26 @@ class ImageDefinitionService:
             )
         )
 
-    def build_log(
-        self,
-        user,
-        organization_id: uuid.UUID,
-        definition_id: uuid.UUID,
-        runner_id: uuid.UUID,
-    ) -> str:
+    def build_log(self, user: User, organization_id: uuid.UUID, key: BuildKey) -> str:
         """Return the stored build log tail of one runner build."""
         self._organizations.require_membership(user, organization_id)
-        self._visible_definition(definition_id, organization_id)
-        return self._build(definition_id, runner_id, organization_id).build_log
+        self._visible_definition(key.definition_id, organization_id)
+        return self._build(key, organization_id).build_log
 
     async def create_build(
         self,
-        user,
+        user: User,
         organization_id: uuid.UUID,
-        definition_id: uuid.UUID,
-        runner_id: uuid.UUID,
+        key: BuildKey,
         *,
         activate: bool = True,
         message: str = "",
-    ):
+    ) -> ImageBuildJob:
         """Assign a visible recipe to an org runner and request its build."""
         definition, runner = await sync_to_async(self._build_target)(
-            user, organization_id, definition_id, runner_id
+            user, organization_id, key
         )
-        return await self._runner_service.image_lifecycle.trigger_build_job(
+        return await self._builds.trigger_build_job(
             image_definition=definition,
             runner=runner,
             activate=activate,
@@ -197,29 +211,24 @@ class ImageDefinitionService:
 
     async def update_build(
         self,
-        user,
+        user: User,
         organization_id: uuid.UUID,
-        definition_id: uuid.UUID,
-        runner_id: uuid.UUID,
+        key: BuildKey,
         action: str,
         *,
         message: str = "",
-    ):
+    ) -> ImageBuildJob:
         """Apply ``deactivate``, ``activate`` or ``rebuild`` to a runner build."""
-        build = await sync_to_async(self._build_for_admin)(
-            user, organization_id, definition_id, runner_id
-        )
+        build = await sync_to_async(self._build_for_admin)(user, organization_id, key)
         action = action.strip().lower()
         if action == "deactivate":
-            return await sync_to_async(
-                self._runner_service.image_lifecycle.deactivate_runner_image
-            )(build)
+            return await sync_to_async(self._builds.deactivate_runner_image)(build)
         if action == "activate":
-            return await self._runner_service.image_lifecycle.activate_build_job(
+            return await self._builds.activate_build_job(
                 build, created_by=user, message=message
             )
         if action == "rebuild":
-            return await self._runner_service.image_lifecycle.trigger_build_job(
+            return await self._builds.trigger_build_job(
                 image_definition=build.image_definition,
                 runner=build.runner,
                 activate=True,
@@ -230,13 +239,15 @@ class ImageDefinitionService:
 
     # -- Access and validation -------------------------------------------
 
-    def _require_admin(self, user, organization_id: uuid.UUID) -> None:
+    def _require_admin(self, user: User, organization_id: uuid.UUID) -> None:
         self._organizations.require_membership(user, organization_id)
         if self._organizations.get_user_role(user, organization_id) != "admin":
             raise AdminRoleRequiredError()
 
     @staticmethod
-    def _visible_definition(definition_id: uuid.UUID, organization_id: uuid.UUID):
+    def _visible_definition(
+        definition_id: uuid.UUID, organization_id: uuid.UUID
+    ) -> ImageDefinition:
         definition = ImageDefinitionRepository.get_by_id_and_org(
             definition_id, organization_id
         )
@@ -245,8 +256,8 @@ class ImageDefinitionService:
         return definition
 
     def _owned_definition_for_admin(
-        self, user, organization_id: uuid.UUID, definition_id: uuid.UUID
-    ):
+        self, user: User, organization_id: uuid.UUID, definition_id: uuid.UUID
+    ) -> ImageDefinition:
         self._require_admin(user, organization_id)
         definition = self._visible_definition(definition_id, organization_id)
         if definition.organization_id != organization_id:
@@ -254,45 +265,29 @@ class ImageDefinitionService:
         return definition
 
     @staticmethod
-    def _build(
-        definition_id: uuid.UUID, runner_id: uuid.UUID, organization_id: uuid.UUID
-    ):
+    def _build(key: BuildKey, organization_id: uuid.UUID) -> ImageBuildJob:
         build = ImageBuildJobRepository.get_for_org(
-            definition_id, runner_id, organization_id
+            key.definition_id, key.runner_id, organization_id
         )
         if build is None:
             raise ImageRecipeNotFoundError("Runner image build")
         return build
 
     def _build_for_admin(
-        self,
-        user,
-        organization_id: uuid.UUID,
-        definition_id: uuid.UUID,
-        runner_id: uuid.UUID,
-    ):
+        self, user: User, organization_id: uuid.UUID, key: BuildKey
+    ) -> ImageBuildJob:
         self._require_admin(user, organization_id)
-        return self._build(definition_id, runner_id, organization_id)
+        return self._build(key, organization_id)
 
     def _build_target(
-        self,
-        user,
-        organization_id: uuid.UUID,
-        definition_id: uuid.UUID,
-        runner_id: uuid.UUID,
-    ):
+        self, user: User, organization_id: uuid.UUID, key: BuildKey
+    ) -> tuple[ImageDefinition, Runner]:
         self._require_admin(user, organization_id)
-        definition = self._visible_definition(definition_id, organization_id)
-        runner = RunnerRepository.get_by_id(runner_id)
+        definition = self._visible_definition(key.definition_id, organization_id)
+        runner = RunnerRepository.get_by_id(key.runner_id)
         if runner is None or runner.organization_id != organization_id:
             raise ImageRecipeNotFoundError("Runner")
         return definition, runner
-
-    @staticmethod
-    def _value_or(values: dict[str, Any], field: str, default: Any) -> Any:
-        """The requested value of a partial update, else the stored one."""
-        value = values.get(field)
-        return default if value is None else value
 
     @staticmethod
     def _validate_base_distro(base_distro: str | None) -> None:
