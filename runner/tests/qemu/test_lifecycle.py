@@ -116,11 +116,17 @@ async def test_small_workspace_requests_reject_before_allocating_disk_or_network
     try:
         with pytest.raises(RuntimeError, match="image minimum 2 GiB"):
             await r.create_workspace_from_image_instance(
-                "published", "clone", qemu_disk_size_gb=1
+                "published",
+                WorkspaceConfig(
+                    workspace_id="clone", image="published", qemu_disk_size_gb=1
+                ),
             )
         assert not r._disk_path("clone").exists()
         await r.create_workspace_from_image_instance(
-            "published", "clone", qemu_disk_size_gb=2
+            "published",
+            WorkspaceConfig(
+                workspace_id="clone", image="published", qemu_disk_size_gb=2
+            ),
         )
         disk = r._disk_path("clone")
         assert (await r._image_info(disk))["virtual-size"] == 2 * 1024**3
@@ -203,7 +209,10 @@ async def test_existing_noncanonical_domain_blocks_fresh_allocation_without_effe
                     )
                 )
             else:
-                await r.create_workspace_from_image_instance("published", instance_id)
+                await r.create_workspace_from_image_instance(
+                    "published",
+                    WorkspaceConfig(workspace_id=instance_id, image="published"),
+                )
         assert domain.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE) == before
         assert domain.UUIDString() == before_uuid
         assert domain.isActive()
@@ -548,7 +557,12 @@ async def test_invalid_initial_resources_have_no_effects(builder, activation, in
             )
         else:
             await r.create_workspace_from_image_instance(
-                "not-needed-before-validation", instance_id, **resources
+                "not-needed-before-validation",
+                WorkspaceConfig(
+                    workspace_id=instance_id,
+                    image="not-needed-before-validation",
+                    **resources,
+                ),
             )
     assert error.value.code == "invalid_resources"
     assert list(r._disk_dir.iterdir()) == []

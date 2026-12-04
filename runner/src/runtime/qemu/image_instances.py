@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import uuid
 from datetime import datetime, timezone
@@ -11,18 +12,46 @@ from pathlib import Path
 import libvirt
 import structlog
 
-from src.runtime.base import ImageInstanceInfo
+from src.runtime.base import ImageInstanceInfo, WorkspaceConfig
 from src.runtime.diagnostics import (
     IMAGE_INVALID,
     IMAGE_UNAVAILABLE,
     OperationRejectedError,
 )
+from src.runtime.json_values import JsonObject
 
 from .builds import QemuImageBuilds
 from .guest_os import LINUX, GuestOS
 from .storage import storage_mutation, workspace_mutation
 
 logger = structlog.get_logger(__name__)
+
+
+def _or_default(value: int | None, default: int) -> int:
+    """Return a requested resource, or the runner default when unset."""
+    return default if value is None else value
+
+
+def _unlink_publication(target: Path) -> None:
+    """Remove an image and its marker durably; both must be gone afterwards."""
+    marker = target.with_suffix(".manifest.json")
+    changed = False
+    for path in (target, marker):
+        with contextlib.suppress(FileNotFoundError):
+            path.unlink()
+            changed = True
+    if target.exists() or target.is_symlink() or marker.exists() or marker.is_symlink():
+        raise RuntimeError("Image deletion incomplete")
+    try:
+        directory = os.open(target.parent, os.O_DIRECTORY)
+    except FileNotFoundError:
+        if changed:
+            raise
+        return
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 class QemuImageInstances(QemuImageBuilds):
@@ -51,7 +80,7 @@ class QemuImageInstances(QemuImageBuilds):
         image_instance_id = str(uuid.UUID(image_instance_id))
         target = self._managed_image_path(image_instance_id)
         guest = await self._resolve_guest(instance_id)
-        manifest_fields = {
+        manifest_fields: JsonObject = {
             "operation_id": operation_id,
             "image_instance_id": image_instance_id,
             "instance_id": instance_id,
@@ -105,8 +134,8 @@ class QemuImageInstances(QemuImageBuilds):
 
     @storage_mutation
     async def _publish_capture(
-        self, instance_id: str, disk: Path, target: Path, manifest: dict
-    ) -> dict:
+        self, instance_id: str, disk: Path, target: Path, manifest: JsonObject
+    ) -> JsonObject:
         """Publish a capture while the source guest is proven shut off."""
         await self._require_shut_off(instance_id)
         return await self._publish_image(disk, target, manifest)
@@ -164,53 +193,15 @@ class QemuImageInstances(QemuImageBuilds):
         if resource and resource.state != "ready":
             raise RuntimeError("Unknown image cannot be deleted")
 
-        def unlink_publication() -> None:
-            marker = target.with_suffix(".manifest.json")
-            changed = False
-            for path in (target, marker):
-                try:
-                    path.unlink()
-                    changed = True
-                except FileNotFoundError:
-                    pass
-            for path in (target, marker):
-                try:
-                    path.lstat()
-                except FileNotFoundError:
-                    continue
-                raise RuntimeError("Image deletion incomplete")
-            try:
-                directory = os.open(target.parent, os.O_DIRECTORY)
-            except FileNotFoundError:
-                if changed:
-                    raise
-                return
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
-
-        await asyncio.to_thread(unlink_publication)
+        await asyncio.to_thread(_unlink_publication, target)
 
     @workspace_mutation
     async def create_workspace_from_image_instance(
-        self,
-        image_ref: str,
-        new_instance_id: str,
-        *,
-        qemu_vcpus: int | None = None,
-        qemu_memory_mb: int | None = None,
-        qemu_disk_size_gb: int | None = None,
-        guest_os: str | None = None,
+        self, image_ref: str, config: WorkspaceConfig
     ) -> str:
         """Clone one guest, keeping readiness outside the storage graph lock."""
         instance_id = await self._create_workspace_from_image_instance(
-            image_ref,
-            new_instance_id,
-            qemu_vcpus=qemu_vcpus,
-            qemu_memory_mb=qemu_memory_mb,
-            qemu_disk_size_gb=qemu_disk_size_gb,
-            guest_os=guest_os,
+            image_ref, config
         )
         await self._wait_for_ssh(instance_id)
         await self._wait_for_cloud_init(instance_id)
@@ -218,29 +209,21 @@ class QemuImageInstances(QemuImageBuilds):
 
     @storage_mutation
     async def _create_workspace_from_image_instance(
-        self,
-        image_ref: str,
-        new_instance_id: str,
-        *,
-        qemu_vcpus: int | None = None,
-        qemu_memory_mb: int | None = None,
-        qemu_disk_size_gb: int | None = None,
-        guest_os: str | None = None,
+        self, image_ref: str, config: WorkspaceConfig
     ) -> str:
         """Create a workspace from an image instance.
 
-        Creates a new QCOW2 overlay backed by the published image
-        and starts a new VM.
+        Creates a new QCOW2 overlay backed by the published image and starts
+        a new VM named ``config.workspace_id``; unset resources default to the
+        runner settings.
         """
+        new_instance_id = config.workspace_id
         await asyncio.to_thread(self._assert_workspace_domain_absent, new_instance_id)
-        qemu_vcpus = self._settings.qemu_vcpus if qemu_vcpus is None else qemu_vcpus
-        qemu_memory_mb = (
-            self._settings.qemu_memory_mb if qemu_memory_mb is None else qemu_memory_mb
-        )
-        qemu_disk_size_gb = (
-            self._settings.qemu_disk_size_gb
-            if qemu_disk_size_gb is None
-            else qemu_disk_size_gb
+        settings = self._settings
+        qemu_vcpus = _or_default(config.qemu_vcpus, settings.qemu_vcpus)
+        qemu_memory_mb = _or_default(config.qemu_memory_mb, settings.qemu_memory_mb)
+        qemu_disk_size_gb = _or_default(
+            config.qemu_disk_size_gb, settings.qemu_disk_size_gb
         )
         self._validate_workspace_resources(
             qemu_vcpus, qemu_memory_mb, qemu_disk_size_gb
@@ -255,7 +238,9 @@ class QemuImageInstances(QemuImageBuilds):
             raise OperationRejectedError(
                 IMAGE_INVALID, "Clone requires a published image manifest"
             )
-        guest = await asyncio.to_thread(self._image_guest, snapshot_path, guest_os)
+        guest = await asyncio.to_thread(
+            self._image_guest, snapshot_path, config.guest_os
+        )
         # Use the same exclusive sparse overlay publication as fresh guests.
         # It verifies the publication against its marker; invalid images and
         # too-small requests fail before allocating a disk or network.

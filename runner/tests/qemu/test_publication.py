@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock
 import libvirt
 import pytest
 
+from src.runtime.base import WorkspaceConfig
 from tests.support.qemu import make_runtime, qcow
 
 
@@ -158,7 +159,9 @@ async def test_clone_rejects_invalid_publication_before_allocating_guest(
         marker.write_text(json.dumps({**manifest, key: invalid}))
     r._create_workspace_network = AsyncMock()
     with pytest.raises(RuntimeError, match="manifest|self-contained"):
-        await r.create_workspace_from_image_instance("published", "clone")
+        await r.create_workspace_from_image_instance(
+            "published", WorkspaceConfig(workspace_id="clone", image="published")
+        )
     assert not r._disk_path("clone").exists()
     r._create_workspace_network.assert_not_awaited()
 

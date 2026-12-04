@@ -232,7 +232,9 @@ async def test_invalid_publication_does_not_block_unrelated_workspace_removal(
     with pytest.raises(RuntimeError, match="Unknown image"):
         await r.delete_image_instance("damaged")
     with pytest.raises((RuntimeError, ValueError), match="manifest|JSON|property"):
-        await r.create_workspace_from_image_instance("damaged", str(uuid.uuid4()))
+        await r.create_workspace_from_image_instance(
+            "damaged", WorkspaceConfig(workspace_id=str(uuid.uuid4()), image="damaged")
+        )
     await r.remove_workspace(workspace_id)
     assert await r.workspace_removed(workspace_id)
     assert target.exists()

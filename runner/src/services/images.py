@@ -15,7 +15,12 @@ from typing import Any
 import structlog
 
 from src.models import WorkspaceInfo
-from src.runtime.base import ImageBuild, ImageInstanceInfo, RuntimeBackend
+from src.runtime.base import (
+    ImageBuild,
+    ImageInstanceInfo,
+    RuntimeBackend,
+    WorkspaceConfig,
+)
 from src.runtime.diagnostics import OperationRejectedError
 
 from .capture_fence import CaptureFence
@@ -223,11 +228,14 @@ class ImageManager:
         try:
             instance_id = await runtime.create_workspace_from_image_instance(
                 image_ref,
-                str(new_workspace_id),
-                qemu_vcpus=qemu_vcpus,
-                qemu_memory_mb=qemu_memory_mb,
-                qemu_disk_size_gb=qemu_disk_size_gb,
-                **({} if guest_os is None else {"guest_os": guest_os}),
+                WorkspaceConfig(
+                    workspace_id=str(new_workspace_id),
+                    image=image_ref,
+                    qemu_vcpus=qemu_vcpus,
+                    qemu_memory_mb=qemu_memory_mb,
+                    qemu_disk_size_gb=qemu_disk_size_gb,
+                    guest_os=guest_os,
+                ),
             )
         except OperationRejectedError:
             # Refused before allocation: nothing remains to reconcile or remove.

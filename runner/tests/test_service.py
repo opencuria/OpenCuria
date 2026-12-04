@@ -165,9 +165,9 @@ class _ComposedRuntime:
         return 0, "ok"
 
     async def create_workspace_from_image_instance(
-        self, image_ref: str, workspace_id: str, **kwargs
+        self, image_ref: str, config: WorkspaceConfig
     ) -> str:
-        self.clone_calls.append((image_ref, workspace_id))
+        self.clone_calls.append((image_ref, config.workspace_id))
         return "cloned-instance"
 
     async def put_archive(self, instance_id: str, path: str, archive: bytes) -> None:

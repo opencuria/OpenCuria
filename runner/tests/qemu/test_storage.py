@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from src.operations.commands import CommandResult
+from src.runtime.base import WorkspaceConfig
 from src.runtime.qemu.host import libvirt
 from src.runtime.qemu.storage import sha256_digest, storage_mutation
 from tests.support.interface import make_executor
@@ -424,7 +425,9 @@ async def test_unpublished_images_keep_physical_dependencies_but_cannot_be_used(
     with pytest.raises(RuntimeError, match="Unknown image"):
         await r.delete_image_instance("unpublished")
     with pytest.raises(RuntimeError, match="published image manifest"):
-        await r.create_workspace_from_image_instance("unpublished", "clone")
+        await r.create_workspace_from_image_instance(
+            "unpublished", WorkspaceConfig(workspace_id="clone", image="unpublished")
+        )
     assert not r._disk_path("clone").exists()
     assert child.exists()
 
