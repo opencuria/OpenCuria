@@ -1,9 +1,8 @@
 import React, { useState } from "react";
-import { showToast } from "../../../ui/toast";
-import { errorMessage } from "../../../state/errors";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { invalidateBuilds } from "./resources";
+import { showFailure, showSuccess } from "../../feedback";
 
 const MESSAGE_LIMIT = 500;
 
@@ -28,14 +27,10 @@ export function RebuildPage({
         ...(note ? { message: note } : {}),
       });
       invalidateBuilds(resources, definitionId);
-      showToast({ title: "Rebuild started", tone: "success" });
+      showSuccess("Rebuild started");
       navigation.pop();
     } catch (cause) {
-      showToast({
-        title: "Rebuild failed",
-        message: errorMessage(cause, "Please try again."),
-        tone: "error",
-      });
+      showFailure("Rebuild failed", cause);
     } finally {
       setBusy(false);
     }

@@ -1,8 +1,6 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import { Modal, Platform, View } from "react-native";
-import type { AuthUser, Organization } from "@opencuria/client/types/account";
 import type { OpenCuriaClient } from "@opencuria/client/client";
-import type { Workspace } from "@opencuria/client/types/workspaces";
 import { useTheme } from "../ui/theme";
 import { ToastHost } from "../ui/ToastHost";
 import { isOrganizationAdmin } from "./profile";
@@ -27,25 +25,30 @@ import { renderAccessRoute } from "./pages/access";
 import { renderInfrastructureRoute } from "./pages/infrastructure";
 import { renderModelsRoute } from "./pages/models";
 
-export interface SettingsScreenProps {
+/** What Settings shares with its pages, as the main screen provides it. */
+type SessionProps = Pick<
+  SettingsEnvironment,
+  | "client"
+  | "user"
+  | "organizations"
+  | "organizationId"
+  | "serverUrl"
+  | "workspaces"
+  | "refreshWorkspaces"
+  | "onCatalogChanged"
+  | "onOpenWorkspace"
+  | "selectOrganization"
+  | "createOrganization"
+  | "signOut"
+>;
+
+export interface SettingsScreenProps extends SessionProps {
   visible: boolean;
   /** Pages shown above the root when Settings opens, e.g. `["providers"]`. */
   initialPath?: readonly string[];
   onClose: () => void;
-  client: OpenCuriaClient;
-  user: AuthUser;
-  organizations: Organization[];
-  organizationId: string | null;
-  serverUrl: string;
   /** Offline, Settings offers only appearance and the account. */
   offline?: boolean;
-  workspaces: Workspace[];
-  refreshWorkspaces: () => Promise<void>;
-  onCatalogChanged: () => void;
-  onOpenWorkspace: (workspace: Workspace) => void;
-  selectOrganization: (organizationId: string) => void;
-  createOrganization: (name: string) => Promise<void>;
-  signOut: () => void;
 }
 
 const SCREEN_PAGES = {

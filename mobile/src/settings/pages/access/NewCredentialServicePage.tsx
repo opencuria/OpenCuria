@@ -3,8 +3,6 @@ import type {
   NativeFormRow,
   NativeFormSection,
 } from "../../../ui/NativeForm.types";
-import { showToast } from "../../../ui/toast";
-import { errorMessage } from "../../../state/errors";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import {
@@ -17,6 +15,7 @@ import {
   type CredentialServiceType,
 } from "./credentialServices";
 import { invalidateActiveServices, useOrganizationServices } from "./resources";
+import { showFailure, showSuccess } from "../../feedback";
 
 type ServiceErrors = ReturnType<typeof validateServiceForm>;
 type Edit = (next: Partial<CredentialServiceForm>) => void;
@@ -180,14 +179,10 @@ function useCreateService() {
       );
       services.set((current) => [...(current ?? []), created]);
       invalidateActiveServices(resources);
-      showToast({ title: "Service created", tone: "success" });
+      showSuccess("Service created");
       navigation.pop();
     } catch (cause) {
-      showToast({
-        title: "Failed to create service",
-        message: errorMessage(cause, "Please try again."),
-        tone: "error",
-      });
+      showFailure("Failed to create service", cause);
     } finally {
       setBusy(false);
     }

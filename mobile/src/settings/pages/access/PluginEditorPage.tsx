@@ -22,8 +22,6 @@ import type {
   NativeFormRow,
   NativeFormSection,
 } from "../../../ui/NativeForm.types";
-import { showToast } from "../../../ui/toast";
-import { errorMessage } from "../../../state/errors";
 import { route } from "../../routes";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
@@ -32,6 +30,7 @@ import type { PluginDraft } from "./pluginDraft";
 import { NO_DRAFT, servicesErrorRows } from "./pluginEntryParts";
 import { CREDENTIALS, useActiveServices, usePlugins } from "./resources";
 import { usePluginDraft } from "./usePluginDraft";
+import { showFailure, showSuccess } from "../../feedback";
 
 type DraftUpdate = (change: (form: PluginFormModel) => PluginFormModel) => void;
 
@@ -49,13 +48,13 @@ function useSavePlugin() {
           plugin.id === saved.id ? saved : plugin,
         ),
       );
-      showToast({ title: "Plugin saved", tone: "success" });
+      showSuccess("Plugin saved");
       navigation.pop();
       return;
     }
     const created = await client.plugins.create(formToCreateIn(form));
     plugins.set((current) => [...(current ?? []), created]);
-    showToast({ title: "Plugin created", tone: "success" });
+    showSuccess("Plugin created");
     navigation.replace(route("plugin", created.id));
   };
   const save = async (draft: PluginDraft) => {
@@ -65,11 +64,7 @@ function useSavePlugin() {
       // The composer offers the skills of usable plugins.
       void refreshWorkspaces();
     } catch (cause) {
-      showToast({
-        title: draft.pluginId ? "Saving failed" : "Creation failed",
-        message: errorMessage(cause, "Please try again."),
-        tone: "error",
-      });
+      showFailure(draft.pluginId ? "Saving failed" : "Creation failed", cause);
     } finally {
       setBusy(false);
     }

@@ -9,12 +9,11 @@ import type {
   NativeFormRow,
   NativeFormSection,
 } from "../../../ui/NativeForm.types";
-import { showToast } from "../../../ui/toast";
-import { errorMessage } from "../../../state/errors";
 import { route } from "../../routes";
-import { loadFailure } from "../../sections";
+import { MissingItemPage } from "../../MissingItemPage";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
+import { showFailure, showSuccess } from "../../feedback";
 import { mcpServerSubtitle, requirementSubtitle } from "./plugins";
 import { usePlugins } from "./resources";
 import { openPluginEditor } from "./usePluginDraft";
@@ -27,13 +26,6 @@ function usePluginActions(plugin: Plugin | undefined) {
   const navigation = useSettingsNavigation();
   const plugins = usePlugins();
   const [busy, setBusy] = useState<PluginBusy>(null);
-  const failed = (title: string, cause: unknown) => {
-    showToast({
-      title,
-      message: errorMessage(cause, "Please try again."),
-      tone: "error",
-    });
-  };
   const setAvailable = async (target: Plugin, available: boolean) => {
     setBusy("available");
     try {
@@ -44,7 +36,7 @@ function usePluginActions(plugin: Plugin | undefined) {
       // The composer offers the skills of available plugins.
       void refreshWorkspaces();
     } catch (cause) {
-      failed("Update failed", cause);
+      showFailure("Update failed", cause);
     } finally {
       setBusy(null);
     }
@@ -57,10 +49,10 @@ function usePluginActions(plugin: Plugin | undefined) {
         (current ?? []).filter((entry) => entry.id !== target.id),
       );
       void refreshWorkspaces();
-      showToast({ title: "Plugin deleted", tone: "success" });
+      showSuccess("Plugin deleted");
       navigation.pop();
     } catch (cause) {
-      failed("Deletion failed", cause);
+      showFailure("Deletion failed", cause);
     } finally {
       setBusy(null);
     }
@@ -224,18 +216,14 @@ export function PluginPage({
 
   if (!plugin)
     return (
-      <SettingsPage
+      <MissingItemPage
         title="Plugin"
-        sections={[]}
-        loading={!plugins.data && !plugins.error}
-        empty={
-          loadFailure("plugin", plugins) ?? {
-            title: "Plugin unavailable",
-            description:
-              "This plugin no longer exists or isn’t shared with you.",
-            symbol: "exclamationmark.triangle",
-          }
-        }
+        things="plugin"
+        resource={plugins}
+        unavailable={{
+          title: "Plugin unavailable",
+          description: "This plugin no longer exists or isn’t shared with you.",
+        }}
         testID="settings-plugin"
       />
     );

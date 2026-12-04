@@ -15,13 +15,12 @@ import type {
   NativeFormRow,
   NativeFormSection,
 } from "../../../ui/NativeForm.types";
-import { showToast } from "../../../ui/toast";
-import { errorMessage } from "../../../state/errors";
 import { route } from "../../routes";
 import { loadFailure } from "../../sections";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { useImageDefinitions } from "./resources";
+import { showFailure, showSuccess } from "../../feedback";
 
 type Edit = (next: Partial<ImageDefinitionForm>) => void;
 
@@ -203,16 +202,9 @@ function useSaveDefinition(
     setBusy(true);
     try {
       await store(definition, form);
-      showToast({
-        title: definition ? "Definition saved" : "Definition created",
-        tone: "success",
-      });
+      showSuccess(definition ? "Definition saved" : "Definition created");
     } catch (cause) {
-      showToast({
-        title: "Could not save the definition",
-        message: errorMessage(cause, "Please try again."),
-        tone: "error",
-      });
+      showFailure("Could not save the definition", cause);
     } finally {
       setBusy(false);
     }

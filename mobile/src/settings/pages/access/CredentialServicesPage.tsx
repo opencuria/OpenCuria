@@ -1,12 +1,11 @@
 import React, { useState } from "react";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
-import { showToast } from "../../../ui/toast";
-import { errorMessage } from "../../../state/errors";
 import { loadFailure, refreshError } from "../../sections";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { serviceSubtitle } from "./credentialServices";
 import { invalidateActiveServices, useOrganizationServices } from "./resources";
+import { showFailure } from "../../feedback";
 
 /**
  * Credential services of the organization (admins): which services accept
@@ -28,11 +27,7 @@ export function CredentialServicesPage(): React.JSX.Element {
       // The service list of new credentials changes too.
       invalidateActiveServices(resources);
     } catch (cause) {
-      showToast({
-        title: "Failed to toggle service activation",
-        message: errorMessage(cause, "Please try again."),
-        tone: "error",
-      });
+      showFailure("Failed to toggle service activation", cause);
     } finally {
       setBusy(null);
     }

@@ -1,8 +1,7 @@
 import React, { useState } from "react";
-import { showToast } from "../../ui/toast";
-import { errorMessage } from "../../state/errors";
 import { useSettings, useSettingsNavigation } from "../SettingsContext";
 import { SettingsPage } from "../SettingsPage";
+import { showFailure } from "../feedback";
 
 /** Creates an organization and switches to it. */
 export function NewOrganizationPage(): React.JSX.Element {
@@ -17,11 +16,11 @@ export function NewOrganizationPage(): React.JSX.Element {
       await settings.createOrganization(name.trim());
       navigation.close();
     } catch (cause) {
-      showToast({
-        title: "Could not create organization",
-        message: errorMessage(cause, "Please try a different name."),
-        tone: "error",
-      });
+      showFailure(
+        "Could not create organization",
+        cause,
+        "Please try a different name.",
+      );
     } finally {
       setBusy(false);
     }

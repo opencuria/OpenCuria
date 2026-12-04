@@ -1,12 +1,11 @@
 import React, { useState } from "react";
 import type { Runner } from "@opencuria/client/types/runners";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
-import { showToast } from "../../../ui/toast";
-import { errorMessage } from "../../../state/errors";
 import { route } from "../../routes";
-import { loadFailure } from "../../sections";
+import { MissingItemPage } from "../../MissingItemPage";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
+import { showFailure, usePageActions } from "../../feedback";
 import { usePolling } from "../../usePolling";
 import { useRunner, useRunnerMetrics, useRunnerStorage } from "./resources";
 import {
@@ -28,37 +27,20 @@ function useRunnerActions(runnerId: string) {
   const { client } = useSettings();
   const storage = useRunnerStorage(runnerId);
   const [scan, setScan] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const failed = (title: string, cause: unknown, fallback: string) => {
-    showToast({ title, message: errorMessage(cause, fallback), tone: "error" });
-  };
-  const run = async (
-    key: string,
-    action: () => Promise<unknown>,
-    success: string,
-  ) => {
-    setBusy(key);
-    try {
-      await action();
-      await storage.reload();
-      showToast({ title: success, tone: "success" });
-    } catch (cause) {
-      failed("The action failed", cause, "Please try again.");
-    } finally {
-      setBusy(null);
-    }
-  };
-  const refresh = async () => {
-    setBusy("scan");
-    try {
-      const { requested_at } = await client.runners.refreshStorage(runnerId);
-      setScan(requested_at);
-    } catch (cause) {
-      failed("Inventory refresh refused", cause, "The runner must be online.");
-    } finally {
-      setBusy(null);
-    }
-  };
+  const { busy, track, run } = usePageActions(storage.reload);
+  const refresh = () =>
+    track("scan", async () => {
+      try {
+        const { requested_at } = await client.runners.refreshStorage(runnerId);
+        setScan(requested_at);
+      } catch (cause) {
+        showFailure(
+          "Inventory refresh refused",
+          cause,
+          "The runner must be online.",
+        );
+      }
+    });
   const scanning = scan !== null && !scanFinished(storage.data, scan);
   return { storage, busy, run, refresh, scanning };
 }
@@ -137,17 +119,14 @@ export function RunnerPage({
 
   if (!runner || !handlers)
     return (
-      <SettingsPage
+      <MissingItemPage
         title="Runner"
-        sections={[]}
-        loading={!runners.data && !runners.error}
-        empty={
-          loadFailure("runner", runners) ?? {
-            title: "Runner unavailable",
-            description: "This runner no longer exists.",
-            symbol: "exclamationmark.triangle",
-          }
-        }
+        things="runner"
+        resource={runners}
+        unavailable={{
+          title: "Runner unavailable",
+          description: "This runner no longer exists.",
+        }}
         testID="settings-runner"
       />
     );

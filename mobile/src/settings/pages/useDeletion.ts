@@ -10,9 +10,9 @@ import type {
   DeletionRequest,
   DeletionTarget,
 } from "@opencuria/client/types/runners";
-import { showToast } from "../../ui/toast";
 import { errorMessage } from "../../state/errors";
 import { useSettings } from "../SettingsContext";
+import { showSuccess } from "../feedback";
 
 /** What the deletion page knows about its target. */
 export interface DeletionLookup {
@@ -164,7 +164,7 @@ export function useDeletionActions(
       setRequest(DONE_DELETION_PHASES.has(result.phase) ? null : result);
       // Lists of images, definitions and runners show the new state.
       resources.invalidate("");
-      showToast({ title: success, tone: "success" });
+      showSuccess(success);
       if (result.phase === "reconfirmation_required") await revalidate();
     } catch (cause) {
       setError(errorMessage(cause, "The deletion request failed."));

@@ -7,9 +7,12 @@ import type {
 } from "@opencuria/client/types/images";
 import type {
   NativeFormItemRow,
+  NativeFormRow,
+  NativeFormSection,
   NativeFormTone,
 } from "../../../ui/NativeForm.types";
 import { count, formatDate } from "../../format";
+import { route } from "../../routes";
 import { deletionRoute } from "../DeletionPage";
 
 const NATIVE_TONES: Record<ImageStatusTone, NativeFormTone> = {
@@ -140,4 +143,91 @@ export function capturedImageSubtitle(image: CapturedImage): string {
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+/** New workspaces from the latest version and, while active, renaming. */
+function imageSection(
+  image: CapturedImage,
+  newWorkspace: (versionId: string) => void,
+): NativeFormSection {
+  const latest = image.versions.find(
+    (version) => version.id === image.latest_id,
+  );
+  const rows: NativeFormRow[] = [];
+  if (latest)
+    rows.push({
+      kind: "button",
+      id: "new-workspace",
+      title: "New workspace",
+      symbol: "plus",
+      disabled: !image.runner_online,
+      onPress: () => {
+        newWorkspace(latest.id);
+      },
+    });
+  if (image.status === "active")
+    rows.push({
+      kind: "link",
+      id: "rename",
+      title: "Rename",
+      symbol: "pencil",
+      route: route("captured-image-rename", image.id),
+    });
+  return { id: "image", footer: capturedImageSubtitle(image), rows };
+}
+
+function versionsSection(
+  image: CapturedImage,
+  push: (route: string) => void,
+): NativeFormSection {
+  const active = image.status === "active";
+  return {
+    id: "versions",
+    title: "Versions",
+    footer: active
+      ? "Swipe or long-press an older version to delete it. The latest version is deleted with the image."
+      : undefined,
+    rows: image.versions.map((version) =>
+      versionRow(version, image.name, canDeleteVersion(version, active), push),
+    ),
+  };
+}
+
+function deleteSection(
+  image: CapturedImage,
+  push: (route: string) => void,
+): NativeFormSection {
+  return {
+    id: "delete",
+    rows: [
+      {
+        kind: "button",
+        id: "delete-image",
+        title: "Delete image",
+        symbol: "trash",
+        destructive: true,
+        onPress: () => {
+          push(
+            deletionRoute(
+              { target_type: "captured_image", target_id: image.id },
+              image.name,
+            ),
+          );
+        },
+      },
+    ],
+  };
+}
+
+/** A captured image's page: new workspaces, renaming, versions, deletion. */
+export function capturedImageSections(
+  image: CapturedImage,
+  newWorkspace: (versionId: string) => void,
+  push: (route: string) => void,
+): NativeFormSection[] {
+  return [
+    imageSection(image, newWorkspace),
+    versionsSection(image, push),
+    deleteSection(image, push),
+  ];
 }

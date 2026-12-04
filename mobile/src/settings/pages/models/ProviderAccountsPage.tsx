@@ -7,13 +7,12 @@ import type {
   NativeFormRow,
   NativeFormSection,
 } from "../../../ui/NativeForm.types";
-import { showToast } from "../../../ui/toast";
-import { errorMessage } from "../../../state/errors";
 import { route } from "../../routes";
 import { loadFailure, refreshError } from "../../sections";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { useProviderAccounts } from "./resources";
+import { showFailure } from "../../feedback";
 
 /** Makes an account (or none) the one new responses use. */
 function useSelectAccount(provider: ProviderAccountInfo) {
@@ -27,11 +26,7 @@ function useSelectAccount(provider: ProviderAccountInfo) {
       await accounts.reload();
       onCatalogChanged();
     } catch (cause) {
-      showToast({
-        title: "Failed to change active account",
-        message: errorMessage(cause, "Please try again."),
-        tone: "error",
-      });
+      showFailure("Failed to change active account", cause);
     } finally {
       setBusy(null);
     }

@@ -1,7 +1,5 @@
 import React, { useState } from "react";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
-import { showToast } from "../../../ui/toast";
-import { errorMessage } from "../../../state/errors";
 import { route } from "../../routes";
 import { pendingSection } from "../../sections";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
@@ -19,6 +17,7 @@ import { permissionSections } from "./permissionSections";
 import { useApiKeys } from "./resources";
 import type { Resource } from "../../resources";
 import type { ApiKey } from "@opencuria/client/types/credentials";
+import { showFailure } from "../../feedback";
 
 /** Resource key of a new key's one-time secret, kept in memory only. */
 export const apiKeySecret = (id: string) => `api-key-secret:${id}`;
@@ -101,11 +100,7 @@ function useCreateKey(
       keys.set((current) => [stored, ...(current ?? [])]);
       navigation.replace(route("api-key-created", created.id));
     } catch (cause) {
-      showToast({
-        title: "Creation failed",
-        message: errorMessage(cause, "Please try again."),
-        tone: "error",
-      });
+      showFailure("Creation failed", cause);
     } finally {
       setBusy(false);
     }

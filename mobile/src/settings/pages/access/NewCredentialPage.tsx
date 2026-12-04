@@ -5,8 +5,6 @@ import type {
   NativeFormRow,
   NativeFormSection,
 } from "../../../ui/NativeForm.types";
-import { showToast } from "../../../ui/toast";
-import { errorMessage } from "../../../state/errors";
 import { loadFailure } from "../../sections";
 import {
   useSettings,
@@ -18,6 +16,7 @@ import { BROWSER_HANDOFF_NOTE } from "./CredentialPage";
 import { oauthHandoffUrl, serviceUnavailableReason } from "./credentials";
 import { serviceTypeLabel } from "./credentialServices";
 import { useActiveServices, useCredentials } from "./resources";
+import { showFailure, showSuccess } from "../../feedback";
 
 const NO_SERVICES = "No active services. Ask an admin to add or activate one.";
 
@@ -150,14 +149,10 @@ function useAddCredential() {
         organization_credential: isAdmin && draft.shared,
       });
       await credentials.reload();
-      showToast({ title: "Credential created", tone: "success" });
+      showSuccess("Credential created");
       navigation.pop();
     } catch (cause) {
-      showToast({
-        title: "Creation failed",
-        message: errorMessage(cause, "Please try again."),
-        tone: "error",
-      });
+      showFailure("Creation failed", cause);
     } finally {
       setBusy(false);
     }

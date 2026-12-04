@@ -7,10 +7,8 @@ import type {
   NativeFormSection,
 } from "../../../ui/NativeForm.types";
 import type { NativeSymbol } from "../../../ui/controls.types";
-import { showToast } from "../../../ui/toast";
-import { errorMessage } from "../../../state/errors";
 import { route } from "../../routes";
-import { loadFailure } from "../../sections";
+import { MissingItemPage } from "../../MissingItemPage";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { useForegroundReload } from "../../useForegroundReload";
@@ -27,6 +25,7 @@ import {
 } from "./credentials";
 import { formatDate } from "../../format";
 import { useCredentials } from "./resources";
+import { showFailure, showSuccess } from "../../feedback";
 
 export const BROWSER_HANDOFF_NOTE =
   "Finish connecting in your browser. You need to be signed in to OpenCuria there; this list updates when you return.";
@@ -55,14 +54,10 @@ function useCredentialActions(reload: () => Promise<void>) {
     try {
       await action();
       await reload();
-      showToast({ title: success, tone: "success" });
+      showSuccess(success);
       if (leave) navigation.pop();
     } catch (cause) {
-      showToast({
-        title: failure,
-        message: errorMessage(cause, "Please try again."),
-        tone: "error",
-      });
+      showFailure(failure, cause);
     } finally {
       setBusy(null);
     }
@@ -318,18 +313,15 @@ export function CredentialPage({
 
   if (!credential)
     return (
-      <SettingsPage
+      <MissingItemPage
         {...CREDENTIAL_PAGE}
         title="Credential"
-        sections={[]}
-        loading={!credentials.data && !credentials.error}
-        empty={
-          loadFailure("credential", credentials) ?? {
-            title: "Credential unavailable",
-            description: "This credential no longer exists.",
-            symbol: "exclamationmark.triangle",
-          }
-        }
+        things="credential"
+        resource={credentials}
+        unavailable={{
+          title: "Credential unavailable",
+          description: "This credential no longer exists.",
+        }}
       />
     );
 

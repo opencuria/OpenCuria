@@ -1,9 +1,8 @@
 import React, { useState } from "react";
 import { Alert } from "react-native";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
-import { showToast } from "../../../ui/toast";
-import { errorMessage } from "../../../state/errors";
-import { autosaveSection, loadFailure, pendingSection } from "../../sections";
+import { autosaveSection, pendingSection } from "../../sections";
+import { MissingItemPage } from "../../MissingItemPage";
 import { useSettings } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { useAutosave } from "../../useAutosave";
@@ -19,6 +18,7 @@ import { permissionSections } from "./permissionSections";
 import { useApiKeys } from "./resources";
 import type { Resource } from "../../resources";
 import type { ApiKey } from "@opencuria/client/types/credentials";
+import { showFailure, showSuccess } from "../../feedback";
 
 type Keys = Resource<ApiKey[]>;
 
@@ -76,17 +76,9 @@ function useRevoke(key: ApiKey | undefined, keys: Keys) {
           entry.id === target.id ? { ...entry, is_active: false } : entry,
         ),
       );
-      showToast({
-        title: "API key revoked",
-        message: "The key can no longer be used.",
-        tone: "success",
-      });
+      showSuccess("API key revoked", "The key can no longer be used.");
     } catch (cause) {
-      showToast({
-        title: "Revocation failed",
-        message: errorMessage(cause, "Please try again."),
-        tone: "error",
-      });
+      showFailure("Revocation failed", cause);
     } finally {
       setRevoking(false);
     }
@@ -181,17 +173,14 @@ export function ApiKeyPage({ keyId }: { keyId: string }): React.JSX.Element {
 
   if (!key)
     return (
-      <SettingsPage
+      <MissingItemPage
         title="API key"
-        sections={[]}
-        loading={!keys.data && !keys.error}
-        empty={
-          loadFailure("API key", keys) ?? {
-            title: "API key unavailable",
-            description: "This key no longer exists.",
-            symbol: "exclamationmark.triangle",
-          }
-        }
+        things="API key"
+        resource={keys}
+        unavailable={{
+          title: "API key unavailable",
+          description: "This key no longer exists.",
+        }}
         testID="settings-api-key"
       />
     );

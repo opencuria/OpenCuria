@@ -1,17 +1,10 @@
 import React from "react";
-import type { CapturedImage } from "@opencuria/client/types/images";
-import type {
-  NativeFormRow,
-  NativeFormSection,
-} from "../../../ui/NativeForm.types";
-import { showToast } from "../../../ui/toast";
-import { route } from "../../routes";
-import { loadFailure } from "../../sections";
+import { MissingItemPage } from "../../MissingItemPage";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
-import { deletionRoute } from "../DeletionPage";
+import { showFailure, showSuccess } from "../../feedback";
 import { useCapturedImages } from "./resources";
-import { canDeleteVersion, capturedImageSubtitle, versionRow } from "./images";
+import { capturedImageSections } from "./images";
 import { CreateWorkspaceOverlay } from "./sheets";
 
 /** The captured images and the one with `imageId`, once loaded. */
@@ -33,89 +26,14 @@ function useNewWorkspace(): (versionId: string) => void {
         }}
         onCreated={async () => {
           navigation.present(null);
-          showToast({
-            title: "Creating workspace",
-            message: "New workspace is being created from image.",
-            tone: "success",
-          });
+          showSuccess(
+            "Creating workspace",
+            "New workspace is being created from image.",
+          );
           await refreshWorkspaces();
         }}
       />,
     );
-  };
-}
-
-/** New workspaces from the latest version and, while active, renaming. */
-function imageSection(
-  image: CapturedImage,
-  newWorkspace: (versionId: string) => void,
-): NativeFormSection {
-  const latest = image.versions.find(
-    (version) => version.id === image.latest_id,
-  );
-  const rows: NativeFormRow[] = [];
-  if (latest)
-    rows.push({
-      kind: "button",
-      id: "new-workspace",
-      title: "New workspace",
-      symbol: "plus",
-      disabled: !image.runner_online,
-      onPress: () => {
-        newWorkspace(latest.id);
-      },
-    });
-  if (image.status === "active")
-    rows.push({
-      kind: "link",
-      id: "rename",
-      title: "Rename",
-      symbol: "pencil",
-      route: route("captured-image-rename", image.id),
-    });
-  return { id: "image", footer: capturedImageSubtitle(image), rows };
-}
-
-function versionsSection(
-  image: CapturedImage,
-  push: (route: string) => void,
-): NativeFormSection {
-  const active = image.status === "active";
-  return {
-    id: "versions",
-    title: "Versions",
-    footer: active
-      ? "Swipe or long-press an older version to delete it. The latest version is deleted with the image."
-      : undefined,
-    rows: image.versions.map((version) =>
-      versionRow(version, image.name, canDeleteVersion(version, active), push),
-    ),
-  };
-}
-
-function deleteSection(
-  image: CapturedImage,
-  push: (route: string) => void,
-): NativeFormSection {
-  return {
-    id: "delete",
-    rows: [
-      {
-        kind: "button",
-        id: "delete-image",
-        title: "Delete image",
-        symbol: "trash",
-        destructive: true,
-        onPress: () => {
-          push(
-            deletionRoute(
-              { target_type: "captured_image", target_id: image.id },
-              image.name,
-            ),
-          );
-        },
-      },
-    ],
   };
 }
 
@@ -130,17 +48,14 @@ export function CapturedImagePage({
   const newWorkspace = useNewWorkspace();
   if (!image)
     return (
-      <SettingsPage
+      <MissingItemPage
         title="Captured image"
-        sections={[]}
-        loading={!images.data && !images.error}
-        empty={
-          loadFailure("captured image", images) ?? {
-            title: "Image unavailable",
-            description: "This image no longer exists.",
-            symbol: "exclamationmark.triangle",
-          }
-        }
+        things="captured image"
+        resource={images}
+        unavailable={{
+          title: "Image unavailable",
+          description: "This image no longer exists.",
+        }}
         testID="settings-captured-image"
       />
     );
@@ -148,11 +63,7 @@ export function CapturedImagePage({
   return (
     <SettingsPage
       title={image.name}
-      sections={[
-        imageSection(image, newWorkspace),
-        versionsSection(image, navigation.push),
-        deleteSection(image, navigation.push),
-      ]}
+      sections={capturedImageSections(image, newWorkspace, navigation.push)}
       onRefresh={images.reload}
       testID="settings-captured-image"
     />
@@ -186,18 +97,10 @@ export function RenameCapturedImagePage({
           entry.id === saved.id ? { ...entry, ...saved } : entry,
         ),
       );
-      showToast({
-        title: "Image renamed",
-        message: `Image renamed to "${saved.name}".`,
-        tone: "success",
-      });
+      showSuccess("Image renamed", `Image renamed to "${saved.name}".`);
       navigation.pop();
     } catch (cause) {
-      showToast({
-        title: "Rename failed",
-        message: cause instanceof Error ? cause.message : "Please try again.",
-        tone: "error",
-      });
+      showFailure("Rename failed", cause);
     } finally {
       setBusy(false);
     }

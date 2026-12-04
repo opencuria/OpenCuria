@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import {
   buildNeedsPolling,
   definitionNeedsPolling,
@@ -9,12 +9,11 @@ import {
 import type { ImageDefinition } from "@opencuria/client/types/images";
 import type { Runner } from "@opencuria/client/types/runners";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
-import { showToast } from "../../../ui/toast";
-import { errorMessage } from "../../../state/errors";
 import { route } from "../../routes";
-import { loadFailure } from "../../sections";
+import { MissingItemPage } from "../../MissingItemPage";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
+import { usePageActions, type PageActions } from "../../feedback";
 import { usePolling } from "../../usePolling";
 import { deletionRoute } from "../DeletionPage";
 import {
@@ -32,32 +31,6 @@ import {
   type ListedBuild,
 } from "./resources";
 
-/** Runs one action at a time; the definition and its builds reload afterwards. */
-function useRun(reload: () => Promise<unknown>) {
-  const [busy, setBusy] = useState<string | null>(null);
-  const run = async (
-    key: string,
-    action: () => Promise<unknown>,
-    success: string,
-  ) => {
-    setBusy(key);
-    try {
-      await action();
-      await reload();
-      showToast({ title: success, tone: "success" });
-    } catch (cause) {
-      showToast({
-        title: "The action failed",
-        message: errorMessage(cause, "Please try again."),
-        tone: "error",
-      });
-    } finally {
-      setBusy(null);
-    }
-  };
-  return { busy, run };
-}
-
 /** What a build action needs. */
 interface BuildTarget {
   definition: ImageDefinition;
@@ -70,7 +43,7 @@ interface BuildTarget {
  * The build actions of a definition on a runner: building, activating and
  * deactivating run here, rebuilding, the log and removal open their pages.
  */
-function useBuildActions(run: ReturnType<typeof useRun>["run"]) {
+function useBuildActions(run: PageActions["run"]) {
   const { client } = useSettings();
   const navigation = useSettingsNavigation();
   const build = ({ definition, runner, id }: BuildTarget) => {
@@ -128,7 +101,7 @@ function useBuildActions(run: ReturnType<typeof useRun>["run"]) {
 /** The definition menu: edit, duplicate, enable and restore. */
 function useMenu(
   definition: ImageDefinition | undefined,
-  run: ReturnType<typeof useRun>["run"],
+  run: PageActions["run"],
 ) {
   const { client } = useSettings();
   const navigation = useSettingsNavigation();
@@ -157,8 +130,7 @@ function useMenu(
 const UNAVAILABLE = {
   title: "Definition unavailable",
   description: "This definition no longer exists.",
-  symbol: "exclamationmark.triangle",
-} as const;
+};
 
 /**
  * One image definition: its recipe and, per runner, the build status,
@@ -179,7 +151,7 @@ export function ImageDefinitionPage({
   );
   const reload = () =>
     Promise.allSettled([builds.reload(), definitions.reload()]);
-  const { busy, run } = useRun(reload);
+  const { busy, run } = usePageActions(reload);
   const act = useBuildActions(run);
   const onMenu = useMenu(definition, run);
   const inFlight =
@@ -189,11 +161,11 @@ export function ImageDefinitionPage({
 
   if (!definition)
     return (
-      <SettingsPage
+      <MissingItemPage
         title="Image definition"
-        sections={[]}
-        loading={!definitions.data && !definitions.error}
-        empty={loadFailure("image definition", definitions) ?? UNAVAILABLE}
+        things="image definition"
+        resource={definitions}
+        unavailable={UNAVAILABLE}
         testID="settings-image-definition"
       />
     );

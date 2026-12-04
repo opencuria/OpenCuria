@@ -8,8 +8,8 @@ import type {
   NativeFormTone,
 } from "../../ui/NativeForm.types";
 import { loadErrorState } from "../../ui/formStates";
-import { showToast } from "../../ui/toast";
 import { SettingsPage } from "../SettingsPage";
+import { showSuccess } from "../feedback";
 
 export interface TextPageProps {
   title: string;
@@ -58,7 +58,7 @@ function textActions(text: string, copyTitle: string): NativeFormRow[] {
       symbol: "doc.on.doc",
       onPress: () => {
         void Clipboard.setStringAsync(text);
-        showToast({ title: "Copied", tone: "success" });
+        showSuccess("Copied");
       },
     },
     {

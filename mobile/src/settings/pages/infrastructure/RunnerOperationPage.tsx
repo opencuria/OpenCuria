@@ -8,14 +8,13 @@ import type {
   NativeFormRow,
   NativeFormSection,
 } from "../../../ui/NativeForm.types";
-import { showToast } from "../../../ui/toast";
 import { useResource } from "../../resources";
-import { errorMessage } from "../../../state/errors";
 import { loadFailure, refreshError } from "../../sections";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { invalidateRunnerStorage } from "./resources";
 import { DISPOSITION_TITLES } from "./runners";
+import { showFailure, showSuccess } from "../../feedback";
 
 const CLOSE: OperationDisposition = "acknowledge_interrupted";
 
@@ -29,14 +28,10 @@ function useDisposition(operationId: string) {
     try {
       await client.runners.disposeOperation(operationId, action);
       invalidateRunnerStorage(resources);
-      showToast({ title: DISPOSITION_TITLES[action], tone: "success" });
+      showSuccess(DISPOSITION_TITLES[action]);
       navigation.pop();
     } catch (cause) {
-      showToast({
-        title: "The operation could not be resolved",
-        message: errorMessage(cause, "Please try again."),
-        tone: "error",
-      });
+      showFailure("The operation could not be resolved", cause);
     } finally {
       setBusy(null);
     }

@@ -1,12 +1,11 @@
 import React, { useState } from "react";
-import { showToast } from "../../../ui/toast";
 import { useStoredText } from "../../resources";
-import { errorMessage } from "../../../state/errors";
 import { route } from "../../routes";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { TextPage } from "../TextPage";
 import { useRunners } from "./resources";
+import { showFailure, showSuccess } from "../../feedback";
 
 const runnerToken = (id: string) => `runner-token:${id}`;
 
@@ -23,18 +22,13 @@ export function NewRunnerPage(): React.JSX.Element {
       const created = await client.runners.create({ name: name.trim() });
       resources.set(runnerToken(created.id), created.api_token);
       void runners.reload();
-      showToast({
-        title: "Runner registered",
-        message: `Runner "${created.name || created.id}" created successfully.`,
-        tone: "success",
-      });
+      showSuccess(
+        "Runner registered",
+        `Runner "${created.name || created.id}" created successfully.`,
+      );
       navigation.replace(route("runner-token", created.id));
     } catch (cause) {
-      showToast({
-        title: "Registration failed",
-        message: errorMessage(cause, "Please try again."),
-        tone: "error",
-      });
+      showFailure("Registration failed", cause);
     } finally {
       setBusy(false);
     }

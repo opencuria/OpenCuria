@@ -17,13 +17,13 @@ import type {
   NativeFormSection,
 } from "../../../ui/NativeForm.types";
 import { showToast } from "../../../ui/toast";
-import { errorMessage } from "../../../state/errors";
 import { loadFailure } from "../../sections";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import { credentialFooter, credentialRows } from "./accountCredentials";
 import { useProviderAccounts } from "./resources";
 import { useChatGptLogin, type ChatGptLogin } from "./useChatGptLogin";
+import { showFailure, showSuccess } from "../../feedback";
 
 type Edit = (next: Partial<ProviderAccountForm>) => void;
 
@@ -39,11 +39,7 @@ function useBusy() {
     try {
       await action();
     } catch (cause) {
-      showToast({
-        title: failure,
-        message: errorMessage(cause, "Please try again."),
-        tone: "error",
-      });
+      showFailure(failure, cause);
     } finally {
       setBusy(null);
     }
@@ -191,7 +187,7 @@ function pendingLoginRows(login: ChatGptLogin): NativeFormRow[] {
       symbol: "doc.on.doc",
       onPress: () => {
         void Clipboard.setStringAsync(login.userCode);
-        showToast({ title: "Code copied", tone: "success" });
+        showSuccess("Code copied");
       },
     },
     {
@@ -463,7 +459,7 @@ export function ProviderAccountPage({
   const finish = async (title: string) => {
     await accounts.reload();
     onCatalogChanged();
-    showToast({ title, tone: "success" });
+    showSuccess(title);
     navigation.pop();
   };
   const login = useChatGptLogin(client, () => void finish("ChatGPT connected"));

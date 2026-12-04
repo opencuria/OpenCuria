@@ -4,8 +4,6 @@ import type {
   NativeFormRow,
   NativeFormSection,
 } from "../../../ui/NativeForm.types";
-import { showToast } from "../../../ui/toast";
-import { errorMessage } from "../../../state/errors";
 import { loadFailure } from "../../sections";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
@@ -24,6 +22,7 @@ import {
   type QemuRange,
   type QemuResource,
 } from "./runners";
+import { showFailure, showSuccess } from "../../feedback";
 
 const RESOURCES: QemuResource[] = ["vcpus", "memory", "disk"];
 const BOUNDS: [keyof QemuRange, string][] = [
@@ -142,18 +141,10 @@ function useSaveLimits(runners: ReturnType<typeof useRunner>["runners"]) {
       runners.set((current) =>
         (current ?? []).map((entry) => (entry.id === saved.id ? saved : entry)),
       );
-      showToast({
-        title: "Runner updated",
-        message: "QEMU limits and defaults were saved.",
-        tone: "success",
-      });
+      showSuccess("Runner updated", "QEMU limits and defaults were saved.");
       navigation.pop();
     } catch (cause) {
-      showToast({
-        title: "Update failed",
-        message: errorMessage(cause, "Failed to update runner limits."),
-        tone: "error",
-      });
+      showFailure("Update failed", cause, "Failed to update runner limits.");
     } finally {
       setBusy(false);
     }

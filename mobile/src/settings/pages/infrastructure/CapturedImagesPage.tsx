@@ -3,7 +3,6 @@ import { getWorkspaceActionAvailability } from "@opencuria/chat-core/workspaceLi
 import type { CapturedImage } from "@opencuria/client/types/images";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
-import { showToast } from "../../../ui/toast";
 import { route } from "../../routes";
 import { loadFailure, refreshError } from "../../sections";
 import {
@@ -16,6 +15,7 @@ import { usePolling } from "../../usePolling";
 import { capturedImageSubtitle } from "./images";
 import { useCapturedImages } from "./resources";
 import { CaptureOverlay } from "./sheets";
+import { showSuccess } from "../../feedback";
 
 /** Workspaces that can be captured now, to pick one from. */
 function captureChoice(
@@ -61,11 +61,7 @@ function useCapture(reload: () => Promise<void>): () => void {
         }}
         onCaptured={async () => {
           navigation.present(null);
-          showToast({
-            title: "Image capturing",
-            message: "Image is being captured.",
-            tone: "success",
-          });
+          showSuccess("Image capturing", "Image is being captured.");
           await Promise.allSettled([reload(), refreshWorkspaces()]);
         }}
       />,
