@@ -13,7 +13,7 @@ import libvirt
 import structlog
 from defusedxml.ElementTree import fromstring as parse_xml
 
-from src.runtime.base import COMMAND_OUTPUT_LIMIT
+from src.runtime.base import COMMAND_OUTPUT_LIMIT, ProgressCallback
 from src.runtime.diagnostics import (
     BUILD_SCRIPT_FAILED,
     BUILD_SCRIPT_TIMEOUT,
@@ -22,7 +22,7 @@ from src.runtime.diagnostics import (
     OperationRejectedError,
 )
 
-from .guest_os import WINDOWS_STATE_DIR, guest_for
+from .guest_os import WINDOWS_STATE_DIR, domain_child, guest_for
 from .host import (
     LIBVIRT_QEMU_VDAGENT,
     DomainSpec,
@@ -45,6 +45,26 @@ logger = structlog.get_logger(__name__)
 class QemuWindowsInstall(QemuLifecycle):
     """Install and cache Windows bases unattended for image builds."""
 
+    async def _cleanup_build_instance(self, instance_id: str) -> None:
+        """Best-effort cleanup for temporary QEMU image build VMs."""
+        try:
+            await self.remove_workspace(instance_id)
+        except Exception:
+            logger.warning(
+                "qemu_image_build_cleanup_failed",
+                instance_id=instance_id,
+                exc_info=True,
+            )
+
+    @staticmethod
+    def _build_instance_id(operation_id: str | None) -> str:
+        """Map one durable operation to exactly one disposable build guest."""
+        try:
+            identity = uuid.UUID(operation_id)
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ValueError("Build requires a valid operation UUID") from exc
+        return f"image-build-{identity}"
+
     def _require_windows_host(self) -> None:
         """Refuse Windows guests on hosts without UEFI Secure Boot or a TPM."""
         caps = parse_xml(
@@ -65,7 +85,11 @@ class QemuWindowsInstall(QemuLifecycle):
             )
 
     async def _ensure_windows_base(
-        self, base_distro: str, *, operation_id: str, progress_callback=None
+        self,
+        base_distro: str,
+        *,
+        operation_id: str,
+        progress_callback: ProgressCallback | None = None,
     ) -> Path:
         """Return the cached installed base of an edition, installing it once."""
         media = self._windows
@@ -108,7 +132,7 @@ class QemuWindowsInstall(QemuLifecycle):
             await asyncio.to_thread(setup_iso.unlink, missing_ok=True)
 
     async def _configure_windows_build(
-        self, instance_id: str, progress_callback
+        self, instance_id: str, progress_callback: ProgressCallback | None
     ) -> None:
         """Apply the runner's current guest configuration and scripts to a build.
 
@@ -193,11 +217,11 @@ class QemuWindowsInstall(QemuLifecycle):
             )
         )
         # Boot the installer once; afterwards the installed disk boots first.
-        os_node = root.find("./os")
+        os_node = domain_child(root, "./os")
         for boot in os_node.findall("./boot"):
             os_node.remove(boot)
-        devices = root.find("./devices")
-        system = devices.find("./disk[@device='disk']")
+        devices = domain_child(root, "./devices")
+        system = domain_child(devices, "./disk[@device='disk']")
         ET.SubElement(system, "boot", order="1")
         for target, source, order in (
             ("sdb", iso, "2"),
@@ -220,7 +244,9 @@ class QemuWindowsInstall(QemuLifecycle):
         self._guest_cache[instance_id] = guest.name
         await asyncio.to_thread(define_and_start)
 
-    async def _await_windows_install(self, instance_id: str, progress_callback) -> None:
+    async def _await_windows_install(
+        self, instance_id: str, progress_callback: ProgressCallback | None
+    ) -> None:
         """Pass the installer's boot prompt, then await the unattended poweroff."""
         domain = await asyncio.to_thread(self._get_domain, instance_id)
         loop = asyncio.get_running_loop()
@@ -278,7 +304,7 @@ class QemuWindowsInstall(QemuLifecycle):
             text = path.read_bytes().decode("utf-8", errors="replace")
         except FileNotFoundError:
             return []
-        lines = []
+        lines: list[str] = []
         for raw in text.replace("\r", "\n").split("\n"):
             line = "".join(ch for ch in raw if ch.isprintable()).strip()
             if prefix in line:

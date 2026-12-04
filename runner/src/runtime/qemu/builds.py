@@ -8,12 +8,14 @@ import io
 import tarfile
 import uuid
 from datetime import datetime, timezone
+from functools import cached_property
 from pathlib import Path
 
 import asyncssh
 import libvirt
 import structlog
 
+from src.runtime.base import ImageBuild, ProgressCallback
 from src.runtime.diagnostics import (
     BUILD_QUEUE_TIMEOUT,
     BUILD_SCRIPT_FAILED,
@@ -22,8 +24,10 @@ from src.runtime.diagnostics import (
     OperationError,
     OperationRejectedError,
 )
+from src.runtime.guest_paths import GUEST_TMP
+from src.runtime.json_values import JsonObject
 
-from .guest_os import LINUX, GuestOS, guest_for, guest_for_distro
+from .guest_os import LINUX, GuestOS, guest_for_distro
 from .publication import QemuPublication
 from .storage import drain_cancellation, storage_mutation, workspace_mutation
 from .windows_install import QemuWindowsInstall
@@ -38,7 +42,7 @@ class QemuImageBuilds(QemuWindowsInstall, QemuPublication):
         self,
         instance_id: str,
         command: str,
-        progress_callback,
+        progress_callback: ProgressCallback | None,
     ) -> None:
         """Run an SSH command and stream combined output line-by-line."""
         ssh = await self._get_ssh(instance_id)
@@ -47,7 +51,6 @@ class QemuImageBuilds(QemuWindowsInstall, QemuPublication):
             stdin=asyncssh.DEVNULL,
             stderr=asyncssh.STDOUT,
         )
-        assert process.stdout is not None
         async for line in process.stdout:
             if progress_callback is not None:
                 await progress_callback(line.rstrip("\n"))
@@ -58,22 +61,6 @@ class QemuImageBuilds(QemuWindowsInstall, QemuPublication):
                 BUILD_SCRIPT_FAILED,
                 f"QEMU image build failed with exit code {exit_code}",
             )
-
-    async def _cleanup_build_instance(self, instance_id: str) -> None:
-        """Best-effort cleanup for temporary QEMU image build VMs."""
-        try:
-            await self.remove_workspace(instance_id)
-        except Exception:
-            logger.warning("qemu_image_build_cleanup_failed", instance_id=instance_id)
-
-    @staticmethod
-    def _build_instance_id(operation_id: str) -> str:
-        """Map one durable operation to exactly one disposable build guest."""
-        try:
-            identity = uuid.UUID(operation_id)
-        except (ValueError, TypeError, AttributeError) as exc:
-            raise ValueError("Build requires a valid operation UUID") from exc
-        return f"image-build-{identity}"
 
     async def recover_interrupted_build(self, operation_id: str) -> None:
         """Remove only the interrupted operation's exact temporary guest."""
@@ -95,10 +82,9 @@ class QemuImageBuilds(QemuWindowsInstall, QemuPublication):
 
     @storage_mutation
     async def _prepare_build_instance(
-        self, instance_id: str, base_image: Path, guest: GuestOS | None = None
+        self, instance_id: str, base_image: Path, guest: GuestOS
     ) -> Path:
         """Allocate subnet, disk and domain atomically against storage scans."""
-        guest = guest or guest_for(LINUX)
         disk_size_gb = self._settings.qemu_disk_size_gb
         vcpus = getattr(self._settings, "qemu_build_vcpus", self._settings.qemu_vcpus)
         memory_mb = getattr(
@@ -126,11 +112,10 @@ class QemuImageBuilds(QemuWindowsInstall, QemuPublication):
         instance_id: str,
         disk: Path,
         target: Path,
-        manifest: dict,
-        guest: GuestOS | None = None,
-    ) -> dict:
+        manifest: JsonObject,
+        guest: GuestOS,
+    ) -> JsonObject:
         """Stop (and generalize) before taking the graph lock for publication."""
-        guest = guest or guest_for(LINUX)
         await self.stop_workspace(instance_id)
         if guest.generalize_on_publish:
             await self._generalize_stopped_guest(instance_id)
@@ -192,25 +177,24 @@ class QemuImageBuilds(QemuWindowsInstall, QemuPublication):
             GENERALIZE_FAILED, f"Guest generalization failed: {reason}"
         )
 
+    @cached_property
+    def _build_semaphore(self) -> asyncio.Semaphore:
+        """Build slots of this runner (``qemu_build_concurrency``)."""
+        return asyncio.Semaphore(getattr(self._settings, "qemu_build_concurrency", 2))
+
+    @cached_property
+    def _base_image_locks(self) -> dict[str, asyncio.Lock]:
+        """Serialize base image cache publication per distro (and Windows)."""
+        return {}
+
     async def build_image(
-        self,
-        *,
-        base_distro: str,
-        init_script: str,
-        image_path: str,
-        operation_id: str | None = None,
-        image_instance_id: str | None = None,
-        progress_callback=None,
+        self, build: ImageBuild, progress_callback: ProgressCallback | None = None
     ) -> dict[str, str | int]:
         """Queue builds for a configured build slot before issuing physical effects."""
-        self._build_instance_id(operation_id)
-        if not image_instance_id:
+        self._build_instance_id(build.operation_id)
+        if not build.image_instance_id:
             raise RuntimeError("Build requires operation and image identity")
-        self._managed_image_path(image_path)
-        if not hasattr(self, "_build_semaphore"):
-            self._build_semaphore = asyncio.Semaphore(
-                getattr(self._settings, "qemu_build_concurrency", 2)
-            )
+        self._managed_image_path(build.image_path)
         timeout = getattr(self._settings, "qemu_build_queue_timeout", 1800)
         if self._build_semaphore.locked() and progress_callback is not None:
             await progress_callback("Waiting for an image build slot")
@@ -221,55 +205,85 @@ class QemuImageBuilds(QemuWindowsInstall, QemuPublication):
                 BUILD_QUEUE_TIMEOUT, "Image build queue timed out waiting for a slot"
             ) from exc
         try:
-            return await self._build_image(
-                base_distro=base_distro,
-                init_script=init_script,
-                image_path=image_path,
-                operation_id=operation_id,
-                image_instance_id=image_instance_id,
-                progress_callback=progress_callback,
-            )
+            return await self._build_image(build, progress_callback)
         finally:
             self._build_semaphore.release()
 
+    async def _build_base_image(
+        self,
+        build: ImageBuild,
+        guest: GuestOS,
+        progress_callback: ProgressCallback | None,
+    ) -> Path:
+        """Return the base image, downloading or installing it once per distro.
+
+        Downloads and qemu-img validation must not block heartbeat delivery.
+        Cache publication is serialized per distro, not guest provisioning;
+        Windows installs one base at a time (it is long and shares the ISO).
+        """
+        distro, separator, version = build.base_distro.strip().lower().partition(":")
+        cache_key = f"{distro.strip()}:{version.strip()}" if separator else distro
+        if guest.name != LINUX:
+            cache_key = "windows"
+        async with self._base_image_locks.setdefault(cache_key, asyncio.Lock()):
+            if guest.name == LINUX:
+                return await asyncio.to_thread(
+                    self._resolve_build_base_image, build.base_distro
+                )
+            return await self._ensure_windows_base(
+                build.base_distro,
+                operation_id=str(build.operation_id),
+                progress_callback=progress_callback,
+            )
+
+    async def _run_build_script(
+        self,
+        instance_id: str,
+        guest: GuestOS,
+        init_script: str,
+        progress_callback: ProgressCallback | None,
+    ) -> None:
+        """Upload the build script and run it within the configured limit."""
+        build = guest.build_script()
+        script_body = init_script.strip() or (
+            "#!/bin/bash\nset -euo pipefail\n"
+            if guest.name == LINUX
+            else "$ErrorActionPreference = 'Stop'\n"
+        )
+        archive = io.BytesIO()
+        script_bytes = script_body.encode("utf-8")
+        with tarfile.open(fileobj=archive, mode="w") as tar:
+            info = tarfile.TarInfo(name=build.filename)
+            info.mode = 0o700
+            info.size = len(script_bytes)
+            tar.addfile(info, io.BytesIO(script_bytes))
+
+        async def provision() -> None:
+            await self.put_archive(instance_id, GUEST_TMP, archive.getvalue())
+            await self._stream_ssh_process(
+                instance_id, build.command, progress_callback
+            )
+
+        timeout = getattr(self._settings, "qemu_build_script_timeout", 7200)
+        try:
+            await asyncio.wait_for(provision(), timeout=timeout)
+        except asyncio.TimeoutError as exc:
+            raise OperationError(
+                BUILD_SCRIPT_TIMEOUT,
+                f"Image build script exceeded its {timeout:g}s execution limit",
+            ) from exc
+
     @drain_cancellation
     async def _build_image(
-        self,
-        *,
-        base_distro: str,
-        init_script: str,
-        image_path: str,
-        operation_id: str | None,
-        image_instance_id: str | None,
-        progress_callback,
+        self, build: ImageBuild, progress_callback: ProgressCallback | None
     ) -> dict[str, str | int]:
         """Provision and publish a temporary guest in an acquired build slot."""
-        target_path = self._managed_image_path(image_path)
-        if not operation_id or not image_instance_id:
+        target_path = self._managed_image_path(build.image_path)
+        if not build.operation_id or not build.image_instance_id:
             raise RuntimeError("Build requires operation and image identity")
-        # Downloads and qemu-img validation must not block heartbeat delivery.
-        # Serialize cache publication per distro, not the guest provisioning.
-        if not hasattr(self, "_base_image_locks"):
-            self._base_image_locks: dict[str, asyncio.Lock] = {}
-        distro, separator, version = base_distro.strip().lower().partition(":")
-        cache_key = f"{distro.strip()}:{version.strip()}" if separator else distro
-        cache_lock = self._base_image_locks.setdefault(cache_key, asyncio.Lock())
-        guest = guest_for_distro(base_distro)
-        if guest.name != LINUX:
-            # One installation at a time: it is long and shares the ISO.
-            cache_lock = self._base_image_locks.setdefault("windows", asyncio.Lock())
-        async with cache_lock:
-            if guest.name == LINUX:
-                base_image = await asyncio.to_thread(
-                    self._resolve_build_base_image, base_distro
-                )
-            else:
-                base_image = await self._ensure_windows_base(
-                    base_distro,
-                    operation_id=operation_id,
-                    progress_callback=progress_callback,
-                )
-        instance_id = self._build_instance_id(operation_id)
+        guest = guest_for_distro(build.base_distro)
+        base_image = await self._build_base_image(build, guest, progress_callback)
+        instance_id = self._build_instance_id(build.operation_id)
         await asyncio.to_thread(
             self._ensure_host_directory,
             target_path.parent,
@@ -277,73 +291,33 @@ class QemuImageBuilds(QemuWindowsInstall, QemuPublication):
                 f"sudo install -d -o $USER -g $USER -m 711 '{target_path.parent}'"
             ),
         )
-
         if progress_callback is not None:
             await progress_callback(f"Using base image {base_image.name}")
-
         try:
-            if guest.name == LINUX:
-                disk = await self._prepare_build_instance(instance_id, base_image)
-            else:
-                disk = await self._prepare_build_instance(
-                    instance_id, base_image, guest
-                )
+            disk = await self._prepare_build_instance(instance_id, base_image, guest)
             await self._wait_for_ssh(instance_id)
             await self._wait_for_cloud_init(instance_id)
-
             if progress_callback is not None:
                 await progress_callback("Temporary build VM is ready")
             if guest.name != LINUX:
                 await self._configure_windows_build(instance_id, progress_callback)
-
-            build = guest.build_script()
-            script_body = init_script.strip() or (
-                "#!/bin/bash\nset -euo pipefail\n"
-                if guest.name == LINUX
-                else "$ErrorActionPreference = 'Stop'\n"
+            await self._run_build_script(
+                instance_id, guest, build.init_script, progress_callback
             )
-            archive = io.BytesIO()
-            script_bytes = script_body.encode("utf-8")
-            with tarfile.open(fileobj=archive, mode="w") as tar:
-                info = tarfile.TarInfo(name=build.filename)
-                info.mode = 0o700
-                info.size = len(script_bytes)
-                tar.addfile(info, io.BytesIO(script_bytes))
-            archive.seek(0)
-
-            async def provision() -> None:
-                await self.put_archive(instance_id, "/tmp", archive.getvalue())
-                await self._stream_ssh_process(
-                    instance_id,
-                    build.command,
-                    progress_callback,
-                )
-
-            timeout = getattr(self._settings, "qemu_build_script_timeout", 7200)
-            try:
-                await asyncio.wait_for(provision(), timeout=timeout)
-            except asyncio.TimeoutError as exc:
-                raise OperationError(
-                    BUILD_SCRIPT_TIMEOUT,
-                    f"Image build script exceeded its {timeout:g}s execution limit",
-                ) from exc
-
             manifest = await self._finalize_build_image(
                 instance_id,
                 disk,
                 target_path,
                 {
                     "kind": "build",
-                    "operation_id": operation_id,
-                    "image_instance_id": image_instance_id,
+                    "operation_id": build.operation_id,
+                    "image_instance_id": build.image_instance_id,
                     "created_at": datetime.now(timezone.utc).isoformat(),
                 },
-                **({} if guest.name == LINUX else {"guest": guest}),
+                guest,
             )
-
             if progress_callback is not None:
                 await progress_callback(f"QEMU image finalized at {target_path}")
-
             return {
                 "image_path": str(target_path),
                 "size_bytes": str(manifest["size_bytes"]),

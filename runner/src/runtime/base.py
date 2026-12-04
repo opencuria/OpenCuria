@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import abc
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -103,6 +104,25 @@ class ProcessHandle:
     handle: object
     metadata: dict[str, object] = field(default_factory=dict[str, object])
     closed: bool = field(default=False, init=False)
+
+
+#: Reports progress lines of a long runtime operation (image builds).
+ProgressCallback = Callable[[str], Awaitable[None]]
+
+
+@dataclass(frozen=True)
+class ImageBuild:
+    """An image definition to build in a disposable guest, and its target."""
+
+    #: Base image, e.g. ``ubuntu:24.04`` or a Windows 11 edition.
+    base_distro: str
+    #: Script run inside the build guest (bash on Linux, PowerShell on Windows).
+    init_script: str
+    #: Managed path the finished image is published at.
+    image_path: str
+    #: Durable operation that owns the build guest.
+    operation_id: str | None
+    image_instance_id: str | None
 
 
 @dataclass(frozen=True)

@@ -15,7 +15,7 @@ from typing import Any
 import structlog
 
 from src.models import WorkspaceInfo
-from src.runtime.base import ImageInstanceInfo, RuntimeBackend
+from src.runtime.base import ImageBuild, ImageInstanceInfo, RuntimeBackend
 from src.runtime.diagnostics import OperationRejectedError
 
 from .capture_fence import CaptureFence
@@ -78,12 +78,14 @@ class ImageManager:
         if build_image is None:
             raise RuntimeError("QEMU runtime does not support image builds")
         return await build_image(
-            base_distro=base_distro,
-            init_script=init_script,
-            image_path=image_path,
-            operation_id=operation_id,
-            image_instance_id=image_instance_id,
-            progress_callback=progress_callback,
+            ImageBuild(
+                base_distro=base_distro,
+                init_script=init_script,
+                image_path=image_path,
+                operation_id=operation_id,
+                image_instance_id=image_instance_id,
+            ),
+            progress_callback,
         )
 
     @asynccontextmanager

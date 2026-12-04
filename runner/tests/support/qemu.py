@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import libvirt
 
+from src.runtime.base import ImageBuild
 from src.runtime.qemu.runtime import QemuRuntime
 
 
@@ -49,11 +50,13 @@ def build(r: QemuRuntime, image_id: str | None = None) -> asyncio.Task:
     image_id = image_id or str(uuid.uuid4())
     return asyncio.create_task(
         r.build_image(
-            base_distro="ubuntu:24.04",
-            init_script="#!/bin/bash\ntrue\n",
-            image_path=str(r._build_image_dir / f"{image_id}.qcow2"),
-            operation_id=str(uuid.uuid4()),
-            image_instance_id=image_id,
+            ImageBuild(
+                base_distro="ubuntu:24.04",
+                init_script="#!/bin/bash\ntrue\n",
+                image_path=str(r._build_image_dir / f"{image_id}.qcow2"),
+                operation_id=str(uuid.uuid4()),
+                image_instance_id=image_id,
+            )
         )
     )
 

@@ -16,6 +16,10 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Literal
 
+from typing_extensions import override
+
+from src.runtime.json_values import is_json_object
+
 LINUX = "linux"
 WINDOWS = "windows"
 GUEST_OS_VALUES = frozenset({LINUX, WINDOWS})
@@ -101,6 +105,14 @@ class GuestOS(ABC):
         """Return how the rendered image build script runs in the guest."""
 
 
+def domain_child(root: ET.Element, path: str) -> ET.Element:
+    """Return the element at *path* that every base domain definition has."""
+    node = root.find(path)
+    if node is None:
+        raise ValueError(f"Domain definition lacks {path}")
+    return node
+
+
 class LinuxGuest(GuestOS):
     """Ubuntu cloud-image guests configured by cloud-init."""
 
@@ -116,11 +128,13 @@ class LinuxGuest(GuestOS):
     min_memory_mb = 1
     min_disk_gb = 1
 
+    @override
     def customize_domain(
         self, root: ET.Element, *, vcpus: int, serial_log: str, vdagent: bool = True
     ) -> None:
         del root, vcpus, serial_log, vdagent
 
+    @override
     def seed_files(self, spec: SeedSpec) -> dict[str, str]:
         return cloud_init_files(
             bootstrap_id=spec.bootstrap_id,
@@ -129,12 +143,14 @@ class LinuxGuest(GuestOS):
             gateway=spec.gateway,
         )
 
+    @override
     def first_boot_probe(self) -> str:
         return "cloud-init status --format=json"
 
+    @override
     def first_boot_state(self, exit_status: int | None, stdout: str) -> FirstBootState:
         status = json.loads(stdout)
-        if not isinstance(status, dict):
+        if not is_json_object(status):
             raise ValueError("Expected cloud-init status object")
         state = status.get("status")
         if exit_status in (0, 2) and state == "done":
@@ -145,6 +161,7 @@ class LinuxGuest(GuestOS):
             raise GuestBootstrapError("Guest cloud-init did not complete successfully")
         return "pending"
 
+    @override
     def build_script(self) -> BuildScript:
         return BuildScript(
             filename="opencuria-image-build.sh",
@@ -180,11 +197,11 @@ class WindowsGuest(GuestOS):
     min_memory_mb = 4096
     min_disk_gb = 64
 
+    @override
     def customize_domain(
         self, root: ET.Element, *, vcpus: int, serial_log: str, vdagent: bool = True
     ) -> None:
-        os_node = root.find("./os")
-        assert os_node is not None
+        os_node = domain_child(root, "./os")
         os_node.set("firmware", "efi")
         for boot in os_node.findall("./boot"):
             os_node.remove(boot)
@@ -193,8 +210,7 @@ class WindowsGuest(GuestOS):
         ET.SubElement(firmware, "feature", enabled="yes", name="enrolled-keys")
         ET.SubElement(os_node, "boot", dev="hd")
 
-        features = root.find("./features")
-        assert features is not None
+        features = domain_child(root, "./features")
         ET.SubElement(features, "smm", state="on")
         hyperv = ET.SubElement(features, "hyperv", mode="custom")
         for name in (
@@ -212,21 +228,18 @@ class WindowsGuest(GuestOS):
         ET.SubElement(hyperv, "spinlocks", state="on", retries="8191")
 
         # Windows 11 Pro uses at most two sockets: expose cores, not sockets.
-        cpu = root.find("./cpu")
-        assert cpu is not None
+        cpu = domain_child(root, "./cpu")
         ET.SubElement(
             cpu, "topology", sockets="1", dies="1", cores=str(vcpus), threads="1"
         )
 
-        clock = root.find("./clock")
-        assert clock is not None
+        clock = domain_child(root, "./clock")
         ET.SubElement(clock, "timer", name="rtc", tickpolicy="catchup")
         ET.SubElement(clock, "timer", name="pit", tickpolicy="delay")
         ET.SubElement(clock, "timer", name="hpet", present="no")
         ET.SubElement(clock, "timer", name="hypervclock", present="yes")
 
-        devices = root.find("./devices")
-        assert devices is not None
+        devices = domain_child(root, "./devices")
         serial = devices.find("./serial")
         if serial is not None:
             # The guest reports bootstrap and generalize results on COM1.
@@ -255,6 +268,7 @@ class WindowsGuest(GuestOS):
             # size says nothing; the balloon service reports free memory.
             ET.SubElement(balloon, "stats", period=str(BALLOON_STATS_PERIOD))
 
+    @override
     def seed_files(self, spec: SeedSpec) -> dict[str, str]:
         return {
             "meta-data": (
@@ -266,15 +280,17 @@ class WindowsGuest(GuestOS):
             ),
         }
 
+    @override
     def first_boot_probe(self) -> str:
         return f"cat {WINDOWS_BOOTSTRAP_STATUS} 2>/dev/null || true"
 
+    @override
     def first_boot_state(self, exit_status: int | None, stdout: str) -> FirstBootState:
         text = stdout.strip()
         if exit_status != 0 or not text:
             return "pending"
         status = json.loads(text)
-        if not isinstance(status, dict):
+        if not is_json_object(status):
             raise ValueError("Expected bootstrap status object")
         if status.get("status") == "ready":
             return "done"
@@ -282,6 +298,7 @@ class WindowsGuest(GuestOS):
             raise GuestBootstrapError("Guest bootstrap failed")
         return "pending"
 
+    @override
     def build_script(self) -> BuildScript:
         return BuildScript(
             filename="opencuria-image-build.ps1",

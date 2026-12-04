@@ -14,6 +14,7 @@ import pytest
 from pydantic import ValidationError
 
 from src.config import RunnerSettings
+from src.runtime.base import ImageBuild
 from src.runtime.diagnostics import OperationRejectedError
 from src.runtime.qemu.network_filter import workspace_bridge_name
 from src.runtime.qemu.runtime import QemuRuntime
@@ -270,12 +271,14 @@ def _queue_build(r, *, operation_id=None, progress_callback=None):
     image_id = str(uuid.uuid4())
     return asyncio.create_task(
         r.build_image(
-            base_distro="ubuntu:24.04",
-            init_script="#!/bin/bash\ntrue\n",
-            image_path=str(r._build_image_dir / f"{image_id}.qcow2"),
-            operation_id=operation_id or str(uuid.uuid4()),
-            image_instance_id=image_id,
-            progress_callback=progress_callback,
+            ImageBuild(
+                base_distro="ubuntu:24.04",
+                init_script="#!/bin/bash\ntrue\n",
+                image_path=str(r._build_image_dir / f"{image_id}.qcow2"),
+                operation_id=operation_id or str(uuid.uuid4()),
+                image_instance_id=image_id,
+            ),
+            progress_callback,
         )
     )
 
@@ -359,11 +362,13 @@ async def test_build_invalid_operation_identity_has_no_effects(builder):
     for operation_id in (None, "", "not-a-uuid", "../../guest"):
         with pytest.raises(ValueError, match="valid operation UUID"):
             await r.build_image(
-                base_distro="ubuntu:24.04",
-                init_script="true",
-                image_path=str(r._build_image_dir / f"{uuid.uuid4()}.qcow2"),
-                operation_id=operation_id,
-                image_instance_id=str(uuid.uuid4()),
+                ImageBuild(
+                    base_distro="ubuntu:24.04",
+                    init_script="true",
+                    image_path=str(r._build_image_dir / f"{uuid.uuid4()}.qcow2"),
+                    operation_id=operation_id,
+                    image_instance_id=str(uuid.uuid4()),
+                )
             )
     r._resolve_build_base_image.assert_not_called()
     assert not r._libvirt_conn().listAllDomains(0)
