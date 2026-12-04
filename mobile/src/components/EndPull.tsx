@@ -18,6 +18,13 @@ import Animated, {
 import { runOnJS } from "react-native-worklets";
 import { ChevronUp } from "lucide-react-native";
 import { gestureThresholdHaptic } from "../platform/haptics";
+import {
+  applyPanDecision,
+  touchTravel,
+  type PanDecision,
+  type TouchStart,
+  type TouchTravel,
+} from "../ui/manualPan";
 import { useTheme } from "../ui/theme";
 import { useLatest } from "../ui/useLatest";
 
@@ -100,7 +107,7 @@ interface PullValues extends EndPullState {
   progress: SharedValue<number>;
   armed: SharedValue<boolean>;
   active: SharedValue<boolean>;
-  start: SharedValue<{ x: number; y: number; time: number }>;
+  start: SharedValue<TouchStart>;
 }
 
 interface PullHandlers {
@@ -111,11 +118,7 @@ interface PullHandlers {
 }
 
 /** Whether an armed touch became the pull, someone else's gesture, or neither yet. */
-function pullDecision(
-  dx: number,
-  dy: number,
-  heldMs: number,
-): "fail" | "activate" | null {
+function pullDecision({ dx, dy, heldMs }: TouchTravel): PanDecision {
   "worklet";
   if (dy > CLAIM || Math.abs(dx) > Math.abs(dy) + 2) return "fail";
   if (heldMs > HOLD_MS && dy > -CLAIM) return "fail";
@@ -159,14 +162,8 @@ function androidPullGesture(
       "worklet";
       const touch = event.allTouches[0];
       if (!touch || !armed.get()) return;
-      const origin = start.get();
-      const decision = pullDecision(
-        touch.absoluteX - origin.x,
-        touch.absoluteY - origin.y,
-        Date.now() - origin.time,
-      );
-      if (decision === "fail") manager.fail();
-      else if (decision === "activate") manager.activate();
+      const travel = touchTravel(touch, start.get(), Date.now());
+      applyPanDecision(manager, pullDecision(travel));
     })
     .onTouchesUp((_event, manager) => {
       "worklet";

@@ -16,6 +16,13 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 import { runOnJS } from "react-native-worklets";
+import {
+  applyPanDecision,
+  touchTravel,
+  type PanDecision,
+  type TouchStart,
+  type TouchTravel,
+} from "./manualPan";
 import { useTheme } from "./theme";
 import { useLatest } from "./useLatest";
 
@@ -53,23 +60,15 @@ interface DrawerMotion {
   /** Where the drawer settles: 0 or 1. */
   target: SharedValue<number>;
   dragging: SharedValue<boolean>;
-  start: SharedValue<{ x: number; y: number; time: number; progress: number }>;
+  start: SharedValue<TouchStart & { progress: number }>;
 }
 
-interface SwipeTouch {
-  dx: number;
-  dy: number;
-  heldMs: number;
+interface SwipeTouch extends TouchTravel {
   closed: boolean;
 }
 
 /** Whether a touch has become the drawer's swipe, someone else's, or neither yet. */
-function swipeDecision({
-  dx,
-  dy,
-  heldMs,
-  closed,
-}: SwipeTouch): "fail" | "activate" | null {
+function swipeDecision({ dx, dy, heldMs, closed }: SwipeTouch): PanDecision {
   "worklet";
   if (Math.abs(dy) > SWIPE_SLOP && Math.abs(dy) > Math.abs(dx)) return "fail";
   if (heldMs > HOLD_MS) return "fail";
@@ -112,15 +111,9 @@ function slideGesture(
       "worklet";
       const touch = event.allTouches[0];
       if (!touch || dragging.get()) return;
-      const origin = start.get();
-      const decision = swipeDecision({
-        dx: touch.absoluteX - origin.x,
-        dy: touch.absoluteY - origin.y,
-        heldMs: Date.now() - origin.time,
-        closed: target.get() === 0,
-      });
-      if (decision === "fail") manager.fail();
-      else if (decision === "activate") manager.activate();
+      const travel = touchTravel(touch, start.get(), Date.now());
+      const closed = target.get() === 0;
+      applyPanDecision(manager, swipeDecision({ ...travel, closed }));
     })
     .onTouchesUp((_event, manager) => {
       "worklet";

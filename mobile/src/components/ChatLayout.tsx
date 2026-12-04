@@ -33,6 +33,13 @@ import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { runOnJS } from "react-native-worklets";
 import { useChromeTopInset, useHiddenBottom } from "../ui/chromeInset";
+import {
+  applyPanDecision,
+  touchTravel,
+  type PanDecision,
+  type TouchStart,
+  type TouchTravel,
+} from "../ui/manualPan";
 import { useTheme } from "../ui/theme";
 
 /** Links the composer input to the keyboard's interactive-dismiss area. */
@@ -410,11 +417,7 @@ export function ChatLayout({
 }
 
 /** A quick downward pull that does not hold and stays roughly vertical. */
-function pullDecision(
-  dx: number,
-  dy: number,
-  heldMs: number,
-): "fail" | "activate" | null {
+function pullDecision({ dx, dy, heldMs }: TouchTravel): PanDecision {
   "worklet";
   if (heldMs > 450 || dy < -8 || Math.abs(dx) > 16) return "fail";
   if (dy >= COMPOSER_PULL && dy > Math.abs(dx) * 1.5) return "activate";
@@ -429,7 +432,7 @@ function composerPullGesture({
 }: {
   enabled: boolean;
   keyboardHeight: DerivedValue<number>;
-  start: SharedValue<{ x: number; y: number; time: number }>;
+  start: SharedValue<TouchStart>;
   dismiss: () => void;
 }) {
   return Gesture.Pan()
@@ -448,14 +451,8 @@ function composerPullGesture({
       "worklet";
       const touch = event.allTouches[0];
       if (!touch) return;
-      const origin = start.get();
-      const decision = pullDecision(
-        touch.absoluteX - origin.x,
-        touch.absoluteY - origin.y,
-        Date.now() - origin.time,
-      );
-      if (decision === "fail") manager.fail();
-      else if (decision === "activate") manager.activate();
+      const travel = touchTravel(touch, start.get(), Date.now());
+      applyPanDecision(manager, pullDecision(travel));
     })
     .onTouchesUp((_event, manager) => {
       "worklet";
