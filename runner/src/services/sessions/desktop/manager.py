@@ -5,16 +5,49 @@ from __future__ import annotations
 import asyncio
 import base64
 import uuid
-from typing import Any
+from collections.abc import Awaitable
+from typing import TypeVar
+
+import structlog
 
 from src.models import DesktopSession
 from src.runtime.base import CLIPBOARD_OUTPUT_LIMIT, COMMAND_OUTPUT_LIMIT
 from src.runtime.display_stream import DisplayStream
 from src.runtime.fencing import live_interaction
+from src.runtime.json_values import JsonObject
 
 from .clipboard_selection import build_guest_command
-from .lease_store import DesktopInputBusyError
+from .lease_store import DesktopInputBusyError, InputClaim
 from .leases import DesktopLeases
+from .process import DesktopState
+
+logger = structlog.get_logger(__name__)
+
+_T = TypeVar("_T")
+
+#: Lease lifecycle actions handled by the lease coordinator.
+_LEASE_ACTIONS = {
+    "binding",
+    "reserve",
+    "renew",
+    "lease_status",
+    "hold",
+    "unhold",
+    "release",
+}
+
+
+async def _clipboard_call(operation: Awaitable[_T], failure: str) -> _T:
+    """Await a guest clipboard step; a failure answers only *failure*.
+
+    The caller's answer never carries guest error details; the runner log
+    keeps them for diagnosis.
+    """
+    try:
+        return await operation
+    except Exception:
+        logger.warning("desktop_clipboard_failed", failure=failure, exc_info=True)
+        raise RuntimeError(failure) from None
 
 
 class DesktopManager(DesktopLeases):
@@ -24,58 +57,52 @@ class DesktopManager(DesktopLeases):
     runner composition root.
     """
 
+    async def _input_action(
+        self, workspace_id: uuid.UUID, payload: JsonObject, *, acquire: bool
+    ) -> DesktopState:
+        """Acquire or release the workspace input for a live lease."""
+        if payload.get("epoch") != self.epoch:
+            raise ValueError("Stale desktop input epoch")
+        lock = await self._desktop_lock(workspace_id)
+        async with lock:
+            if self.capture_fence is not None:
+                self.capture_fence.check_current(workspace_id)
+            claim = InputClaim(
+                workspace_id=str(workspace_id),
+                lease_id=str(payload.get("lease_id", "")),
+                epoch=self.epoch,
+                revision=payload.get("revision", 1),
+                activation_revision=payload.get("activation_revision"),
+            )
+            try:
+                fence = await self.lease_store.input_ownership(claim, acquire=acquire)
+            except DesktopInputBusyError:
+                return {"ok": False, "busy": True}
+            return {
+                "ok": True,
+                "input_generation": fence,
+                "generation": self.get_desktop_generation(workspace_id),
+            }
+
     @live_interaction
     async def desktop_action(
         self,
         workspace_id: uuid.UUID,
         action: str,
-        args: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+        args: JsonObject | None = None,
+    ) -> DesktopState:
         """Manage desktop leases, input ownership, and recordings."""
         payload = args or {}
-
-        if action == "activate":
-            if payload.get("kind") == "agent":
-                raise ValueError("Agent desktop leases are process ownership only")
-            raise ValueError("Desktop lease activation is only supported through hold")
-        if action == "hold" and payload.get("kind") == "agent":
+        if action in {"activate", "hold"} and payload.get("kind") == "agent":
             raise ValueError("Agent desktop leases are process ownership only")
-
-        if action in {
-            "binding",
-            "reserve",
-            "renew",
-            "lease_status",
-            "hold",
-            "unhold",
-            "release",
-        }:
+        if action == "activate":
+            raise ValueError("Desktop lease activation is only supported through hold")
+        if action in _LEASE_ACTIONS:
             return await self._lease_action(workspace_id, action, payload)
-
         if action in {"input_acquire", "input_release"}:
-            if payload.get("epoch") != self.epoch:
-                raise ValueError("Stale desktop input epoch")
-            lock = await self._desktop_lock(workspace_id)
-            async with lock:
-                if self.capture_fence is not None:
-                    self.capture_fence.check_current(workspace_id)
-                try:
-                    fence = await self.lease_store.input_ownership(
-                        str(workspace_id),
-                        str(payload.get("lease_id", "")),
-                        self.epoch,
-                        payload.get("revision", 1),
-                        acquire=action == "input_acquire",
-                        activation_revision=payload.get("activation_revision"),
-                    )
-                except DesktopInputBusyError:
-                    return {"ok": False, "busy": True}
-                return {
-                    "ok": True,
-                    "input_generation": fence,
-                    "generation": self.get_desktop_generation(workspace_id),
-                }
-
+            return await self._input_action(
+                workspace_id, payload, acquire=action == "input_acquire"
+            )
         if action == "record_start":
             if not await self._is_desktop_session_live(workspace_id):
                 raise RuntimeError("Desktop session is not active")
@@ -91,10 +118,10 @@ class DesktopManager(DesktopLeases):
         """Write plain text into the desktop clipboard inside the workspace VM."""
         if (display := await self._qemu_display(workspace_id)) is not None:
             info = self._get_cached(workspace_id)
-            try:
-                await display.guest_clipboard(info.instance_id, "write", text)
-            except Exception:
-                raise RuntimeError("Failed to write desktop clipboard") from None
+            await _clipboard_call(
+                display.guest_clipboard(info.instance_id, "write", text),
+                "Failed to write desktop clipboard",
+            )
             return
         if not await self._is_desktop_session_live(workspace_id):
             raise RuntimeError("Desktop session is not active")
@@ -154,26 +181,22 @@ class DesktopManager(DesktopLeases):
 
             if (display := await self._qemu_display(workspace_id)) is not None:
                 info = self._get_cached(workspace_id)
-                try:
-                    return await display.guest_clipboard(
-                        info.instance_id, "copy", shift=shift
-                    )
-                except Exception:
-                    raise RuntimeError("Failed to copy desktop selection") from None
+                return await _clipboard_call(
+                    display.guest_clipboard(info.instance_id, "copy", shift=shift),
+                    "Failed to copy desktop selection",
+                )
             if not await self._is_desktop_session_live(workspace_id):
                 raise RuntimeError("Desktop session is not active")
             if self.capture_fence is not None:
                 self.capture_fence.check_current(workspace_id)
 
             command = build_guest_command(shift=shift)
-            try:
-                exit_code, output = await asyncio.wait_for(
+            exit_code, output = await _clipboard_call(
+                asyncio.wait_for(
                     self._exec_desktop_shell(workspace_id, command), timeout=3.0
-                )
-            except asyncio.TimeoutError:
-                raise RuntimeError("Failed to copy desktop selection") from None
-            except Exception:
-                raise RuntimeError("Failed to copy desktop selection") from None
+                ),
+                "Failed to copy desktop selection",
+            )
             if exit_code != 0:
                 raise RuntimeError("Failed to copy desktop selection")
             return output
@@ -199,10 +222,10 @@ class DesktopManager(DesktopLeases):
             raise ValueError("shift requires copy_selection")
         if (display := await self._qemu_display(workspace_id)) is not None:
             info = self._get_cached(workspace_id)
-            try:
-                return await display.guest_clipboard(info.instance_id, "read")
-            except Exception:
-                raise RuntimeError("Failed to read desktop clipboard") from None
+            return await _clipboard_call(
+                display.guest_clipboard(info.instance_id, "read"),
+                "Failed to read desktop clipboard",
+            )
         if not await self._is_desktop_session_live(workspace_id):
             raise RuntimeError("Desktop session is not active")
 
@@ -253,11 +276,3 @@ class DesktopManager(DesktopLeases):
             self._get_cached(workspace_id).instance_id
         )
         return DisplayStream(reader, writer)
-
-    def get_desktop_guest_ip(self, workspace_id: uuid.UUID) -> str:
-        """Get the upstream IP address for the workspace desktop proxy."""
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not hasattr(runtime, "get_guest_ip"):
-            raise RuntimeError("Runtime does not support desktop proxy")
-        return runtime.get_guest_ip(info.instance_id, str(workspace_id))

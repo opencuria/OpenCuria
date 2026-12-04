@@ -229,7 +229,7 @@ class WorkspaceService:
             WORKSPACE_CREDENTIAL_ENV_FILE,
         )
         self.git = GitService(get_cached, get_runtime)
-        self.desktop = DesktopManager(runtime, get_cached, get_runtime)
+        self.desktop = DesktopManager(get_cached, get_runtime)
         self.windows_activation = WindowsActivationService(get_cached, get_runtime)
         self.lifecycle = WorkspaceLifecycle(
             self.registry,
@@ -285,7 +285,9 @@ class WorkspaceService:
         marks = self.registry.lifecycle_marks()
         try:
             scan = await self._runtime.inventory()
-        except Exception:  # noqa: BLE001 -- failed scan is incomplete evidence
+        except Exception:
+            # A failed scan is reported as incomplete evidence.
+            logger.warning("runtime_inventory_failed", exc_info=True)
             scan = RuntimeInventory(errors=["Runtime unavailable"])
         if self.journal:
             for resource in scan.resources:

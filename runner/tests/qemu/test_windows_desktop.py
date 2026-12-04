@@ -190,6 +190,11 @@ class _Runtime(FakeRuntime):
     async def desktop_kind(self, instance_id: str) -> str:
         return "qemu"
 
+    async def open_display(
+        self, instance_id: str
+    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        raise AssertionError("no viewer stream")
+
     async def set_display_size(self, instance_id: str, width: int, height: int) -> bool:
         self.display_sizes.append((width, height))
         return True

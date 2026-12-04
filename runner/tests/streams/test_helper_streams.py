@@ -23,7 +23,7 @@ from src.runtime.agent_env import (
 from src.runtime.base import ProcessHandle
 from src.runtime.guest_paths import guest_temp_path
 from src.runtime.managed_process import ProcessLaunch, managed_isolated_argv
-from src.services.sessions.desktop.lease_store import DesktopLeaseStore
+from src.services.sessions.desktop.lease_store import DesktopLeaseStore, LeaseIntent
 from src.services.sessions.streams.manager import StreamManager
 from tests.support.local_runtime import pipes, stdout_of
 from tests.support.runtime import running, runtime_of
@@ -87,13 +87,15 @@ async def helper_case(
     owner = {"lease_id": str(uuid.uuid4()), "epoch": str(uuid.uuid4())}
     leases = DesktopLeaseStore(tmp_path)
     await leases.reserve(
-        str(workspace),
-        "instance",
-        owner["lease_id"],
-        "agent",
-        "session",
-        owner["epoch"],
-        revision=1,
+        LeaseIntent(
+            str(workspace),
+            "instance",
+            owner["lease_id"],
+            "agent",
+            "session",
+            owner["epoch"],
+            revision=1,
+        ),
         ttl=180,
     )
     runtime = HelperRuntime()
@@ -236,13 +238,15 @@ async def test_helper_profile_requires_agent_lease(
     case = helper_case
     lease_id = str(uuid.uuid4())
     await case.leases.reserve(
-        str(case.workspace),
-        "instance",
-        lease_id,
-        kind,
-        "other-owner",
-        case.owner["epoch"],
-        revision=1,
+        LeaseIntent(
+            str(case.workspace),
+            "instance",
+            lease_id,
+            kind,
+            "other-owner",
+            case.owner["epoch"],
+            revision=1,
+        ),
         ttl=180,
     )
     with pytest.raises(ValueError, match="require an agent lease"):

@@ -7,13 +7,15 @@ import os
 import shlex
 import time
 import uuid
-from typing import Any
 
 import structlog
 
+from src.runtime.base import ProcessHandle, RuntimeBackend
+from src.runtime.json_values import JsonObject
 from src.runtime.managed_process import ProcessLaunch, validate_guest_token
 from src.services.workspace_helpers import sanitize_path as _sanitize_path
 
+from .lease_store import LeaseRow
 from .process import DESKTOP_DISPLAY, DesktopProcesses
 
 logger = structlog.get_logger(__name__)
@@ -25,9 +27,50 @@ COMPUTER_USE_RECORD_DIR = "/workspace/.opencuria/computeruse"
 class DesktopRecordings(DesktopProcesses):
     """Start, stop and clean up recordings tied to lease owners."""
 
+    async def _check_unfinished_incarnations(self, workspace_id: uuid.UUID) -> None:
+        """Fence fresh work until old runtime/runner owners are verified closed.
+
+        Caller holds the desktop lock; this reads only durable metadata.
+        """
+        instance_id = self._get_cached(workspace_id).instance_id
+        rows = await self.lease_store.list_unfinished(str(workspace_id))
+        if any(
+            r["state"] not in {"released", "expired"}
+            and (r["epoch"] != self.epoch or r["instance_id"] != instance_id)
+            for r in rows
+        ):
+            raise RuntimeError("Previous desktop incarnation cleanup pending; retry")
+        recordings = await self.lease_store.unfinished_recordings(str(workspace_id))
+        if any(
+            r["workspace_id"] == str(workspace_id)
+            and r["state"] != "closed"
+            and (r["epoch"] != self.epoch or r["instance_id"] != instance_id)
+            for r in recordings
+        ):
+            raise RuntimeError("Previous recording incarnation cleanup pending; retry")
+
+    async def _instance_proven_stopped(
+        self, workspace_id: uuid.UUID, instance_id: str
+    ) -> bool:
+        """Only explicit runtime status proves guest effects no longer exist."""
+        try:
+            status = await self._get_runtime(workspace_id).get_workspace_status(
+                instance_id
+            )
+        except Exception:
+            # Any lookup or transport failure is no proof of a stopped guest.
+            logger.debug("desktop_instance_status_unknown", exc_info=True)
+            return False
+        return status.instance_id == instance_id and status.status in {
+            "stopped",
+            "exited",
+            "dead",
+            "removed",
+        }
+
     async def _recording_owner(
-        self, workspace_id: uuid.UUID, payload: dict[str, Any]
-    ) -> dict:
+        self, workspace_id: uuid.UUID, payload: JsonObject
+    ) -> LeaseRow:
         run_id = self._sanitize_run_id(str(payload.get("run_id", "")))
         rows = await self.lease_store.list_workspace(str(workspace_id))
         matches = [
@@ -41,9 +84,18 @@ class DesktopRecordings(DesktopProcesses):
             raise ValueError("Recording requires an unambiguous computeruse lease")
         return matches[0]
 
+    def _owner_live(self, owner: LeaseRow | None) -> bool:
+        """Whether a recording owner is a live lease of this runner epoch."""
+        return bool(
+            owner
+            and owner["epoch"] == self.epoch
+            and owner["state"] in {"reserved", "held"}
+            and owner["expires_at"] > time.time()
+        )
+
     async def _managed_record_start(
-        self, workspace_id: uuid.UUID, payload: dict[str, Any]
-    ) -> dict[str, Any]:
+        self, workspace_id: uuid.UUID, payload: JsonObject
+    ) -> JsonObject:
         if await self._qemu_display(workspace_id) is not None:
             raise ValueError("Desktop recording is not available for this workspace")
         lock = await self._desktop_lock(workspace_id)
@@ -52,11 +104,7 @@ class DesktopRecordings(DesktopProcesses):
                 self.capture_fence.check_current(workspace_id)
             await self._check_unfinished_incarnations(workspace_id)
             owner = await self._recording_owner(workspace_id, payload)
-            if (
-                owner["epoch"] != self.epoch
-                or owner["state"] not in {"reserved", "held"}
-                or owner["expires_at"] <= time.time()
-            ):
+            if not self._owner_live(owner):
                 raise ValueError("Recording owner has ended")
             existing = await self.lease_store.recordings(owner["lease_id"])
             if payload.get("path"):
@@ -83,9 +131,7 @@ class DesktopRecordings(DesktopProcesses):
             fresh = await self.lease_store.get(owner["lease_id"])
             if (
                 not fresh
-                or fresh["epoch"] != self.epoch
-                or fresh["state"] not in {"reserved", "held"}
-                or fresh["expires_at"] <= time.time()
+                or not self._owner_live(fresh)
                 or fresh["instance_id"] != owner["instance_id"]
                 or self._get_cached(workspace_id).instance_id != owner["instance_id"]
             ):
@@ -94,7 +140,7 @@ class DesktopRecordings(DesktopProcesses):
                 self.capture_fence.check_current(workspace_id)
             recording_id = str(uuid.uuid4())
             control_path = f"/workspace/.opencuria/managed-recordings/{recording_id}"
-            row = {
+            row: LeaseRow = {
                 "recording_id": recording_id,
                 "lease_id": owner["lease_id"],
                 "workspace_id": str(workspace_id),
@@ -140,7 +186,9 @@ class DesktopRecordings(DesktopProcesses):
                 raise
             return {"ok": True, "path": record_path, "run_id": owner["owner_id"]}
 
-    async def _wait_recording_exit(self, runtime: Any, handle: Any) -> int:
+    async def _wait_recording_exit(
+        self, runtime: RuntimeBackend, handle: ProcessHandle
+    ) -> int:
         """Monitor without mistaking unknown/transport status for guest exit."""
         while True:
             code = await runtime.process_wait(handle)
@@ -179,6 +227,7 @@ class DesktopRecordings(DesktopProcesses):
                         logger.warning(
                             "recording_transport_cleanup_failed",
                             recording_id=row["recording_id"],
+                            exc_info=True,
                         )
                     self._recording_handles.pop(row["recording_id"], None)
                 self._recording_handles.pop(row["recording_id"], None)
@@ -197,8 +246,8 @@ class DesktopRecordings(DesktopProcesses):
         return closed
 
     async def _managed_record_stop(
-        self, workspace_id: uuid.UUID, payload: dict[str, Any]
-    ) -> dict[str, Any]:
+        self, workspace_id: uuid.UUID, payload: JsonObject
+    ) -> JsonObject:
         lock = await self._desktop_lock(workspace_id)
         async with lock:
             owner = await self._recording_owner(workspace_id, payload)
@@ -207,7 +256,7 @@ class DesktopRecordings(DesktopProcesses):
                 # stop-before-start is also an intent fence, not merely a read.
                 # A later delayed start for this attempt must not launch ffmpeg.
                 recording_id = str(uuid.uuid4())
-                row = {
+                row: LeaseRow = {
                     "recording_id": recording_id,
                     "lease_id": owner["lease_id"],
                     "workspace_id": str(workspace_id),

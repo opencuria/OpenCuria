@@ -500,7 +500,9 @@ class OperationExecutor:
         """Deliver one event; a transport/runtime failure stops this pass."""
         try:
             await emit()
-        except Exception:  # noqa: BLE001 -- isolate transport/runtime failures
+        except Exception:
+            # Transport/runtime failures end this pass; replay retries later.
+            logger.debug("operation_delivery_failed", exc_info=True)
             return False
         return True
 
@@ -563,7 +565,9 @@ class OperationExecutor:
             return None
         try:
             return await self.observer.workspace_incarnation(workspace_id)
-        except Exception:  # noqa: BLE001 -- failed inspection is not proof
+        except Exception:
+            # A failed inspection is not proof of any workspace state.
+            logger.debug("workspace_inspection_failed", exc_info=True)
             return None
 
     def _lifecycle_checkpoints(self) -> bool:

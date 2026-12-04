@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 from src.models import DesktopSession, WorkspaceInfo
 from src.services.credentials import CredentialManager
-from src.services.sessions.desktop.lease_store import DesktopLeaseStore
+from src.services.sessions.desktop.lease_store import DesktopLeaseStore, LeaseIntent
 from src.services.sessions.desktop.manager import DesktopManager
 from src.services.sessions.desktop.process import DESKTOP_STOP_COMMAND
 from src.services.workspace_lifecycle import LifecycleServices, WorkspaceLifecycle
@@ -37,7 +37,8 @@ class DesktopLeaseTestCase(unittest.IsolatedAsyncioTestCase):
             "ttl": 180,
         }
         values.update(kwargs)
-        return await self.store.reserve(**values)
+        ttl = values.pop("ttl")
+        return await self.store.reserve(LeaseIntent(**values), ttl)
 
     def manager(self, close=None):
         manager = DesktopManager(

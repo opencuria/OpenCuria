@@ -197,8 +197,9 @@ class LifecycleCommands:
         event = protocol.IMAGE_BUILD_PROGRESS
         try:
             await self._publish_progress(event, data)
-        except Exception:  # noqa: BLE001 -- inspection/transport is not proof
-            logger.debug("command_progress_offline", command_event=event)
+        except Exception:
+            # Inspection/transport failure is not proof of anything.
+            logger.debug("command_progress_offline", command_event=event, exc_info=True)
 
     async def _credential_evidence(
         self, workspace_id: uuid.UUID, incarnation: JsonObject, state: str
@@ -226,10 +227,12 @@ class LifecycleCommands:
             incarnation, state = observed
             evidence["observed_status"] = state
             present = await self._credential_evidence(workspace_id, incarnation, state)
-        except Exception:  # noqa: BLE001 -- inspection/transport is not proof
+        except Exception:
             # Neither stale cache entries nor a failed inspection prove an outcome.
             logger.debug(
-                "workspace_evidence_unavailable", workspace_id=str(workspace_id)
+                "workspace_evidence_unavailable",
+                workspace_id=str(workspace_id),
+                exc_info=True,
             )
             return evidence
         if present is not None:

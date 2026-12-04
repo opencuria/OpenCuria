@@ -6,9 +6,10 @@ import asyncio
 import re
 import uuid
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import NoReturn, Protocol, runtime_checkable
 
 import structlog
 
@@ -17,8 +18,10 @@ from src.runtime.base import (
     CLIPBOARD_OUTPUT_LIMIT,
     COMMAND_OUTPUT_LIMIT,
     PROBE_OUTPUT_LIMIT,
+    ProcessHandle,
     RuntimeBackend,
 )
+from src.runtime.json_values import JsonObject
 from src.services.capture_fence import CaptureFence
 from src.services.workspace_helpers import KeyedLockMap
 
@@ -55,6 +58,55 @@ DESKTOP_STOPPED_PROBE = (
 )
 
 
+#: Desktop status fields announced in heartbeats and lifecycle events.
+DesktopState = JsonObject
+#: Probe whether a workspace's desktop accepts connections.
+LivenessProbe = Callable[[uuid.UUID], Awaitable[bool]]
+
+
+@runtime_checkable
+class QemuDisplayRuntime(Protocol):
+    """A runtime that serves some guests' desktops from QEMU's own display."""
+
+    async def desktop_kind(self, instance_id: str) -> str:
+        """Return where a guest's desktop is served (``guest`` or ``qemu``)."""
+        ...
+
+    def display_client(self, instance_id: str) -> AbstractAsyncContextManager[object]:
+        """Yield a negotiated RFB control connection to the display."""
+        ...
+
+    async def open_display(
+        self, instance_id: str
+    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        """Open a stream to the guest's display."""
+        ...
+
+    async def set_display_size(self, instance_id: str, width: int, height: int) -> bool:
+        """Ask the guest to switch its console size (best effort)."""
+        ...
+
+    async def guest_clipboard(
+        self, instance_id: str, action: str, text: str = "", *, shift: bool = False
+    ) -> str:
+        """Read, write or copy-and-read the guest console clipboard."""
+        ...
+
+
+@runtime_checkable
+class GuestIpRuntime(Protocol):
+    """A runtime whose guests the desktop proxy reaches by IP address."""
+
+    def get_guest_ip(self, instance_id: str, workspace_id: str) -> str:
+        """Return the guest address used by the runner desktop proxy."""
+        ...
+
+
+def _unconfigured(workspace_id: uuid.UUID) -> NoReturn:
+    """Lookup of a desktop manager built without workspace lookups."""
+    raise RuntimeError(f"Desktop manager has no workspace lookup for {workspace_id}")
+
+
 @dataclass(frozen=True)
 class WorkspaceEndedEvidence:
     """Exact physical identity confirmed by a successful lifecycle operation."""
@@ -69,9 +121,8 @@ class DesktopProcesses:
 
     def __init__(
         self,
-        runtime: RuntimeBackend | None = None,
-        get_cached: Callable[[uuid.UUID], WorkspaceInfo] | None = None,
-        get_runtime: Callable[[uuid.UUID], RuntimeBackend] | None = None,
+        get_cached: Callable[[uuid.UUID], WorkspaceInfo] = _unconfigured,
+        get_runtime: Callable[[uuid.UUID], RuntimeBackend] = _unconfigured,
         lease_store: DesktopLeaseStore | None = None,
         epoch: str | None = None,
         close_owner_streams: Callable[[str], Awaitable[bool]] | None = None,
@@ -80,11 +131,11 @@ class DesktopProcesses:
         self.epoch = epoch or str(uuid.uuid4())
 
         async def unconfigured_streams(lease_id: str) -> bool:
+            del lease_id
             return False
 
         self.close_owner_streams = close_owner_streams or unconfigured_streams
         self.capture_fence: CaptureFence | None = None
-        self._runtime = runtime
         self._get_cached = get_cached
         self._get_runtime = get_runtime
         self._desktop_sessions: dict[uuid.UUID, DesktopSession] = {}
@@ -93,14 +144,14 @@ class DesktopProcesses:
         self._desktop_generations: dict[uuid.UUID, int] = {}
         self._maintenance_locks: dict[uuid.UUID, asyncio.Lock] = {}
         self._maintenance_offsets: dict[uuid.UUID, int] = {}
-        self._recording_waiters: dict[str, asyncio.Task] = {}
-        self._recording_handles: dict[str, tuple[Any, Any]] = {}
+        self._recording_waiters: dict[str, asyncio.Task[int]] = {}
+        self._recording_handles: dict[str, tuple[RuntimeBackend, ProcessHandle]] = {}
         # Serialises concurrent viewer/computer-use lifecycle ops per
         # workspace (same never-evict rationale as the background and
         # git lock maps: dropping a lock object while a holder waits
         # would hand the next caller a different lock). ``KeyedLockMap``
         # supplies get-or-create.
-        self._desktop_lock_map: KeyedLockMap = KeyedLockMap()
+        self._desktop_lock_map: KeyedLockMap[uuid.UUID] = KeyedLockMap()
 
     @property
     def lease_store(self) -> DesktopLeaseStore:
@@ -127,7 +178,7 @@ class DesktopProcesses:
         """
         return await self._desktop_lock_map.get(workspace_id)
 
-    async def _qemu_display(self, workspace_id: uuid.UUID) -> Any | None:
+    async def _qemu_display(self, workspace_id: uuid.UUID) -> QemuDisplayRuntime | None:
         """Return the runtime when QEMU serves this workspace's desktop.
 
         Windows guests show QEMU's own display: there is no desktop process in
@@ -135,20 +186,28 @@ class DesktopProcesses:
         agent in the guest's console session.
         """
         runtime = self._get_runtime(workspace_id)
-        kind = getattr(runtime, "desktop_kind", None)
-        if kind is None:
+        if not isinstance(runtime, QemuDisplayRuntime):
             return None
         info = self._get_cached(workspace_id)
-        return runtime if await kind(info.instance_id) == "qemu" else None
+        return (
+            runtime if await runtime.desktop_kind(info.instance_id) == "qemu" else None
+        )
 
-    async def _probe_qemu_display(self, runtime: Any, workspace_id: uuid.UUID) -> bool:
-        """Whether QEMU's display of the guest completes an RFB handshake."""
+    async def _probe_qemu_display(
+        self, runtime: QemuDisplayRuntime, workspace_id: uuid.UUID
+    ) -> bool:
+        """Whether QEMU's display of the guest completes an RFB handshake.
+
+        Any failure to connect or negotiate means the display is not usable.
+        """
         info = self._get_cached(workspace_id)
         try:
             async with runtime.display_client(info.instance_id):
-                return True
+                pass
         except Exception:
+            logger.debug("qemu_display_probe_failed", exc_info=True)
             return False
+        return True
 
     async def _is_desktop_session_live(self, workspace_id: uuid.UUID) -> bool:
         """Return whether the cached desktop session still accepts connections."""
@@ -178,11 +237,19 @@ class DesktopProcesses:
         )
         return exit_code == 0
 
+    def get_desktop_guest_ip(self, workspace_id: uuid.UUID) -> str:
+        """Get the upstream IP address for the workspace desktop proxy."""
+        info = self._get_cached(workspace_id)
+        runtime = self._get_runtime(workspace_id)
+        if isinstance(runtime, GuestIpRuntime):
+            return runtime.get_guest_ip(info.instance_id, str(workspace_id))
+        raise RuntimeError("Runtime does not support desktop proxy")
+
     def _desktop_heartbeat_payload(
         self,
         workspace_id: uuid.UUID,
         session: DesktopSession,
-    ) -> dict[str, Any]:
+    ) -> DesktopState:
         """Return heartbeat fields for a live desktop session."""
         return {
             "port": session.port,
@@ -293,14 +360,36 @@ class DesktopProcesses:
             self._desktop_generations.get(workspace_id, 0),
         )
 
+    def _tracked(self, workspace_id: uuid.UUID) -> tuple[None, bool, int]:
+        """Report no payload, whether a session is tracked, and the generation."""
+        return (
+            None,
+            self._desktop_sessions.get(workspace_id) is not None,
+            self.get_desktop_generation(workspace_id),
+        )
+
+    async def _confirmed_live(
+        self,
+        workspace_id: uuid.UUID,
+        probe: LivenessProbe,
+        *,
+        initial_live: bool | None,
+    ) -> bool:
+        """Confirm liveness; a single negative is re-probed before it counts."""
+        if initial_live is None:
+            initial_live = await probe(workspace_id)
+        # A single negative remains provisional. This confirmation is
+        # serialized with acquire/release and applies to the current session.
+        return initial_live or await probe(workspace_id)
+
     async def reconcile_heartbeat_session(
         self,
         workspace_id: uuid.UUID,
         expected_session: DesktopSession | None,
         *,
         workspace_running: bool,
-        liveness_probe: Callable[[uuid.UUID], Awaitable[bool]] | None = None,
-    ) -> tuple[dict[str, Any] | None, bool, int]:
+        liveness_probe: LivenessProbe | None = None,
+    ) -> tuple[DesktopState | None, bool, int]:
         """Reconcile heartbeat liveness without racing desktop lifecycle work.
 
         Probe outside the lifecycle lock first so a transient negative cannot
@@ -310,20 +399,12 @@ class DesktopProcesses:
         the registry observed. Probe errors are unknown and preserve tracking.
         """
         probe = liveness_probe or self._is_desktop_session_live
-
+        lock = await self._desktop_lock(workspace_id)
         if not workspace_running:
-            lock = await self._desktop_lock(workspace_id)
             async with lock:
-                current = self._desktop_sessions.get(workspace_id)
-                if current is not None and current is expected_session:
+                if self._desktop_sessions.get(workspace_id) is expected_session:
                     self._desktop_sessions.pop(workspace_id, None)
-                current = self._desktop_sessions.get(workspace_id)
-                return (
-                    None,
-                    current is not None,
-                    self.get_desktop_generation(workspace_id),
-                )
-
+                return self._tracked(workspace_id)
         initial_live: bool | None = None
         if expected_session is not None:
             try:
@@ -333,68 +414,44 @@ class DesktopProcesses:
                     "desktop_session_health_check_failed",
                     workspace_id=str(workspace_id),
                 )
-                lock = await self._desktop_lock(workspace_id)
                 async with lock:
-                    current = self._desktop_sessions.get(workspace_id)
-                    return (
-                        None,
-                        current is not None,
-                        self.get_desktop_generation(workspace_id),
-                    )
-
-        lock = await self._desktop_lock(workspace_id)
+                    return self._tracked(workspace_id)
         async with lock:
             current = self._desktop_sessions.get(workspace_id)
             if current is None:
-                return None, False, self.get_desktop_generation(workspace_id)
-
+                return self._tracked(workspace_id)
             # The initial probe only describes the expected session. If a
             # lifecycle operation installed a replacement while it ran, probe
             # that replacement under the lock rather than applying stale
             # evidence to it.
-            confirmed_live = initial_live if current is expected_session else None
+            evidence = initial_live if current is expected_session else None
             try:
-                if confirmed_live is None:
-                    confirmed_live = await probe(workspace_id)
-                if confirmed_live:
-                    return (
-                        self._desktop_heartbeat_payload(workspace_id, current),
-                        True,
-                        self.get_desktop_generation(workspace_id),
-                    )
-
-                # A single negative remains provisional. This confirmation is
-                # serialized with acquire/release and applies to `current`.
-                if await probe(workspace_id):
-                    return (
-                        self._desktop_heartbeat_payload(workspace_id, current),
-                        True,
-                        self.get_desktop_generation(workspace_id),
-                    )
+                live = await self._confirmed_live(
+                    workspace_id, probe, initial_live=evidence
+                )
             except Exception:
                 logger.exception(
                     "desktop_session_health_check_failed",
                     workspace_id=str(workspace_id),
                 )
                 return None, True, self.get_desktop_generation(workspace_id)
-
+            if live:
+                return (
+                    self._desktop_heartbeat_payload(workspace_id, current),
+                    True,
+                    self.get_desktop_generation(workspace_id),
+                )
             # The lock keeps this identity stable, but retain the explicit
             # guard so future changes cannot let stale evidence prune a new
             # cache entry.
-            if self._desktop_sessions.get(workspace_id) is not current:
-                replacement = self._desktop_sessions.get(workspace_id)
-                return (
-                    None,
-                    replacement is not None,
-                    self.get_desktop_generation(workspace_id),
-                )
-            self._desktop_sessions.pop(workspace_id, None)
-            return None, False, self.get_desktop_generation(workspace_id)
+            if self._desktop_sessions.get(workspace_id) is current:
+                self._desktop_sessions.pop(workspace_id, None)
+            return self._tracked(workspace_id)
 
     def get_desktop_state_payload(
         self,
         workspace_id: uuid.UUID,
-    ) -> dict[str, Any] | None:
+    ) -> DesktopState | None:
         """Return cache/network fields for desktop lifecycle announcements."""
         session = self._desktop_sessions.get(workspace_id)
         if session is None:
@@ -422,7 +479,7 @@ class DesktopProcesses:
         existing = self._desktop_sessions.get(workspace_id)
         preserved_viewer = existing.viewer_held if existing is not None else False
         preserved_runs = (
-            set(existing.computeruse_run_ids) if existing is not None else set()
+            set(existing.computeruse_run_ids) if existing is not None else set[str]()
         )
         preserved_generation = max(
             existing.generation if existing is not None else 0,

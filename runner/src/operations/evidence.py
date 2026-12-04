@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import uuid
 
+import structlog
+
 from src.runtime.json_values import JsonObject
 from src.service import WorkspaceService
 from src.services.operation_journal import Journal
 
 from .context import current_operation_id
+
+logger = structlog.get_logger(__name__)
 
 #: Checkpoint events after which a stopped guest is proven scrubbed.
 _SCRUB_EVENTS = {
@@ -66,7 +70,9 @@ class WorkspaceEvidence:
             return
         try:
             observed = await self._service.workspace_incarnation(str(workspace_id))
-        except Exception:  # noqa: BLE001 -- inspection/transport is not proof
+        except Exception:
+            # A failed inspection or transport is not proof: no checkpoint.
+            logger.debug("checkpoint_inspection_failed", exc_info=True)
             observed = None
         if observed:
             await self.journal.call(

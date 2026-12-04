@@ -11,12 +11,14 @@ import base64
 import ctypes
 import ctypes.util
 import shlex
+import shutil
 import subprocess
 import sys
 import threading
 import time
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TypeGuard
 
 _SCRIPT_TIMEOUT_S = 2.5
 _HELPER_DEADLINE_S = 1.95
@@ -96,7 +98,7 @@ class _XFixes:
             _XFIXES_SET_SELECTION_OWNER_NOTIFY,
         )
         self._x11.XSync(self.display, 0)
-        self._drain_events()
+        self.drain_events()
 
     def _configure_signatures(self) -> None:
         self._x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
@@ -133,7 +135,8 @@ class _XFixes:
     def owner(self) -> int:
         return int(self._x11.XGetSelectionOwner(self.display, self._selection))
 
-    def _drain_events(self) -> None:
+    def drain_events(self) -> None:
+        """Discard pending X events (setup notifications)."""
         event = _XEvent()
         while self._x11.XPending(self.display):
             self._x11.XNextEvent(self.display, ctypes.byref(event))
@@ -146,17 +149,25 @@ class _XFixes:
         while time.monotonic() < deadline:
             while self._x11.XPending(self.display):
                 self._x11.XNextEvent(self.display, ctypes.byref(event))
-                notification = event.xfixes
-                if (
-                    event.type == self._event_base + _XFIXES_SELECTION_NOTIFY_EVENT
-                    and notification.subtype == 0
-                    and notification.selection == self._selection
-                    and notification.owner
-                    and (previous_owner is None or notification.owner != previous_owner)
-                ):
-                    return int(notification.owner)
+                owner = self._new_owner(event, previous_owner)
+                if owner is not None:
+                    return owner
             threading.Event().wait(min(0.01, max(0.0, deadline - time.monotonic())))
         raise ClipboardSelectionError
+
+    def _new_owner(self, event: _XEvent, previous_owner: int | None) -> int | None:
+        """Return the owner a selection-notify event announces, if it is new."""
+        notification = event.xfixes
+        if (
+            event.type != self._event_base + _XFIXES_SELECTION_NOTIFY_EVENT
+            or notification.subtype != 0
+            or notification.selection != self._selection
+            or not notification.owner
+        ):
+            return None
+        if previous_owner is not None and notification.owner == previous_owner:
+            return None
+        return int(notification.owner)
 
     def wait_for_owner(self, previous_owner: int, deadline: float) -> int:
         """Wait until the temporary text owner claims the selection."""
@@ -180,10 +191,21 @@ def _remaining(deadline: float, cap: float = _SUBPROCESS_TIMEOUT_S) -> float:
     return remaining
 
 
-def _run_xclip_read(target: str, deadline: float) -> subprocess.CompletedProcess[bytes]:
+def _program(name: str) -> str:
+    """Return the absolute path of a guest program on ``PATH``."""
+    path = shutil.which(name)
+    if path is None:
+        raise ClipboardSelectionError
+    return path
+
+
+def _run_program(
+    name: str, arguments: list[str], deadline: float
+) -> subprocess.CompletedProcess[bytes]:
+    """Run a guest program to completion within the helper deadline."""
     try:
-        return subprocess.run(
-            ["xclip", "-selection", "clipboard", "-out", "-target", target],
+        return subprocess.run(  # noqa: S603 -- argv of a resolved guest program, no shell
+            [_program(name), *arguments],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             check=False,
@@ -191,6 +213,12 @@ def _run_xclip_read(target: str, deadline: float) -> subprocess.CompletedProcess
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ClipboardSelectionError from exc
+
+
+def _run_xclip_read(target: str, deadline: float) -> subprocess.CompletedProcess[bytes]:
+    return _run_program(
+        "xclip", ["-selection", "clipboard", "-out", "-target", target], deadline
+    )
 
 
 def _clipboard_targets(deadline: float) -> set[str] | None:
@@ -204,7 +232,7 @@ def _clipboard_targets(deadline: float) -> set[str] | None:
         return None
 
 
-def _is_plain_text_only(targets: set[str] | None) -> bool:
+def _is_plain_text_only(targets: set[str] | None) -> TypeGuard[set[str]]:
     if not targets:
         return False
     return all(
@@ -249,13 +277,9 @@ def _read_previous_plain_text(targets: set[str], deadline: float) -> bytes | Non
         or target in {"TEXT", "COMPOUND_TEXT"}
     ]
     for target in candidates:
-        try:
-            result = _run_xclip_read(target, deadline)
-            if result.returncode == 0:
-                text = result.stdout.decode("utf-8")
-                return text.encode("utf-8")
-        except (ClipboardSelectionError, UnicodeDecodeError):
-            continue
+        text = _read_utf8_target(target, deadline)
+        if text is not None:
+            return text
 
     if "STRING" in targets:
         try:
@@ -264,6 +288,17 @@ def _read_previous_plain_text(targets: set[str], deadline: float) -> bytes | Non
                 return result.stdout.decode("latin-1").encode("utf-8")
         except ClipboardSelectionError:
             pass
+    return None
+
+
+def _read_utf8_target(target: str, deadline: float) -> bytes | None:
+    """Read one text target as UTF-8 bytes, ``None`` if it is unreadable."""
+    try:
+        result = _run_xclip_read(target, deadline)
+        if result.returncode == 0:
+            return result.stdout.decode("utf-8").encode("utf-8")
+    except (ClipboardSelectionError, UnicodeDecodeError):
+        return None
     return None
 
 
@@ -292,8 +327,16 @@ def _start_temporary_owner(
 ) -> subprocess.Popen[bytes]:
     """Start xclip holding previous plain text; preserve it on a no-op copy."""
     try:
-        process = subprocess.Popen(
-            ["xclip", "-quiet", "-selection", "clipboard", "-in", "-loops", "0"],
+        process = subprocess.Popen(  # noqa: S603 -- argv of a resolved guest program, no shell
+            [
+                _program("xclip"),
+                "-quiet",
+                "-selection",
+                "clipboard",
+                "-in",
+                "-loops",
+                "0",
+            ],
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -302,7 +345,8 @@ def _start_temporary_owner(
         )
     except OSError as exc:
         raise ClipboardSelectionError from exc
-    if process.stdin is None:
+    stdin = process.stdin
+    if stdin is None:
         _stop_temporary_owner_if_unowned(process, xfixes, previous_owner)
         raise ClipboardSelectionError
 
@@ -310,8 +354,8 @@ def _start_temporary_owner(
 
     def feed_owner() -> None:
         try:
-            process.stdin.write(text)
-            process.stdin.close()
+            stdin.write(text)
+            stdin.close()
         except OSError as exc:
             write_errors.append(exc)
 
@@ -329,23 +373,14 @@ def _start_temporary_owner(
     return process
 
 
-def _run_copy_key(shift: bool, deadline: float) -> None:
+def _run_copy_key(deadline: float, *, shift: bool) -> None:
     combo = "ctrl+shift+c" if shift else "ctrl+c"
-    try:
-        result = subprocess.run(
-            ["xdotool", "key", "--clearmodifiers", combo],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-            timeout=_remaining(deadline),
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ClipboardSelectionError from exc
+    result = _run_program("xdotool", ["key", "--clearmodifiers", combo], deadline)
     if result.returncode != 0:
         raise ClipboardSelectionError
 
 
-def copy_selection(shift: bool) -> str:
+def copy_selection(*, shift: bool) -> str:
     """Perform one copy shortcut and return the fresh UTF-8 clipboard text."""
     deadline = time.monotonic() + _HELPER_DEADLINE_S
     xfixes = _XFixes()
@@ -374,8 +409,8 @@ def copy_selection(shift: bool) -> str:
                         raise ClipboardSelectionError
 
         # Discard setup notifications; only events after the single chord count.
-        xfixes._drain_events()
-        _run_copy_key(shift, deadline)
+        xfixes.drain_events()
+        _run_copy_key(deadline, shift=shift)
         new_owner = xfixes.wait_for_copy(min(deadline, time.monotonic() + _COPY_WAIT_S))
         fresh_text = _read_clipboard(deadline, owner_exists=True)
         if xfixes.owner() != new_owner:

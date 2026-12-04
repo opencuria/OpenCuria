@@ -9,6 +9,7 @@ import pytest
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
 from src.service import WorkspaceService
+from src.services.sessions.desktop.lease_store import LeaseIntent
 from tests.support.interface import make_interface
 
 
@@ -74,13 +75,15 @@ class DesktopClipboardSelectionTests(unittest.IsolatedAsyncioTestCase):
         for kind in ("agent", "computeruse"):
             with self.subTest(kind=kind):
                 await self.service.desktop.lease_store.reserve(
-                    str(self.workspace_id),
-                    "guest",
-                    f"{kind}-lease",
-                    kind,
-                    f"{kind}-run",
-                    "epoch",
-                    1,
+                    LeaseIntent(
+                        str(self.workspace_id),
+                        "guest",
+                        f"{kind}-lease",
+                        kind,
+                        f"{kind}-run",
+                        "epoch",
+                        1,
+                    ),
                     180,
                 )
                 with pytest.raises(RuntimeError, match="during computer use"):

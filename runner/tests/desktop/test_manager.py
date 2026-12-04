@@ -16,7 +16,7 @@ from src.config import RunnerSettings
 from src.models import DesktopSession, WorkspaceInfo
 from src.runtime.managed_process import MANAGED_CODE
 from src.service import WorkspaceService
-from src.services.sessions.desktop.lease_store import DesktopLeaseStore
+from src.services.sessions.desktop.lease_store import DesktopLeaseStore, LeaseIntent
 from src.services.sessions.desktop.manager import DesktopManager
 from src.services.sessions.desktop.process import (
     DESKTOP_SESSION_COMMAND,
@@ -459,13 +459,15 @@ async def test_record_start_rejects_path_outside_workspace_for_durable_owner(
     workspace_id = _workspace_id(service)
     lease_id = "computeruse-lease"
     await service.desktop.lease_store.reserve(
-        str(workspace_id),
-        "instance-1",
-        lease_id,
-        "computeruse",
-        "run-1",
-        service.desktop.epoch,
-        1,
+        LeaseIntent(
+            str(workspace_id),
+            "instance-1",
+            lease_id,
+            "computeruse",
+            "run-1",
+            service.desktop.epoch,
+            1,
+        ),
         180,
     )
     _runtime(service).exec_command_wait.return_value = (0, "alive")

@@ -23,7 +23,7 @@ class _FakeXFixes:
         self.current_owner = 23
         return 23
 
-    def _drain_events(self):
+    def drain_events(self):
         self.calls.append(("drain", None))
 
     def wait_for_copy(self, deadline):
@@ -218,7 +218,7 @@ class ClipboardSelectionHelperTests(unittest.TestCase):
         assert key.call_count == 2
         assert owner.call_count == 2
         assert read.call_count == 2
-        assert all(call.args[0] is False for call in key.call_args_list)
+        assert all(call.kwargs["shift"] is False for call in key.call_args_list)
 
     def test_string_target_can_preserve_latin1_text_as_utf8(self):
         with patch.object(

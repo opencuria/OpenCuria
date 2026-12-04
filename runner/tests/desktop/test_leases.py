@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from src.services.sessions.desktop.lease_store import DesktopLeaseStore
+from src.services.sessions.desktop.lease_store import DesktopLeaseStore, InputClaim
 from tests.desktop.lease_support import DesktopLeaseTestCase
 
 
@@ -15,14 +15,14 @@ class DesktopLeaseTests(DesktopLeaseTestCase):
         await self.reserve(lease_id="two", owner_id="second", kind="computeruse")
         with pytest.raises(ValueError, match="live held lease"):
             await self.store.input_ownership(
-                str(self.ws), "one", "epoch", 1, acquire=True
+                InputClaim(str(self.ws), "one", "epoch", 1), acquire=True
             )
         await self.store.activate("one", "epoch", 1)
         await self.store.activate("two", "epoch", 1)
 
         async def input_owner(lease, acquire=True, epoch="epoch"):
             return await self.store.input_ownership(
-                str(self.ws), lease, epoch, 1, acquire=acquire
+                InputClaim(str(self.ws), lease, epoch, 1), acquire=acquire
             )
 
         assert await input_owner("one") == 1

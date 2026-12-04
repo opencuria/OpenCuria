@@ -15,6 +15,7 @@ from src.config import RunnerSettings
 from src.models import DesktopSession, WorkspaceInfo
 from src.runtime.base import GuestCommand, RuntimeStatus, RuntimeWorkspaceInfo
 from src.service import WorkspaceService
+from src.services.sessions.desktop.lease_store import LeaseIntent
 from src.services.sessions.desktop.process import DESKTOP_STOP_COMMAND
 from tests.support.interface import FakeWorkspaceService, make_interface
 from tests.support.runtime import FakeRuntime
@@ -89,13 +90,15 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
             service.desktop._desktop_sessions[workspace_id] = session
             service.desktop._desktop_generations[workspace_id] = 4
             await service.desktop.lease_store.reserve(
-                str(workspace_id),
-                "instance-1",
-                "expired-viewer-lease",
-                "viewer",
-                "viewer-owner",
-                service.desktop.epoch,
-                1,
+                LeaseIntent(
+                    str(workspace_id),
+                    "instance-1",
+                    "expired-viewer-lease",
+                    "viewer",
+                    "viewer-owner",
+                    service.desktop.epoch,
+                    1,
+                ),
                 180,
             )
             await service.desktop.lease_store.activate(
