@@ -9,15 +9,21 @@ import io
 import json
 import shutil
 import tarfile
+import uuid
+from collections.abc import Callable
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+from typing_extensions import override
+
+from src.models import WorkspaceInfo
 from src.runtime.artifacts import codex_artifact as codex
 from src.runtime.artifacts import spec as artifacts
 from src.runtime.artifacts import transfer as artifact_transfer
 from src.runtime.artifacts.manager import RuntimeArtifactManager
+from src.runtime.base import GuestCommand
 from src.runtime.guest_paths import GUEST_TMP
+from tests.support.runtime import FakeRuntime, runtime_of
 
 TARGET = "x86_64-unknown-linux-musl"
 
@@ -74,32 +80,44 @@ def package_bytes(*, target=TARGET, extra=None, omit=None, layout=None):
     return output.getvalue()
 
 
-class LocalPackageRuntime:
+class LocalPackageRuntime(FakeRuntime):
     """Execute the real guest installer and transport wrapper using local files."""
 
-    def __init__(self, platform="linux-x64"):
+    def __init__(self, platform: str = "linux-x64") -> None:
         self.platform = platform
-        self.uploads = []
-        self.commands = []
-        self.upload_gate = None
+        self.uploads: list[Path] = []
+        self.commands: list[list[str]] = []
+        self.upload_gate: asyncio.Event | None = None
         self.upload_entered = asyncio.Event()
         self.cleaned = asyncio.Event()
+        #: Called with each finished command's argv (tests change the guest).
+        self.after_command: Callable[[list[str]], None] | None = None
 
-    async def exec_command_wait(self, instance, command, *, max_output: int):
-        self.commands.append(command)
-        if "uname -s" in command[2]:
+    @override
+    async def _run_command(
+        self, instance_id: str, command: GuestCommand
+    ) -> tuple[int, str]:
+        argv = command.argv
+        assert command.workdir is None
+        assert command.env is None
+        self.commands.append(argv)
+        if "uname -s" in argv[2]:
             return 0, self.platform + "\n"
-        if command[:2] == ["sh", "-c"]:
+        if argv[:2] == ["sh", "-c"]:
             self.cleaned.set()
         proc = await asyncio.create_subprocess_exec(
-            *command,
+            *argv,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
         output, _error = await proc.communicate()
+        assert proc.returncode is not None
+        if self.after_command is not None:
+            self.after_command(argv)
         return proc.returncode, output.decode()
 
-    async def put_archive(self, instance, path, data):
+    @override
+    async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
         assert path == GUEST_TMP
         self.upload_entered.set()
         if self.upload_gate:
@@ -111,8 +129,10 @@ class LocalPackageRuntime:
             assert "/" not in members[0].name
             source = Path(path) / members[0].name
             self.uploads.append(source)
+            member = archive.extractfile(members[0])
+            assert member is not None
             with source.open("xb") as output:
-                shutil.copyfileobj(archive.extractfile(members[0]), output)
+                shutil.copyfileobj(member, output)
 
 
 def make_codex_setup(tmp_path, monkeypatch, platform="linux-x64"):
@@ -136,10 +156,10 @@ def make_codex_setup(tmp_path, monkeypatch, platform="linux-x64"):
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(json.dumps(manifest))
     runtime = LocalPackageRuntime(platform)
-    info = SimpleNamespace(instance_id="local-guest")
+    info = WorkspaceInfo(uuid.uuid4(), "local-guest", "running")
     manager = RuntimeArtifactManager(
         lambda _: info,
-        lambda _: runtime,
+        runtime_of(runtime),
         tmp_path / "state",
         manifest_path=manifest_path,
         guest_runtime_root=str(tmp_path / "guest" / "runtimes"),

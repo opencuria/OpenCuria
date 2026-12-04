@@ -11,6 +11,7 @@ from src.runtime.artifacts import spec as artifacts
 from src.runtime.artifacts.manager import RuntimeArtifactManager
 from src.runtime.artifacts.spec import ArtifactProvisionError
 from tests.artifacts.codex_support import TARGET, WINDOWS_TARGET
+from tests.support.runtime import no_runtime, no_workspace
 
 
 class DownloadResponse:
@@ -139,7 +140,7 @@ async def test_codex_download_cap_is_per_target(
         if size_target == "limit"
         else codex.TARGETS[size_target].size
     )
-    manager = RuntimeArtifactManager(lambda _: None, lambda _: None, tmp_path / "state")
+    manager = RuntimeArtifactManager(no_workspace, no_runtime, tmp_path / "state")
     reached = []
 
     def session(**_kwargs):

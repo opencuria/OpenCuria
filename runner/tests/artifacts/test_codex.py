@@ -10,7 +10,6 @@ import shutil
 import tarfile
 import uuid
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -30,6 +29,8 @@ from tests.artifacts.codex_support import (
     LocalPackageRuntime,
     package_bytes,
 )
+from tests.support.local_runtime import pipes
+from tests.support.runtime import no_runtime, no_workspace, running, runtime_of
 from tests.support.streams import current_token
 
 REAL_PACKAGE = Path(
@@ -134,15 +135,12 @@ async def test_codex_rejects_mutable_version_and_recreated_guest(setup_codex):
     manager, runtime, info = setup_codex
     with pytest.raises(ValueError, match="Unapproved"):
         await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "latest")
-    original = runtime.exec_command_wait
 
-    async def changed(instance, command, *, max_output):
-        result = await original(instance, command, max_output=max_output)
-        if command[0] == "python3":
+    def change_guest(argv: list[str]) -> None:
+        if argv[0] == "python3":
             info.instance_id = "new-guest"
-        return result
 
-    runtime.exec_command_wait = changed
+    runtime.after_command = change_guest
     with pytest.raises(ArtifactProvisionError, match="Workspace changed"):
         await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
 
@@ -176,7 +174,7 @@ def test_codex_manifest_poison_rejected(tmp_path, key):
     path.write_text(json.dumps(manifest))
     with pytest.raises(RuntimeError, match="integrity"):
         RuntimeArtifactManager(
-            lambda _: None, lambda _: None, tmp_path / "state", manifest_path=path
+            no_workspace, no_runtime, tmp_path / "state", manifest_path=path
         )
 
 
@@ -263,10 +261,9 @@ async def _install_real_package(
 ) -> tuple[RuntimeArtifactManager, LocalPackageRuntime, dict[str, Any]]:
     """Install the pinned release bytes into a local guest directory."""
     runtime = LocalPackageRuntime()
-    info = SimpleNamespace(instance_id="real-local-guest")
     manager = RuntimeArtifactManager(
-        lambda _: info,
-        lambda _: runtime,
+        running("real-local-guest"),
+        runtime_of(runtime),
         tmp_path / "state",
         guest_runtime_root=str(tmp_path / "real-guest"),
     )
@@ -312,19 +309,22 @@ async def _initialize_app_server(entrypoint: str, tmp_path: Path) -> Path:
         "method": "initialize",
         "params": {"clientInfo": {"name": "runner_contract_test", "version": "1.0"}},
     }
+    process_pipes = pipes(process)
     try:
-        process.stdin.write(isolated_agent_env_preamble(env, config_root=config_root))
-        process.stdin.write((json.dumps(initialize) + "\n").encode())
-        await process.stdin.drain()
+        process_pipes.stdin.write(
+            isolated_agent_env_preamble(env, config_root=config_root)
+        )
+        process_pipes.stdin.write((json.dumps(initialize) + "\n").encode())
+        await process_pipes.stdin.drain()
         while True:
-            line = await asyncio.wait_for(process.stdout.readline(), 10)
+            line = await asyncio.wait_for(process_pipes.stdout.readline(), 10)
             assert line, "official app-server exited before initialization"
             message = json.loads(line)
             if message.get("id") == 1:
                 assert "result" in message
                 assert "error" not in message
                 break
-        process.stdin.close()
+        process_pipes.stdin.close()
         assert await asyncio.wait_for(process.wait(), 10) == 0
     finally:
         if process.returncode is None:
@@ -420,8 +420,8 @@ def test_adding_codex_does_not_relax_claude_manifest_trust(tmp_path, field, valu
     path.write_text(json.dumps(manifest))
     with pytest.raises(RuntimeError, match="integrity"):
         RuntimeArtifactManager(
-            lambda _: None,
-            lambda _: None,
+            no_workspace,
+            no_runtime,
             tmp_path / "state",
             manifest_path=path,
         )
