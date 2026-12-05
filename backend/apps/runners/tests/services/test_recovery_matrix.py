@@ -57,7 +57,7 @@ def operation(kind, runner, workspace, user, definition):
                 task_id=uuid.uuid4(),
                 runner=runner,
                 workspace=None if kind == "delete_image" else workspace,
-                task_type=kind,
+                task_type=TaskType(kind),
                 operation_payload={"workspace_id": str(workspace.id)},
             )
         )
@@ -521,9 +521,10 @@ def test_exhausted_deletion_retry(runner, user):
     observe(runner, [resource(base)])
     plan = request_deletion(runner, user, base)
     service = RunnerService()
+    parent = ImageDeletionRequest.objects.get(pk=plan["id"])
     for _attempt in range(3):
         Progress.tick()
-        parent = ImageDeletionRequest.objects.get(pk=plan["id"])
+        parent.refresh_from_db()
         command = LifecycleCommand.objects.get(
             task_id=next(iter(parent.children.values()))
         )
