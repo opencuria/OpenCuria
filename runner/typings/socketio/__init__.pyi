@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from typing import Any, TypedDict, TypeVar, overload
+from typing import Any, TypedDict, TypeVar
 
 from typing_extensions import Unpack
 
@@ -49,55 +49,23 @@ class AsyncClient:
     ) -> None: ...
     async def connect(self, url: str, **options: Unpack[ConnectOptions]) -> None: ...
     async def wait(self) -> None: ...
-    async def emit(
-        self,
-        event: str,
-        data: object = None,
-        namespace: str | None = None,
-        callback: Callable[..., Any] | None = None,
-    ) -> None: ...
+    async def emit(self, event: str, data: object = None) -> None: ...
     async def call(
-        self,
-        event: str,
-        data: object = None,
-        namespace: str | None = None,
-        timeout: float = 60,
+        self, event: str, data: object = None, timeout: float = 60
     ) -> object: ...
-    @overload
-    def on(
-        self, event: str, handler: None = None, namespace: str | None = None
-    ) -> Callable[[_H], _H]: ...
-    @overload
-    def on(
-        self,
-        event: str,
-        handler: Callable[..., Awaitable[object]],
-        namespace: str | None = None,
-    ) -> None: ...
+    # The runner registers handlers by call (Connection._on), never as decorators.
+    def on(self, event: str, handler: Callable[..., Awaitable[object]]) -> None: ...
     def event(self, handler: _H) -> _H: ...
     async def disconnect(self) -> None: ...
     async def shutdown(self) -> None: ...
 
+# The test backend of the transport outage test (decorator registration only).
 class AsyncServer:
-    handlers: dict[str, dict[str, Callable[..., Any]]]
     eio: Any
     def __init__(self, **kwargs: object) -> None: ...
     def attach(self, app: object, socketio_path: str = "socket.io") -> None: ...
     async def shutdown(self) -> None: ...
     async def emit(
-        self,
-        event: str,
-        data: object = None,
-        to: str | None = None,
-        room: str | None = None,
-        namespace: str | None = None,
-        callback: Callable[..., Any] | None = None,
+        self, event: str, data: object = None, to: str | None = None
     ) -> None: ...
-    @overload
-    def on(
-        self, event: str, handler: None = None, namespace: str | None = None
-    ) -> Callable[[_H], _H]: ...
-    @overload
-    def on(
-        self, event: str, handler: Callable[..., Any], namespace: str | None = None
-    ) -> None: ...
+    def on(self, event: str) -> Callable[[_H], _H]: ...
