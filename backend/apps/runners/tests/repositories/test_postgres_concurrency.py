@@ -39,9 +39,14 @@ from apps.runners.repositories.lifecycle import (
     TaskRepository,
 )
 from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository
+from apps.runners.repositories.workspaces import NewWorkspace, WorkspaceRepository
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.operation_results import apply_result
-from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
+from apps.runners.services.workspace_configuration import (
+    WorkspaceChanges,
+    WorkspaceConfigurationService,
+    WorkspaceSelection,
+)
 from apps.runners.tests.support import (
     has_busy_agent,
     published_image,
@@ -69,30 +74,23 @@ def test_selection_vs_retirement(runner, user):
 
     def select():
         try:
-            return (
-                WorkspaceConfigurationService()
-                .create(
-                    workspace_fields={
-                        "workspace_id": uuid.uuid4(),
-                        "name": "Selected",
-                        "runner": runner,
-                        "created_by": user,
-                        "base_image_instance": base,
-                        "qemu_vcpus": runner.qemu_default_vcpus,
-                        "qemu_memory_mb": runner.qemu_default_memory_mb,
-                        "qemu_disk_size_gb": runner.qemu_default_disk_size_gb,
-                    },
+            workspace, _ = WorkspaceConfigurationService().create(
+                NewWorkspace(
+                    workspace_id=uuid.uuid4(),
                     runner=runner,
-                    user=user,
-                    organization_id=runner.organization_id,
-                    credentials=[],
-                    plugin_ids=[],
-                    task_id=uuid.uuid4(),
-                )[0]
-                .id
+                    name="Selected",
+                    base_image_instance=base,
+                    qemu_vcpus=runner.qemu_default_vcpus,
+                    qemu_memory_mb=runner.qemu_default_memory_mb,
+                    qemu_disk_size_gb=runner.qemu_default_disk_size_gb,
+                    created_by=user,
+                ),
+                WorkspaceSelection(organization_id=runner.organization_id),
+                task_id=uuid.uuid4(),
             )
         except ConflictError:
             return None
+        return workspace.id
 
     selected, plan = race(runner, select, lambda: request_deletion(runner, user, base))
     base.refresh_from_db()
@@ -307,6 +305,7 @@ def test_stale_configuration_vs_inter_child_capture(
         pytest.skip("requires real PostgreSQL row locks")
     configuration = WorkspaceConfigurationService()
     stale = configuration.workspaces.get_by_id(workspace.id)
+    assert stale is not None
     real_get = configuration.workspaces.get_by_id
     _, stop = Capture.allocate(
         workspace.id, "Inter-child capture", has_busy_agent=has_busy_agent
@@ -326,22 +325,19 @@ def test_stale_configuration_vs_inter_child_capture(
     monkeypatch.setattr(configuration.workspaces, "get_by_id", stale_preflight)
     resolve = Mock(side_effect=AssertionError("capture must reject selections"))
     monkeypatch.setattr(configuration, "_resolve_final_credentials", resolve)
-    fields = {"credentials": None, "plugin_ids": None}
-    fields.update(
-        {
-            "name": {"name": "Forbidden change"},
-            "credentials": {"credentials": []},
-            "plugins": {"plugin_ids": []},
-        }[selection]
-    )
+    changes = {
+        "name": WorkspaceChanges(name="Forbidden change"),
+        "credentials": WorkspaceChanges(credentials=[]),
+        "plugins": WorkspaceChanges(plugin_ids=[]),
+    }[selection]
 
     def update():
         with pytest.raises(ConflictError, match="lifecycle outcome unresolved"):
             configuration.update(
-                workspace_id=workspace.id,
+                workspace.id,
+                changes,
                 user=user,
                 organization_id=runner.organization_id,
-                **fields,
             )
         return "rejected"
 
@@ -520,11 +516,10 @@ def test_heartbeat_cas_rechecks_after_waiting_for_newer_workspace_commit(
     """A blocked observation must recheck state after the lifecycle writer wins."""
     from threading import Event
 
-    from apps.runners.repositories.workspaces import WorkspaceRepository
-
     if connection.vendor != "postgresql":
         pytest.skip("requires PostgreSQL UPDATE predicate recheck")
     stale = WorkspaceRepository.get_by_id(workspace.id)
+    assert stale is not None
     pids = Queue()
 
     def heartbeat():
