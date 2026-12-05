@@ -9,6 +9,7 @@ import {
   markHarnessSessionUnread,
 } from '@/services/harness.api'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
+import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/services/harness.api', () => ({
   listHarnessConversations: vi.fn().mockResolvedValue([]),
@@ -70,7 +71,7 @@ describe('harnessConversations store unread', () => {
     await store.markAsRead('session-1')
     expect(markReadMock).not.toHaveBeenCalled()
 
-    store.conversations[0]!.unread = true
+    present(store.conversations[0]).unread = true
     let resolve!: () => void
     markReadMock.mockImplementationOnce(
       () =>

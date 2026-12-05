@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useSidePanelStore } from './sidePanel'
 import { MIN_PANEL_WIDTH } from '@/lib/sidePanel'
 import { readStored, STORED, writeStored } from '@/lib/browserStorage'
+import { present } from '@/components/queries.fixtures'
 
 describe('sidePanel store', () => {
   beforeEach(() => {
@@ -24,12 +25,12 @@ describe('sidePanel store', () => {
     store.toggle()
     expect(store.isOpen).toBe(true)
     expect(store.hasOpened).toBe(true)
-    expect(JSON.parse(readStored(STORED.sidePanelState)!)).toMatchObject({
+    expect(JSON.parse(present(readStored(STORED.sidePanelState)))).toMatchObject({
       isOpen: true,
     })
     store.toggle()
     expect(store.isOpen).toBe(false)
-    expect(JSON.parse(readStored(STORED.sidePanelState)!)).toMatchObject({
+    expect(JSON.parse(present(readStored(STORED.sidePanelState)))).toMatchObject({
       isOpen: false,
     })
   })

@@ -87,7 +87,9 @@ export function loadMonaco(): Promise<MonacoRuntime> {
       .then(() => import('monaco-editor/editor.js'))
       .then((monaco) => {
         applyTheme(monaco)
-        const observer = new MutationObserver(() => applyTheme(monaco))
+        const observer = new MutationObserver(() => {
+          applyTheme(monaco)
+        })
         observer.observe(document.documentElement, {
           attributes: true,
           attributeFilter: ['class', 'style'],

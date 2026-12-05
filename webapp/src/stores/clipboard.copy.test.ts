@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useNotificationStore } from '@/stores/notifications'
 import { copyToClipboard, useClipboardStore } from './clipboard'
 import { writeClipboardText } from '@/lib/clipboardWrite'
+import { present } from '@/components/queries.fixtures'
 
 vi.mock('vue-sonner', () => ({
   toast: {
@@ -114,7 +115,7 @@ describe('clipboard operations', () => {
     const focusTarget = document.createElement('button')
     document.body.appendChild(focusTarget)
     focusTarget.focus()
-    const selection = document.getSelection()!
+    const selection = present(document.getSelection())
     const range = document.createRange()
     range.selectNodeContents(target)
     selection.removeAllRanges()
@@ -266,7 +267,7 @@ describe('clipboard cancellation boundaries', () => {
     const controller = new AbortController()
     let blob!: Promise<Blob>
     const write = vi.fn(async (items: TestClipboardItem[]) => {
-      blob = items[0]!.values['text/plain'] as Promise<Blob>
+      blob = present(items[0]).values['text/plain'] as Promise<Blob>
       await blob
     })
     stubClipboard({ write })

@@ -1,15 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { bindDesktopClipboard, createDesktopClipboardReader } from './desktopClipboard'
+import { present } from '@/components/queries.fixtures'
 
 function createFrame() {
   const frame = document.createElement('iframe')
   document.body.appendChild(frame)
-  const doc = frame.contentDocument!
+  const doc = present(frame.contentDocument)
   doc.open()
   doc.write('<!doctype html><html><body><canvas tabindex="0"></canvas></body></html>')
   doc.close()
-  const canvas = doc.querySelector('canvas')!
+  const canvas = present(doc.querySelector('canvas'))
   canvas.focus()
   return {
     frame,
@@ -142,7 +143,9 @@ describe('bindDesktopClipboard', () => {
       copy,
       paste,
     })
-    const input = doc.querySelector<HTMLTextAreaElement>('[aria-label="Desktop clipboard input"]')!
+    const input = present(
+      doc.querySelector<HTMLTextAreaElement>('[aria-label="Desktop clipboard input"]'),
+    )
     const receivedByCanvas: string[] = []
     const receivedByInput: string[] = []
     for (const type of ['keydown', 'keyup', 'paste'] as const) {
@@ -191,7 +194,9 @@ describe('bindDesktopClipboard', () => {
     }
 
     keyboard(win, canvas, 'keydown', { key: 'v', ctrlKey: true, shiftKey: true })
-    const input = doc.querySelector<HTMLTextAreaElement>('[aria-label="Desktop clipboard input"]')!
+    const input = present(
+      doc.querySelector<HTMLTextAreaElement>('[aria-label="Desktop clipboard input"]'),
+    )
     pasteEvent(win, input, 'terminal text')
     await Promise.resolve()
     await Promise.resolve()
@@ -218,7 +223,7 @@ describe('bindDesktopClipboard', () => {
       doc.createElement('textarea'),
       doc.createElement('div'),
     ]
-    editors[2]!.setAttribute('contenteditable', 'true')
+    present(editors[2]).setAttribute('contenteditable', 'true')
     doc.body.append(...editors)
     for (const editor of editors) {
       keyboard(win, editor, 'keydown', { key: 'c', ctrlKey: true })
@@ -246,7 +251,9 @@ describe('bindDesktopClipboard', () => {
     const forwarded: string[] = []
     canvas.addEventListener('keydown', (event) => forwarded.push(event.key))
     keyboard(win, canvas, 'keydown', { key: 'v', ctrlKey: true })
-    const input = doc.querySelector<HTMLTextAreaElement>('[aria-label="Desktop clipboard input"]')!
+    const input = present(
+      doc.querySelector<HTMLTextAreaElement>('[aria-label="Desktop clipboard input"]'),
+    )
     pasteEvent(win, input, 'rejected')
     await Promise.resolve()
     await Promise.resolve()

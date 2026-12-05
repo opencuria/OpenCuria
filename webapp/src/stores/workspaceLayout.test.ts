@@ -73,9 +73,13 @@ describe('workspace layout', () => {
       throw new Error('Disabled')
     })
     layout.sidebarChatOpen = true
-    expect(() => layout.moveChat()).not.toThrow()
+    expect(() => {
+      layout.moveChat()
+    }).not.toThrow()
     layout.setLeftWidth(450)
-    expect(() => layout.persistLeftWidth()).not.toThrow()
+    expect(() => {
+      layout.persistLeftWidth()
+    }).not.toThrow()
     expect(layout.leftWidth).toBe(450)
   })
 })

@@ -103,7 +103,9 @@ export const useGitStore = defineStore('git', () => {
       reset()
       const key = storedFamilyKey(STORED_FAMILIES.gitRepository, id)
       const bound = new GitController(transport, id, {
-        notify: ({ tone, title, message }) => notifications[tone](title, message),
+        notify: ({ tone, title, message }) => {
+          notifications[tone](title, message)
+        },
         selection: {
           load: async () => readStored(key),
           save: async (path) => {

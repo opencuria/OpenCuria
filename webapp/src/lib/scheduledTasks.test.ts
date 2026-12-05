@@ -19,6 +19,7 @@ import {
 } from '@opencuria/chat-core/scheduleDrafts'
 import type { ScheduleDraft } from '@opencuria/chat-core/scheduleDrafts'
 import { nextCronOccurrences } from '@opencuria/chat-core/scheduleCron'
+import { present } from '@/components/queries.fixtures'
 
 const base = {
   name: 'Daily review',
@@ -92,7 +93,9 @@ describe('schedule drafts', () => {
   it('defaults new drafts to a one-time run at the next 09:00', () => {
     const fresh = defaultScheduleDraft('UTC')
     expect(fresh).toMatchObject({ mode: 'once', times: ['09:00'] })
-    expect(onceOccurrence(fresh.date, '09:00', 'UTC')!.getTime()).toBeGreaterThan(Date.now())
+    expect(present(onceOccurrence(fresh.date, '09:00', 'UTC')).getTime()).toBeGreaterThan(
+      Date.now(),
+    )
     const now = new Date('2026-10-24T10:00:00Z')
     expect(nextDateAt('09:00', 'UTC', now)).toBe('2026-10-25')
     expect(nextDateAt('11:00', 'UTC', now)).toBe('2026-10-24')

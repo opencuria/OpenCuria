@@ -6,6 +6,7 @@ import { useDesktopSession } from './useDesktopSession'
 import { desktopViewerSession } from '../stores/desktopViewer'
 import * as api from '@/services/workspaces.api'
 import { copyToClipboard } from '@/stores/clipboard'
+import { present } from '@/components/queries.fixtures'
 
 /*
  * Shared setup for the useDesktopSession tests. Every test file mocks
@@ -64,7 +65,7 @@ export function surface(id: string, observer = false) {
   const scope = effectScope()
   scopes.push(scope)
   const workspaceId = ref(id)
-  const session = scope.run(() => useDesktopSession(workspaceId, { observer }))!
+  const session = present(scope.run(() => useDesktopSession(workspaceId, { observer })))
   return { scope, session, workspaceId }
 }
 export function status(id: string, state = 'held', epoch = 'epoch-1') {
@@ -94,11 +95,15 @@ export function setupDesktopSessionTest(): void {
 }
 
 export async function teardownDesktopSessionTest(): Promise<void> {
-  scopes.splice(0).forEach((scope) => scope.stop())
+  scopes.splice(0).forEach((scope) => {
+    scope.stop()
+  })
   restoreClipboardStubs
     .splice(0)
     .reverse()
-    .forEach((restore) => restore())
+    .forEach((restore) => {
+      restore()
+    })
   await flushPromises()
   vi.useRealTimers()
 }

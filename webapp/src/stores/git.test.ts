@@ -119,7 +119,9 @@ describe('git store', () => {
 
     store.selectRepo('/workspace/docs')
     expect(store.viewingDiffPath).toBeNull()
-    await vi.waitFor(() => expect(getRepo).toHaveBeenCalledWith('ws-1', '/workspace/docs'))
+    await vi.waitFor(() => {
+      expect(getRepo).toHaveBeenCalledWith('ws-1', '/workspace/docs')
+    })
   })
 
   it('drops stale results on workspace switches and resets cleanly', async () => {

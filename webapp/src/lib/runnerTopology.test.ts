@@ -10,6 +10,7 @@ import {
   buildStorageGeneration,
   buildStorageRuntime,
 } from '@opencuria/client/types/runners.fixtures'
+import { present } from '@/components/queries.fixtures'
 const ws = (id: string): RunnerStorageWorkspace => ({
   id,
   name: `Workspace ${id}`,
@@ -88,7 +89,7 @@ describe('runner topology', () => {
     expect(graph.nodes).toHaveLength(6)
     expect(graph.edges).toHaveLength(5)
     expect(graph.edges.every((e) => e.kind === 'physical')).toBe(true)
-    const base = graph.nodes.find((n) => n.generation)!
+    const base = present(graph.nodes.find((n) => n.generation))
     expect(base.label).toBe('Base image')
     expect(graph.nodes.find((n) => n.unresolved)?.unassigned).toBe(false)
     expect(graph.nodes.find((n) => n.label === 'loose')?.unassigned).toBe(true)
@@ -101,7 +102,7 @@ it('never lets a tombstone take an active physical reference or create domain ed
     [generation({ id: 'deleted', status: 'deleted', name: 'Deleted image' }), generation()],
   )
   expect(graph.nodes.find((node) => node.resource)?.generation?.id).toBe('image')
-  const tombstone = graph.nodes.find((node) => node.generation?.id === 'deleted')!
+  const tombstone = present(graph.nodes.find((node) => node.generation?.id === 'deleted'))
   expect(tombstone.resource).toBeUndefined()
   expect(graph.edges.some((edge) => edge.from === tombstone.key || edge.to === tombstone.key)).toBe(
     false,
@@ -148,7 +149,7 @@ describe('collapsed runner topology', () => {
     const projected = projectRunnerTopology(graph)
     expect(JSON.stringify(graph)).toBe(before)
     expect(projected.nodes).toHaveLength(2)
-    const workspace = projected.nodes.find((node) => node.workspace)!
+    const workspace = present(projected.nodes.find((node) => node.workspace))
     expect(workspace).toMatchObject({
       key: key('workspace', 'a'),
       label: 'Workspace a',

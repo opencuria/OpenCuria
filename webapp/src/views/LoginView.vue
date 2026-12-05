@@ -93,7 +93,7 @@ onMounted(async () => {
           <CardTitle class="text-xl">Sign in</CardTitle>
         </CardHeader>
 
-        <form @submit.prevent="handleLogin" class="space-y-4">
+        <form class="space-y-4" @submit.prevent="handleLogin">
           <div class="space-y-2">
             <Label for="email">Email</Label>
             <Input

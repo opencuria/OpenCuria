@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { GitRefTag } from '@opencuria/chat-core/gitTypes'
 import { groupRefTags, parseRemoteRef } from '@opencuria/chat-core/gitRefGroups'
+import { present } from '@/components/queries.fixtures'
 
 function tag(name: string, remote = false, current = false): GitRefTag {
   return { name, remote, current }
@@ -33,7 +34,7 @@ describe('groupRefTags', () => {
       ['origin', 'upstream'],
     )
     expect(groups).toHaveLength(1)
-    expect(groups[0]!.remotes).toEqual([
+    expect(present(groups[0]).remotes).toEqual([
       { full: 'origin/main', remote: 'origin' },
       { full: 'upstream/main', remote: 'upstream' },
     ])
@@ -55,6 +56,6 @@ describe('groupRefTags', () => {
     )
     expect(groups).toHaveLength(2)
     expect(groups[0]).toMatchObject({ isHead: true, local: { name: 'HEAD' } })
-    expect(groups[0]!.remotes).toEqual([])
+    expect(present(groups[0]).remotes).toEqual([])
   })
 })

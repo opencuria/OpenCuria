@@ -16,6 +16,7 @@ import {
   buildScheduledTask,
   buildScheduledTaskRun,
 } from '@opencuria/chat-core/scheduledTasks.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 const api = vi.hoisted(() => ({
   list: vi.fn(),
@@ -108,7 +109,11 @@ describe('ScheduledTasksView', () => {
     expect(rail.text()).toContain('Paused')
     expect(api.runs).toHaveBeenCalledWith('a')
     const blocks = grid(wrapper).props('blocks') as CalendarBlock[][]
-    expect(blocks[2]!.map((block) => block.taskId).sort()).toEqual(['a', 'b'])
+    expect(
+      present(blocks[2])
+        .map((block) => block.taskId)
+        .sort(),
+    ).toEqual(['a', 'b'])
   })
 
   it('limits the rail to planned and recorded occurrences in the displayed week', async () => {
@@ -147,9 +152,11 @@ describe('ScheduledTasksView', () => {
   it('moves a run and offers undo', async () => {
     await useScheduledTaskStore().refresh()
     const { wrapper } = await mountView()
-    const block = (grid(wrapper).props('blocks') as CalendarBlock[][])[2]!.find(
-      (item) => item.taskId === 'a',
-    )!
+    const block = present(
+      present((grid(wrapper).props('blocks') as CalendarBlock[][])[2]).find(
+        (item) => item.taskId === 'a',
+      ),
+    )
     grid(wrapper).vm.$emit('move', block, new Date(Date.UTC(2026, 5, 17)), 11 * 60 + 15)
     await flushPromises()
     expect(api.update).toHaveBeenCalledWith('a', {
@@ -159,7 +166,7 @@ describe('ScheduledTasksView', () => {
       cron_expression: '',
       run_date: null,
     })
-    const options = vi.mocked(toast.success).mock.calls[0]![1] as {
+    const options = present(vi.mocked(toast.success).mock.calls[0])[1] as {
       action: { label: string; onClick: () => void }
     }
     expect(options.action.label).toBe('Undo')
@@ -178,9 +185,11 @@ describe('ScheduledTasksView', () => {
     await useScheduledTaskStore().refresh()
     api.update.mockRejectedValueOnce(new Error('Server unavailable'))
     const { wrapper } = await mountView()
-    const block = (grid(wrapper).props('blocks') as CalendarBlock[][])[2]!.find(
-      (item) => item.taskId === 'a',
-    )!
+    const block = present(
+      present((grid(wrapper).props('blocks') as CalendarBlock[][])[2]).find(
+        (item) => item.taskId === 'a',
+      ),
+    )
     grid(wrapper).vm.$emit('move', block, new Date(Date.UTC(2026, 5, 17)), 11 * 60 + 15)
     await flushPromises()
     expect(toast.error).toHaveBeenCalledWith(
@@ -188,7 +197,7 @@ describe('ScheduledTasksView', () => {
       expect.objectContaining({ description: 'Server unavailable' }),
     )
     expect(useScheduledTaskStore().tasks.find((item) => item.id === 'a')?.local_time).toBe('09:00')
-    const moved = (grid(wrapper).props('blocks') as CalendarBlock[][])[2]!.find(
+    const moved = present((grid(wrapper).props('blocks') as CalendarBlock[][])[2]).find(
       (item) => item.taskId === 'a',
     )
     expect(moved?.start).toBe(9 * 60)

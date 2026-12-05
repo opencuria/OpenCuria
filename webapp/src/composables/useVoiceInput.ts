@@ -31,8 +31,12 @@ let microphoneOwner: symbol | null = null
 const browserConnectivity: VoiceConnectivity = {
   online: () => globalThis.navigator?.onLine !== false,
   watch(listener) {
-    const online = () => listener(true)
-    const offline = () => listener(false)
+    const online = () => {
+      listener(true)
+    }
+    const offline = () => {
+      listener(false)
+    }
     globalThis.addEventListener?.('online', online)
     globalThis.addEventListener?.('offline', offline)
     return () => {
@@ -200,7 +204,9 @@ export function useVoiceInput(onResult: (text: string, path?: string) => void) {
         },
       })
       if (current !== generation) {
-        acquired.getTracks().forEach((track) => track.stop())
+        acquired.getTracks().forEach((track) => {
+          track.stop()
+        })
         return
       }
       stream = acquired
@@ -370,10 +376,9 @@ export function useVoiceInput(onResult: (text: string, path?: string) => void) {
     const finalized = Promise.race([
       stopped,
       new Promise<never>((_, reject) => {
-        finalizeTimer = setTimeout(
-          () => reject(new Error('The browser could not finish the recording. Please try again.')),
-          10_000,
-        )
+        finalizeTimer = setTimeout(() => {
+          reject(new Error('The browser could not finish the recording. Please try again.'))
+        }, 10_000)
       }),
     ])
     try {

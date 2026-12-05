@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Runner } from '@opencuria/client/types/runners'
 import { useRunnerStore } from './runners'
+import { present } from '@/components/queries.fixtures'
 
 const api = vi.hoisted(() => ({ list: vi.fn(), rotate: vi.fn(), remove: vi.fn() }))
 const notifications = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
@@ -43,7 +44,7 @@ describe('runner store', () => {
     api.rotate.mockResolvedValueOnce(result)
 
     await expect(store.rotateRunnerToken('r1')).resolves.toEqual(result)
-    expect(store.runners[0]!.status).toBe('offline')
+    expect(present(store.runners[0]).status).toBe('offline')
   })
 
   it('keeps a runner the server refused to delete and says why', async () => {

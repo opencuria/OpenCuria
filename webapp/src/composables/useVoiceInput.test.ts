@@ -8,6 +8,7 @@ import { startPointing } from '@/services/voicePointing'
 import { saveVoiceRecording, transcribeVoice } from '@/services/voice.api'
 import { type VoiceTranscript } from '@opencuria/client/types/voice'
 import { buildVoiceTranscript } from '@opencuria/client/types/voice.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/lib/voiceAudio', () => ({ monitorVoiceAudio: vi.fn(() => null) }))
 vi.mock('@/lib/chatUpload', () => ({ fileToBase64: vi.fn() }))
@@ -124,9 +125,13 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
-  sessions.forEach((session) => session.cancel())
+  sessions.forEach((session) => {
+    session.cancel()
+  })
   sessions = []
-  wrappers.forEach((wrapper) => wrapper.unmount())
+  wrappers.forEach((wrapper) => {
+    wrapper.unmount()
+  })
   wrappers = []
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -185,13 +190,13 @@ describe('useVoiceInput microphone lifecycle', () => {
   it('collects the final stop chunk and inserts the transcript exactly once on repeated stop', async () => {
     const { voice, onResult } = create()
     await voice.start(options)
-    const recorder = FakeMediaRecorder.instances[0]!
+    const recorder = present(FakeMediaRecorder.instances[0])
     recorder.emit('first')
     now = 1200
     await Promise.all([voice.stop(), voice.stop()])
     expect(recorder.stop).toHaveBeenCalledOnce()
     expect(media.track.stop).toHaveBeenCalledOnce()
-    const file = vi.mocked(fileToBase64).mock.calls[0]![0]
+    const file = present(vi.mocked(fileToBase64).mock.calls[0])[0]
     expect(file.size).toBe(new Blob(['firstfinal']).size)
     expect(transcribeVoice).toHaveBeenCalledWith(
       'workspace-1',
@@ -215,7 +220,7 @@ describe('useVoiceInput microphone lifecycle', () => {
     now = 1000
     const stopping = voice.stop()
     await settle()
-    const signal = vi.mocked(transcribeVoice).mock.calls[0]![2]!
+    const signal = present(present(vi.mocked(transcribeVoice).mock.calls[0])[2])
     voice.cancel()
     expect(signal.aborted).toBe(true)
     pending.resolve(transcript)
@@ -262,9 +267,11 @@ describe('useVoiceInput microphone lifecycle', () => {
     vi.mocked(transcribeVoice).mockImplementationOnce(
       (_workspace, _payload, signal) =>
         new Promise((_resolve, reject) => {
-          signal!.addEventListener(
+          present(signal).addEventListener(
             'abort',
-            () => reject(new DOMException('Aborted', 'AbortError')),
+            () => {
+              reject(new DOMException('Aborted', 'AbortError'))
+            },
             { once: true },
           )
         }),
@@ -274,7 +281,7 @@ describe('useVoiceInput microphone lifecycle', () => {
     now = 1000
     const stopping = voice.stop()
     await settle()
-    const signal = vi.mocked(transcribeVoice).mock.calls[0]![2]!
+    const signal = present(present(vi.mocked(transcribeVoice).mock.calls[0])[2])
     await vi.advanceTimersByTimeAsync(299_999)
     expect(signal.aborted).toBe(false)
     expect(voice.state.value).toBe('processing')
@@ -293,7 +300,7 @@ describe('useVoiceInput microphone lifecycle', () => {
   it('cleans up if the browser never emits its final recorder stop event', async () => {
     const { voice, onResult } = create()
     await voice.start(options)
-    const recorder = FakeMediaRecorder.instances[0]!
+    const recorder = present(FakeMediaRecorder.instances[0])
     recorder.emit('unfinished-audio')
     recorder.stop.mockImplementation(() => {
       recorder.state = 'inactive'
@@ -338,7 +345,7 @@ describe('useVoiceInput microphone lifecycle', () => {
     const { voice, onResult } = create()
     await voice.start(options)
     now = 1000
-    wrappers[0]!.unmount()
+    present(wrappers[0]).unmount()
     await settle()
     expect(media.track.stop).toHaveBeenCalledOnce()
     expect(onResult).not.toHaveBeenCalled()
@@ -371,7 +378,7 @@ describe('useVoiceInput microphone lifecycle', () => {
   it('drops oversized audio and releases the microphone', async () => {
     const { voice } = create()
     await voice.start({ ...options, maxAudioBytes: 4 })
-    FakeMediaRecorder.instances[0]!.emit('oversized')
+    present(FakeMediaRecorder.instances[0]).emit('oversized')
     await settle()
     expect(voice.error.value).toMatch(/size limit/i)
     expect(voice.audio.value).toBeNull()

@@ -9,6 +9,7 @@ import {
 import { ApiRequestError } from '@opencuria/client/api'
 import { get, post, postDuringClipboardGesture } from './api'
 import { connectOAuthService, reconnectOAuthCredential } from './credentials.api'
+import { present } from '@/components/queries.fixtures'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -30,7 +31,7 @@ it('includes cookies when starting OAuth without changing the policy of other re
     ],
   )
   expect(
-    fetchMock.mock.calls.slice(0, 2).map(([, init]) => JSON.parse(init!.body as string)),
+    fetchMock.mock.calls.slice(0, 2).map(([, init]) => JSON.parse(present(init).body as string)),
   ).toEqual([{ name: 'Notion', organization_credential: false }, { name: 'Notion' }])
 })
 

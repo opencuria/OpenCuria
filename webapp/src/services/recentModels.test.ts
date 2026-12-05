@@ -125,7 +125,9 @@ describe('recentModels', () => {
 
     // Save failures never throw (send must not break).
     saveMock.mockRejectedValueOnce(new Error('down'))
-    expect(() => recordRecentModelUsage('c', '')).not.toThrow()
+    expect(() => {
+      recordRecentModelUsage('c', '')
+    }).not.toThrow()
   })
 
   it('does not reuse preferences or pending responses across organizations', async () => {

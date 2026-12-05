@@ -104,7 +104,9 @@ export function captureDesktopFrame(
       if (error) reject(error)
       else resolve(frame!)
     }
-    const onAbort = (): void => finish(new Error('Desktop capture cancelled.'))
+    const onAbort = (): void => {
+      finish(new Error('Desktop capture cancelled.'))
+    }
     const onMessage = (event: MessageEvent): void => {
       if (!isTrustedDesktopMessage(event, iframe, window.location.href)) return
       const data = event.data
@@ -141,10 +143,9 @@ export function captureDesktopFrame(
           capturedAt: data.captured_at,
         })
     }
-    const timer = setTimeout(
-      () => finish(new Error('Desktop capture timed out. Reopen the desktop and retry.')),
-      5000,
-    )
+    const timer = setTimeout(() => {
+      finish(new Error('Desktop capture timed out. Reopen the desktop and retry.'))
+    }, 5000)
     window.addEventListener('message', onMessage)
     signal.addEventListener('abort', onAbort, { once: true })
     if (signal.aborted) {
@@ -492,7 +493,9 @@ export function startPointing(
         pendingCapture = null
       })
   }
-  const sampleTimer = setInterval(() => sample('move'), VISUAL_SAMPLE_INTERVAL_MS)
+  const sampleTimer = setInterval(() => {
+    sample('move')
+  }, VISUAL_SAMPLE_INTERVAL_MS)
   const frameTimer = setInterval(capture, VISUAL_FRAME_INTERVAL_MS)
   const listeners = ['pointermove', 'pointerdown', 'pointerup'] as const
   for (const name of listeners) document.addEventListener(name, pointer, true)

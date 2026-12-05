@@ -113,7 +113,9 @@ export function useDesktopSession(workspaceId: Ref<string>, options?: DesktopSes
     vmClipboardControllers.clear()
     stopStateWatch()
     stopWorkspaceWatch()
-    cleanupFns.splice(0).forEach((fn) => fn())
+    cleanupFns.splice(0).forEach((fn) => {
+      fn()
+    })
     for (const id of retained) void stopDesktopIfActive(id)
   }
   if (getCurrentScope()) onScopeDispose(cleanupSocketListeners)
@@ -219,9 +221,13 @@ export function useDesktopSession(workspaceId: Ref<string>, options?: DesktopSes
       const copied = await Promise.race([
         copyRequest,
         new Promise<boolean>((resolve) => {
-          const onAbort = (): void => resolve(false)
+          const onAbort = (): void => {
+            resolve(false)
+          }
           signal.addEventListener('abort', onAbort, { once: true })
-          removeAbortListener = () => signal.removeEventListener('abort', onAbort)
+          removeAbortListener = () => {
+            signal.removeEventListener('abort', onAbort)
+          }
           if (signal.aborted) onAbort()
         }),
       ])

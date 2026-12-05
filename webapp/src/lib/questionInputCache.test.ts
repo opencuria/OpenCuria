@@ -64,9 +64,15 @@ describe('question input cache', () => {
     })
 
     expect(loadQuestionInputCache(cacheKey, 1)).toBeNull()
-    expect(() => saveQuestionInputCache(cacheKey, draft)).not.toThrow()
-    expect(() => clearQuestionInputCache(identity, request)).not.toThrow()
-    expect(() => clearQuestionInputCaches()).not.toThrow()
+    expect(() => {
+      saveQuestionInputCache(cacheKey, draft)
+    }).not.toThrow()
+    expect(() => {
+      clearQuestionInputCache(identity, request)
+    }).not.toThrow()
+    expect(() => {
+      clearQuestionInputCaches()
+    }).not.toThrow()
   })
 
   it('prunes only absent requests in the authoritative session scope', () => {

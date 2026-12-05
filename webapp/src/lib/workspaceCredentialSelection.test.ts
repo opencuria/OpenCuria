@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { toggleWorkspaceCredentialSelection } from '@opencuria/chat-core/workspaceConfiguration'
+import { present } from '@/components/queries.fixtures'
 
 describe('workspaceCredentialSelection', () => {
   it('replaces the existing selection for the same service', () => {
@@ -11,7 +12,11 @@ describe('workspaceCredentialSelection', () => {
     ]
 
     expect(
-      toggleWorkspaceCredentialSelection(['cred-1', 'cred-3'], credentials[1]!, credentials),
+      toggleWorkspaceCredentialSelection(
+        ['cred-1', 'cred-3'],
+        present(credentials[1]),
+        credentials,
+      ),
     ).toEqual(['cred-3', 'cred-2'])
   })
 

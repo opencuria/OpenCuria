@@ -13,6 +13,7 @@ import {
 import type { HarnessMessage, HarnessSession, HarnessSteer } from '@opencuria/chat-core/harness'
 import { emptyTimeline } from '@/stores/harness.fixtures'
 import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 const notifyError = vi.hoisted(() => vi.fn())
 
@@ -117,7 +118,9 @@ describe('harness store steering', () => {
       store.handlePartUpdated('session-1', { steer: 'Use pnpm', steer_id: 's1' }, opts)
       store.handlePartUpdated('session-1', { steer: 'Use pnpm', steer_id: 's1' }, opts)
 
-      const parts = store.messagesBySession['session-1']!.find((m) => m.id === 'assistant-1')!.parts
+      const parts = present(
+        present(store.messagesBySession['session-1']).find((m) => m.id === 'assistant-1'),
+      ).parts
       expect(parts.filter((part) => part.type === 'steer')).toHaveLength(1)
       expect(parts.find((part) => part.id === 't1')?.state).toBe('completed')
     })

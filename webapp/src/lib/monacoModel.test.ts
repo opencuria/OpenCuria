@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { editor } from 'monaco-editor/editor.js'
 import { updateMonacoModel } from './monacoModel'
+import { present } from '@/components/queries.fixtures'
 
 /** Model adapter reflecting Monaco's separate BOM and EOL storage. */
 function modelFor(initial: string) {
@@ -26,7 +27,7 @@ function modelFor(initial: string) {
     })),
     pushEditOperations: vi.fn(
       (_selections: unknown, edits: editor.IIdentifiedSingleEditOperation[]) => {
-        content = edits[0]!.text!.replace(/\r\n/g, '\n')
+        content = present(present(edits[0]).text).replace(/\r\n/g, '\n')
         return null
       },
     ),

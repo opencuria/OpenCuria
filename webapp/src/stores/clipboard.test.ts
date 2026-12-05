@@ -61,12 +61,12 @@ describe('clipboard store', () => {
     expect(requestLoadFailed(store)).toBe(false)
 
     content.resolve('loaded text')
-    await vi.waitFor(() =>
+    await vi.waitFor(() => {
       expect(store.request).toMatchObject({
         text: 'loaded text',
         loading: false,
-      }),
-    )
+      })
+    })
 
     store.finish()
     await expect(result).resolves.toBe(false)
@@ -78,7 +78,9 @@ describe('clipboard store', () => {
     const result = store.requestCopy(content.promise, 'artifact')
     content.reject(new Error('sensitive response detail'))
 
-    await vi.waitFor(() => expect(store.request?.error).toBeTruthy())
+    await vi.waitFor(() => {
+      expect(store.request?.error).toBeTruthy()
+    })
     expect(requestLoadFailed(store)).toBe(true)
     expect(store.request).toMatchObject({
       label: 'artifact',
@@ -101,13 +103,13 @@ describe('clipboard store', () => {
     const firstResult = store.requestCopy(first.promise, 'artifact')
     const secondResult = store.requestCopy(Promise.resolve('second text'), 'artifact')
 
-    await vi.waitFor(() =>
+    await vi.waitFor(() => {
       expect(store.request).toMatchObject({
         label: 'artifact',
         text: 'second text',
         loading: false,
-      }),
-    )
+      })
+    })
     first.resolve('stale first text')
     await Promise.resolve()
 
@@ -122,7 +124,9 @@ describe('clipboard store', () => {
     stubClipboard({ writeText })
     const store = useClipboardStore()
     const result = store.requestCopy(Promise.resolve('copy this'), 'artifact')
-    await vi.waitFor(() => expect(store.request?.loading).toBe(false))
+    await vi.waitFor(() => {
+      expect(store.request?.loading).toBe(false)
+    })
 
     await store.copyNow()
 
@@ -138,7 +142,9 @@ describe('clipboard store', () => {
     stubClipboard({ writeText })
     const store = useClipboardStore()
     store.requestCopy(Promise.resolve('copy this'), 'artifact')
-    await vi.waitFor(() => expect(store.request?.loading).toBe(false))
+    await vi.waitFor(() => {
+      expect(store.request?.loading).toBe(false)
+    })
 
     const firstAttempt = store.copyNow()
     const secondAttempt = store.copyNow()

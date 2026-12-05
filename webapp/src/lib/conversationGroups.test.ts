@@ -14,6 +14,7 @@ import {
   selectSidebarWorkspaces,
 } from '@opencuria/chat-core/conversationGroups'
 import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 /** Every value of a contract enum; `satisfies` fails when the contract adds one. */
 const WORKSPACE_STATUSES = Object.keys({
@@ -254,8 +255,8 @@ describe('groupConversationsByWorkspace', () => {
     ])
     expect(groupedIds('running')).toEqual(groupedIds())
     expect(groupedIds(null)).toEqual(groupedIds())
-    expect(isConversationWorkspaceEligible(workspaces[1]!, 'stopped-a')).toBe(true)
-    expect(isConversationWorkspaceEligible(workspaces[1]!)).toBe(false)
+    expect(isConversationWorkspaceEligible(present(workspaces[1]), 'stopped-a')).toBe(true)
+    expect(isConversationWorkspaceEligible(present(workspaces[1]))).toBe(false)
   })
 
   it.each([

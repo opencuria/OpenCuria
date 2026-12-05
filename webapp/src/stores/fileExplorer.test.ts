@@ -15,6 +15,7 @@ import { FileTransferError } from '@opencuria/client/files'
 import type { WorkspaceFileLink } from '@opencuria/chat-core/workspaceFiles'
 import { flushPromises } from '@vue/test-utils'
 import { toast } from 'vue-sonner'
+import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/services/socket', () => ({
   listWorkspaceFiles: vi.fn(),
@@ -111,12 +112,12 @@ describe('fileExplorer directory and search state', () => {
     const store = useFileExplorerStore()
     const controller = new AbortController()
     const isolated = store.fetchDirectoryEntries(WS_ID, '/workspace', { signal: controller.signal })
-    const signal = vi.mocked(listWorkspaceFiles).mock.calls[0]![2]!
+    const signal = present(present(vi.mocked(listWorkspaceFiles).mock.calls[0])[2])
     controller.abort()
     expect(signal.aborted).toBe(true)
     const explorer = store.fetchDirectory(WS_ID, '/workspace')
     store.reset()
-    expect(vi.mocked(listWorkspaceFiles).mock.calls[1]![2]!.aborted).toBe(true)
+    expect(present(present(vi.mocked(listWorkspaceFiles).mock.calls[1])[2]).aborted).toBe(true)
     listing.resolve({
       workspace_id: WS_ID,
       request_id: 'list',
@@ -229,8 +230,8 @@ describe('fileExplorer editor integration and downloads', () => {
     const store = useFileExplorerStore()
     store.selectFile(PATH_A, WS_ID)
     const pendingDownload = store.downloadFile(WS_ID, PATH_A)
-    const readSignal = vi.mocked(readEditorFile).mock.calls[0]![2]!
-    const downloadSignal = files.link.mock.calls[0]![2]!
+    const readSignal = present(present(vi.mocked(readEditorFile).mock.calls[0])[2])
+    const downloadSignal = present(present(files.link.mock.calls[0])[2])
     store.reset()
     expect(readSignal.aborted).toBe(false)
     expect(downloadSignal.aborted).toBe(true)
@@ -239,7 +240,7 @@ describe('fileExplorer editor integration and downloads', () => {
     await pendingDownload
     await flushPromises()
     expect(store.selectedPath).toBeNull()
-    expect(useEditorStore().activeTab!.content).toBe('open editor')
+    expect(present(useEditorStore().activeTab).content).toBe('open editor')
     expect(startDownload).not.toHaveBeenCalled()
     expect(toast.error).not.toHaveBeenCalled()
   })

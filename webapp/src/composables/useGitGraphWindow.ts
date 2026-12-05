@@ -98,7 +98,11 @@ export function useGitGraphWindow<Node extends { hash: string }>(
       scrollHost.value = viewport
       viewport.addEventListener('scroll', onScroll, { passive: true })
       const canObserve = typeof ResizeObserver !== 'undefined'
-      const observer = canObserve ? new ResizeObserver(() => readScrollMetrics()) : null
+      const observer = canObserve
+        ? new ResizeObserver(() => {
+            readScrollMetrics()
+          })
+        : null
       observer?.observe(viewport)
       readScrollMetrics()
       scrollCleanup = () => {
@@ -109,7 +113,9 @@ export function useGitGraphWindow<Node extends { hash: string }>(
       return
     }
     window.addEventListener('scroll', onScroll, { passive: true })
-    scrollCleanup = () => window.removeEventListener('scroll', onScroll)
+    scrollCleanup = () => {
+      window.removeEventListener('scroll', onScroll)
+    }
   }
 
   function detachScrollTracking(): void {

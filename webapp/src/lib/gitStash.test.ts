@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { insertStashCommits, stashCommitNode } from '@opencuria/chat-core/gitStash'
 import type { GitCommit, GitStashInfo } from '@opencuria/chat-core/gitTypes'
+import { present } from '@/components/queries.fixtures'
 
 function makeCommit(hash: string, parents: string[] = []): GitCommit {
   return {
@@ -44,7 +45,7 @@ describe('insertStashCommits', () => {
     const commits = [makeCommit('tip', ['base']), makeCommit('base', [])]
     const out = insertStashCommits(commits, [makeStash('stash@{0}', 'wip1', 'base')])
     expect(out.map((c) => c.hash)).toEqual(['tip', 'wip1', 'base'])
-    expect(out[1]!.parents).toEqual(['base'])
+    expect(present(out[1]).parents).toEqual(['base'])
   })
 
   it('stacks several stashes on the same base newest-first', () => {

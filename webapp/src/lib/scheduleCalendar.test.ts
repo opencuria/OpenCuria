@@ -13,6 +13,7 @@ import {
   buildScheduledTask,
   buildScheduledTaskRun,
 } from '@opencuria/chat-core/scheduledTasks.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 // Instants use the local zone; calendar dates always use midnight UTC.
 const LOCAL_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -98,11 +99,11 @@ describe('schedule calendar', () => {
       RANGE_END,
     )
     expect(items).toHaveLength(7 * 24 * 60)
-    expect(items[0]!.at).toEqual(RANGE_START)
-    expect(items[items.length - 1]!.at).toEqual(local(21, 23, 59))
+    expect(present(items[0]).at).toEqual(RANGE_START)
+    expect(present(items[items.length - 1]).at).toEqual(local(21, 23, 59))
     const days = buildCalendarBlocks(items, MONDAY, 7, LOCAL_ZONE)
     expect(days.map((blocks) => blocks.length)).toEqual([1, 1, 1, 1, 1, 1, 1])
-    expect(days.map((blocks) => blocks[0]!.occurrences.length)).toEqual(Array(7).fill(1440))
+    expect(days.map((blocks) => present(blocks[0]).occurrences.length)).toEqual(Array(7).fill(1440))
   })
 
   it('preserves off-schedule runs and ignores invalid or out-of-range timestamps', () => {

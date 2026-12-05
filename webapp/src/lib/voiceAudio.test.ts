@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { monitorVoiceAudio } from './voiceAudio'
+import { present } from '@/components/queries.fixtures'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -21,7 +22,7 @@ function audioFixture(amplitude: number, state = 'running') {
       createAnalyser = () => analyser
     },
   )
-  const monitor = monitorVoiceAudio({} as MediaStream)!
+  const monitor = present(monitorVoiceAudio({} as MediaStream))
   return { monitor, source, analyser, close }
 }
 

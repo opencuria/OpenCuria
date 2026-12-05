@@ -8,6 +8,7 @@ import {
   registerPointingDesktop,
   startPointing,
 } from './voicePointing'
+import { present } from '@/components/queries.fixtures'
 
 const transport = vi.hoisted(() => ({
   upload: vi.fn(
@@ -117,7 +118,7 @@ describe('voice pointing', () => {
     move('pointerup')
     window.dispatchEvent(new Event('blur'))
     expect(pointingEngaged.value).toBe(true)
-    const result = (await recording.stop())!
+    const result = present(await recording.stop())
     expect(result.pointers[0]).toEqual({
       t_ms: 100,
       event: 'move',
@@ -183,7 +184,7 @@ describe('voice pointing', () => {
     const { iframe, send } = viewer()
     const abort = new AbortController()
     const promise = captureDesktopFrame(iframe, abort.signal)
-    const requestId = send.mock.calls[0]![0].requestId as string
+    const requestId = present(send.mock.calls[0])[0].requestId as string
     let settled = false
     void promise.then(() => {
       settled = true
@@ -227,7 +228,7 @@ describe('voice pointing', () => {
     await vi.advanceTimersByTimeAsync(0)
     pointAt(iframe)
     const result = recording.stop()
-    frameReply(iframe, frameRequests(send)[0]!.requestId)
+    frameReply(iframe, present(frameRequests(send)[0]).requestId)
     expect(await result).toBeNull()
     expect(transport.upload).not.toHaveBeenCalled()
   })
@@ -252,7 +253,7 @@ describe('voice pointing', () => {
     recording = startPointing('workspace-a', recordingId, performance.now())
     await vi.advanceTimersByTimeAsync(0)
     pointAt(iframe)
-    frameReply(iframe, frameRequests(send)[0]!.requestId)
+    frameReply(iframe, present(frameRequests(send)[0]).requestId)
     await vi.advanceTimersByTimeAsync(100)
     window.dispatchEvent(
       new MessageEvent('message', {
@@ -270,7 +271,7 @@ describe('voice pointing', () => {
         },
       }),
     )
-    const result = (await recording.stop())!
+    const result = present(await recording.stop())
     expect(result.frames).toHaveLength(1)
     expect(result.pointers.find((point) => point.event === 'down')?.target).toBeNull()
   })
@@ -279,10 +280,10 @@ describe('voice pointing', () => {
     const { iframe, send } = viewer()
     const promise = captureDesktopFrame(iframe, new AbortController().signal)
     const rejected = expect(promise).rejects.toThrow('could not be captured')
-    frameReply(iframe, frameRequests(send)[0]!.requestId, {
+    frameReply(iframe, present(frameRequests(send)[0]).requestId, {
       data: {
         type: 'opencuria:voice-frame',
-        requestId: frameRequests(send)[0]!.requestId,
+        requestId: present(frameRequests(send)[0]).requestId,
         unchanged: true,
         captured_at: performance.timeOrigin + performance.now(),
       },
@@ -297,7 +298,7 @@ describe('voice pointing', () => {
       // Account for 200 KiB JPEGs without allocating 240 MiB in this unit test.
       const blob = new Blob(['jpeg'], { type: 'image/jpeg' })
       Object.defineProperty(blob, 'size', { value: 200 * 1024 })
-      queueMicrotask(() =>
+      queueMicrotask(() => {
         frameReply(iframe, data.requestId, {
           data: {
             type: data.type,
@@ -308,8 +309,8 @@ describe('voice pointing', () => {
             height: 1080,
             captured_at: performance.timeOrigin + performance.now(),
           },
-        }),
-      )
+        })
+      })
     })
     unregister = registerPointingDesktop('workspace-a', () => iframe)
     recording = startPointing('workspace-a', recordingId, performance.now())
@@ -322,19 +323,19 @@ describe('voice pointing', () => {
         pointAt(iframe, { event: 'down', x })
         pointAt(iframe, { event: 'up', x })
       }
-      recording!.audioActivity()
+      present(recording).audioActivity()
     }, 100)
     await vi.advanceTimersByTimeAsync(VOICE_MAX_DURATION_MS)
     clearInterval(activity)
     expect(pointingError.value).toBeNull()
-    const result = (await recording.stop())!
+    const result = present(await recording.stop())
     expect(result.frames).toHaveLength(1201)
-    const lastFrame = result.frames[result.frames.length - 1]!
+    const lastFrame = present(result.frames[result.frames.length - 1])
     expect(lastFrame.t_ms).toBe(VOICE_MAX_DURATION_MS)
     expect(result.pointers.length).toBeGreaterThan(6000)
     expect(result.pointers.length).toBeLessThan(VOICE_MAX_POINTERS)
     const clicks = result.pointers.filter((point) => point.event === 'down')
-    const lastClick = clicks[clicks.length - 1]!
+    const lastClick = present(clicks[clicks.length - 1])
     expect(lastClick.t_ms).toBe(VOICE_MAX_DURATION_MS)
     expect(lastClick.target?.kind).toBe('desktop')
     expect(lastClick.target?.path).toBe(lastFrame.path)
@@ -348,12 +349,12 @@ describe('voice pointing', () => {
     recording = startPointing('workspace-a', recordingId, performance.now())
     await vi.advanceTimersByTimeAsync(0)
     pointAt(iframe)
-    frameReply(iframe, frameRequests(send)[0]!.requestId)
+    frameReply(iframe, present(frameRequests(send)[0]).requestId)
     await vi.advanceTimersByTimeAsync(500)
     expect(frameRequests(send)).toHaveLength(2)
-    const result = (await recording.stop())!
+    const result = present(await recording.stop())
     // A late encoder callback from the disabled observer must have no effect.
-    frameReply(iframe, frameRequests(send)[1]!.requestId, { data: {} })
+    frameReply(iframe, present(frameRequests(send)[1]).requestId, { data: {} })
     expect(result.frames).toHaveLength(1)
     expect(pointingError.value).toBeNull()
     expect(transport.upload).toHaveBeenCalledOnce()
@@ -367,9 +368,9 @@ describe('voice pointing', () => {
     recording = startPointing('workspace-a', recordingId, performance.now())
     await vi.advanceTimersByTimeAsync(0)
     pointAt(iframe)
-    frameReply(iframe, frameRequests(send)[0]!.requestId)
+    frameReply(iframe, present(frameRequests(send)[0]).requestId)
     await vi.advanceTimersByTimeAsync(100)
-    const signal = transport.upload.mock.calls[0]![1].signal!
+    const signal = present(present(transport.upload.mock.calls[0])[1].signal)
     void recording.stop()
     expect(signal.aborted).toBe(false)
     recording.cancel()
@@ -381,10 +382,10 @@ describe('voice pointing', () => {
     const { iframe, send } = viewer()
     const promise = captureDesktopFrame(iframe, new AbortController().signal)
     const rejected = expect(promise).rejects.toThrow('could not be captured')
-    frameReply(iframe, frameRequests(send)[0]!.requestId, {
+    frameReply(iframe, present(frameRequests(send)[0]).requestId, {
       data: {
         type: 'opencuria:voice-frame',
-        requestId: frameRequests(send)[0]!.requestId,
+        requestId: present(frameRequests(send)[0]).requestId,
         blob: new Blob(['jpeg'], { type: 'image/jpeg' }),
         width: 0,
         height: 1080,

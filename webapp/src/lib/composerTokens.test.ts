@@ -4,6 +4,7 @@ import {
   parseComposerSegments,
   removeComposerToken,
 } from '@opencuria/chat-core/composerTokens'
+import { present } from '@/components/queries.fixtures'
 
 describe('composer mention tokens', () => {
   it('parses inline file and agent tokens with their exact offsets and image thumbnails', () => {
@@ -29,7 +30,7 @@ describe('composer mention tokens', () => {
   it('removes one token and its separator without affecting duplicates or adjacent text', () => {
     const text = 'A @file:/workspace/a.py B @file:/workspace/a.py C'
     const tokens = parseComposerSegments(text).filter((part) => part.kind === 'file')
-    expect(removeComposerToken(text, tokens[0]!.start, tokens[0]!.end).text).toBe(
+    expect(removeComposerToken(text, present(tokens[0]).start, present(tokens[0]).end).text).toBe(
       'A B @file:/workspace/a.py C',
     )
     expect(removeComposerToken(text, -1, 5).text).toBe(text)

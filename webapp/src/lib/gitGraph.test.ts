@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { computeGitGraphLayout, filterReachableCommits } from '@opencuria/chat-core/gitGraph'
 import type { GitCommit } from '@opencuria/chat-core/gitTypes'
+import { present } from '@/components/queries.fixtures'
 
 function makeCommit(hash: string, parents: string[], hoursAgo: number): GitCommit {
   return {
@@ -24,9 +25,9 @@ describe('computeGitGraphLayout (engine port)', () => {
     expect(layout.vertices.map((v) => v.hash)).toEqual(['c0', 'c1', 'c2'])
     expect(layout.vertices.map((v) => v.x)).toEqual([0, 0, 0])
     expect(layout.branches).toHaveLength(1)
-    expect(layout.branches[0]!.colour).toBe(0)
+    expect(present(layout.branches[0]).colour).toBe(0)
     // Vertical segments only, no transitions.
-    for (const seg of layout.branches[0]!.segments) {
+    for (const seg of present(layout.branches[0]).segments) {
       expect(seg.p1.x).toBe(seg.p2.x)
     }
     expect(layout.vertices.every((v) => !v.isMerge)).toBe(true)
@@ -43,9 +44,9 @@ describe('computeGitGraphLayout (engine port)', () => {
     expect(layout.vertices.map((v) => v.x)).toEqual([0, 1, 0])
     expect(layout.branches).toHaveLength(2)
     expect(layout.branches.map((b) => b.colour)).toEqual([0, 1])
-    expect(layout.vertices[0]!.isCurrent).toBe(true)
+    expect(present(layout.vertices[0]).isCurrent).toBe(true)
     // Second branch has a transition (lockedFirst records horizontal direction).
-    const second = layout.branches[1]!
+    const second = present(layout.branches[1])
     expect(second.segments.some((s) => s.p1.x !== s.p2.x)).toBe(true)
   })
 
@@ -60,7 +61,7 @@ describe('computeGitGraphLayout (engine port)', () => {
     ]
     const layout = computeGitGraphLayout(commits)
 
-    expect(layout.vertices[0]!.isMerge).toBe(true)
+    expect(present(layout.vertices[0]).isMerge).toBe(true)
     expect(layout.vertices.map((v) => v.x)).toEqual([0, 0, 1, 0])
     expect(layout.branches).toHaveLength(2)
     // All segments reference valid vertex rows.
@@ -71,7 +72,7 @@ describe('computeGitGraphLayout (engine port)', () => {
       }
     }
     // Main-line branch segments follow the lastPoint.x < curPoint.x rule.
-    const main = layout.branches[0]!
+    const main = present(layout.branches[0])
     for (const seg of main.segments) {
       expect(seg.lockedFirst).toBe(seg.p1.x < seg.p2.x)
     }
@@ -97,7 +98,7 @@ describe('computeGitGraphLayout (engine port)', () => {
     const commits = [makeCommit('tip', ['missing'], 1)]
     const layout = computeGitGraphLayout(commits, { headHash: 'tip' })
     expect(layout.vertices).toHaveLength(1)
-    expect(layout.vertices[0]!.isCurrent).toBe(true)
+    expect(present(layout.vertices[0]).isCurrent).toBe(true)
     expect(layout.branches).toHaveLength(1)
   })
 })

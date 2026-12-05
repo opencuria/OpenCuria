@@ -291,14 +291,18 @@ it.each(['list', 'detail'])(
         vi.mocked(workspacesApi.listWorkspaces).mockImplementationOnce(
           () =>
             new Promise((done) => {
-              resolve = () => done([stale])
+              resolve = () => {
+                done([stale])
+              }
             }),
         )
       } else {
         vi.mocked(workspacesApi.getWorkspace).mockImplementationOnce(
           () =>
             new Promise((done) => {
-              resolve = () => done(stale)
+              resolve = () => {
+                done(stale)
+              }
             }),
         )
       }
@@ -322,7 +326,9 @@ it('reconciles missed completion via a fresh fetch after acceptance, without joi
     .mockImplementationOnce(
       () =>
         new Promise((done) => {
-          resolve = () => done(makeWorkspace())
+          resolve = () => {
+            done(makeWorkspace())
+          }
         }),
     )
     .mockResolvedValueOnce(makeWorkspace())
@@ -393,7 +399,9 @@ it('restores persisted intervention and preserves newer intervention flags durin
   vi.mocked(workspacesApi.getWorkspace).mockImplementationOnce(
     () =>
       new Promise((done) => {
-        resolve = () => done(makeWorkspace({ intervention_required: false }))
+        resolve = () => {
+          done(makeWorkspace({ intervention_required: false }))
+        }
       }),
   )
   const flight = store.fetchWorkspaceDetail('workspace-1')

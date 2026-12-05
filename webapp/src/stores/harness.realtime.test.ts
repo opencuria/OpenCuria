@@ -6,6 +6,7 @@ import { listHarnessParts, listHarnessSessions, getHarnessPart } from '@/service
 import type { HarnessMessage, HarnessSession } from '@opencuria/chat-core/harness'
 import { emptyTimeline } from '@/stores/harness.fixtures'
 import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -109,9 +110,9 @@ describe('harness store realtime reliability', () => {
     store.setActiveSession('session-1')
     await store.fetchParts('session-1')
     expect(store.messagesBySession['session-1']?.[0]?.content).toBe('Answer')
-    const tool = store.messagesBySession['session-1']?.[0]?.parts.find(
-      (part) => part.id === 'tool-1',
-    )!
+    const tool = present(
+      store.messagesBySession['session-1']?.[0]?.parts.find((part) => part.id === 'tool-1'),
+    )
     partDetailMock.mockResolvedValueOnce({
       id: 'tool-1',
       session_id: 'session-1',

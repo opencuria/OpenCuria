@@ -36,7 +36,7 @@ export interface RunnerTopology {
 const keyFor = (kind: string, id: string) => JSON.stringify(['qemu', kind, id])
 function shortLabel(ref: string): string {
   const basename = ref.replace(/\/$/, '').split('/').pop() || ref
-  const uuid = basename.match(/([0-9a-f]{8}-[0-9a-f-]{27})(?:\.|$)/i)
+  const uuid = /([0-9a-f]{8}-[0-9a-f-]{27})(?:\.|$)/i.exec(basename)
   if (uuid)
     return /\.(qcow2|img|raw|vhdx?|iso)$/i.test(basename)
       ? `Disk ${uuid[1]!.slice(0, 8)}`

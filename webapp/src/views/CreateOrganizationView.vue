@@ -46,7 +46,7 @@ async function handleCreate() {
           </CardDescription>
         </CardHeader>
 
-        <form @submit.prevent="handleCreate" class="space-y-4">
+        <form class="space-y-4" @submit.prevent="handleCreate">
           <div class="space-y-2">
             <Label for="orgName">Organization name</Label>
             <Input id="orgName" v-model="name" type="text" required placeholder="My Company" />

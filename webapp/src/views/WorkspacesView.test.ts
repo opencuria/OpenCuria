@@ -8,6 +8,7 @@ import type { Workspace } from '@opencuria/client/types/workspaces'
 import { type Runner, type RunnerSystemMetrics } from '@opencuria/client/types/runners'
 import { buildRunnerSystemMetrics } from '@opencuria/client/types/runners.fixtures'
 import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 const workspaceStore = {
   workspaces: [] as Workspace[],
@@ -101,7 +102,9 @@ describe('WorkspacesView workspace storage', () => {
   })
 
   afterEach(() => {
-    mounted.splice(0).forEach((wrapper) => wrapper.unmount())
+    mounted.splice(0).forEach((wrapper) => {
+      wrapper.unmount()
+    })
     vi.useRealTimers()
     vi.restoreAllMocks()
     workspaceStore.loading = false
@@ -131,9 +134,9 @@ describe('WorkspacesView workspace storage', () => {
   it("highlights an almost full disk and dates a stopped workspace's last measurement", async () => {
     const wrapper = mountView()
     await flushPromises()
-    const stopped = wrapper
-      .findAllComponents(WorkspaceCard)[1]!
-      .get('[data-testid="workspace-card-disk"]')
+    const stopped = present(wrapper.findAllComponents(WorkspaceCard)[1]).get(
+      '[data-testid="workspace-card-disk"]',
+    )
     expect(stopped.get('span').classes()).toContain('text-amber-600')
     expect(stopped.attributes('title')).toBe('19.0 GiB of 20.0 GiB used (95%) · measured 3h ago')
   })

@@ -11,6 +11,7 @@ import {
   buildStorageGeneration,
   buildStorageRuntime,
 } from '@opencuria/client/types/runners.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 const workspace = (id = 'ws', pin = 'unlisted'): RunnerStorageWorkspace => ({
   id,
@@ -114,12 +115,12 @@ describe('runner storage accounting', () => {
       unavailable: null,
     })
     expect(result.groups).toHaveLength(1)
-    expect(result.groups[0]!.bytes).toBe(350)
-    expect(result.groups[0]!.children.map((child) => child.bytes)).toEqual([100, 250])
-    const vm = topology.nodes.find((node) => node.workspace?.id === 'ws')!
-    expect(vm.storage!.resources).toContain(scan.resources[2])
-    expect(result.groups[0]!.children[1]!.node).toBe(vm)
-    expect(result.groups[0]!.node!.resource).toBe(scan.resources[0])
+    expect(present(result.groups[0]).bytes).toBe(350)
+    expect(present(result.groups[0]).children.map((child) => child.bytes)).toEqual([100, 250])
+    const vm = present(topology.nodes.find((node) => node.workspace?.id === 'ws'))
+    expect(present(vm.storage).resources).toContain(scan.resources[2])
+    expect(present(present(result.groups[0]).children[1]).node).toBe(vm)
+    expect(present(present(result.groups[0]).node).resource).toBe(scan.resources[0])
   })
   it('counts same-owner hardlinks once', () => {
     const scan = fixture()
@@ -130,7 +131,7 @@ describe('runner storage accounting', () => {
         dependencies: ['base'],
       }),
     )
-    expect(chart([scan]).result.groups[0]!.bytes).toBe(350)
+    expect(present(chart([scan]).result.groups[0]).bytes).toBe(350)
   })
   it.each(['conflicting', 'unowned'])('keeps %s hardlink aliases in Other', (mode) => {
     const scan = fixture()
@@ -144,14 +145,14 @@ describe('runner storage accounting', () => {
     )
     const { result } = chart([scan])
     expect(result.unavailable).toBeNull()
-    expect(result.groups[0]!.bytes).toBe(150)
+    expect(present(result.groups[0]).bytes).toBe(150)
     expect(result.other).toBe(650)
   })
   it('deduplicates root filesystem identities, not coincidentally equal counters', () => {
     const scan = fixture()
     scan.filesystems.push({ ...filesystem(), path: '/images' })
     expect(chart([scan]).result.capacity).toBe(1000)
-    scan.filesystems[1]!.filesystem_id = 'second'
+    present(scan.filesystems[1]).filesystem_id = 'second'
     expect(chart([scan]).result).toMatchObject({
       capacity: 2000,
       free: 400,
@@ -161,13 +162,13 @@ describe('runner storage accounting', () => {
   })
   it('does not replace an unresolved physical backing with a logical base pin', () => {
     const scan = fixture()
-    scan.resources[1]!.workspace = workspace('ws', 'base')
-    scan.resources[2]!.dependencies = ['missing-backing']
+    present(scan.resources[1]).workspace = workspace('ws', 'base')
+    present(scan.resources[2]).dependencies = ['missing-backing']
     const { topology, result } = chart([scan])
     expect(topology.nodes.some((node) => node.unresolved)).toBe(true)
     expect(result).toMatchObject({ other: 700, unavailable: null })
-    expect(result.groups[0]!.bytes).toBe(100)
-    expect(result.groups[0]!.children.some((child) => child.node?.workspace)).toBe(false)
+    expect(present(result.groups[0]).bytes).toBe(100)
+    expect(present(result.groups[0]).children.some((child) => child.node?.workspace)).toBe(false)
   })
   it('retains measured zero image and workspace allocations without calling them unknown', () => {
     const scan = fixture()
@@ -185,7 +186,7 @@ describe('runner storage accounting', () => {
   })
   it('uses the nearest physical image, not its transitive ancestor', () => {
     const scan = fixture()
-    scan.resources[0]!.dependencies = ['ancestor']
+    present(scan.resources[0]).dependencies = ['ancestor']
     scan.resources.push(file('ancestor', 70, { kind: 'image', image_id: 'ancestor' }))
     const { result } = chart([scan], [generation(), generation('ancestor')])
     expect(result.groups.map((group) => [group.label, group.bytes])).toEqual([
@@ -195,17 +196,17 @@ describe('runner storage accounting', () => {
   })
   it('uses an explicit logical base pin when physical evidence is absent, not usage edges', () => {
     const scan = fixture()
-    scan.resources[2]!.dependencies = []
+    present(scan.resources[2]).dependencies = []
     const gen = generation('base', { dependencies: [workspace()] })
-    expect(chart([scan], [gen]).result.groups[0]!.bytes).toBe(100)
-    scan.resources[1]!.workspace = workspace('ws', 'base')
-    expect(chart([scan], [gen]).result.groups[0]!.bytes).toBe(350)
+    expect(present(chart([scan], [gen]).result.groups[0]).bytes).toBe(100)
+    present(scan.resources[1]).workspace = workspace('ws', 'base')
+    expect(present(chart([scan], [gen]).result.groups[0]).bytes).toBe(350)
   })
   it('terminates cyclic storage paths and leaves shared workspace files unassigned', () => {
     const scan = fixture()
-    scan.resources[2]!.dependencies.push('cycle')
+    present(scan.resources[2]).dependencies.push('cycle')
     scan.resources.push(file('cycle', 20, { dependencies: ['overlay'], workspace: workspace() }))
-    expect(chart([scan]).result.groups[0]!.bytes).toBe(370)
+    expect(present(chart([scan]).result.groups[0]).bytes).toBe(370)
     scan.resources.push(
       file('other-vm', 0, {
         kind: 'workspace',
@@ -213,15 +214,15 @@ describe('runner storage accounting', () => {
         dependencies: ['overlay'],
       }),
     )
-    expect(chart([scan]).result.groups[0]!.bytes).toBe(150)
+    expect(present(chart([scan]).result.groups[0]).bytes).toBe(150)
   })
   it('reports partial unknown allocations without inventing image sizes or attributing orphans', () => {
     const scan = fixture()
-    scan.resources[0]!.allocated_bytes = null
+    present(scan.resources[0]).allocated_bytes = null
     scan.resources.push(file('orphan', 40), file('unknown', 0, { allocated_bytes: null }))
     const { result } = chart([scan])
     expect(result).toMatchObject({ unknownCount: 2, other: 550, unavailable: null })
-    expect(result.groups[0]!.bytes).toBe(250)
+    expect(present(result.groups[0]).bytes).toBe(250)
     const absent = chart([runtime([])], [generation()]).result
     expect(absent).toMatchObject({ unknownCount: 1, other: 800, unavailable: null })
     expect(absent.groups).toHaveLength(1)
@@ -244,7 +245,7 @@ describe('runner storage accounting', () => {
     scan.filesystems = []
     expect(chart([scan]).result.unavailable).toMatch(/Filesystem measurements unavailable/)
     scan.filesystems = [filesystem()]
-    scan.resources[0]!.filesystem_id = 'missing'
+    present(scan.resources[0]).filesystem_id = 'missing'
     expect(chart([scan]).result.unavailable).toMatch(/filesystem is missing/)
   })
 })

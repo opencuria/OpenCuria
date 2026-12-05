@@ -4,6 +4,7 @@ import { useAuthStore } from './auth'
 import { useEditorStore } from './editor'
 import { getMe } from '@/services/auth.api'
 import type { Organization } from '@opencuria/client/types/account'
+import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/services/editor.api', () => ({
   readEditorFile: vi.fn(async (_workspace: string, path: string) => ({
@@ -36,7 +37,7 @@ describe('editor authentication boundaries', () => {
       auth.activeOrganizationId = org.id
       const editor = useEditorStore()
       await editor.openFile('workspace-a', '/workspace/private.txt')
-      editor.updateContent(editor.activeTab!.id, 'private draft')
+      editor.updateContent(present(editor.activeTab).id, 'private draft')
       expect(editor.hasUnsavedChanges).toBe(true)
 
       if (change === 'logout') auth.logout()

@@ -284,7 +284,9 @@ describe('VM clipboard pasting', () => {
     let resolveWrite!: () => void
     vi.mocked(api.writeDesktopClipboard).mockReturnValueOnce(
       new Promise((resolve) => {
-        resolveWrite = () => resolve({ text: '' })
+        resolveWrite = () => {
+          resolve({ text: '' })
+        }
       }),
     )
 

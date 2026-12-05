@@ -7,6 +7,7 @@ import { messageRenderKey } from '@opencuria/chat-core/optimisticPrompts'
 import type { HarnessMessage, HarnessSession } from '@opencuria/chat-core/harness'
 import { buildNewChatDraft, emptyTimeline } from '@/stores/harness.fixtures'
 import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -80,7 +81,7 @@ describe('harness store optimistic prompts', () => {
 
     const shown = store.messagesBySession['session-1']
     expect(shown.map((message) => message.content)).toEqual(['hi', 'next step'])
-    const prompt = shown[1]!
+    const prompt = present(shown[1])
     expect(prompt.id).toMatch(/^local-user-/)
     expect(prompt.skill_ids).toEqual(['skill-1'])
 
@@ -89,7 +90,7 @@ describe('harness store optimistic prompts', () => {
 
     const rows = store.messagesBySession['session-1']
     expect(rows.map((message) => message.id)).toEqual(['u1', 'u2', 'a2'])
-    expect(messageRenderKey(rows[1]!)).toBe(prompt.id)
+    expect(messageRenderKey(present(rows[1]))).toBe(prompt.id)
   })
 
   it('takes a rejected prompt back out of the transcript', async () => {
@@ -117,7 +118,7 @@ describe('harness store optimistic prompts', () => {
 
     const creating = store.createSession(buildNewChatDraft({ prompt: 'build it', model: 'm' }))
 
-    const pending = store.pendingPrompts['ws-1']!
+    const pending = present(store.pendingPrompts['ws-1'])
     expect(pending.content).toBe('build it')
     expect(pending.id).toMatch(/^local-user-/)
 
@@ -125,9 +126,9 @@ describe('harness store optimistic prompts', () => {
     await expect(creating).resolves.toMatchObject({ id: 'session-1' })
 
     expect(store.pendingPrompts['ws-1']).toBeUndefined()
-    const rows = store.messagesBySession['session-1']!
+    const rows = present(store.messagesBySession['session-1'])
     expect(rows.map((message) => message.id)).toEqual(['u1', 'a1'])
-    expect(messageRenderKey(rows[0]!)).toBe(pending.id)
+    expect(messageRenderKey(present(rows[0]))).toBe(pending.id)
   })
 
   it('clears the pending prompt of a chat that could not be created', async () => {

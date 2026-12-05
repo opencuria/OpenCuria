@@ -50,9 +50,13 @@ export const useClipboardStore = defineStore('clipboard', () => {
       resolveRequest = resolve
     })
     if (signal) {
-      const onAbort = (): void => finish()
+      const onAbort = (): void => {
+        finish()
+      }
       signal.addEventListener('abort', onAbort, { once: true })
-      removeAbortListener = () => signal.removeEventListener('abort', onAbort)
+      removeAbortListener = () => {
+        signal.removeEventListener('abort', onAbort)
+      }
     }
     const resolver = resolveRequest
     void Promise.resolve(text).then(

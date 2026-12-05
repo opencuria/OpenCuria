@@ -20,7 +20,11 @@ export function useChatInputCache(
 
   return {
     loadFromCache: (): string => cache.load(scope.value),
-    saveToCache: (text: string): void => cache.save(scope.value, text),
-    clearCache: (): void => cache.clear(scope.value),
+    saveToCache: (text: string): void => {
+      cache.save(scope.value, text)
+    },
+    clearCache: (): void => {
+      cache.clear(scope.value)
+    },
   }
 }

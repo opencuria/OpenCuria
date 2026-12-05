@@ -72,11 +72,12 @@ export function createTranscripts(state: HarnessState, harness: HarnessActions) 
     retainedSessionIds: retainedTranscriptSessionIds,
     forget: forgetTranscript,
     unwrap: toRaw,
-    onError: (cause) =>
+    onError: (cause) => {
       useNotificationStore().error(
         'Failed to load messages',
         cause instanceof Error ? cause.message : 'Unknown error',
-      ),
+      )
+    },
   })
 
   function touchTranscript(sessionId: string, recalculateBytes = false): void {

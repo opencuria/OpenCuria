@@ -64,7 +64,9 @@ describe('harness store read tracking', () => {
     ]
 
     store.setViewingSession('session-1')
-    await vi.waitFor(() => expect(markReadMock).toHaveBeenCalledWith('session-1'))
+    await vi.waitFor(() => {
+      expect(markReadMock).toHaveBeenCalledWith('session-1')
+    })
     expect(store.sessions[0]?.unread).toBe(false)
     expect(conversations.conversations[0]?.unread).toBe(false)
   })
@@ -104,7 +106,9 @@ describe('harness store read tracking', () => {
     store.handleSessionStatus('session-1', 'idle')
     expect(markReadMock).toHaveBeenCalledTimes(1)
     resolve()
-    await vi.waitFor(() => expect(markReadMock).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => {
+      expect(markReadMock).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('keeps manual unread when an idle event arrives for the viewing session', () => {
@@ -132,7 +136,9 @@ describe('harness store read tracking', () => {
 
       visibility = 'visible'
       store.markViewedSessionRead()
-      await vi.waitFor(() => expect(markReadMock).toHaveBeenCalledWith('session-1'))
+      await vi.waitFor(() => {
+        expect(markReadMock).toHaveBeenCalledWith('session-1')
+      })
       expect(store.sessions[0]?.unread).toBe(false)
     } finally {
       visibilityState.mockRestore()
