@@ -27,6 +27,10 @@ from apps.runners.models.workspaces import (
     Task,
 )
 from apps.runners.repositories.deletion import DeletionRepository
+from apps.runners.repositories.disposition import (
+    DispositionRepository,
+    DispositionState,
+)
 from apps.runners.repositories.image_generations import ImageGenerationRepository
 from apps.runners.repositories.inventory import InventoryRepository
 from apps.runners.repositories.lifecycle import OperationRepository
@@ -267,6 +271,13 @@ def finish_deletion(service: Any, runner: Runner, task_id: Any) -> None:
         "workspace:removed" if command.task.workspace_id else "image_instance:deleted"
     )
     assert apply_result(service, str(runner.id), event, data)
+
+
+def disposition_state(runner: Runner, task_id: uuid.UUID) -> DispositionState:
+    """The disposition state of an operation the test created on *runner*."""
+    state = DispositionRepository.get(runner.organization_id, task_id)
+    assert state is not None
+    return state
 
 
 def storage_detail(user: User, runner: Runner) -> RunnerStorageOut:

@@ -4,13 +4,16 @@ import pytest
 
 from apps.organizations.models import Membership
 from apps.runners.models.workspaces import LifecycleCommand
-from apps.runners.repositories.disposition import DispositionRepository
 from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.schemas.runners import OperationReleasedOut
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.disposition import DispositionService, dispose
 from apps.runners.services.operation_results import apply_result
-from apps.runners.tests.support import finish_build, request_build
+from apps.runners.tests.support import (
+    disposition_state,
+    finish_build,
+    request_build,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -33,7 +36,7 @@ def test_interruption_and_explicit_close_reconcile_build_assignment(
         assert job.pending_generation_id is None
         assert job.status == ("active" if has_current else "failed")
     command = LifecycleCommand.objects.get(task=task)
-    state = DispositionRepository.get(runner.organization_id, task.id)
+    state = disposition_state(runner, task.id)
     result = dispose(
         state,
         {
@@ -74,9 +77,9 @@ def test_exact_late_result_resolves_intervention_without_overwriting_newer_build
     command = LifecycleCommand.objects.get(task=task)
     data = OperationRepository.envelope(command, command.payload)
     OperationRepository.intervene(task, "Deadline exceeded; intervention required")
-    newer = None
-    if newer_build:
-        job, newer, newer_task = request_build(definition, runner, user)
+    newer = request_build(definition, runner, user) if newer_build else None
+    if newer is not None:
+        job = newer[0]
     data.update(execution_finished=True, outcome_known=True)
     if successful:
         data["image_path"] = image.runner_ref
@@ -92,8 +95,9 @@ def test_exact_late_result_resolves_intervention_without_overwriting_newer_build
     job.refresh_from_db()
     image.refresh_from_db()
     assert image.status == ("ready" if successful else "failed")
-    if newer_build:
-        assert job.pending_generation_id == newer.id
+    if newer is not None:
+        _, newer_image, newer_task = newer
+        assert job.pending_generation_id == newer_image.id
         assert job.build_task_id == newer_task.id
         assert job.current_generation_id is None
     else:

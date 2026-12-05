@@ -6,11 +6,6 @@ from unittest.mock import AsyncMock
 import pytest
 
 from apps.runners.enums import TaskType
-from apps.runners.models.runners import Runner
-from apps.runners.repositories.disposition import (
-    DispositionRepository,
-    DispositionState,
-)
 from apps.runners.repositories.lifecycle import (
     NewTask,
     OperationRepository,
@@ -18,16 +13,10 @@ from apps.runners.repositories.lifecycle import (
 )
 from apps.runners.schemas.runners import OperationReleasedOut, OperationRetriedOut
 from apps.runners.services.disposition import DispositionService, dispose
+from apps.runners.tests.support import disposition_state
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db
-
-
-def _state(runner: Runner, task_id: uuid.UUID) -> DispositionState:
-    """Read an operation's disposition state, which the test created."""
-    state = DispositionRepository.get(runner.organization_id, task_id)
-    assert state is not None
-    return state
 
 
 def test_acknowledge_preserves_failed_create_disk_and_releases_fence(runner, workspace):
@@ -55,12 +44,12 @@ def test_acknowledge_preserves_failed_create_disk_and_releases_fence(runner, wor
     for missing in ["execution_finished", "quiescent", "instance_id"]:
         with pytest.raises(ConflictError):
             dispose(
-                _state(runner, row.task_id),
+                disposition_state(runner, row.task_id),
                 {**evidence, missing: False},
                 "acknowledge_interrupted",
             )
     result = dispose(
-        _state(runner, row.task_id),
+        disposition_state(runner, row.task_id),
         evidence,
         "acknowledge_interrupted",
     )
@@ -92,7 +81,7 @@ def test_retry_new_identity_bounded_and_no_create_retry(runner, workspace):
         "identity": OperationRepository.envelope(row, {}),
     }
     result = dispose(
-        _state(runner, row.task_id),
+        disposition_state(runner, row.task_id),
         evidence,
         "retry",
     )
@@ -204,12 +193,12 @@ def test_unrecorded_interrupted_allocation_release_requires_current_scan(
     }
     with pytest.raises(ConflictError):
         dispose(
-            _state(runner, row.task_id),
+            disposition_state(runner, row.task_id),
             {**evidence, "quiescent": False},
             "acknowledge_interrupted",
         )
     released = dispose(
-        _state(runner, row.task_id),
+        disposition_state(runner, row.task_id),
         evidence,
         "acknowledge_interrupted",
     )
@@ -268,7 +257,7 @@ def test_permitted_actions_are_current_evidence_not_task_status(
     row = task.lifecyclecommand
     assert (
         DispositionService.permitted_actions(
-            _state(runner, row.task_id),
+            disposition_state(runner, row.task_id),
             {},
             workspace.created_by,
             organization.id,
@@ -285,13 +274,13 @@ def test_permitted_actions_are_current_evidence_not_task_status(
         "event": "workspace:error",
     }
     assert DispositionService.permitted_actions(
-        _state(runner, row.task_id),
+        disposition_state(runner, row.task_id),
         evidence,
         workspace.created_by,
         organization.id,
     ) == ["reconcile", "retry"]
     assert "retry" not in DispositionService.permitted_actions(
-        _state(runner, row.task_id),
+        disposition_state(runner, row.task_id),
         {**evidence, "quiescent": False},
         workspace.created_by,
         organization.id,

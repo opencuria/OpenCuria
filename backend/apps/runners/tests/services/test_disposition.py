@@ -13,7 +13,6 @@ from apps.runners.models.workspaces import (
     LifecycleCommand,
     Workspace,
 )
-from apps.runners.repositories.disposition import DispositionRepository
 from apps.runners.repositories.lifecycle import (
     NewTask,
     OperationRepository,
@@ -25,6 +24,7 @@ from apps.runners.schemas.runners import (
     OperationRetriedOut,
 )
 from apps.runners.services.disposition import DispositionService, dispose
+from apps.runners.tests.support import disposition_state
 from common.exceptions import AuthenticationError, ConflictError
 
 pytestmark = pytest.mark.django_db
@@ -65,7 +65,7 @@ def test_unknown_outcome_action_requires_admin(
     )
     row = _operation(runner, workspace)
     assert DispositionService.permitted_actions(
-        DispositionRepository.get(runner.organization_id, row.task_id),
+        disposition_state(runner, row.task_id),
         _evidence(row, known=False),
         user,
         runner.organization_id,
@@ -80,7 +80,7 @@ def test_disposition_rechecks_locked_state(
 ) -> None:
     row = _operation(runner, workspace)
     evidence = _evidence(row)
-    state = DispositionRepository.get(runner.organization_id, row.task_id)
+    state = disposition_state(runner, row.task_id)
     if change == "retry_limit":
         LifecycleCommand.objects.filter(pk=row.pk).update(payload={"_retry_count": 2})
     elif change == "runner_sid":
@@ -103,7 +103,7 @@ def test_retry_allocation_failure_rolls_back_disposition(
     row = _operation(runner, workspace)
     prior_status = row.task.status
     prior_phase = row.phase
-    state = DispositionRepository.get(runner.organization_id, row.task_id)
+    state = disposition_state(runner, row.task_id)
     with (
         patch.object(TaskRepository, "create", side_effect=RuntimeError("allocation")),
         pytest.raises(RuntimeError, match="allocation"),
@@ -222,7 +222,7 @@ def test_mismatched_evidence_never_mutates_operation(
     evidence["identity"][field] = "wrong-identity"
     with pytest.raises(ConflictError, match="Runner evidence identity mismatch"):
         dispose(
-            DispositionRepository.get(runner.organization_id, row.task_id),
+            disposition_state(runner, row.task_id),
             evidence,
             "retry",
         )
@@ -234,7 +234,7 @@ def test_loaded_state_never_queries_orm_during_policy_or_formatting(
     runner: Runner, workspace: Workspace, user: Any, django_assert_num_queries: Any
 ) -> None:
     row = _operation(runner, workspace)
-    state = DispositionRepository.get(runner.organization_id, row.task_id)
+    state = disposition_state(runner, row.task_id)
     evidence = _evidence(row)
     with django_assert_num_queries(0):
         assert DispositionService._summary(state)["operation_id"] == str(row.task_id)
@@ -255,10 +255,10 @@ def test_postgres_duplicate_retries_allocate_only_one_successor(
     if connection.vendor != "postgresql":
         pytest.skip("requires real PostgreSQL row locks")
     row = _operation(runner, workspace)
-    state = DispositionRepository.get(runner.organization_id, row.task_id)
+    state = disposition_state(runner, row.task_id)
     evidence = _evidence(row)
 
-    def attempt() -> dict | None:
+    def attempt() -> OperationRetriedOut | OperationReleasedOut | None:
         try:
             return dispose(state, evidence, "retry")
         except ConflictError:

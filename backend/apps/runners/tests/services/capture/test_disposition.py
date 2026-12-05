@@ -5,10 +5,13 @@ import pytest
 from apps.runners.models.workspaces import (
     Task,
 )
-from apps.runners.repositories.disposition import DispositionRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.disposition import dispose
-from apps.runners.tests.support import has_busy_agent, interrupted_capture
+from apps.runners.tests.support import (
+    disposition_state,
+    has_busy_agent,
+    interrupted_capture,
+)
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db
@@ -26,7 +29,7 @@ def test_acknowledge_capture_closes_reservation_and_preserves_ready_image(
     if phase == "stop":
         assert request.image.creating_task_id is None
     dispose(
-        DispositionRepository.get(runner.organization_id, command.task_id),
+        disposition_state(runner, command.task_id),
         evidence,
         "acknowledge_interrupted",
     )
@@ -58,7 +61,7 @@ def test_missing_disposition_proof_cannot_release_image_reservation(
     request, command, evidence = interrupted_capture(service, runner, workspace, "stop")
     with pytest.raises(ConflictError, match="No fresh proof"):
         dispose(
-            DispositionRepository.get(runner.organization_id, command.task_id),
+            disposition_state(runner, command.task_id),
             {**evidence, missing: False},
             "acknowledge_interrupted",
         )
@@ -79,7 +82,7 @@ def test_stop_disposition_does_not_overwrite_finished_or_deleting_image(
     image.runner_ref = "/preserved.qcow2"
     image.save()
     dispose(
-        DispositionRepository.get(runner.organization_id, command.task_id),
+        disposition_state(runner, command.task_id),
         evidence,
         "acknowledge_interrupted",
     )
