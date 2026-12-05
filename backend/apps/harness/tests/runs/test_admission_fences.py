@@ -12,7 +12,11 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from asgiref.sync import sync_to_async
 
-from apps.harness.runs.admission import RunAdmission, RunAdmissionPorts
+from apps.harness.runs.admission import (
+    RunAdmission,
+    RunAdmissionPorts,
+    commit_durably,
+)
 from apps.harness.runs.preparation import PreparedRun
 from apps.harness.runs.state import RunRegistry
 
@@ -290,7 +294,7 @@ async def test_commit_fence_preserves_write_failure_as_cancellation_cause():
         barrier.wait_after_commit()
         raise ValueError("transaction failed")
 
-    caller = asyncio.create_task(RunAdmission._commit(sync_to_async(write)(), captured))
+    caller = asyncio.create_task(commit_durably(sync_to_async(write)(), captured))
     try:
         assert await asyncio.to_thread(barrier.committed.wait, 5)
         caller.cancel()
@@ -308,7 +312,7 @@ async def test_commit_fence_preserves_write_failure_as_cancellation_cause():
 async def test_commit_fence_rethrows_underlying_error_without_caller_cancellation():
     failure = ValueError("write failed")
     with pytest.raises(ValueError, match="write failed"):
-        await RunAdmission._commit(AsyncMock(side_effect=failure)(), Mock())
+        await commit_durably(AsyncMock(side_effect=failure)(), Mock())
 
 
 async def test_commit_fence_survives_repeated_cancellation_before_capture():
@@ -320,7 +324,7 @@ async def test_commit_fence_survives_repeated_cancellation_before_capture():
         return "committed-row"
 
     caller = asyncio.create_task(
-        RunAdmission._commit(sync_to_async(write)(), captured.append)
+        commit_durably(sync_to_async(write)(), captured.append)
     )
     try:
         assert await asyncio.to_thread(barrier.committed.wait, 5)

@@ -437,7 +437,7 @@ class HarnessCollaborators:
         return RunAdmission(ports, preparation)
 
     def execution(self) -> RunExecution:
-        """Execution of one admitted native run."""
+        """Build the executor of admitted native runs."""
         s = self._service
         finalization = self.finalization()
         providers = self.provider_turns()
