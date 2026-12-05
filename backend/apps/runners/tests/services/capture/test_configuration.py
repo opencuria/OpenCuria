@@ -10,6 +10,9 @@ import pytest
 
 from apps.credentials.services.credentials import CredentialSvc, ResolvedCredentials
 from apps.runners.repositories import workspace_configuration
+from apps.runners.repositories.lifecycle import TaskRepository
+from apps.runners.repositories.runners import RunnerRepository
+from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.ports import RunnerRepositories
 from apps.runners.services.workspace_configuration import (
@@ -17,6 +20,7 @@ from apps.runners.services.workspace_configuration import (
     WorkspaceConfigurationService,
 )
 from apps.runners.tests.factories import create_user
+from apps.runners.tests.support import mocked_repository
 from common.exceptions import ConflictError, NotFoundError
 from common.workspace_lifecycle import WorkspaceStatus
 
@@ -28,6 +32,7 @@ def test_configuration_rechecks_capture_hold_after_stale_preflight(
 ):
     service = WorkspaceConfigurationService()
     stale = service.workspaces.get_by_id(workspace.id)
+    assert stale is not None
     assert not stale.active_operation
     assert not stale.current_task_id
     original_lock = workspace_configuration.lock_runner
@@ -96,10 +101,13 @@ def test_configuration_updates_after_capture_releases_hold(workspace, user):
 
 @pytest.fixture
 def credential_service(monkeypatch):
+    workspaces = Mock()
     service = RunnerService(
         sio_server=AsyncMock(),
         repositories=RunnerRepositories(
-            workspaces=Mock(), runners=Mock(), tasks=Mock()
+            workspaces=mocked_repository(WorkspaceRepository, workspaces),
+            runners=mocked_repository(RunnerRepository, Mock()),
+            tasks=mocked_repository(TaskRepository, Mock()),
         ),
     )
     runner = SimpleNamespace(id=uuid.uuid4(), is_online=True)
@@ -111,8 +119,8 @@ def credential_service(monkeypatch):
         current_task_id=None,
         credentials_present=False,
     )
-    service.workspaces.list_by_runner.return_value = [workspace]
-    service.workspaces.get_by_id.return_value = workspace
+    workspaces.list_by_runner.return_value = [workspace]
+    workspaces.get_by_id.return_value = workspace
     service.runner_transport.emit_to_runner = AsyncMock()
     service.heartbeat_reconciler.auto_stop_inactive_workspaces = AsyncMock(
         return_value=[]

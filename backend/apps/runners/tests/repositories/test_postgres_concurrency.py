@@ -95,6 +95,7 @@ def test_selection_vs_retirement(runner, user):
     selected, plan = race(runner, select, lambda: request_deletion(runner, user, base))
     base.refresh_from_db()
     assert base.status == "pending_deletion"
+    assert isinstance(plan, dict)
     assert plan["id"]
     assert Workspace.objects.filter(base_image_instance=base).count() == (
         1 if selected else 0
@@ -219,8 +220,10 @@ def test_cancel_and_build_completion_reconcile_under_runner_lock(runner, user):
             )
         ),
     )
-    assert results[0]["phase"] == "cancelled"
-    assert results[1] is True
+    cancelled, finished = results
+    assert isinstance(cancelled, dict)
+    assert cancelled["phase"] == "cancelled"
+    assert finished is True
     job.refresh_from_db()
     image.refresh_from_db()
     assert job.status == "active"

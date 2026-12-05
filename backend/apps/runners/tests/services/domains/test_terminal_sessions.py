@@ -11,9 +11,11 @@ import pytest
 import socketio
 
 from apps.runners.realtime import frontend_socket
-from apps.runners.repositories.lifecycle import NewTask
+from apps.runners.repositories.lifecycle import NewTask, TaskRepository
+from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.ports import RunnerRepositories
+from apps.runners.tests.support import mocked_repository
 from common import realtime
 from common.workspace_lifecycle import WorkspaceStatus
 
@@ -42,11 +44,15 @@ def terminals(frontends):
         current_task_id=None,
         runner=runner,
     )
+    workspaces, task_rows = Mock(), Mock()
     service = RunnerService(
         sio_server=AsyncMock(),
-        repositories=RunnerRepositories(workspaces=Mock(), tasks=Mock()),
+        repositories=RunnerRepositories(
+            workspaces=mocked_repository(WorkspaceRepository, workspaces),
+            tasks=mocked_repository(TaskRepository, task_rows),
+        ),
     )
-    service.workspaces.get_by_id.return_value = workspace
+    workspaces.get_by_id.return_value = workspace
     tasks: dict[uuid.UUID, SimpleNamespace] = {}
 
     def create_task(new: NewTask) -> SimpleNamespace:
@@ -57,8 +63,8 @@ def terminals(frontends):
         tasks[task.id] = task
         return task
 
-    service.tasks.get_by_id.side_effect = tasks.get
-    service.tasks.create.side_effect = create_task
+    task_rows.get_by_id.side_effect = tasks.get
+    task_rows.create.side_effect = create_task
     service.runner_transport.emit_to_runner = AsyncMock()
     return service, workspace, frontends
 
@@ -79,7 +85,7 @@ async def _open(service, workspace, *, client_id=None, user_id=USER, terminal="t
     return terminal
 
 
-def _runner_events(service) -> list[tuple[str, dict]]:
+def _runner_events(service) -> list[tuple[str, dict[str, object]]]:
     return [
         (call.args[1], call.args[2])
         for call in service.runner_transport.emit_to_runner.await_args_list

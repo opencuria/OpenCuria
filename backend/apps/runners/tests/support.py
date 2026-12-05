@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import time
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from queue import Queue
-from typing import Any
-from unittest.mock import patch
+from types import FunctionType
+from typing import Any, TypeVar
+from unittest.mock import Mock, patch
 
 import pytest
 from django.db import connection, connections, transaction
@@ -42,6 +44,7 @@ from apps.runners.services.operation_results import apply_result
 from apps.runners.services.recreate import RecreateService
 from apps.runners.services.storage import StorageService
 from apps.runners.tests.factories import build_version_fields, capture_version_fields
+from common.generated.realtime_runner import JsonObject
 
 
 def has_busy_agent(workspace_id: uuid.UUID) -> bool:
@@ -65,7 +68,7 @@ def drive(service: Any, runner: Runner, request: Any, event: str, **extra: Any):
     return RecreateService.tick()
 
 
-def evidence(command: LifecycleCommand, observed: str = "stopped") -> dict:
+def evidence(command: LifecycleCommand, observed: str = "stopped") -> JsonObject:
     """Fresh authenticated proof of a sealed, quiescent interruption."""
     return {
         "identity": OperationRepository.envelope(command, {}),
@@ -147,7 +150,7 @@ def finish_build(job: Any, image: ImageInstance, task: Task, **kwargs: Any):
     )
 
 
-def scan(sequence=1, complete=True, epoch=None, resources=None) -> dict:
+def scan(sequence=1, complete=True, epoch=None, resources=None) -> JsonObject:
     """A QEMU inventory report."""
     return {
         "schema_version": 1,
@@ -206,7 +209,7 @@ def dispatched():
     return Task.objects.exclude(pk__in=ImageInstance.objects.values("creating_task_id"))
 
 
-def resource(obj: Any, dependencies=()) -> dict:
+def resource(obj: Any, dependencies=()) -> JsonObject:
     """The runner's inventory entry of an image version or a workspace."""
     if isinstance(obj, ImageInstance):
         return {
@@ -230,7 +233,7 @@ def resource(obj: Any, dependencies=()) -> dict:
     }
 
 
-def observe(runner: Runner, resources: list[dict], complete: bool = True) -> None:
+def observe(runner: Runner, resources: list[JsonObject], complete: bool = True) -> None:
     """Record the next inventory scan of ``runner`` in its current epoch."""
     previous = InventorySnapshot.objects.filter(runner=runner).order_by("-id").first()
     payload = scan(
@@ -273,6 +276,32 @@ def finish_deletion(service: Any, runner: Runner, task_id: Any) -> None:
     assert apply_result(service, str(runner.id), event, data)
 
 
+RepositoryT = TypeVar("RepositoryT")
+ResultT = TypeVar("ResultT")
+
+
+def mocked_repository(base: type[RepositoryT], calls: Mock) -> type[RepositoryT]:
+    """Return a subclass of a repository whose public methods are *calls* attributes.
+
+    Services call repositories through the class, so every call reaches
+    ``calls.<method>``, where the test configures and inspects it.
+    """
+    names = {
+        name
+        for klass in base.__mro__[:-1]
+        for name, value in vars(klass).items()
+        if not name.startswith("_")
+        and isinstance(value, staticmethod | classmethod | FunctionType)
+    }
+    fake = type(
+        f"Mocked{base.__name__}",
+        (base,),
+        {name: getattr(calls, name) for name in names},
+    )
+    assert issubclass(fake, base)
+    return fake
+
+
 def disposition_state(runner: Runner, task_id: uuid.UUID) -> DispositionState:
     """The disposition state of an operation the test created on *runner*."""
     state = DispositionRepository.get(runner.organization_id, task_id)
@@ -290,13 +319,15 @@ def storage_detail(user: User, runner: Runner) -> RunnerStorageOut:
     return StorageService().detail(user, runner.organization_id, runner.id)
 
 
-def race(runner: Runner, left, right) -> list:
+def race(
+    runner: Runner, left: Callable[[], ResultT], right: Callable[[], ResultT]
+) -> list[ResultT]:
     """Prove both connections are blocked in PostgreSQL before releasing them."""
     if connection.vendor != "postgresql":
         pytest.skip("requires real PostgreSQL row locks")
-    pids: Queue = Queue()
+    pids: Queue[int] = Queue()
 
-    def worker(fn):
+    def worker(fn: Callable[[], ResultT]) -> ResultT:
         connections.close_all()
         try:
             with connection.cursor() as cursor:

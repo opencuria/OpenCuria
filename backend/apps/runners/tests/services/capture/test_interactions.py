@@ -12,19 +12,26 @@ import pytest
 from apps.runners.enums import ProcessStatus
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
 from apps.runners.realtime import desktop_proxy, desktop_stream
+from apps.runners.repositories.lifecycle import TaskRepository
+from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.services.composition import RunnerRepositories, RunnerService
 from apps.runners.services.desktop_tickets import issue_desktop_cookie
 from apps.runners.services.domains.process_manager import ProcessLaunch
+from apps.runners.tests.support import mocked_repository
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceStatus
 
 
 @pytest.fixture
 def interaction_service():
+    workspaces = Mock()
     service = RunnerService(
         sio_server=AsyncMock(),
         harness_gateway=Mock(busy_workspace_ids=Mock(return_value=set())),
-        repositories=RunnerRepositories(workspaces=Mock(), tasks=Mock()),
+        repositories=RunnerRepositories(
+            workspaces=mocked_repository(WorkspaceRepository, workspaces),
+            tasks=mocked_repository(TaskRepository, Mock()),
+        ),
     )
     workspace = SimpleNamespace(
         id=uuid.uuid4(),
@@ -33,7 +40,7 @@ def interaction_service():
         current_task_id=uuid.uuid4(),
         runner=SimpleNamespace(id=uuid.uuid4(), is_online=True),
     )
-    service.workspaces.get_by_id.return_value = workspace
+    workspaces.get_by_id.return_value = workspace
     service.runner_transport.emit_to_runner = AsyncMock()
     service.runner_transport.call_runner = AsyncMock()
     return service, workspace
@@ -58,7 +65,7 @@ async def test_capture_blocks_interactive_dispatch(
 ):
     service, workspace = interaction_service
     workspace_id = str(workspace.id) if method.startswith("forward") else workspace.id
-    kwargs = {}
+    kwargs: dict[str, object] = {}
     if method in {
         "start_desktop",
         "stop_desktop",
@@ -334,5 +341,6 @@ async def test_file_normal_dispatch_and_offline_error(
         emit.assert_not_awaited()
     else:
         service.runner_transport.emit_to_runner.assert_not_awaited()
+        assert emit.await_args is not None
         assert emit.await_args.args[0] == "files:list_result"
         assert emit.await_args.args[1]["error"] == "Runner is offline"
