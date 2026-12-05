@@ -97,7 +97,7 @@ class RunnerSettings(BaseSettings):
 
     # Heartbeat
     inventory_interval: int = 120
-    heartbeat_interval: int = 15  # seconds between heartbeats to backend
+    heartbeat_interval: float = 15  # seconds between heartbeats to backend
 
     # Durable ownership maintenance runs even while disconnected.
     desktop_lease_interval: float = 15
