@@ -109,9 +109,7 @@ def test_new_workspaces_only_use_the_latest_version(runner, user):
     assert ImageGenerationRepository.validate_selection(v1.id).id == v1.id
 
 
-# ---------------------------------------------------------------------------
-# Recreate (reset / update)
-# ---------------------------------------------------------------------------
+# -- Reset and update recreate a workspace -----------------------------------
 
 
 def test_reset_keeps_identity_and_reprovisions_same_version(service, runner, user):

@@ -1,6 +1,7 @@
 """Characterize retention decisions, recovery isolation and atomic retirement."""
 
 import uuid
+from functools import partial
 from unittest.mock import Mock
 
 import pytest
@@ -98,13 +99,14 @@ def test_unexpected_failure_rolls_back_the_whole_line(
         return original(*args, **kwargs)
 
     monkeypatch.setattr(DeletionRepository, "request", request)
+    line = ImageLineRepository.line_of(images[0])
+    attempt = (
+        partial(ImageRetentionService.apply, line, runner.organization_id)
+        if operation == "apply"
+        else partial(ImageRetentionService.heal, captured)
+    )
     with pytest.raises(RuntimeError, match="unexpected failure"):
-        if operation == "apply":
-            ImageRetentionService.apply(
-                ImageLineRepository.line_of(images[0]), runner.organization_id
-            )
-        else:
-            ImageRetentionService.heal(captured)
+        attempt()
     assert len(calls) == 2
     assert not ImageDeletionRequest.objects.exists()
     assert set(ImageInstance.objects.values_list("status", flat=True)) == {"ready"}

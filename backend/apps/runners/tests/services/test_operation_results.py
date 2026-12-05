@@ -73,9 +73,11 @@ def test_callback_failure_rolls_back_state_journal_and_notifications(
     monkeypatch.setattr(
         service.workspace_results, "handle_workspace_stopped", fail_after_callback
     )
-    with django_capture_on_commit_callbacks(execute=True):
-        with pytest.raises(RuntimeError, match="callback interrupted"):
-            apply_result(service, str(runner.id), "workspace:stopped", data)
+    with (
+        django_capture_on_commit_callbacks(execute=True),
+        pytest.raises(RuntimeError, match="callback interrupted"),
+    ):
+        apply_result(service, str(runner.id), "workspace:stopped", data)
 
     task.refresh_from_db()
     workspace.refresh_from_db()

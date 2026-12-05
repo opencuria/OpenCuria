@@ -218,6 +218,6 @@ def test_recovery_continues_after_one_request_fails(
     [notification] = RecreateService.tick()
     assert notification["workspace_id"] == str(requests[1].workspace_id)
     assert notification["phase"] == notification["status"] == "failed"
-    for request, phase in zip(requests, ["remove", "failed"]):
+    for request, phase in zip(requests, ["remove", "failed"], strict=True):
         request.refresh_from_db()
         assert request.phase == phase

@@ -5,6 +5,7 @@ SQLite cannot establish row-lock semantics and intentionally skips this suite.
 
 import time
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from queue import Queue
@@ -50,6 +51,15 @@ from apps.runners.tests.support import (
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def _admitted(action: Callable[[], object]) -> bool:
+    """Run *action*; tell whether it was admitted rather than refused."""
+    try:
+        action()
+    except ConflictError:
+        return False
+    return True
 
 
 def test_selection_vs_retirement(runner, user):
@@ -244,13 +254,14 @@ def test_capture_allocation_vs_harness_admission(runner, workspace, launch):
     )
 
     def allocate():
-        try:
-            Capture.allocate(
-                workspace.id, "Concurrent capture", has_busy_agent=has_busy_agent
+        return _admitted(
+            partial(
+                Capture.allocate,
+                workspace.id,
+                "Concurrent capture",
+                has_busy_agent=has_busy_agent,
             )
-            return True
-        except ConflictError:
-            return False
+        )
 
     def admit():
         try:
@@ -439,27 +450,27 @@ def test_credential_injection_admission_vs_capture(runner, workspace):
     injection_id = uuid.uuid4()
 
     def inject():
-        try:
-            TaskRepository.create(
+        return _admitted(
+            partial(
+                TaskRepository.create,
                 NewTask(
                     task_id=injection_id,
                     runner=runner,
                     workspace=workspace,
                     task_type=TaskType.INJECT_CREDENTIALS,
-                )
+                ),
             )
-            return True
-        except ConflictError:
-            return False
+        )
 
     def capture():
-        try:
-            Capture.allocate(
-                workspace.id, "Admission race", has_busy_agent=has_busy_agent
+        return _admitted(
+            partial(
+                Capture.allocate,
+                workspace.id,
+                "Admission race",
+                has_busy_agent=has_busy_agent,
             )
-            return True
-        except ConflictError:
-            return False
+        )
 
     injected, captured = race(runner, inject, capture)
     assert injected != captured

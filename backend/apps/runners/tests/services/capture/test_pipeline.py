@@ -213,6 +213,90 @@ def test_capture_resume_child_retains_exact_qemu_resources(
     assert not WorkspaceRecreateRequest.objects.filter(workspace=workspace).exists()
 
 
+def _rows() -> tuple[int, int, int, int]:
+    """Count the rows a lifecycle admission would create."""
+    from apps.runners.models.images import ImageInstance
+    from apps.runners.models.workspaces import Task
+
+    return (
+        Task.objects.count(),
+        ImageInstance.objects.count(),
+        CaptureRequest.objects.count(),
+        LifecycleCommand.objects.count(),
+    )
+
+
+def _assert_replaced_by_capture(request, workspace) -> None:
+    """The recreation finished and the workspace runs on the captured version."""
+    request.refresh_from_db()
+    workspace.refresh_from_db()
+    capture = CaptureRequest.objects.get(workspace=workspace)
+    assert request.phase == "completed"
+    assert not request.diagnostic
+    assert capture.phase == "completed"
+    assert capture.image.status == "ready"
+    assert workspace.status == "running"
+    assert workspace.current_task_id is None
+    assert workspace.active_operation is None
+    assert workspace.base_image_instance_id == capture.image_id
+    assert workspace.pending_base_image_instance_id is None
+
+
+def _published_operations(frontend) -> list[str | None]:
+    """Return the operations the frontend bus published, in order."""
+    return [
+        c.args[1]["active_operation"]
+        for c in frontend.call_args_list
+        if c.args[0] == "workspace:operation_changed"
+    ]
+
+
+def _assert_overlaps_rejected_without_effect(service, runner, workspace) -> None:
+    """Every lifecycle entry point refuses the held workspace and changes nothing."""
+    import uuid
+
+    from asgiref.sync import async_to_sync
+
+    from apps.runners.repositories.lifecycle import NewTask, TaskRepository
+
+    before = {
+        f.attname: getattr(workspace, f.attname)
+        for f in workspace._meta.concrete_fields
+    }
+    counts = _rows()
+    lifecycle = service.workspace_lifecycle
+    for method, args, kwargs in [
+        (lifecycle.stop_workspace, (), {}),
+        (lifecycle.remove_workspace, (), {}),
+        (lifecycle.resume_workspace, (), {}),
+        (lifecycle.update_workspace, (WorkspaceEdit(qemu_vcpus=2),), {}),
+        (lifecycle.update_workspace, (WorkspaceEdit(credential_ids=[]),), {}),
+        (service.image_lifecycle.create_image_instance, (), {"name": "overlap"}),
+    ]:
+        with pytest.raises(ConflictError):
+            async_to_sync(method)(workspace.id, *args, **kwargs)
+    for kind in [
+        "stop_workspace",
+        "remove_workspace",
+        "resume_workspace",
+        "update_workspace",
+        "create_image_instance",
+        "create_workspace",
+        "create_workspace_from_image_instance",
+    ]:
+        new_task = NewTask(
+            task_id=uuid.uuid4(), runner=runner, task_type=kind, workspace=workspace
+        )
+        with pytest.raises(ConflictError):
+            TaskRepository.create(new_task)
+    workspace.refresh_from_db()
+    assert {
+        f.attname: getattr(workspace, f.attname)
+        for f in workspace._meta.concrete_fields
+    } == before
+    assert counts == _rows()
+
+
 def test_full_success_holds_parent_until_recovery(
     service,
     sio_mock,
@@ -221,14 +305,11 @@ def test_full_success_holds_parent_until_recovery(
     monkeypatch,
     django_capture_on_commit_callbacks,
 ):
-    import uuid
     from unittest.mock import Mock
 
     from asgiref.sync import async_to_sync
 
-    from apps.runners.models.images import ImageInstance
     from apps.runners.models.workspaces import Task
-    from apps.runners.repositories.lifecycle import NewTask, TaskRepository
     from apps.runners.repositories.workspaces import WorkspaceRepository
     from apps.runners.services.recovery import RecoveryService
 
@@ -281,84 +362,16 @@ def test_full_success_holds_parent_until_recovery(
         assert workspace.active_operation == "capturing_image"
         WorkspaceRepository.update_active_operation(workspace, None)
         assert workspace.active_operation == "capturing_image"
-        before = {
-            f.attname: getattr(workspace, f.attname)
-            for f in workspace._meta.concrete_fields
-        }
-        counts = (
-            Task.objects.count(),
-            ImageInstance.objects.count(),
-            CaptureRequest.objects.count(),
-            LifecycleCommand.objects.count(),
-        )
-        lifecycle = service.workspace_lifecycle
-        for method, args, kwargs in [
-            (lifecycle.stop_workspace, (), {}),
-            (lifecycle.remove_workspace, (), {}),
-            (lifecycle.resume_workspace, (), {}),
-            (lifecycle.update_workspace, (WorkspaceEdit(qemu_vcpus=2),), {}),
-            (lifecycle.update_workspace, (WorkspaceEdit(credential_ids=[]),), {}),
-            (service.image_lifecycle.create_image_instance, (), {"name": "overlap"}),
-        ]:
-            with pytest.raises(ConflictError):
-                async_to_sync(method)(workspace.id, *args, **kwargs)
-        for kind in [
-            "stop_workspace",
-            "remove_workspace",
-            "resume_workspace",
-            "update_workspace",
-            "create_image_instance",
-            "create_workspace",
-            "create_workspace_from_image_instance",
-        ]:
-            with pytest.raises(ConflictError):
-                TaskRepository.create(
-                    NewTask(
-                        task_id=uuid.uuid4(),
-                        runner=runner,
-                        task_type=kind,
-                        workspace=workspace,
-                    )
-                )
-        workspace.refresh_from_db()
-        assert {
-            f.attname: getattr(workspace, f.attname)
-            for f in workspace._meta.concrete_fields
-        } == before
-        assert counts == (
-            Task.objects.count(),
-            ImageInstance.objects.count(),
-            CaptureRequest.objects.count(),
-            LifecycleCommand.objects.count(),
-        )
+        _assert_overlaps_rejected_without_effect(service, runner, workspace)
         request.refresh_from_db()
         assert not getattr(request, "resume_suppressed", False)
-        operations = [
-            c.args[1]["active_operation"]
-            for c in frontend.call_args_list
-            if c.args[0] == "workspace:operation_changed"
-        ]
+        operations = _published_operations(frontend)
         assert operations
         assert set(operations) == {"capturing_image"}
         with django_capture_on_commit_callbacks(execute=True):
             async_to_sync(RecoveryService().tick)(sio_mock)
-    request.refresh_from_db()
-    workspace.refresh_from_db()
-    capture = CaptureRequest.objects.get(workspace=workspace)
-    assert request.phase == "completed"
-    assert not request.diagnostic
-    assert capture.phase == "completed"
-    assert capture.image.status == "ready"
-    assert workspace.status == "running"
-    assert workspace.current_task_id is None
-    assert workspace.active_operation is None
-    assert workspace.base_image_instance_id == capture.image_id
-    assert workspace.pending_base_image_instance_id is None
-    operations = [
-        c.args[1]["active_operation"]
-        for c in frontend.call_args_list
-        if c.args[0] == "workspace:operation_changed"
-    ]
+    _assert_replaced_by_capture(request, workspace)
+    operations = _published_operations(frontend)
     assert operations[-1] is None
     assert operations.count(None) == 1
     assert Task.objects.filter(workspace=workspace).count() == 4

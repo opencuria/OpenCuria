@@ -141,6 +141,35 @@ def test_create_commits_selections_processes_and_lifecycle_task(
     assert LifecycleCommand.objects.get(task=task).event == "task:create_workspace"
 
 
+def _configure(
+    service: WorkspaceConfigurationService,
+    runner: Runner,
+    user: Any,
+    selection: Selection,
+    workspace_id: uuid.UUID,
+    *,
+    operation: str,
+    plugin_ids: list[uuid.UUID],
+) -> None:
+    """Create a workspace, or change every setting of the existing one."""
+    if operation == "create":
+        _create(service, runner, user, selection, workspace_id)
+        return
+    _, credential, _ = selection
+    service.update(
+        workspace_id,
+        WorkspaceChanges(
+            name="Changed",
+            credentials=[credential],
+            plugin_ids=plugin_ids,
+            qemu_values=(4, 4096, 60),
+            desktop_values=(1280, 720),
+        ),
+        user=user,
+        organization_id=runner.organization_id,
+    )
+
+
 @pytest.mark.parametrize("operation", ["create", "update"])
 def test_late_task_failure_rolls_back_all_configuration(
     runner: Runner,
@@ -161,22 +190,15 @@ def test_late_task_failure_rolls_back_all_configuration(
 
     monkeypatch.setattr(TaskRepository, "create", fail_after_task)
     with pytest.raises(RuntimeError, match="late allocation failure"):
-        if operation == "create":
-            _create(service, runner, user, selection, workspace_id)
-        else:
-            _, credential, plugin = selection
-            service.update(
-                workspace.id,
-                WorkspaceChanges(
-                    name="Changed",
-                    credentials=[credential],
-                    plugin_ids=[plugin.id],
-                    qemu_values=(4, 4096, 60),
-                    desktop_values=(1280, 720),
-                ),
-                user=user,
-                organization_id=runner.organization_id,
-            )
+        _configure(
+            service,
+            runner,
+            user,
+            selection,
+            workspace_id,
+            operation=operation,
+            plugin_ids=[selection[2].id],
+        )
 
     assert not Task.objects.filter(workspace_id=workspace_id).exists()
     assert not LifecycleCommand.objects.exists()
@@ -211,7 +233,7 @@ def test_plugin_write_failure_rolls_back_workspace_and_selections(
 ) -> None:
     """Plugin persistence participates in the workspace transaction and locks."""
     service = WorkspaceConfigurationService()
-    _, credential, plugin = selection
+    _, _, plugin = selection
     original = WorkspacePluginActivation.objects.create(
         workspace=workspace, plugin=plugin, enabled_by=user
     )
@@ -226,21 +248,15 @@ def test_plugin_write_failure_rolls_back_workspace_and_selections(
         WorkspacePluginActivationRepository, "replace_for_workspace", replace_then_fail
     )
     with pytest.raises(RuntimeError, match="plugin persistence failed"):
-        if operation == "create":
-            _create(service, runner, user, selection, workspace_id)
-        else:
-            service.update(
-                workspace_id,
-                WorkspaceChanges(
-                    name="Changed",
-                    credentials=[credential],
-                    plugin_ids=[],
-                    qemu_values=(4, 4096, 60),
-                    desktop_values=(1280, 720),
-                ),
-                user=user,
-                organization_id=runner.organization_id,
-            )
+        _configure(
+            service,
+            runner,
+            user,
+            selection,
+            workspace_id,
+            operation=operation,
+            plugin_ids=[],
+        )
 
     assert not Task.objects.filter(workspace_id=workspace_id).exists()
     assert not LifecycleCommand.objects.exists()

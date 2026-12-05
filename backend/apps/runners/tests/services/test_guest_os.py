@@ -57,7 +57,7 @@ def test_captured_versions_and_workspaces_report_their_guest_os(
     runner, user, organization
 ):
     create_member(organization, user)
-    line, (v1, v2) = make_line(runner, user, ("ready", "ready"), name="Win capture")
+    _, (v1, v2) = make_line(runner, user, ("ready", "ready"), name="Win capture")
     for version, min_disk in ((v1, 40), (v2, 80)):
         ImageInstance.objects.filter(pk=version.pk).update(
             guest_os="windows", min_disk_size_gb=min_disk
@@ -161,7 +161,7 @@ async def test_clone_raises_the_source_resources_to_the_guest_minimum(
         qemu_memory_mb=2048,
         qemu_disk_size_gb=40,
     )
-    line, (image,) = await sync_to_async(make_line)(runner, user, name="Win line")
+    _, (image,) = await sync_to_async(make_line)(runner, user, name="Win line")
     await ImageInstance.objects.filter(pk=image.pk).aupdate(
         guest_os="windows", origin_workspace=source, min_disk_size_gb=70
     )

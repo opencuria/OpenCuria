@@ -32,7 +32,8 @@ def test_ticket_redeems_once_for_its_workspace():
     workspace_id = str(uuid.uuid4())
     ticket = issue_desktop_ticket(workspace_id, 7)
 
-    assert len(ticket) < 200 and "." not in ticket.split(":")[0]  # not a JWT
+    assert len(ticket) < 200
+    assert "." not in ticket.split(":")[0]  # not a JWT
     assert redeem_desktop_ticket(ticket, str(uuid.uuid4())) is None
     assert redeem_desktop_ticket(ticket, workspace_id) == 7
     assert redeem_desktop_ticket(ticket, workspace_id) is None

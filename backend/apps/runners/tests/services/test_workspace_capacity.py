@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from threading import Barrier
 
 import pytest
@@ -79,9 +80,9 @@ def race(left, right):
             barrier.wait(timeout=10)
             try:
                 action()
-                return True
             except ConflictError:
                 return False
+            return True
         finally:
             connections.close_all()
 
@@ -200,15 +201,13 @@ def test_stopped_workflow_checks_capacity_before_any_destructive_child(
     base = create_image(runner, user)
     stopped_workspace.base_image_instance = base
     stopped_workspace.save()
+    attempt = (
+        partial(CaptureService.allocate, stopped_workspace.id, "No capacity")
+        if workflow == "capture"
+        else partial(RecreateService.allocate, stopped_workspace.id, base.id)
+    )
     with pytest.raises(ConflictError, match="vCPU limit exceeded"):
-        if workflow == "capture":
-            CaptureService.allocate(
-                stopped_workspace.id, "No capacity", has_busy_agent=has_busy_agent
-            )
-        else:
-            RecreateService.allocate(
-                stopped_workspace.id, base.id, has_busy_agent=has_busy_agent
-            )
+        attempt(has_busy_agent=has_busy_agent)
     assert not Task.objects.exists()
     assert not CaptureRequest.objects.exists()
     stopped_workspace.refresh_from_db()

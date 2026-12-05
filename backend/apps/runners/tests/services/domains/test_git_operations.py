@@ -114,7 +114,7 @@ async def test_commit_identity_comes_from_the_account(service, workspace, user):
 async def test_invalid_arguments_never_dispatch(service, workspace, operation, args):
     service.runner_transport.emit_to_runner = AsyncMock()
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"^Unknown (git operation|argument)\b"):
         await service.git_operations.run_git_operation(
             workspace.id, operation, repo_path="/workspace/repo", args=args
         )

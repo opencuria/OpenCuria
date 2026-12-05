@@ -105,10 +105,12 @@ def test_replacement_policy_order_and_lock_scope(
             raise RuntimeError("credential revoked")
 
     credentials = Mock(side_effect=resolve)
+
+    def resolve_workspace_credentials(svc: CredentialSvc, ws: Workspace) -> None:
+        credentials(svc, ws)
+
     monkeypatch.setattr(
-        CredentialSvc,
-        "resolve_workspace_credentials",
-        lambda self, ws: credentials(self, ws),
+        CredentialSvc, "resolve_workspace_credentials", resolve_workspace_credentials
     )
     notifications = CaptureService.tick()
     request.refresh_from_db()

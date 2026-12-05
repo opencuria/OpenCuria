@@ -66,7 +66,9 @@ def test_capture_snapshots_persistent_definitions_without_runtime_state(
         _process(
             workspace, **definition, status=status, pid=3210, run_count=7, exit_code=9
         )
-    _process(workspace, name="helper", command="x", workdir="/tmp", kind="temp")
+    _process(
+        workspace, name="helper", command="x", workdir="/workspace/scratch", kind="temp"
+    )
 
     task = _capture(workspace)
 
@@ -99,7 +101,7 @@ def test_each_version_keeps_its_own_write_once_snapshot(runner, user):
     assert _definitions(first) == {"api": API, "worker": WORKER}
     assert _definitions(second) == {"api": {**API, "command": "python -m server --v2"}}
     first.process_definitions[0]["command"] = "overwritten"
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="process definitions are immutable"):
         first.save(update_fields=["process_definitions"])
 
 
@@ -167,15 +169,17 @@ async def test_process_changes_after_a_stale_preflight_lose_to_capture(
 
     monkeypatch.setattr(service.processes, method, staticmethod(capture_first))
 
+    attempt = (
+        service.process_manager.delete_process(workspace.id, process.id)
+        if change == "delete"
+        else service.process_manager.start_process(
+            workspace.id,
+            ProcessLaunch(command="python -m server --v2", name="api"),
+            user=user,
+        )
+    )
     with pytest.raises(ConflictError):
-        if change == "delete":
-            await service.process_manager.delete_process(workspace.id, process.id)
-        else:
-            await service.process_manager.start_process(
-                workspace.id,
-                ProcessLaunch(command="python -m server --v2", name="api"),
-                user=user,
-            )
+        await attempt
 
     image = ImageInstance.objects.get(origin_workspace=workspace)
     if process is None:

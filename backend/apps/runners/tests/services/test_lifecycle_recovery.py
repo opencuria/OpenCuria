@@ -302,6 +302,56 @@ def test_resume_envelope_applies_exact_credential_acknowledgement(
     assert len(forwarded) == count
 
 
+async def _queue_offline_intent(service, runner, workspace, user, kind):
+    """Queue a build or removal while the runner is offline.
+
+    Returns the task, and for builds the build job and its rendered input.
+    """
+    if kind != "build_image":
+        task = await service.workspace_lifecycle.remove_workspace(workspace.id)
+        return task, None, None
+    definition = ImageDefinition.objects.create(
+        organization=runner.organization,
+        name="Offline recipe",
+    )
+    build = await service.image_lifecycle.trigger_build_job(
+        image_definition=definition, runner=runner, created_by=user
+    )
+    rendered = dict(build.pending_generation.revision.rendered_input)
+    # Recovery must use the queued revision, not subsequently edited input.
+    definition.packages = ["curl"]
+    definition.save(update_fields=["packages"])
+    return build.build_task, build, rendered
+
+
+def _delivered_result(payload, workspace, build, rendered):
+    """Check the delivered intent and return the runner's matching result."""
+    if build is None:
+        assert payload["workspace_id"] == str(workspace.id)
+        return "workspace:removed", {**payload, "result": "deleted"}
+    image = build.pending_generation
+    assert payload["image_instance_id"] == str(image.id)
+    assert payload["image_path"] == image.runner_ref
+    assert payload["init_script"] == rendered["init_script"]
+    return "image:built", payload
+
+
+def _assert_intent_applied(workspace, build) -> None:
+    """The build published its generation, or the workspace was removed."""
+    if build is None:
+        workspace.refresh_from_db()
+        assert workspace.status == "deleted"
+        assert workspace.current_task_id is None
+        return
+    image = build.pending_generation
+    build.refresh_from_db()
+    image.refresh_from_db()
+    assert build.current_generation_id == image.id
+    assert build.pending_generation_id is None
+    assert image.status == "ready"
+    assert build.generations.count() == 1
+
+
 @pytest.mark.asyncio
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("kind", ["build_image", "remove_workspace"])
@@ -311,21 +361,9 @@ async def test_worker_recovers_offline_intent_after_registration(
     """Reconnect updates presence; the worker delivers the original durable intent."""
     runner.status, runner.sid = "offline", ""
     runner.save(update_fields=["status", "sid"])
-    if kind == "build_image":
-        definition = ImageDefinition.objects.create(
-            organization=runner.organization,
-            name="Offline recipe",
-        )
-        build = await service.image_lifecycle.trigger_build_job(
-            image_definition=definition, runner=runner, created_by=user
-        )
-        image, task = build.pending_generation, build.build_task
-        rendered = dict(image.revision.rendered_input)
-        # Recovery must use the queued revision, not subsequently edited input.
-        definition.packages = ["curl"]
-        definition.save(update_fields=["packages"])
-    else:
-        task = await service.workspace_lifecycle.remove_workspace(workspace.id)
+    task, build, rendered = await _queue_offline_intent(
+        service, runner, workspace, user, kind
+    )
     command = LifecycleCommand.objects.get(task=task)
     assert command.event == f"task:{kind}"
     sio_mock.emit.assert_not_awaited()
@@ -348,16 +386,7 @@ async def test_worker_recovers_offline_intent_after_registration(
     assert payload["attempt"] == command.attempt
     assert payload["target"] == command.target
     assert payload["runner_id"] == str(runner.id)
-    if kind == "build_image":
-        assert payload["image_instance_id"] == str(image.id)
-        assert payload["image_path"] == image.runner_ref
-        assert payload["init_script"] == rendered["init_script"]
-        result_event = "image:built"
-        result = payload
-    else:
-        assert payload["workspace_id"] == str(workspace.id)
-        result_event = "workspace:removed"
-        result = {**payload, "result": "deleted"}
+    result_event, result = _delivered_result(payload, workspace, build, rendered)
     await RecoveryService().tick(transport)
     transport.emit.assert_awaited_once()  # Delivery is leased, not reallocated.
     assert Task.objects.count() == LifecycleCommand.objects.count() == 1
@@ -372,16 +401,6 @@ async def test_worker_recovers_offline_intent_after_registration(
     assert apply_result(service, str(runner.id), result_event, result)
     task.refresh_from_db()
     assert task.status == "completed"
-    if kind == "build_image":
-        build.refresh_from_db()
-        image.refresh_from_db()
-        assert build.current_generation_id == image.id
-        assert build.pending_generation_id is None
-        assert image.status == "ready"
-        assert build.generations.count() == 1
-    else:
-        workspace.refresh_from_db()
-        assert workspace.status == "deleted"
-        assert workspace.current_task_id is None
+    _assert_intent_applied(workspace, build)
     await RecoveryService().tick(transport)
     transport.emit.assert_awaited_once()

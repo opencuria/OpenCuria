@@ -265,7 +265,7 @@ async def test_auto_stop_dispatches_a_stop_for_an_idle_workspace(
 
 
 @pytest.mark.parametrize(
-    ("timeout", "idle_minutes", "fenced", "stops"),
+    ("auto_stop_minutes", "idle_minutes", "fenced", "stops"),
     [
         (1, 60, False, True),
         (5, 1, False, False),
@@ -275,10 +275,10 @@ async def test_auto_stop_dispatches_a_stop_for_an_idle_workspace(
     ],
 )
 async def test_auto_stop_policy(
-    service, runner, workspace, timeout, idle_minutes, fenced, stops
+    service, runner, workspace, auto_stop_minutes, idle_minutes, fenced, stops
 ):
     """No or zero timeout disables auto-stop; an intervention fence blocks it."""
-    _idle(workspace, timeout, timedelta(minutes=idle_minutes))
+    _idle(workspace, auto_stop_minutes, timedelta(minutes=idle_minutes))
     if fenced:
         workspace.current_task = Task.objects.create(
             runner=runner, type="create_image_instance", status="failed"

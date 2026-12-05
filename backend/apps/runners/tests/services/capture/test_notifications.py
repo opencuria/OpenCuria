@@ -130,7 +130,8 @@ def test_child_result_rollback_discards_changes_and_events(
         ),
         "resume": ("workspace:resumed", {"credentials_present": False}),
     }[phase]
-    with pytest.raises(RuntimeError, match="intentional rollback"):
+
+    def apply_then_roll_back() -> None:
         with transaction.atomic():
             assert result(service, runner, child, event, **extra)
             child.refresh_from_db()
@@ -139,6 +140,9 @@ def test_child_result_rollback_discards_changes_and_events(
             assert workspace.current_task_id is None
             frontend.assert_not_called()
             raise RuntimeError("intentional rollback")
+
+    with pytest.raises(RuntimeError, match="intentional rollback"):
+        apply_then_roll_back()
     frontend.assert_not_called()
     workspace.refresh_from_db()
     request.image.refresh_from_db()
@@ -169,12 +173,16 @@ def test_deadline_intervention_tick_and_recovery_flags(
         "phase": "intervention",
         "diagnostic": "Unknown child outcome; exact journal reconciliation required",
     }
-    # Probe the notification without consuming it before recovery can publish it.
-    with pytest.raises(RuntimeError, match="notification probe"):
+
+    def probe_then_roll_back() -> None:
         with transaction.atomic():
             assert CaptureService.tick() == [notification]
             assert CaptureService.tick() == []
             raise RuntimeError("notification probe")
+
+    # Probe the notification without consuming it before recovery can publish it.
+    with pytest.raises(RuntimeError, match="notification probe"):
+        probe_then_roll_back()
     monkeypatch.setattr(
         "apps.runners.services.composition.RunnerService", lambda transport: service
     )
@@ -285,18 +293,10 @@ async def test_async_operation_delivery_stays_on_original_loop(
     )
 
     async def emit(event, payload, workspace_id):
-        try:
-            assert asyncio.get_running_loop() is loop
-            # Frontend delivery may itself need synchronous repository access.
-            projected_workspace = await sync_to_async(service.workspaces.get_by_id)(
-                workspace_id
-            )
-            assert str(projected_workspace.id) == workspace_id
-            assert event == "workspace:operation_changed"
-            assert payload == operation_payload(workspace)
-            delivered.set_result(None)
-        except Exception as exc:
-            delivered.set_exception(exc)
+        on_loop = asyncio.get_running_loop() is loop
+        # Frontend delivery may itself need synchronous repository access.
+        projected = await sync_to_async(service.workspaces.get_by_id)(workspace_id)
+        delivered.set_result((on_loop, event, payload, workspace_id, projected))
 
     monkeypatch.setattr("common.realtime.emit_to_frontend", emit)
 
@@ -315,3 +315,8 @@ async def test_async_operation_delivery_stays_on_original_loop(
 
     assert len(tasks) == 1
     await asyncio.wait_for(asyncio.gather(*tasks, delivered), timeout=5)
+    on_loop, event, payload, workspace_id, projected = delivered.result()
+    assert on_loop
+    assert str(projected.id) == workspace_id
+    assert event == "workspace:operation_changed"
+    assert payload == operation_payload(workspace)

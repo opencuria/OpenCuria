@@ -13,8 +13,8 @@ from django.utils import timezone
 
 from apps.runners.models.workspaces import Task
 from apps.runners.services.composition import RunnerService
-from apps.runners.services.ports import RunnerRepositories
 from apps.runners.services.infra.harness_gateway import get_harness_gateway
+from apps.runners.services.ports import RunnerRepositories
 from apps.runners.tests.factories import make_line, qemu_workspace
 from common.exceptions import ConflictError
 
