@@ -19,6 +19,7 @@ from apps.runners.repositories.image_lines import (
     ImageLineRepository,
     RetentionRepository,
 )
+from apps.runners.schemas.images import ImageVersionRetention
 from common.exceptions import ConflictError, NotFoundError
 
 if TYPE_CHECKING:
@@ -34,6 +35,15 @@ def _kept_ids(
     return set(ready_ids[: max(keep, 1)]) | ({latest.id} if latest else set())
 
 
+def _retention_label(
+    image_id: uuid.UUID, latest: ImageInstance | None, kept: set[uuid.UUID]
+) -> ImageVersionRetention:
+    """Label one ready version by the line's latest and the retention window."""
+    if latest and image_id == latest.id:
+        return "latest"
+    return "kept" if image_id in kept else "expires_when_unused"
+
+
 class ImageRetentionService:
     """Own retention labels, retirement decisions and per-line recovery."""
 
@@ -44,7 +54,9 @@ class ImageRetentionService:
         return max(int(keep or 1), 1)
 
     @staticmethod
-    def retention_labels(line: ImageLine, keep: int) -> dict[uuid.UUID, str]:
+    def retention_labels(
+        line: ImageLine, keep: int
+    ) -> dict[uuid.UUID, ImageVersionRetention]:
         """Label ready versions ``latest``, ``kept`` or ``expires_when_unused``."""
         latest = ImageLineRepository.latest_many([line])
         return ImageRetentionService.retention_labels_many({line: keep}, latest)[line]
@@ -53,22 +65,16 @@ class ImageRetentionService:
     def retention_labels_many(
         keep_by_line: dict[ImageLine, int],
         latest_by_line: dict[ImageLine, ImageInstance | None],
-    ) -> dict[ImageLine, dict[uuid.UUID, str]]:
+    ) -> dict[ImageLine, dict[uuid.UUID, ImageVersionRetention]]:
         """Label all requested lines with one ordered read of ready version ids."""
         ready = ImageLineRepository.ready_ids_many(list(keep_by_line))
-        result = {}
+        result: dict[ImageLine, dict[uuid.UUID, ImageVersionRetention]] = {}
         for line, keep in keep_by_line.items():
             ready_ids = ready[(line.kind, line.id)]
             latest = latest_by_line[line]
             kept = _kept_ids(ready_ids, keep, latest)
             result[line] = {
-                image_id: (
-                    "latest"
-                    if latest and image_id == latest.id
-                    else "kept"
-                    if image_id in kept
-                    else "expires_when_unused"
-                )
+                image_id: _retention_label(image_id, latest, kept)
                 for image_id in ready_ids
             }
         return result

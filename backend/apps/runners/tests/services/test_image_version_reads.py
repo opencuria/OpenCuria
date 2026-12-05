@@ -89,7 +89,7 @@ def test_captured_list_and_detail_preserve_version_and_pin_rules(
     )
     service = ImageVersionService()
     rows = {
-        view["line"].id: captured_image_to_out(view).model_dump()
+        view.line.id: captured_image_to_out(view).model_dump()
         for view in service.list_captured_images(user, runner.organization_id)
     }
     assert (
@@ -163,8 +163,8 @@ def test_bulk_latest_preserves_definition_selection(
     assert ImageLineRepository.latest(line) == latest[line]
     refs = ImageVersionService().version_refs([older, newer])
     for image in (older, newer):
-        assert refs[image.id]["latest_id"] == (older.id if available else None)
-        assert refs[image.id]["update_available"] is (
+        assert refs[image.id].latest_id == (older.id if available else None)
+        assert refs[image.id].update_available is (
             available and image.id != older.id
         )
     labels = ImageRetentionService.retention_labels(line, 1)
@@ -208,8 +208,9 @@ def test_publication_during_version_read_keeps_the_latest_reference(
         if read == "list"
         else service.captured_image(line)
     )
-    assert view["latest"].id == published[0].id
-    assert len(view["versions"]) == len(initial_versions)
+    assert view.latest is not None
+    assert view.latest.id == published[0].id
+    assert len(view.versions) == len(initial_versions)
 
 
 def test_captured_list_keeps_organization_owner_and_deletion_scope(
@@ -227,7 +228,7 @@ def test_captured_list_keeps_organization_owner_and_deletion_scope(
         created_by=user
     ).update(organization=foreign)
     rows = ImageVersionService().list_captured_images(user, runner.organization_id)
-    assert [view["line"].id for view in rows] == [visible.id]
+    assert [view.line.id for view in rows] == [visible.id]
 
 
 @pytest.mark.parametrize("failure", ["anonymous", "permission"])

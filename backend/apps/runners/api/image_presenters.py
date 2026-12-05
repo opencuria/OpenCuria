@@ -100,12 +100,12 @@ def image_instance_to_out(
         delete_last_error=getattr(image, "delete_last_error", "") or "",
         created_at=image.created_at,
         created_by_id=image.created_by_id,
-        captured_image_id=extras["captured_image_id"],
-        version=extras["version"],
-        message=extras["message"],
-        is_latest=extras["is_latest"],
-        retention=extras["retention"],
-        workspace_count=extras["workspace_count"],
+        captured_image_id=extras.captured_image_id,
+        version=extras.version,
+        message=extras.message,
+        is_latest=extras.is_latest,
+        retention=extras.retention,
+        workspace_count=extras.workspace_count,
         **_version_guest_facts(image),
     )
 
@@ -119,8 +119,8 @@ def image_instances_to_out(images) -> list[ImageInstanceOut]:
 
 def captured_image_to_out(view: CapturedImageView) -> CapturedImageOut:
     """Map an ImageVersionService captured-image view."""
-    line = view["line"]
-    latest = view["latest"]
+    line = view.line
+    latest = view.latest
     return CapturedImageOut(
         id=line.id,
         name=line.name,
@@ -131,12 +131,12 @@ def captured_image_to_out(view: CapturedImageView) -> CapturedImageOut:
         created_at=line.created_at,
         latest_id=latest.id if latest else None,
         latest_version=latest.generation if latest else None,
-        total_size_bytes=view["total_size_bytes"],
-        workspace_count=view["workspace_count"],
+        total_size_bytes=view.total_size_bytes,
+        workspace_count=view.workspace_count,
         # New workspaces start from the latest version.
         **_version_guest_facts(latest),
         versions=[
-            image_instance_to_out(v, view["extras"][v.id]) for v in view["versions"]
+            image_instance_to_out(v, view.extras[v.id]) for v in view.versions
         ],
     )
 

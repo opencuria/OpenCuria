@@ -34,10 +34,10 @@ def _image_ref(workspace: Any) -> dict[str, Any] | None:
         return None
     return compact(
         {
-            "name": ref["name"],
-            "version": ref["version"],
+            "name": ref.name,
+            "version": ref.version,
             "guest_os": workspace.guest_os,
-            "update_available": ref["update_available"] or None,
+            "update_available": ref.update_available or None,
         }
     )
 
@@ -212,7 +212,7 @@ def _selectable_images(ctx: ToolContext) -> list[dict[str, Any]]:
     for view in ImageVersionService().list_captured_images(
         ctx.user, ctx.organization_id
     ):
-        line, latest = view["line"], view["latest"]
+        line, latest = view.line, view.latest
         if (
             line.status != "active"
             or latest is None

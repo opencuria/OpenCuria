@@ -6,6 +6,7 @@ import uuid
 from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Literal
 
 from django.db import transaction
 from django.db.models import (
@@ -35,11 +36,15 @@ DONE_DELETION_PHASES = ["completed", "cancelled"]
 ACTIVE_JOB_STATUSES = {"active"}
 
 
+#: A version line is a captured image or a definition build.
+ImageLineKind = Literal["captured", "definition"]
+
+
 @dataclass(frozen=True)
 class ImageLine:
     """Identity of a version line; ``kind`` is ``captured`` or ``definition``."""
 
-    kind: str
+    kind: ImageLineKind
     id: uuid.UUID
     name: str
     runner_id: uuid.UUID

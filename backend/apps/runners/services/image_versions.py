@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING
 
 from apps.runners.models.images import CapturedImage, ImageBuildJob, ImageInstance
 from apps.runners.repositories.image_lines import ImageLine, ImageLineRepository
+from apps.runners.schemas.images import ImageVersionRetention
+from apps.runners.schemas.workspaces import ImageVersionRefOut
 from common.exceptions import ConflictError, NotFoundError
 
 from .image_retention import ImageRetentionService
@@ -18,34 +20,20 @@ if TYPE_CHECKING:
     from apps.accounts.models import User
 
 
-class VersionRef(TypedDict):
-    """Compact description of the version a workspace is based on."""
-
-    id: uuid.UUID
-    line_kind: str
-    line_id: uuid.UUID
-    name: str
-    version: int | None
-    message: str
-    status: str
-    latest_id: uuid.UUID | None
-    latest_version: int | None
-    update_available: bool
-
-
-class VersionExtra(TypedDict):
+@dataclass(frozen=True)
+class VersionExtra:
     """Latest, retention and usage facts of one version."""
 
     version: int | None
     message: str
     is_latest: bool
-    retention: str | None
+    retention: ImageVersionRetention | None
     workspace_count: int
     captured_image_id: uuid.UUID | None
-    line_kind: str
 
 
-class CapturedImageView(TypedDict):
+@dataclass(frozen=True)
+class CapturedImageView:
     """One captured image line with its versions and their facts."""
 
     line: CapturedImage
@@ -70,13 +58,15 @@ class ImageVersionService:
     def __init__(self) -> None:
         self.lines = ImageLineRepository
 
-    def version_ref(self, image: ImageInstance | None) -> VersionRef | None:
+    def version_ref(self, image: ImageInstance | None) -> ImageVersionRefOut | None:
         """Describe the version a workspace is based on."""
         if image is None:
             return None
         return self.version_refs([image])[image.id]
 
-    def version_refs(self, images: list[ImageInstance]) -> dict[uuid.UUID, VersionRef]:
+    def version_refs(
+        self, images: list[ImageInstance]
+    ) -> dict[uuid.UUID, ImageVersionRefOut]:
         """Describe current/pending versions with latest reads shared per line."""
         images_by_id = {image.id: image for image in images}
         lines = self.lines.lines_for_images(list(images_by_id.values()))
@@ -93,9 +83,9 @@ class ImageVersionService:
         image: ImageInstance,
         line: ImageLine,
         latest: ImageInstance | None,
-    ) -> VersionRef:
+    ) -> ImageVersionRefOut:
         """Present one version using the line's selected latest generation."""
-        return VersionRef(
+        return ImageVersionRefOut(
             id=image.id,
             line_kind=line.kind,
             line_id=line.id,
@@ -158,33 +148,20 @@ class ImageVersionService:
             labels = labels_by_line[line]
             latest = latest_by_line[line]
             for image in members:
-                extras[image.id] = self._extra(
-                    image, line, labels, usage.get(image.id, 0)
+                extras[image.id] = VersionExtra(
+                    version=image.generation,
+                    message=image.message,
+                    is_latest=bool(latest and latest.id == image.id),
+                    retention=labels.get(image.id),
+                    # A count: workspace names are private.
+                    workspace_count=usage.get(image.id, 0),
+                    captured_image_id=image.captured_image_id,
                 )
-                extras[image.id]["is_latest"] = bool(latest and latest.id == image.id)
         return _VersionFacts(
             extras=extras,
             latest={
                 (line.kind, line.id): image for line, image in latest_by_line.items()
             },
-        )
-
-    @staticmethod
-    def _extra(
-        image: ImageInstance,
-        line: ImageLine,
-        labels: dict[uuid.UUID, str],
-        workspace_count: int,
-    ) -> VersionExtra:
-        """Version facts; usage is a count because workspace names are private."""
-        return VersionExtra(
-            version=image.generation,
-            message=image.message,
-            is_latest=False,
-            retention=labels.get(image.id),
-            workspace_count=workspace_count,
-            captured_image_id=image.captured_image_id,
-            line_kind=line.kind,
         )
 
     def definition_versions(self, build: ImageBuildJob) -> list[ImageInstance]:
@@ -235,7 +212,7 @@ class ImageVersionService:
             extras=extras,
             latest=latest,
             total_size_bytes=sum(v.size_bytes or 0 for v in versions),
-            workspace_count=sum(e["workspace_count"] for e in extras.values()),
+            workspace_count=sum(e.workspace_count for e in extras.values()),
         )
 
     def owned_captured_image(

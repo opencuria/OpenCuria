@@ -22,10 +22,11 @@ from apps.runners.repositories.workspace_configuration import (
     WorkspaceReadRelations,
     WorkspaceReadRepository,
 )
+from apps.runners.schemas.workspaces import ImageVersionRefOut
 from common.guest_os import WINDOWS, normalize_guest_os
 from common.workspace_lifecycle import WorkspaceStatus
 
-from .image_versions import ImageVersionService, VersionRef
+from .image_versions import ImageVersionService
 
 
 @dataclass(frozen=True)
@@ -34,7 +35,7 @@ class _ReadBatch:
 
     credential_ids: dict[uuid.UUID, list[uuid.UUID]]
     plugin_ids: dict[uuid.UUID, list[uuid.UUID]]
-    versions: dict[uuid.UUID, VersionRef]
+    versions: dict[uuid.UUID, ImageVersionRefOut]
     windows_licenses: dict[uuid.UUID, dict[str, str]]
 
 
