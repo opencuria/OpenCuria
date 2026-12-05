@@ -30,7 +30,7 @@ from apps.harness.models.engine_runs import HarnessRunStatus
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.service import PermissionService
-from apps.harness.providers.base import LLMMessage, ProviderAdapter
+from apps.harness.providers.base import ProviderAdapter
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.parts import HarnessPartRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
@@ -40,6 +40,8 @@ from apps.harness.runs.events import (
     publish_session_activity,
     session_status_payload,
 )
+from apps.harness.runs.external_execution import execute_external_run
+from apps.harness.runs.state import AdmittedTurn
 from apps.harness.runs.subagent_coordinator import SubagentScope
 from apps.harness.runs.timeline import (
     FRONTEND_EVENT_PART,
@@ -460,54 +462,19 @@ class HarnessService:
         """Settle tracking when a run task ends (done callback)."""
         self.collaborators.cancellation().on_run_task_done(task, key)
 
-    async def execute_run(
-        self,
-        *,
-        session: HarnessSession,
-        prompt: str,
-        history: list[LLMMessage],
-        assistant: HarnessMessage,
-        organization_id: uuid.UUID,
-        depth: int,
-        max_depth: int,
-    ) -> None:
+    async def execute_run(self, **turn: Unpack[AdmittedTurn]) -> None:
         """Execute one admitted run (native loop or external engine)."""
-        return await self.collaborators.execution().execute(
-            session=session,
-            prompt=prompt,
-            history=history,
-            assistant=assistant,
-            organization_id=organization_id,
-            depth=depth,
-            max_depth=max_depth,
-        )
+        await self.collaborators.execution().execute(**turn)
 
     async def execute_external_run(
-        self,
-        *,
-        engine_id: str,
-        session: HarnessSession,
-        prompt: str,
-        history: list[LLMMessage],
-        assistant: HarnessMessage,
-        organization_id: uuid.UUID,
-        depth: int,
-        max_depth: int,
+        self, *, engine_id: str, **turn: Unpack[AdmittedTurn]
     ) -> None:
         """Delegate external engine lifecycle work to its execution module."""
-        from apps.harness.runs.external_execution import execute_external_run
-
         await execute_external_run(
-            self.collaborators.external_execution(session),
-            context=self.run_registry.get_context(str(session.id)),
+            self.collaborators.external_execution(turn["session"]),
+            context=self.run_registry.get_context(str(turn["session"].id)),
             engine_id=engine_id,
-            session=session,
-            prompt=prompt,
-            history=history,
-            assistant=assistant,
-            organization_id=organization_id,
-            depth=depth,
-            max_depth=max_depth,
+            **turn,
         )
 
     def user_abort_requested(self, session: HarnessSession) -> bool:

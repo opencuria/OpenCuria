@@ -12,7 +12,25 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypedDict
+
+if TYPE_CHECKING:
+    import uuid
+
+    from apps.harness.models.sessions import HarnessMessage, HarnessSession
+    from apps.harness.providers.base import LLMMessage
+
+
+class AdmittedTurn(TypedDict):
+    """One admitted turn handed from admission to its execution task."""
+
+    session: HarnessSession
+    prompt: str
+    history: list[LLMMessage]
+    assistant: HarnessMessage
+    organization_id: uuid.UUID
+    depth: int
+    max_depth: int
 
 
 class RunPhase(str, Enum):

@@ -38,6 +38,8 @@ class RunOptions:
     on_permission: PermissionCallback | None = None
     on_question: QuestionCallback | None = None
     authorize_file_read: Callable[[str], Awaitable[bool]] | None = None
+    #: Effort an external engine runs with (its own scale; native runs use "").
+    reasoning_effort: str = ""
     run_subagent: Any | None = None
     depth: int = 0
     max_depth: int = DEFAULT_MAX_DEPTH
