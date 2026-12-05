@@ -9,36 +9,67 @@ import unittest
 import uuid
 from unittest.mock import AsyncMock
 
+from typing_extensions import override
+
 from src.config import RunnerSettings
+from src.interfaces.websocket.interface import WebSocketInterface
 from src.models import WorkspaceInfo
+from src.runtime.base import ProcessHandle
+from src.runtime.managed_process import ProcessLaunch
 from src.service import WorkspaceService
 from tests.support.interface import make_interface
+from tests.support.runtime import FakeRuntime
 
 
-class FakeStreamRuntime:
+class FakeStreamRuntime(FakeRuntime):
+    """Stream transport double: every stream is empty and exits at once."""
+
     def __init__(self) -> None:
-        self.spawned: list[dict] = []
+        self.written: list[bytes] = []
+        self.eof = False
 
-    async def spawn_process(self, instance_id, launch):
-        from src.runtime.base import ProcessHandle
-
-        self.spawned.append({"command": list(launch.command)})
+    @override
+    async def spawn_process(
+        self, instance_id: str, launch: ProcessLaunch
+    ) -> ProcessHandle:
         return ProcessHandle(instance_id=instance_id, handle=object())
 
-    async def process_read(self, handle, stream="stdout", size=65536):
+    @override
+    async def process_read(
+        self, handle: ProcessHandle, stream: str = "stdout", size: int = 65536
+    ) -> bytes:
         return b""
 
-    async def process_write(self, handle, data: bytes) -> None:
-        handle.metadata.setdefault("written", []).append(bytes(data))
+    @override
+    async def process_write(self, handle: ProcessHandle, data: bytes) -> None:
+        self.written.append(bytes(data))
 
-    async def process_write_eof(self, handle) -> None:
-        handle.metadata["eof"] = True
+    @override
+    async def process_write_eof(self, handle: ProcessHandle) -> None:
+        self.eof = True
 
-    async def process_wait(self, handle) -> int:
+    @override
+    async def process_wait(self, handle: ProcessHandle) -> int | None:
         return 0
 
-    async def process_close(self, handle) -> None:
+    @override
+    async def process_close(self, handle: ProcessHandle) -> bool | None:
         handle.closed = True
+        return None
+
+
+def _emitted(interface: WebSocketInterface) -> AsyncMock:
+    """Return the emit mock :func:`_setup` installed on the client."""
+    emit = interface._sio.emit
+    assert isinstance(emit, AsyncMock)
+    return emit
+
+
+def _called(interface: WebSocketInterface) -> AsyncMock:
+    """Return the call (emit with ACK) mock installed on the client."""
+    call = interface._sio.call
+    assert isinstance(call, AsyncMock)
+    return call
 
 
 def _setup():
@@ -74,7 +105,7 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
             "closed": False,
             "error": "unverified",
         }
-        interface._sio.emit.assert_not_awaited()
+        _emitted(interface).assert_not_awaited()
 
     async def test_natural_eof_does_not_confirm_unverified_termination(self) -> None:
         svc, _rt, ws_id, interface, handlers = _setup()
@@ -92,7 +123,7 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
             await task
         notices = [
             call.args[1]
-            for call in interface._sio.emit.await_args_list
+            for call in _emitted(interface).await_args_list
             if call.args[0] == "workspace:stream_closed"
         ]
         assert notices
@@ -113,7 +144,7 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
         )
         assert result["ok"]
         assert result["connection_id"] == "c1"
-        interface._sio.emit.assert_not_awaited()
+        _emitted(interface).assert_not_awaited()
 
     async def test_start_duplicate_id_rejected(self) -> None:
         _svc, _rt, ws_id, _if, handlers = _setup()
@@ -222,11 +253,11 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(pump, timeout=5)
         calls = [
             c.args[0]
-            for c in interface._sio.emit.await_args_list
+            for c in _emitted(interface).await_args_list
             if c.args[0] == "workspace:stream_closed"
         ]
         assert calls
-        closed_payload = interface._sio.emit.await_args_list[-1].args[1]
+        closed_payload = _emitted(interface).await_args_list[-1].args[1]
         assert closed_payload["connection_id"] == "o1"
 
     async def test_disconnect_preserves_streams(self) -> None:
@@ -269,7 +300,7 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
         assert result.get("ok")
         errors = [
             c.args[1]
-            for c in interface._sio.emit.await_args_list
+            for c in _emitted(interface).await_args_list
             if c.args[0] == "workspace:stream_closed"
             and isinstance(c.args[1], dict)
             and "error" in c.args[1]
@@ -280,14 +311,15 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
 class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
     async def test_stderr_only_process_does_not_block(self) -> None:
         """A stderr-only process must still deliver output (no stdout block)."""
-        import base64 as _b64
-
         _svc, _rt, ws_id, interface, handlers = _setup()
 
         # Fake runtime: stdout is EOF immediately, stderr has data.
-        async def _read(handle, stream="stdout", size=65536):
+        pending = [b"err-line"]
+
+        async def _read(
+            handle: ProcessHandle, stream: str = "stdout", size: int = 65536
+        ) -> bytes:
             if stream == "stderr":
-                pending = handle.metadata.setdefault("stderr_pending", [b"err-line"])
                 if pending:
                     return pending.pop(0)
                 return b""
@@ -309,13 +341,13 @@ class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         # close notice goes through sio.emit.
         stderr_calls = [
             c
-            for c in interface._sio.call.await_args_list
+            for c in _called(interface).await_args_list
             if c.args[0] == "workspace:stream_output"
             and c.args[1].get("stream") == "stderr"
         ]
         assert stderr_calls, "stderr-only output was never emitted"
         payload = stderr_calls[0].args[1]
-        assert _b64.b64decode(payload["data"]) == b"err-line"
+        assert base64.b64decode(payload["data"]) == b"err-line"
 
     async def test_eof_half_close_keeps_pump_alive(self) -> None:
         """workspace:stream_close eof=True must NOT cancel the output pump."""
@@ -342,6 +374,7 @@ class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         # Pump still registered and not done: full close cancels, EOF doesn't.
         pump_after = interface._running_tasks.get("stream:eo1")
         assert pump_before is pump_after
+        assert pump_after is not None
         assert not pump_after.done()
         # Session still live (only stdin was half-closed).
         assert "eo1" in _svc.streams._streams
@@ -368,7 +401,7 @@ class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         assert "stream:ne1" not in interface._running_tasks
         closed_payloads = [
             c.args[1]
-            for c in interface._sio.emit.await_args_list
+            for c in _emitted(interface).await_args_list
             if c.args[0] == "workspace:stream_closed"
         ]
         assert closed_payloads
@@ -377,9 +410,11 @@ class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
     async def test_output_nack_closes_runner_side(self) -> None:
         """Backend {ok:false} ACK must fail the pump and close the session."""
         _svc, _rt, ws_id, interface, handlers = _setup()
+        pending = [b"data"]
 
-        async def _read(handle, stream="stdout", size=65536):
-            pending = handle.metadata.setdefault("nack_pending", [b"data"])
+        async def _read(
+            handle: ProcessHandle, stream: str = "stdout", size: int = 65536
+        ) -> bytes:
             if pending and stream == "stdout":
                 return pending.pop(0)
             return b""
@@ -400,7 +435,7 @@ class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         assert "na1" not in _svc.streams._streams
         errors = [
             c.args[1]
-            for c in interface._sio.emit.await_args_list
+            for c in _emitted(interface).await_args_list
             if c.args[0] == "workspace:stream_closed" and c.args[1].get("error")
         ]
         assert errors
@@ -425,7 +460,7 @@ class StreamPumpCoalescingTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(pump, timeout=10)
         return [
             (c.args[1]["stream"], base64.b64decode(c.args[1]["data"]))
-            for c in interface._sio.call.await_args_list
+            for c in _called(interface).await_args_list
             if c.args[0] == "workspace:stream_output"
         ]
 
@@ -443,10 +478,12 @@ class StreamPumpCoalescingTests(unittest.IsolatedAsyncioTestCase):
         _svc, rt, ws_id, interface, handlers = _setup()
         lines = [b'{"type":"stream_event","n":%d}\n' % n for n in range(100)]
         stdout_done = asyncio.Event()
+        pending = list(lines)
 
-        async def _read(handle, stream="stdout", size=65536):
+        async def _read(
+            handle: ProcessHandle, stream: str = "stdout", size: int = 65536
+        ) -> bytes:
             if stream == "stdout":
-                pending = handle.metadata.setdefault("lines", list(lines))
                 if pending:
                     return pending.pop(0)
                 stdout_done.set()
@@ -470,24 +507,25 @@ class StreamPumpCoalescingTests(unittest.IsolatedAsyncioTestCase):
         stdout_progress = asyncio.Event()
         stderr_queued = asyncio.Event()
         stdout_done = asyncio.Event()
+        reads = {"stdout": 0, "stderr": 0}
 
-        async def _read(handle, stream="stdout", size=65536):
+        async def _read(
+            handle: ProcessHandle, stream: str = "stdout", size: int = 65536
+        ) -> bytes:
+            count = reads[stream]
+            reads[stream] = count + 1
             if stream == "stderr":
-                reads = handle.metadata.setdefault("stderr_reads", 0)
-                handle.metadata["stderr_reads"] = reads + 1
-                if reads == 0:
+                if count == 0:
                     # Arrive strictly after a1/a2 and before the big chunks.
                     await stdout_progress.wait()
                     return b"err"
                 stderr_queued.set()
                 return b""
-            reads = handle.metadata.setdefault("stdout_reads", 0)
-            handle.metadata["stdout_reads"] = reads + 1
-            if reads == 2:
+            if count == 2:
                 stdout_progress.set()
                 await stderr_queued.wait()
-            if reads < len(stdout_chunks):
-                return stdout_chunks[reads]
+            if count < len(stdout_chunks):
+                return stdout_chunks[count]
             stdout_done.set()
             return b""
 
