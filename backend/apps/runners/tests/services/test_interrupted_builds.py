@@ -6,6 +6,7 @@ from apps.organizations.models import Membership
 from apps.runners.models.workspaces import LifecycleCommand
 from apps.runners.repositories.disposition import DispositionRepository
 from apps.runners.repositories.lifecycle import OperationRepository
+from apps.runners.schemas.runners import OperationReleasedOut
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.disposition import DispositionService, dispose
 from apps.runners.services.operation_results import apply_result
@@ -45,8 +46,9 @@ def test_interruption_and_explicit_close_reconcile_build_assignment(
         },
         "acknowledge_interrupted",
     )
-    assert result["released"]
-    assert result["resources_preserved"]
+    assert isinstance(result, OperationReleasedOut)
+    assert result.released
+    assert result.resources_preserved
     job.refresh_from_db()
     image.refresh_from_db()
     assert image.status == "failed"
