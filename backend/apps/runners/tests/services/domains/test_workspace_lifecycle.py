@@ -12,6 +12,7 @@ from django.utils import timezone
 from apps.runners.enums import ProcessStatus, RunnerStatus, TaskStatus, TaskType
 from apps.runners.exceptions import RunnerOfflineError
 from apps.runners.models.workspaces import Task, Workspace
+from apps.runners.services.domains.workspace_lifecycle import WorkspaceEdit
 from apps.runners.tests.factories import create_env_credential, create_workspace
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
@@ -57,28 +58,30 @@ async def test_running_resize_restarts_and_kills_processes_off_the_event_loop(
     )
     monkeypatch.delenv("DJANGO_ALLOW_ASYNC_UNSAFE", raising=False)
     try:
-        updated = await service.workspace_lifecycle.update_workspace(
-            workspace.id, qemu_vcpus=workspace.qemu_vcpus + 1
+        update = await service.workspace_lifecycle.update_workspace(
+            workspace.id, WorkspaceEdit(qemu_vcpus=workspace.qemu_vcpus + 1)
         )
     except SynchronousOnlyOperation:
         pytest.fail("update_workspace called the ORM from an async context")
     finally:
         os.environ["DJANGO_ALLOW_ASYNC_UNSAFE"] = "true"
 
-    assert updated.active_operation == WorkspaceOperation.RESTARTING
+    assert update.workspace.active_operation == WorkspaceOperation.RESTARTING
     process.refresh_from_db()
     assert process.status == ProcessStatus.KILLED
 
 
 async def test_unchanged_resources_do_not_restart(service, sio_mock, runner, workspace):
-    updated = await service.workspace_lifecycle.update_workspace(
+    update = await service.workspace_lifecycle.update_workspace(
         workspace.id,
-        qemu_vcpus=runner.qemu_default_vcpus,
-        qemu_memory_mb=runner.qemu_default_memory_mb,
-        qemu_disk_size_gb=runner.qemu_default_disk_size_gb,
+        WorkspaceEdit(
+            qemu_vcpus=runner.qemu_default_vcpus,
+            qemu_memory_mb=runner.qemu_default_memory_mb,
+            qemu_disk_size_gb=runner.qemu_default_disk_size_gb,
+        ),
     )
 
-    assert updated.active_operation is None
+    assert update.workspace.active_operation is None
     assert not Task.objects.filter(type=TaskType.UPDATE_WORKSPACE).exists()
     sio_mock.emit.assert_not_awaited()
 
@@ -89,7 +92,9 @@ async def test_offline_resize_is_rejected_before_saving(service, offline_runner,
     )
 
     with pytest.raises(RunnerOfflineError):
-        await service.workspace_lifecycle.update_workspace(workspace.id, qemu_vcpus=2)
+        await service.workspace_lifecycle.update_workspace(
+            workspace.id, WorkspaceEdit(qemu_vcpus=2)
+        )
 
     workspace.refresh_from_db()
     assert workspace.qemu_vcpus == 1

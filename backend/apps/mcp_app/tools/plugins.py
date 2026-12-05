@@ -28,6 +28,7 @@ from apps.plugins.services.plugins import (
 )
 from apps.plugins.services.workspace_selection import WorkspacePluginService
 from apps.runners.services.composition import get_runner_service
+from apps.runners.services.domains.workspace_lifecycle import WorkspaceEdit
 
 from .plugin_payloads import plugin_components, plugin_details, plugin_summary
 
@@ -213,7 +214,7 @@ async def _set_workspace_plugin(
     selected = await sync_to_async(plan)()
     await get_runner_service().workspace_lifecycle.update_workspace(
         workspace.id,
-        plugin_ids=selected,
+        WorkspaceEdit(plugin_ids=selected),
         user=ctx.user,
         organization_id=ctx.organization_id,
     )

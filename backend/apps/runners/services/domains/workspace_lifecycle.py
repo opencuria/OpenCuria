@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import structlog
 from asgiref.sync import sync_to_async
@@ -38,8 +39,14 @@ from common.utils import generate_uuid
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
 
 if TYPE_CHECKING:
+    from apps.accounts.models import User
+    from apps.credentials.services.credentials import ResolvedCredentials
     from apps.runners.models.workspaces import Task, Workspace
-    from apps.runners.repositories.workspaces import WorkspaceLaunchState
+    from apps.runners.repositories.workspaces import (
+        DesktopGeometry,
+        QemuResources,
+        WorkspaceLaunchState,
+    )
     from apps.runners.services.infra.context import RunnerInfra
     from apps.runners.services.infra.task_dispatch import TaskDispatchService
     from apps.runners.services.ports import RunnerRepositories
@@ -48,6 +55,9 @@ if TYPE_CHECKING:
     from .process_state import ProcessStateService
 
 logger = structlog.get_logger(__name__)
+
+#: How the credentials of an updated workspace reached its guest disk.
+CredentialSyncStatus = Literal["synced", "pending", "failed", "not_required"]
 
 
 def task_workspace_operation(task_type: TaskType) -> WorkspaceOperation | None:
@@ -68,6 +78,61 @@ def workspace_operation_label(operation: str | None) -> str:
     if not operation:
         return "busy"
     return operation.replace("_", " ")
+
+
+@dataclass(frozen=True)
+class WorkspaceEdit:
+    """Settings a user changes on an existing workspace; None keeps a value."""
+
+    name: str | None = None
+    credential_ids: list[uuid.UUID] | None = None
+    plugin_ids: list[uuid.UUID] | None = None
+    qemu_vcpus: int | None = None
+    qemu_memory_mb: int | None = None
+    qemu_disk_size_gb: int | None = None
+    desktop_width: int | None = None
+    desktop_height: int | None = None
+
+    @property
+    def requests_resources(self) -> bool:
+        """Tell whether any QEMU resource is requested."""
+        return any(
+            value is not None
+            for value in (self.qemu_vcpus, self.qemu_memory_mb, self.qemu_disk_size_gb)
+        )
+
+
+@dataclass(frozen=True)
+class WorkspaceUpdate:
+    """The updated workspace and how its credential delivery went."""
+
+    workspace: Workspace
+    credential_sync_status: CredentialSyncStatus = "not_required"
+    credential_sync_detail: str | None = None
+
+
+def _trimmed_name(name: str | None) -> str | None:
+    """Trim a new name; None keeps the current one, blank is refused."""
+    if name is None:
+        return None
+    trimmed = name.strip()
+    if not trimmed:
+        raise ValueError("Workspace name must not be empty")
+    return trimmed
+
+
+def _desktop_change(
+    workspace: Workspace, edit: WorkspaceEdit
+) -> DesktopGeometry | None:
+    """Validate a new desktop size; one given side keeps the other."""
+    if edit.desktop_width is None and edit.desktop_height is None:
+        return None
+    return validate_desktop_geometry(
+        workspace.desktop_width if edit.desktop_width is None else edit.desktop_width,
+        workspace.desktop_height
+        if edit.desktop_height is None
+        else edit.desktop_height,
+    )
 
 
 class WorkspaceLifecycleService:
@@ -115,184 +180,193 @@ class WorkspaceLifecycleService:
     async def update_workspace(
         self,
         workspace_id: uuid.UUID,
+        edit: WorkspaceEdit,
         *,
-        name: str | None = None,
-        credential_ids: list[uuid.UUID] | None = None,
-        qemu_vcpus: int | None = None,
-        qemu_memory_mb: int | None = None,
-        qemu_disk_size_gb: int | None = None,
-        desktop_width: int | None = None,
-        desktop_height: int | None = None,
-        plugin_ids: list[uuid.UUID] | None = None,
-        user=None,
+        user: User | None = None,
         organization_id: uuid.UUID | None = None,
-    ) -> Workspace:
+    ) -> WorkspaceUpdate:
         """Validate and atomically persist final workspace configuration.
 
-        ``credential_ids`` replaces the attached credentials (``None`` keeps
-        them); they are resolved for ``user`` (default: the workspace owner)
-        before anything changes.
+        ``edit.credential_ids`` replaces the attached credentials (``None``
+        keeps them); they are resolved for ``user`` (default: the workspace
+        owner) before anything changes.
         """
         workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
         if workspace is None:
             raise WorkspaceNotFoundError(str(workspace_id))
-        if user is None:
-            user = workspace.created_by
-        if organization_id is None:
-            organization_id = workspace.runner.organization_id
+        actor: User = workspace.created_by if user is None else user
+        org_id: uuid.UUID = (
+            workspace.runner.organization_id
+            if organization_id is None
+            else organization_id
+        )
         resolved = (
             await self.credential_sync.resolve_credential_selection(
-                credential_ids, user=user, organization_id=organization_id
+                edit.credential_ids, user=actor, organization_id=org_id
             )
-            if credential_ids is not None
+            if edit.credential_ids is not None
             else None
         )
         self.ownership.ensure_workspace_available(workspace)
         acknowledged_credentials_present = bool(workspace.credentials_present)
-
-        trimmed_name = None
-        if name is not None:
-            trimmed_name = name.strip()
-            if not trimmed_name:
-                raise ValueError("Workspace name must not be empty")
-
-        credential_records = resolved.credentials if resolved is not None else None
-        needs_disk_sync = False
-        if resolved is not None:
-            material_changed = await self.credential_sync.material_selection_changed(
-                workspace.id, resolved
-            )
-            needs_disk_sync = workspace.status == WorkspaceStatus.RUNNING and (
-                material_changed
-                or bool(workspace.credentials_present) != resolved.has_material
-            )
-
-        qemu_fields_requested = any(
-            value is not None
-            for value in (qemu_vcpus, qemu_memory_mb, qemu_disk_size_gb)
-        )
-        qemu_values = None
-        qemu_changed = False
-        if qemu_fields_requested:
-            if workspace.status not in (
-                WorkspaceStatus.RUNNING,
-                WorkspaceStatus.STOPPED,
-            ):
-                raise WorkspaceStateError(
-                    f"Workspace '{workspace_id}' is '{workspace.status}', "
-                    "must be running or stopped to reconfigure resources"
-                )
-            runner = workspace.runner
-            validate_runner_qemu_limits(runner)
-            current = (
-                workspace.qemu_vcpus,
-                workspace.qemu_memory_mb,
-                workspace.qemu_disk_size_gb,
-            )
-            qemu_values = resolve_qemu_resources(
-                runner=runner,
-                qemu_vcpus=qemu_vcpus,
-                qemu_memory_mb=qemu_memory_mb,
-                qemu_disk_size_gb=qemu_disk_size_gb,
-                current=current,
-                guest_os=workspace.guest_os,
-            )
-            qemu_changed = current != qemu_values
-            if qemu_changed and workspace.status == WorkspaceStatus.RUNNING:
-                if not workspace.runner.is_online:
-                    raise RunnerOfflineError(str(workspace.runner_id))
-                await sync_to_async(WorkspaceCapacityService.ensure)(
-                    runner.id,
-                    vcpus=qemu_values[0],
-                    memory_mb=qemu_values[1],
-                    disk_size_gb=qemu_values[2],
-                    exclude_workspace_id=workspace.id,
-                )
-
-        desktop_values = None
-        if desktop_width is not None or desktop_height is not None:
-            desktop_values = validate_desktop_geometry(
-                workspace.desktop_width if desktop_width is None else desktop_width,
-                workspace.desktop_height if desktop_height is None else desktop_height,
-            )
+        name = _trimmed_name(edit.name)
+        needs_disk_sync = await self._needs_disk_sync(workspace, resolved)
+        qemu_values = await self._changed_resources(workspace, edit)
+        desktop_values = _desktop_change(workspace, edit)
 
         workspace, task = await sync_to_async(
             WorkspaceConfigurationService().update, thread_sensitive=True
         )(
             workspace_id,
             WorkspaceChanges(
-                name=trimmed_name,
-                credentials=credential_records,
-                plugin_ids=plugin_ids,
-                qemu_values=qemu_values if qemu_changed else None,
+                name=name,
+                credentials=resolved.credentials if resolved is not None else None,
+                plugin_ids=edit.plugin_ids,
+                qemu_values=qemu_values,
                 desktop_values=desktop_values,
             ),
-            user=user,
-            organization_id=organization_id,
+            user=actor,
+            organization_id=org_id,
         )
 
         # Side effects occur only after the final DB configuration is committed.
         if task is not None and qemu_values is not None:
-            await sync_to_async(self.process_state.mark_processes_killed)(
-                str(workspace_id), reason="workspace_reconfigured"
-            )
-            task_id = task.id
-            await self.task_dispatch.dispatch_workspace_task(
-                runner=workspace.runner,
-                event=runner_events.TASK_UPDATE_WORKSPACE,
-                task=task,
-                workspace=workspace,
-                operation=task_workspace_operation(TaskType.UPDATE_WORKSPACE),
-                payload={
-                    "task_id": str(task_id),
-                    "workspace_id": str(workspace_id),
-                    "qemu_vcpus": qemu_values[0],
-                    "qemu_memory_mb": qemu_values[1],
-                    "qemu_disk_size_gb": qemu_values[2],
-                },
-            )
+            await self._dispatch_resource_update(workspace, task, qemu_values)
 
         workspace.credentials_present = acknowledged_credentials_present
-        workspace.credential_sync_status = "not_required"
-        workspace.credential_sync_detail = None
-        if credential_records is not None and needs_disk_sync:
-            if not workspace.runner.is_online:
-                workspace.credential_sync_status = "pending"
-                workspace.credential_sync_detail = (
-                    "Configuration saved; credential sync awaits runner availability."
-                )
-            else:
-                try:
-                    acknowledged_presence = (
-                        await self.credential_sync.dispatch_credential_inject(
-                            workspace, resolved=resolved, wait=True
-                        )
-                    )
-                    workspace = await sync_to_async(self.workspaces.get_by_id)(
-                        workspace_id
-                    )
-                    if isinstance(acknowledged_presence, bool):
-                        workspace.credentials_present = acknowledged_presence
-                        workspace.credential_sync_status = "synced"
-                    else:
-                        workspace.credentials_present = acknowledged_credentials_present
-                        workspace.credential_sync_status = "pending"
-                        workspace.credential_sync_detail = (
-                            "Configuration saved; "
-                            "runner disk-state acknowledgement pending."
-                        )
-                except Exception:
-                    logger.exception(
-                        "credential_sync_failed", workspace_id=workspace_id
-                    )
-                    workspace = await sync_to_async(self.workspaces.get_by_id)(
-                        workspace_id
-                    )
-                    workspace.credentials_present = acknowledged_credentials_present
-                    workspace.credential_sync_status = "failed"
-                    workspace.credential_sync_detail = (
-                        "Configuration saved; runner sync failed; retry pending."
-                    )
+        if resolved is None or not needs_disk_sync:
+            return WorkspaceUpdate(workspace)
+        return await self._sync_selected_credentials(
+            workspace, resolved, acknowledged=acknowledged_credentials_present
+        )
+
+    async def _needs_disk_sync(
+        self, workspace: Workspace, resolved: ResolvedCredentials | None
+    ) -> bool:
+        """Tell whether a new selection must reach a running guest's disk."""
+        if resolved is None:
+            return False
+        material_changed = await self.credential_sync.material_selection_changed(
+            workspace.id, resolved
+        )
+        return workspace.status == WorkspaceStatus.RUNNING and (
+            material_changed
+            or bool(workspace.credentials_present) != resolved.has_material
+        )
+
+    async def _changed_resources(
+        self, workspace: Workspace, edit: WorkspaceEdit
+    ) -> QemuResources | None:
+        """Resolve requested resources; None when nothing changes.
+
+        A running guest needs its runner online and room for the new size.
+        """
+        if not edit.requests_resources:
+            return None
+        if workspace.status not in (WorkspaceStatus.RUNNING, WorkspaceStatus.STOPPED):
+            raise WorkspaceStateError(
+                f"Workspace '{workspace.id}' is '{workspace.status}', "
+                "must be running or stopped to reconfigure resources"
+            )
+        runner = workspace.runner
+        validate_runner_qemu_limits(runner)
+        current = (
+            workspace.qemu_vcpus,
+            workspace.qemu_memory_mb,
+            workspace.qemu_disk_size_gb,
+        )
+        values = resolve_qemu_resources(
+            runner=runner,
+            qemu_vcpus=edit.qemu_vcpus,
+            qemu_memory_mb=edit.qemu_memory_mb,
+            qemu_disk_size_gb=edit.qemu_disk_size_gb,
+            current=current,
+            guest_os=workspace.guest_os,
+        )
+        if current == values:
+            return None
+        if workspace.status == WorkspaceStatus.RUNNING:
+            if not runner.is_online:
+                raise RunnerOfflineError(str(workspace.runner_id))
+            await sync_to_async(WorkspaceCapacityService.ensure)(
+                runner.id,
+                vcpus=values[0],
+                memory_mb=values[1],
+                disk_size_gb=values[2],
+                exclude_workspace_id=workspace.id,
+            )
+        return values
+
+    async def _dispatch_resource_update(
+        self, workspace: Workspace, task: Task, values: QemuResources
+    ) -> None:
+        """Restart a running guest with its new resources."""
+        await sync_to_async(self.process_state.mark_processes_killed)(
+            str(workspace.id), reason="workspace_reconfigured"
+        )
+        await self.task_dispatch.dispatch_workspace_task(
+            runner=workspace.runner,
+            event=runner_events.TASK_UPDATE_WORKSPACE,
+            task=task,
+            workspace=workspace,
+            operation=task_workspace_operation(TaskType.UPDATE_WORKSPACE),
+            payload={
+                "task_id": str(task.id),
+                "workspace_id": str(workspace.id),
+                "qemu_vcpus": values[0],
+                "qemu_memory_mb": values[1],
+                "qemu_disk_size_gb": values[2],
+            },
+        )
+
+    async def _sync_selected_credentials(
+        self,
+        workspace: Workspace,
+        resolved: ResolvedCredentials,
+        *,
+        acknowledged: bool,
+    ) -> WorkspaceUpdate:
+        """Deliver a saved selection to the guest disk and report how it went.
+
+        The configuration is already committed: a failed delivery is reported
+        and retried later, never raised.
+        """
+        workspace_id = workspace.id
+        if not workspace.runner.is_online:
+            return WorkspaceUpdate(
+                workspace,
+                "pending",
+                "Configuration saved; credential sync awaits runner availability.",
+            )
+        try:
+            presence = await self.credential_sync.dispatch_credential_inject(
+                workspace, resolved=resolved, wait=True
+            )
+        except Exception:
+            logger.exception("credential_sync_failed", workspace_id=workspace_id)
+            workspace = await self._reload(workspace_id)
+            workspace.credentials_present = acknowledged
+            return WorkspaceUpdate(
+                workspace,
+                "failed",
+                "Configuration saved; runner sync failed; retry pending.",
+            )
+        workspace = await self._reload(workspace_id)
+        if isinstance(presence, bool):
+            workspace.credentials_present = presence
+            return WorkspaceUpdate(workspace, "synced")
+        workspace.credentials_present = acknowledged
+        return WorkspaceUpdate(
+            workspace,
+            "pending",
+            "Configuration saved; runner disk-state acknowledgement pending.",
+        )
+
+    async def _reload(self, workspace_id: uuid.UUID) -> Workspace:
+        """Read a workspace again after a runner round trip."""
+        workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
+        if workspace is None:
+            raise WorkspaceNotFoundError(str(workspace_id))
         return workspace
 
     async def stop_workspace(
@@ -368,11 +442,11 @@ class WorkspaceLifecycleService:
                     "workspace_id": str(workspace_id),
                 },
             )
-            return task
         except Exception:
             if auto_stop:
                 await sync_to_async(self.workspaces.clear_auto_stop_claim)(workspace_id)
             raise
+        return task
 
     async def resume_workspace(self, workspace_id: uuid.UUID) -> Task:
         """Resume a stopped workspace."""
@@ -456,7 +530,7 @@ class WorkspaceLifecycleService:
         workspace_id: uuid.UUID,
         image_id: uuid.UUID,
         *,
-        user=None,
+        user: User | None = None,
         organization_id: uuid.UUID | None = None,
     ) -> tuple[Workspace, Task]:
         """Reset (same version) or update (latest version) a workspace in place.

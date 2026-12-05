@@ -17,6 +17,7 @@ from apps.mcp_app.registry import ToolSpec, registrar
 from apps.mcp_app.results import compact, paginate
 from apps.mcp_app.schema import OFFSET, enum, integer, limit, obj, string, string_list
 from apps.runners.services.composition import get_runner_service
+from apps.runners.services.domains.workspace_lifecycle import WorkspaceEdit
 from apps.runners.services.domains.workspace_provisioning import (
     Attachments,
     WorkspaceRequest,
@@ -347,26 +348,28 @@ async def workspace_update(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
     prepared = await sync_to_async(plan)()
     updated = await get_runner_service().workspace_lifecycle.update_workspace(
         prepared["workspace"].id,
-        name=args.get("name"),
-        credential_ids=prepared["credential_ids"],
-        qemu_vcpus=args.get("vcpus"),
-        qemu_memory_mb=args.get("memory_mb"),
-        qemu_disk_size_gb=args.get("disk_gb"),
-        desktop_width=args.get("desktop_width"),
-        desktop_height=args.get("desktop_height"),
-        plugin_ids=prepared["plugin_ids"],
+        WorkspaceEdit(
+            name=args.get("name"),
+            credential_ids=prepared["credential_ids"],
+            plugin_ids=prepared["plugin_ids"],
+            qemu_vcpus=args.get("vcpus"),
+            qemu_memory_mb=args.get("memory_mb"),
+            qemu_disk_size_gb=args.get("disk_gb"),
+            desktop_width=args.get("desktop_width"),
+            desktop_height=args.get("desktop_height"),
+        ),
         user=ctx.user,
         organization_id=ctx.organization_id,
     )
 
     def result() -> dict[str, Any]:
-        data = workspace_details(ctx, resolve.workspace(ctx, str(updated.id)))
-        sync_status = getattr(updated, "credential_sync_status", "not_required")
-        if sync_status not in ("", "not_required", "synced"):
+        data = workspace_details(ctx, resolve.workspace(ctx, str(updated.workspace.id)))
+        sync_status = updated.credential_sync_status
+        if sync_status not in ("not_required", "synced"):
             data["credential_sync"] = compact(
                 {
                     "status": sync_status,
-                    "detail": getattr(updated, "credential_sync_detail", None),
+                    "detail": updated.credential_sync_detail,
                 }
             )
         data["updated_fields"] = sorted(changes)

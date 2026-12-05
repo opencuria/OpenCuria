@@ -17,6 +17,7 @@ from apps.runners.repositories.image_generations import (
 from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.composition import RunnerService
+from apps.runners.services.domains.workspace_lifecycle import WorkspaceEdit
 from apps.runners.services.domains.workspace_provisioning import WorkspaceRequest
 from apps.runners.services.recreate import RecreateService
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService
@@ -196,13 +197,13 @@ async def test_update_rejects_explicit_resources_below_the_guest_minimum(
 
     with pytest.raises(ConflictError) as caught:
         await lifecycle.workspace_lifecycle.update_workspace(
-            workspace.id, qemu_memory_mb=3072, user=user
+            workspace.id, WorkspaceEdit(qemu_memory_mb=3072), user=user
         )
     assert caught.value.code == "resources_below_guest_minimum"
-    updated = await lifecycle.workspace_lifecycle.update_workspace(
-        workspace.id, qemu_memory_mb=8192, user=user
+    update = await lifecycle.workspace_lifecycle.update_workspace(
+        workspace.id, WorkspaceEdit(qemu_memory_mb=8192), user=user
     )
-    assert updated.qemu_memory_mb == 8192
+    assert update.workspace.qemu_memory_mb == 8192
 
 
 @pytest.mark.django_db(transaction=True)

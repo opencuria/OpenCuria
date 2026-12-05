@@ -24,6 +24,7 @@ from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins.services.plugins import PluginService
 from apps.plugins.services.workspace_selection import WorkspacePluginService
 from apps.runners.services.composition import RunnerService
+from apps.runners.services.domains.workspace_lifecycle import WorkspaceEdit
 from apps.runners.tests.factories import api_client
 from common.exceptions import AuthenticationError, NotFoundError
 from common.utils import encrypt_value
@@ -298,15 +299,15 @@ def test_disconnect_preserves_attachment_and_allows_workspace_detach(context):
     )
     workspace.credentials.add(credential)
     from apps.runners.services.workspace_configuration import (
+        WorkspaceChanges,
         WorkspaceConfigurationService,
     )
 
     WorkspaceConfigurationService().update(
-        workspace_id=workspace.id,
+        workspace.id,
+        WorkspaceChanges(credentials=[credential], plugin_ids=[plugin.id]),
         user=user,
         organization_id=org.id,
-        credentials=[credential],
-        plugin_ids=[plugin.id],
     )
     from apps.credentials.oauth.tokens import disconnect_credential
     from apps.credentials.services.deletion_guards import collect_deletion_blockers
@@ -321,8 +322,7 @@ def test_disconnect_preserves_attachment_and_allows_workspace_detach(context):
     asyncio.run(
         RunnerService().workspace_lifecycle.update_workspace(
             workspace.id,
-            credential_ids=[],
-            plugin_ids=[],
+            WorkspaceEdit(credential_ids=[], plugin_ids=[]),
             user=user,
             organization_id=org.id,
         )

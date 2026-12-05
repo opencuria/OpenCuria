@@ -25,6 +25,7 @@ from apps.runners.schemas.workspaces import (
     WorkspaceUpdateOut,
 )
 from apps.runners.services.composition import get_runner_service
+from apps.runners.services.domains.workspace_lifecycle import WorkspaceEdit
 from apps.runners.services.domains.workspace_provisioning import (
     Attachments,
     WorkspaceRequest,
@@ -183,19 +184,22 @@ async def update_workspace(
     try:
         await get_owned_workspace_async(request, org_id, workspace_id)
 
-        workspace = await service.workspace_lifecycle.update_workspace(
+        update = await service.workspace_lifecycle.update_workspace(
             workspace_id,
-            name=payload.name,
-            credential_ids=payload.credential_ids,
-            qemu_vcpus=payload.qemu_vcpus,
-            qemu_memory_mb=payload.qemu_memory_mb,
-            qemu_disk_size_gb=payload.qemu_disk_size_gb,
-            desktop_width=payload.desktop_width,
-            desktop_height=payload.desktop_height,
-            plugin_ids=payload.plugin_ids,
-            user=request.user,
+            WorkspaceEdit(
+                name=payload.name,
+                credential_ids=payload.credential_ids,
+                plugin_ids=payload.plugin_ids,
+                qemu_vcpus=payload.qemu_vcpus,
+                qemu_memory_mb=payload.qemu_memory_mb,
+                qemu_disk_size_gb=payload.qemu_disk_size_gb,
+                desktop_width=payload.desktop_width,
+                desktop_height=payload.desktop_height,
+            ),
+            user=authenticated_user(request),
             organization_id=org_id,
         )
+        workspace = update.workspace
         persisted_plugin_ids = await sync_to_async(
             WorkspacePluginService().list_workspace_plugin_ids_many
         )([workspace.id])
@@ -213,12 +217,8 @@ async def update_workspace(
                 lifecycle_diagnostic=workspace.lifecycle_diagnostic,
                 credential_ids=credential_ids[workspace.id],
                 plugin_ids=persisted_plugin_ids[workspace.id],
-                credential_sync_status=getattr(
-                    workspace, "credential_sync_status", "not_required"
-                ),
-                credential_sync_detail=getattr(
-                    workspace, "credential_sync_detail", None
-                ),
+                credential_sync_status=update.credential_sync_status,
+                credential_sync_detail=update.credential_sync_detail,
                 credentials_present=bool(workspace.credentials_present),
                 qemu_vcpus=workspace.qemu_vcpus,
                 qemu_memory_mb=workspace.qemu_memory_mb,

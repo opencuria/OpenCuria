@@ -28,6 +28,10 @@ from apps.runners.repositories.lifecycle import (
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.disposition import DispositionService
+from apps.runners.services.domains.workspace_lifecycle import (
+    WorkspaceEdit,
+    WorkspaceUpdate,
+)
 from apps.runners.services.recovery import RecoveryService
 from apps.runners.tests.factories import create_env_credential, create_workspace
 from apps.runners.tests.support import evidence, has_busy_agent
@@ -129,13 +133,14 @@ def _attach(workspace, credentials, present: bool) -> None:
     workspace.save(update_fields=["credentials_present", "updated_at"])
 
 
-async def _select(service, workspace, credential_ids, **changes):
+async def _select(
+    service, workspace, credential_ids, name: str | None = None
+) -> WorkspaceUpdate:
     return await service.workspace_lifecycle.update_workspace(
         workspace.id,
-        credential_ids=credential_ids,
+        WorkspaceEdit(name=name, credential_ids=credential_ids),
         user=workspace.created_by,
         organization_id=workspace.runner.organization_id,
-        **changes,
     )
 
 
@@ -151,8 +156,8 @@ async def test_running_selection_injects_env_file_and_ssh_material(
 
     updated = await _select(service, workspace, [c.id for c in selected])
 
-    assert updated.credentials_present is True
-    assert set(updated.credentials.values_list("id", flat=True)) == {
+    assert updated.workspace.credentials_present is True
+    assert set(updated.workspace.credentials.values_list("id", flat=True)) == {
         c.id for c in selected
     }
     event, payload = sio_mock.call.await_args.args[:2]
@@ -224,8 +229,8 @@ async def test_oauth_grants_never_need_a_runner_write(
 
     updated = await _select(service, workspace, [c.id for c in [*material, grant]])
 
-    assert updated.credentials_present is with_material
-    assert grant.id in set(updated.credentials.values_list("id", flat=True))
+    assert updated.workspace.credentials_present is with_material
+    assert grant.id in set(updated.workspace.credentials.values_list("id", flat=True))
     sio_mock.call.assert_not_awaited()
     sio_mock.emit.assert_not_called()
 
@@ -244,7 +249,7 @@ async def test_unchanged_selection_retries_only_a_missing_install(
 
     _attach(workspace, [credential], False)
     updated = await _select(service, workspace, [credential.id])
-    assert (updated.credentials_present, updated.credential_sync_status) == (
+    assert (updated.workspace.credentials_present, updated.credential_sync_status) == (
         True,
         "synced",
     )
