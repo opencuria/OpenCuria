@@ -10,6 +10,7 @@ import pytest
 
 from apps.harness.access.base import RunnerAccessorError
 from apps.harness.access.runner_accessor import RunnerWorkspaceAccessor
+from apps.runners.services.domains.process_manager import ProcessLaunch
 
 os.environ.setdefault("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
 
@@ -42,8 +43,8 @@ class _FakeService:
         self._methods = methods
         self.process_manager = self
 
-    async def start_process(self, workspace_id, command, **kwargs):
-        self.calls.append(("start_process", workspace_id, command, kwargs))
+    async def start_process(self, workspace_id, launch: ProcessLaunch):
+        self.calls.append(("start_process", workspace_id, launch))
         return self._methods["start_process"]()
 
     async def list_processes(self, workspace_id, **kwargs):
@@ -102,11 +103,16 @@ async def test_process_start_calls_service_and_serializes() -> None:
     assert result["pid"] == 4242
     assert result["log_path"].endswith(".log")
     assert result["run_count"] == 1
-    name, workspace_id, command, kwargs = service.calls[0]
+    name, workspace_id, launch = service.calls[0]
     assert name == "start_process"
     assert workspace_id == uuid.UUID(WORKSPACE_ID)
-    assert command == "python server.py"
-    assert kwargs["workdir"] == "/workspace"
+    assert launch == ProcessLaunch(
+        command="python server.py",
+        name="web",
+        workdir="/workspace",
+        env={"A": "b"},
+        kind="persistent",
+    )
 
 
 async def test_process_start_rejects_bad_input() -> None:
@@ -125,7 +131,7 @@ async def test_process_start_allows_external_workdir() -> None:
     service = _service()
     accessor = _accessor(service)
     await accessor.process_start("sleep 1", workdir="/tmp", name="web")
-    assert service.calls[0][3]["workdir"] == "/tmp"
+    assert service.calls[0][2].workdir == "/tmp"
 
 
 async def test_process_list_get_stop_roundtrip() -> None:
