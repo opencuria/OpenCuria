@@ -12,6 +12,7 @@ from django.utils import timezone
 from apps.runners.enums import ProcessStatus, RunnerStatus, TaskStatus, TaskType
 from apps.runners.exceptions import RunnerOfflineError
 from apps.runners.models.workspaces import Task, Workspace
+from apps.runners.repositories.processes import NewProcess
 from apps.runners.services.domains.workspace_lifecycle import WorkspaceEdit
 from apps.runners.tests.factories import create_env_credential, create_workspace
 from common.exceptions import ConflictError
@@ -50,11 +51,13 @@ async def test_running_resize_restarts_and_kills_processes_off_the_event_loop(
     service, workspace, monkeypatch
 ):
     process = service.processes.create(
-        process_id=uuid.uuid4(),
-        workspace=workspace,
-        command="sleep 60",
-        workdir="/workspace",
-        name="sleeper",
+        NewProcess(
+            process_id=uuid.uuid4(),
+            workspace=workspace,
+            command="sleep 60",
+            workdir="/workspace",
+            name="sleeper",
+        )
     )
     monkeypatch.delenv("DJANGO_ALLOW_ASYNC_UNSAFE", raising=False)
     try:

@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
-from typing import Any
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from django.db import transaction
 from django.db.models import QuerySet
@@ -16,6 +16,36 @@ from apps.runners.models.workspaces import Workspace, WorkspaceProcess
 from apps.runners.repositories.locking import lock_runner
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceStatus
+
+if TYPE_CHECKING:
+    from apps.accounts.models import User
+
+
+@dataclass(frozen=True)
+class NewProcess:
+    """A process row to create in running state."""
+
+    process_id: uuid.UUID
+    workspace: Workspace
+    command: str
+    workdir: str = "/workspace"
+    name: str = ""
+    created_by: User | None = None
+    session_id: uuid.UUID | None = None
+    run_count: int = 1
+    kind: str = "persistent"
+
+
+@dataclass(frozen=True)
+class ProcessRestart:
+    """The next run of an existing process row (fresh log, no pid yet)."""
+
+    command: str
+    workdir: str
+    run_count: int
+    #: Kept when None, like the session of a persistent row.
+    created_by: User | None = None
+    session_id: uuid.UUID | None = None
 
 
 class WorkspaceProcessRepository:
@@ -37,7 +67,7 @@ class WorkspaceProcessRepository:
         workspace: Workspace,
         definitions: list[dict[str, str]],
         *,
-        created_by: Any = None,
+        created_by: User | None = None,
     ) -> None:
         """Create never-started processes in a new workspace from an image snapshot."""
         WorkspaceProcess.objects.bulk_create(
@@ -73,32 +103,21 @@ class WorkspaceProcessRepository:
         return workspace
 
     @staticmethod
-    def create(
-        *,
-        process_id: uuid.UUID,
-        workspace: Workspace,
-        command: str,
-        workdir: str = "/workspace",
-        name: str = "",
-        created_by: Any = None,
-        session_id: uuid.UUID | None = None,
-        run_count: int = 1,
-        kind: str = "persistent",
-    ) -> WorkspaceProcess:
+    def create(process: NewProcess) -> WorkspaceProcess:
         """Create a new process record in running state."""
         with transaction.atomic():
-            WorkspaceProcessRepository._lock_definition_workspace(workspace.id)
+            WorkspaceProcessRepository._lock_definition_workspace(process.workspace.id)
             return WorkspaceProcess.objects.create(
-                id=process_id,
-                workspace=workspace,
-                command=command,
-                workdir=workdir or "/workspace",
-                name=name or "",
+                id=process.process_id,
+                workspace=process.workspace,
+                command=process.command,
+                workdir=process.workdir or "/workspace",
+                name=process.name or "",
                 status=ProcessStatus.RUNNING,
-                created_by=created_by,
-                session_id=session_id,
-                run_count=run_count,
-                kind=kind or "persistent",
+                created_by=process.created_by,
+                session_id=process.session_id,
+                run_count=process.run_count,
+                kind=process.kind or "persistent",
             )
 
     @staticmethod
@@ -168,16 +187,7 @@ class WorkspaceProcessRepository:
         )
 
     @staticmethod
-    def update_for_restart(
-        process_id: uuid.UUID,
-        *,
-        command: str,
-        workdir: str,
-        log_path: str = "",
-        run_count: int = 1,
-        created_by: Any = None,
-        session_id: uuid.UUID | None = None,
-    ) -> int:
+    def update_for_restart(process_id: uuid.UUID, run: ProcessRestart) -> int:
         """Reset a row for a new run on the same process id.
 
         Keeps ``name`` unchanged; overwrites command/workdir, resets
@@ -185,21 +195,22 @@ class WorkspaceProcessRepository:
         run count and a fresh started_at (auto_now_add needs explicit set).
         Returns rows updated.
         """
-        fields: dict[str, Any] = {
-            "command": command,
-            "workdir": workdir or "/workspace",
+        run_count = run.run_count
+        fields: dict[str, object] = {
+            "command": run.command,
+            "workdir": run.workdir or "/workspace",
             "status": ProcessStatus.RUNNING,
             "pid": None,
             "exit_code": None,
             "ended_at": None,
-            "log_path": log_path or "",
+            "log_path": "",
             "run_count": run_count,
             "started_at": timezone.now(),
         }
-        if created_by is not None:
-            fields["created_by"] = created_by
-        if session_id is not None:
-            fields["session_id"] = session_id
+        if run.created_by is not None:
+            fields["created_by"] = run.created_by
+        if run.session_id is not None:
+            fields["session_id"] = run.session_id
         with transaction.atomic():
             workspace_id = WorkspaceProcess.objects.values_list(
                 "workspace_id", flat=True
@@ -270,21 +281,15 @@ class WorkspaceProcessRepository:
         process_id: uuid.UUID,
         *,
         status: str,
-        exit_code: int | None = None,
         pid: int | None = None,
         log_path: str | None = None,
-        ended_at: datetime | None = None,
     ) -> int:
-        """Update lifecycle fields of a process. Returns rows updated."""
-        fields: dict[str, Any] = {"status": status}
-        if exit_code is not None:
-            fields["exit_code"] = exit_code
+        """Update the status (and a confirmed pid/log). Returns rows updated."""
+        fields: dict[str, object] = {"status": status}
         if pid is not None:
             fields["pid"] = pid
         if log_path is not None:
             fields["log_path"] = log_path
-        if ended_at is not None:
-            fields["ended_at"] = ended_at
         return WorkspaceProcess.objects.filter(id=process_id).update(**fields)
 
     @staticmethod

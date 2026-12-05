@@ -16,6 +16,7 @@ from django.utils import timezone
 from apps.runners.enums import ProcessStatus, TaskType
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
 from apps.runners.models.workspaces import Task, WorkspaceProcess
+from apps.runners.repositories.processes import NewProcess
 from apps.runners.services.domains.process_manager import ProcessLaunch
 from apps.runners.services.domains.process_rpc import ProcessRpc
 from apps.runners.services.infra.rpc_registry import (
@@ -33,11 +34,13 @@ NOT_FOUND = {"stopped": False, "error": "Background process abc not found"}
 
 def _running(service, workspace, pid: int | None = 4242) -> WorkspaceProcess:
     process = service.processes.create(
-        process_id=uuid.uuid4(),
-        workspace=workspace,
-        command="sleep 60",
-        workdir="/workspace",
-        name=f"sleeper-{uuid.uuid4().hex[:6]}",
+        NewProcess(
+            process_id=uuid.uuid4(),
+            workspace=workspace,
+            command="sleep 60",
+            workdir="/workspace",
+            name=f"sleeper-{uuid.uuid4().hex[:6]}",
+        )
     )
     if pid is not None:
         service.processes.update_status(process.id, status="running", pid=pid)

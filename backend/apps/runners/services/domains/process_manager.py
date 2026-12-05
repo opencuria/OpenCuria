@@ -13,6 +13,7 @@ from django.db import IntegrityError
 
 from apps.runners.enums import ProcessStatus
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
+from apps.runners.repositories.processes import NewProcess, ProcessRestart
 from apps.runners.services.process_lookup import ProcessLookupService
 from common.exceptions import ConflictError
 from common.generated import realtime_runner as runner_events
@@ -245,12 +246,13 @@ class ProcessManagerService:
         run = replace(run, process_id=row.id, run_count=max(row.run_count or 0, 0) + 1)
         await sync_to_async(self.processes.update_for_restart)(
             run.process_id,
-            command=run.command,
-            workdir=run.workdir,
-            log_path="",
-            run_count=run.run_count,
-            created_by=user,
-            session_id=run.session_id,
+            ProcessRestart(
+                command=run.command,
+                workdir=run.workdir,
+                run_count=run.run_count,
+                created_by=user,
+                session_id=run.session_id,
+            ),
         )
         return run
 
@@ -261,15 +263,17 @@ class ProcessManagerService:
         run = replace(run, process_id=generate_uuid(), run_count=1)
         try:
             await sync_to_async(self.processes.create)(
-                process_id=run.process_id,
-                workspace=workspace,
-                command=run.command,
-                workdir=run.workdir,
-                name=run.name,
-                created_by=user,
-                session_id=run.session_id,
-                run_count=run.run_count,
-                kind=run.kind,
+                NewProcess(
+                    process_id=run.process_id,
+                    workspace=workspace,
+                    command=run.command,
+                    workdir=run.workdir,
+                    name=run.name,
+                    created_by=user,
+                    session_id=run.session_id,
+                    run_count=run.run_count,
+                    kind=run.kind,
+                )
             )
         except IntegrityError:
             # Race: a concurrent start won the unique name slot — retry once

@@ -14,6 +14,7 @@ from django.utils import timezone
 from apps.organizations.services import OrganizationService
 from apps.runners.exceptions import RunnerNotFoundError, WorkspaceNotFoundError
 from apps.runners.repositories.disk_usage import parse_vm_disk_usage
+from apps.runners.repositories.runners import MetricsSample
 from apps.runners.services.qemu_resources import validate_runner_qemu_limits
 from common.exceptions import AuthenticationError
 from common.generated import realtime_frontend as frontend_events
@@ -223,19 +224,18 @@ class RunnerLifecycleService:
             metrics.get("vm_metrics"), self.workspaces.ids_for_runner(runner.id)
         )
         self.runner_metrics.create(
-            runner=runner,
-            timestamp=now,
-            cpu_usage_percent=float(_counter(metrics.get("cpu_usage_percent")) or 0),
-            **{
-                key: int(_counter(metrics.get(key)) or 0)
-                for key in (
-                    "ram_used_bytes",
-                    "ram_total_bytes",
-                    "disk_used_bytes",
-                    "disk_total_bytes",
-                )
-            },
-            vm_metrics=vm_metrics,
+            runner,
+            MetricsSample(
+                timestamp=now,
+                cpu_usage_percent=float(
+                    _counter(metrics.get("cpu_usage_percent")) or 0
+                ),
+                ram_used_bytes=int(_counter(metrics.get("ram_used_bytes")) or 0),
+                ram_total_bytes=int(_counter(metrics.get("ram_total_bytes")) or 0),
+                disk_used_bytes=int(_counter(metrics.get("disk_used_bytes")) or 0),
+                disk_total_bytes=int(_counter(metrics.get("disk_total_bytes")) or 0),
+                vm_metrics=vm_metrics,
+            ),
         )
         self.runner_metrics.purge_old(runner_id=runner.id)
         self._record_workspace_disk_usage(runner, vm_metrics)

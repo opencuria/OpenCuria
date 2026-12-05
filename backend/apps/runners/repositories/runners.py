@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
-from typing import Any
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 from django.db import transaction
 from django.db.models import QuerySet
@@ -16,6 +17,9 @@ from apps.runners.models.runners import Runner, RunnerSystemMetrics
 from apps.runners.models.workspaces import Workspace
 from apps.runners.repositories.locking import lock_runner
 from common.exceptions import ConflictError
+
+if TYPE_CHECKING:
+    from apps.organizations.models import Organization
 
 
 class RunnerRepository:
@@ -57,7 +61,7 @@ class RunnerRepository:
         *,
         name: str = "",
         api_token_hash: str,
-        organization=None,
+        organization: Organization | None = None,
     ) -> Runner:
         """Create a new runner record."""
         return Runner.objects.create(
@@ -179,7 +183,7 @@ class RunnerRepository:
         return previous_sid
 
     @staticmethod
-    def update_qemu_settings(runner: Runner, **fields) -> Runner:
+    def update_qemu_settings(runner: Runner, **fields: int | None) -> Runner:
         """Update QEMU resource settings on a runner."""
         for key, value in fields.items():
             setattr(runner, key, value)
@@ -187,31 +191,35 @@ class RunnerRepository:
         return runner
 
 
+@dataclass(frozen=True)
+class MetricsSample:
+    """One host metrics sample of a runner, taken at server time."""
+
+    timestamp: datetime
+    cpu_usage_percent: float
+    ram_used_bytes: int
+    ram_total_bytes: int
+    disk_used_bytes: int
+    disk_total_bytes: int
+    #: Known numeric counters per workspace id.
+    vm_metrics: dict[str, dict[str, float]] | None = None
+
+
 class RunnerSystemMetricsRepository:
     """Data access for RunnerSystemMetrics records."""
 
     @staticmethod
-    def create(
-        *,
-        runner: Runner,
-        timestamp,
-        cpu_usage_percent: float,
-        ram_used_bytes: int,
-        ram_total_bytes: int,
-        disk_used_bytes: int,
-        disk_total_bytes: int,
-        vm_metrics: dict[str, Any] | None = None,
-    ) -> RunnerSystemMetrics:
+    def create(runner: Runner, sample: MetricsSample) -> RunnerSystemMetrics:
         """Persist a new system metrics snapshot."""
         return RunnerSystemMetrics.objects.create(
             runner=runner,
-            timestamp=timestamp,
-            cpu_usage_percent=cpu_usage_percent,
-            ram_used_bytes=ram_used_bytes,
-            ram_total_bytes=ram_total_bytes,
-            disk_used_bytes=disk_used_bytes,
-            disk_total_bytes=disk_total_bytes,
-            vm_metrics=vm_metrics,
+            timestamp=sample.timestamp,
+            cpu_usage_percent=sample.cpu_usage_percent,
+            ram_used_bytes=sample.ram_used_bytes,
+            ram_total_bytes=sample.ram_total_bytes,
+            disk_used_bytes=sample.disk_used_bytes,
+            disk_total_bytes=sample.disk_total_bytes,
+            vm_metrics=sample.vm_metrics,
         )
 
     @staticmethod
@@ -236,11 +244,7 @@ class RunnerSystemMetricsRepository:
     @staticmethod
     def purge_old(runner_id: uuid.UUID, keep_hours: int = 24) -> int:
         """Delete metrics older than *keep_hours* hours. Returns count deleted."""
-        from datetime import timedelta
-
-        from django.utils import timezone as tz
-
-        cutoff = tz.now() - timedelta(hours=keep_hours)
+        cutoff = timezone.now() - timedelta(hours=keep_hours)
         deleted, _ = RunnerSystemMetrics.objects.filter(
             runner_id=runner_id, timestamp__lt=cutoff
         ).delete()
