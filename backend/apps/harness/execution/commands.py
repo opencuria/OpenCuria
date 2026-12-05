@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING, NoReturn, TypeVar, Unpack
 
@@ -18,7 +18,9 @@ from apps.harness.contracts.commands import (
     CommandError,
     EditCommand,
     PermissionCommand,
+    PermissionReply,
     QuestionCommand,
+    QuestionReply,
     SessionCommand,
     StartCommand,
     SteerCommand,
@@ -172,6 +174,8 @@ _WITHDRAW = TypeAdapter(WithdrawCommand)
 _PERMISSION = TypeAdapter(PermissionCommand)
 _QUESTION = TypeAdapter(QuestionCommand)
 _ABORT_COMPUTERUSE = TypeAdapter(AbortComputerUseCommand)
+_PERMISSION_REPLY = TypeAdapter(PermissionReply)
+_QUESTION_REPLY = TypeAdapter(QuestionReply)
 
 
 class HarnessCommandDispatcher:
@@ -335,31 +339,33 @@ class RemoteInteractions:
 
     async def resolve_permission(
         self, *, session: HarnessSession, request_id: uuid.UUID, response: str
-    ) -> JsonValue:
+    ) -> PermissionReply:
         """Resume the actual permission waiter through its execution owner."""
         command: PermissionCommand = {
             "session_id": session.id,
             "request_id": request_id,
             "response": response,
         }
-        return await self._client.call("permission", command, session_id=session.id)
+        reply = await self._client.call("permission", command, session_id=session.id)
+        return _PERMISSION_REPLY.validate_python(reply)
 
     async def resolve_question(
         self,
         *,
         session: HarnessSession,
         question_id: uuid.UUID,
-        answers: list[JsonValue],
+        answers: Sequence[JsonValue],
         reject: bool = False,
-    ) -> JsonValue:
+    ) -> QuestionReply:
         """Resume the actual question waiter through its execution owner."""
         command: QuestionCommand = {
             "session_id": session.id,
             "question_id": question_id,
-            "answers": answers,
+            "answers": list(answers),
             "reject": reject,
         }
-        return await self._client.call("question", command, session_id=session.id)
+        reply = await self._client.call("question", command, session_id=session.id)
+        return _QUESTION_REPLY.validate_python(reply)
 
 
 def _chosen(value: _T | None, captured: _T) -> _T:

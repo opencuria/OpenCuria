@@ -64,12 +64,7 @@ def list_harness_sessions(request: HttpRequest, workspace_id: uuid.UUID):
                     session,
                     unread=unread_map.get(session.id, False),
                     manual_unread=session.manual_unread_at is not None,
-                    needs_attention=attention_map.get(session.id, {}).get(
-                        "needs_attention", False
-                    ),
-                    attention_kind=attention_map.get(session.id, {}).get(
-                        "attention_kind", ""
-                    ),
+                    attention=attention_map.get(session.id),
                 )
                 for session in sessions
             ],

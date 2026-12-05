@@ -6,17 +6,17 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
-_SECRET_NAME = (
+_CREDENTIAL_NAME = (
     r"(?:[A-Za-z_][A-Za-z0-9_-]*?(?:api[_-]?key|access[_-]?token|"
     r"token|secret|password|passwd|credential|private[_-]?key)"
     r"[A-Za-z0-9_-]*|api[_-]?key|access[_-]?token|authorization|token|"
     r"secret|password|passwd|credential|private[_-]?key)"
 )
 _SECRET_ASSIGNMENT_PREFIX = re.compile(
-    rf"(?i)(?<![A-Za-z0-9])({_SECRET_NAME}\s*[:=]\s*)"
+    rf"(?i)(?<![A-Za-z0-9])({_CREDENTIAL_NAME}\s*[:=]\s*)"
 )
 _SECRET_ASSIGNMENT = re.compile(
-    rf"(?i)(?<![A-Za-z0-9])({_SECRET_NAME}(?!\s*bearer)\s*[:=]\s*)"
+    rf"(?i)(?<![A-Za-z0-9])({_CREDENTIAL_NAME}(?!\s*bearer)\s*[:=]\s*)"
     r"(?:\"[^\"]*\"|'[^']*'|[^\s,;&|]+)"
 )
 _AUTH_HEADER = re.compile(r'(?i)(authorization:\s*bearer\s+)[^"\s,;]+')
@@ -25,6 +25,24 @@ _SECRET_OPTION = re.compile(
     r"token|authorization|credential)\s+|bearer\s+|basic\s+)\S+"
 )
 _URL_CREDENTIALS = re.compile(r"(?i)(https?://)[^/@\s]+:[^/@\s]+@")
+_BEARER_PREFIX_END = re.compile(r"(?i)\bauthorization\s*:\s*bearer\s*$")
+_OPEN_BEARER_HEADER = re.compile(r"(?i)authorization:\s*bearer\s+\S*$")
+#: Credential-key fragments that must stay buffered before their separator.
+_CREDENTIAL_MARKERS = (
+    "api_key",
+    "api-key",
+    "apikey",
+    "access_token",
+    "access-token",
+    "authorization",
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "credential",
+    "private_key",
+    "private-key",
+)
 _SENSITIVE_KEY_PARTS = (
     "token",
     "secret",
@@ -42,7 +60,7 @@ def _clean_secrets(secrets: Iterable[str]) -> tuple[str, ...]:
     """Return stable, nontrivial secret strings sorted longest first."""
     return tuple(
         sorted(
-            {s for s in secrets if isinstance(s, str) and len(s) >= 4},
+            {s for s in secrets if len(s) >= 4},
             key=len,
             reverse=True,
         )
@@ -69,10 +87,10 @@ def redact_text(value: str, secrets: Iterable[str] = ()) -> str:
     return text
 
 
-def redact_value(value: Any, secrets: Iterable[str] = ()) -> Any:
+def redact_value(value: object, secrets: Iterable[str] = ()) -> object:
     """Recursively sanitize user-visible event payload values."""
     if isinstance(value, dict):
-        safe: dict[str, Any] = {}
+        safe: dict[str, object] = {}
         for key, nested in value.items():
             name = str(key)
             normalized = re.sub(r"[^a-z0-9]", "", name.lower())
@@ -134,6 +152,71 @@ def redact_title(value: str, secrets: Iterable[str] = ()) -> str:
     return redact_text(value, secrets)[:240]
 
 
+def _partial_suffix(text: str, token: str, *, fold: bool = False) -> int:
+    """Return the length of the longest prefix of *token* that ends *text*."""
+    for size in range(min(len(token), len(text)), 0, -1):
+        suffix = text[-size:].lower() if fold else text[-size:]
+        if token.startswith(suffix):
+            return size
+    return 0
+
+
+def _known_secret_cutoff(pending: str, secrets: tuple[str, ...]) -> int:
+    """Hold back known secrets: complete ones anywhere, prefixes at the end."""
+    cutoff = len(pending)
+    for secret in secrets:
+        cutoff = min(cutoff, len(pending) - _partial_suffix(pending, secret))
+        start = pending.find(secret)
+        if start >= 0:
+            cutoff = min(cutoff, start)
+    return cutoff
+
+
+def _value_open(pending: str, value_start: int) -> bool:
+    """Return whether an assignment value starting here may still grow."""
+    if value_start >= len(pending):
+        return True
+    quote = pending[value_start] if pending[value_start] in {"'", '"'} else ""
+    if quote:
+        return pending.find(quote, value_start + 1) < 0
+    value_end = value_start
+    while value_end < len(pending) and not (
+        pending[value_end].isspace() or pending[value_end] in ",;&|"
+    ):
+        value_end += 1
+    return value_end == len(pending)
+
+
+def _assignment_cutoff(pending: str) -> int:
+    """Keep a possible secret assignment buffered until its value ends.
+
+    The whole value is then redacted at once.
+    """
+    cutoff = len(pending)
+    for match in _SECRET_ASSIGNMENT_PREFIX.finditer(pending):
+        if _BEARER_PREFIX_END.search(match.group(0)):
+            continue
+        if _value_open(pending, match.end()):
+            cutoff = min(cutoff, match.start())
+    return cutoff
+
+
+def _marker_cutoff(pending: str) -> int:
+    """Hold back a credential-key fragment before its separator arrives.
+
+    Single-character fragments are ambiguous and therefore withheld too.
+    """
+    cutoff = len(pending)
+    for marker in _CREDENTIAL_MARKERS:
+        cutoff = min(cutoff, len(pending) - _partial_suffix(pending, marker, fold=True))
+    return cutoff
+
+
+def _header_cutoff(pending: str) -> int:
+    header = _OPEN_BEARER_HEADER.search(pending)
+    return header.start() if header is not None else len(pending)
+
+
 class StreamingRedactor:
     """Withhold a bounded tail so cross-delta credentials are never emitted."""
 
@@ -149,84 +232,18 @@ class StreamingRedactor:
 
     def _safe_cutoff(self) -> int:
         """Find the earliest suffix that could grow into a credential."""
+        pending = self._pending
         # Unknown auth values use a one-character suffix holdback: the next
-        # delta can start an arbitrary secret. Exact known values below may
-        # extend this range until their prefix diverges.
-        cutoff = max(0, len(self._pending) - 1) if self._secrets else len(self._pending)
-        if self._secrets:
-            # Extend holdback for exact known-secret prefixes of any length.
-            for secret in self._secrets:
-                for size in range(min(len(secret), len(self._pending)), 0, -1):
-                    if self._pending.endswith(secret[:size]):
-                        cutoff = min(cutoff, len(self._pending) - size)
-                        break
-            # Redact a complete known secret anywhere in the pending text.
-            for secret in self._secrets:
-                start = 0
-                while True:
-                    start = self._pending.find(secret, start)
-                    if start < 0:
-                        break
-                    if start < cutoff:
-                        cutoff = start
-                    start += 1
-
-        # Keep a possible secret assignment wholly buffered until its value
-        # terminator arrives, then redact the whole value at once.
-        for match in _SECRET_ASSIGNMENT_PREFIX.finditer(self._pending):
-            prefix = match.group(0)
-            if re.search(r"(?i)\bauthorization\s*:\s*bearer\s*$", prefix):
-                continue
-            value_start = match.end()
-            if value_start >= len(self._pending):
-                cutoff = min(cutoff, match.start())
-                continue
-            quote = (
-                self._pending[value_start]
-                if self._pending[value_start] in {"'", '"'}
-                else ""
-            )
-            if quote:
-                if self._pending.find(quote, value_start + 1) < 0:
-                    cutoff = min(cutoff, match.start())
-                continue
-            value_end = value_start
-            while value_end < len(self._pending) and not (
-                self._pending[value_end].isspace() or self._pending[value_end] in ",;&|"
-            ):
-                value_end += 1
-            if value_end == len(self._pending):
-                cutoff = min(cutoff, match.start())
-
-        # Credential-key fragments must remain buffered before their
-        # separator arrives; single-character fragments are ambiguous and
-        # therefore conservatively withheld too.
-        markers = (
-            "api_key",
-            "api-key",
-            "apikey",
-            "access_token",
-            "access-token",
-            "authorization",
-            "token",
-            "secret",
-            "password",
-            "passwd",
-            "credential",
-            "private_key",
-            "private-key",
+        # delta can start an arbitrary secret. Exact known values may extend
+        # this range until their prefix diverges.
+        cutoff = max(0, len(pending) - 1) if self._secrets else len(pending)
+        return min(
+            cutoff,
+            _known_secret_cutoff(pending, self._secrets),
+            _assignment_cutoff(pending),
+            _marker_cutoff(pending),
+            _header_cutoff(pending),
         )
-        for marker in markers:
-            for size in range(min(len(marker), len(self._pending)), 0, -1):
-                suffix = self._pending[-size:].lower()
-                if marker.startswith(suffix):
-                    cutoff = min(cutoff, len(self._pending) - size)
-                    break
-
-        header = re.search(r"(?i)authorization:\s*bearer\s+\S*$", self._pending)
-        if header is not None:
-            cutoff = min(cutoff, header.start())
-        return cutoff
 
     def push(self, text: str, *, final: bool = False) -> str:
         """Append a delta and return only text safe to stream immediately."""

@@ -115,6 +115,21 @@ class CommandFailed(TypedDict):
 
 CommandResult: TypeAlias = CommandSucceeded | CommandFailed
 
+
+class PermissionReply(TypedDict):
+    """Reply of ``permission``: the stored decision and how long it is kept."""
+
+    decision: str
+    remember: str
+
+
+class QuestionReply(TypedDict):
+    """Reply of ``question``: the stored status and whether a waiter resumed."""
+
+    status: str
+    resumed: NotRequired[bool]
+
+
 _RESULT = TypeAdapter[CommandResult](CommandResult)
 
 

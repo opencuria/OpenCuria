@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from typing import Any
 
 from apps.harness.execution.service import get_harness_service
 from apps.harness.mcp_client.session_host import session_hosts
@@ -22,27 +21,27 @@ from .access.base import RunnerAccessorError
 class RunnerHarnessGateway:
     """Route runner-service callbacks into the agent harness."""
 
-    def owns_runner_reply(self, event: str, data: dict) -> bool:
+    def owns_runner_reply(self, event: str, data: dict[str, object]) -> bool:
         """Expose local correlation ownership without sharing private registries."""
         return runner_accessor.owns_runner_reply(event, data)
 
-    def route_harness_result(self, data: dict) -> bool:
+    def route_harness_result(self, data: dict[str, object]) -> bool:
         """Deliver a ``harness:*_result`` payload to its accessor."""
         return runner_accessor.route_harness_result(data)
 
-    def route_harness_file_chunk(self, data: dict) -> bool:
+    def route_harness_file_chunk(self, data: dict[str, object]) -> bool:
         """Deliver a ``harness:read_file_chunk`` payload to its accessor."""
         return runner_accessor.route_harness_file_chunk(data)
 
-    def route_stream_output(self, data: dict) -> bool:
+    def route_stream_output(self, data: dict[str, object]) -> bool:
         """Deliver a ``workspace:stream_output`` chunk to its byte stream."""
         return runner_streams.route_stream_output(data)
 
-    def route_stream_closed(self, data: dict) -> bool:
+    def route_stream_closed(self, data: dict[str, object]) -> bool:
         """Deliver a ``workspace:stream_closed`` notice to its byte stream."""
         return runner_streams.route_stream_closed(data)
 
-    async def wait_stream_capacity(self, data: dict) -> None:
+    async def wait_stream_capacity(self, data: dict[str, object]) -> None:
         """Pace runner output to a byte stream's consumer."""
         await runner_streams.wait_stream_capacity(data)
 
@@ -58,8 +57,12 @@ class RunnerHarnessGateway:
         session_hosts.close_workspaces(matches_workspace, reason="streams_failed")
 
     async def desktop_action(
-        self, runner_service: Any, workspace_id: str, action: str, args: dict
-    ) -> dict:
+        self,
+        runner_service: object,
+        workspace_id: str,
+        action: str,
+        args: dict[str, object],
+    ) -> dict[str, object]:
         """Run a correlated desktop action through a harness accessor."""
         accessor = await runner_accessor.create_harness_accessor(
             runner_service, workspace_id

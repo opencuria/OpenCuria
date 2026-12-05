@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Protocol
 
 from apps.harness.engines.schemas import EngineModelOut
 from apps.harness.part_display import (
     TIMELINE_TEXT_PART_TYPES,
+    TimelineMessageRow,
     project_question_definitions,
     timeline_part_payload,
 )
@@ -22,12 +24,44 @@ from apps.harness.schemas import (
     HarnessSessionOut,
     ProviderConfigOut,
 )
+from apps.harness.sessions.conversations import NO_ATTENTION, SessionAttention
 
 if TYPE_CHECKING:
+    from apps.harness.agent_settings.service import ComputerUseSettings
     from apps.harness.contracts.steering import SteerEntry
-    from apps.harness.interactions.service import InteractionService
+    from apps.harness.interactions.service import PendingInteractions
+    from apps.harness.models.provider_accounts import ProviderConfig
     from apps.harness.models.sessions import HarnessPart, HarnessSession
+    from apps.harness.providers.models_catalog import ProviderModel
     from apps.harness.sessions.conversations import ConversationService
+
+
+class PendingInteractionsReader(Protocol):
+    """Reads a session tree's open permission and question gates."""
+
+    def list_pending_interactions(
+        self, session_id: uuid.UUID, *, include_descendants: bool = False
+    ) -> PendingInteractions:
+        """Return the pending gates of *session_id* (and its descendants)."""
+        ...
+
+
+@dataclass(frozen=True)
+class TimelineSources:
+    """Live state a timeline shows besides the saved history."""
+
+    interactions: PendingInteractionsReader
+    pending_steers: Callable[[uuid.UUID], list[SteerEntry]]
+    scheduled_messages: Callable[[uuid.UUID], list[dict[str, Any]]] | None = None
+
+
+@dataclass(frozen=True)
+class TimelineBounds:
+    """Message-position window: newest *limit* of [since, before)."""
+
+    limit: int | None = None
+    before: int | None = None
+    since: int | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -35,7 +69,7 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 
-def provider_config_to_out(config) -> ProviderConfigOut:
+def provider_config_to_out(config: ProviderConfig | None) -> ProviderConfigOut:
     """Map stored model/effort defaults (empty when unconfigured) to the response."""
     if config is None:
         return ProviderConfigOut()
@@ -44,20 +78,20 @@ def provider_config_to_out(config) -> ProviderConfigOut:
     )
 
 
-def computer_use_config_to_out(row: dict) -> ComputerUseConfigOut:
+def computer_use_config_to_out(row: ComputerUseSettings) -> ComputerUseConfigOut:
     """Map effective computer-use values to their public schema."""
     return ComputerUseConfigOut(**row)
 
 
 def session_to_out(
-    session,
+    session: HarnessSession,
     *,
     unread: bool = False,
     manual_unread: bool = False,
-    needs_attention: bool = False,
-    attention_kind: str = "",
+    attention: SessionAttention | None = None,
 ) -> HarnessSessionOut:
     """Map a HarnessSession ORM row to HarnessSessionOut."""
+    gate = attention or NO_ATTENTION
     return HarnessSessionOut(
         id=session.id,
         workspace_id=session.workspace_id,
@@ -75,8 +109,8 @@ def session_to_out(
         skill_ids=[str(skill_id) for skill_id in (session.skill_ids or [])],
         unread=unread,
         manual_unread=manual_unread,
-        needs_attention=needs_attention,
-        attention_kind=attention_kind,
+        needs_attention=gate["needs_attention"],
+        attention_kind=gate["attention_kind"],
         created_at=session.created_at,
         updated_at=session.updated_at,
     )
@@ -86,26 +120,41 @@ def session_to_out_with_unread(
     conversations: ConversationService, session: HarnessSession
 ) -> HarnessSessionOut:
     """Map a session and compute its unread and attention flags."""
-    attention = conversations.attention_for_sessions([session]).get(session.id, {})
     return session_to_out(
         session,
         unread=conversations.is_session_unread(session),
         manual_unread=session.manual_unread_at is not None,
-        needs_attention=attention.get("needs_attention", False),
-        attention_kind=attention.get("attention_kind", ""),
+        attention=conversations.attention_for_sessions([session]).get(session.id),
     )
+
+
+def _message_out(message: TimelineMessageRow) -> dict[str, Any]:
+    return HarnessMessageOut(
+        id=message.id,
+        harness_id=message.harness_id or "native",
+        role=message.role,
+        # Assistant text comes exclusively from ordered text parts.
+        content=message.timeline_content or "",
+        model=message.model or "",
+        reasoning_effort=message.reasoning_effort or "",
+        cost=float(message.cost or 0.0),
+        tokens=dict(message.tokens or {}),
+        finish=message.finish or "",
+        error=message.error or "",
+        skill_ids=[str(skill_id) for skill_id in (message.skill_ids or [])],
+        notice_dismissed_at=message.notice_dismissed_at,
+        position=int(message.position or 0),
+        message_position=int(message.position or 0),
+        created_at=message.created_at,
+        completed_at=message.completed_at,
+    ).model_dump(mode="json")
 
 
 def timeline_to_out(
     conversations: ConversationService,
     session: HarnessSession,
-    *,
-    interactions: InteractionService,
-    pending_steers: Callable[[uuid.UUID], list[SteerEntry]],
-    scheduled_messages: Callable[[uuid.UUID], list[dict[str, Any]]] | None = None,
-    limit: int | None = None,
-    before: int | None = None,
-    since: int | None = None,
+    sources: TimelineSources,
+    bounds: TimelineBounds | None = None,
 ) -> dict[str, Any]:
     """Present saved history with explicit interaction and live steering ports.
 
@@ -113,24 +162,22 @@ def timeline_to_out(
     of the range from *since* (inclusive) to *before* (exclusive, message
     positions); ``older_count`` is how many messages precede the returned ones.
     """
+    window = bounds or TimelineBounds()
     messages, parts, older_count = conversations.read_timeline(
-        session.id, limit=limit, before=before, since=since
+        session.id, limit=window.limit, before=window.before, since=window.since
     )
-    message_positions = {
-        str(message.id): int(getattr(message, "position", 0) or 0)
-        for message in messages
-    }
-    parts_by_message: dict[str, list] = {}
+    message_positions = {str(message.id): message.position for message in messages}
+    parts_by_message: dict[str, list[dict[str, Any]]] = {}
     for part in parts:
         part.message_position = message_positions.get(str(part.message_id), 0)
         payload = timeline_part_payload(
             part,
-            text_output=getattr(part, "timeline_output", "")
+            text_output=part.timeline_output
             if part.type in TIMELINE_TEXT_PART_TYPES
             else None,
         )
         parts_by_message.setdefault(str(part.message_id), []).append(payload)
-    pending = interactions.list_pending_interactions(
+    pending = sources.interactions.list_pending_interactions(
         session.id, include_descendants=True
     )
     pending_questions = [
@@ -146,34 +193,16 @@ def timeline_to_out(
         ),
         "messages": [
             {
-                **HarnessMessageOut(
-                    id=message.id,
-                    harness_id=getattr(message, "harness_id", "native"),
-                    role=message.role,
-                    # Assistant text comes exclusively from ordered text parts.
-                    content=getattr(message, "timeline_content", "") or "",
-                    model=message.model or "",
-                    reasoning_effort=message.reasoning_effort or "",
-                    cost=float(message.cost or 0.0),
-                    tokens=dict(message.tokens or {}),
-                    finish=message.finish or "",
-                    error=message.error or "",
-                    skill_ids=[str(skill_id) for skill_id in (message.skill_ids or [])],
-                    notice_dismissed_at=message.notice_dismissed_at,
-                    position=int(getattr(message, "position", 0) or 0),
-                    message_position=int(getattr(message, "position", 0) or 0),
-                    created_at=message.created_at,
-                    completed_at=message.completed_at,
-                ).model_dump(mode="json"),
+                **_message_out(message),
                 "parts": parts_by_message.get(str(message.id), []),
             }
             for message in messages
         ],
         "permissions": pending.permissions,
         "questions": pending_questions,
-        "steers": [entry.to_payload() for entry in pending_steers(session.id)],
+        "steers": [entry.to_payload() for entry in sources.pending_steers(session.id)],
         "scheduled_messages": (
-            scheduled_messages(session.id) if scheduled_messages else []
+            sources.scheduled_messages(session.id) if sources.scheduled_messages else []
         ),
         "older_count": older_count,
         "todos": conversations.todo_rows(session.id),
@@ -207,7 +236,7 @@ def part_to_out(part: HarnessPart) -> dict[str, Any]:
     }
 
 
-def engine_model_to_out(model) -> EngineModelOut:
+def engine_model_to_out(model: ProviderModel) -> EngineModelOut:
     """Convert the shared provider-model shape into this engine's API schema."""
     return EngineModelOut(
         id=model.id,

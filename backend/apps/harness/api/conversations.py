@@ -10,7 +10,12 @@ from ninja import Query, Router, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
-from apps.harness.presenters import part_to_out, timeline_to_out
+from apps.harness.presenters import (
+    TimelineBounds,
+    TimelineSources,
+    part_to_out,
+    timeline_to_out,
+)
 from apps.harness.schemas import (
     HarnessConversationOut,
     HarnessPermissionOut,
@@ -172,12 +177,14 @@ def get_harness_timeline(
             timeline_to_out(
                 conversations,
                 session,
-                interactions=service.interactions,
-                pending_steers=service.list_pending_steers,
-                scheduled_messages=common.scheduled_message_service().snapshot,
-                limit=window.limit,
-                before=window.before,
-                since=window.since,
+                TimelineSources(
+                    interactions=service.interactions,
+                    pending_steers=service.list_pending_steers,
+                    scheduled_messages=common.scheduled_message_service().snapshot,
+                ),
+                TimelineBounds(
+                    limit=window.limit, before=window.before, since=window.since
+                ),
             ),
         )
     except NotFoundError as exc:

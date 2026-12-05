@@ -5,7 +5,6 @@ from __future__ import annotations
 import uuid
 from contextlib import nullcontext
 from datetime import datetime
-from types import SimpleNamespace
 from typing import NotRequired, TypedDict, Unpack
 
 from django.db import transaction
@@ -30,9 +29,7 @@ from apps.harness.models.sessions import (
     HarnessPart,
     HarnessSession,
 )
-from apps.harness.part_display import (
-    TIMELINE_TEXT_PART_TYPES,
-)
+from apps.harness.part_display import TIMELINE_TEXT_PART_TYPES, TimelineMessageRow
 from apps.harness.repositories.parts import FORK_COPY_BATCH_SIZE, HarnessPartRepository
 from apps.harness.repositories.positions import atomic_with_retries, next_position
 
@@ -228,13 +225,11 @@ class HarnessMessageRepository:
         limit: int | None = None,
         before: int | None = None,
         since: int | None = None,
-    ) -> tuple[list[SimpleNamespace], int]:
+    ) -> tuple[list[TimelineMessageRow], int]:
         """Timeline rows in order, plus how many older messages exist.
 
-        Rows are plain namespaces: a long chat has thousands of them and model
-        instances cost several times more to build. *since* (inclusive) and
-        *before* (exclusive) bound the message position; *limit* keeps the
-        newest rows of that range.
+        *since* (inclusive) and *before* (exclusive) bound the message
+        position; *limit* keeps the newest rows of that range.
         """
         query = HarnessMessage.objects.filter(session_id=session_id)
         if since is not None:
@@ -277,7 +272,7 @@ class HarnessMessageRepository:
             older = older.filter(position__lt=before)
         elif since is not None:
             older = older.filter(position__lt=since)
-        return [SimpleNamespace(**row) for row in rows], older.count()
+        return [TimelineMessageRow(**row) for row in rows], older.count()
 
     @staticmethod
     def get_by_id(message_id: uuid.UUID) -> HarnessMessage | None:

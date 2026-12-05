@@ -13,10 +13,8 @@ from .constants import DEFAULT_MAX_DEPTH, MAX_SUBAGENT_DEPTH
 from .engines.schemas import HarnessId
 from .models.agent_settings import AgentEffortStrategy
 from .models.sessions import HarnessSessionMode, HarnessSessionStatus
+from .sessions.conversations import AttentionKind
 from .todos.models import TodoStatus
-
-#: Which pending gate a session waits on; empty while nothing is pending.
-AttentionKind = Literal["permission", "question", "both", ""]
 
 if TYPE_CHECKING:
     pass
@@ -207,7 +205,7 @@ class HarnessMessageOut(Schema):
     model: str
     reasoning_effort: str = ""
     cost: float
-    tokens: dict = {}
+    tokens: dict[str, object] = {}
     finish: str
     error: str
     skill_ids: list[str] = []
@@ -228,8 +226,8 @@ class HarnessPartOut(Schema):
     call_id: str
     title: str
     output: str
-    input: dict = {}
-    meta: dict = {}
+    input: dict[str, object] = {}
+    meta: dict[str, object] = {}
     position: int = 0
     message_position: int = 0
 
@@ -252,16 +250,21 @@ class HarnessPermissionOut(Schema):
     remember: str
 
 
-class ProviderConfigIn(Schema):
+class _ProviderConfigFields(Schema):
     """Org-wide helper-model defaults; agent defaults live in AgentConfig."""
 
     small_model: str = ""
     small_effort: str = ""
+
+
+class ProviderConfigIn(_ProviderConfigFields):
+    """Org-wide helper-model defaults; agent defaults live in AgentConfig."""
+
     speech_model: str | None = Field(default=None, max_length=255)
     voice_cleanup_model: str | None = Field(default=None, max_length=255)
 
 
-class ProviderConfigOut(ProviderConfigIn):
+class ProviderConfigOut(_ProviderConfigFields):
     """Saved org-wide helper-model defaults."""
 
     speech_model: str = ""

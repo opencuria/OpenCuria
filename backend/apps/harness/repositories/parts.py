@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import uuid
-from types import SimpleNamespace
 from typing import NotRequired, TypedDict, Unpack
 
 from django.db.models import (
@@ -20,6 +19,7 @@ from apps.harness.json_types import JsonObject
 from apps.harness.models.sessions import HarnessMessage, HarnessMessageRole, HarnessPart
 from apps.harness.part_display import (
     TIMELINE_TEXT_PART_TYPES,
+    TimelinePartRow,
     append_part_display,
     build_part_display,
 )
@@ -185,7 +185,7 @@ class HarnessPartRepository:
     @staticmethod
     def timeline_rows(
         session_id: uuid.UUID, positions: tuple[int, int] | None = None
-    ) -> list[SimpleNamespace]:
+    ) -> list[TimelinePartRow]:
         """Lightweight timeline parts of a session or of a message range.
 
         *positions* is an inclusive ``(first, last)`` message-position range.
@@ -228,7 +228,7 @@ class HarnessPartRepository:
                 "id",
             )
         )
-        return [SimpleNamespace(**row) for row in rows]
+        return [TimelinePartRow(**row) for row in rows]
 
     @staticmethod
     def get_for_session(

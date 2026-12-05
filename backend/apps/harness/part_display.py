@@ -12,7 +12,11 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+import uuid
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Protocol, TypedDict, Unpack
 
 from apps.harness.tool_names import mcp_tool_name
 
@@ -129,160 +133,232 @@ def _question_rows(
     return rows
 
 
-def _patch_projection(output: str) -> tuple[list[dict[str, Any]], int, int]:
-    """Count a diff once, retaining only the bounded collapsed-window candidates."""
-    leading: list[dict[str, Any]] = []
-    window: list[dict[str, Any]] = []
-    previous: dict[str, Any] | None = None
-    old_no = new_no = 1
-    additions = deletions = line_count = 0
-    first_change = last_change = -1
+def _diff_lines(output: str) -> Iterator[str]:
+    """Yield each physical diff line without its line ending.
+
+    StringIO copies the whole diff. Slice one physical line at a time,
+    retaining the existing LF/CRLF handling, including bare internal CRs.
+    """
     cursor = 0
     while cursor < len(output):
-        # StringIO copies the whole diff. Slice one physical line at a time,
-        # retaining the existing LF/CRLF handling, including bare internal CRs.
         end = output.find("\n", cursor)
         if end < 0:
             end = len(output)
-        raw = output[cursor:end].rstrip("\r")
+        yield output[cursor:end].rstrip("\r")
         cursor = end + 1
+
+
+class _PatchWindow:
+    """Count a diff once, retaining only the bounded collapsed-window candidates."""
+
+    def __init__(self) -> None:
+        self.leading: list[dict[str, Any]] = []
+        self.window: list[dict[str, Any]] = []
+        self.previous: dict[str, Any] | None = None
+        self.old_no = self.new_no = 1
+        self.additions = self.deletions = self.line_count = 0
+        self.first_change = self.last_change = -1
+
+    def feed(self, raw: str) -> None:
+        """Consume one diff line; headers and unknown lines only move numbers."""
         if not raw or raw.startswith(("--- ", "+++ ", "\\")):
-            continue
+            return
         if raw.startswith("@@ "):
             match = _HUNK_RE.match(raw)
             if match:
-                old_no, new_no = int(match.group(1)), int(match.group(3))
-            continue
-        prefix = raw[0]
+                self.old_no, self.new_no = int(match.group(1)), int(match.group(3))
+            return
+        numbered = self._number(raw[0])
+        if numbered is not None:
+            kind, line_old, line_new = numbered
+            self._record(
+                {
+                    "type": kind,
+                    "oldNo": line_old,
+                    "newNo": line_new,
+                    "content": raw[1:501],
+                }
+            )
+
+    def _number(self, prefix: str) -> tuple[str, int | None, int | None] | None:
         if prefix == "+":
-            kind, line_old, line_new = "add", None, new_no
-            new_no += 1
-            additions += 1
-        elif prefix == "-":
-            kind, line_old, line_new = "del", old_no, None
-            old_no += 1
-            deletions += 1
-        elif prefix == " ":
-            kind, line_old, line_new = "context", old_no, new_no
-            old_no += 1
-            new_no += 1
-        else:
-            continue
+            self.new_no += 1
+            self.additions += 1
+            return "add", None, self.new_no - 1
+        if prefix == "-":
+            self.old_no += 1
+            self.deletions += 1
+            return "del", self.old_no - 1, None
+        if prefix == " ":
+            self.old_no += 1
+            self.new_no += 1
+            return "context", self.old_no - 1, self.new_no - 1
+        return None
 
-        index = line_count
-        line_count += 1
-        if kind != "context":
-            if first_change < 0:
-                first_change = index
+    def _record(self, line: dict[str, Any]) -> None:
+        index = self.line_count
+        self.line_count += 1
+        if line["type"] != "context":
+            if self.first_change < 0:
+                self.first_change = index
                 # Before the first change, every parsed line is context.
-                if previous is not None:
-                    window.append(previous)
-            last_change = index
-        if (
-            index < PATCH_PREVIEW_LINES
-            or first_change < 0
-            or len(window) < PATCH_PREVIEW_LINES
-        ):
-            line = {
-                "type": kind,
-                "oldNo": line_old,
-                "newNo": line_new,
-                "content": raw[1:501],
-            }
-            if index < PATCH_PREVIEW_LINES:
-                leading.append(line)
-            if first_change < 0:
-                previous = line
-            elif len(window) < PATCH_PREVIEW_LINES:
-                window.append(line)
+                if self.previous is not None:
+                    self.window.append(self.previous)
+            self.last_change = index
+        if index < PATCH_PREVIEW_LINES:
+            self.leading.append(line)
+        if self.first_change < 0:
+            self.previous = line
+        elif len(self.window) < PATCH_PREVIEW_LINES:
+            self.window.append(line)
 
-    if line_count <= PATCH_PREVIEW_LINES or first_change < 0:
-        return leading, additions, deletions
-    if additions <= 1 and deletions <= 1:
-        # Single-line changes end after their first trailing context line.
-        start = max(0, first_change - 1)
-        window = window[: last_change + 2 - start]
-    return window, additions, deletions
+    def preview(self) -> list[dict[str, Any]]:
+        """Return the collapsed window: the first lines, or around the change."""
+        if self.line_count <= PATCH_PREVIEW_LINES or self.first_change < 0:
+            return self.leading
+        if self.additions <= 1 and self.deletions <= 1:
+            # Single-line changes end after their first trailing context line.
+            start = max(0, self.first_change - 1)
+            return self.window[: self.last_change + 2 - start]
+        return self.window
+
+
+def _patch_projection(output: str) -> tuple[list[dict[str, Any]], int, int]:
+    """Return the diff preview window and its addition and deletion counts."""
+    scan = _PatchWindow()
+    for raw in _diff_lines(output):
+        scan.feed(raw)
+    return scan.preview(), scan.additions, scan.deletions
+
+
+class PartDisplayFields(TypedDict, total=False):
+    """The full part fields a display projection is built from."""
+
+    title: str
+    call_id: str
+    input_data: object
+    output: str
+    meta_data: object
+
+
+@dataclass(frozen=True)
+class _Fields:
+    title: str
+    call_id: str
+    args: dict[str, Any]
+    output: str
+    meta: dict[str, Any]
+
+
+def _tool_display(fields: _Fields) -> dict[str, Any]:
+    tool_name = str(fields.args.get("tool") or fields.meta.get("tool") or "")
+    if not tool_name and fields.title:
+        tool_name = str(fields.title).split(" ", 1)[0].strip().lower()
+    display: dict[str, Any] = {
+        "tool": tool_name,
+        "summary": _short(fields.title),
+        "step": fields.meta.get("step"),
+    }
+    if tool_name == "question":
+        display["question_rows"] = _question_rows(
+            fields.args, fields.meta, fields.output
+        )
+    elif tool_name == APP_PUBLISH_TOOL:
+        app = _published_app(fields.output)
+        if app:
+            display["app"] = app
+    return display
+
+
+def _reasoning_display(fields: _Fields) -> dict[str, Any]:
+    normalized = fields.output.replace("\r\n", "\n").replace("\r", "\n")
+    final_line = normalized.strip().splitlines()[-1] if normalized.strip() else ""
+    return {
+        "summary": _short(final_line),
+        "_reasoning_line": normalized.split("\n")[-1][:DISPLAY_TEXT_LIMIT],
+        "step": fields.meta.get("step"),
+    }
+
+
+def _patch_display(fields: _Fields) -> dict[str, Any]:
+    preview, additions, deletions = _patch_projection(fields.output)
+    return {
+        "path": _short(fields.meta.get("path") or "", 500),
+        "preview": preview,
+        "additions": additions,
+        "deletions": deletions,
+        "step": fields.meta.get("step"),
+        "tool": _short(fields.meta.get("tool") or "", 100),
+    }
+
+
+def _step_display(fields: _Fields) -> dict[str, Any]:
+    tokens = fields.meta.get("tokens", {})
+    display: dict[str, Any] = {
+        "step": fields.meta.get("step"),
+        "cost": fields.meta.get("cost", 0),
+        "tokens": tokens if isinstance(tokens, dict) else {},
+    }
+    if isinstance(fields.meta.get("context"), dict):
+        display["context"] = fields.meta["context"]
+    return display
+
+
+def _subtask_display(fields: _Fields) -> dict[str, Any]:
+    meta = fields.meta
+    return {
+        "summary": _short(fields.title),
+        "subtask_id": str(meta.get("subtask_id") or ""),
+        "child_session_id": str(meta.get("child_session_id") or ""),
+        "agent": str(meta.get("agent") or ""),
+        "status": str(meta.get("status") or ""),
+        "step": meta.get("step"),
+    }
+
+
+def _compaction_display(fields: _Fields) -> dict[str, Any]:
+    return {
+        "summary": _short(fields.output, 600),
+        "auto": bool(fields.meta.get("auto", True)),
+        "overflow": bool(fields.meta.get("overflow", False)),
+    }
+
+
+#: Display projection per part type; other types show their title.
+_DISPLAYS: dict[str, Callable[[_Fields], dict[str, Any]]] = {
+    "tool": _tool_display,
+    "reasoning": _reasoning_display,
+    "patch": _patch_display,
+    "step-start": _step_display,
+    "step-finish": _step_display,
+    "subtask": _subtask_display,
+    "compaction": _compaction_display,
+    "text": lambda fields: {"step": fields.meta.get("step")},
+    "steer": lambda fields: {
+        "steer_id": str(fields.meta.get("steer_id") or fields.call_id or "")
+    },
+}
 
 
 def build_part_display(
-    *,
-    part_type: str,
-    title: str = "",
-    call_id: str = "",
-    input_data: object = None,
-    output: str = "",
-    meta_data: object = None,
+    *, part_type: str, **fields: Unpack[PartDisplayFields]
 ) -> dict[str, Any]:
     """Build a safe, bounded timeline projection from the full part fields."""
-    args = input_data if isinstance(input_data, dict) else {}
-    meta = meta_data if isinstance(meta_data, dict) else {}
-    display: dict[str, Any] = {}
-
-    if part_type == "tool":
-        tool_name = str(args.get("tool") or meta.get("tool") or "")
-        if not tool_name and title:
-            tool_name = str(title).split(" ", 1)[0].strip().lower()
-        display.update(tool=tool_name, summary=_short(title), step=meta.get("step"))
-        if tool_name:
-            display["tool"] = tool_name
-        if tool_name == "question":
-            rows = _question_rows(args, meta, output or "")
-            display["question_rows"] = rows
-        elif tool_name == APP_PUBLISH_TOOL:
-            app = _published_app(output)
-            if app:
-                display["app"] = app
-    elif part_type == "reasoning":
-        normalized = (output or "").replace("\r\n", "\n").replace("\r", "\n")
-        final_line = normalized.strip().splitlines()[-1] if normalized.strip() else ""
-        display["summary"] = _short(final_line)
-        display["_reasoning_line"] = normalized.split("\n")[-1][:DISPLAY_TEXT_LIMIT]
-        display["step"] = meta.get("step")
-    elif part_type == "patch":
-        preview, additions, deletions = _patch_projection(output or "")
-        display.update(
-            path=_short(meta.get("path") or "", 500),
-            preview=preview,
-            additions=additions,
-            deletions=deletions,
-            step=meta.get("step"),
-            tool=_short(meta.get("tool") or "", 100),
+    input_data = fields.get("input_data")
+    meta_data = fields.get("meta_data")
+    projection = _DISPLAYS.get(part_type)
+    title = fields.get("title", "")
+    if projection is None:
+        return {"summary": _short(title)}
+    return projection(
+        _Fields(
+            title=title,
+            call_id=fields.get("call_id", ""),
+            args=input_data if isinstance(input_data, dict) else {},
+            output=fields.get("output") or "",
+            meta=meta_data if isinstance(meta_data, dict) else {},
         )
-    elif part_type in ("step-start", "step-finish"):
-        display.update(
-            step=meta.get("step"),
-            cost=meta.get("cost", 0),
-            tokens=(
-                meta.get("tokens", {})
-                if isinstance(meta.get("tokens", {}), dict)
-                else {}
-            ),
-        )
-        if isinstance(meta.get("context"), dict):
-            display["context"] = meta["context"]
-    elif part_type == "subtask":
-        display.update(
-            summary=_short(title),
-            subtask_id=str(meta.get("subtask_id") or ""),
-            child_session_id=str(meta.get("child_session_id") or ""),
-            agent=str(meta.get("agent") or ""),
-            status=str(meta.get("status") or ""),
-            step=meta.get("step"),
-        )
-    elif part_type == "compaction":
-        display.update(
-            summary=_short(output, 600),
-            auto=bool(meta.get("auto", True)),
-            overflow=bool(meta.get("overflow", False)),
-        )
-    elif part_type == "text":
-        display["step"] = meta.get("step")
-    elif part_type == "steer":
-        display["steer_id"] = str(meta.get("steer_id") or call_id or "")
-    else:
-        display["summary"] = _short(title)
-    return display
+    )
 
 
 def append_part_display(
@@ -308,12 +384,98 @@ def append_part_display(
     return result
 
 
+class TimelinePart(Protocol):
+    """The lightweight part columns the timeline reads (row or model)."""
+
+    @property
+    def id(self) -> uuid.UUID:
+        """Part id."""
+        ...
+
+    @property
+    def message_id(self) -> uuid.UUID:
+        """Id of the part's message."""
+        ...
+
+    @property
+    def type(self) -> str:
+        """Part type (text, tool, patch, ...)."""
+        ...
+
+    @property
+    def state(self) -> str:
+        """Lifecycle state (pending, running, completed, error)."""
+        ...
+
+    @property
+    def call_id(self) -> str:
+        """Tool call the part belongs to, if any."""
+        ...
+
+    @property
+    def title(self) -> str:
+        """Short title."""
+        ...
+
+    @property
+    def position(self) -> int:
+        """Position within its message."""
+        ...
+
+    @property
+    def display(self) -> dict[str, Any]:
+        """Stored display projection."""
+        ...
+
+
+@dataclass(slots=True)
+class TimelinePartRow:
+    """One lightweight timeline part as the timeline query reads it."""
+
+    id: uuid.UUID
+    message_id: uuid.UUID
+    type: str
+    state: str
+    call_id: str
+    title: str
+    position: int
+    display: dict[str, Any]
+    message_position: int
+    timeline_output: str
+
+
+@dataclass(slots=True)
+class TimelineMessageRow:
+    """One message header as the timeline query reads it.
+
+    A long chat has thousands of rows and model instances cost several times
+    more to build. Assistant text is empty: it comes from ordered text parts.
+    """
+
+    id: uuid.UUID
+    session_id: uuid.UUID
+    role: str
+    model: str
+    reasoning_effort: str
+    cost: float
+    tokens: dict[str, int]
+    finish: str
+    error: str
+    skill_ids: list[str]
+    harness_id: str
+    notice_dismissed_at: datetime | None
+    position: int
+    created_at: datetime
+    completed_at: datetime | None
+    timeline_content: str
+
+
 def timeline_part_payload(
-    part: object, *, text_output: str | None = None
+    part: TimelinePart, *, text_output: str | None = None
 ) -> dict[str, Any]:
     """Map a lightweight part row to the timeline API contract."""
-    part_type = str(getattr(part, "type", ""))
-    display = dict(getattr(part, "display", {}) or {})
+    part_type = str(part.type)
+    display = dict(part.display or {})
     # Internal incremental reasoning state is persisted only to update summaries.
     display.pop("_reasoning_line", None)
     if not display:
@@ -321,23 +483,23 @@ def timeline_part_payload(
         # get one from the lightweight columns the timeline query reads.
         display = build_part_display(
             part_type=part_type,
-            title=str(getattr(part, "title", "") or ""),
-            call_id=str(getattr(part, "call_id", "") or ""),
+            title=str(part.title or ""),
+            call_id=str(part.call_id or ""),
         )
     omitted_detail = part_type in {"tool", "patch", "reasoning", "compaction"}
     payload: dict[str, Any] = {
         "id": part.id,
         "message_id": part.message_id,
         "type": part_type,
-        "state": getattr(part, "state", ""),
-        "call_id": getattr(part, "call_id", "") or "",
-        "title": getattr(part, "title", "") or "",
+        "state": part.state,
+        "call_id": part.call_id or "",
+        "title": part.title or "",
         "output": (
             "" if omitted_detail else (text_output if text_output is not None else "")
         ),
         "input": {"tool": display.get("tool", "")} if part_type == "tool" else {},
         "meta": {},
-        "position": int(getattr(part, "position", 0) or 0),
+        "position": int(part.position or 0),
         "message_position": int(getattr(part, "message_position", 0) or 0),
         "display": display,
         "detail_loaded": not omitted_detail,

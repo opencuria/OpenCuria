@@ -11,8 +11,7 @@ import uuid
 from collections.abc import Callable
 from datetime import datetime
 from functools import partial
-from types import SimpleNamespace
-from typing import Any, TypedDict, Unpack
+from typing import Any, Literal, TypedDict, Unpack
 
 import structlog
 from asgiref.sync import sync_to_async
@@ -24,9 +23,13 @@ from apps.harness.models.sessions import (
     HarnessSession,
     HarnessSessionStatus,
 )
+from apps.harness.part_display import TimelinePartRow
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.repositories.interactions import QuestionRequestRepository
-from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.messages import (
+    HarnessMessageRepository,
+    TimelineMessageRow,
+)
 from apps.harness.repositories.parts import HarnessPartRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.todos.repositories import TodoRepository
@@ -37,6 +40,31 @@ from .access import SessionAccessService
 from .events import ConversationEvents
 
 log = structlog.get_logger(__name__)
+
+
+#: Which pending gate a session waits on; empty while nothing is pending.
+AttentionKind = Literal["permission", "question", "both", ""]
+
+
+class SessionAttention(TypedDict):
+    """Whether a session (or a descendant) waits on a pending gate."""
+
+    needs_attention: bool
+    attention_kind: AttentionKind
+
+
+NO_ATTENTION: SessionAttention = {"needs_attention": False, "attention_kind": ""}
+
+
+def _attention(*, has_permission: bool, has_question: bool) -> SessionAttention:
+    kind: AttentionKind = ""
+    if has_permission and has_question:
+        kind = "both"
+    elif has_permission:
+        kind = "permission"
+    elif has_question:
+        kind = "question"
+    return {"needs_attention": bool(kind), "attention_kind": kind}
 
 
 class ConversationSeams(TypedDict, total=False):
@@ -92,7 +120,7 @@ class ConversationService:
         limit: int | None = None,
         before: int | None = None,
         since: int | None = None,
-    ) -> tuple[list[SimpleNamespace], list[SimpleNamespace], int]:
+    ) -> tuple[list[TimelineMessageRow], list[TimelinePartRow], int]:
         """Return message rows, their lightweight parts and the older-row count.
 
         The caller has resolved the session. *limit* keeps the newest messages
@@ -239,12 +267,7 @@ class ConversationService:
                 "reasoning_effort": session.reasoning_effort or "",
                 "unread": unread_map.get(session.id, False),
                 "manual_unread": session.manual_unread_at is not None,
-                "needs_attention": attention_map.get(session.id, {}).get(
-                    "needs_attention", False
-                ),
-                "attention_kind": attention_map.get(session.id, {}).get(
-                    "attention_kind", ""
-                ),
+                **attention_map.get(session.id, NO_ATTENTION),
                 "updated_at": session.updated_at.isoformat(),
                 "last_message_at": (
                     session.last_message_at or session.created_at
@@ -345,7 +368,7 @@ class ConversationService:
 
     def attention_for_sessions(
         self, sessions: list[HarnessSession]
-    ) -> dict[uuid.UUID, dict[str, Any]]:
+    ) -> dict[uuid.UUID, SessionAttention]:
         """Return pending-gate attention flags keyed by session id.
 
         Child (subagent) gates count toward every ancestor in *sessions*,
@@ -364,23 +387,13 @@ class ConversationService:
             children_map.setdefault(parent_id, []).append(session_id)
         pending_perm_ids = self.permission_requests.pending_session_ids(all_ids)
         pending_question_ids = self.questions.pending_session_ids(all_ids)
-        result: dict[uuid.UUID, dict[str, Any]] = {}
+        result: dict[uuid.UUID, SessionAttention] = {}
         for session in sessions:
             tree = _descendant_ids(session.id, children_map)
-            has_permission = any(sid in pending_perm_ids for sid in tree)
-            has_question = any(sid in pending_question_ids for sid in tree)
-            if has_permission and has_question:
-                kind = "both"
-            elif has_permission:
-                kind = "permission"
-            elif has_question:
-                kind = "question"
-            else:
-                kind = ""
-            result[session.id] = {
-                "needs_attention": bool(kind),
-                "attention_kind": kind,
-            }
+            result[session.id] = _attention(
+                has_permission=any(sid in pending_perm_ids for sid in tree),
+                has_question=any(sid in pending_question_ids for sid in tree),
+            )
         return result
 
 
