@@ -17,6 +17,7 @@ from src.models import (
 )
 from src.operations.commands import CommandResult
 from src.operations.executor import COMMANDS, OperationExecutor
+from src.runtime.json_values import JsonObject
 from src.services.operation_journal import Journal
 
 WORKSPACE = str(uuid.UUID(int=101))
@@ -35,9 +36,11 @@ def command(operation_id: str = OPERATION, target: str = WORKSPACE) -> dict[str,
     }
 
 
-def snapshot(state=None, *, workspace_id: str = WORKSPACE, complete: bool = True):
+def snapshot(
+    state: str | None = None, *, workspace_id: str = WORKSPACE, complete: bool = True
+) -> JsonObject:
     """Return a runner inventory with at most one workspace resource."""
-    resources = []
+    resources: list[JsonObject] = []
     if state is not None:
         resources.append(
             {
@@ -100,6 +103,22 @@ def executor_for(tmp_path, observation=None, handler=None):
     socket = Socket(handler)
     journal = Journal(str(tmp_path), defer_recovery=True)
     return make_executor(socket, journal, observer=observer), socket, observer
+
+
+def journaled(
+    journal: Journal, operation_id: str = OPERATION
+) -> tuple[str | None, JsonObject | None]:
+    """Return the event and result journaled for an operation (it must exist)."""
+    record = journal.lookup(operation_id)
+    assert record is not None
+    return record[1], record[2]
+
+
+def journaled_result(journal: Journal, operation_id: str = OPERATION) -> JsonObject:
+    """Return the result journaled for an operation (it must have one)."""
+    result = journaled(journal, operation_id)[1]
+    assert result is not None
+    return result
 
 
 def make_interface(service, settings):

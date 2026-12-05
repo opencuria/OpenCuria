@@ -4,6 +4,7 @@ import asyncio
 import threading
 import uuid
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -17,11 +18,21 @@ from tests.support.interface import (
     Socket,
     command,
     executor_for,
+    journaled,
+    journaled_result,
     make_executor,
     snapshot,
 )
+from tests.support.runtime import runtime_with
 
 OTHER = str(uuid.UUID(int=103))
+
+
+def _current_task() -> asyncio.Task[Any]:
+    """Return the running test task (tests run inside one)."""
+    task = asyncio.current_task()
+    assert task is not None
+    return task
 
 
 @pytest.fixture(autouse=True)
@@ -39,7 +50,7 @@ async def test_inspect_request_seals_quiescent_missing_identity(tmp_path):
     assert evidence["execution_finished"]
     assert evidence["quiescent"]
     assert evidence["outcome_known"] is False
-    assert executor.journal.lookup(OPERATION)[2]
+    assert journaled(executor.journal, OPERATION)[1]
     with pytest.raises(ValueError, match="collision"):
         await socket.handlers["/"]["task:create_workspace"](command())
     executor.journal.close()
@@ -99,7 +110,7 @@ async def test_inspect_request_seal_rechecks_admission_epoch(tmp_path, monkeypat
 async def test_inspection_includes_exact_workspace_state(
     tmp_path, state, removed, expected
 ):
-    runtime = SimpleNamespace(workspace_removed=AsyncMock(return_value=removed))
+    runtime = runtime_with(workspace_removed=AsyncMock(return_value=removed))
     service = WorkspaceService(runtime, RunnerSettings(state_dir=str(tmp_path)))
     evidence = await service.operation_workspace_evidence(command(), snapshot(state))
     assert evidence == {"workspace_status": expected}
@@ -111,7 +122,7 @@ async def test_inspection_credential_presence_requires_exact_proof(
     tmp_path, proof_kind
 ):
     incarnation = {"resource_id": "exact", "metadata": {"disks": [{"inode": 4}]}}
-    runtime = SimpleNamespace(
+    runtime = runtime_with(
         workspace_incarnation=AsyncMock(return_value=(incarnation, "stopped"))
     )
     service = WorkspaceService(runtime, RunnerSettings(state_dir=str(tmp_path)))
@@ -137,7 +148,7 @@ async def test_inspection_credential_presence_requires_exact_proof(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["other", "incomplete", "duplicate"])
 async def test_inspection_never_uses_wrong_workspace_inventory(tmp_path, mode):
-    runtime = SimpleNamespace(workspace_removed=AsyncMock(return_value=False))
+    runtime = runtime_with(workspace_removed=AsyncMock(return_value=False))
     service = WorkspaceService(runtime, RunnerSettings(state_dir=str(tmp_path)))
     observed = snapshot(
         "running",
@@ -152,16 +163,17 @@ async def test_inspection_never_uses_wrong_workspace_inventory(tmp_path, mode):
 
 @pytest.mark.asyncio
 async def test_recovery_cleans_only_exact_interrupted_build(tmp_path):
-    runtime = SimpleNamespace(recover_interrupted_build=AsyncMock())
+    recover = AsyncMock()
+    runtime = runtime_with(recover_interrupted_build=recover)
     service = WorkspaceService(runtime, RunnerSettings(state_dir=str(tmp_path)))
     await service.recover_interrupted_operation(
         {**command(), "failure_event": "image:build_failed"}
     )
-    runtime.recover_interrupted_build.assert_awaited_once_with(OPERATION)
+    recover.assert_awaited_once_with(OPERATION)
     await service.recover_interrupted_operation(
         {**command(OTHER), "failure_event": "workspace:error"}
     )
-    runtime.recover_interrupted_build.assert_awaited_once()
+    recover.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -173,10 +185,10 @@ async def test_recovery_retries_failed_build_cleanup(tmp_path):
         side_effect=[OSError("busy"), None]
     )
     await executor.replay()
-    assert executor.journal.lookup(OPERATION)[2] is None
+    assert journaled(executor.journal, OPERATION)[1] is None
     assert not executor._recovered
     await executor.replay()
-    assert executor.journal.lookup(OPERATION)[2]["execution_finished"]
+    assert journaled_result(executor.journal, OPERATION)["execution_finished"]
     assert observer.recover_interrupted_operation.await_count == 2
     executor.journal.close()
 
@@ -190,10 +202,11 @@ async def test_recovery_successful_publication_wins_after_build_cleanup(tmp_path
         return_value=("image:built", {"image_path": "published"})
     )
     await executor.replay()
-    row = executor.journal.lookup(OPERATION)
-    assert row[1] == "image:built"
-    assert row[2]["image_path"] == "published"
-    assert row[2]["outcome_known"] is True
+    event, result = journaled(executor.journal)
+    assert event == "image:built"
+    assert result is not None
+    assert result["image_path"] == "published"
+    assert result["outcome_known"] is True
     observer.recover_interrupted_operation.assert_awaited_once()
     executor.journal.close()
 
@@ -259,10 +272,10 @@ async def test_live_same_process_build_is_not_cleaned_by_recovery(tmp_path):
     executor, _, observer = executor_for(tmp_path)
     executor.journal.begin("task:build_image", command())
     observer.recover_interrupted_operation = AsyncMock()
-    executor.running[OPERATION] = asyncio.current_task()
+    executor.running[OPERATION] = _current_task()
     await executor.replay()
     observer.recover_interrupted_operation.assert_not_awaited()
-    assert executor.journal.lookup(OPERATION)[2] is None
+    assert journaled(executor.journal, OPERATION)[1] is None
     assert not executor._live_build_guests(
         snapshot("running", workspace_id=f"image-build-{OPERATION}")
     )
@@ -278,7 +291,7 @@ async def test_recovery_waits_for_exact_runtime_absence(tmp_path):
         side_effect=RuntimeError("temporary build resources still present")
     )
     await executor.replay()
-    assert executor.journal.lookup(OPERATION)[2] is None
+    assert journaled(executor.journal, OPERATION)[1] is None
     assert not executor._recovered
     executor.journal.close()
 
@@ -300,7 +313,7 @@ async def test_restart_recovers_stop_checkpoint_without_rerun(tmp_path):
     )
     journal.close()
     journal = Journal(str(tmp_path), defer_recovery=True)
-    runtime = SimpleNamespace(
+    runtime = runtime_with(
         workspace_incarnation=AsyncMock(return_value=(incarnation, "stopped"))
     )
     service = WorkspaceService(runtime, RunnerSettings(state_dir=str(tmp_path)))
@@ -309,8 +322,8 @@ async def test_restart_recovers_stop_checkpoint_without_rerun(tmp_path):
     socket = Socket(handler)
     executor = make_executor(socket, journal, reconciler=service.publication_evidence)
     await executor.replay()
-    assert journal.lookup(OPERATION)[1] == "workspace:stopped"
-    assert journal.lookup(OPERATION)[2]["credentials_present"] is False
+    assert journaled(journal, OPERATION)[0] == "workspace:stopped"
+    assert journaled_result(journal, OPERATION)["credentials_present"] is False
     handler.assert_not_awaited()
     journal.close()
 
@@ -342,7 +355,7 @@ async def test_other_active_build_does_not_block_finished_target_inspection(tmp_
     observation = snapshot("running", workspace_id=f"image-build-{OTHER}")
     executor, _, observer = executor_for(tmp_path, observation)
     observer.recover_interrupted_operation = AsyncMock()
-    executor.running[OTHER] = asyncio.current_task()
+    executor.running[OTHER] = _current_task()
     executor._bindings[OTHER] = {**command(OTHER, OTHER), "build_job_id": "build"}
     result = await executor.seal(command())
     assert result["status"] == "terminal"
@@ -394,10 +407,10 @@ async def test_quiescence_failure_retains_unknown_execution_fence(tmp_path):
         side_effect=[RuntimeError("shutdown unverified"), None]
     )
     await executor.replay()
-    assert executor.journal.lookup(OPERATION)[2] is None
+    assert journaled(executor.journal, OPERATION)[1] is None
     assert not executor._recovered
     await executor.replay()
-    assert executor.journal.lookup(OPERATION)[2]["execution_finished"] is True
+    assert journaled_result(executor.journal, OPERATION)["execution_finished"] is True
     assert observer.recover_interrupted_operation.await_count == 2
     executor.journal.close()
 
@@ -418,7 +431,7 @@ async def test_confirmed_workspace_checkpoint_prevents_recovery_shutdown(tmp_pat
         )
     )
     await executor.replay()
-    assert executor.journal.lookup(OPERATION)[1] == "workspace:created"
+    assert journaled(executor.journal, OPERATION)[0] == "workspace:created"
     observer.recover_interrupted_operation.assert_not_awaited()
     executor.journal.close()
 

@@ -106,3 +106,15 @@ def no_workspace(workspace_id: uuid.UUID) -> WorkspaceInfo:
 def no_runtime(workspace_id: uuid.UUID) -> RuntimeBackend:
     """Runtime lookup for services whose tested path never needs one."""
     _unexpected(f"runtime lookup {workspace_id}")
+
+
+def runtime_with(**capabilities: object) -> FakeRuntime:
+    """Return a FakeRuntime that also has the given capability attributes.
+
+    Runtime capabilities are runtime-checkable protocols, so the double has
+    exactly the capabilities a test names (usually ``AsyncMock`` methods).
+    """
+    runtime = FakeRuntime()
+    for name, value in capabilities.items():
+        setattr(runtime, name, value)
+    return runtime
