@@ -7,10 +7,12 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.models import DesktopSession
+from src.runtime.base import RuntimeStatus
 from src.services.sessions.desktop.lease_store import DesktopLeaseStore
 from src.services.sessions.desktop.process import DESKTOP_STOP_COMMAND
 from tests.desktop.lease_support import DesktopLeaseTestCase
 from tests.support.mocks import mocked
+from tests.support.runtime import runtime_with
 
 
 class DesktopGuestLeaseTests(DesktopLeaseTestCase):
@@ -33,9 +35,9 @@ class DesktopGuestLeaseTests(DesktopLeaseTestCase):
         await self.reserve(instance_id="old", epoch="old-epoch")
         await self.store.activate("one", "old-epoch", 1)
         manager = self.manager()
-        runtime = SimpleNamespace(
+        runtime = runtime_with(
             get_workspace_status=AsyncMock(
-                return_value=SimpleNamespace(instance_id="old", status="exited")
+                return_value=RuntimeStatus(instance_id="old", status="exited")
             )
         )
         manager._get_runtime = lambda _: runtime
@@ -50,7 +52,7 @@ class DesktopGuestLeaseTests(DesktopLeaseTestCase):
         await self.reserve(instance_id="old", epoch="old-epoch")
         await self.store.activate("one", "old-epoch", 1)
         manager = self.manager()
-        runtime = SimpleNamespace(
+        runtime = runtime_with(
             get_workspace_status=AsyncMock(side_effect=RuntimeError("unreachable"))
         )
         manager._get_runtime = lambda _: runtime
@@ -103,11 +105,12 @@ class DesktopGuestLeaseTests(DesktopLeaseTestCase):
         await self.reserve(instance_id="old", epoch="old-epoch")
         await self.store.activate("one", "old-epoch", 1)
         manager = self.manager(AsyncMock(return_value=False))
-        manager._get_runtime = lambda _: SimpleNamespace(
+        removed = runtime_with(
             get_workspace_status=AsyncMock(
-                return_value=SimpleNamespace(instance_id="old", status="removed")
+                return_value=RuntimeStatus(instance_id="old", status="removed")
             )
         )
+        manager._get_runtime = lambda _: removed
         await manager.maintain_workspace(self.ws)
         assert (await self.lease("one"))["state"] == "expired"
 
@@ -196,11 +199,11 @@ class DesktopGuestLeaseTests(DesktopLeaseTestCase):
         await self.store.activate("one", "epoch", 1, 2, active=False)
         # A crash during stop leaves membership protective and fences old holds.
         reopened = DesktopLeaseStore(self.directory.name)
-        assert (await reopened.get("one"))["activated"]
+        assert (await self.lease("one", reopened))["activated"]
         with pytest.raises(ValueError, match="Stale desktop activation"):
             await reopened.activate("one", "epoch", 1, 1)
         await reopened.finish_unhold("one", 2)
-        assert not (await reopened.get("one"))["activated"]
+        assert not (await self.lease("one", reopened))["activated"]
 
     async def test_delayed_input_from_same_agent_cannot_unlock_new_operation(self):
         manager = self.manager()

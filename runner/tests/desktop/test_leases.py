@@ -1,6 +1,7 @@
 """Durable desktop lease ownership fencing in the store and the manager."""
 
 import asyncio
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -106,12 +107,13 @@ class DesktopLeaseTests(DesktopLeaseTestCase):
 
     async def test_epoch_and_identity_fences(self):
         await self.reserve()
-        for kwargs in (
+        cases: tuple[dict[str, Any], ...] = (
             {"epoch": "other"},
             {"owner_id": "other"},
             {"revision": 2},
             {"workspace_id": "other"},
-        ):
+        )
+        for kwargs in cases:
             with pytest.raises(
                 ValueError,
                 match=r"Desktop lease (cannot advance revision|ended or stale epoch|identity mismatch)",

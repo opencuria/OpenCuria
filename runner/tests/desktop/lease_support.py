@@ -45,9 +45,11 @@ class DesktopLeaseTestCase(unittest.IsolatedAsyncioTestCase):
         values.update(fields)
         return await self.store.reserve(LeaseIntent(**values), ttl)
 
-    async def lease(self, lease_id: str = "one") -> LeaseRow:
-        """Return a lease row of the store (it must exist)."""
-        row = await self.store.get(lease_id)
+    async def lease(
+        self, lease_id: str = "one", store: DesktopLeaseStore | None = None
+    ) -> LeaseRow:
+        """Return a lease row of the (test's) store; it must exist."""
+        row = await (store or self.store).get(lease_id)
         assert row is not None
         return row
 

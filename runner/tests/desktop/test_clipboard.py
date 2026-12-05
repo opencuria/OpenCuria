@@ -2,21 +2,31 @@ import asyncio
 import tempfile
 import unittest
 import uuid
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from typing_extensions import override
 
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
+from src.runtime.base import GuestCommand
 from src.service import WorkspaceService
 from src.services.sessions.desktop.lease_store import LeaseIntent
 from tests.support.interface import make_interface
 from tests.support.mocks import mocked
+from tests.support.runtime import FakeRuntime
 
 
-class _Runtime:
-    def __init__(self):
-        self.exec_command_wait = AsyncMock(return_value=(0, "snapshot"))
+class _Runtime(FakeRuntime):
+    def __init__(self) -> None:
+        self.commands = AsyncMock(return_value=(0, "snapshot"))
+
+    @override
+    async def _run_command(
+        self, instance_id: str, command: GuestCommand
+    ) -> tuple[int, str]:
+        return await self.commands(instance_id, command.argv)
 
 
 class DesktopClipboardSelectionTests(unittest.IsolatedAsyncioTestCase):
@@ -43,7 +53,8 @@ class DesktopClipboardSelectionTests(unittest.IsolatedAsyncioTestCase):
     async def test_default_read_preserves_existing_snapshot_operation(self):
         result = await self.service.desktop.read_desktop_clipboard(self.workspace_id)
         assert result == "snapshot"
-        args = self.runtime.exec_command_wait.await_args.args
+        assert self.runtime.commands.await_args is not None
+        args = self.runtime.commands.await_args.args
         assert "xclip -selection clipboard -o" in args[1][2]
         mocked(self.service.desktop._exec_desktop_shell).assert_not_awaited()
 
@@ -55,17 +66,20 @@ class DesktopClipboardSelectionTests(unittest.IsolatedAsyncioTestCase):
         )
         assert result == "fresh unicode 🧪"
         mocked(self.service.desktop._exec_desktop_shell).assert_awaited_once()
-        command = mocked(self.service.desktop._exec_desktop_shell).await_args.args[1]
+        shell = mocked(self.service.desktop._exec_desktop_shell).await_args
+        assert shell is not None
+        command = shell.args[1]
         assert "timeout --signal=TERM 2.5s python3 -c" in command
         assert command.endswith(" shift")
         assert "apt-get" not in command
 
     async def test_invalid_argument_types_and_shift_without_copy_fail_closed(self):
-        for kwargs in (
+        cases: tuple[dict[str, Any], ...] = (
             {"copy_selection": 1},
             {"copy_selection": True, "shift": 1},
             {"shift": True},
-        ):
+        )
+        for kwargs in cases:
             with (
                 self.subTest(kwargs=kwargs),
                 pytest.raises(

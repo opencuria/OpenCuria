@@ -1,12 +1,30 @@
+from __future__ import annotations
+
 import contextlib
 import ctypes
 import io
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import pytest
 
 from src.services.sessions.desktop import clipboard_selection
+
+
+class _PendingX11(ctypes.CDLL):
+    """libX11 stand-in whose event queue always holds one prepared event."""
+
+    def __init__(self, event: ctypes.Union) -> None:
+        # No library is loaded: only the two calls below are used.
+        self._prepared = event
+
+    def XPending(self, display: object) -> int:  # noqa: N802 -- Xlib API name
+        return 1
+
+    def XNextEvent(self, display: object, destination: ctypes._CArgObject) -> None:  # noqa: N802 -- Xlib API name
+        ctypes.memmove(
+            destination, ctypes.byref(self._prepared), ctypes.sizeof(self._prepared)
+        )
 
 
 class _FakeXFixes:
@@ -46,16 +64,9 @@ class ClipboardSelectionHelperTests(unittest.TestCase):
         event.xfixes.owner = owner
         event.xfixes.selection = 11
 
-        class _FakeX11:
-            def XPending(self, display):  # noqa: N802 -- Xlib API name
-                return 1
-
-            def XNextEvent(self, display, destination):  # noqa: N802 -- Xlib API name
-                ctypes.memmove(destination, ctypes.byref(event), ctypes.sizeof(event))
-
         xfixes = object.__new__(clipboard_selection._XFixes)
         xfixes.display = object()
-        xfixes._x11 = _FakeX11()
+        xfixes._x11 = _PendingX11(event)
         xfixes._event_base = 42
         xfixes._selection = 11
 
@@ -71,16 +82,9 @@ class ClipboardSelectionHelperTests(unittest.TestCase):
         event.xfixes.owner = 73
         event.xfixes.selection = 11
 
-        class _FakeX11:
-            def XPending(self, display):  # noqa: N802 -- Xlib API name
-                return 1
-
-            def XNextEvent(self, display, destination):  # noqa: N802 -- Xlib API name
-                ctypes.memmove(destination, ctypes.byref(event), ctypes.sizeof(event))
-
         xfixes = object.__new__(clipboard_selection._XFixes)
         xfixes.display = object()
-        xfixes._x11 = _FakeX11()
+        xfixes._x11 = _PendingX11(event)
         xfixes._event_base = 42
         xfixes._selection = 11
         with pytest.raises(clipboard_selection.ClipboardSelectionError):
@@ -230,7 +234,7 @@ class ClipboardSelectionHelperTests(unittest.TestCase):
         assert result == "café".encode()
         read.assert_has_calls(
             [
-                unittest.mock.call("UTF8_STRING", 10.0),
-                unittest.mock.call("STRING", 10.0),
+                call("UTF8_STRING", 10.0),
+                call("STRING", 10.0),
             ]
         )
