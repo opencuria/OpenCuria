@@ -12,6 +12,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
+from apps.harness.access.base import AccessorFactory
 from apps.harness.agent_settings.service import (
     AgentConfigService,
     ProviderConfigService,
@@ -53,7 +54,7 @@ from apps.runners.services.workspace_plugin_runtime import (
 from .admission import RunAdmission, RunAdmissionPorts
 from .cancellation import RunCancellation, RunCancellationPorts
 from .execution import RunExecution, RunExecutionPorts
-from .finalization import RunFinalization, RunFinalizationPorts
+from .finalization import ProcessCleanup, RunFinalization, RunFinalizationPorts
 from .preparation import RunPreparation, RunPreparationPorts
 from .subagent_coordinator import SubagentCoordinator, SubagentCoordinatorPorts
 
@@ -76,9 +77,9 @@ class ComposedHarness(Protocol):
     skills: PluginSkillService
     timeline: RunTimeline
     workspace_admission: WorkspaceAdmissionService
-    accessor_factory: Callable[[str], Any] | None
+    accessor_factory: AccessorFactory | None
     background: BackgroundTaskSupervisor
-    process_cleanup: Callable[..., Any] | None
+    process_cleanup: ProcessCleanup | None
     provider_factory: Callable[[uuid.UUID], ProviderAdapter] | None
     provider_turn_roots: dict[str, dict[str, Any]]
     runner_factory: Callable[..., HarnessRunner] | None

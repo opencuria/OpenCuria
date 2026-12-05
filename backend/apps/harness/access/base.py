@@ -479,3 +479,7 @@ class MissingAccessor(WorkspaceAccessor):
     async def open_tcp(self, host, port, tls=False, server_hostname=None, timeout=None):
         """Raise (no workspace connected)."""
         raise RuntimeError("No workspace accessor configured")
+
+
+#: Opens workspace access for a workspace id; sync or async (tests fake it).
+AccessorFactory = Callable[[str], Awaitable[WorkspaceAccessor] | WorkspaceAccessor]

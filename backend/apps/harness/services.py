@@ -8,14 +8,17 @@ repositories remain the authority for cross-process admission and recovery.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import uuid
 from collections.abc import Awaitable, Callable
 from functools import partial
-from typing import Any, Unpack
+from typing import Any, Protocol, TypedDict, Unpack
 
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.access.base import AccessorFactory
+from apps.harness.contracts.engine import HarnessEngine
 from apps.harness.contracts.runs import (
     EditOptions,
     NewSessionRequest,
@@ -23,6 +26,9 @@ from apps.harness.contracts.runs import (
     StartRunOptions,
 )
 from apps.harness.contracts.steering import SteerEntry
+from apps.harness.engines.connections import AuthConfiguration, EngineConnectionService
+from apps.harness.engines.runs import HarnessRunService
+from apps.harness.engines.service_runtime import default_engine_registry
 from apps.harness.interactions.service import InteractionService
 from apps.harness.mcp_client.session_host import session_hosts
 from apps.harness.media.tool_media import ToolMediaStore
@@ -30,10 +36,15 @@ from apps.harness.models.engine_runs import HarnessRunStatus
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.service import PermissionService
+from apps.harness.provider_turns.service import (
+    ProviderAccountRevokedError,
+    ProviderTurnService,
+)
 from apps.harness.providers.base import ProviderAdapter
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.parts import HarnessPartRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
+from apps.harness.runs.background_tasks import BackgroundTaskSupervisor
 from apps.harness.runs.composition import HarnessCollaborators
 from apps.harness.runs.events import (
     FRONTEND_EVENT_STATUS,
@@ -41,7 +52,8 @@ from apps.harness.runs.events import (
     session_status_payload,
 )
 from apps.harness.runs.external_execution import execute_external_run
-from apps.harness.runs.state import AdmittedTurn
+from apps.harness.runs.finalization import ProcessCleanup
+from apps.harness.runs.state import AdmittedTurn, RunRegistry
 from apps.harness.runs.subagent_coordinator import SubagentScope
 from apps.harness.runs.timeline import (
     FRONTEND_EVENT_PART,
@@ -71,29 +83,39 @@ log = structlog.get_logger(__name__)
 EmitFn = Callable[[frontend_events.ServerEvent[Any], dict[str, Any]], Awaitable[None]]
 
 
+class EngineRegistry(Protocol):
+    """Creates the engine of one run by its harness id."""
+
+    def create(self, harness_id: str, **kwargs: object) -> HarnessEngine:
+        """Create the engine, passing its factory-specific options."""
+        ...
+
+
+class HarnessSeams(TypedDict, total=False):
+    """Collaborators a harness service may be given (tests fake them)."""
+
+    sessions: type[HarnessSessionRepository]
+    messages: type[HarnessMessageRepository]
+    parts: type[HarnessPartRepository]
+    todos: type[TodoRepository]
+    permissions: PermissionService
+    skills: PluginSkillService
+    workspace_admission: WorkspaceAdmissionService
+    plugin_runtime: WorkspacePluginRuntimeService
+    emit: EmitFn | None
+    runner_factory: Callable[..., HarnessRunner] | None
+    provider_factory: Callable[[uuid.UUID], ProviderAdapter] | None
+    accessor_factory: AccessorFactory | None
+    process_cleanup: ProcessCleanup | None
+    engine_registry: EngineRegistry | None
+    engine_connections: EngineConnectionService | None
+    run_service: HarnessRunService | None
+
+
 class HarnessService:
     """Persistent session lifecycle + run orchestration for the harness."""
 
-    def __init__(
-        self,
-        *,
-        sessions: type[HarnessSessionRepository] | None = None,
-        messages: type[HarnessMessageRepository] | None = None,
-        parts: type[HarnessPartRepository] | None = None,
-        todos: type[TodoRepository] | None = None,
-        permissions: PermissionService | None = None,
-        skills: PluginSkillService | None = None,
-        workspace_admission: WorkspaceAdmissionService | None = None,
-        plugin_runtime: WorkspacePluginRuntimeService | None = None,
-        emit: EmitFn | None = None,
-        runner_factory: Callable[..., HarnessRunner] | None = None,
-        provider_factory: Callable[[uuid.UUID], ProviderAdapter] | None = None,
-        accessor_factory: Callable[[str], Any] | None = None,
-        process_cleanup: Callable[..., Any] | None = None,
-        engine_registry: Any | None = None,
-        engine_connections: Any | None = None,
-        run_service: Any | None = None,
-    ) -> None:
+    def __init__(self, **seams: Unpack[HarnessSeams]) -> None:
         """Create the service with injectable seams (tests fake them).
 
         ``process_cleanup`` stops session-scoped temp processes when a
@@ -101,16 +123,20 @@ class HarnessService:
         ``reason``); production wires the runners ``RunnerService``,
         tests inject a fake.
         """
-        self.sessions = sessions or HarnessSessionRepository
-        self.messages = messages or HarnessMessageRepository
-        self.parts = parts or HarnessPartRepository
+        self.sessions = seams.get("sessions") or HarnessSessionRepository
+        self.messages = seams.get("messages") or HarnessMessageRepository
+        self.parts = seams.get("parts") or HarnessPartRepository
         self.history = ProviderHistoryService(messages=self.messages, parts=self.parts)
-        self.todos = todos or TodoRepository
-        self.permissions = permissions or PermissionService()
-        self.skills = skills or PluginSkillService()
-        self.workspace_admission = workspace_admission or WorkspaceAdmissionService()
-        self.plugin_runtime = plugin_runtime or WorkspacePluginRuntimeService()
-        self._emit = emit
+        self.todos = seams.get("todos") or TodoRepository
+        self.permissions = seams.get("permissions") or PermissionService()
+        self.skills = seams.get("skills") or PluginSkillService()
+        self.workspace_admission = (
+            seams.get("workspace_admission") or WorkspaceAdmissionService()
+        )
+        self.plugin_runtime = (
+            seams.get("plugin_runtime") or WorkspacePluginRuntimeService()
+        )
+        self._emit = seams.get("emit")
         self.conversation_events = ConversationEvents(emit=self.emit_frontend)
         self.conversations = ConversationService(
             sessions=self.sessions,
@@ -140,53 +166,47 @@ class HarnessService:
         self.timeline = RunTimeline(
             messages=self.messages,
             parts=self.parts,
-            run_context=lambda session_id: self.run_registry.get_context(session_id),
+            run_context=self._run_context,
             emit=self.emit_frontend,
-            media=ToolMediaStore(accessor_factory),
+            media=ToolMediaStore(seams.get("accessor_factory")),
         )
-        self.runner_factory = runner_factory
-        self.provider_factory = provider_factory
-        self.accessor_factory = accessor_factory
-        from apps.harness.runs.state import RunRegistry
-
+        self.runner_factory = seams.get("runner_factory")
+        self.provider_factory = seams.get("provider_factory")
+        self.accessor_factory = seams.get("accessor_factory")
         self.run_registry = RunRegistry()
-        from apps.harness.runs.background_tasks import BackgroundTaskSupervisor
-
         self.background = BackgroundTaskSupervisor()
-        self.process_cleanup = process_cleanup
-        self._engine_registry = engine_registry
-        self._engine_connections = engine_connections
-        self._run_service = run_service
-        self._provider_turns = None
+        self.process_cleanup = seams.get("process_cleanup")
+        self._engine_registry = seams.get("engine_registry")
+        self._engine_connections = seams.get("engine_connections")
+        self._run_service = seams.get("run_service")
+        self._provider_turns: ProviderTurnService | None = None
         self.provider_turn_roots: dict[str, dict[str, Any]] = {}
         self.metadata = SessionMetadataService(
             sessions=self.sessions,
             messages=self.messages,
-            provider_factory=provider_factory,
+            provider_factory=self.provider_factory,
             emit=self.emit_frontend,
             conversations_changed=self.conversation_events.emit,
         )
         self.collaborators = HarnessCollaborators(self)
 
-    def engine_registry_for_run(self) -> Any:
+    def _run_context(self, session_id: str) -> dict[str, Any]:
+        return self.run_registry.get_context(session_id)
+
+    def engine_registry_for_run(self) -> EngineRegistry:
         """Return the configured factory or the default native/Claude adapter."""
         if self._engine_registry is None:
-            from apps.harness.engines.service_runtime import default_engine_registry
-
             self._engine_registry = default_engine_registry()
         return self._engine_registry
 
-    def _engine_connection_service(self) -> Any:
+    def _engine_connection_service(self) -> EngineConnectionService:
         if self._engine_connections is None:
-            from apps.harness.engines.connections import EngineConnectionService
-
             self._engine_connections = EngineConnectionService()
         return self._engine_connections
 
-    def run_service_for_engine(self) -> Any:
+    def run_service_for_engine(self) -> HarnessRunService:
+        """Return the configured or default external-run ownership service."""
         if self._run_service is None:
-            from apps.harness.engines.runs import HarnessRunService
-
             self._run_service = HarnessRunService()
         return self._run_service
 
@@ -195,18 +215,16 @@ class HarnessService:
         organization_id: uuid.UUID,
         user_id: int,
         connection_id: uuid.UUID | str | None,
-    ) -> Any:
+    ) -> AuthConfiguration:
         """Resolve owned personal authorization without persisting credentials."""
         return self._engine_connection_service().resolve(
             organization_id, user_id, connection_id
         )
 
     @property
-    def provider_turn_service(self):
+    def provider_turn_service(self) -> ProviderTurnService:
         """Lazily construct and cache the per-answer domain service."""
         if self._provider_turns is None:
-            from apps.harness.provider_turns.service import ProviderTurnService
-
             self._provider_turns = ProviderTurnService()
         return self._provider_turns
 
@@ -256,9 +274,8 @@ class HarnessService:
         if attempt.lease_id is not None:
             if self.accessor_factory is None:
                 raise ConflictError("Previous engine process cleanup is pending")
-            accessor = self.accessor_factory(str(session.workspace_id))
-            if asyncio.iscoroutine(accessor):
-                accessor = await accessor
+            opened = self.accessor_factory(str(session.workspace_id))
+            accessor = await opened if inspect.isawaitable(opened) else opened
         if force or attempt.status == HarnessRunStatus.CLOSING:
             await run_service.prepare_session(session.id, accessor)
             self.reconcile_recovered_run(session.id, attempt.assistant_message_id)
@@ -447,10 +464,7 @@ class HarnessService:
         sessions = await sync_to_async(
             self.sessions.list_busy_computeruse_for_workspace
         )(workspace_id)
-        aborted: list[HarnessSession] = []
-        for session in sessions:
-            aborted.append(await self.abort_run(session.id))
-        return aborted
+        return [await self.abort_run(session.id) for session in sessions]
 
     # -- internals ----------------------------------------------------------
 
@@ -526,8 +540,6 @@ class HarnessService:
             raise asyncio.CancelledError()
         context = self.provider_turn_context(session)
         if context.get("provider_revocation_message"):
-            from apps.harness.provider_turns.service import ProviderAccountRevokedError
-
             raise ProviderAccountRevokedError()
         async with self.run_registry.event_lock(str(session.id)):
             await self.timeline.record(session, assistant, event)
@@ -592,7 +604,7 @@ class HarnessService:
                 return
             await realtime.emit_to_frontend(event, data, workspace_id)
         except Exception:  # pragma: no cover -- forwarding is best-effort
-            log.warning("harness_frontend_emit_failed", event_name=event)
+            log.warning("harness_frontend_emit_failed", event_name=event, exc_info=True)
 
     async def run_subagent_tool(
         self,
