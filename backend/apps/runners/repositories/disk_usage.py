@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from common.generated import realtime_frontend as frontend_events
 
-if TYPE_CHECKING:  # pragma: no cover -- typing only
+if TYPE_CHECKING:
     from apps.runners.models.workspaces import Workspace
 
 

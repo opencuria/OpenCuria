@@ -310,7 +310,13 @@ class CaptureService:
             return "Workspace changed during capture; it stays on its previous version"
         try:
             CredentialSvc().resolve_workspace_credentials(ws)
-        except Exception:  # noqa: BLE001 -- any failure keeps the workspace
+        except Exception as exc:  # noqa: BLE001 -- keeps the workspace; may carry secrets
+            # Resolution errors can quote provider responses: log the type only.
+            logger.warning(
+                "capture_credentials_unresolved",
+                workspace_id=str(ws.id),
+                error_type=type(exc).__name__,
+            )
             return (
                 f"Image saved as v{image.generation}, but workspace credentials "
                 "cannot be resolved; the workspace stays on its previous version"
