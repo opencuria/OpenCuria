@@ -2,12 +2,45 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from common.generated.realtime_frontend import DesktopSummary
 
 if TYPE_CHECKING:
-    from apps.runners.services.session_state import InteractiveSessionState
+    from apps.runners.services.session_state import (
+        DesktopIncarnation,
+        DesktopInfo,
+        InteractiveSessionState,
+    )
+
+
+@dataclass(frozen=True)
+class DesktopObservation:
+    """A heartbeat's desktop report, fenced by runner epoch and generation."""
+
+    #: The runner's desktop state, or None/empty when it saw no desktop.
+    desktop: Mapping[str, object] | None
+    epoch: str
+    generation: int | None
+    #: Whether the runner still tracks a desktop session it could not probe.
+    session_tracked: bool
+
+
+def _supersedes(
+    current: DesktopIncarnation | None,
+    runner_id: str,
+    epoch: str,
+    generation: int,
+) -> bool:
+    """Tell whether an incarnation replaces the remembered one outright."""
+    return (
+        current is None
+        or current[0] != runner_id
+        or current[1] != epoch
+        or generation > current[2]
+    )
 
 
 class SessionStoreService:
@@ -32,12 +65,12 @@ class SessionStoreService:
         """Check if a desktop session is active for a workspace."""
         return workspace_id in self.state.desktops
 
-    def get_desktop_info(self, workspace_id: str) -> dict | None:
+    def get_desktop_info(self, workspace_id: str) -> DesktopInfo | None:
         """Get cached desktop session info if the runner reported one active."""
         return self.state.desktops.get(workspace_id)
 
     @staticmethod
-    def _normalize_desktop_state(desktop_state: dict) -> dict:
+    def _normalize_desktop_state(desktop_state: Mapping[str, object]) -> DesktopInfo:
         """Select the current runner's complete desktop state for the cache."""
         return {
             key: desktop_state[key]
@@ -70,7 +103,7 @@ class SessionStoreService:
     def record_active_desktop(
         self,
         workspace_id: str,
-        desktop_state: dict,
+        desktop_state: Mapping[str, object],
         *,
         runner_id: str,
     ) -> bool:
@@ -138,35 +171,28 @@ class SessionStoreService:
         """Remember the latest desktop incarnation, including stopped tombstones."""
         versions = self.state.desktop_versions
         current = versions.get(workspace_id)
-        if (
-            current is None
-            or current[0] != runner_id
-            or current[1] != epoch
-            or generation > current[2]
-            or (generation == current[2] and not active)
+        if _supersedes(current, runner_id, epoch, generation) or (
+            current is not None and generation == current[2]
         ):
             versions[workspace_id] = (runner_id, epoch, generation, active)
-        elif generation == current[2] and active:
-            versions[workspace_id] = (runner_id, epoch, generation, True)
 
     def sync_desktop_state_from_heartbeat(
         self,
         workspace_id: str,
-        desktop_state: dict | None,
+        observation: DesktopObservation,
         *,
         runner_id: str,
-        desktop_epoch: str,
-        desktop_generation: int,
-        desktop_session_tracked: bool,
     ) -> None:
         """Reconcile cached desktop state from a generation-fenced heartbeat."""
-        if not desktop_state and desktop_session_tracked:
+        desktop_state = observation.desktop
+        if not desktop_state and observation.session_tracked:
             # A failed liveness probe cannot prove that a tracked desktop stopped.
             return
-        if self.desktop_state_is_stale(
+        generation = observation.generation
+        if generation is None or self.desktop_state_is_stale(
             workspace_id,
-            epoch=desktop_epoch,
-            generation=desktop_generation,
+            epoch=observation.epoch,
+            generation=generation,
             runner_id=runner_id,
             active=bool(desktop_state),
         ):
@@ -174,8 +200,8 @@ class SessionStoreService:
         if not desktop_state:
             self.remember_desktop_state(
                 workspace_id,
-                epoch=desktop_epoch,
-                generation=desktop_generation,
+                epoch=observation.epoch,
+                generation=generation,
                 runner_id=runner_id,
                 active=False,
             )

@@ -280,7 +280,7 @@ async def _runner_heartbeat(
         return
     credential_sync_ids = await sync_to_async(
         service.heartbeat_reconciler.handle_heartbeat
-    )(runner=runner, workspaces=[dict(item) for item in data["workspaces"]])
+    )(runner=runner, workspaces=data["workspaces"])
     # Async verify pass for heartbeat-vanished process rows: the sync
     # heartbeat only stashes candidates (no RPCs allowed there); this
     # resolves them against the runner: live rows reattach as RUNNING,

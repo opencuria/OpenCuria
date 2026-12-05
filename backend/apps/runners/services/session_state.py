@@ -1,6 +1,14 @@
 """Instance-owned routing state shared by desktop/session collaborators."""
 
 from dataclasses import dataclass, field
+from typing import TypeAlias
+
+from common.generated.realtime_runner import JsonObject
+
+#: The runner's normalized desktop state (port, guest IP, holders, fence).
+DesktopInfo: TypeAlias = JsonObject
+#: Runner id, epoch, generation and whether that desktop incarnation is active.
+DesktopIncarnation: TypeAlias = tuple[str, str, int, bool]
 
 
 @dataclass
@@ -32,9 +40,9 @@ class InteractiveSessionState:
 
     terminals: dict[str, TerminalRoute] = field(default_factory=dict)
     terminal_starts: dict[str, TerminalStart] = field(default_factory=dict)
-    desktops: dict[str, dict] = field(default_factory=dict)
+    desktops: dict[str, DesktopInfo] = field(default_factory=dict[str, DesktopInfo])
     desktop_runners: dict[str, str] = field(default_factory=dict)
-    desktop_versions: dict[str, tuple[str, str, int, bool]] = field(
-        default_factory=dict
+    desktop_versions: dict[str, DesktopIncarnation] = field(
+        default_factory=dict[str, DesktopIncarnation]
     )
     runner_epochs: dict[str, str] = field(default_factory=dict)
