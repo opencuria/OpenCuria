@@ -16,6 +16,7 @@ from django.utils import timezone
 from apps.runners.enums import ProcessStatus, TaskType
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
 from apps.runners.models.workspaces import Task, WorkspaceProcess
+from apps.runners.services.domains.process_manager import ProcessLaunch
 from apps.runners.services.domains.process_rpc import ProcessRpc
 from apps.runners.services.infra.rpc_registry import (
     PendingProcessRequest,
@@ -106,7 +107,9 @@ async def test_start_persists_the_runner_pid_and_announces_it(
     )
 
     process = await service.process_manager.start_process(
-        workspace.id, "sleep 60", workdir="/workspace", env={}, name="s", user=user
+        workspace.id,
+        ProcessLaunch(command="sleep 60", name="s", workdir="/workspace", env={}),
+        user=user,
     )
 
     assert (process.pid, process.status) == (4242, ProcessStatus.RUNNING)
@@ -125,7 +128,9 @@ async def test_never_started_definitions_keep_their_row_and_first_log(
 
     if action == "start":
         started = await service.process_manager.start_process(
-            workspace.id, "python -m new", workdir="/srv", name="configured", user=user
+            workspace.id,
+            ProcessLaunch(command="python -m new", name="configured", workdir="/srv"),
+            user=user,
         )
     else:
         started = await service.process_manager.restart_process(
@@ -162,7 +167,9 @@ async def test_a_concurrent_create_restarts_the_winner_at_run_one(
         patch.object(service.processes, "create", side_effect=IntegrityError),
     ):
         started = await service.process_manager.start_process(
-            workspace.id, "python -m winner", name="race-winner", user=user
+            workspace.id,
+            ProcessLaunch(command="python -m winner", name="race-winner"),
+            user=user,
         )
 
     assert (started.id, started.run_count) == (winner.id, 1)
@@ -212,7 +219,7 @@ async def test_runner_start_error_marks_the_row_failed(service, workspace, user)
 
     with pytest.raises(ConflictError):
         await service.process_manager.start_process(
-            workspace.id, "sleep 60", name="sleeper", user=user
+            workspace.id, ProcessLaunch(command="sleep 60", name="sleeper"), user=user
         )
 
     failed = WorkspaceProcess.objects.get()
@@ -231,7 +238,7 @@ async def test_start_ignores_replies_of_a_foreign_runner(service, workspace, use
 
     with pytest.raises(ConflictError):
         await service.process_manager.start_process(
-            workspace.id, "sleep 60", name="sleeper", user=user
+            workspace.id, ProcessLaunch(command="sleep 60", name="sleeper"), user=user
         )
 
 
@@ -257,7 +264,7 @@ async def test_start_requires_a_running_workspace_on_an_online_runner(
 
     with pytest.raises(error):
         await service.process_manager.start_process(
-            workspace_id, "sleep 60", name="sleeper", user=user
+            workspace_id, ProcessLaunch(command="sleep 60", name="sleeper"), user=user
         )
 
 

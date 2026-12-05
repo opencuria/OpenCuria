@@ -14,6 +14,7 @@ from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
 from apps.runners.realtime import desktop_proxy, desktop_stream
 from apps.runners.services.composition import RunnerRepositories, RunnerService
 from apps.runners.services.desktop_tickets import issue_desktop_cookie
+from apps.runners.services.domains.process_manager import ProcessLaunch
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceStatus
 
@@ -125,14 +126,14 @@ async def test_capture_blocks_live_processes(interaction_service, method):
     )
     service.process_manager._resolve_process = AsyncMock(return_value=process)
     service.process_rpc.call = AsyncMock()
-    args = (
-        (workspace.id,)
-        if method == "list_processes"
-        else (workspace.id, "echo danger" if method == "start_process" else process.id)
+    target = (
+        ProcessLaunch(command="echo danger", name="test")
+        if method == "start_process"
+        else process.id
     )
-    kwargs = {"name": "test"} if method == "start_process" else {}
+    args = (workspace.id,) if method == "list_processes" else (workspace.id, target)
     with pytest.raises(ConflictError):
-        await getattr(service.process_manager, method)(*args, **kwargs)
+        await getattr(service.process_manager, method)(*args)
     service.process_rpc.call.assert_not_awaited()
     service.runner_transport.emit_to_runner.assert_not_awaited()
 

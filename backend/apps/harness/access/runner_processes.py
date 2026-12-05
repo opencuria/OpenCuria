@@ -7,6 +7,7 @@ from typing import Any
 
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
 from apps.runners.services.composition import get_runner_service
+from apps.runners.services.domains.process_manager import ProcessLaunch
 from common.exceptions import ConflictError
 
 from .base import (
@@ -78,12 +79,14 @@ class RunnerProcessControl:
         try:
             process = await service.process_manager.start_process(
                 self._workspace_uuid(),
-                command.strip(),
-                workdir=safe_workdir,
-                env=dict(env or {}),
-                name=name or "",
-                session_id=session_id,
-                kind=kind,
+                ProcessLaunch(
+                    command=command.strip(),
+                    name=name or "",
+                    workdir=safe_workdir,
+                    env=dict(env or {}),
+                    kind=kind,
+                    session_id=session_id,
+                ),
             )
         except (
             RunnerOfflineError,

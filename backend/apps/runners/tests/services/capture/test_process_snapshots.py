@@ -12,6 +12,7 @@ from apps.runners.models.workspaces import CaptureRequest, Workspace, WorkspaceP
 from apps.runners.repositories.lifecycle import TaskRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.composition import RunnerService
+from apps.runners.services.domains.process_manager import ProcessLaunch
 from apps.runners.services.domains.workspace_provisioning import (
     Attachments,
     WorkspaceRequest,
@@ -171,7 +172,9 @@ async def test_process_changes_after_a_stale_preflight_lose_to_capture(
             await service.process_manager.delete_process(workspace.id, process.id)
         else:
             await service.process_manager.start_process(
-                workspace.id, "python -m server --v2", name="api", user=user
+                workspace.id,
+                ProcessLaunch(command="python -m server --v2", name="api"),
+                user=user,
             )
 
     image = ImageInstance.objects.get(origin_workspace=workspace)

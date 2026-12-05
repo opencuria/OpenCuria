@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 import structlog
 from asgiref.sync import sync_to_async
+from django.db import IntegrityError
 
 from apps.runners.enums import ProcessStatus
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
@@ -20,12 +23,41 @@ from .process_rpc import ProcessRpc, process_log_paths
 from .process_state import ProcessStateService
 
 if TYPE_CHECKING:
+    from apps.accounts.models import User
     from apps.runners.models.runners import Runner
-    from apps.runners.models.workspaces import WorkspaceProcess
+    from apps.runners.models.workspaces import Workspace, WorkspaceProcess
     from apps.runners.services.infra.context import RunnerInfra
     from apps.runners.services.ports import RunnerRepositories
 
 logger = structlog.get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class ProcessLaunch:
+    """A background process to start, or to restart under its name."""
+
+    command: str
+    #: The identity of the process within its workspace (kind scope).
+    name: str
+    workdir: str = "/workspace"
+    env: Mapping[str, str] = field(default_factory=dict[str, str])
+    #: ``persistent`` (default) or session-scoped ``temp``.
+    kind: str | None = None
+    session_id: uuid.UUID | str | None = None
+
+
+@dataclass(frozen=True)
+class _ProcessRun:
+    """A validated launch and the row and run number it uses."""
+
+    name: str
+    command: str
+    workdir: str
+    env: dict[str, str]
+    kind: str
+    session_id: uuid.UUID | None
+    process_id: uuid.UUID = field(default_factory=uuid.uuid4)
+    run_count: int = 1
 
 
 class ProcessManagerService:
@@ -115,14 +147,9 @@ class ProcessManagerService:
     async def start_process(
         self,
         workspace_id: uuid.UUID,
-        command: str,
+        launch: ProcessLaunch,
         *,
-        workdir: str = "/workspace",
-        env: dict[str, str] | None = None,
-        name: str,
-        user=None,
-        session_id: uuid.UUID | str | None = None,
-        kind: str | None = None,
+        user: User | None = None,
     ) -> WorkspaceProcess:
         """Start a detached background process in a workspace (upsert by name).
 
@@ -153,140 +180,120 @@ class ProcessManagerService:
         if workspace is None:
             raise WorkspaceNotFoundError(str(workspace_id))
         runner = self.ownership.ensure_process_dispatchable(workspace)
-
-        cleaned_name = self._clean_process_name(name)
-        cleaned_command = (command or "").strip()
-        if not cleaned_command:
-            raise ValueError("command must not be empty")
-        safe_workdir = (workdir or "/workspace").strip() or "/workspace"
-        parsed_kind = self._coerce_process_kind(kind)
-        parsed_session = self._coerce_session_id(session_id)
-        if parsed_kind == "temp" and parsed_session is None:
-            raise ValueError("session_id is required for temporary processes")
-
-        if parsed_kind == "temp":
-            existing = await sync_to_async(self.processes.get_temp_by_name)(
-                workspace_id, cleaned_name, parsed_session
-            )
-        else:
-            existing = await sync_to_async(self.processes.get_by_name)(
-                workspace_id, cleaned_name
-            )
+        run = self._validated_run(launch)
+        existing = await self._named_row(workspace_id, run)
         if existing is not None and existing.status == ProcessStatus.RUNNING:
             await self.state.stop_running(workspace, existing)
-
-        process_id: uuid.UUID
-        run_count: int
         if existing is not None:
-            process_id = existing.id
-            run_count = max(existing.run_count or 0, 0) + 1
-            await sync_to_async(self.processes.update_for_restart)(
-                process_id,
-                command=cleaned_command,
-                workdir=safe_workdir,
-                log_path="",
-                run_count=run_count,
-                created_by=user,
-                session_id=parsed_session,
-            )
+            run = await self._restart_row(existing, run, user)
         else:
-            process_id = generate_uuid()
-            run_count = 1
-            try:
-                await sync_to_async(self.processes.create)(
-                    process_id=process_id,
-                    workspace=workspace,
-                    command=cleaned_command,
-                    workdir=safe_workdir,
-                    name=cleaned_name,
-                    created_by=user,
-                    session_id=parsed_session,
-                    run_count=run_count,
-                    kind=parsed_kind,
-                )
-            except Exception as exc:
-                from django.db import IntegrityError
+            run = await self._create_row(workspace, run, user)
 
-                if not isinstance(exc, IntegrityError):
-                    raise
-                # Race: a concurrent start won the unique name slot —
-                # retry once as a restart of the winner (same kind scope).
-                if parsed_kind == "temp":
-                    winner = await sync_to_async(self.processes.get_temp_by_name)(
-                        workspace_id, cleaned_name, parsed_session
-                    )
-                else:
-                    winner = await sync_to_async(self.processes.get_by_name)(
-                        workspace_id, cleaned_name
-                    )
-                if winner is None:
-                    raise
-                existing = winner
-                process_id = winner.id
-                if winner.status == ProcessStatus.RUNNING:
-                    await self.state.stop_running(workspace, winner)
-                    winner = (
-                        await sync_to_async(self.processes.get_by_id)(winner.id)
-                        or winner
-                    )
-                    existing = winner
-                run_count = max(winner.run_count or 0, 0) + 1
-                await sync_to_async(self.processes.update_for_restart)(
-                    process_id,
-                    command=cleaned_command,
-                    workdir=safe_workdir,
-                    log_path="",
-                    run_count=run_count,
-                    created_by=user,
-                    session_id=parsed_session,
-                )
-
-        refreshed, log_path = await self._launch_run(
-            workspace_id=workspace_id,
-            runner=runner,
-            process_id=process_id,
-            run_count=run_count,
-            command=cleaned_command,
-            workdir=safe_workdir,
-            name=cleaned_name,
-            env=dict(env or {}),
-        )
+        refreshed, log_path = await self._launch_run(workspace_id, runner, run)
         if refreshed is None:
-            raise ConflictError(f"Process record {process_id} vanished after start")
+            raise ConflictError(f"Process record {run.process_id} vanished after start")
         self.frontend_bus.push_process_status(
             workspace_id=str(workspace_id),
-            process_id=str(process_id),
+            process_id=str(run.process_id),
             status=ProcessStatus.RUNNING,
             pid=refreshed.pid,
             log_path=log_path,
-            run_count=run_count,
+            run_count=run.run_count,
         )
         logger.info(
             "Started background process %s in workspace %s (pid=%s, run=%s)",
-            process_id,
+            run.process_id,
             workspace_id,
             refreshed.pid,
-            run_count,
+            run.run_count,
         )
         return refreshed
 
+    def _validated_run(self, launch: ProcessLaunch) -> _ProcessRun:
+        """Clean and check a launch request before anything is stored."""
+        name = self._clean_process_name(launch.name)
+        command = (launch.command or "").strip()
+        if not command:
+            raise ValueError("command must not be empty")
+        kind = self._coerce_process_kind(launch.kind)
+        session = self._coerce_session_id(launch.session_id)
+        if kind == "temp" and session is None:
+            raise ValueError("session_id is required for temporary processes")
+        return _ProcessRun(
+            name=name,
+            command=command,
+            workdir=(launch.workdir or "/workspace").strip() or "/workspace",
+            env=dict(launch.env),
+            kind=kind,
+            session_id=session,
+        )
+
+    async def _named_row(
+        self, workspace_id: uuid.UUID, run: _ProcessRun
+    ) -> WorkspaceProcess | None:
+        """Return the row holding the run's name in its kind scope, if any."""
+        if run.kind == "temp" and run.session_id is not None:
+            return await sync_to_async(self.processes.get_temp_by_name)(
+                workspace_id, run.name, run.session_id
+            )
+        return await sync_to_async(self.processes.get_by_name)(workspace_id, run.name)
+
+    async def _restart_row(
+        self, row: WorkspaceProcess, run: _ProcessRun, user: User | None
+    ) -> _ProcessRun:
+        """Reuse a named row for the next run with the new command."""
+        run = replace(run, process_id=row.id, run_count=max(row.run_count or 0, 0) + 1)
+        await sync_to_async(self.processes.update_for_restart)(
+            run.process_id,
+            command=run.command,
+            workdir=run.workdir,
+            log_path="",
+            run_count=run.run_count,
+            created_by=user,
+            session_id=run.session_id,
+        )
+        return run
+
+    async def _create_row(
+        self, workspace: Workspace, run: _ProcessRun, user: User | None
+    ) -> _ProcessRun:
+        """Create the row of a new name, or take over a concurrent winner."""
+        run = replace(run, process_id=generate_uuid(), run_count=1)
+        try:
+            await sync_to_async(self.processes.create)(
+                process_id=run.process_id,
+                workspace=workspace,
+                command=run.command,
+                workdir=run.workdir,
+                name=run.name,
+                created_by=user,
+                session_id=run.session_id,
+                run_count=run.run_count,
+                kind=run.kind,
+            )
+        except IntegrityError:
+            # Race: a concurrent start won the unique name slot — retry once
+            # as a restart of the winner (same kind scope).
+            winner = await self._named_row(workspace.id, run)
+            if winner is None:
+                raise
+            if winner.status == ProcessStatus.RUNNING:
+                await self.state.stop_running(workspace, winner)
+                winner = (
+                    await sync_to_async(self.processes.get_by_id)(winner.id) or winner
+                )
+            return await self._restart_row(winner, run, user)
+        return run
+
     async def _launch_run(
-        self,
-        *,
-        workspace_id: uuid.UUID,
-        runner: Runner,
-        process_id: uuid.UUID,
-        run_count: int,
-        command: str,
-        workdir: str,
-        name: str,
-        env: dict[str, str],
+        self, workspace_id: uuid.UUID, runner: Runner, run: _ProcessRun
     ) -> tuple[WorkspaceProcess | None, str]:
         """Start one run on the runner and store its pid and log path.
 
         Returns the reloaded row and the log path. A refused or unanswered
         start marks the run FAILED and raises.
         """
+        process_id, run_count = run.process_id, run.run_count
         log_path_abs, exit_path_abs = process_log_paths(process_id, run_count)
         request_id = uuid.uuid4().hex
         try:
@@ -297,10 +304,10 @@ class ProcessManagerService:
                     "request_id": request_id,
                     "workspace_id": str(workspace_id),
                     "process_id": str(process_id),
-                    "command": command,
-                    "workdir": workdir,
-                    "env": env,
-                    "name": name,
+                    "command": run.command,
+                    "workdir": run.workdir,
+                    "env": run.env,
+                    "name": run.name,
                     "log_path": log_path_abs,
                     "exit_path": exit_path_abs,
                     "run_count": run_count,
@@ -345,7 +352,7 @@ class ProcessManagerService:
         workspace_id: uuid.UUID,
         id_or_name: uuid.UUID | str,
         *,
-        user=None,
+        user: User | None = None,
         session_id: uuid.UUID | str | None = None,
     ) -> WorkspaceProcess:
         """Restart a named process on the same row (stable id, new log).
@@ -362,9 +369,10 @@ class ProcessManagerService:
         stored = await self._resolve_process(
             workspace_id, id_or_name, session_id=parsed_session
         )
-        if str(getattr(stored, "kind", "") or "") == "temp":
-            if parsed_session is None or stored.session_id != parsed_session:
-                raise WorkspaceNotFoundError(str(id_or_name))
+        if stored.kind == "temp" and (
+            parsed_session is None or stored.session_id != parsed_session
+        ):
+            raise WorkspaceNotFoundError(str(id_or_name))
         workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
         if workspace is None:
             raise WorkspaceNotFoundError(str(workspace_id))
@@ -377,30 +385,21 @@ class ProcessManagerService:
                 await sync_to_async(self.processes.get_by_id)(current.id) or current
             )
 
-        run_count = max(current.run_count or 0, 0) + 1
-        process_id = current.id
-        command = current.command
-        workdir = current.workdir
-        runner = workspace.runner
-        await sync_to_async(self.processes.update_for_restart)(
-            process_id,
-            command=command,
-            workdir=workdir,
-            log_path="",
-            run_count=run_count,
-            created_by=user,
-            session_id=parsed_session,
+        run = await self._restart_row(
+            current,
+            _ProcessRun(
+                name=current.name,
+                command=current.command,
+                workdir=current.workdir,
+                env={},
+                kind=current.kind,
+                session_id=parsed_session,
+            ),
+            user,
         )
-
+        run_count, process_id = run.run_count, run.process_id
         refreshed, log_path = await self._launch_run(
-            workspace_id=workspace_id,
-            runner=runner,
-            process_id=process_id,
-            run_count=run_count,
-            command=command,
-            workdir=workdir,
-            name=current.name,
-            env={},
+            workspace_id, workspace.runner, run
         )
         process = refreshed or current
         self.frontend_bus.push_process_status(
