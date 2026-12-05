@@ -177,7 +177,7 @@ class LocalFileRuntime(FakeRuntime):
         return process.returncode, (stdout + stderr).decode()
 
 
-class LocalShellRuntime:
+class LocalShellRuntime(FakeRuntime):
     """Execute the runtime command contract using real local subprocesses."""
 
     def __init__(self, workdir: str) -> None:
@@ -185,6 +185,7 @@ class LocalShellRuntime:
         self.delay_s = 0.0
         self.calls = 0
 
+    @override
     async def exec_command_wait(
         self,
         instance_id: str,

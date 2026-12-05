@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import shutil
-import subprocess
 import tempfile
 import time
 import unittest
@@ -15,10 +14,12 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from typing_extensions import override
 
 from src.config import RunnerSettings
 from src.interfaces.websocket.interface import WebSocketInterface
 from src.models import WorkspaceInfo
+from src.runtime.base import GuestCommand, RuntimeStatus
 from src.service import WorkspaceService
 from src.services.sessions.background.guest import (
     BACKGROUND_PROCESS_DIR,
@@ -27,14 +28,16 @@ from src.services.sessions.background.guest import (
 from src.services.sessions.background.manager import BackgroundProcessManager
 from src.services.workspace_targets import WorkspaceTargets
 from tests.support.interface import make_interface
+from tests.support.local_runtime import run_guest_command_sync
+from tests.support.runtime import FakeRuntime
 
 
-class FakeRuntime:
+class BackgroundRuntime(FakeRuntime):
     """Fake runtime simulating detached processes without a VM."""
 
     def __init__(self) -> None:
-        self.exec_command_wait = AsyncMock(side_effect=self._dispatch)
-        self.calls: list[tuple[tuple, dict]] = []
+        self.commands = AsyncMock(side_effect=self._dispatch)
+        self.calls: list[GuestCommand] = []
         self.killed: list[str] = []
         self.alive: dict[int, bool] = {}
         self.exit_codes: dict[str, int | None] = {}
@@ -42,63 +45,82 @@ class FakeRuntime:
         self.last_start_shell = ""
         self.ignore_term = False
 
+    @override
+    async def _run_command(
+        self, instance_id: str, command: GuestCommand
+    ) -> tuple[int, str]:
+        return await self.commands(instance_id, command)
+
     async def _dispatch(
-        self, instance_id, command=None, workdir=None, env=None, *, max_output: int
-    ):
-        self.calls.append(((instance_id, command, workdir), {"env": env}))
-        argv = list(command or [])
+        self, instance_id: str, command: GuestCommand
+    ) -> tuple[int, str]:
+        self.calls.append(command)
+        argv = command.argv
         shell = argv[-1] if argv else ""
-        # Start wrapper: contains setsid + echo $!
+        # The start wrapper embeds the user's command, so it is matched first.
+        starts = "setsid bash -c" in shell and "echo $!" in shell
+        if starts or shell.startswith("kill -0 "):
+            return self._shell(shell)
+        if argv[:1] == ["cat"]:
+            return self._exit_file(argv[1])
+        if "kill -KILL" in shell or "kill -TERM" in shell:
+            return self._signal(shell)
+        return (0, "")
+
+    def _shell(self, shell: str) -> tuple[int, str]:
+        """Answer the start wrapper (setsid + echo $!) and liveness probes."""
         if "setsid bash -c" in shell and "echo $!" in shell:
             self.last_start_shell = shell
             pid = self.next_pid
             self.next_pid += 1
             self.alive[pid] = True
             return (0, f"{pid}\n")
-        # liveness probe: kill -0 <pid>
         if shell.startswith("kill -0 "):
             pid = int(shell.split()[2])
             return (0, "") if self.alive.get(pid, False) else (1, "")
-        # exit file read: cat <exitfile>
-        if argv[:1] == ["cat"]:
-            exit_path = argv[1]
-            pid_key = exit_path.split("/")[-1].replace(".exit", "")
-            code = self.exit_codes.get(pid_key)
-            if code is None:
-                return (1, "No such file")
-            return (0, f"{code}\n")
-        # kill signals: TERM is graceful (fake keeps process alive so the
-        # service escalates), KILL always terminates.
-        if "kill -KILL" in shell:
-            self.killed.append(shell)
+        return (0, "")
+
+    def _exit_file(self, exit_path: str) -> tuple[int, str]:
+        """Answer ``cat <exitfile>`` from the recorded exit codes."""
+        code = self.exit_codes.get(exit_path.split("/")[-1].replace(".exit", ""))
+        if code is None:
+            return (1, "No such file")
+        return (0, f"{code}\n")
+
+    def _signal(self, shell: str) -> tuple[int, str]:
+        """TERM is graceful (ignored when asked, so the service escalates)."""
+        self.killed.append(shell)
+        if "kill -KILL" in shell or not self.ignore_term:
             for pid in list(self.alive):
                 if str(pid) in shell:
                     self.alive[pid] = False
-            return (0, "")
-        if "kill -TERM" in shell:
-            self.killed.append(shell)
-            if not self.ignore_term:
-                for pid in list(self.alive):
-                    if str(pid) in shell:
-                        self.alive[pid] = False
-            return (0, "")
         return (0, "")
 
-    async def get_workspace_status(self, instance_id):
-        from types import SimpleNamespace
+    @override
+    async def get_workspace_status(self, instance_id: str) -> RuntimeStatus:
+        return RuntimeStatus(instance_id=instance_id, status="running")
 
-        return SimpleNamespace(status="running")
-
-    # Unused abstract surface for service tests.
+    @override
     async def remove_workspace(self, instance_id: str) -> None:
         return None
 
+    @override
     async def stop_workspace(self, instance_id: str) -> None:
         return None
 
 
-def _service_with_workspace(runtime=None):
-    runtime = runtime or FakeRuntime()
+def _last_emit(interface: WebSocketInterface) -> tuple[Any, ...]:
+    """Return the arguments of the last emit of the client's emit mock."""
+    emit = interface._sio.emit
+    assert isinstance(emit, AsyncMock)
+    assert emit.await_args is not None
+    return emit.await_args.args
+
+
+def _service_with_workspace(
+    runtime: BackgroundRuntime | None = None,
+) -> tuple[WorkspaceService, BackgroundRuntime, uuid.UUID]:
+    runtime = runtime or BackgroundRuntime()
     state_dir = tempfile.mkdtemp()
     service = WorkspaceService(
         runtime=runtime,
@@ -123,13 +145,13 @@ async def _start_process(
 ) -> dict[str, Any]:
     """Supply the same explicit paths as the backend's process RPC."""
     launch = BackgroundLaunch(
-        **{
-            "process_id": process_id,
-            "command": command,
-            "log_path": f"{BACKGROUND_PROCESS_DIR}/{process_id}.log",
-            "exit_path": f"{BACKGROUND_PROCESS_DIR}/{process_id}.exit",
-            **kwargs,
-        }
+        process_id=process_id,
+        command=command,
+        log_path=kwargs.pop("log_path", f"{BACKGROUND_PROCESS_DIR}/{process_id}.log"),
+        exit_path=kwargs.pop(
+            "exit_path", f"{BACKGROUND_PROCESS_DIR}/{process_id}.exit"
+        ),
+        **kwargs,
     )
     return await service.background.start_background_process(workspace_id, launch)
 
@@ -195,12 +217,7 @@ class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
                 shell = BackgroundProcessManager._build_background_start_shell(
                     'exit "$RESULT"', log_path, exit_path, {"RESULT": "3"}
                 )
-            result = subprocess.run(
-                ["bash", "-lc", shell],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
+            result = run_guest_command_sync(["bash", "-lc", shell], timeout=10)
             assert result.returncode == 0, result.stderr
             deadline = time.time() + 5.0
             content = ""
@@ -243,13 +260,13 @@ class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
         service, runtime, ws_id = _service_with_workspace()
         await _start_process(service, ws_id, "p-stopped", "sleep 5")
         service.registry._cache[ws_id].status = "exited"
-        runtime.exec_command_wait.reset_mock()
+        runtime.commands.reset_mock()
 
         payload = await service.registry.get_workspace_heartbeat_statuses()
 
         entry = next(item for item in payload if item["workspace_id"] == str(ws_id))
         assert entry["processes"] == []
-        runtime.exec_command_wait.assert_not_awaited()
+        runtime.commands.assert_not_awaited()
 
     async def test_heartbeat_includes_processes(self) -> None:
         service, _runtime, ws_id = _service_with_workspace()
@@ -313,7 +330,7 @@ class BackgroundWebsocketTests(unittest.IsolatedAsyncioTestCase):
                 "run_count": 2,
             }
         )
-        event, payload = interface._sio.emit.await_args.args
+        event, payload = _last_emit(interface)
         assert event == "harness:process_start_result"
         assert payload["process_id"] == "proc-ws"
         assert payload["status"] == "running"
@@ -326,7 +343,7 @@ class BackgroundWebsocketTests(unittest.IsolatedAsyncioTestCase):
         await handlers["harness:process_list"](
             {"workspace_id": str(ws_id), "request_id": "r2"}
         )
-        event, payload = interface._sio.emit.await_args.args
+        event, payload = _last_emit(interface)
         assert event == "harness:process_list_result"
         assert len(payload["processes"]) == 1
 
@@ -337,7 +354,7 @@ class BackgroundWebsocketTests(unittest.IsolatedAsyncioTestCase):
                 "process_id": "proc-ws",
             }
         )
-        event, payload = interface._sio.emit.await_args.args
+        event, payload = _last_emit(interface)
         assert event == "harness:process_get_result"
         assert payload["process"]["status"] == "running"
 
@@ -348,7 +365,7 @@ class BackgroundWebsocketTests(unittest.IsolatedAsyncioTestCase):
                 "process_id": "proc-ws",
             }
         )
-        event, payload = interface._sio.emit.await_args.args
+        event, payload = _last_emit(interface)
         assert event == "harness:process_stop_result"
         assert payload["stopped"]
 
@@ -367,7 +384,7 @@ class BackgroundWebsocketTests(unittest.IsolatedAsyncioTestCase):
                 "workdir": "/workspace",
             }
         )
-        event, payload = interface._sio.emit.await_args.args
+        event, payload = _last_emit(interface)
         assert event == "harness:process_start_result"
         assert "error" in payload
 
@@ -382,7 +399,7 @@ class BackgroundWebsocketTests(unittest.IsolatedAsyncioTestCase):
                 "process_id": "missing",
             }
         )
-        event, payload = interface._sio.emit.await_args.args
+        event, payload = _last_emit(interface)
         assert event == "harness:process_get_result"
         assert "error" in payload
 
@@ -520,7 +537,7 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
                 ],
             }
         )
-        event, payload = interface._sio.emit.await_args.args
+        event, payload = _last_emit(interface)
         assert event == "harness:process_verify_result"
         assert payload["request_id"] == "rv1"
         assert payload["processes"][0]["status"] == "running"
@@ -532,7 +549,7 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
         await handlers["harness:process_verify"](
             {"workspace_id": "not-a-uuid", "request_id": "rv-bad", "expected": []}
         )
-        event, payload = interface._sio.emit.await_args.args
+        event, payload = _last_emit(interface)
         assert event == "harness:process_verify_result"
         assert payload["processes"] == []
         assert "error" in payload
@@ -655,11 +672,11 @@ async def test_invalid_paths_never_start_or_reattach(
     await interface._sio.handlers["/"]["harness:process_start"](
         {**candidate, "workspace_id": str(workspace_id), "command": "sleep 60"}
     )
-    assert "error" in interface._sio.emit.await_args.args[1]
+    assert "error" in _last_emit(interface)[1]
     result = await service.background.verify_and_reattach_background_processes(
         workspace_id, [candidate]
     )
     assert result[0]["status"] == "unknown"
     assert "error" in result[0]
-    runtime.exec_command_wait.assert_not_awaited()
+    runtime.commands.assert_not_awaited()
     assert not service.background._background_processes

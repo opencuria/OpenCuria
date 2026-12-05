@@ -37,7 +37,7 @@ def _fixture(
 ) -> tuple[WorkspaceService, LocalShellRuntime, uuid.UUID, list[BackgroundProcess]]:
     runtime = LocalShellRuntime(str(tmp_path))
     service = WorkspaceService(
-        runtime, RunnerSettings(state_dir=str(tmp_path), _env_file=None)
+        runtime, RunnerSettings.model_validate({"state_dir": str(tmp_path)})
     )
     workspace_id = uuid.uuid4()
     service.registry._cache[workspace_id] = WorkspaceInfo(
@@ -76,10 +76,10 @@ async def test_mixed_list_matches_single_status_and_preserves_metadata(
         (3, "-9"),
         (4, "invalid"),
     ):
-        Path(entries[index].exit_path).write_text(value)
+        await asyncio.to_thread(Path(entries[index].exit_path).write_text, value)
     # The filename is passed as argv to cat, never interpolated into a shell.
     entries[2].exit_path = str(tmp_path / "'; touch injected; '.exit")
-    Path(entries[2].exit_path).write_text("0")
+    await asyncio.to_thread(Path(entries[2].exit_path).write_text, "0")
 
     listed = await service.background.list_background_processes(workspace_id)
 
@@ -134,7 +134,8 @@ async def test_invalid_probe_never_confuses_unknown_with_exited(
 ) -> None:
     service, runtime, workspace_id, entries = _fixture(tmp_path, [processes[0]] * 2)
     for entry in entries:
-        Path(entry.exit_path).write_text("0")  # Stale evidence must stay unread.
+        # Stale evidence must stay unread.
+        await asyncio.to_thread(Path(entry.exit_path).write_text, "0")
     runtime.exec_command_wait = AsyncMock(return_value=reply)
 
     with pytest.raises(RuntimeError, match="Invalid background liveness response"):
@@ -155,13 +156,18 @@ async def test_heartbeat_isolates_failed_batch_and_exit_read(
     calls = 0
 
     async def fail_some(
-        instance_id: str, command: list[str], **kwargs: Any
+        instance_id: str,
+        command: list[str],
+        workdir: str | None = None,
+        env: dict[str, str] | None = None,
+        *,
+        max_output: int,
     ) -> tuple[int, str]:
         nonlocal calls
         calls += 1
         if calls == 1 or command == ["cat", entries[100].exit_path]:
             raise OSError("transport interrupted")
-        return await execute(instance_id, command, **kwargs)
+        return await execute(instance_id, command, workdir, env, max_output=max_output)
 
     runtime.exec_command_wait = fail_some
     heartbeat = (await service.registry.get_workspace_heartbeat_statuses())[0]
