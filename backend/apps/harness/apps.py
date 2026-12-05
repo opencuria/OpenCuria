@@ -13,11 +13,11 @@ class HarnessConfig(AppConfig):
 
     def ready(self) -> None:
         """Register deletion signals and the runner-service gateway."""
+        from apps.harness import signals
+        from apps.harness.runner_gateway import RunnerHarnessGateway
         from apps.runners.services.infra.harness_gateway import (
             register_harness_gateway,
         )
 
-        from . import signals  # noqa: F401 -- registers the receivers
-        from .runner_gateway import RunnerHarnessGateway
-
+        signals.connect()
         register_harness_gateway(RunnerHarnessGateway())
