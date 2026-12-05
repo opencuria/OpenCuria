@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, TypedDict
 
 import structlog
@@ -21,6 +22,8 @@ from apps.runners.repositories.lifecycle import NewTask
 from apps.runners.services.desktop_tickets import issue_desktop_ticket
 from common.exceptions import ConflictError
 from common.generated import realtime_runner as runner_events
+from common.generated.realtime_runner import JsonObject
+from common.utils import generate_uuid
 from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
@@ -28,6 +31,7 @@ if TYPE_CHECKING:
     from apps.runners.models.workspaces import Task, Workspace
     from apps.runners.services.infra.context import RunnerInfra
     from apps.runners.services.ports import RunnerRepositories
+    from apps.runners.services.session_state import DesktopInfo
 
     from .workspace_access import WorkspaceAccessService
 
@@ -40,6 +44,57 @@ class ViewerIdentity(TypedDict):
     lease_id: str
     owner_id: str
     kind: Literal["viewer"]
+
+
+class DesktopProxyTarget(TypedDict):
+    """The connected runner serving a workspace's active desktop."""
+
+    runner_id: str
+    runner_sid: str
+    desktop_info: DesktopInfo
+    guest_os: str
+
+
+@dataclass(frozen=True)
+class _ViewerRequest:
+    """A viewer's request to start or stop the desktop at an intent revision."""
+
+    workspace_id: uuid.UUID
+    user: User
+    organization_id: uuid.UUID
+    viewer_client_id: uuid.UUID
+    intent_revision: int
+
+
+@dataclass(frozen=True)
+class _ViewerIntent:
+    """An authorized viewer lease bound to the runner's desktop epoch."""
+
+    workspace: Workspace
+    identity: ViewerIdentity
+    revision: int
+    epoch: str
+
+    def payload(self, task: Task) -> runner_events.DesktopViewerTask:
+        """Return the desktop task payload of this lease."""
+        return {
+            "task_id": str(task.id),
+            "workspace_id": str(self.workspace.id),
+            **self.identity,
+            "revision": self.revision,
+            "epoch": self.epoch,
+        }
+
+
+@dataclass(frozen=True)
+class _ClipboardRead:
+    """A viewer's clipboard read, optionally copying the selection first."""
+
+    workspace_id: uuid.UUID
+    user: User
+    organization_id: uuid.UUID
+    copy_selection: bool
+    shift: bool
 
 
 class DesktopSessionsService:
@@ -68,7 +123,7 @@ class DesktopSessionsService:
 
     @staticmethod
     def viewer_identity(
-        workspace_id: uuid.UUID, user_id: uuid.UUID, viewer_client_id: uuid.UUID
+        workspace_id: uuid.UUID, user_id: int, viewer_client_id: uuid.UUID
     ) -> ViewerIdentity:
         """Derive a viewer identity; caller-provided owner IDs are never accepted."""
         client = uuid.UUID(str(viewer_client_id))
@@ -84,7 +139,7 @@ class DesktopSessionsService:
         }
 
     async def _viewer_workspace(
-        self, workspace_id: uuid.UUID, *, user, organization_id: uuid.UUID
+        self, workspace_id: uuid.UUID, *, user: User, organization_id: uuid.UUID
     ) -> Workspace:
         """Apply shared REST and proxy workspace authorization."""
         workspace = await sync_to_async(self.workspace_access.get_workspace_for_user)(
@@ -96,8 +151,8 @@ class DesktopSessionsService:
         return workspace
 
     async def _viewer_rpc(
-        self, workspace_id: uuid.UUID, action: str, args: dict
-    ) -> dict:
+        self, workspace_id: uuid.UUID, action: str, args: dict[str, object]
+    ) -> JsonObject:
         """Use the existing correlated desktop_action transport."""
         try:
             return await self.desktop_action(str(workspace_id), action, args)
@@ -127,16 +182,16 @@ class DesktopSessionsService:
         self,
         workspace_id: uuid.UUID,
         *,
-        user,
+        user: User,
         organization_id: uuid.UUID,
         viewer_client_id: uuid.UUID | None = None,
-    ) -> dict:
+    ) -> JsonObject:
         """Return global summaries and only the authenticated client's intent."""
         await self._viewer_workspace(
             workspace_id, user=user, organization_id=organization_id
         )
         info = self.session_store.get_desktop_info(str(workspace_id)) or {}
-        result = {
+        result: JsonObject = {
             "active": bool(info),
             "proxy_url": f"/ws/desktop/{workspace_id}/" if info else None,
             "viewer_held": bool(info.get("viewer")),
@@ -163,7 +218,7 @@ class DesktopSessionsService:
         self,
         workspace_id: uuid.UUID,
         *,
-        user,
+        user: User,
         organization_id: uuid.UUID,
     ) -> str:
         """Return a single-use ticket that opens the desktop viewer for *user*.
@@ -176,7 +231,7 @@ class DesktopSessionsService:
         )
         return issue_desktop_ticket(workspace_id, user.id)
 
-    def get_desktop_proxy_target(self, workspace_id: str) -> dict | None:
+    def get_desktop_proxy_target(self, workspace_id: str) -> DesktopProxyTarget | None:
         """Return the connected runner serving the workspace's active desktop."""
         desktop_info = self.session_store.get_desktop_info(workspace_id)
         if desktop_info is None:
@@ -184,22 +239,22 @@ class DesktopSessionsService:
         workspace = self.workspaces.get_by_id(uuid.UUID(workspace_id))
         if workspace is None or not workspace.runner.sid:
             return None
-        return {
-            "runner_id": str(workspace.runner_id),
-            "runner_sid": workspace.runner.sid,
-            "desktop_info": desktop_info,
-            "guest_os": workspace.guest_os,
-        }
+        return DesktopProxyTarget(
+            runner_id=str(workspace.runner_id),
+            runner_sid=workspace.runner.sid,
+            desktop_info=desktop_info,
+            guest_os=workspace.guest_os,
+        )
 
     async def renew_desktop(
         self,
         workspace_id: uuid.UUID,
         *,
-        user,
+        user: User,
         organization_id: uuid.UUID,
         viewer_client_id: uuid.UUID,
         intent_revision: int,
-    ) -> dict:
+    ) -> JsonObject:
         """Extend an existing intent, never reserve or restart a desktop."""
         await self._viewer_workspace(
             workspace_id, user=user, organization_id=organization_id
@@ -229,56 +284,36 @@ class DesktopSessionsService:
         self,
         workspace_id: uuid.UUID,
         *,
-        user,
+        user: User,
         organization_id: uuid.UUID,
         viewer_client_id: uuid.UUID,
         intent_revision: int,
     ) -> Task:
         """Dispatch a start_desktop task to the runner."""
-        workspace = await self._viewer_workspace(
-            workspace_id, user=user, organization_id=organization_id
-        )
-        runner = workspace.runner
-        if intent_revision < 1:
-            raise ValueError("intent_revision must be positive")
-        identity = self.viewer_identity(workspace_id, user.id, viewer_client_id)
-        binding = await self._viewer_rpc(workspace_id, "binding", {})
-
-        if workspace.status != WorkspaceStatus.RUNNING:
-            raise WorkspaceStateError("Workspace must be running")
-
-        from common.utils import generate_uuid
-
-        task_id = generate_uuid()
-        task = await sync_to_async(self.tasks.create)(
-            NewTask(
-                task_id=task_id,
-                runner=runner,
-                task_type=TaskType.START_DESKTOP,
-                workspace=workspace,
+        intent = await self._viewer_intent(
+            _ViewerRequest(
+                workspace_id, user, organization_id, viewer_client_id, intent_revision
             )
         )
-
+        workspace = intent.workspace
+        if workspace.status != WorkspaceStatus.RUNNING:
+            raise WorkspaceStateError("Workspace must be running")
+        task = await self._create_desktop_task(workspace, TaskType.START_DESKTOP)
         await self.runner_transport.emit_to_runner(
-            runner,
+            workspace.runner,
             runner_events.TASK_START_DESKTOP,
             {
-                "task_id": str(task_id),
-                "workspace_id": str(workspace_id),
-                **identity,
-                "revision": intent_revision,
-                "epoch": binding["epoch"],
+                **intent.payload(task),
                 "desktop_width": workspace.desktop_width,
                 "desktop_height": workspace.desktop_height,
             },
         )
-
         await sync_to_async(self.tasks.mark_in_progress)(task)
         logger.info(
             "start_desktop_dispatched",
-            runner_id=str(runner.id),
+            runner_id=str(workspace.runner.id),
             workspace_id=workspace_id,
-            task_id=task_id,
+            task_id=task.id,
         )
         await sync_to_async(self.workspaces.touch_activity)(workspace)
         return task
@@ -287,53 +322,63 @@ class DesktopSessionsService:
         self,
         workspace_id: uuid.UUID,
         *,
-        user,
+        user: User,
         organization_id: uuid.UUID,
         viewer_client_id: uuid.UUID,
         intent_revision: int,
     ) -> Task:
         """Dispatch a stop_desktop task to the runner."""
-        workspace = await self._viewer_workspace(
-            workspace_id, user=user, organization_id=organization_id
-        )
-        runner = workspace.runner
-        if intent_revision < 1:
-            raise ValueError("intent_revision must be positive")
-        identity = self.viewer_identity(workspace_id, user.id, viewer_client_id)
-        binding = await self._viewer_rpc(workspace_id, "binding", {})
-
-        from common.utils import generate_uuid
-
-        task_id = generate_uuid()
-        task = await sync_to_async(self.tasks.create)(
-            NewTask(
-                task_id=task_id,
-                runner=runner,
-                task_type=TaskType.STOP_DESKTOP,
-                workspace=workspace,
+        intent = await self._viewer_intent(
+            _ViewerRequest(
+                workspace_id, user, organization_id, viewer_client_id, intent_revision
             )
         )
-
+        workspace = intent.workspace
+        task = await self._create_desktop_task(workspace, TaskType.STOP_DESKTOP)
         await self.runner_transport.emit_to_runner(
-            runner,
-            runner_events.TASK_STOP_DESKTOP,
-            {
-                "task_id": str(task_id),
-                "workspace_id": str(workspace_id),
-                **identity,
-                "revision": intent_revision,
-                "epoch": binding["epoch"],
-            },
+            workspace.runner, runner_events.TASK_STOP_DESKTOP, intent.payload(task)
         )
-
         await sync_to_async(self.tasks.mark_in_progress)(task)
         logger.info(
             "stop_desktop_dispatched",
-            runner_id=str(runner.id),
+            runner_id=str(workspace.runner.id),
             workspace_id=workspace_id,
-            task_id=task_id,
+            task_id=task.id,
         )
         return task
+
+    async def _viewer_intent(self, request: _ViewerRequest) -> _ViewerIntent:
+        """Authorize a viewer and bind its lease to the desktop's epoch."""
+        workspace = await self._viewer_workspace(
+            request.workspace_id,
+            user=request.user,
+            organization_id=request.organization_id,
+        )
+        if request.intent_revision < 1:
+            raise ValueError("intent_revision must be positive")
+        identity = self.viewer_identity(
+            request.workspace_id, request.user.id, request.viewer_client_id
+        )
+        binding = await self._viewer_rpc(request.workspace_id, "binding", {})
+        return _ViewerIntent(
+            workspace=workspace,
+            identity=identity,
+            revision=request.intent_revision,
+            epoch=binding["epoch"],
+        )
+
+    async def _create_desktop_task(
+        self, workspace: Workspace, task_type: TaskType
+    ) -> Task:
+        """Record a desktop task of the workspace's runner."""
+        return await sync_to_async(self.tasks.create)(
+            NewTask(
+                task_id=generate_uuid(),
+                runner=workspace.runner,
+                task_type=task_type,
+                workspace=workspace,
+            )
+        )
 
     async def write_desktop_clipboard(
         self,
@@ -344,18 +389,11 @@ class DesktopSessionsService:
         organization_id: uuid.UUID,
     ) -> None:
         """Write plain text into a running desktop session clipboard."""
-        workspace = await self._viewer_workspace(
+        workspace = await self._active_desktop_workspace(
             workspace_id, user=user, organization_id=organization_id
         )
-        runner = workspace.runner
-
-        if not self.session_store.is_desktop_active(str(workspace_id)):
-            raise ConflictError(
-                "Desktop session is not active. Start the desktop first."
-            )
-
         response = await self.runner_transport.call_runner(
-            runner,
+            workspace.runner,
             runner_events.DESKTOP_CLIPBOARD_WRITE,
             {
                 "workspace_id": str(workspace_id),
@@ -383,67 +421,75 @@ class DesktopSessionsService:
             raise ValueError("shift must be a boolean")
         if shift and not copy_selection:
             raise ValueError("shift requires copy_selection")
-
-        async def _read() -> str:
-            workspace = await self._viewer_workspace(
-                workspace_id, user=user, organization_id=organization_id
-            )
-            runner = workspace.runner
-
-            if not self.session_store.is_desktop_active(str(workspace_id)):
-                raise ConflictError(
-                    "Desktop session is not active. Start the desktop first."
-                )
-
-            if copy_selection:
-                info = self.session_store.get_desktop_info(str(workspace_id)) or {}
-                if info.get("computer_use"):
-                    raise ConflictError(
-                        "Unable to copy the desktop selection. Try again."
-                    )
-                busy = await sync_to_async(self.harness().has_busy_computeruse_session)(
-                    workspace_id
-                )
-                if busy:
-                    raise ConflictError(
-                        "Unable to copy the desktop selection. Try again."
-                    )
-
-            args: runner_events.DesktopClipboardRead = {
-                "workspace_id": str(workspace_id)
-            }
-            if copy_selection:
-                args["copy_selection"] = True
-                if shift:
-                    args["shift"] = True
-            response = await self.runner_transport.call_runner(
-                runner,
-                runner_events.DESKTOP_CLIPBOARD_READ,
-                args,
-                ack_timeout=3.5 if copy_selection else 120,
-            )
-            await sync_to_async(self.workspaces.touch_activity)(workspace)
-            if copy_selection:
-                if response.get("ok") is not True or not isinstance(
-                    response.get("text"), str
-                ):
-                    raise RuntimeError("Unable to copy the desktop selection")
-                return response["text"]
-
-            if response.get("ok") is False:
-                raise RuntimeError(
-                    str(response.get("error") or "Clipboard read failed")
-                )
-            value = response.get("text", "")
-            return value if isinstance(value, str) else str(value)
-
+        read = _ClipboardRead(
+            workspace_id, user, organization_id, copy_selection, shift
+        )
         if not copy_selection:
-            return await _read()
-
+            return await self._read_clipboard(read)
         try:
             async with asyncio.timeout(4):
-                return await _read()
+                return await self._read_clipboard(read)
         except (RuntimeError, TimeoutError, SocketIOTimeoutError):
+            raise ConflictError(_SELECTION_UNAVAILABLE) from None
+
+    async def _active_desktop_workspace(
+        self, workspace_id: uuid.UUID, *, user: User, organization_id: uuid.UUID
+    ) -> Workspace:
+        """Authorize a viewer of a workspace whose desktop session runs."""
+        workspace = await self._viewer_workspace(
+            workspace_id, user=user, organization_id=organization_id
+        )
+        if not self.session_store.is_desktop_active(str(workspace_id)):
             raise ConflictError(
-                "Unable to copy the desktop selection. Try again."
-            ) from None
+                "Desktop session is not active. Start the desktop first."
+            )
+        return workspace
+
+    async def _read_clipboard(self, read: _ClipboardRead) -> str:
+        """Read the clipboard, copying the selection first when asked."""
+        workspace = await self._active_desktop_workspace(
+            read.workspace_id, user=read.user, organization_id=read.organization_id
+        )
+        if read.copy_selection:
+            await self._ensure_selection_copyable(read.workspace_id)
+        args: runner_events.DesktopClipboardRead = {
+            "workspace_id": str(read.workspace_id)
+        }
+        if read.copy_selection:
+            args["copy_selection"] = True
+            if read.shift:
+                args["shift"] = True
+        response = await self.runner_transport.call_runner(
+            workspace.runner,
+            runner_events.DESKTOP_CLIPBOARD_READ,
+            args,
+            ack_timeout=3.5 if read.copy_selection else 120,
+        )
+        await sync_to_async(self.workspaces.touch_activity)(workspace)
+        return _clipboard_text(response, copy_selection=read.copy_selection)
+
+    async def _ensure_selection_copyable(self, workspace_id: uuid.UUID) -> None:
+        """Refuse to copy a selection while computer use drives the desktop."""
+        info = self.session_store.get_desktop_info(str(workspace_id)) or {}
+        if info.get("computer_use"):
+            raise ConflictError(_SELECTION_UNAVAILABLE)
+        busy = await sync_to_async(self.harness().has_busy_computeruse_session)(
+            workspace_id
+        )
+        if busy:
+            raise ConflictError(_SELECTION_UNAVAILABLE)
+
+
+_SELECTION_UNAVAILABLE = "Unable to copy the desktop selection. Try again."
+
+
+def _clipboard_text(response: Mapping[str, object], *, copy_selection: bool) -> str:
+    """Return the clipboard text of a runner answer, or raise on failure."""
+    text = response.get("text", "")
+    if copy_selection:
+        if response.get("ok") is not True or not isinstance(text, str):
+            raise RuntimeError("Unable to copy the desktop selection")
+        return text
+    if response.get("ok") is False:
+        raise RuntimeError(str(response.get("error") or "Clipboard read failed"))
+    return text if isinstance(text, str) else str(text)

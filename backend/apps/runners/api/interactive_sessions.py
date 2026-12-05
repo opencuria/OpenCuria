@@ -8,7 +8,7 @@ from django.http import HttpRequest
 from ninja import Body, Router, Status
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
-from apps.accounts.api_auth import check_api_key_permission
+from apps.accounts.api_auth import authenticated_user, check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.runners.schemas.workspaces import (
     DesktopClipboardReadIn,
@@ -90,7 +90,7 @@ async def start_desktop(
     try:
         task = await service.desktop_sessions.start_desktop(
             workspace_id,
-            user=request.user,
+            user=authenticated_user(request),
             organization_id=org_id,
             viewer_client_id=payload.viewer_client_id,
             intent_revision=payload.intent_revision,
@@ -114,7 +114,7 @@ async def issue_desktop_ticket(request: HttpRequest, workspace_id: uuid.UUID):
     try:
         ticket = await get_runner_service().desktop_sessions.issue_desktop_ticket(
             workspace_id,
-            user=request.user,
+            user=authenticated_user(request),
             organization_id=get_organization_id(request),
         )
     except NotFoundError as e:
@@ -142,7 +142,7 @@ async def stop_desktop(
     try:
         task = await service.desktop_sessions.stop_desktop(
             workspace_id,
-            user=request.user,
+            user=authenticated_user(request),
             organization_id=org_id,
             viewer_client_id=payload.viewer_client_id,
             intent_revision=payload.intent_revision,
@@ -168,7 +168,7 @@ async def renew_desktop(
     try:
         result = await get_runner_service().desktop_sessions.renew_desktop(
             workspace_id,
-            user=request.user,
+            user=authenticated_user(request),
             organization_id=get_organization_id(request),
             viewer_client_id=payload.viewer_client_id,
             intent_revision=payload.intent_revision,
@@ -198,7 +198,7 @@ async def take_desktop_control(
     service = get_runner_service()
     try:
         aborted_ids = await service.desktop_sessions.take_desktop_control(
-            workspace_id, user=request.user, organization_id=org_id
+            workspace_id, user=authenticated_user(request), organization_id=org_id
         )
         return Status(200, DesktopTakeControlOut(aborted_session_ids=aborted_ids))
     except NotFoundError as e:
@@ -225,7 +225,7 @@ async def desktop_status(
     try:
         result = await service.desktop_sessions.viewer_desktop_status(
             workspace_id,
-            user=request.user,
+            user=authenticated_user(request),
             organization_id=org_id,
             viewer_client_id=viewer_client_id,
         )
@@ -259,10 +259,13 @@ async def desktop_clipboard_write(
     service = get_runner_service()
     try:
         await service.desktop_sessions.write_desktop_clipboard(
-            workspace_id, payload.text, user=request.user, organization_id=org_id
+            workspace_id,
+            payload.text,
+            user=authenticated_user(request),
+            organization_id=org_id,
         )
         text = await service.desktop_sessions.read_desktop_clipboard(
-            workspace_id, user=request.user, organization_id=org_id
+            workspace_id, user=authenticated_user(request), organization_id=org_id
         )
         return Status(200, DesktopClipboardReadOut(text=text))
     except NotFoundError as e:
@@ -298,14 +301,14 @@ async def desktop_clipboard_read(
         if options.copy_selection:
             text = await service.desktop_sessions.read_desktop_clipboard(
                 workspace_id,
-                user=request.user,
+                user=authenticated_user(request),
                 organization_id=org_id,
                 copy_selection=True,
                 shift=options.shift,
             )
         else:
             text = await service.desktop_sessions.read_desktop_clipboard(
-                workspace_id, user=request.user, organization_id=org_id
+                workspace_id, user=authenticated_user(request), organization_id=org_id
             )
         return Status(200, DesktopClipboardReadOut(text=text))
     except NotFoundError as e:

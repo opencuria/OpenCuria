@@ -10,6 +10,7 @@ from asgiref.sync import sync_to_async
 
 from common import realtime
 from common.generated import realtime_frontend as frontend_events
+from common.generated import realtime_runner as runner_events
 
 from .terminal_sessions import load_runner_task
 
@@ -18,6 +19,22 @@ if TYPE_CHECKING:
     from apps.runners.services.ports import RunnerRepositories
 
 logger = structlog.get_logger(__name__)
+
+
+def _desktop_state(
+    event: runner_events.DesktopStarted | runner_events.DesktopProcess,
+) -> dict[str, object]:
+    """Select the desktop routing and holder state of a runner announcement."""
+    return {
+        "mcp": event["mcp"],
+        "holder_count": event["holder_count"],
+        "generation": event["generation"],
+        "epoch": event["epoch"],
+        "port": event["port"],
+        "guest_ip": event["guest_ip"],
+        "viewer": event["viewer"],
+        "computer_use": event["computer_use"],
+    }
 
 
 class DesktopEventsService:
@@ -67,26 +84,19 @@ class DesktopEventsService:
         return True
 
     async def handle_desktop_started(
-        self,
-        task_id: str | None,
-        workspace_id: str,
-        port: int,
-        guest_ip: str,
-        runner_id: str,
-        *,
-        viewer: bool,
-        computer_use: bool,
-        mcp: bool,
-        holder_count: int,
-        generation: int,
-        epoch: str,
+        self, runner_id: str, event: runner_events.DesktopStarted
     ) -> None:
         """Handle desktop:started after a viewer lease is acquired."""
+        workspace_id = event["workspace_id"]
         if not await self._accept_desktop_event(
-            workspace_id, runner_id, epoch=epoch, generation=generation
+            workspace_id,
+            runner_id,
+            epoch=event["epoch"],
+            generation=event["generation"],
         ):
             return
 
+        task_id = event["task_id"]
         task = None
         if task_id:
             task = await load_runner_task(
@@ -95,28 +105,19 @@ class DesktopEventsService:
             if task is None:
                 return
 
-        recorded = self.session_store.record_active_desktop(
-            workspace_id,
-            {
-                "mcp": mcp,
-                "holder_count": holder_count,
-                "generation": generation,
-                "epoch": epoch,
-                "port": port,
-                "guest_ip": guest_ip,
-                "viewer": viewer,
-                "computer_use": computer_use,
-            },
-            runner_id=runner_id,
-        )
-        if not recorded:
+        if not self.session_store.record_active_desktop(
+            workspace_id, _desktop_state(event), runner_id=runner_id
+        ):
             return
 
         if task:
             await sync_to_async(self.tasks.complete)(task)
 
         logger.info(
-            "desktop_started", workspace_id=workspace_id, port=port, guest_ip=guest_ip
+            "desktop_started",
+            workspace_id=workspace_id,
+            port=event["port"],
+            guest_ip=event["guest_ip"],
         )
 
         if not task_id:
@@ -128,29 +129,14 @@ class DesktopEventsService:
                 "workspace_id": workspace_id,
                 "task_id": task_id,
                 "proxy_url": f"/ws/desktop/{workspace_id}/",
-                "computer_use_active": bool(
-                    (self.session_store.get_desktop_info(workspace_id) or {}).get(
-                        "computer_use"
-                    )
-                ),
+                "computer_use_active": self._computer_use_active(workspace_id),
                 **self.session_store.desktop_public_summary(workspace_id),
             },
             workspace_id,
         )
 
     async def handle_desktop_process(
-        self,
-        workspace_id: str,
-        port: int,
-        guest_ip: str,
-        runner_id: str,
-        *,
-        viewer: bool,
-        computer_use: bool,
-        mcp: bool,
-        holder_count: int,
-        generation: int,
-        epoch: str,
+        self, runner_id: str, event: runner_events.DesktopProcess
     ) -> None:
         """Record live desktop process routing without a viewer acquire.
 
@@ -161,26 +147,18 @@ class DesktopEventsService:
         workspace owner (not just the in-memory cache) so a stray runner
         cannot hijack another runner's desktop even with an empty cache.
         """
+        workspace_id = event["workspace_id"]
         if not await self._accept_desktop_event(
-            workspace_id, runner_id, epoch=epoch, generation=generation
+            workspace_id,
+            runner_id,
+            epoch=event["epoch"],
+            generation=event["generation"],
         ):
             return
 
-        recorded = self.session_store.record_active_desktop(
-            workspace_id,
-            {
-                "mcp": mcp,
-                "holder_count": holder_count,
-                "generation": generation,
-                "epoch": epoch,
-                "port": port,
-                "guest_ip": guest_ip,
-                "viewer": viewer,
-                "computer_use": computer_use,
-            },
-            runner_id=runner_id,
-        )
-        if not recorded:
+        if not self.session_store.record_active_desktop(
+            workspace_id, _desktop_state(event), runner_id=runner_id
+        ):
             return
         updated = self.session_store.get_desktop_info(workspace_id) or {}
         logger.info(
@@ -202,16 +180,9 @@ class DesktopEventsService:
 
     async def handle_desktop_viewer_released(
         self,
-        task_id: str,
-        workspace_id: str,
         runner_id: str,
-        *,
-        computer_use_active: bool,
-        viewer_held: bool,
-        mcp: bool,
-        holder_count: int,
-        generation: int,
-        epoch: str,
+        task_id: str,
+        event: runner_events.DesktopViewerReleased,
     ) -> None:
         """Handle viewer lease release while the desktop process stays up.
 
@@ -219,6 +190,8 @@ class DesktopEventsService:
         the in-memory cache) so a foreign runner can never clear another
         runner's desktop state, even with an empty cache.
         """
+        workspace_id = event["workspace_id"]
+        epoch, generation = event["epoch"], event["generation"]
         if not await self._accept_desktop_event(
             workspace_id, runner_id, epoch=epoch, generation=generation
         ):
@@ -239,51 +212,44 @@ class DesktopEventsService:
             return
 
         current = self.state.desktops.get(workspace_id)
-        if current is not None:
-            updated = dict(current)
-            updated.update(
-                viewer=viewer_held,
-                computer_use=computer_use_active,
-                mcp=mcp,
-                holder_count=holder_count,
-                generation=generation,
-                epoch=epoch,
-            )
-            if not self.session_store.record_active_desktop(
-                workspace_id,
-                updated,
-                runner_id=runner_id,
-            ):
-                return
+        if current is not None and not self.session_store.record_active_desktop(
+            workspace_id,
+            {
+                **current,
+                "viewer": event["viewer"],
+                "computer_use": event["computer_use"],
+                "mcp": event["mcp"],
+                "holder_count": event["holder_count"],
+                "generation": generation,
+                "epoch": epoch,
+            },
+            runner_id=runner_id,
+        ):
+            return
 
         logger.info(
             "desktop_viewer_released",
             workspace_id=workspace_id,
-            computer_use=computer_use_active,
+            computer_use=event["computer_use"],
         )
         await realtime.emit_to_frontend(
             frontend_events.DESKTOP_VIEWER_RELEASED,
             {
                 "workspace_id": workspace_id,
                 "task_id": task_id,
-                "computer_use_active": bool(
-                    (self.session_store.get_desktop_info(workspace_id) or {}).get(
-                        "computer_use", False
-                    )
-                ),
+                "computer_use_active": self._computer_use_active(workspace_id),
                 **self.session_store.desktop_public_summary(workspace_id),
             },
             workspace_id,
         )
 
+    def _computer_use_active(self, workspace_id: str) -> bool:
+        """Tell whether computer use holds the cached desktop."""
+        info = self.session_store.get_desktop_info(workspace_id) or {}
+        return bool(info.get("computer_use", False))
+
     async def handle_desktop_stopped(
-        self,
-        task_id: str | None,
-        workspace_id: str,
-        runner_id: str,
-        *,
-        generation: int,
-        epoch: str,
+        self, runner_id: str, event: runner_events.DesktopStopped
     ) -> None:
         """Handle desktop:stopped event from a runner.
 
@@ -293,6 +259,9 @@ class DesktopEventsService:
         the in-memory cache) so a foreign runner can never clear another
         runner's desktop state, even with an empty cache.
         """
+        workspace_id = event["workspace_id"]
+        task_id = event.get("task_id")
+        epoch, generation = event["epoch"], event["generation"]
         if not await self._accept_desktop_event(
             workspace_id,
             runner_id,

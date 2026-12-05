@@ -418,50 +418,21 @@ async def _desktop_started(
     _sid: str, runner_id: str, data: protocol.DesktopStarted
 ) -> None:
     """Record a started desktop and its viewer lease."""
-    await get_runner_service().desktop_events.handle_desktop_started(
-        task_id=data["task_id"],
-        workspace_id=data["workspace_id"],
-        port=data["port"],
-        guest_ip=data["guest_ip"],
-        runner_id=runner_id,
-        viewer=data["viewer"],
-        computer_use=data["computer_use"],
-        mcp=data["mcp"],
-        holder_count=data["holder_count"],
-        generation=data["generation"],
-        epoch=data["epoch"],
-    )
+    await get_runner_service().desktop_events.handle_desktop_started(runner_id, data)
 
 
 async def _desktop_process(
     _sid: str, runner_id: str, data: protocol.DesktopProcess
 ) -> None:
     """Record a desktop process announcement used for proxy routing."""
-    await get_runner_service().desktop_events.handle_desktop_process(
-        workspace_id=data["workspace_id"],
-        port=data["port"],
-        guest_ip=data["guest_ip"],
-        runner_id=runner_id,
-        viewer=data["viewer"],
-        computer_use=data["computer_use"],
-        mcp=data["mcp"],
-        holder_count=data["holder_count"],
-        generation=data["generation"],
-        epoch=data["epoch"],
-    )
+    await get_runner_service().desktop_events.handle_desktop_process(runner_id, data)
 
 
 async def _desktop_stopped(
     _sid: str, runner_id: str, data: protocol.DesktopStopped
 ) -> None:
     """Record a stopped desktop process."""
-    await get_runner_service().desktop_events.handle_desktop_stopped(
-        task_id=data.get("task_id"),
-        workspace_id=data["workspace_id"],
-        runner_id=runner_id,
-        generation=data["generation"],
-        epoch=data["epoch"],
-    )
+    await get_runner_service().desktop_events.handle_desktop_stopped(runner_id, data)
 
 
 async def _desktop_viewer_released(
@@ -476,15 +447,7 @@ async def _desktop_viewer_released(
     if not task_id:
         return
     await get_runner_service().desktop_events.handle_desktop_viewer_released(
-        task_id=task_id,
-        workspace_id=data["workspace_id"],
-        runner_id=runner_id,
-        computer_use_active=data["computer_use"],
-        viewer_held=data["viewer"],
-        mcp=data["mcp"],
-        holder_count=data["holder_count"],
-        generation=data["generation"],
-        epoch=data["epoch"],
+        runner_id, task_id, data
     )
 
 
