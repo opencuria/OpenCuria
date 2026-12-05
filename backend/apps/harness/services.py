@@ -40,6 +40,7 @@ from apps.harness.runs.events import (
     publish_session_activity,
     session_status_payload,
 )
+from apps.harness.runs.subagent_coordinator import SubagentScope
 from apps.harness.runs.timeline import (
     FRONTEND_EVENT_PART,
     FRONTEND_EVENT_SUBTASK_STARTED,
@@ -52,6 +53,7 @@ from apps.harness.sessions.history import ProviderHistoryService
 from apps.harness.sessions.metadata import SessionMetadataService
 from apps.harness.sessions.settings import SessionSettingsService
 from apps.harness.todos.repositories import TodoRepository
+from apps.harness.tools.base import ToolContext, ToolResult
 from apps.harness.tools.subagents import TaskArgs
 from apps.plugins.services.skills import PluginSkillService
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
@@ -630,17 +632,11 @@ class HarnessService:
         *,
         parent: HarnessSession,
         args: TaskArgs,
-        ctx: Any,
+        ctx: ToolContext,
         subtask_id: str,
-        organization_id: uuid.UUID,
-        agent_configs: dict[str, dict[str, Any]] | None = None,
-    ) -> Any:
+        **scope: Unpack[SubagentScope],
+    ) -> ToolResult:
         """Run a ``task`` tool call as a child session (native runner port)."""
         return await self.collaborators.subagents().run_tool(
-            parent=parent,
-            args=args,
-            ctx=ctx,
-            subtask_id=subtask_id,
-            organization_id=organization_id,
-            agent_configs=agent_configs,
+            parent=parent, args=args, ctx=ctx, subtask_id=subtask_id, **scope
         )

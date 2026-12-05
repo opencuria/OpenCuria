@@ -3,21 +3,30 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NotRequired, TypedDict, Unpack
 
 import anyio
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.agents.effort_strategy import resolve_strategy_effort
+from apps.harness.engines.service import EngineCatalogService
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.providers.models_catalog import normalize_reasoning_effort
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.settings import SessionSettingsService
-from apps.harness.tools.subagents import TaskArgs, validate_subagent_delegation
+from apps.harness.tools.base import ToolContext, ToolError, ToolResult
+from apps.harness.tools.subagents import (
+    TASK_OUTPUT_MAX_CHARS,
+    TaskArgs,
+    build_task_result,
+    validate_subagent_delegation,
+)
 from common.exceptions import AuthenticationError, NotFoundError
 
 from .state import RunRegistry
@@ -43,8 +52,72 @@ class SubagentCoordinatorPorts:
     start_run: Callable[..., Any]
 
 
+class SubagentScope(TypedDict):
+    """The organization a child runs in and its agent configs, if preloaded."""
+
+    organization_id: uuid.UUID
+    agent_configs: NotRequired[dict[str, dict[str, Any]] | None]
+
+
+@dataclass
+class _Route:
+    """Which agent, model and effort strategy a child runs with."""
+
+    agent: str
+    model: str
+    override: str
+    inherit: bool
+    strategy: str
+    fixed_effort: str
+    codex_parent: bool
+
+    @classmethod
+    def from_config(
+        cls,
+        parent: HarnessSession,
+        args: TaskArgs,
+        ctx: ToolContext,
+        configs: dict[str, dict[str, Any]],
+    ) -> _Route:
+        agent = (args.agent or args.subagent_type or "general").strip().lower()
+        row = configs.get(agent, {})
+        inherit = bool(row.get("inherit_model", True))
+        override = (args.model_override or "").strip()
+        fixed_model = "" if inherit else str(row.get("model") or "").strip()
+        model = (override or fixed_model or ctx.model or parent.model or "").strip()
+        if not model:
+            raise ToolError("No model available for subagent run", tool="task")
+        route = cls(
+            agent=agent,
+            model=model,
+            override=override,
+            inherit=inherit,
+            strategy=str(row.get("effort_strategy") or "inherit").strip() or "inherit",
+            fixed_effort="",
+            codex_parent=getattr(parent, "harness_id", "native") == "codex",
+        )
+        route.fixed_effort = route.normalize_effort(str(row.get("effort") or ""))
+        return route
+
+    def normalize_effort(self, value: str) -> str:
+        """Codex keeps its own effort names; native efforts are normalized."""
+        if self.codex_parent:
+            return (value or "").strip().lower()
+        return normalize_reasoning_effort(value)
+
+
+@dataclass(frozen=True)
+class _Subtask:
+    """The parent turn a child reports its subtask events to."""
+
+    parent: HarnessSession
+    parent_assistant: HarnessMessage
+    subtask_id: str
+    agent: str
+
+
 class SubagentCoordinator:
-    """SubagentCoordinator domain service."""
+    """Admit, run and report subagent children of a parent run."""
 
     def __init__(self, ports: SubagentCoordinatorPorts) -> None:
         self.ports = ports
@@ -54,11 +127,10 @@ class SubagentCoordinator:
         *,
         parent: HarnessSession,
         args: TaskArgs,
-        ctx: Any,
+        ctx: ToolContext,
         subtask_id: str,
-        organization_id: uuid.UUID,
-        agent_configs: dict[str, dict[str, Any]] | None = None,
-    ) -> Any:
+        **scope: Unpack[SubagentScope],
+    ) -> ToolResult:
         """Create a child session, run it to completion, return tool output.
 
         Model/effort routing comes from AgentConfig: custom mode uses the
@@ -75,309 +147,283 @@ class SubagentCoordinator:
         A ``subagent_type`` mismatch on resume is ignored — the stored
         child agent keeps running.
         """
-        from apps.harness.tools.base import ToolError
-        from apps.harness.tools.subagents import (
-            TASK_OUTPUT_MAX_CHARS,
-            build_task_result,
-        )
-
         if ctx.depth >= ctx.max_depth:
             raise ToolError(
                 f"Subagent depth limit reached (depth={ctx.depth}, "
                 f"max_depth={ctx.max_depth}); nested task calls are not allowed.",
                 tool="task",
             )
-        agent = (args.agent or args.subagent_type or "general").strip().lower()
-        configs = dict(agent_configs or {}) or self.ports.agent_configs_map(
-            organization_id
-        )
-        row = configs.get(agent, {})
-        inherit = bool(row.get("inherit_model", True))
-        fixed_model = str(row.get("model") or "").strip()
-        codex_parent = getattr(parent, "harness_id", "native") == "codex"
-        effort_normalizer = (
-            (lambda value: (value or "").strip().lower())
-            if codex_parent
-            else normalize_reasoning_effort
-        )
-        fixed_effort = effort_normalizer(str(row.get("effort") or ""))
-        strategy = str(row.get("effort_strategy") or "inherit").strip() or "inherit"
-        override = (args.model_override or "").strip()
-        if inherit:
-            model = (
-                override or (getattr(ctx, "model", "") or "") or parent.model or ""
-            ).strip()
-        else:
-            model = (
-                override
-                or fixed_model
-                or (getattr(ctx, "model", "") or "")
-                or parent.model
-                or ""
-            ).strip()
-        if not model:
-            raise ToolError(
-                "No model available for subagent run",
-                tool="task",
-            )
-        if codex_parent:
-            try:
-                model, _ = await sync_to_async(
-                    self.ports.session_settings.validate_codex_config
-                )(
-                    parent,
-                    model,
-                    "",
-                    account_ids=self.ports.provider_turn_context(parent).get(
-                        "account_ids"
-                    ),
-                )
-            except (ValueError, AuthenticationError, NotFoundError) as exc:
-                raise ToolError(str(exc), tool="task") from exc
-        parent_ctx = self.ports.run_registry.get_context(str(parent.id))
-        message_id = parent_ctx.get("message_id")
-        if not message_id:
-            raise ToolError(
-                "Parent assistant message missing for subagent run",
-                tool="task",
-            )
-        parent_assistant = await sync_to_async(self.ports.messages.get_required)(
-            message_id
-        )
+        organization_id = scope["organization_id"]
+        configs = dict(
+            scope.get("agent_configs") or {}
+        ) or self.ports.agent_configs_map(organization_id)
+        route = _Route.from_config(parent, args, ctx, configs)
+        if route.codex_parent:
+            route.model = await self._validated_codex_model(parent, route.model)
+        parent_assistant = await self._parent_assistant(parent)
         child = await self._resolve_resume_child(parent, args.task_id)
-        resumed = child is not None
-        if resumed:
-            agent = (
-                child.agent_name or agent or "general"
-            ).strip().lower() or "general"
-        validate_subagent_delegation(parent.agent_name, agent)
-        if inherit:
-            if strategy in ("lowest", "medium", "highest"):
-                if codex_parent:
-                    from apps.harness.engines.service import EngineCatalogService
-
-                    models = await sync_to_async(EngineCatalogService().list_models)(
-                        "codex",
-                        organization_id,
-                        parent.created_by_id,
-                        account_ids=self.ports.provider_turn_context(parent).get(
-                            "account_ids"
-                        ),
-                    )
-                    catalog_efforts = next(
-                        (list(m.reasoning_efforts) for m in models if m.id == model), []
-                    )
-                else:
-                    catalog_efforts = self.ports.catalog_efforts_for_model(
-                        organization_id,
-                        model,
-                        self.ports.provider_turn_context(parent).get("initiated_by_id"),
-                        dict(
-                            self.ports.provider_turn_context(parent).get("account_ids")
-                            or {}
-                        ),
-                    )
-                from apps.harness.agents.effort_strategy import resolve_strategy_effort
-
-                child_effort = resolve_strategy_effort(catalog_efforts, strategy)
-            else:
-                child_effort = effort_normalizer(parent.reasoning_effort or "")
-        else:
-            child_effort = fixed_effort
-        if resumed:
-            # Resume keeps the stored child routing: model_override still
-            # wins, otherwise the existing child model/effort continue.
-            assert child is not None
-            if override:
-                if codex_parent:
-                    await sync_to_async(
-                        self.ports.session_settings.validate_codex_config
-                    )(
-                        child,
-                        override,
-                        child.reasoning_effort,
-                        account_ids=self.ports.provider_turn_context(parent).get(
-                            "account_ids"
-                        ),
-                    )
-                child = await sync_to_async(self.ports.sessions.set_model)(
-                    child, override
-                )
-                model = override
-            else:
-                model = (child.model or model or "").strip()
-                if not model:
-                    raise ToolError(
-                        "No model available for subagent run",
-                        tool="task",
-                    )
-            child_effort = effort_normalizer(child.reasoning_effort or "")
-        else:
+        if child is not None:
+            route.agent = (child.agent_name or route.agent).strip().lower() or "general"
+        validate_subagent_delegation(parent.agent_name, route.agent)
+        effort = await self._child_effort(parent, route, organization_id)
+        subtask = _Subtask(parent, parent_assistant, subtask_id, route.agent)
+        if child is None:
             child = await sync_to_async(self.ports.create_session)(
                 workspace_id=parent.workspace_id,
                 organization_id=parent.organization_id,
                 prompt=args.prompt,
-                agent_name=agent,
+                agent_name=route.agent,
                 mode=parent.mode,
-                model=model,
-                reasoning_effort=child_effort,
+                model=route.model,
+                reasoning_effort=effort,
                 title=args.description[:255],
                 parent_id=parent.id,
                 user_id=getattr(parent, "created_by_id", None),
                 skill_ids=list(parent.skill_ids or []),
             )
-        await self.ports.on_runner_event(
-            parent,
-            parent_assistant,
-            {
-                "type": "subtask_started",
+            resumed = False
+        else:
+            child = await self._resume(parent, child, route)
+            resumed = True
+        await self._announce_started(subtask, child, args.description)
+        output = await self._run_child(
+            subtask, child, args.prompt, ctx, organization_id
+        )
+        await self._announce_finished(subtask, child, "completed", output)
+        return await build_task_result(
+            str(child.id),
+            output,
+            ctx,
+            agent=route.agent,
+            metadata={
                 "subtask_id": subtask_id,
                 "child_session_id": str(child.id),
-                "agent": agent,
-                "description": args.description,
+                "task_id": str(child.id),
+                "agent": route.agent,
+                "status": "completed",
+                "resumed": resumed,
+            },
+        )
+
+    async def _validated_codex_model(self, parent: HarnessSession, model: str) -> str:
+        """Bind a Codex child to its parent's provider; tool errors on refusal."""
+        try:
+            validated, _ = await sync_to_async(
+                self.ports.session_settings.validate_codex_config
+            )(
+                parent,
+                model,
+                "",
+                account_ids=self.ports.provider_turn_context(parent).get("account_ids"),
+            )
+        except (ValueError, AuthenticationError, NotFoundError) as exc:
+            raise ToolError(str(exc), tool="task") from exc
+        return validated
+
+    async def _parent_assistant(self, parent: HarnessSession) -> HarnessMessage:
+        message_id = self.ports.run_registry.get_context(str(parent.id)).get(
+            "message_id"
+        )
+        if not message_id:
+            raise ToolError(
+                "Parent assistant message missing for subagent run", tool="task"
+            )
+        return await sync_to_async(self.ports.messages.get_required)(message_id)
+
+    async def _child_effort(
+        self, parent: HarnessSession, route: _Route, organization_id: uuid.UUID
+    ) -> str:
+        """Resolve a fresh child's effort from its agent's effort strategy."""
+        if not route.inherit:
+            return route.fixed_effort
+        if route.strategy not in ("lowest", "medium", "highest"):
+            return route.normalize_effort(parent.reasoning_effort or "")
+        context = self.ports.provider_turn_context(parent)
+        if route.codex_parent:
+            if parent.created_by_id is None:
+                raise AuthenticationError("A user is required for Codex authorization")
+            models = await sync_to_async(EngineCatalogService().list_models)(
+                "codex",
+                organization_id,
+                parent.created_by_id,
+                account_ids=context.get("account_ids"),
+            )
+            efforts = next(
+                (list(m.reasoning_efforts) for m in models if m.id == route.model), []
+            )
+        else:
+            efforts = self.ports.catalog_efforts_for_model(
+                organization_id,
+                route.model,
+                context.get("initiated_by_id"),
+                dict(context.get("account_ids") or {}),
+            )
+        return resolve_strategy_effort(efforts, route.strategy)
+
+    async def _resume(
+        self, parent: HarnessSession, child: HarnessSession, route: _Route
+    ) -> HarnessSession:
+        """Keep the stored child routing; only ``model_override`` still wins."""
+        if not route.override:
+            if not (child.model or route.model or "").strip():
+                raise ToolError("No model available for subagent run", tool="task")
+            return child
+        if route.codex_parent:
+            await sync_to_async(self.ports.session_settings.validate_codex_config)(
+                child,
+                route.override,
+                child.reasoning_effort,
+                account_ids=self.ports.provider_turn_context(parent).get("account_ids"),
+            )
+        return await sync_to_async(self.ports.sessions.set_model)(child, route.override)
+
+    async def _announce_started(
+        self, subtask: _Subtask, child: HarnessSession, description: str
+    ) -> None:
+        await self.ports.on_runner_event(
+            subtask.parent,
+            subtask.parent_assistant,
+            {
+                "type": "subtask_started",
+                "subtask_id": subtask.subtask_id,
+                "child_session_id": str(child.id),
+                "agent": subtask.agent,
+                "description": description,
                 "model": child.model or "",
                 "reasoning_effort": child.reasoning_effort or "",
             },
         )
-        status = "completed"
+
+    async def _announce_finished(
+        self, subtask: _Subtask, child: HarnessSession, status: str, summary: str
+    ) -> None:
+        await self.ports.on_runner_event(
+            subtask.parent,
+            subtask.parent_assistant,
+            {
+                "type": "subtask_finished",
+                "subtask_id": subtask.subtask_id,
+                "child_session_id": str(child.id),
+                "agent": subtask.agent,
+                "status": status,
+                "summary": summary[:500],
+            },
+        )
+
+    async def _run_child(
+        self,
+        subtask: _Subtask,
+        child: HarnessSession,
+        prompt: str,
+        ctx: ToolContext,
+        organization_id: uuid.UUID,
+    ) -> str:
+        """Run the child to its end and return its answer; failures become tool errors."""
         assistant: HarnessMessage | None = None
-        child_task: asyncio.Task[None] | None = None
+        child_task: asyncio.Task[object] | None = None
         try:
-            assistant = await self.ports.start_run(
+            started: HarnessMessage = await self.ports.start_run(
                 child,
-                args.prompt,
+                prompt,
                 organization_id=organization_id,
-                workspace_id=str(parent.workspace_id),
+                workspace_id=str(subtask.parent.workspace_id),
                 max_depth=ctx.max_depth,
-                user_id=getattr(parent, "created_by_id", None),
+                user_id=getattr(subtask.parent, "created_by_id", None),
             )
+            assistant = started
             child_task = self.ports.run_registry.get_task(str(child.id))
             if child_task is not None:
                 # Cancel execution explicitly below, not an already-settling owner.
                 await asyncio.shield(child_task)
             # A stopped parent must not treat the child outcome as a tool
             # error the model can recover from by launching another subagent.
-            if self.ports.parent_stop_in_progress(parent):
+            if self.ports.parent_stop_in_progress(subtask.parent):
                 raise asyncio.CancelledError()
-            assistant = await sync_to_async(self.ports.messages.get_required)(
-                assistant.id
-            )
-            output = assistant.content or ""
-            if assistant.finish in ("error", "aborted"):
-                error = assistant.error or "Subagent run interrupted"
-                if output:
-                    error += "\n\nPartial output:\n" + output[:TASK_OUTPUT_MAX_CHARS]
-                raise ToolError(error, tool="task")
+            return await self._child_answer(started)
         except asyncio.CancelledError:
-            tracked = child_task or self.ports.run_registry.get_task(str(child.id))
-            if tracked is not None and not tracked.done():
-                if not tracked.cancelling() and not self.ports.run_registry.finalizing(
-                    str(child.id)
-                ):
-                    tracked.cancel()
-                try:
-                    await asyncio.shield(tracked)
-                except (asyncio.CancelledError, Exception):
-                    pass
-            # A task cancelled before entry installs a replacement finalizer.
-            # Await that owner without cancelling it before reading its outcome.
-            finalizer = self.ports.run_registry.get_task(str(child.id))
-            if finalizer is not None and finalizer is not tracked:
-                with anyio.CancelScope(shield=True):
-                    while not finalizer.done():
-                        try:
-                            await asyncio.shield(finalizer)
-                        except asyncio.CancelledError:
-                            # A parent stop can arrive while this child is already
-                            # settling. Finish the join before propagating it below.
-                            continue
-            # Awaiting a cancelled child does not cancel this tool task. Only
-            # cancellation of the waiting task/parent should stop the whole run.
-            current = asyncio.current_task()
-            parent_task = self.ports.run_registry.get_task(str(parent.id))
-            if (
-                (current is not None and current.cancelling())
-                or self.ports.run_registry.is_aborted(str(parent.id))
-                or (parent_task is not None and parent_task.cancelling())
-            ):
-                raise
-            error = "Subagent run aborted"
-            if assistant is not None:
-                await sync_to_async(self.ports.messages.refresh, thread_sensitive=True)(
-                    assistant
-                )
-                error = assistant.error or error
-                if assistant.content:
-                    error += (
-                        "\n\nPartial output:\n"
-                        + assistant.content[:TASK_OUTPUT_MAX_CHARS]
-                    )
-            log.warning(
-                "harness_subagent_interrupted",
-                session_id=str(parent.id),
-                child_session_id=str(child.id),
-                subtask_id=subtask_id,
-                agent=agent,
-                phase="startup" if assistant is None else "run",
+            error = await self._settle_cancelled_child(
+                subtask, child, child_task, assistant
             )
-            await self.ports.on_runner_event(
-                parent,
-                parent_assistant,
-                {
-                    "type": "subtask_finished",
-                    "subtask_id": subtask_id,
-                    "child_session_id": str(child.id),
-                    "agent": agent,
-                    "status": "aborted",
-                    "summary": error[:500],
-                },
-            )
+            await self._announce_finished(subtask, child, "aborted", error)
             raise ToolError(
-                f"Subagent '{agent}' failed (task_id: {child.id}): {error}",
+                f"Subagent '{subtask.agent}' failed (task_id: {child.id}): {error}",
                 tool="task",
-            )
+            ) from None
         except Exception as exc:
-            await self.ports.on_runner_event(
-                parent,
-                parent_assistant,
-                {
-                    "type": "subtask_finished",
-                    "subtask_id": subtask_id,
-                    "child_session_id": str(child.id),
-                    "agent": agent,
-                    "status": "error",
-                    "summary": str(exc)[:500],
-                },
-            )
+            # Tool boundary: every child failure becomes this tool's error.
+            await self._announce_finished(subtask, child, "error", str(exc))
             raise ToolError(
-                f"Subagent '{agent}' failed (task_id: {child.id}): {exc}",
+                f"Subagent '{subtask.agent}' failed (task_id: {child.id}): {exc}",
                 tool="task",
             ) from exc
-        await self.ports.on_runner_event(
-            parent,
-            parent_assistant,
-            {
-                "type": "subtask_finished",
-                "subtask_id": subtask_id,
-                "child_session_id": str(child.id),
-                "agent": agent,
-                "status": status,
-                "summary": output[:500],
-            },
+
+    async def _child_answer(self, assistant: HarnessMessage) -> str:
+        assistant = await sync_to_async(self.ports.messages.get_required)(assistant.id)
+        output = assistant.content or ""
+        if assistant.finish in ("error", "aborted"):
+            error = assistant.error or "Subagent run interrupted"
+            if output:
+                error += "\n\nPartial output:\n" + output[:TASK_OUTPUT_MAX_CHARS]
+            raise ToolError(error, tool="task")
+        return output
+
+    async def _settle_cancelled_child(
+        self,
+        subtask: _Subtask,
+        child: HarnessSession,
+        child_task: asyncio.Task[object] | None,
+        assistant: HarnessMessage | None,
+    ) -> str:
+        """Join the cancelled child's owners; return why it ended.
+
+        Re-raises the cancellation when it belongs to this tool task or the
+        parent run: awaiting a cancelled child does not cancel this tool task,
+        only cancellation of the waiting task or parent stops the whole run.
+        """
+        key = str(child.id)
+        tracked = child_task or self.ports.run_registry.get_task(key)
+        if tracked is not None and not tracked.done():
+            if not tracked.cancelling() and not self.ports.run_registry.finalizing(key):
+                tracked.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait({tracked})
+        # A task cancelled before entry installs a replacement finalizer.
+        # Await that owner without cancelling it before reading its outcome.
+        finalizer = self.ports.run_registry.get_task(key)
+        if finalizer is not None and finalizer is not tracked:
+            with anyio.CancelScope(shield=True):
+                while not finalizer.done():
+                    # A parent stop can arrive while this child is already
+                    # settling. Finish the join before propagating it below.
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await asyncio.shield(finalizer)
+        if self._stop_owns_cancellation(subtask.parent):
+            raise asyncio.CancelledError
+        log.warning(
+            "harness_subagent_interrupted",
+            session_id=str(subtask.parent.id),
+            child_session_id=key,
+            subtask_id=subtask.subtask_id,
+            agent=subtask.agent,
+            phase="startup" if assistant is None else "run",
         )
-        return await build_task_result(
-            str(child.id),
-            output,
-            ctx,
-            agent=agent,
-            metadata={
-                "subtask_id": subtask_id,
-                "child_session_id": str(child.id),
-                "task_id": str(child.id),
-                "agent": agent,
-                "status": status,
-                "resumed": resumed,
-            },
+        if assistant is None:
+            return "Subagent run aborted"
+        await sync_to_async(self.ports.messages.refresh, thread_sensitive=True)(
+            assistant
+        )
+        error = assistant.error or "Subagent run aborted"
+        if assistant.content:
+            error += "\n\nPartial output:\n" + assistant.content[:TASK_OUTPUT_MAX_CHARS]
+        return error
+
+    def _stop_owns_cancellation(self, parent: HarnessSession) -> bool:
+        current = asyncio.current_task()
+        parent_task = self.ports.run_registry.get_task(str(parent.id))
+        return (
+            (current is not None and bool(current.cancelling()))
+            or self.ports.run_registry.is_aborted(str(parent.id))
+            or (parent_task is not None and bool(parent_task.cancelling()))
         )
 
     async def _resolve_resume_child(
@@ -391,8 +437,6 @@ class SubagentCoordinator:
         another parent's subagent (sequential resume only, no
         update-while-running).
         """
-        from apps.harness.tools.base import ToolError
-
         raw = (task_id or "").strip()
         if not raw:
             return None
