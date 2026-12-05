@@ -15,9 +15,7 @@ from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
     from apps.runners.models.runners import Runner
-    from apps.runners.models.workspaces import Workspace
-
-if TYPE_CHECKING:
+    from apps.runners.models.workspaces import Task, Workspace
     from apps.runners.repositories.workspaces import WorkspaceRepository
     from apps.runners.services.session_state import InteractiveSessionState
 
@@ -70,7 +68,7 @@ class OwnershipService:
             return False
         return True
 
-    def validate_task_runner(self, task, runner_id: str | None) -> bool:
+    def validate_task_runner(self, task: Task, runner_id: str | None) -> bool:
         """Return True if the task belongs to the given runner.
 
         When *runner_id* is None the check is skipped (e.g. in tests).
@@ -101,29 +99,10 @@ class OwnershipService:
         and missing/invalid ids are rejected. No
         ``DJANGO_ALLOW_ASYNC_UNSAFE`` dependency.
         """
-        if not runner_id or not workspace_id:
-            logger.warning(
-                "desktop_event_rejected", reason="missing workspace_id or runner_id"
-            )
+        ids = _desktop_event_ids(workspace_id, runner_id)
+        if ids is None:
             return False
-        try:
-            workspace_uuid = uuid.UUID(str(workspace_id))
-        except (ValueError, TypeError, AttributeError):
-            logger.warning(
-                "desktop_event_rejected",
-                reason="invalid workspace_id",
-                workspace_id=workspace_id,
-            )
-            return False
-        try:
-            claimed_runner_id = uuid.UUID(str(runner_id))
-        except (ValueError, TypeError, AttributeError):
-            logger.warning(
-                "desktop_event_rejected",
-                reason="invalid runner_id",
-                runner_id=runner_id,
-            )
-            return False
+        workspace_uuid, claimed_runner_id = ids
         cached = self.state.desktop_runners.get(workspace_id)
         if cached is not None and cached != runner_id:
             logger.warning(
@@ -244,3 +223,31 @@ class OwnershipService:
             )
             return False
         return True
+
+
+def _desktop_event_ids(
+    workspace_id: str, runner_id: str | None
+) -> tuple[uuid.UUID, uuid.UUID] | None:
+    """Parse the workspace and runner ids of a desktop event, or log why not."""
+    if not runner_id or not workspace_id:
+        logger.warning(
+            "desktop_event_rejected", reason="missing workspace_id or runner_id"
+        )
+        return None
+    try:
+        workspace_uuid = uuid.UUID(str(workspace_id))
+    except ValueError:
+        logger.warning(
+            "desktop_event_rejected",
+            reason="invalid workspace_id",
+            workspace_id=workspace_id,
+        )
+        return None
+    try:
+        runner_uuid = uuid.UUID(str(runner_id))
+    except ValueError:
+        logger.warning(
+            "desktop_event_rejected", reason="invalid runner_id", runner_id=runner_id
+        )
+        return None
+    return workspace_uuid, runner_uuid
