@@ -25,6 +25,7 @@ from apps.runners.repositories.workspace_operations import (
     REQUEST_TERMINAL_PHASES,
     WorkspaceOperationRepository,
 )
+from apps.runners.services.windows_activation import LicensedWorkspaceView
 from common.exceptions import ConflictError, NotFoundError
 from common.workspace_lifecycle import WorkspaceStatus
 
@@ -194,7 +195,7 @@ class RecreateService:
         )
         # Same identity: the workspace keeps its license (the guest OS of an
         # image line never changes).
-        WindowsLicenseAdmission().admit_recreate(ws)
+        WindowsLicenseAdmission().admit_recreate(LicensedWorkspaceView(ws))
         ws.qemu_disk_size_gb = disk_size_gb
         ws.pending_base_image_instance = target
         RecreateRepository.save_workspace(

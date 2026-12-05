@@ -26,6 +26,7 @@ from apps.runners.repositories.workspaces import (
     QemuResources,
     WorkspaceRepository,
 )
+from apps.runners.services.windows_activation import LicensedWorkspaceView
 from common.exceptions import ConflictError, NotFoundError
 from common.utils import generate_uuid
 
@@ -127,7 +128,7 @@ class WorkspaceConfigurationService:
                 credentials_present=selection.credentials_present,
             )
             # Windows guests reserve their license with the workspace.
-            self.licenses.admit(workspace)
+            self.licenses.admit(LicensedWorkspaceView(workspace))
             self.plugins.replace_workspace_selection(
                 workspace.id, selection.plugin_ids, enabled_by=user
             )

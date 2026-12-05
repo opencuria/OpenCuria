@@ -23,6 +23,7 @@ from apps.runners.schemas.runners import (
     OperationReleasedOut,
     OperationRetriedOut,
 )
+from apps.runners.services.windows_activation import LicensedWorkspaceView
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.generated import realtime_frontend as frontend_events
 from common.generated import realtime_runner as runner_events
@@ -358,8 +359,9 @@ def dispose(
             observed_status=observed if isinstance(observed, str) else None,
         )
         if action == "retry":
-            if current.task_type == "resume_workspace":
-                WindowsLicenseAdmission().admit(repository.workspace())
+            workspace = repository.workspace()
+            if current.task_type == "resume_workspace" and workspace is not None:
+                WindowsLicenseAdmission().admit(LicensedWorkspaceView(workspace))
             new_id = repository.create_retry(current.retry_count + 1)
             return OperationRetriedOut(
                 operation_id=str(new_id),

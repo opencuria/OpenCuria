@@ -26,6 +26,7 @@ from apps.runners.models.workspaces import (
 from apps.runners.repositories.capture import CaptureRepository
 from apps.runners.repositories.lifecycle import ChildFenceNotice
 from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository
+from apps.runners.services.windows_activation import LicensedWorkspaceView
 from common.exceptions import ConflictError, NotFoundError
 
 from .recreate import RecreateService
@@ -296,7 +297,7 @@ class CaptureService:
                     disk_size_gb=ws.qemu_disk_size_gb,
                     exclude_workspace_id=ws.id,
                 )
-            WindowsLicenseAdmission().admit(ws)
+            WindowsLicenseAdmission().admit(LicensedWorkspaceView(ws))
         except ConflictError as exc:
             request.diagnostic += f"; workspace remains stopped: {exc}"
             return False
@@ -351,7 +352,7 @@ class CaptureService:
             )
         try:
             # The replacement boots the stopped source again (running cap).
-            WindowsLicenseAdmission().admit_recreate(ws)
+            WindowsLicenseAdmission().admit_recreate(LicensedWorkspaceView(ws))
         except ConflictError as exc:
             return (
                 f"Image saved as v{image.generation}, but the workspace cannot "

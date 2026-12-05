@@ -26,7 +26,10 @@ from apps.runners.services.qemu_resources import (
     validate_runner_qemu_limits,
 )
 from apps.runners.services.recreate import RecreateResources, RecreateService
-from apps.runners.services.windows_activation import windows_activation_payload
+from apps.runners.services.windows_activation import (
+    LicensedWorkspaceView,
+    windows_activation_payload,
+)
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService
 from apps.runners.services.workspace_configuration import (
     WorkspaceChanges,
@@ -493,7 +496,9 @@ class WorkspaceLifecycleService:
             disk_size_gb=qemu_disk_size_gb,
             exclude_workspace_id=workspace.id,
         )
-        await sync_to_async(WindowsLicenseAdmission().preflight_workspace)(workspace)
+        await sync_to_async(WindowsLicenseAdmission().preflight_workspace)(
+            LicensedWorkspaceView(workspace)
+        )
 
         task_id = generate_uuid()
         workspace, task = await sync_to_async(WorkspaceCapacityService.resume)(
@@ -569,7 +574,9 @@ class WorkspaceLifecycleService:
                 exclude_workspace_id=workspace.id,
             )
             # The recreate boots a workspace that is not running.
-            await sync_to_async(WindowsLicenseAdmission().preflight_recreate)(workspace)
+            await sync_to_async(WindowsLicenseAdmission().preflight_recreate)(
+                LicensedWorkspaceView(workspace)
+            )
 
         try:
             await sync_to_async(self.credential_sync.credential_resolve_call())(

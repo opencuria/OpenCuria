@@ -15,6 +15,7 @@ from apps.runners.repositories.workspace_configuration import (
     WorkspaceConfigurationRepository,
 )
 from apps.runners.repositories.workspaces import WorkspaceRepository
+from apps.runners.services.windows_activation import LicensedWorkspaceView
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceStatus
 
@@ -144,7 +145,7 @@ class WorkspaceCapacityService:
                 disk_size_gb=disk_size_gb,
                 exclude_workspace_id=workspace.id,
             )
-            WindowsLicenseAdmission().admit(workspace)
+            WindowsLicenseAdmission().admit(LicensedWorkspaceView(workspace))
             workspace = WorkspaceRepository.update_qemu_resources(
                 workspace,
                 qemu_vcpus=vcpus,
