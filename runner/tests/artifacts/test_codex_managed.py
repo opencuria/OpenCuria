@@ -22,6 +22,7 @@ from src.runtime.agent_env import (
 from src.runtime.guest_paths import guest_temp_path
 from src.runtime.managed_process import ProcessLaunch, managed_isolated_argv
 from src.services.sessions.streams.manager import StreamManager
+from src.services.workspace_targets import WorkspaceTargets
 from tests.support.local_runtime import pipes
 from tests.support.runtime import running, runtime_of
 from tests.support.streams import (
@@ -119,7 +120,7 @@ async def test_codex_agent_owner_stream_minimal_env_private_stdin_and_cleanup(
     tmp_path, monkeypatch, api_key
 ):
     monkeypatch.setattr(
-        "src.services.sessions.streams.start.STREAM_CONTROL_ROOT",
+        "src.services.sessions.streams.admission.STREAM_CONTROL_ROOT",
         str(tmp_path / "control"),
     )
     for key in (
@@ -151,8 +152,7 @@ async def test_codex_agent_owner_stream_minimal_env_private_stdin_and_cleanup(
             }
 
     manager = StreamManager(
-        get_cached=running("instance"),
-        get_runtime=runtime_of(runtime),
+        WorkspaceTargets(running("instance"), runtime_of(runtime)),
         state_dir=tmp_path,
         lease_store=AgentLease(),
         epoch=epoch,

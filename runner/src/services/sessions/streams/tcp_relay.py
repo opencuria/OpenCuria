@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 
 #: Static workspace-local TCP relay: resolves DNS *inside* the workspace
@@ -131,31 +132,40 @@ TCP_RELAY_ARGV = ("/usr/bin/python3", "-I", "-u", "-c", TCP_RELAY_CODE, "--")
 _TCP_HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$")
 
 
+def _is_ip_address(value: str) -> bool:
+    """Whether *value* is an IPv4 or IPv6 address literal."""
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return True
+
+
 def validate_stream_host(host: str) -> str:
     """Validate a TCP relay host (DNS name, IPv4/IPv6, or workspace-localhost)."""
     cleaned = (host or "").strip()
     if not cleaned or len(cleaned) > 255 or "\x00" in cleaned or "\n" in cleaned:
         raise ValueError(f"Invalid stream host: {host!r}")
-    if cleaned in ("localhost", "127.0.0.1", "::1"):
+    if cleaned in ("localhost", "127.0.0.1", "::1") or _is_ip_address(cleaned):
         return cleaned
-    import ipaddress as _ip
-
-    try:
-        _ip.ip_address(cleaned)
-        return cleaned
-    except ValueError:
-        pass
     if not _TCP_HOST_RE.match(cleaned):
         raise ValueError(f"Invalid stream host: {host!r}")
     return cleaned
 
 
+def _port_number(port: object) -> int | None:
+    """Return *port* as an integer (JSON number or digit string), else None."""
+    if isinstance(port, bool) or not isinstance(port, (int, float, str)):
+        return None
+    try:
+        return int(port)
+    except (OverflowError, ValueError):
+        return None
+
+
 def validate_stream_port(port: object) -> int:
     """Validate a TCP relay port (1..65535)."""
-    try:
-        number = int(port)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"Invalid stream port: {port!r}") from exc
-    if isinstance(port, bool) or not 1 <= number <= 65535:
+    number = _port_number(port)
+    if number is None or not 1 <= number <= 65535:
         raise ValueError(f"Invalid stream port: {port!r}")
     return number

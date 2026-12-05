@@ -3,24 +3,83 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
-import hashlib
-import time
 import uuid
+from dataclasses import dataclass
+from typing import TypedDict
+
+import structlog
+from typing_extensions import Unpack
 
 from src.runtime.agent_env import ProcessProfile
-from src.runtime.base import ProcessHandle
+from src.runtime.base import ProcessHandle, RuntimeBackend
 from src.runtime.fencing import live_interaction
 from src.runtime.managed_process import ProcessLaunch
 from src.services.workspace_helpers import sanitize_exec_workdir
 
-from .session import (
-    STREAM_CONTROL_ROOT,
-    STREAM_MAX_PER_WORKSPACE,
-    StreamSession,
-    StreamSessions,
+from .admission import (
+    StreamBinding,
+    lease_admits,
+    lease_live,
+    process_profile,
+    stream_owner,
 )
+from .session import STREAM_MAX_PER_WORKSPACE, StreamSession, StreamSessions
 from .tcp_relay import TCP_RELAY_ARGV, validate_stream_host, validate_stream_port
+
+logger = structlog.get_logger(__name__)
+
+
+class ProcessStreamOptions(TypedDict, total=False):
+    """Optional fields of a process stream request; each is validated here."""
+
+    workdir: str | None
+    env: object
+    owner: object
+    process_profile: object
+
+
+class TcpStreamOptions(TypedDict, total=False):
+    """TLS options of a TCP stream request."""
+
+    tls: bool
+    server_hostname: str | None
+
+
+@dataclass(frozen=True)
+class _ManagedLaunch:
+    """An admitted managed stream: its binding and the guest it launches in."""
+
+    binding: StreamBinding
+    expected_token: dict[str, str]
+    profile: ProcessProfile | None
+    home: str | None
+
+
+def _launch(
+    argv: list[str], workdir: str, env: dict[str, str], managed: _ManagedLaunch | None
+) -> ProcessLaunch:
+    """Describe the process to spawn, fenced and isolated when managed."""
+    if managed is None:
+        return ProcessLaunch(command=argv, workdir=workdir, env=env)
+    return ProcessLaunch(
+        command=argv,
+        workdir=workdir,
+        env=env,
+        control_path=managed.binding.control_path,
+        expected_token=managed.expected_token,
+        process_profile=managed.profile,
+        isolated_home=managed.home,
+    )
+
+
+def _relay_argv(
+    host: str, port: int, *, tls: bool = False, server_hostname: str | None = None
+) -> list[str]:
+    """Return the relay argv for one TCP target; TLS names the host by default."""
+    sni = (server_hostname or "").strip() or host
+    if len(sni) > 255 or "\x00" in sni or "\n" in sni:
+        raise ValueError(f"Invalid server_hostname: {server_hostname!r}")
+    return [*TCP_RELAY_ARGV, host, str(port), "1" if tls else "0", sni]
 
 
 class StreamStarts(StreamSessions):
@@ -31,12 +90,8 @@ class StreamStarts(StreamSessions):
         self,
         workspace_id: uuid.UUID,
         connection_id: str,
-        command: list[str],
-        workdir: str | None = None,
-        env: dict[str, str] | None = None,
-        *,
-        owner: dict[str, str] | None = None,
-        process_profile: ProcessProfile | None = None,
+        command: object,
+        **options: Unpack[ProcessStreamOptions],
     ) -> StreamSession:
         """Spawn a workspace-bound stdio process stream (least-privilege env).
 
@@ -48,152 +103,108 @@ class StreamStarts(StreamSessions):
         """
         conn_id = self._sanitize_stream_connection_id(connection_id)
         argv = self._sanitize_stream_command(command)
-        clean_env = self._sanitize_stream_env(env)
-        if process_profile is not None:
-            if process_profile not in ("agent", "helper"):
-                raise ValueError("Invalid process profile")
-            if owner is None:
-                raise ValueError("Process profiles require a managed owner")
-            if process_profile == "helper" and clean_env:
-                raise ValueError("Helper processes require an empty environment")
-        sanitize_workdir = self._sanitize_exec_workdir or sanitize_exec_workdir
-        safe_workdir = sanitize_workdir(workdir or "/workspace")
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not info.instance_id:
-            raise RuntimeError("Workspace has no instance assigned")
-        control_path = None
-        expected_token = None
-        isolated_profile: ProcessProfile | None = None
-        isolated_home: str | None = None
+        env = self._sanitize_stream_env(options.get("env"))
+        owner = options.get("owner")
+        profile = process_profile(
+            options.get("process_profile"), managed=owner is not None, env=env
+        )
+        workdir = sanitize_exec_workdir(options.get("workdir") or "/workspace")
+        info, runtime = self._targets.running(workspace_id)
+        managed = None
         if owner is not None:
-            if (
-                not isinstance(owner, dict)
-                or set(owner) != {"lease_id", "epoch"}
-                or not all(
-                    isinstance(v, str) and 0 < len(v) <= 128 for v in owner.values()
-                )
-            ):
-                raise ValueError("Invalid stream owner")
-            if self.lease_store is None or self.intent_store is None:
-                raise RuntimeError(
-                    "Managed streams require durable lease and intent stores"
-                )
-            owner = dict(owner)
-            lease = await self.lease_store.get(owner["lease_id"])
-            if (
-                not lease
-                or lease["kind"] not in {"mcp", "computeruse", "agent"}
-                or lease["epoch"] != owner["epoch"]
-                or (self.epoch is not None and owner["epoch"] != self.epoch)
-                or not isinstance(lease.get("expires_at"), (int, float))
-                or not lease["expires_at"] > time.time()
-                or not getattr(runtime, "supports_managed_process", False)
-                or lease["state"] not in ("reserved", "held")
-                or str(lease["workspace_id"]) != str(workspace_id)
-                or lease["instance_id"] != info.instance_id
-            ):
-                raise ValueError("Invalid or ended stream lease")
-            # Hash validated identity; never accept a caller-selected guest path.
-            identity = "\0".join(
-                (
-                    str(workspace_id),
-                    info.instance_id,
-                    owner["lease_id"],
-                    owner["epoch"],
-                    conn_id,
-                )
+            binding = StreamBinding(
+                workspace_id, info.instance_id, conn_id, stream_owner(owner)
             )
-            control_path = (
-                STREAM_CONTROL_ROOT
-                + "/"
-                + hashlib.sha256(identity.encode()).hexdigest()
-            )
-            if process_profile is not None and lease["kind"] != "agent":
-                raise ValueError("Process profiles require an agent lease")
-            if lease["kind"] == "agent":
-                isolated_profile = (
-                    process_profile if process_profile is not None else "agent"
-                )
-                isolated_home = (
-                    "/tmp/opencuria-agent-home-"
-                    + hashlib.sha256(
-                        f"{workspace_id}:{owner['lease_id']}:{owner['epoch']}:{conn_id}".encode()
-                    ).hexdigest()[:32]
-                )
-        if owner is not None:
-            expected_token = await runtime.probe_managed_token(info.instance_id)
-            # Probe may have queued through a restart/release. Revalidate after it.
-            lease = await self.lease_store.get(owner["lease_id"])
-            if (
-                not lease
-                or lease["kind"] not in {"mcp", "computeruse", "agent"}
-                or lease["state"] not in {"reserved", "held"}
-                or lease["epoch"] != owner["epoch"]
-                or lease["expires_at"] <= time.time()
-                or str(lease["workspace_id"]) != str(workspace_id)
-                or lease["instance_id"] != info.instance_id
-            ):
-                raise ValueError("Stream lease ended during guest probe")
-        async with self._streams_guard:
-            if conn_id in self._streams:
-                raise ValueError(f"Duplicate connection_id: {conn_id!r}")
-            if self._stream_count_for_workspace(workspace_id) >= (
-                STREAM_MAX_PER_WORKSPACE
-            ):
-                raise ValueError("too many streams for workspace")
-            if owner is not None:
-                await self.intent_store.reserve(
-                    {
-                        "connection_id": conn_id,
-                        "workspace_id": str(workspace_id),
-                        "instance_id": info.instance_id,
-                        "lease_id": owner["lease_id"],
-                        "epoch": owner["epoch"],
-                        "control_path": control_path,
-                        "guest_token": expected_token,
-                        "state": "starting",
-                    }
-                )
-            reserved = StreamSession(
+            managed = await self._admit(binding, runtime, profile)
+        reserved = await self._reserve(
+            StreamSession(
                 connection_id=conn_id,
                 workspace_id=workspace_id,
                 kind="process",
                 handle=None,
                 runtime=runtime,
-                owner=owner,
-            )
-            self._streams[conn_id] = reserved
+                owner=managed.binding.owner if managed else None,
+            ),
+            managed,
+        )
+        launch = _launch(argv, workdir, env, managed)
+        return await self._spawn_reserved(
+            reserved, info.instance_id, launch, managed=managed is not None
+        )
 
-        async def spawn() -> ProcessHandle:
-            launch = ProcessLaunch(
-                command=argv,
-                workdir=safe_workdir,
-                env=clean_env,
-                control_path=control_path if owner else None,
-                expected_token=expected_token if owner else None,
-                process_profile=isolated_profile,
-                isolated_home=isolated_home,
-            )
-            return await runtime.spawn_process(info.instance_id, launch)
+    async def _admit(
+        self,
+        binding: StreamBinding,
+        runtime: RuntimeBackend,
+        profile: ProcessProfile | None,
+    ) -> _ManagedLaunch:
+        """Admit a managed stream under its live owner lease, or raise.
 
-        task = asyncio.create_task(spawn())
+        The guest token probe may queue through a restart or release, so the
+        lease is checked again after it.
+        """
+        leases = self.lease_store
+        if leases is None or self.intent_store is None:
+            raise RuntimeError(
+                "Managed streams require durable lease and intent stores"
+            )
+        lease = await leases.get(binding.owner["lease_id"])
+        if not (
+            lease_admits(lease, binding, self.epoch)
+            and runtime.supports_managed_process
+        ):
+            raise ValueError("Invalid or ended stream lease")
+        isolated = lease["kind"] == "agent"
+        if profile is not None and not isolated:
+            raise ValueError("Process profiles require an agent lease")
+        token = await runtime.probe_managed_token(binding.instance_id)
+        if not lease_live(await leases.get(binding.owner["lease_id"]), binding):
+            raise ValueError("Stream lease ended during guest probe")
+        if not isolated:
+            return _ManagedLaunch(binding, token, None, None)
+        return _ManagedLaunch(binding, token, profile or "agent", binding.isolated_home)
+
+    async def _reserve(
+        self, session: StreamSession, managed: _ManagedLaunch | None
+    ) -> StreamSession:
+        """Reserve the connection id and a workspace slot for *session*.
+
+        A managed stream commits its durable intent first, so no guest-side
+        launch effect can precede it.
+        """
+        conn_id = session.connection_id
+        async with self._streams_guard:
+            if conn_id in self._streams:
+                raise ValueError(f"Duplicate connection_id: {conn_id!r}")
+            if self._stream_count_for_workspace(session.workspace_id) >= (
+                STREAM_MAX_PER_WORKSPACE
+            ):
+                raise ValueError("too many streams for workspace")
+            if managed is not None:
+                await self._intents().reserve(
+                    managed.binding.intent(), managed.expected_token
+                )
+            self._streams[conn_id] = session
+        return session
+
+    async def _spawn_reserved(
+        self,
+        reserved: StreamSession,
+        instance_id: str,
+        launch: ProcessLaunch,
+        *,
+        managed: bool,
+    ) -> StreamSession:
+        """Spawn the reserved process; hand it out unless a close won the race."""
+        conn_id = reserved.connection_id
+        runtime = reserved.runtime
+        spawn = asyncio.create_task(runtime.spawn_process(instance_id, launch))
         try:
             # Cancellation must not turn an in-flight transport into an orphan.
-            handle = await asyncio.shield(task) if owner else await task
+            handle = await asyncio.shield(spawn) if managed else await spawn
         except BaseException:
-            if owner:
-
-                async def settle() -> None:
-                    try:
-                        reserved.handle = await task
-                    except BaseException:
-                        pass
-                    finally:
-                        reserved.spawn_settled.set()
-                    await self.stream_close(conn_id)
-
-                asyncio.create_task(settle())
+            if managed:
+                self._track(self._settle_abandoned_spawn(reserved, spawn))
             else:
                 async with self._streams_guard:
                     self._streams.pop(conn_id, None)
@@ -206,15 +217,31 @@ class StreamStarts(StreamSessions):
         await runtime.process_close(handle)
         raise ValueError(f"Duplicate connection_id: {conn_id!r}")
 
+    async def _settle_abandoned_spawn(
+        self, reserved: StreamSession, spawn: asyncio.Task[ProcessHandle]
+    ) -> None:
+        """Let a managed spawn whose caller went away settle, then close it."""
+        try:
+            reserved.handle = await spawn
+        except (Exception, asyncio.CancelledError):
+            # Any outcome settles the reservation; the close proves the end.
+            logger.warning(
+                "managed_stream_spawn_abandoned",
+                connection_id=reserved.connection_id,
+                exc_info=True,
+            )
+        finally:
+            reserved.spawn_settled.set()
+        await self.stream_close(reserved.connection_id)
+
     @live_interaction
     async def stream_start_tcp(
         self,
         workspace_id: uuid.UUID,
         connection_id: str,
         host: str,
-        port: int,
-        tls: bool = False,
-        server_hostname: str | None = None,
+        port: object,
+        **options: Unpack[TcpStreamOptions],
     ) -> StreamSession:
         """Open a workspace-local TCP stream via the static in-workspace relay.
 
@@ -222,40 +249,45 @@ class StreamStarts(StreamSessions):
         :meth:`stream_start_process` (see there for the race protocol).
         """
         conn_id = self._sanitize_stream_connection_id(connection_id)
-        clean_host = validate_stream_host(host)
-        clean_port = validate_stream_port(port)
-        use_tls = bool(tls)
-        sni = (server_hostname or "").strip() or clean_host
-        if len(sni) > 255 or "\x00" in sni or "\n" in sni:
-            raise ValueError(f"Invalid server_hostname: {server_hostname!r}")
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not info.instance_id:
-            raise RuntimeError("Workspace has no instance assigned")
-        relay_argv = [
-            *TCP_RELAY_ARGV,
-            clean_host,
-            str(clean_port),
-            "1" if use_tls else "0",
-            sni,
-        ]
-        async with self._streams_guard:
-            if conn_id in self._streams:
-                raise ValueError(f"Duplicate connection_id: {conn_id!r}")
-            if self._stream_count_for_workspace(workspace_id) >= (
-                STREAM_MAX_PER_WORKSPACE
-            ):
-                raise ValueError("too many streams for workspace")
-            self._streams[conn_id] = StreamSession(
+        relay_argv = _relay_argv(
+            validate_stream_host(host), validate_stream_port(port), **options
+        )
+        info, runtime = self._targets.running(workspace_id)
+        await self._reserve(
+            StreamSession(
                 connection_id=conn_id,
                 workspace_id=workspace_id,
                 kind="tcp",
                 handle=None,
                 runtime=runtime,
-            )
+            ),
+            None,
+        )
+        handle = await self._spawn_relay(conn_id, runtime, info.instance_id, relay_argv)
+        async with self._streams_guard:
+            reserved = self._streams.get(conn_id)
+            if reserved is not None and reserved.handle is None:
+                reserved.handle = handle
+                return reserved
         try:
-            handle = await runtime.spawn_process(
-                info.instance_id,
+            await runtime.process_close(handle)
+        except Exception:
+            logger.warning(
+                "stream_relay_close_failed", connection_id=conn_id, exc_info=True
+            )
+        raise ValueError(f"Duplicate connection_id: {conn_id!r}")
+
+    async def _spawn_relay(
+        self,
+        conn_id: str,
+        runtime: RuntimeBackend,
+        instance_id: str,
+        relay_argv: list[str],
+    ) -> ProcessHandle:
+        """Spawn the TCP relay; a failure releases the reservation."""
+        try:
+            return await runtime.spawn_process(
+                instance_id,
                 ProcessLaunch(command=relay_argv, workdir="/workspace", env={}),
             )
         except Exception as exc:
@@ -267,11 +299,3 @@ class StreamStarts(StreamSessions):
                 "workspace python3 relay unavailable: "
                 f"{exc}. The workspace image needs python3 for TCP streams."
             ) from exc
-        async with self._streams_guard:
-            reserved = self._streams.get(conn_id)
-            if reserved is not None and reserved.handle is None:
-                reserved.handle = handle
-                return reserved
-        with contextlib.suppress(Exception):
-            await runtime.process_close(handle)
-        raise ValueError(f"Duplicate connection_id: {conn_id!r}")

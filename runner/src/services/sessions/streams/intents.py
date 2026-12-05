@@ -7,9 +7,42 @@ import json
 import os
 import sqlite3
 import threading
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TypedDict
+
+
+class StreamIntent(TypedDict):
+    """One managed stream bound to its workspace instance and owner lease."""
+
+    connection_id: str
+    workspace_id: str
+    instance_id: str
+    lease_id: str
+    epoch: str
+    control_path: str
+    state: str
+
+
+class StreamIntentRow(StreamIntent):
+    """A persisted intent; ``guest_token`` is the probed token as JSON text."""
+
+    guest_token: str | None
+
+
+def _intent_row(row: sqlite3.Row) -> StreamIntentRow:
+    """Return one ``intents`` row (every column is text, the token nullable)."""
+    return {
+        "connection_id": row["connection_id"],
+        "workspace_id": row["workspace_id"],
+        "instance_id": row["instance_id"],
+        "lease_id": row["lease_id"],
+        "epoch": row["epoch"],
+        "control_path": row["control_path"],
+        "state": row["state"],
+        "guest_token": row["guest_token"],
+    }
 
 
 class StreamIntentStore:
@@ -39,7 +72,7 @@ class StreamIntentStore:
             """)
 
     @contextmanager
-    def _db(self) -> Iterator[sqlite3.Connection]:
+    def _db(self) -> Generator[sqlite3.Connection, None, None]:
         db = sqlite3.connect(self.path)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA journal_mode=WAL")
@@ -50,14 +83,16 @@ class StreamIntentStore:
         finally:
             db.close()
 
-    async def reserve(self, row: dict[str, str]) -> None:
+    async def reserve(
+        self, intent: StreamIntent, guest_token: dict[str, str] | None = None
+    ) -> None:
         """Commit an association before any guest-side launch effect."""
 
         def run() -> None:
             with self.lock, self._db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 if db.execute(
-                    "SELECT 1 FROM ended_owners WHERE lease_id=?", (row["lease_id"],)
+                    "SELECT 1 FROM ended_owners WHERE lease_id=?", (intent["lease_id"],)
                 ).fetchone():
                     raise ValueError("Stream owner has ended")
                 db.execute(
@@ -65,47 +100,40 @@ class StreamIntentStore:
                     "lease_id,epoch,control_path,state,guest_token) "
                     "VALUES (?,?,?,?,?,?,?,?)",
                     (
-                        *tuple(
-                            row[k]
-                            for k in (
-                                "connection_id",
-                                "workspace_id",
-                                "instance_id",
-                                "lease_id",
-                                "epoch",
-                                "control_path",
-                                "state",
-                            )
-                        ),
-                        json.dumps(row["guest_token"])
-                        if row.get("guest_token")
-                        else None,
+                        intent["connection_id"],
+                        intent["workspace_id"],
+                        intent["instance_id"],
+                        intent["lease_id"],
+                        intent["epoch"],
+                        intent["control_path"],
+                        intent["state"],
+                        json.dumps(guest_token) if guest_token else None,
                     ),
                 )
 
         await asyncio.to_thread(run)
 
-    async def get(self, connection_id: str) -> dict | None:
+    async def get(self, connection_id: str) -> StreamIntentRow | None:
         """Read even a closed tombstone (required for workspace authorization)."""
 
-        def run() -> dict | None:
+        def run() -> StreamIntentRow | None:
             with self.lock, self._db() as db:
                 row = db.execute(
                     "SELECT * FROM intents WHERE connection_id=?", (connection_id,)
                 ).fetchone()
-                return dict(row) if row else None
+                return _intent_row(row) if row else None
 
         return await asyncio.to_thread(run)
 
-    async def owner_rows(self, lease_id: str) -> list[dict]:
+    async def owner_rows(self, lease_id: str) -> list[StreamIntentRow]:
         """Atomically fence new reservations and list every owner's intent."""
 
-        def run() -> list[dict]:
+        def run() -> list[StreamIntentRow]:
             with self.lock, self._db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 db.execute("INSERT OR IGNORE INTO ended_owners VALUES (?)", (lease_id,))
                 return [
-                    dict(r)
+                    _intent_row(r)
                     for r in db.execute(
                         "SELECT * FROM intents WHERE lease_id=?", (lease_id,)
                     )
@@ -128,24 +156,21 @@ class StreamIntentStore:
 
     async def list_unfinished(
         self, workspace_id: str | None = None, instance_id: str | None = None
-    ) -> list[dict]:
-        """List recovery intents, retaining terminal rows indefinitely."""
+    ) -> list[StreamIntentRow]:
+        """List recovery intents, retaining terminal rows indefinitely.
 
-        def run() -> list[dict]:
-            clauses = ["state != 'closed'"]
-            values = []
-            for key, value in (
-                ("workspace_id", workspace_id),
-                ("instance_id", instance_id),
-            ):
-                if value is not None:
-                    clauses.append(key + "=?")
-                    values.append(str(value))
+        ``None`` leaves the workspace or instance unfiltered.
+        """
+
+        def run() -> list[StreamIntentRow]:
             with self.lock, self._db() as db:
                 return [
-                    dict(r)
+                    _intent_row(r)
                     for r in db.execute(
-                        "SELECT * FROM intents WHERE " + " AND ".join(clauses), values
+                        "SELECT * FROM intents WHERE state != 'closed' "
+                        "AND (:workspace_id IS NULL OR workspace_id=:workspace_id) "
+                        "AND (:instance_id IS NULL OR instance_id=:instance_id)",
+                        {"workspace_id": workspace_id, "instance_id": instance_id},
                     )
                 ]
 

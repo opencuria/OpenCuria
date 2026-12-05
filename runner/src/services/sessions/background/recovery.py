@@ -12,6 +12,7 @@ import structlog
 from src.runtime.base import RuntimeBackend
 from src.runtime.fencing import live_interaction
 from src.runtime.json_values import is_json_object
+from src.services.workspace_helpers import sanitize_exec_workdir
 
 from .guest import (
     BACKGROUND_STOP_GRACE_S,
@@ -118,7 +119,7 @@ class BackgroundRecovery(BackgroundGuest):
                 f"expected must hold at most {BACKGROUND_VERIFY_MAX_ENTRIES} entries"
             )
         try:
-            info, runtime = self._target(workspace_id)
+            info, runtime = self._targets.running(workspace_id)
         except (ValueError, RuntimeError) as exc:
             return _unreachable(expected, exc)
         results: list[ProcessStatus] = []
@@ -196,7 +197,7 @@ class BackgroundRecovery(BackgroundGuest):
                 raise TypeError("workdir must be text")
             workdir = ""
         try:
-            safe_workdir = self._sanitize_exec_workdir(workdir)
+            safe_workdir = sanitize_exec_workdir(workdir)
         except ValueError:
             safe_workdir = "/workspace"
         return BackgroundProcess(
@@ -259,11 +260,9 @@ class BackgroundRecovery(BackgroundGuest):
         missing runtime means nothing is left to signal. Narrow on purpose:
         unexpected errors propagate.
         """
-        if self._get_cached is None or self._get_runtime is None:
-            return None
         try:
-            info = self._get_cached(workspace_id)
-            runtime = self._get_runtime(workspace_id)
+            info = self._targets.get_cached(workspace_id)
+            runtime = self._targets.get_runtime(workspace_id)
         except (ValueError, RuntimeError):
             return None
         if not info.instance_id:

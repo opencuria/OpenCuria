@@ -34,13 +34,13 @@ from .services.sessions.streams.intents import StreamIntentStore
 from .services.sessions.streams.manager import StreamManager
 from .services.sessions.terminals import TerminalManager, TerminalPolicy
 from .services.windows_activation import WindowsActivationService
-from .services.workspace_helpers import sanitize_exec_workdir
 from .services.workspace_lifecycle import (
     LifecycleServices,
     RemovalVerifier,
     WorkspaceLifecycle,
 )
 from .services.workspace_registry import LifecycleMark, WorkspaceRegistry
+from .services.workspace_targets import WorkspaceTargets
 
 logger = structlog.get_logger(__name__)
 
@@ -211,24 +211,13 @@ class WorkspaceService:
             self.credentials.inject_workspace_credentials,
         )
         self.images.lifecycle_context = self.registry.lifecycle
-        self.streams = StreamManager(
-            runtime, get_cached, get_runtime, sanitize_exec_workdir
-        )
+        targets = WorkspaceTargets(get_cached, get_runtime)
+        self.streams = StreamManager(targets, runtime=runtime)
         self.background = BackgroundProcessManager(
-            runtime,
-            get_cached,
-            get_runtime,
-            sanitize_exec_workdir,
-            WORKSPACE_CREDENTIAL_ENV_FILE,
+            targets, WORKSPACE_CREDENTIAL_ENV_FILE
         )
-        self.files = FileManager(runtime, get_cached, get_runtime)
-        self.harness = HarnessExecService(
-            runtime,
-            get_cached,
-            get_runtime,
-            sanitize_exec_workdir,
-            WORKSPACE_CREDENTIAL_ENV_FILE,
-        )
+        self.files = FileManager(targets)
+        self.harness = HarnessExecService(targets, WORKSPACE_CREDENTIAL_ENV_FILE)
         self.git = GitService(get_cached, get_runtime)
         self.desktop = DesktopManager(get_cached, get_runtime)
         self.windows_activation = WindowsActivationService(get_cached, get_runtime)

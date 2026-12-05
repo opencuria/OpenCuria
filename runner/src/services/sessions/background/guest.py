@@ -6,7 +6,6 @@ import asyncio
 import re
 import shlex
 import uuid
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TypeAlias
@@ -14,16 +13,13 @@ from typing import TypeAlias
 import structlog
 
 from src.generated import realtime_runner as protocol
-from src.models import WorkspaceInfo
 from src.runtime.base import PROBE_OUTPUT_LIMIT, RuntimeBackend
 from src.runtime.json_values import JsonObject
 from src.runtime.stream_wrapper import validated_env
 from src.services.capture_fence import CaptureFence
 from src.services.credentials import WORKSPACE_CREDENTIAL_ENV_FILE
 from src.services.workspace_helpers import KeyedLockMap
-from src.services.workspace_helpers import (
-    sanitize_exec_workdir as _canonical_sanitize_exec_workdir,
-)
+from src.services.workspace_targets import WorkspaceTargets
 
 logger = structlog.get_logger(__name__)
 
@@ -105,21 +101,11 @@ class BackgroundGuest:
 
     def __init__(
         self,
-        runtime: RuntimeBackend | None = None,
-        get_cached: Callable[[uuid.UUID], WorkspaceInfo] | None = None,
-        get_runtime: Callable[[uuid.UUID], RuntimeBackend] | None = None,
-        sanitize_exec_workdir: Callable[[str], str] | None = None,
+        targets: WorkspaceTargets,
         credential_env_file: str = WORKSPACE_CREDENTIAL_ENV_FILE,
     ) -> None:
         self.capture_fence: CaptureFence | None = None
-        self._runtime = runtime
-        self._get_cached = get_cached
-        self._get_runtime = get_runtime
-        self._sanitize_exec_workdir = (
-            sanitize_exec_workdir
-            if sanitize_exec_workdir is not None
-            else _canonical_sanitize_exec_workdir
-        )
+        self._targets = targets
         self._credential_env_file = credential_env_file
         self._background_processes: dict[uuid.UUID, dict[str, BackgroundProcess]] = {}
         self._background_lock = asyncio.Lock()
@@ -133,18 +119,6 @@ class BackgroundGuest:
         self._background_start_lock_map: KeyedLockMap[tuple[uuid.UUID, str]] = (
             KeyedLockMap()
         )
-
-    def _target(self, workspace_id: uuid.UUID) -> tuple[WorkspaceInfo, RuntimeBackend]:
-        """Return the running workspace and its runtime, or raise."""
-        if self._get_cached is None or self._get_runtime is None:
-            raise RuntimeError(
-                "BackgroundProcessManager has no workspace lookup configured"
-            )
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not info.instance_id:
-            raise RuntimeError("Workspace has no instance assigned")
-        return info, runtime
 
     @staticmethod
     def _sanitize_background_file_path(value: object, suffix: str) -> str:

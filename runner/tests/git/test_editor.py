@@ -15,6 +15,7 @@ import pytest
 from src.models import WorkspaceInfo
 from src.services.files import FileManager
 from src.services.git.service import GitService
+from src.services.workspace_targets import WorkspaceTargets
 from tests.support.git import FakeGitRuntime, commit_file, git, make_repo
 
 
@@ -65,9 +66,7 @@ class Editor:
         self.workspace_id = uuid.uuid4()
         info = WorkspaceInfo(self.workspace_id, "editor-instance", "running")
         self.git = GitService(lambda _: info, lambda _: runtime)
-        self.files = FileManager(
-            get_cached=lambda _: info, get_runtime=lambda _: runtime
-        )
+        self.files = FileManager(WorkspaceTargets(lambda _: info, lambda _: runtime))
 
     async def op(self, operation: str, **args) -> dict:
         return await self.git.execute_git_operation(

@@ -16,13 +16,11 @@ import re
 import shlex
 import tarfile
 import uuid
-from collections.abc import Callable
 from typing import Any
 
 import structlog
 
 from src.generated import realtime_runner as protocol
-from src.models import WorkspaceInfo
 from src.runtime.base import (
     COMMAND_OUTPUT_LIMIT,
     PROBE_OUTPUT_LIMIT,
@@ -35,6 +33,7 @@ from src.runtime.json_values import JsonObject
 from .capture_fence import CaptureFence
 from .editor_protocol import EDITOR_FILE_SCRIPT, EDITOR_MAX_BYTES, editor_command
 from .workspace_helpers import sanitize_path as _sanitize_path
+from .workspace_targets import WorkspaceTargets
 
 logger = structlog.get_logger(__name__)
 
@@ -155,21 +154,13 @@ def build_find_files_command(query: str, limit: int) -> list[str]:
 class FileManager:
     """Owns stateful workspace file operations.
 
-    Runtime backends and workspace lookup functions are injected by the
-    runner composition root. Upload limits use
-    :data:`FILE_UPLOAD_MAX_SIZE`.
+    The runner composition root injects the workspace lookups. Upload limits
+    use :data:`FILE_UPLOAD_MAX_SIZE`.
     """
 
-    def __init__(
-        self,
-        runtime: RuntimeBackend | None = None,
-        get_cached: Callable[[uuid.UUID], WorkspaceInfo] | None = None,
-        get_runtime: Callable[[uuid.UUID], RuntimeBackend] | None = None,
-    ) -> None:
+    def __init__(self, targets: WorkspaceTargets) -> None:
         self.capture_fence: CaptureFence | None = None
-        self._runtime = runtime
-        self._get_cached = get_cached
-        self._get_runtime = get_runtime
+        self._targets = targets
         # Limit concurrent file-read SSH channels per workspace to avoid
         # exhausting the SSH server's MaxSessions limit (default: 10).
         # Each read_file call opens at most 1 SSH channel, so a limit of 4
@@ -177,23 +168,13 @@ class FileManager:
         self._file_read_semaphores: dict[uuid.UUID, asyncio.Semaphore] = {}
         self._editor_write_lock = asyncio.Lock()
 
-    def _target(self, workspace_id: uuid.UUID) -> tuple[WorkspaceInfo, RuntimeBackend]:
-        """Return the running workspace and its runtime, or raise."""
-        if self._get_cached is None or self._get_runtime is None:
-            raise RuntimeError("FileManager has no workspace lookup configured")
-        info = self._get_cached(workspace_id)
-        runtime = self._get_runtime(workspace_id)
-        if not info.instance_id:
-            raise RuntimeError("Workspace has no instance assigned")
-        return info, runtime
-
     @live_interaction
     async def read_editor_file(
         self, workspace_id: uuid.UUID, path: str
     ) -> dict[str, Any]:
         """Read complete UTF-8 text and its revision for an editor document."""
         safe_path = self.normalize_file_path(path, allow_external=False)
-        info, runtime = self._target(workspace_id)
+        info, runtime = self._targets.running(workspace_id)
         safe_path = await self._realpath_under_workspace(
             runtime, info.instance_id, safe_path
         )
@@ -235,7 +216,7 @@ class FileManager:
             r"[0-9a-f]{64}|missing", expected_revision
         ):
             raise ValueError("Invalid expected_revision")
-        info, runtime = self._target(workspace_id)
+        info, runtime = self._targets.running(workspace_id)
         async with self._editor_write_lock:
             safe_path = await self._realpath_under_workspace(
                 runtime, info.instance_id, safe_path
@@ -335,7 +316,7 @@ class FileManager:
         Returns a list of dicts with ``name``, ``path``, ``type``, ``size``.
         """
         safe_path = self.normalize_file_path(path, allow_external=allow_external)
-        info, runtime = self._target(workspace_id)
+        info, runtime = self._targets.running(workspace_id)
         safe_path = await self._realpath_under_workspace(
             runtime, info.instance_id, safe_path, allow_external=allow_external
         )
@@ -391,7 +372,7 @@ class FileManager:
         """
         safe_query = sanitize_find_query(query)
         capped = max(1, min(int(limit), FIND_FILES_DEFAULT_LIMIT))
-        info, runtime = self._target(workspace_id)
+        info, runtime = self._targets.running(workspace_id)
 
         command = build_find_files_command(safe_query, capped)
         exit_code, output = await _bounded_exec(
@@ -440,7 +421,7 @@ class FileManager:
         are fetched simultaneously.
         """
         safe_path = self.normalize_file_path(path, allow_external=allow_external)
-        info, runtime = self._target(workspace_id)
+        info, runtime = self._targets.running(workspace_id)
 
         # One semaphore per workspace; created lazily.
         sem = self._file_read_semaphores.get(workspace_id)
@@ -542,7 +523,7 @@ class FileManager:
             mode: File permission bits applied after the write.
         """
         safe_path = self.normalize_file_path(path, allow_external=allow_external)
-        info, runtime = self._target(workspace_id)
+        info, runtime = self._targets.running(workspace_id)
         safe_path = await self._realpath_under_workspace(
             runtime, info.instance_id, safe_path, allow_external=allow_external
         )

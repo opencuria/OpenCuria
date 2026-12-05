@@ -90,6 +90,7 @@ forbidden_modules = [
   "src.services.workspace_helpers",
   "src.services.workspace_lifecycle",
   "src.services.workspace_registry",
+  "src.services.workspace_targets",
 ]
 allow_indirect_imports = true
 
@@ -122,6 +123,7 @@ forbidden_modules = [
   "src.services.workspace_helpers",
   "src.services.workspace_lifecycle",
   "src.services.workspace_registry",
+  "src.services.workspace_targets",
 ]
 allow_indirect_imports = true
 
@@ -154,7 +156,7 @@ layers = [
   "credentials",
   "files | images",
   "capture_fence",
-  "editor_protocol | operation_journal | system_metrics | windows_activation | workspace_helpers | workspace_registry",
+  "editor_protocol | operation_journal | system_metrics | windows_activation | workspace_helpers | workspace_registry | workspace_targets",
 ]
 
 [[tool.importlinter.contracts]]

@@ -24,6 +24,7 @@ from src.services.workspace_helpers import (
     sanitize_exec_workdir,
     sanitize_path,
 )
+from src.services.workspace_targets import WorkspaceTargets
 from tests.support.local_runtime import LocalFileRuntime, workspace_tempdir
 
 
@@ -38,7 +39,7 @@ def _manager(runtime: object) -> tuple[FileManager, uuid.UUID]:
     workspace_id = uuid.uuid4()
     info = WorkspaceInfo(workspace_id, "local", "running")
     return FileManager(
-        get_cached=lambda _: info, get_runtime=lambda _: runtime
+        WorkspaceTargets(lambda _: info, lambda _: runtime)
     ), workspace_id
 
 

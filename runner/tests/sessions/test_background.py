@@ -25,6 +25,7 @@ from src.services.sessions.background.guest import (
     BackgroundLaunch,
 )
 from src.services.sessions.background.manager import BackgroundProcessManager
+from src.services.workspace_targets import WorkspaceTargets
 from tests.support.interface import make_interface
 
 
@@ -589,8 +590,7 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
         def _boom(_workspace_id: uuid.UUID):
             raise OSError("store exploded")
 
-        service.background._get_cached = _boom
-        service.background._get_runtime = _boom
+        service.background._targets = WorkspaceTargets(_boom, _boom)
 
         with pytest.raises(OSError):
             await service.background.kill_all_background_processes(ws_id, reason="test")

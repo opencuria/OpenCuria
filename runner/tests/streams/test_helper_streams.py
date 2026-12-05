@@ -25,6 +25,7 @@ from src.runtime.guest_paths import guest_temp_path
 from src.runtime.managed_process import ProcessLaunch, managed_isolated_argv
 from src.services.sessions.desktop.lease_store import DesktopLeaseStore, LeaseIntent
 from src.services.sessions.streams.manager import StreamManager
+from src.services.workspace_targets import WorkspaceTargets
 from tests.support.local_runtime import pipes, stdout_of
 from tests.support.runtime import running, runtime_of
 from tests.support.streams import (
@@ -80,7 +81,7 @@ async def helper_case(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncIterator[HelperCase]:
     monkeypatch.setattr(
-        "src.services.sessions.streams.start.STREAM_CONTROL_ROOT",
+        "src.services.sessions.streams.admission.STREAM_CONTROL_ROOT",
         str(tmp_path / "control"),
     )
     workspace = uuid.uuid4()
@@ -100,8 +101,7 @@ async def helper_case(
     )
     runtime = HelperRuntime()
     manager = StreamManager(
-        get_cached=running("instance"),
-        get_runtime=runtime_of(runtime),
+        WorkspaceTargets(running("instance"), runtime_of(runtime)),
         state_dir=tmp_path,
         lease_store=leases,
         epoch=owner["epoch"],
@@ -214,7 +214,7 @@ async def test_helper_rejects_ended_or_mismatched_lease(
         await case.leases.mark_closing(case.owner["lease_id"])
     elif ended == "expired":
         monkeypatch.setattr(
-            "src.services.sessions.streams.start.time.time", lambda: 1e12
+            "src.services.sessions.streams.admission.time.time", lambda: 1e12
         )
     owner = dict(case.owner)
     if ended == "stale":

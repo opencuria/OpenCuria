@@ -14,7 +14,7 @@ from src.runtime.agent_env import (
 )
 from src.runtime.base import ProcessHandle
 from src.runtime.managed_process import ProcessLaunch, managed_argv, managed_close_argv
-from src.services.sessions.streams.intents import StreamIntentStore
+from src.services.sessions.streams.intents import StreamIntentRow, StreamIntentStore
 from src.services.sessions.streams.session import StreamSession, StreamSessions
 from tests.support.runtime import FakeRuntime
 
@@ -122,13 +122,8 @@ def intents(manager: StreamSessions) -> StreamIntentStore:
     return manager.intent_store
 
 
-async def stream_row(
-    manager: StreamSessions, connection_id: str
-) -> dict[str, str | None]:
-    """Return the persisted intent row of *connection_id* (it must exist).
-
-    Every column is text; only ``guest_token`` may be NULL.
-    """
+async def stream_row(manager: StreamSessions, connection_id: str) -> StreamIntentRow:
+    """Return the persisted intent row of *connection_id* (it must exist)."""
     row = await manager.stream_record(connection_id)
     assert row is not None
     return row
@@ -136,6 +131,4 @@ async def stream_row(
 
 async def control_path(manager: StreamSessions, connection_id: str) -> Path:
     """Return the guest control directory recorded for *connection_id*."""
-    path = (await stream_row(manager, connection_id))["control_path"]
-    assert path is not None
-    return Path(path)
+    return Path((await stream_row(manager, connection_id))["control_path"])

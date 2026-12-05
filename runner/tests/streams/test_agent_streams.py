@@ -4,32 +4,52 @@ from __future__ import annotations
 
 import time
 import uuid
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from typing_extensions import override
 
+from src.models import WorkspaceInfo
 from src.runtime.base import ProcessHandle
+from src.runtime.json_values import JsonObject
+from src.runtime.managed_process import ProcessLaunch
 from src.services.sessions.streams.manager import StreamManager
+from src.services.workspace_targets import WorkspaceTargets
+from tests.support.runtime import FakeRuntime
 
 
-class Runtime:
-    supports_managed_process = True
+class Runtime(FakeRuntime):
+    def __init__(self) -> None:
+        self.spawned = AsyncMock(return_value=ProcessHandle("guest", object()))
+        self.closed = AsyncMock(return_value=True)
 
-    def __init__(self):
-        self.spawn_process = AsyncMock(return_value=ProcessHandle("guest", object()))
-        self.probe_managed_token = AsyncMock(
-            return_value={"boot_id": "boot", "init_starttime": "1"}
-        )
-        self.close_managed_process = AsyncMock(return_value=True)
-        self.process_close = AsyncMock(return_value=True)
-        self.process_write = AsyncMock()
-        self.process_write_eof = AsyncMock()
+    @property
+    @override
+    def supports_managed_process(self) -> bool:
+        return True
+
+    @override
+    async def probe_managed_token(self, instance_id: str) -> dict[str, str]:
+        return {"boot_id": "boot", "init_starttime": "1"}
+
+    @override
+    async def spawn_process(
+        self, instance_id: str, launch: ProcessLaunch
+    ) -> ProcessHandle:
+        return await self.spawned(instance_id, launch)
+
+    @override
+    async def close_managed_process(self, instance_id: str, control_path: str) -> bool:
+        return True
+
+    @override
+    async def process_close(self, handle: ProcessHandle) -> bool | None:
+        return await self.closed(handle)
 
 
 class LeaseStore:
-    def __init__(self, kind):
-        self.lease = {
+    def __init__(self, kind: str) -> None:
+        self.lease: JsonObject = {
             "kind": kind,
             "epoch": "epoch",
             "expires_at": time.time() + 180,
@@ -38,7 +58,7 @@ class LeaseStore:
             "instance_id": "guest",
         }
 
-    async def get(self, _lease_id):
+    async def get(self, lease_id: str) -> JsonObject:
         return dict(self.lease)
 
 
@@ -47,9 +67,9 @@ class LeaseStore:
 async def test_managed_stream_accepts_mcp_and_agent_leases(tmp_path, kind):
     workspace = uuid.UUID("00000000-0000-0000-0000-000000000001")
     runtime = Runtime()
+    info = WorkspaceInfo(workspace, "guest", "running")
     manager = StreamManager(
-        get_cached=lambda _: SimpleNamespace(instance_id="guest"),
-        get_runtime=lambda _: runtime,
+        WorkspaceTargets(lambda _: info, lambda _: runtime),
         state_dir=tmp_path,
         lease_store=LeaseStore(kind),
         epoch="epoch",
@@ -63,5 +83,5 @@ async def test_managed_stream_accepts_mcp_and_agent_leases(tmp_path, kind):
     )
 
     assert session.owner == {"lease_id": "lease", "epoch": "epoch"}
-    runtime.spawn_process.assert_awaited_once()
+    runtime.spawned.assert_awaited_once()
     await manager.close_all_streams()

@@ -10,6 +10,7 @@ from src.models import WorkspaceInfo
 from src.runtime.base import PROBE_OUTPUT_LIMIT, RuntimeBackend
 from src.runtime.fencing import live_interaction
 from src.runtime.stream_wrapper import validated_env
+from src.services.workspace_helpers import sanitize_exec_workdir
 
 from .guest import (
     BACKGROUND_STATUS_BATCH_SIZE,
@@ -45,8 +46,8 @@ class BackgroundProcessManager(BackgroundRecovery):
         command = (launch.command or "").strip()
         if not command:
             raise ValueError("command must not be empty")
-        safe_workdir = self._sanitize_exec_workdir(launch.workdir)
-        info, runtime = self._target(workspace_id)
+        safe_workdir = sanitize_exec_workdir(launch.workdir)
+        info, runtime = self._targets.running(workspace_id)
         extra_env = validated_env(launch.env)
 
         # Restart safety: serialised per process_id so two concurrent
@@ -243,9 +244,9 @@ class BackgroundProcessManager(BackgroundRecovery):
         if not tracked:
             return []
         try:
-            if self._get_runtime is None or not info.instance_id:
+            if not info.instance_id:
                 raise RuntimeError("runtime unavailable")
-            runtime = self._get_runtime(info.workspace_id)
+            runtime = self._targets.get_runtime(info.workspace_id)
             return await self._background_statuses(
                 runtime, info.instance_id, tracked, tolerate_errors=True
             )
@@ -279,7 +280,7 @@ class BackgroundProcessManager(BackgroundRecovery):
         process_id: str,
     ) -> ProcessStatus:
         """Return the live status of one tracked background process."""
-        info, runtime = self._target(workspace_id)
+        info, runtime = self._targets.running(workspace_id)
         async with self._background_lock:
             entry = self._get_background_entry(workspace_id, process_id)
         return await self._background_status_locked(runtime, info.instance_id, entry)
@@ -290,7 +291,7 @@ class BackgroundProcessManager(BackgroundRecovery):
         workspace_id: uuid.UUID,
     ) -> list[ProcessStatus]:
         """Return live statuses for all tracked background processes."""
-        info, runtime = self._target(workspace_id)
+        info, runtime = self._targets.running(workspace_id)
         async with self._background_lock:
             entries = list(self._background_processes.get(workspace_id, {}).values())
         statuses = await self._background_statuses(runtime, info.instance_id, entries)
@@ -325,7 +326,7 @@ class BackgroundProcessManager(BackgroundRecovery):
         SIGKILL. Already exited processes are cleaned up and reported as
         exited.
         """
-        info, runtime = self._target(workspace_id)
+        info, runtime = self._targets.running(workspace_id)
         async with self._background_lock:
             entry = self._get_background_entry(workspace_id, process_id)
         instance_id = info.instance_id

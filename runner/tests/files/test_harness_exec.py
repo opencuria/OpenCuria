@@ -20,6 +20,7 @@ from src.services.harness_exec import (
     HARNESS_STREAM_LIMIT,
     HarnessExecService,
 )
+from src.services.workspace_targets import WorkspaceTargets
 from tests.support.local_runtime import LocalFileRuntime
 
 
@@ -167,8 +168,7 @@ def _service(runtime: object, tmp_path: Path) -> tuple[HarnessExecService, uuid.
     info = WorkspaceInfo(workspace_id, "local", "running")
     return (
         HarnessExecService(
-            get_cached=lambda _: info,
-            get_runtime=lambda _: runtime,
+            WorkspaceTargets(lambda _: info, lambda _: runtime),
             credential_env_file=str(tmp_path / "absent-credentials"),
         ),
         workspace_id,

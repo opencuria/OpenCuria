@@ -16,7 +16,9 @@ from src.runtime.managed_process import (
     ProcessLaunch,
     managed_argv,
 )
+from src.services.sessions.streams.intents import StreamIntent
 from src.services.sessions.streams.manager import StreamManager
+from src.services.workspace_targets import WorkspaceTargets
 from tests.support.local_runtime import pipes, stdout_of
 from tests.support.runtime import runtime_of
 from tests.support.streams import (
@@ -34,7 +36,7 @@ from tests.support.waiting import eventually, eventually_in_thread
 def local_control_root(tmp_path, monkeypatch):
     """Use real scripts without requiring root guest-filesystem permissions."""
     monkeypatch.setattr(
-        "src.services.sessions.streams.start.STREAM_CONTROL_ROOT",
+        "src.services.sessions.streams.admission.STREAM_CONTROL_ROOT",
         str(tmp_path / "guest-streams"),
     )
 
@@ -145,11 +147,34 @@ def manager(
         state="reserved",
     )
     return StreamManager(
-        get_cached=lambda _: info,
-        get_runtime=runtime_of(runtime),
+        WorkspaceTargets(lambda _: info, runtime_of(runtime)),
         state_dir=tmp_path,
         lease_store=_Leases(lease),
     )
+
+
+def _cache_removed(_workspace_id: uuid.UUID) -> WorkspaceInfo:
+    raise ValueError("cache removed")
+
+
+def intent_of(
+    owner: dict[str, str],
+    workspace: uuid.UUID,
+    connection_id: str,
+    control_path: str,
+    *,
+    state: str = "starting",
+) -> StreamIntent:
+    """Return the durable intent of a stream of *owner* on ``instance``."""
+    return {
+        "connection_id": connection_id,
+        "workspace_id": str(workspace),
+        "instance_id": "instance",
+        "lease_id": owner["lease_id"],
+        "epoch": owner["epoch"],
+        "control_path": control_path,
+        "state": state,
+    }
 
 
 def lease_of(streams: StreamManager) -> dict[str, object]:
@@ -275,16 +300,7 @@ async def test_persisted_starting_intent_without_transport(tmp_path):
         WorkspaceInfo(workspace, "instance", "running"),
     )
     path = str(tmp_path / "guest-control")
-    await intents(m).reserve(
-        dict(
-            owner,
-            connection_id="crashed",
-            workspace_id=str(workspace),
-            instance_id="instance",
-            control_path=path,
-            state="starting",
-        )
-    )
+    await intents(m).reserve(intent_of(owner, workspace, "crashed", path))
     restarted = manager(
         tmp_path,
         runtime,
@@ -332,14 +348,7 @@ async def test_old_incarnation_status_proof(tmp_path, same_instance, status, clo
     )
     m = manager(tmp_path, runtime, workspace, owner, info)
     await intents(m).reserve(
-        dict(
-            owner,
-            connection_id="proof",
-            workspace_id=str(workspace),
-            instance_id="instance",
-            control_path=str(tmp_path / "unused"),
-            state="starting",
-        )
+        intent_of(owner, workspace, "proof", str(tmp_path / "unused"))
     )
     assert await m.close_owner_streams(owner["lease_id"]) is closed
     assert (await stream_row(m, "proof"))["state"] == (
@@ -372,14 +381,7 @@ async def test_recovery_bound_runtime_not_replacement_status(tmp_path):
     )
     m._runtime = old
     await intents(m).reserve(
-        dict(
-            owner,
-            connection_id="proof",
-            workspace_id=str(workspace),
-            instance_id="instance",
-            control_path=str(tmp_path / "unused"),
-            state="starting",
-        )
+        intent_of(owner, workspace, "proof", str(tmp_path / "unused"))
     )
     assert not await m.close_owner_streams(owner["lease_id"])
 
@@ -556,16 +558,9 @@ async def test_confirm_workspace_ended_durable_without_cache(
         WorkspaceInfo(workspace, "replacement", "running"),
     )
     m._runtime = ProofRuntime()
-    m._get_cached = lambda _: (_ for _ in ()).throw(ValueError("cache removed"))
+    m._targets = WorkspaceTargets(_cache_removed, m._targets.get_runtime)
     await intents(m).reserve(
-        dict(
-            owner,
-            connection_id="ended",
-            workspace_id=str(workspace),
-            instance_id="instance",
-            control_path="unused",
-            state="closing",
-        )
+        intent_of(owner, workspace, "ended", "unused", state="closing")
     )
     assert await m.confirm_workspace_ended(workspace, "instance") is expected
     assert (await stream_row(m, "ended"))["state"] == (
@@ -573,16 +568,7 @@ async def test_confirm_workspace_ended_durable_without_cache(
     )
     if expected:
         with pytest.raises(ValueError, match="Stream owner has ended"):
-            await intents(m).reserve(
-                dict(
-                    owner,
-                    connection_id="late",
-                    workspace_id=str(workspace),
-                    instance_id="instance",
-                    control_path="unused",
-                    state="starting",
-                )
-            )
+            await intents(m).reserve(intent_of(owner, workspace, "late", "unused"))
 
 
 @pytest.mark.asyncio
@@ -606,20 +592,16 @@ async def test_confirmation_pending_spawn_bounded_and_retained(tmp_path, monkeyp
         owner,
         WorkspaceInfo(workspace, "instance", "running"),
     )
-    await intents(m).reserve(
-        dict(
-            owner,
-            connection_id="pending",
-            workspace_id=str(workspace),
-            instance_id="instance",
-            control_path="unused",
-            state="starting",
-        )
-    )
+    await intents(m).reserve(intent_of(owner, workspace, "pending", "unused"))
     from src.services.sessions.streams.session import StreamSession
 
     m._streams["pending"] = StreamSession(
-        "pending", workspace, "process", None, ProofRuntime(), owner=owner
+        "pending",
+        workspace,
+        "process",
+        None,
+        ProofRuntime(),
+        owner={"lease_id": owner["lease_id"], "epoch": owner["epoch"]},
     )
     assert not await m.confirm_workspace_ended(workspace, "instance")
     assert (await stream_row(m, "pending"))["state"] == "starting"
@@ -720,8 +702,7 @@ async def test_shared_desktop_unhold_preserves_mcp_streams_but_release_closes_th
     runtime = ManagedProcessRuntime()
     info = WorkspaceInfo(workspace, "instance", "running")
     streams = StreamManager(
-        get_cached=lambda _: info,
-        get_runtime=runtime_of(runtime),
+        WorkspaceTargets(lambda _: info, runtime_of(runtime)),
         lease_store=store,
         state_dir=tmp_path,
         epoch="epoch",
