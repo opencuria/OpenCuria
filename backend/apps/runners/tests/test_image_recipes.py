@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -14,16 +13,25 @@ from apps.runners.models.images import (
 )
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.image_recipes import (
+    ImageRecipe,
     powershell_literal,
     render_init_script,
     validate_recipe,
 )
 
 
-def recipe(base_distro: str, **fields) -> SimpleNamespace:
-    values = {"packages": [], "env_vars": {}, "custom_init_script": ""}
-    values.update(fields)
-    return SimpleNamespace(base_distro=base_distro, **values)
+def recipe(
+    base_distro: str,
+    packages: list[str] | None = None,
+    env_vars: dict[str, object] | None = None,
+    custom_init_script: str = "",
+) -> ImageRecipe:
+    return ImageRecipe(
+        base_distro=base_distro,
+        packages=packages or [],
+        env_vars=env_vars or {},
+        custom_init_script=custom_init_script,
+    )
 
 
 def test_linux_recipe_renders_bash_with_the_desktop_block():
@@ -90,7 +98,9 @@ def test_empty_windows_recipe_only_sets_the_error_policy():
 def test_powershell_literals_never_expand_or_end_early():
     assert powershell_literal("a'b") == "'a''b'"
     # PowerShell also ends verbatim strings at typographic single quotes.
-    assert powershell_literal("‘x’ ‚y‛") == "'‘‘x’’ ‚‚y‛‛'"
+    assert powershell_literal("\u2018x\u2019 \u201ay\u201b") == (
+        "'\u2018\u2018x\u2019\u2019 \u201a\u201ay\u201b\u201b'"
+    )
     assert powershell_literal("$env:X `n") == "'$env:X `n'"
 
 

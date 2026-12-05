@@ -12,30 +12,55 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING
 
 from apps.runners.domain.guest_os import distro_guest_os, guest_os_for_distro
 from apps.runners.exceptions import ImageRecipeValidationError
 from common.guest_os import LINUX, WINDOWS
+
+if TYPE_CHECKING:
+    from apps.runners.models.images import ImageDefinition
 
 #: winget package identifiers, e.g. ``Git.Git`` or ``OpenJS.NodeJS.LTS``.
 WINGET_PACKAGE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+_-]*")
 #: Environment variable names every guest shell accepts.
 ENV_VAR_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 #: Characters PowerShell treats as single quotes inside a verbatim string.
-_POWERSHELL_QUOTES = "'‘’‚‛"
+_POWERSHELL_QUOTES = "'\u2018\u2019\u201a\u201b"
 _DESKTOP_SESSION_SCRIPT = (
     Path(__file__).resolve().parents[1] / "scripts" / "qemu_desktop_session.sh"
 )
 
 
-def _recipe_packages(definition: Any) -> list[str]:
-    return [p.strip() for p in list(definition.packages or []) if p.strip()]
+@dataclass(frozen=True)
+class ImageRecipe:
+    """The recipe fields of an image definition that a build script renders."""
+
+    base_distro: str
+    packages: list[str] = field(default_factory=list[str])
+    env_vars: dict[str, object] = field(default_factory=dict[str, object])
+    custom_init_script: str = ""
+
+    @classmethod
+    def of(cls, definition: ImageDefinition) -> ImageRecipe:
+        """Read the recipe of a stored image definition."""
+        return cls(
+            base_distro=definition.base_distro,
+            packages=list(definition.packages or []),
+            env_vars=dict(definition.env_vars or {}),
+            custom_init_script=definition.custom_init_script or "",
+        )
+
+    @property
+    def package_names(self) -> list[str]:
+        """Return the non-blank package names, trimmed."""
+        return [p.strip() for p in self.packages if p.strip()]
 
 
 def validate_recipe(
-    base_distro: str, packages: Iterable[str], env_vars: Mapping[str, Any]
+    base_distro: str, packages: Iterable[str], env_vars: Mapping[str, object]
 ) -> None:
     """Reject Windows recipe values that are not winget IDs or variable names.
 
@@ -64,7 +89,7 @@ def desktop_session_init_script_block() -> str:
     return "\n" + _DESKTOP_SESSION_SCRIPT.read_text(encoding="utf-8").strip() + "\n"
 
 
-def render_linux_init_script(definition: Any) -> str:
+def render_linux_init_script(recipe: ImageRecipe) -> str:
     """Bash: apt packages, ``/etc/profile.d`` environment, custom steps, desktop."""
     lines = [
         "#!/bin/bash",
@@ -72,7 +97,7 @@ def render_linux_init_script(definition: Any) -> str:
         "",
     ]
 
-    packages = _recipe_packages(definition)
+    packages = recipe.package_names
     if packages:
         lines += [
             "export DEBIAN_FRONTEND=noninteractive",
@@ -82,7 +107,7 @@ def render_linux_init_script(definition: Any) -> str:
             "",
         ]
 
-    env_vars = dict(definition.env_vars or {})
+    env_vars = recipe.env_vars
     if env_vars:
         lines += [
             "cat >/etc/profile.d/opencuria-image-env.sh <<'EOF'",
@@ -98,7 +123,7 @@ def render_linux_init_script(definition: Any) -> str:
             "",
         ]
 
-    custom_script = (definition.custom_init_script or "").strip()
+    custom_script = recipe.custom_init_script.strip()
     if custom_script:
         lines += [
             "# Custom image definition steps",
@@ -119,7 +144,7 @@ def powershell_literal(value: object) -> str:
     return f"'{text}'"
 
 
-def render_windows_init_script(definition: Any) -> str:
+def render_windows_init_script(recipe: ImageRecipe) -> str:
     """PowerShell: winget packages, machine environment, custom steps.
 
     The Windows desktop is provided by the runner, so no desktop block follows.
@@ -130,7 +155,7 @@ def render_windows_init_script(definition: Any) -> str:
         "",
     ]
 
-    packages = _recipe_packages(definition)
+    packages = recipe.package_names
     for package in packages:
         package_id = powershell_literal(package)
         lines += [
@@ -154,7 +179,7 @@ def render_windows_init_script(definition: Any) -> str:
             "",
         ]
 
-    env_vars = dict(definition.env_vars or {})
+    env_vars = recipe.env_vars
     if env_vars:
         for key, value in env_vars.items():
             if key:
@@ -165,7 +190,7 @@ def render_windows_init_script(definition: Any) -> str:
                 )
         lines.append("")
 
-    custom_script = (definition.custom_init_script or "").strip()
+    custom_script = recipe.custom_init_script.strip()
     if custom_script:
         lines += [
             "# Custom image definition steps",
@@ -176,12 +201,12 @@ def render_windows_init_script(definition: Any) -> str:
     return "\n".join(lines).strip() + "\n"
 
 
-_RENDERERS: dict[str, Callable[[Any], str]] = {
+_RENDERERS: dict[str, Callable[[ImageRecipe], str]] = {
     LINUX: render_linux_init_script,
     WINDOWS: render_windows_init_script,
 }
 
 
-def render_init_script(definition: Any) -> str:
-    """Render a definition with the renderer of the guest OS it builds."""
-    return _RENDERERS[guest_os_for_distro(definition.base_distro)](definition)
+def render_init_script(recipe: ImageRecipe) -> str:
+    """Render a recipe with the renderer of the guest OS it builds."""
+    return _RENDERERS[guest_os_for_distro(recipe.base_distro)](recipe)

@@ -15,7 +15,7 @@ from apps.runners.exceptions import WorkspaceNotFoundError
 from apps.runners.models.images import ImageDefinition, ImageInstance
 from apps.runners.repositories.image_generations import ImageGenerationRepository
 from apps.runners.services.capture import CaptureService
-from apps.runners.services.image_recipes import render_init_script
+from apps.runners.services.image_recipes import ImageRecipe, render_init_script
 from common.exceptions import ConflictError
 from common.generated import realtime_runner as runner_events
 
@@ -78,7 +78,7 @@ class ImageLifecycleService:
     @staticmethod
     def _build_qemu_init_script_content(definition: ImageDefinition) -> str:
         """Render the build init script with the definition's guest OS renderer."""
-        return render_init_script(definition)
+        return render_init_script(ImageRecipe.of(definition))
 
     @staticmethod
     def _ensure_definition_mutable(definition: ImageDefinition) -> None:
