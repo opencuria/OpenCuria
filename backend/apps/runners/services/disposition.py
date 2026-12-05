@@ -289,7 +289,7 @@ class DispositionService:
                     )
             repository.release(
                 workspace_status,
-                (
+                credentials_present=(
                     evidence.get("credentials_present")
                     if isinstance(evidence.get("credentials_present"), bool)
                     else True

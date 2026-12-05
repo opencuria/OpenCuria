@@ -6,7 +6,8 @@ import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any
+from datetime import datetime
+from typing import Any, TypedDict
 
 from django.db import transaction
 from django.db.models import Q
@@ -23,7 +24,7 @@ from apps.runners.models.workspaces import (
 )
 from apps.runners.repositories.locking import lock_runner
 
-from .deletion import DeletionRepository
+from .deletion import DeletionRepository, DeletionRequestView
 from .images import ImageAssignmentRepository
 from .lifecycle import NewTask, OperationRepository, TaskRepository
 
@@ -196,6 +197,7 @@ class DispositionRepository:
     def release(
         self,
         workspace_status: str | None,
+        *,
         credentials_present: bool | None = None,
         observed_status: str | None = None,
     ) -> None:
@@ -238,15 +240,73 @@ class DispositionRepository:
         return new.id
 
 
+class OperationRecord(TypedDict):
+    """An unfinished lifecycle command with its task facts (no command inputs)."""
+
+    task_id: uuid.UUID
+    task__type: str
+    task__status: str
+    task__error: str
+    task__workspace_id: uuid.UUID | None
+    task__workspace__name: str | None
+    task__workspace__current_task_id: uuid.UUID | None
+    phase: str
+    target: str
+    heartbeat_at: datetime | None
+    deadline_at: datetime
+    deliveries: int
+    created_at: datetime
+
+
+class CaptureRequestRecord(TypedDict):
+    """A workspace capture and the image version it publishes."""
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    workspace__name: str
+    image_id: uuid.UUID
+    image__name: str
+    phase: str
+    child_id: uuid.UUID | None
+    image__creating_task_id: uuid.UUID | None
+    prior_running: bool
+    resume_suppressed: bool
+    diagnostic: str
+    created_at: datetime
+
+
+class RecreateRequestRecord(TypedDict):
+    """A workspace recreation (reset, update or a capture's replacement)."""
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    workspace__name: str
+    phase: str
+    reason: str
+    child_id: uuid.UUID | None
+    diagnostic: str
+    created_at: datetime
+
+
+class ActivityRecords(TypedDict):
+    """Execution facts of one runner and the workflows that enclose them."""
+
+    operations: list[OperationRecord]
+    capture_requests: list[CaptureRequestRecord]
+    recreate_requests: list[RecreateRequestRecord]
+    deletions: list[DeletionRequestView]
+
+
 class ActivityRepository:
     """Read workflow relationships without exposing command inputs or secrets."""
 
     @staticmethod
-    def records(runner: Runner) -> dict:
+    def records(runner: Runner) -> ActivityRecords:
         """Return execution facts and their enclosing workflows for one runner."""
-        return {
-            "operations": list(
-                LifecycleCommand.objects.filter(task__runner=runner)
+        return ActivityRecords(
+            operations=[
+                OperationRecord(**row)
+                for row in LifecycleCommand.objects.filter(task__runner=runner)
                 .exclude(task__status="completed")
                 .order_by("-created_at")
                 .values(
@@ -264,9 +324,10 @@ class ActivityRepository:
                     "deliveries",
                     "created_at",
                 )
-            ),
-            "capture_requests": list(
-                CaptureRequest.objects.filter(workspace__runner=runner)
+            ],
+            capture_requests=[
+                CaptureRequestRecord(**row)
+                for row in CaptureRequest.objects.filter(workspace__runner=runner)
                 .order_by("-created_at")
                 .values(
                     "id",
@@ -282,9 +343,10 @@ class ActivityRepository:
                     "diagnostic",
                     "created_at",
                 )
-            ),
-            "recreate_requests": list(
-                WorkspaceRecreateRequest.objects.filter(
+            ],
+            recreate_requests=[
+                RecreateRequestRecord(**row)
+                for row in WorkspaceRecreateRequest.objects.filter(
                     workspace__runner=runner
                 ).values(
                     "id",
@@ -296,8 +358,8 @@ class ActivityRepository:
                     "diagnostic",
                     "created_at",
                 )
-            ),
-            "deletions": [
+            ],
+            deletions=[
                 request
                 for request in DeletionRepository.list(runner.organization_id)
                 if any(
@@ -308,4 +370,4 @@ class ActivityRepository:
                     )
                 )
             ],
-        }
+        )

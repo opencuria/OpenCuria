@@ -10,7 +10,7 @@ from django.conf import settings
 from django.http import HttpRequest
 from ninja import Router, Status
 
-from apps.accounts.api_auth import check_api_key_permission
+from apps.accounts.api_auth import authenticated_user, check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.services import OrganizationService
 from apps.runners.exceptions import RunnerOfflineError
@@ -314,7 +314,7 @@ def runner_storage(request: HttpRequest, runner_id: uuid.UUID):
         return api_key_permission_denied(APIKeyPermission.RUNNERS_READ.value)
     try:
         return StorageService().detail(
-            request.user, get_organization_id(request), runner_id
+            authenticated_user(request), get_organization_id(request), runner_id
         )
     except AuthenticationError as exc:
         return error_status(403, exc)
@@ -334,7 +334,7 @@ async def refresh_runner_storage(request: HttpRequest, runner_id: uuid.UUID):
         return api_key_permission_denied(APIKeyPermission.RUNNERS_READ.value)
     try:
         result = await StorageService().refresh(
-            get_runner_service(), request.user, get_organization_id(request), runner_id
+            authenticated_user(request), get_organization_id(request), runner_id
         )
         return Status(202, result)
     except AuthenticationError as exc:

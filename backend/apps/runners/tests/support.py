@@ -13,6 +13,7 @@ import pytest
 from django.db import connection, connections, transaction
 from django.utils import timezone
 
+from apps.accounts.models import User
 from apps.credentials.services.credentials import CredentialSvc
 from apps.runners.domain.deletion import DeletionTarget
 from apps.runners.domain.image_results import BuildResult
@@ -34,7 +35,7 @@ from apps.runners.services.capture import CaptureService
 from apps.runners.services.infra.harness_gateway import get_harness_gateway
 from apps.runners.services.operation_results import apply_result
 from apps.runners.services.recreate import RecreateService
-from apps.runners.services.storage import StorageService
+from apps.runners.services.storage import StorageDetail, StorageService
 from apps.runners.tests.factories import build_version_fields, capture_version_fields
 
 
@@ -267,7 +268,7 @@ def finish_deletion(service: Any, runner: Runner, task_id: Any) -> None:
     assert apply_result(service, str(runner.id), event, data)
 
 
-def storage_detail(user: Any, runner: Runner) -> dict:
+def storage_detail(user: User, runner: Runner) -> StorageDetail:
     """The runner storage view as an organization admin ``user``."""
     from apps.organizations.models import Membership
 

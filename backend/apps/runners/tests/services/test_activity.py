@@ -324,7 +324,9 @@ def test_storage_names_workspaces_for_their_owner_only(
         workspace=workspace, image=image, phase="failed", diagnostic=""
     )
 
-    result = RunnerStorageOut(**storage_detail(admin, runner)).model_dump(mode="json")
+    result = RunnerStorageOut.model_validate(storage_detail(admin, runner)).model_dump(
+        mode="json"
+    )
 
     payload = str(result)
     assert "secret-project" not in payload
