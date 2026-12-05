@@ -45,18 +45,28 @@ vi.mock('@/services/workspaces.api', () => ({
   startTerminal: vi.fn(),
 }))
 
+/** The lines each mounted xterm stand-in printed, newest terminal last. */
+const printed = vi.hoisted(() => new Array<string[]>())
+
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     cols = 80
     rows = 24
+    lines: string[] = []
     loadAddon = vi.fn()
     open = vi.fn()
     onData = vi.fn()
     onResize = vi.fn()
     write = vi.fn()
-    writeln = vi.fn()
+    writeln = vi.fn((line: string) => {
+      this.lines.push(line)
+    })
     focus = vi.fn()
     dispose = vi.fn()
+
+    constructor() {
+      printed.push(this.lines)
+    }
   },
 }))
 
@@ -89,6 +99,7 @@ function setup(): void {
   handlers.clear()
   reconnects.clear()
   rooms.clear()
+  printed.length = 0
   vi.clearAllMocks()
   vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
@@ -226,6 +237,26 @@ describe('WorkspaceTerminal shell ownership', () => {
       ['ws-1', 'first'],
       ['ws-1', 'second'],
     ])
+  })
+
+  it('prints a refused command of its own shell and keeps the shell', async () => {
+    startTerminal.mockResolvedValue({ task_id: 'task-1' })
+    const wrapper = mountTerminal()
+    await flushPromises()
+    emit('terminal:started', { workspace_id: 'ws-1', terminal_id: 'term-1', task_id: 'task-1' })
+    await flushPromises()
+
+    const refusal = { error: 'Workspace is busy', code: 'workspace_busy' }
+    emit('terminal:error', { workspace_id: 'ws-1', terminal_id: 'other', ...refusal })
+    emit('terminal:error', { workspace_id: 'ws-2', terminal_id: 'term-1', ...refusal })
+    emit('terminal:error', { workspace_id: 'ws-1', terminal_id: 'term-1', ...refusal })
+    await flushPromises()
+
+    const lines = present(printed[0])
+    expect(lines.filter((line) => line.includes('Workspace is busy'))).toHaveLength(1)
+    expect(wrapper.find('[data-testid="terminal-reconnect"]').exists()).toBe(false)
+    wrapper.unmount()
+    expect(sendTerminalClose.mock.calls).toEqual([['ws-1', 'term-1']])
   })
 
   it('tells the user when the server closed an idle shell', async () => {

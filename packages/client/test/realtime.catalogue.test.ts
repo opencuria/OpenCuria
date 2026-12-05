@@ -16,12 +16,7 @@ const CLIENT_SOURCES = ["webapp/src/", "mobile/src/", "packages/client/src/"];
 /** Socket.IO's own connection events, not part of the contract. */
 const TRANSPORT_EVENTS = new Set(["connect", "connect_error", "disconnect"]);
 /** Server events no client consumes yet, with the reason. */
-const IGNORED_SERVER_EVENTS = new Map([
-  [
-    "terminal:error",
-    "rejected terminal commands; clients follow terminal:closed instead",
-  ],
-]);
+const IGNORED_SERVER_EVENTS = new Map<string, string>();
 
 /** An event-name string literal: `"workspace:status_changed"`, `"harness.todo_updated"`. */
 const EVENT_LITERAL = /["']([a-z_]+[:.][a-z_]+)["']/g;

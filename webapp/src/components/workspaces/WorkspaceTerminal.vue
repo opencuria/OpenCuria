@@ -342,6 +342,16 @@ function setupSocketListeners(): void {
     }),
   )
 
+  // The server refused a command for this shell (for example while the
+  // workspace is busy); the shell keeps running, so only say why.
+  cleanupFns.push(
+    onEvent('terminal:error', (data) => {
+      if (data.workspace_id === props.workspaceId && data.terminal_id === terminalId) {
+        terminal?.writeln(`\r\n\x1b[31m[${data.error}]\x1b[0m`)
+      }
+    }),
+  )
+
   // The server closes this connection's shell when the WebSocket drops, so
   // start a fresh one once it is back.
   cleanupFns.push(
