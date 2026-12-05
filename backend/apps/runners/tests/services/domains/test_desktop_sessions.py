@@ -3,20 +3,26 @@
 import asyncio
 import time
 import uuid
+from datetime import datetime
 from types import SimpleNamespace
+from typing import TypedDict
 from unittest.mock import AsyncMock, Mock
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 import socketio
 from pydantic import ValidationError
+from typing_extensions import override
 
+from apps.accounts.models import User
 from apps.harness.repositories.sessions import HarnessSessionRepository
-from apps.runners.enums import TaskStatus, TaskType
-from apps.runners.models.workspaces import Task
+from apps.runners.enums import RunnerStatus, TaskStatus, TaskType
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import Task, Workspace
 from apps.runners.realtime import sio_server
 from apps.runners.realtime.desktop_proxy import build_vnc_redirect_url
 from apps.runners.realtime.desktop_stream import viewer_query
+from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.schemas.workspaces import DesktopViewerIntentIn
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.domains.desktop_sessions import DesktopSessionsService
@@ -396,33 +402,40 @@ def test_the_proxy_reads_the_viewer_back_from_the_nested_socket_path():
     assert viewer_query("viewer_client_id=bad&intent_revision=1") == {}
 
 
+class _Viewer(TypedDict):
+    """The viewer a desktop lease call acts for."""
+
+    user: User
+    organization_id: uuid.UUID
+    viewer_client_id: uuid.UUID
+
+
 def _leases(*answers):
     service = RunnerService(sio_server=Mock())
     service.desktop_sessions._viewer_workspace = AsyncMock()
-    service.desktop_sessions._viewer_rpc = AsyncMock(side_effect=list(answers))
-    return service, {
-        "user": SimpleNamespace(id=1),
-        "organization_id": uuid.uuid4(),
-        "viewer_client_id": uuid.uuid4(),
-    }
+    rpc = AsyncMock(side_effect=list(answers))
+    service.desktop_sessions._viewer_rpc = rpc
+    viewer = _Viewer(
+        user=User(id=1), organization_id=uuid.uuid4(), viewer_client_id=uuid.uuid4()
+    )
+    return service, rpc, viewer
 
 
 @pytest.mark.parametrize("lease", ["unknown", "expired", "released", "closing"])
 async def test_renew_never_recreates_an_ended_intent(lease):
-    service, viewer = _leases({"lease_state": lease, "revision": 3, "epoch": "e"})
+    service, rpc, viewer = _leases({"lease_state": lease, "revision": 3, "epoch": "e"})
 
     with pytest.raises(ConflictError):
         await service.desktop_sessions.renew_desktop(
             uuid.uuid4(), **viewer, intent_revision=3
         )
 
-    calls = service.desktop_sessions._viewer_rpc.await_args_list
-    assert [call.args[1] for call in calls] == ["lease_status"]
+    assert [call.args[1] for call in rpc.await_args_list] == ["lease_status"]
 
 
 async def test_renew_extends_a_matching_lease_and_status_stays_private():
     held = {"lease_state": "held", "revision": 4, "epoch": "e"}
-    service, viewer = _leases(held, held, {**held, "owner_id": "secret"})
+    service, rpc, viewer = _leases(held, held, {**held, "owner_id": "secret"})
     workspace = uuid.uuid4()
 
     renewed = await service.desktop_sessions.renew_desktop(
@@ -431,7 +444,7 @@ async def test_renew_extends_a_matching_lease_and_status_stays_private():
     status = await service.desktop_sessions.viewer_desktop_status(workspace, **viewer)
 
     assert renewed == {"viewer_lease_state": "held", "revision": 4, "epoch": "e"}
-    renew = service.desktop_sessions._viewer_rpc.await_args_list[1]
+    renew = rpc.await_args_list[1]
     assert (renew.args[1], renew.args[2]["epoch"]) == ("renew", "e")
     assert status["viewer_lease_state"] == "held"
     assert "owner_id" not in status
@@ -444,7 +457,8 @@ async def test_start_sends_the_workspace_framebuffer_size(service, workspace, us
     workspace.desktop_width, workspace.desktop_height = 1280, 720
     workspace.save(update_fields=["desktop_width", "desktop_height"])
     create_member(workspace.runner.organization, user)
-    service.runner_transport.emit_to_runner = AsyncMock()
+    emit_to_runner = AsyncMock()
+    service.runner_transport.emit_to_runner = emit_to_runner
     service.desktop_sessions._viewer_rpc = AsyncMock(return_value={"epoch": "e"})
 
     await service.desktop_sessions.start_desktop(
@@ -455,7 +469,8 @@ async def test_start_sends_the_workspace_framebuffer_size(service, workspace, us
         intent_revision=1,
     )
 
-    event, payload = service.runner_transport.emit_to_runner.await_args.args[1:3]
+    assert emit_to_runner.await_args is not None
+    event, payload = emit_to_runner.await_args.args[1:3]
     assert event == "task:start_desktop"
     assert (payload["desktop_width"], payload["desktop_height"]) == (1280, 720)
     assert validate_desktop_dimension(1080, kind="height") == 1080
@@ -467,23 +482,41 @@ async def test_start_sends_the_workspace_framebuffer_size(service, workspace, us
 SELECTION_FAILED = "Unable to copy the desktop selection. Try again."
 
 
+def _workspaces_over(stored: Workspace) -> type[WorkspaceRepository]:
+    """A workspace repository over one unsaved workspace; no database access."""
+
+    class OneWorkspace(WorkspaceRepository):
+        @override
+        @staticmethod
+        def get_by_id(
+            workspace_id: uuid.UUID, *, lock: bool = False
+        ) -> Workspace | None:
+            return stored if workspace_id == stored.id else None
+
+        @override
+        @staticmethod
+        def touch_activity(
+            workspace: Workspace, *, at: datetime | None = None
+        ) -> Workspace:
+            return workspace
+
+    return OneWorkspace
+
+
 @pytest.fixture
 def selection(monkeypatch):
     """Clipboard selection over lightweight ports; no database access."""
-    service = RunnerService(
-        sio_server=AsyncMock(), repositories=RunnerRepositories(workspaces=Mock())
+    runner = Runner(
+        id=uuid.uuid4(), organization_id=uuid.uuid4(), status=RunnerStatus.ONLINE
     )
-    workspace = SimpleNamespace(
-        id=uuid.uuid4(),
-        created_by_id=1,
-        active_operation="",
-        current_task_id=None,
-        runner=SimpleNamespace(
-            id=uuid.uuid4(), organization_id=uuid.uuid4(), is_online=True
-        ),
+    workspace = Workspace(
+        id=uuid.uuid4(), created_by_id=1, active_operation="", runner=runner
+    )
+    service = RunnerService(
+        sio_server=AsyncMock(),
+        repositories=RunnerRepositories(workspaces=_workspaces_over(workspace)),
     )
     service.runner_lifecycle.get_workspace = Mock(return_value=workspace)
-    service.workspaces.get_by_id.return_value = workspace
     service.ownership.ensure_workspace_available = Mock()
     service.runner_transport.call_runner = AsyncMock(
         return_value={"ok": True, "text": "selected"}
@@ -505,7 +538,7 @@ def selection(monkeypatch):
         return await service.desktop_sessions.read_desktop_clipboard(
             workspace.id,
             copy_selection=True,
-            user=SimpleNamespace(id=1),
+            user=User(id=1),
             organization_id=workspace.runner.organization_id,
         )
 
