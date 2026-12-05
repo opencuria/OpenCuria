@@ -6,7 +6,6 @@ import asyncio
 import copy
 import uuid
 from datetime import timedelta
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -15,6 +14,7 @@ from django.utils import timezone
 
 from apps.runners.enums import ProcessStatus, TaskType
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
+from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Task, WorkspaceProcess
 from apps.runners.repositories.processes import NewProcess
 from apps.runners.services.domains.process_manager import ProcessLaunch
@@ -74,6 +74,7 @@ def _runner_answers(service, workspace, sender=None, **answers):
             answer = answer(payload)
         if answer is None:
             return
+        assert isinstance(answer, dict)
         service.process_rpc.handle_reply(
             f"{event}_result",
             {
@@ -89,8 +90,8 @@ def _runner_answers(service, workspace, sender=None, **answers):
 
 
 @pytest.fixture
-def pushes(service) -> list:
-    pushes: list = []
+def pushes(service) -> list[tuple[object, ...]]:
+    pushes: list[tuple[object, ...]] = []
     service.frontend_bus.forward_to_frontend = lambda *args: pushes.append(args)
     return pushes
 
@@ -145,7 +146,7 @@ async def test_never_started_definitions_keep_their_row_and_first_log(
     )
     assert (started.id, started.run_count) == (definition.id, 1)
     assert (started.command, started.workdir) == (command, workdir)
-    payload = rpc.await_args.kwargs["payload"]
+    payload = _sent_payload(rpc)
     assert payload["process_id"] == str(definition.id)
     assert (payload["command"], payload["workdir"], payload["env"]) == (
         command,
@@ -176,13 +177,13 @@ async def test_a_concurrent_create_restarts_the_winner_at_run_one(
         )
 
     assert (started.id, started.run_count) == (winner.id, 1)
-    assert rpc.await_args.kwargs["payload"]["run_count"] == 1
+    assert _sent_payload(rpc)["run_count"] == 1
 
 
 async def test_only_one_of_two_stale_restarts_wins(service, workspace, user, pushes):
     definition = _definition(workspace)
     both_resolved = asyncio.Event()
-    resolved: list = []
+    resolved: list[WorkspaceProcess] = []
 
     async def stale_copy(*args, **kwargs):
         resolved.append(copy.copy(definition))
@@ -503,13 +504,19 @@ def test_stopping_or_removing_a_workspace_kills_its_processes(
     assert process.ended_at is not None
 
 
-def _rpc_service(transport=None) -> ProcessRpc:
+def _rpc_service(transport=None, ownership=None) -> ProcessRpc:
     """The process RPC alone, with a real reply registry."""
     return ProcessRpc(
-        ownership=Mock(),
+        ownership=ownership or Mock(),
         rpc_registry=RpcRegistryService(),
         runner_transport=transport or AsyncMock(),
     )
+
+
+def _sent_payload(rpc: AsyncMock) -> dict[str, object]:
+    """The payload of the last process RPC the service sent."""
+    assert rpc.await_args is not None
+    return rpc.await_args.kwargs["payload"]
 
 
 @pytest.mark.parametrize("failure", ["timeout", "transport", "cancel"])
@@ -537,7 +544,7 @@ async def test_unsuccessful_delivery_leaves_no_pending_request(failure):
             request_id="request",
             event=runner_events.HARNESS_PROCESS_LIST,
             payload={"workspace_id": str(uuid.uuid4()), "request_id": "request"},
-            runner=SimpleNamespace(id=uuid.uuid4()),
+            runner=Runner(id=uuid.uuid4()),
             budget_seconds=0.001,
         )
 
@@ -550,15 +557,20 @@ async def test_unsuccessful_delivery_leaves_no_pending_request(failure):
 )
 async def test_replies_must_match_the_request_context(mismatch):
     """Another reply on the same runner cannot settle the wrong operation."""
-    service = _rpc_service()
+    ownership = Mock()
+    service = _rpc_service(ownership=ownership)
     runner_id, workspace_id = str(uuid.uuid4()), str(uuid.uuid4())
     future = asyncio.get_running_loop().create_future()
     service.rpc_registry.process_pending["request"] = PendingProcessRequest(
         future, workspace_id, "harness:process_start_result", runner_id
     )
-    service.ownership.validate_harness_workspace_runner.return_value = True
+    ownership.validate_harness_workspace_runner.return_value = True
     event, sender = "harness:process_start_result", runner_id
-    payload = {"request_id": "request", "workspace_id": workspace_id, "pid": 123}
+    payload: dict[str, object] = {
+        "request_id": "request",
+        "workspace_id": workspace_id,
+        "pid": 123,
+    }
     if mismatch == "workspace":
         payload["workspace_id"] = str(uuid.uuid4())
     elif mismatch == "operation":
@@ -570,7 +582,7 @@ async def test_replies_must_match_the_request_context(mismatch):
 
     assert not service.handle_reply(event, dict(payload), runner_id=sender)
     assert not future.done()
-    service.ownership.validate_harness_workspace_runner.assert_not_called()
+    ownership.validate_harness_workspace_runner.assert_not_called()
 
     payload["workspace_id"] = workspace_id
     assert service.handle_reply(
@@ -580,20 +592,21 @@ async def test_replies_must_match_the_request_context(mismatch):
 
 
 async def test_replies_need_the_workspace_owner_and_a_live_waiter():
-    service = _rpc_service()
+    ownership = Mock()
+    service = _rpc_service(ownership=ownership)
     future = asyncio.get_running_loop().create_future()
     workspace_id, runner_id = str(uuid.uuid4()), str(uuid.uuid4())
     service.rpc_registry.process_pending["request"] = PendingProcessRequest(
         future, workspace_id, "harness:process_start_result", runner_id
     )
     payload = {"request_id": "request", "workspace_id": workspace_id}
-    service.ownership.validate_harness_workspace_runner.return_value = False
+    ownership.validate_harness_workspace_runner.return_value = False
 
     assert not service.handle_reply(
         "harness:process_start_result", payload, runner_id=runner_id
     )
     assert not future.done()
-    service.ownership.validate_harness_workspace_runner.return_value = True
+    ownership.validate_harness_workspace_runner.return_value = True
     assert service.handle_reply(
         "harness:process_start_result", payload, runner_id=runner_id
     )

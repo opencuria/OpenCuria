@@ -6,17 +6,28 @@ from unittest.mock import AsyncMock
 import pytest
 
 from apps.runners.enums import TaskType
-from apps.runners.repositories.disposition import DispositionRepository
+from apps.runners.models.runners import Runner
+from apps.runners.repositories.disposition import (
+    DispositionRepository,
+    DispositionState,
+)
 from apps.runners.repositories.lifecycle import (
     NewTask,
     OperationRepository,
     TaskRepository,
 )
-from apps.runners.schemas.runners import OperationReleasedOut
+from apps.runners.schemas.runners import OperationReleasedOut, OperationRetriedOut
 from apps.runners.services.disposition import DispositionService, dispose
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db
+
+
+def _state(runner: Runner, task_id: uuid.UUID) -> DispositionState:
+    """Read an operation's disposition state, which the test created."""
+    state = DispositionRepository.get(runner.organization_id, task_id)
+    assert state is not None
+    return state
 
 
 def test_acknowledge_preserves_failed_create_disk_and_releases_fence(runner, workspace):
@@ -44,12 +55,12 @@ def test_acknowledge_preserves_failed_create_disk_and_releases_fence(runner, wor
     for missing in ["execution_finished", "quiescent", "instance_id"]:
         with pytest.raises(ConflictError):
             dispose(
-                DispositionRepository.get(runner.organization_id, row.task_id),
+                _state(runner, row.task_id),
                 {**evidence, missing: False},
                 "acknowledge_interrupted",
             )
     result = dispose(
-        DispositionRepository.get(runner.organization_id, row.task_id),
+        _state(runner, row.task_id),
         evidence,
         "acknowledge_interrupted",
     )
@@ -81,12 +92,14 @@ def test_retry_new_identity_bounded_and_no_create_retry(runner, workspace):
         "identity": OperationRepository.envelope(row, {}),
     }
     result = dispose(
-        DispositionRepository.get(runner.organization_id, row.task_id),
+        _state(runner, row.task_id),
         evidence,
         "retry",
     )
+    assert isinstance(result, OperationRetriedOut)
     assert result.operation_id != str(task.id)
-    next_task = TaskRepository.get_by_id(result.operation_id)
+    next_task = TaskRepository.get_by_id(uuid.UUID(result.operation_id))
+    assert next_task is not None
     assert next_task.lifecyclecommand.payload["task_id"] == str(next_task.id)
     assert next_task.lifecyclecommand.payload["_retry_count"] == 1
 
@@ -134,8 +147,8 @@ def test_retry_permission_maps_task_types(runner, workspace, user):
         user=user, organization=runner.organization, role="member"
     )
     for task_type, permission in [
-        ("create_workspace", None),
-        ("resume_workspace", APIKeyPermission.WORKSPACES_RESUME),
+        (TaskType.CREATE_WORKSPACE, None),
+        (TaskType.RESUME_WORKSPACE, APIKeyPermission.WORKSPACES_RESUME),
     ]:
         task = TaskRepository.create(
             NewTask(
@@ -191,12 +204,12 @@ def test_unrecorded_interrupted_allocation_release_requires_current_scan(
     }
     with pytest.raises(ConflictError):
         dispose(
-            DispositionRepository.get(runner.organization_id, row.task_id),
+            _state(runner, row.task_id),
             {**evidence, "quiescent": False},
             "acknowledge_interrupted",
         )
     released = dispose(
-        DispositionRepository.get(runner.organization_id, row.task_id),
+        _state(runner, row.task_id),
         evidence,
         "acknowledge_interrupted",
     )
@@ -208,14 +221,11 @@ def test_unrecorded_interrupted_allocation_release_requires_current_scan(
 
 
 def test_other_owner_requires_admin_and_other_org_hidden(runner, workspace, user):
-    from django.contrib.auth import get_user_model
-
     from apps.organizations.models import Membership, Organization
+    from apps.runners.tests.factories import create_user
     from common.exceptions import AuthenticationError, NotFoundError
 
-    other = get_user_model().objects.create_user(
-        email="disposition-other@example.com", password="secret"
-    )
+    other = create_user("disposition-other")
     Membership.objects.create(
         user=other, organization=runner.organization, role="member"
     )
@@ -258,7 +268,7 @@ def test_permitted_actions_are_current_evidence_not_task_status(
     row = task.lifecyclecommand
     assert (
         DispositionService.permitted_actions(
-            DispositionRepository.get(runner.organization_id, row.task_id),
+            _state(runner, row.task_id),
             {},
             workspace.created_by,
             organization.id,
@@ -275,13 +285,13 @@ def test_permitted_actions_are_current_evidence_not_task_status(
         "event": "workspace:error",
     }
     assert DispositionService.permitted_actions(
-        DispositionRepository.get(runner.organization_id, row.task_id),
+        _state(runner, row.task_id),
         evidence,
         workspace.created_by,
         organization.id,
     ) == ["reconcile", "retry"]
     assert "retry" not in DispositionService.permitted_actions(
-        DispositionRepository.get(runner.organization_id, row.task_id),
+        _state(runner, row.task_id),
         {**evidence, "quiescent": False},
         workspace.created_by,
         organization.id,
