@@ -114,12 +114,10 @@ class RecreateService:
         ws: Workspace, has_busy_agent: Callable[[uuid.UUID], bool]
     ) -> None:
         """Reject every state in which destroying the runtime is not well defined."""
-        approvals = WorkspaceOperationRepository.forced_deletion_approvals(
-            ws.runner.organization_id
-        )
-        for approval in approvals:
-            if str(ws.id) in [w["id"] for w in approval.get("workspaces", [])]:
-                raise ConflictError("Workspace is reserved by approved image deletion")
+        if WorkspaceOperationRepository.reserved_by_forced_deletion(
+            ws.runner.organization_id, ws.id
+        ):
+            raise ConflictError("Workspace is reserved by approved image deletion")
         if ws.status not in RECREATABLE_STATUSES:
             raise ConflictError(
                 "Only running, stopped or failed workspaces can be reset"

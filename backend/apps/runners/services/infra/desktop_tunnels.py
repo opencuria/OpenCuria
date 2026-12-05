@@ -11,6 +11,32 @@ from __future__ import annotations
 import asyncio
 import base64
 from dataclasses import dataclass
+from typing import Literal, TypedDict
+
+
+class TunnelText(TypedDict):
+    """A text frame the runner relayed from the desktop."""
+
+    type: Literal["text"]
+    data: str
+
+
+class TunnelBinary(TypedDict):
+    """A binary frame the runner relayed from the desktop."""
+
+    type: Literal["binary"]
+    data: bytes
+
+
+class TunnelClose(TypedDict):
+    """The runner side of the tunnel closed with a WebSocket close code."""
+
+    type: Literal["close"]
+    code: int
+
+
+#: What the browser-facing side of a desktop tunnel receives.
+TunnelFrame = TunnelText | TunnelBinary | TunnelClose
 
 
 @dataclass
@@ -20,7 +46,7 @@ class _RunnerWebSocketTunnel:
     workspace_id: str
     runner_id: str
     runner_sid: str
-    queue: asyncio.Queue[dict]
+    queue: asyncio.Queue[TunnelFrame]
 
 
 _WS_TUNNELS: dict[str, _RunnerWebSocketTunnel] = {}
@@ -32,9 +58,9 @@ def register_ws_tunnel(
     runner_id: str,
     *,
     runner_sid: str = "",
-) -> asyncio.Queue[dict]:
+) -> asyncio.Queue[TunnelFrame]:
     """Register a backend-side queue for a live desktop WebSocket tunnel."""
-    queue: asyncio.Queue[dict] = asyncio.Queue()
+    queue: asyncio.Queue[TunnelFrame] = asyncio.Queue()
     _WS_TUNNELS[tunnel_id] = _RunnerWebSocketTunnel(
         workspace_id=workspace_id,
         runner_id=runner_id,

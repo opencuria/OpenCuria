@@ -64,14 +64,10 @@ class CaptureService:
         runner lock that also serializes agent run admission.
         """
         with CaptureRepository.lock_workspace(workspace_id) as ws:
-            approvals = WorkspaceOperationRepository.forced_deletion_approvals(
-                ws.runner.organization_id
-            )
-            for approval in approvals:
-                if str(ws.id) in [w["id"] for w in approval["workspaces"]]:
-                    raise ConflictError(
-                        "Workspace is reserved by approved image deletion"
-                    )
+            if WorkspaceOperationRepository.reserved_by_forced_deletion(
+                ws.runner.organization_id, ws.id
+            ):
+                raise ConflictError("Workspace is reserved by approved image deletion")
             if (
                 ws.active_operation
                 or ws.current_task_id

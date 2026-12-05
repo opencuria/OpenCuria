@@ -48,18 +48,24 @@ class WorkspaceOperationRepository:
         Workspace.objects.filter(current_task=task).update(
             current_task=None,
             active_operation=operation,
-            lifecycle_error=outcome["error"] if failed else "",
+            lifecycle_error=outcome["error"] if outcome is not None and failed else "",
         )
 
     @staticmethod
-    def forced_deletion_approvals(organization_id: uuid.UUID) -> list[dict]:
-        """Load live forced-deletion approvals for admission checks."""
-        return list(
+    def reserved_by_forced_deletion(
+        organization_id: uuid.UUID, workspace_id: uuid.UUID
+    ) -> bool:
+        """Whether a live forced image deletion approved removing the workspace."""
+        approvals = (
             ImageDeletionRequest.objects.filter(
                 organization_id=organization_id, mode="force"
             )
             .exclude(phase__in=["completed", "cancelled"])
             .values_list("approval", flat=True)
+        )
+        return any(
+            str(workspace_id) in [item["id"] for item in approval.get("workspaces", [])]
+            for approval in approvals
         )
 
     @staticmethod
