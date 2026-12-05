@@ -46,7 +46,7 @@ async def test_native_execution_survives_request_process_exit(
         import django
         django.setup()
         from apps.harness.services import HarnessService
-        from apps.harness.execution.worker import ExecutionWorker
+        from apps.harness.execution.worker import ExecutionWorker, SupervisedJobs, WorkerSettings
         from apps.harness.tests.fakes import FakeProvider
         from common.process_ownership import ExecutionProcessGuard
         state = Path(os.environ["TEST_STATE_DIR"])
@@ -62,11 +62,12 @@ async def test_native_execution_survives_request_process_exit(
             async def scheduler_start(*, before_dispatch):
                 await before_dispatch()
             worker = ExecutionWorker(service,
+                SupervisedJobs(
+                    scheduler=SimpleNamespace(start=AsyncMock(side_effect=scheduler_start), stop=AsyncMock()),
+                    recovery=SimpleNamespace(start=AsyncMock(), stop=AsyncMock()),
+                    notifications=SimpleNamespace(start=AsyncMock(), stop=AsyncMock())),
                 guard=ExecutionProcessGuard(state / "worker.lock"),
-                scheduler=SimpleNamespace(start=AsyncMock(side_effect=scheduler_start), stop=AsyncMock()),
-                recovery=SimpleNamespace(start=AsyncMock(), stop=AsyncMock()),
-                notifications=SimpleNamespace(start=AsyncMock(), stop=AsyncMock()),
-                start_transport=AsyncMock(), stop_transport=AsyncMock(), interval=0.005)
+                settings=WorkerSettings(start_transport=AsyncMock(), stop_transport=AsyncMock(), interval=0.005))
             await worker.start()
             (state / "ready").touch()
             try:

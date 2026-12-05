@@ -6,7 +6,11 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from apps.harness.execution.worker import ExecutionWorker
+from apps.harness.execution.worker import (
+    ExecutionWorker,
+    SupervisedJobs,
+    WorkerSettings,
+)
 from apps.harness.tests.fakes import FakeProvider
 
 
@@ -33,13 +37,15 @@ def worker_for(service, execution_guards):
 
     return ExecutionWorker(
         service,
-        guard=execution_guards(),
-        scheduler=SimpleNamespace(
-            start=AsyncMock(side_effect=scheduler_start), stop=AsyncMock()
+        SupervisedJobs(
+            scheduler=SimpleNamespace(
+                start=AsyncMock(side_effect=scheduler_start), stop=AsyncMock()
+            ),
+            notifications=SimpleNamespace(start=AsyncMock(), stop=AsyncMock()),
+            recovery=SimpleNamespace(start=AsyncMock(), stop=AsyncMock()),
         ),
-        notifications=SimpleNamespace(start=AsyncMock(), stop=AsyncMock()),
-        recovery=SimpleNamespace(start=AsyncMock(), stop=AsyncMock()),
-        start_transport=AsyncMock(),
-        stop_transport=AsyncMock(),
-        interval=0.001,
+        guard=execution_guards(),
+        settings=WorkerSettings(
+            start_transport=AsyncMock(), stop_transport=AsyncMock(), interval=0.001
+        ),
     )

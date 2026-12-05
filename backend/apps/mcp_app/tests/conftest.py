@@ -78,7 +78,7 @@ async def world(transactional_db, monkeypatch) -> World:
     # Domain adapter tests inject an execution service explicitly. Cross-process
     # production composition has its own durable-command integration tests.
     service = HarnessService()
-    monkeypatch.setattr(process_service, "_default_harness_service", service)
+    monkeypatch.setattr(process_service._process, "service", service)
     yield await sync_to_async(_build_world)()
     await service.shutdown_runs()
 

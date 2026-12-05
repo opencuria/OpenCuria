@@ -117,7 +117,7 @@ def test_rest_run_now_default_model_and_effort_and_unauthorized_actions(
     )
     from apps.harness.execution import service as harness_process
 
-    monkeypatch.setattr(harness_process, "_default_harness_service", None)
+    monkeypatch.setattr(harness_process._process, "service", None)
     harness = HarnessService(provider_factory=lambda _org: TestProvider())
     monkeypatch.setattr(
         "apps.scheduled_tasks.services.launcher.get_harness_service", lambda: harness

@@ -5,16 +5,33 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import uuid
-from typing import Any
+from typing import Protocol
 
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.access.runner_accessor import (
+    RunnerWorkspaceAccessor,
+    create_harness_accessor,
+)
 from apps.harness.engines.runs import HarnessRunService
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.recovery import RunRecoveryService
+from apps.runners.services.composition import get_runner_service
+from common.exceptions import NotFoundError
 
 log = structlog.get_logger(__name__)
+
+
+class RecoveredRunPublisher(Protocol):
+    """The live harness service that releases clients of a recovered run."""
+
+    async def publish_recovered_run(
+        self, session: HarnessSession, assistant: HarnessMessage
+    ) -> None:
+        """Reconcile local state and publish the recovered session."""
+        ...
 
 
 class HarnessRecoveryWorker:
@@ -25,7 +42,10 @@ class HarnessRecoveryWorker:
     requires expired ownership and positive runner process-release confirmation.
     """
 
-    def __init__(self, *, interval: float = 30.0) -> None:
+    def __init__(
+        self, publisher: RecoveredRunPublisher, *, interval: float = 30.0
+    ) -> None:
+        self.publisher = publisher
         self.interval = interval
         self._task: asyncio.Task[None] | None = None
         self.runs = HarnessRunService()
@@ -45,11 +65,10 @@ class HarnessRecoveryWorker:
                 await self._task
             self._task = None
 
-    async def _accessor(self, session_id: uuid.UUID) -> Any:
-        from apps.harness.access.runner_accessor import create_harness_accessor
-        from apps.runners.services.composition import get_runner_service
-
+    async def _accessor(self, session_id: uuid.UUID) -> RunnerWorkspaceAccessor:
         session = await sync_to_async(HarnessSessionRepository.get_by_id)(session_id)
+        if session is None:
+            raise NotFoundError("HarnessSession", str(session_id))
         return await create_harness_accessor(
             get_runner_service(),
             str(session.workspace_id),
@@ -71,22 +90,7 @@ class HarnessRecoveryWorker:
 
     async def _publish_recovered(self, run_id: uuid.UUID) -> None:
         """Release connected clients from their old busy/waiting presentation."""
-        from apps.harness.execution.service import get_harness_service
-        from apps.harness.runs.events import FRONTEND_EVENT_STATUS
-
         row = await sync_to_async(self.runs.repository.get_by_id)(run_id)
         if row is None:
             return
-        service = get_harness_service()
-        service.reconcile_recovered_run(row.session.id, row.assistant_message.id)
-        if row.session.status == "idle" and not service.is_running(row.session.id):
-            await service._emit_frontend(
-                FRONTEND_EVENT_STATUS,
-                service._session_status_payload(
-                    row.session,
-                    "idle",
-                    assistant=row.assistant_message,
-                ),
-                str(row.session.workspace_id),
-            )
-        await service.conversation_events.emit(row.session.workspace_id)
+        await self.publisher.publish_recovered_run(row.session, row.assistant_message)

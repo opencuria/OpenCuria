@@ -9,13 +9,14 @@ from __future__ import annotations
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Unpack
 
 import structlog
 from asgiref.sync import sync_to_async
 
 from apps.harness.agent_settings.service import AgentConfigService
 from apps.harness.agents.definitions import get_agent, normalize_mode
+from apps.harness.contracts.runs import EditOptions, NewSessionRequest
 from apps.harness.engines.codex.catalog import codex_provider
 from apps.harness.interactions.service import InteractionService
 from apps.harness.mcp_client.session_host import session_hosts
@@ -69,24 +70,21 @@ class SessionLifecycle:
     def __init__(self, ports: SessionLifecyclePorts) -> None:
         self.ports = ports
 
-    def create(
-        self,
-        *,
-        workspace_id: uuid.UUID,
-        organization_id: uuid.UUID,
-        prompt: str,
-        agent_name: str = "build",
-        mode: str = "build",
-        model: str = "",
-        reasoning_effort: str = "",
-        title: str = "",
-        parent_id: uuid.UUID | None = None,
-        skill_ids: list[str] | None = None,
-        user_id: int | None = None,
-        harness_id: str = "native",
-        connection_id: uuid.UUID | str | None = None,
-    ) -> HarnessSession:
+    def create(self, **request: Unpack[NewSessionRequest]) -> HarnessSession:
         """Create a session row (prompt persisted on run start)."""
+        workspace_id = request["workspace_id"]
+        organization_id = request["organization_id"]
+        prompt = request["prompt"]
+        agent_name = request.get("agent_name", "build")
+        mode = request.get("mode", "build")
+        model = request.get("model", "")
+        reasoning_effort = request.get("reasoning_effort", "")
+        title = request.get("title", "")
+        parent_id = request.get("parent_id")
+        skill_ids = request.get("skill_ids")
+        user_id = request.get("user_id")
+        harness_id = request.get("harness_id", "native")
+        connection_id = request.get("connection_id")
         self.ports.workspace_admission.ensure_interactions_available(workspace_id)
         if parent_id is not None:
             parent_session = self.ports.conversations.get_session(parent_id)
@@ -399,15 +397,16 @@ class SessionLifecycle:
         *,
         message_id: uuid.UUID,
         prompt: str,
-        mode: str | None = None,
-        model: str | None = None,
-        reasoning_effort: str | None = None,
-        skill_ids: list[str] | None = None,
-        organization_id: uuid.UUID | None = None,
-        workspace_id: str = "",
-        user_id: int | None = None,
+        **options: Unpack[EditOptions],
     ) -> HarnessMessage:
         """Edit a user message, drop the suffix, and rerun with *prompt*."""
+        mode = options.get("mode")
+        model = options.get("model")
+        reasoning_effort = options.get("reasoning_effort")
+        skill_ids = options.get("skill_ids")
+        organization_id = options.get("organization_id")
+        workspace_id = options.get("workspace_id", "")
+        user_id = options.get("user_id")
         if not prompt or not prompt.strip():
             raise ValueError("prompt must not be empty")
         ports = self.ports
@@ -444,7 +443,7 @@ class SessionLifecycle:
             workspace_id=workspace_id or str(session.workspace_id),
             user_id=user_id,
             skill_ids=skill_ids,
-            _edit_message_id=message_id,
+            edit_message_id=message_id,
         )
 
     async def commit_edit(

@@ -7,11 +7,86 @@ these shapes, encrypted at rest by the command repository.
 
 from __future__ import annotations
 
+import uuid
 from typing import Literal, NotRequired, TypeAlias, TypedDict
 
-from pydantic import JsonValue, TypeAdapter
+from pydantic import ConfigDict, JsonValue, TypeAdapter, with_config
 
+from apps.harness.contracts.runs import EditOptions, StartRunOptions
 from apps.harness.json_types import JsonObject, parse_object
+
+_PAYLOAD_CONFIG = ConfigDict(extra="forbid")
+
+
+@with_config(_PAYLOAD_CONFIG)
+class SessionCommand(TypedDict):
+    """Payload of ``abort`` and ``delete``: the session they act on."""
+
+    session_id: uuid.UUID
+
+
+@with_config(_PAYLOAD_CONFIG)
+class StartCommand(TypedDict):
+    """Payload of ``start``; ``expected_settings`` fences a queued prompt."""
+
+    session_id: uuid.UUID
+    prompt: str
+    expected_settings: NotRequired[JsonObject | None]
+    options: NotRequired[StartRunOptions]
+
+
+@with_config(_PAYLOAD_CONFIG)
+class EditCommand(TypedDict):
+    """Payload of ``edit``: the replaced user message and its new prompt."""
+
+    session_id: uuid.UUID
+    message_id: uuid.UUID
+    prompt: str
+    expected_settings: NotRequired[JsonObject | None]
+    options: NotRequired[EditOptions]
+
+
+@with_config(_PAYLOAD_CONFIG)
+class SteerCommand(TypedDict):
+    """Payload of ``steer``: a message for the running turn."""
+
+    session_id: uuid.UUID
+    prompt: str
+    user_id: NotRequired[int | None]
+
+
+@with_config(_PAYLOAD_CONFIG)
+class WithdrawCommand(TypedDict):
+    """Payload of ``withdraw``: the queued steer to take back."""
+
+    session_id: uuid.UUID
+    steer_id: str
+
+
+@with_config(_PAYLOAD_CONFIG)
+class PermissionCommand(TypedDict):
+    """Payload of ``permission``: the user's answer to a permission gate."""
+
+    session_id: uuid.UUID
+    request_id: uuid.UUID
+    response: str
+
+
+@with_config(_PAYLOAD_CONFIG)
+class QuestionCommand(TypedDict):
+    """Payload of ``question``: the user's answers to a question gate."""
+
+    session_id: uuid.UUID
+    question_id: uuid.UUID
+    answers: list[JsonValue]
+    reject: NotRequired[bool]
+
+
+@with_config(_PAYLOAD_CONFIG)
+class AbortComputerUseCommand(TypedDict):
+    """Payload of ``abort_computeruse``: the workspace whose agents stop."""
+
+    workspace_id: uuid.UUID
 
 
 class CommandError(TypedDict):

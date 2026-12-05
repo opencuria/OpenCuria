@@ -6,11 +6,12 @@ import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Unpack
 
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.models.sessions import HarnessSession, HarnessSessionStatus
 from apps.harness.providers.model_ref import parse_model_ref
 from apps.harness.repositories.sessions import HarnessSessionRepository
@@ -83,17 +84,17 @@ class RunPreparation:
         self,
         session: HarnessSession,
         prompt: str,
-        *,
-        organization_id: uuid.UUID | None = None,
-        workspace_id: str = "",
-        user_id: int | None = None,
-        skill_ids: list[str] | None = None,
-        scheduled: bool = False,
-        account_ids: dict[str, str] | None = None,
-        max_depth: int | None = None,
-        _edit_message_id: uuid.UUID | None = None,
+        **options: Unpack[StartRunOptions],
     ) -> PreparedRun:
         """Validate the request and capture its execution dependencies."""
+        organization_id = options.get("organization_id")
+        workspace_id = options.get("workspace_id", "")
+        user_id = options.get("user_id")
+        skill_ids = options.get("skill_ids")
+        scheduled = options.get("scheduled", False)
+        account_ids = options.get("account_ids")
+        max_depth = options.get("max_depth")
+        _edit_message_id = options.get("edit_message_id")
         if not prompt or not prompt.strip():
             raise ValueError("prompt must not be empty")
         captured_settings = RunSettingsSnapshot.capture(session)

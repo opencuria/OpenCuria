@@ -11,11 +11,17 @@ import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 from functools import partial
-from typing import Any
+from typing import Any, Unpack
 
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.contracts.runs import (
+    EditOptions,
+    NewSessionRequest,
+    ProviderCheckOptions,
+    StartRunOptions,
+)
 from apps.harness.contracts.steering import SteerEntry
 from apps.harness.interactions.service import InteractionService
 from apps.harness.mcp_client.session_host import session_hosts
@@ -29,7 +35,11 @@ from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.parts import HarnessPartRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.composition import HarnessCollaborators
-from apps.harness.runs.events import publish_session_activity, session_status_payload
+from apps.harness.runs.events import (
+    FRONTEND_EVENT_STATUS,
+    publish_session_activity,
+    session_status_payload,
+)
 from apps.harness.runs.timeline import (
     FRONTEND_EVENT_PART,
     FRONTEND_EVENT_SUBTASK_STARTED,
@@ -220,39 +230,9 @@ class HarnessService:
 
     # -- session lifecycle ------------------------------------------------
 
-    def create_session(
-        self,
-        *,
-        workspace_id: uuid.UUID,
-        organization_id: uuid.UUID,
-        prompt: str,
-        agent_name: str = "build",
-        mode: str = "build",
-        model: str = "",
-        reasoning_effort: str = "",
-        title: str = "",
-        parent_id: uuid.UUID | None = None,
-        skill_ids: list[str] | None = None,
-        user_id: int | None = None,
-        harness_id: str = "native",
-        connection_id: uuid.UUID | str | None = None,
-    ) -> HarnessSession:
+    def create_session(self, **request: Unpack[NewSessionRequest]) -> HarnessSession:
         """Create a session row (prompt persisted on run start)."""
-        return self.collaborators.session_lifecycle().create(
-            workspace_id=workspace_id,
-            organization_id=organization_id,
-            prompt=prompt,
-            agent_name=agent_name,
-            mode=mode,
-            model=model,
-            reasoning_effort=reasoning_effort,
-            title=title,
-            parent_id=parent_id,
-            skill_ids=skill_ids,
-            user_id=user_id,
-            harness_id=harness_id,
-            connection_id=connection_id,
-        )
+        return self.collaborators.session_lifecycle().create(**request)
 
     async def delete_session(self, session_id: uuid.UUID) -> None:
         """Delete a session only after external process ownership is settled."""
@@ -289,35 +269,18 @@ class HarnessService:
         *,
         message_id: uuid.UUID,
         prompt: str,
-        mode: str | None = None,
-        model: str | None = None,
-        reasoning_effort: str | None = None,
-        skill_ids: list[str] | None = None,
-        organization_id: uuid.UUID | None = None,
-        workspace_id: str = "",
-        user_id: int | None = None,
+        **options: Unpack[EditOptions],
     ) -> HarnessMessage:
         """Edit a user message, drop the suffix, and rerun with *prompt*."""
         return await self.collaborators.session_lifecycle().edit(
-            session_id,
-            message_id=message_id,
-            prompt=prompt,
-            mode=mode,
-            model=model,
-            reasoning_effort=reasoning_effort,
-            skill_ids=skill_ids,
-            organization_id=organization_id,
-            workspace_id=workspace_id,
-            user_id=user_id,
+            session_id, message_id=message_id, prompt=prompt, **options
         )
 
     def validate_provider_for_run(
         self,
         organization_id: uuid.UUID,
         session: HarnessSession,
-        *,
-        user_id: int | None = None,
-        account_ids: dict[str, str] | None = None,
+        **options: Unpack[ProviderCheckOptions],
     ) -> str:
         """Ensure provider config and model are present before starting a run.
 
@@ -331,8 +294,8 @@ class HarnessService:
         return self.session_settings.resolve_run_model(
             organization_id,
             session,
-            user_id=user_id,
-            account_ids=account_ids,
+            user_id=options.get("user_id"),
+            account_ids=options.get("account_ids"),
             check_native_provider=self._provider_factory is None,
         )
 
@@ -360,31 +323,12 @@ class HarnessService:
         self,
         session: HarnessSession,
         prompt: str,
-        *,
-        organization_id: uuid.UUID | None = None,
-        workspace_id: str = "",
-        user_id: int | None = None,
-        skill_ids: list[str] | None = None,
-        scheduled: bool = False,
-        account_ids: dict[str, str] | None = None,
-        max_depth: int | None = None,
-        _edit_message_id: uuid.UUID | None = None,
+        **options: Unpack[StartRunOptions],
     ) -> HarnessMessage:
         """Admit and start a run of *session* with *prompt*."""
         if self._background.closing:
             raise ConflictError("Agent execution worker is stopping")
-        return await self.collaborators.admission().start(
-            session=session,
-            prompt=prompt,
-            organization_id=organization_id,
-            workspace_id=workspace_id,
-            user_id=user_id,
-            skill_ids=skill_ids,
-            scheduled=scheduled,
-            account_ids=account_ids,
-            max_depth=max_depth,
-            _edit_message_id=_edit_message_id,
-        )
+        return await self.collaborators.admission().start(session, prompt, **options)
 
     def reconcile_recovered_run(
         self, session_id: uuid.UUID | str, assistant_message_id: uuid.UUID | str
@@ -393,6 +337,23 @@ class HarnessService:
         self.collaborators.cancellation().reconcile_recovered_run(
             session_id, assistant_message_id
         )
+
+    async def publish_recovered_run(
+        self, session: HarnessSession, assistant: HarnessMessage
+    ) -> None:
+        """Reconcile a durably recovered attempt and release its clients.
+
+        Connected clients leave their old busy/waiting presentation unless a
+        fresh local admission already owns the session.
+        """
+        self.reconcile_recovered_run(session.id, assistant.id)
+        if session.status == "idle" and not self.is_running(session.id):
+            await self._emit_frontend(
+                FRONTEND_EVENT_STATUS,
+                self._session_status_payload(session, "idle", assistant=assistant),
+                str(session.workspace_id),
+            )
+        await self.conversation_events.emit(session.workspace_id)
 
     async def shutdown_runs(self) -> None:
         """Close worker admission and settle owned runs without user-stop intent."""

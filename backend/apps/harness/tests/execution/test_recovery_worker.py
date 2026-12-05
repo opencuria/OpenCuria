@@ -122,7 +122,7 @@ async def test_worker_is_singleton_and_survives_failed_sweeps(monkeypatch):
             raise RuntimeError("temporary database outage")
         recovered.set()
 
-    worker = HarnessRecoveryWorker(interval=0.001)
+    worker = HarnessRecoveryWorker(AsyncMock(), interval=0.001)
     worker.runs.sweep_stale = AsyncMock(side_effect=sweep)
     await worker.start()
     first = worker._task
@@ -192,16 +192,19 @@ async def test_external_projections_wait_for_ancestor_lease_but_keep_independent
 async def test_recovery_publication_preserves_a_newly_admitted_turn(
     monkeypatch, status
 ):
-    service = SimpleNamespace(
-        reconcile_recovered_run=Mock(),
-        is_running=Mock(return_value=False),
-        _emit_frontend=AsyncMock(),
-        _session_status_payload=Mock(return_value={"status": "idle"}),
-        conversation_events=SimpleNamespace(emit=AsyncMock()),
-    )
+    from apps.harness.services import HarnessService
+
+    service = HarnessService()
+    reconcile = Mock()
+    emit_frontend = AsyncMock()
+    emit_conversations = AsyncMock()
+    monkeypatch.setattr(service, "reconcile_recovered_run", reconcile)
+    monkeypatch.setattr(service, "is_running", Mock(return_value=False))
+    monkeypatch.setattr(service, "_emit_frontend", emit_frontend)
     monkeypatch.setattr(
-        "apps.harness.execution.service.get_harness_service", lambda: service
+        service, "_session_status_payload", Mock(return_value={"status": "idle"})
     )
+    monkeypatch.setattr(service.conversation_events, "emit", emit_conversations)
     workspace_id = uuid.uuid4()
     row = SimpleNamespace(
         session=SimpleNamespace(
@@ -209,14 +212,12 @@ async def test_recovery_publication_preserves_a_newly_admitted_turn(
         ),
         assistant_message=SimpleNamespace(id=uuid.uuid4()),
     )
-    worker = HarnessRecoveryWorker()
+    worker = HarnessRecoveryWorker(service)
     worker.runs.repository = SimpleNamespace(get_by_id=lambda _identity: row)
     await worker._publish_recovered(uuid.uuid4())
-    service.reconcile_recovered_run.assert_called_once_with(
-        row.session.id, row.assistant_message.id
-    )
-    assert service._emit_frontend.await_count == (1 if status == "idle" else 0)
-    service.conversation_events.emit.assert_awaited_once_with(workspace_id)
+    reconcile.assert_called_once_with(row.session.id, row.assistant_message.id)
+    assert emit_frontend.await_count == (1 if status == "idle" else 0)
+    emit_conversations.assert_awaited_once_with(workspace_id)
 
 
 def test_recovery_clears_only_matching_stop_intent_and_external_projections():
@@ -339,10 +340,6 @@ async def test_recovery_does_not_publish_stale_idle_over_local_fresh_admission(
     registry = service.run_registry
     registry.begin_admission(str(session_id), asyncio.current_task())
     registry.attach_context(str(session_id), {"message_id": str(fresh_message_id)})
-    monkeypatch.setattr(
-        "apps.harness.execution.service.get_harness_service",
-        lambda: service,
-    )
     # The repository snapshot was read before the fresh local admission began.
     row = SimpleNamespace(
         session=SimpleNamespace(
@@ -350,7 +347,7 @@ async def test_recovery_does_not_publish_stale_idle_over_local_fresh_admission(
         ),
         assistant_message=SimpleNamespace(id=recovered_message_id),
     )
-    worker = HarnessRecoveryWorker()
+    worker = HarnessRecoveryWorker(service)
     worker.runs.repository = SimpleNamespace(get_by_id=lambda _: row)
     await worker._publish_recovered(uuid.uuid4())
     service._emit_frontend.assert_not_awaited()

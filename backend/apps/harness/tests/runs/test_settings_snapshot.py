@@ -159,7 +159,7 @@ async def test_omitted_edit_overrides_retain_submission_defaults(monkeypatch):
         )
         is result
     )
-    submitted = client.call.await_args.args[1]
+    submitted = client.call.await_args.args[1]["options"]
     assert submitted["mode"] == "build"
     assert submitted["model"] == "first-model"
     assert submitted["reasoning_effort"] == "high"

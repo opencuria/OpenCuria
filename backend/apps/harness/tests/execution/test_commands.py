@@ -248,7 +248,7 @@ async def test_result_storage_failure_retries_reply_without_repeating_effect(
 
 @pytest.fixture
 def isolated_application(monkeypatch):
-    monkeypatch.setattr(application, "_default_harness_service", None)
+    monkeypatch.setattr(application._process, "service", None)
 
 
 def test_api_default_is_command_submission_without_live_task_ownership(

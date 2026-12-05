@@ -438,7 +438,7 @@ async def test_control_marks_registered_native_admission_as_explicit_user_stop(
             {
                 "session_id": str(session.id),
                 "prompt": "hello",
-                "organization_id": str(session.organization_id),
+                "options": {"organization_id": str(session.organization_id)},
             },
         )
         await asyncio.wait_for(busy.wait(), 3)

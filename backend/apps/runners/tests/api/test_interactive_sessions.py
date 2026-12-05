@@ -183,7 +183,7 @@ def test_take_control_without_execution_worker_answers_unavailable(
     service, _ = desktop
     service._harness_gateway = RunnerHarnessGateway()
     monkeypatch.setattr(
-        "apps.harness.execution.service._default_harness_service",
+        "apps.harness.execution.service._process.service",
         RemoteHarnessService(
             HarnessService(),
             client=HarnessCommandClient(interval=0.001, liveness_interval=0.01),
