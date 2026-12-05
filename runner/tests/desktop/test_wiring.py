@@ -9,8 +9,14 @@ from unittest.mock import AsyncMock
 from src.config import RunnerSettings
 from src.models import DesktopSession, WorkspaceInfo
 from src.service import WorkspaceService
+from src.services.sessions.desktop.lease_store import LeaseRow
 from tests.support.interface import make_interface
 from tests.support.mocks import mocked
+from tests.support.runtime import FakeRuntime
+
+
+def _loopback_guest_ip(workspace_id: uuid.UUID) -> str:
+    return "127.0.0.1"
 
 
 class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
@@ -18,7 +24,7 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.settings = RunnerSettings(state_dir=self.directory.name)
-        self.service = WorkspaceService({}, self.settings)
+        self.service = WorkspaceService(FakeRuntime(), self.settings)
         self.interface = make_interface(self.service, self.settings)
         self.interface._sio.emit = AsyncMock()
         self.ws = uuid.uuid4()
@@ -39,10 +45,15 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
                 self.ws, None
             )
         )
-        self.desktop.get_desktop_guest_ip = lambda _: "127.0.0.1"
+        self.desktop.get_desktop_guest_ip = _loopback_guest_ip
         self.handlers = self.interface._sio.handlers["/"]
 
-    def intent(self, lease="one", **extra):
+    async def lease(self, lease_id: str) -> LeaseRow:
+        row = await self.desktop.lease_store.get(lease_id)
+        assert row is not None
+        return row
+
+    def intent(self, lease: str = "one", **extra: object) -> dict[str, object]:
         return {
             "lease_id": lease,
             "kind": "viewer",
@@ -56,10 +67,9 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         assert self.service.registry.desktop_manager is self.desktop
         assert self.service.streams.lease_store is self.desktop.lease_store
         assert self.desktop.epoch == self.interface._inventory_epoch
-        assert (
-            self.service.streams.intent_store.path.parent
-            == self.desktop.lease_store.path.parent
-        )
+        intents = self.service.streams.intent_store
+        assert intents is not None
+        assert intents.path.parent == self.desktop.lease_store.path.parent
         await self.desktop.desktop_action(self.ws, "reserve", self.intent())
         await self.desktop.desktop_action(self.ws, "renew", self.intent())
         mocked(self.desktop._ensure_desktop_process_locked).assert_not_awaited()
@@ -81,14 +91,14 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         mocked(self.desktop._stop_desktop_process).assert_not_awaited()
-        assert (await self.desktop.lease_store.get("two"))["state"] == "held"
+        assert (await self.lease("two"))["state"] == "held"
         assert "desktop:stopped" not in [
             call.args[0] for call in mocked(self.interface._sio.emit).await_args_list
         ]
 
     async def test_stream_rpc_owner_is_forwarded_without_rewriting(self):
-        self.service.streams.stream_start_process = AsyncMock()
-        self.service.streams.stream_read = AsyncMock()
+        start = AsyncMock()
+        self.service.streams.stream_start_process = start
         owner = {"lease_id": "one", "epoch": self.desktop.epoch}
         response = await self.handlers["workspace:stream_start"](
             {
@@ -100,10 +110,8 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         assert response["ok"]
-        assert (
-            self.service.streams.stream_start_process.await_args.kwargs["owner"]
-            == owner
-        )
+        assert start.await_args is not None
+        assert start.await_args.kwargs["owner"] == owner
         for task in self.interface._running_tasks.values():
             task.cancel()
         await asyncio.gather(
@@ -111,7 +119,9 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_persisted_close_authorization_and_false_ack(self):
-        await self.service.streams.intent_store.reserve(
+        intents = self.service.streams.intent_store
+        assert intents is not None
+        await intents.reserve(
             {
                 "connection_id": "persisted",
                 "workspace_id": str(self.ws),
@@ -145,7 +155,7 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         await self.desktop.lease_store.mark_closing("one")
         self.interface._sio.connected = False
         await self.interface._desktop_lease_tick()
-        assert (await self.desktop.lease_store.get("one"))["state"] == "expired"
+        assert (await self.lease("one"))["state"] == "expired"
         await self.desktop.desktop_action(self.ws, "hold", self.intent("two"))
         await self.desktop.lease_store.mark_closing("two")
         self.interface._sio.connected = True
@@ -180,7 +190,7 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         self.settings.desktop_lease_timeout = 0.01
         cancelled = asyncio.Event()
 
-        async def hang(_):
+        async def hang(workspace_id: uuid.UUID) -> None:
             try:
                 await asyncio.Event().wait()
             finally:
@@ -189,7 +199,7 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         self.desktop.maintain_workspace = hang
         await asyncio.wait_for(self.interface._desktop_lease_tick(), 2)
         assert cancelled.is_set()
-        assert (await self.desktop.lease_store.get("one"))["state"] == "reserved"
+        assert (await self.lease("one"))["state"] == "reserved"
 
     async def test_stop_cancels_and_joins_lease_loop(self):
         self.interface._desktop_lease_task = asyncio.create_task(
@@ -207,7 +217,7 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         cancelled = asyncio.Event()
         self.settings.desktop_lease_timeout = 5
 
-        async def maintain(workspace_id):
+        async def maintain(workspace_id: uuid.UUID) -> None:
             if workspace_id == self.ws:
                 entered.set()
                 try:
@@ -234,7 +244,7 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         entered = asyncio.Event()
         joined = asyncio.Event()
 
-        async def maintain(_):
+        async def maintain(workspace_id: uuid.UUID) -> None:
             entered.set()
             try:
                 await asyncio.Event().wait()
@@ -256,16 +266,17 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         self.settings.stream_shutdown_timeout = 0.01
         cancelled = asyncio.Event()
 
-        async def close(**_):
+        async def close(*, reason: str = "") -> int:
             try:
                 await asyncio.Event().wait()
             finally:
                 cancelled.set()
+            return 0
 
         self.service.streams.close_all_streams = close
         await asyncio.wait_for(self.interface.stop(), 2)
         assert cancelled.is_set()
-        assert (await self.desktop.lease_store.get("one"))["state"] == "closing"
+        assert (await self.lease("one"))["state"] == "closing"
         mocked(self.interface._sio.emit).assert_not_awaited()
 
     async def test_tick_schedules_next_guest_while_first_is_unresponsive(self):
@@ -277,7 +288,7 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         completed = asyncio.Event()
         joined = asyncio.Event()
 
-        async def maintain(workspace_id):
+        async def maintain(workspace_id: uuid.UUID) -> None:
             if workspace_id == self.ws:
                 entered.set()
                 try:
@@ -303,7 +314,7 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         active = 0
         peak = 0
 
-        async def maintain(_):
+        async def maintain(workspace_id: uuid.UUID) -> None:
             nonlocal active, peak
             active += 1
             peak = max(active, peak)
