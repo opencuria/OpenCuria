@@ -182,7 +182,7 @@ def test_created_result_settles_the_workspace_and_its_disk_state(
     extra = {} if ack is None else {"credentials_present": ack}
 
     service.workspace_results.handle_workspace_created(
-        task_id=str(task.id), workspace_id=str(workspace.id), status="created", **extra
+        task_id=str(task.id), workspace_id=str(workspace.id), **extra
     )
 
     workspace.refresh_from_db()

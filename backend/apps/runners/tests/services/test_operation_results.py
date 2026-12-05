@@ -59,7 +59,12 @@ def test_callback_failure_rolls_back_state_journal_and_notifications(
         runner_id: str,
         credentials_present: bool | None = None,
     ) -> None:
-        callback(task_id, workspace_id, runner_id, credentials_present)
+        callback(
+            task_id,
+            workspace_id,
+            runner_id=runner_id,
+            credentials_present=credentials_present,
+        )
         assert Task.objects.get(pk=task_id).status == "completed"
         assert Workspace.objects.get(pk=workspace_id).status == "stopped"
         assert LifecycleCommand.objects.get(task_id=task_id).phase == "result"

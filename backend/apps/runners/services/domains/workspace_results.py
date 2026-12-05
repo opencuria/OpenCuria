@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import structlog
@@ -13,10 +14,11 @@ from apps.runners.repositories.lifecycle import LIFECYCLE_TYPES
 from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository
 from apps.runners.services.recreate import RecreateService
 from common.generated import realtime_frontend as frontend_events
+from common.generated.realtime_runner import JsonObject
 from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
-    from apps.runners.models.workspaces import Task
+    from apps.runners.models.workspaces import Task, Workspace
     from apps.runners.services.infra.context import RunnerInfra
     from apps.runners.services.ports import RunnerRepositories
 
@@ -24,6 +26,44 @@ if TYPE_CHECKING:
     from .process_state import ProcessStateService
 
 logger = structlog.get_logger(__name__)
+
+
+#: Workspace status per guest state a failed start, stop or sync observed.
+_OBSERVED_STATUSES = {
+    "running": WorkspaceStatus.RUNNING,
+    "exited": WorkspaceStatus.STOPPED,
+    "stopped": WorkspaceStatus.STOPPED,
+}
+_CREATION_TASK_TYPES = {
+    TaskType.CREATE_WORKSPACE,
+    TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE,
+}
+_OBSERVING_TASK_TYPES = {
+    TaskType.RESUME_WORKSPACE,
+    TaskType.STOP_WORKSPACE,
+    TaskType.INJECT_CREDENTIALS,
+}
+
+
+@dataclass(frozen=True)
+class _Failure:
+    """A runner's failure report of a lifecycle task."""
+
+    error: str
+    #: Whether the task was a removal inside a workspace recreation.
+    recreating: bool
+    observed_status: object
+    credentials_present: object
+
+
+def _open_and_current(task: Task) -> bool:
+    """Tell whether a task is open and still owns its workspace."""
+    if task.status not in {TaskStatus.PENDING, TaskStatus.IN_PROGRESS}:
+        return False
+    workspace = task.workspace
+    return not (
+        workspace and workspace.current_task_id and workspace.current_task_id != task.id
+    )
 
 
 class WorkspaceResultService:
@@ -61,16 +101,9 @@ class WorkspaceResultService:
                 "workspace_result_unknown_task", event_name=event, task_id=task_id
             )
             return None
-        if (
-            task.type not in task_types
-            or str(task.workspace_id) != workspace_id
-            or task.status not in {TaskStatus.PENDING, TaskStatus.IN_PROGRESS}
-            or (
-                task.workspace
-                and task.workspace.current_task_id
-                and task.workspace.current_task_id != task.id
-            )
-        ):
+        if task.type not in task_types or str(task.workspace_id) != workspace_id:
+            return None
+        if not _open_and_current(task):
             return None
         if not self.ownership.validate_task_runner(task, runner_id):
             return None
@@ -80,10 +113,10 @@ class WorkspaceResultService:
         self,
         task_id: str,
         workspace_id: str,
-        status: str,
+        *,
         credentials_present: bool | None = None,
         runner_id: str | None = None,
-        windows_activation_result: dict | None = None,
+        windows_activation_result: JsonObject | None = None,
     ) -> None:
         """Handle workspace:created event from a runner (create and clone)."""
         task = self._pending_result_task(
@@ -121,6 +154,7 @@ class WorkspaceResultService:
         self,
         task_id: str,
         workspace_id: str,
+        *,
         runner_id: str | None = None,
         credentials_present: bool | None = None,
     ) -> None:
@@ -155,9 +189,10 @@ class WorkspaceResultService:
         self,
         task_id: str,
         workspace_id: str,
+        *,
         runner_id: str | None = None,
         credentials_present: bool | None = None,
-        windows_activation_result: dict | None = None,
+        windows_activation_result: JsonObject | None = None,
     ) -> None:
         """Handle workspace:resumed event from a runner."""
         task = self._pending_result_task(
@@ -186,7 +221,7 @@ class WorkspaceResultService:
         self.frontend_bus.forward_workspace_operation(workspace_id, None)
 
     def handle_workspace_updated(
-        self, task_id: str, workspace_id: str, runner_id: str | None = None
+        self, task_id: str, workspace_id: str, *, runner_id: str | None = None
     ) -> None:
         """Handle workspace:updated event from a runner."""
         task = self._pending_result_task(
@@ -206,6 +241,7 @@ class WorkspaceResultService:
         self,
         task_id: str,
         error: str,
+        *,
         runner_id: str | None = None,
     ) -> None:
         """Fail an RPC task; lifecycle errors require a bound operation result."""
@@ -218,88 +254,93 @@ class WorkspaceResultService:
         self,
         task_id: str,
         error: str,
+        *,
         runner_id: str | None = None,
-        observed_status: str | None = None,
-        credentials_present: bool | None = None,
+        observed_status: object = None,
+        credentials_present: object = None,
     ) -> None:
-        """Handle workspace:error event from a runner."""
+        """Handle workspace:error event from a runner.
+
+        ``observed_status`` and ``credentials_present`` are the runner's raw
+        report values; only a known guest state and a boolean are applied.
+        """
         task = self.tasks.get_by_id(uuid.UUID(task_id))
         if task is None:
             logger.warning("workspace_error_unknown_task", task_id=task_id)
             return
-
-        if task.status not in {TaskStatus.PENDING, TaskStatus.IN_PROGRESS}:
-            return
-        if (
-            task.workspace
-            and task.workspace.current_task_id
-            and task.workspace.current_task_id != task.id
-        ):
+        if not _open_and_current(task):
             return
         if not self.ownership.validate_task_runner(task, runner_id):
             return
 
-        # If this was a workspace lifecycle creation task, mark workspace failed.
         workspace = task.workspace
-        workspace_id = str(workspace.id) if workspace else None
         if workspace:
             self.workspaces.update_active_operation(workspace, None)
             self.credential_sync.pending_inject.discard(
                 (str(workspace.runner_id), str(workspace.id))
             )
-        recreating = WorkspaceOperationRepository.owns_recreate_child(task.id)
-        if workspace and task.type in {
-            TaskType.CREATE_WORKSPACE,
-            TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE,
-        }:
-            self.workspaces.update_status(workspace, WorkspaceStatus.FAILED)
-        elif workspace and task.type == TaskType.REMOVE_WORKSPACE and not recreating:
-            self.workspaces.mark_delete_failed(workspace.id, error=error)
-
-        if workspace and task.type in {
-            TaskType.RESUME_WORKSPACE,
-            TaskType.STOP_WORKSPACE,
-            TaskType.INJECT_CREDENTIALS,
-        }:
-            status = {
-                "running": WorkspaceStatus.RUNNING,
-                "exited": WorkspaceStatus.STOPPED,
-                "stopped": WorkspaceStatus.STOPPED,
-            }.get(observed_status)
-            if status is not None:
-                self.workspaces.update_status(workspace, status)
-            if isinstance(credentials_present, bool):
-                self.workspaces.update_credentials_present(
-                    workspace, present=credentials_present
-                )
-
+        failure = _Failure(
+            error=error,
+            recreating=WorkspaceOperationRepository.owns_recreate_child(task.id),
+            observed_status=observed_status,
+            credentials_present=credentials_present,
+        )
+        if workspace:
+            self._settle_failed_workspace(task, workspace, failure)
         self.tasks.fail(task, error)
         logger.error("workspace_error", task_id=task_id, error=error)
+        if workspace:
+            self._announce_failure(task_id, task, workspace, failure)
 
-        if workspace_id:
-            if workspace and observed_status is not None:
-                self.frontend_bus.forward_workspace_status(workspace, task_id=task_id)
-            if workspace and task.type == TaskType.REMOVE_WORKSPACE and not recreating:
-                self.frontend_bus.forward_to_frontend(
-                    frontend_events.WORKSPACE_STATUS_CHANGED,
-                    {
-                        "workspace_id": workspace_id,
-                        "status": WorkspaceStatus.DELETE_FAILED,
-                        "task_id": task_id,
-                    },
-                    workspace_id,
-                )
-            self.frontend_bus.forward_workspace_operation(workspace_id, None)
+    def _settle_failed_workspace(
+        self, task: Task, workspace: Workspace, failure: _Failure
+    ) -> None:
+        """Mark what a failed lifecycle task leaves of its workspace."""
+        if task.type in _CREATION_TASK_TYPES:
+            self.workspaces.update_status(workspace, WorkspaceStatus.FAILED)
+        elif task.type == TaskType.REMOVE_WORKSPACE and not failure.recreating:
+            self.workspaces.mark_delete_failed(workspace.id, error=failure.error)
+        if task.type not in _OBSERVING_TASK_TYPES:
+            return
+        # Start, stop and credential sync report the guest state they left.
+        observed = failure.observed_status
+        status = _OBSERVED_STATUSES.get(observed) if isinstance(observed, str) else None
+        if status is not None:
+            self.workspaces.update_status(workspace, status)
+        if isinstance(failure.credentials_present, bool):
+            self.workspaces.update_credentials_present(
+                workspace, present=failure.credentials_present
+            )
+
+    def _announce_failure(
+        self, task_id: str, task: Task, workspace: Workspace, failure: _Failure
+    ) -> None:
+        """Tell the frontend about a failed lifecycle task."""
+        workspace_id = str(workspace.id)
+        if failure.observed_status is not None:
+            self.frontend_bus.forward_workspace_status(workspace, task_id=task_id)
+        if task.type == TaskType.REMOVE_WORKSPACE and not failure.recreating:
             self.frontend_bus.forward_to_frontend(
-                frontend_events.WORKSPACE_ERROR,
-                {"workspace_id": workspace_id, "task_id": task_id, "error": error},
+                frontend_events.WORKSPACE_STATUS_CHANGED,
+                {
+                    "workspace_id": workspace_id,
+                    "status": WorkspaceStatus.DELETE_FAILED,
+                    "task_id": task_id,
+                },
                 workspace_id,
             )
+        self.frontend_bus.forward_workspace_operation(workspace_id, None)
+        self.frontend_bus.forward_to_frontend(
+            frontend_events.WORKSPACE_ERROR,
+            {"workspace_id": workspace_id, "task_id": task_id, "error": failure.error},
+            workspace_id,
+        )
 
     def handle_workspace_removed(
         self,
         task_id: str,
         workspace_id: str,
+        *,
         runner_id: str | None = None,
         result: str = "deleted",
         already_absent: bool = False,
