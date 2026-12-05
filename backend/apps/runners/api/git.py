@@ -7,7 +7,7 @@ import uuid
 from django.http import HttpRequest
 from ninja import Router, Status
 
-from apps.accounts.api_auth import check_api_key_permission
+from apps.accounts.api_auth import authenticated_user, check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.runners.domain.git_validation import validate_commit_hash
 from apps.runners.schemas.errors import git_error_to_response
@@ -331,7 +331,7 @@ async def git_operation(
                 exclude_unset=True,
                 exclude_none=True,
             ),
-            user=request.user,
+            user=authenticated_user(request),
         )
         return _git_result_to_response(result)
     except Exception as exc:

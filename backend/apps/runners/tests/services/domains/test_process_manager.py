@@ -528,7 +528,7 @@ async def test_unsuccessful_delivery_leaves_no_pending_request(failure):
             event=runner_events.HARNESS_PROCESS_LIST,
             payload={"workspace_id": str(uuid.uuid4()), "request_id": "request"},
             runner=SimpleNamespace(id=uuid.uuid4()),
-            timeout=0.001,
+            budget_seconds=0.001,
         )
 
     assert service.rpc_registry.process_pending == {}

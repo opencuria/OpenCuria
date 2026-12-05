@@ -72,7 +72,7 @@ class ProcessStateService:
                 "process_id": str(process_id),
             },
             runner=workspace.runner,
-            timeout=self.rpc.RPC_TIMEOUT_SECONDS,
+            budget_seconds=self.rpc.RPC_TIMEOUT_SECONDS,
         )
 
         error = result.get("error")
@@ -101,7 +101,7 @@ class ProcessStateService:
                             "process_id": str(process_id),
                         },
                         runner=workspace.runner,
-                        timeout=self.rpc.RPC_TIMEOUT_SECONDS,
+                        budget_seconds=self.rpc.RPC_TIMEOUT_SECONDS,
                     )
                     retry_error = result.get("error")
                     if retry_error:
@@ -256,7 +256,7 @@ class ProcessStateService:
                         "expected": batch,
                     },
                     runner=runner,
-                    timeout=self.rpc.LIVE_TIMEOUT_SECONDS,
+                    budget_seconds=self.rpc.LIVE_TIMEOUT_SECONDS,
                 )
                 if result.get("error"):
                     logger.warning(
@@ -295,7 +295,7 @@ class ProcessStateService:
                     "workspace_id": str(workspace.id),
                 },
                 runner=workspace.runner,
-                timeout=self.rpc.LIVE_TIMEOUT_SECONDS,
+                budget_seconds=self.rpc.LIVE_TIMEOUT_SECONDS,
             )
             if not result.get("error"):
                 reported = result.get("processes") or []
@@ -333,7 +333,7 @@ class ProcessStateService:
                     "process_id": str(process_id),
                 },
                 runner=process.workspace.runner,
-                timeout=self.rpc.LIVE_TIMEOUT_SECONDS,
+                budget_seconds=self.rpc.LIVE_TIMEOUT_SECONDS,
             )
             live = result.get("process") or {}
             if isinstance(live, dict) and not result.get("error"):

@@ -306,7 +306,7 @@ class ProcessManagerService:
                     "run_count": run_count,
                 },
                 runner=runner,
-                timeout=self.rpc.RPC_TIMEOUT_SECONDS,
+                budget_seconds=self.rpc.RPC_TIMEOUT_SECONDS,
             )
         except (ConflictError, RunnerOfflineError, RuntimeError):
             await self._mark_start_failed(workspace_id, process_id, run_count)
