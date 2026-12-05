@@ -1,15 +1,17 @@
 """Lifecycle admission and durable publication under delayed or failed storage."""
 
 import asyncio
+import ctypes
+import multiprocessing
 import os
-import subprocess
-import sys
 import threading
+from multiprocessing.connection import Connection
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from typing_extensions import override
 
 from src.application import RunnerApplication
 from src.config import RunnerSettings
@@ -22,13 +24,15 @@ from src.runtime.base import (
     RuntimeInventory,
     StorageResource,
 )
+from src.runtime.json_values import JsonObject
 from src.runtime.recovery import _disk_helper_active
 from src.service import WorkspaceService
 from src.services.operation_journal import Journal
 from tests.support.interface import Socket, make_executor
+from tests.support.runtime import FakeRuntime
 
 
-def command(operation_id: str = "first", target: str = "workspace") -> dict:
+def command(operation_id: str = "first", target: str = "workspace") -> JsonObject:
     """Return an exact lifecycle identity with independent resource selection."""
     return {
         "task_id": operation_id,
@@ -38,6 +42,31 @@ def command(operation_id: str = "first", target: str = "workspace") -> dict:
         "runner_id": "runner",
         "workspace_id": target,
     }
+
+
+def _result(journal: Journal, operation_id: str) -> JsonObject | None:
+    """Return the journaled result of an operation that must have a record."""
+    record = journal.lookup(operation_id)
+    assert record is not None
+    return record[2]
+
+
+class InventoryRuntime(FakeRuntime):
+    """Runtime double whose storage inventory is one prepared answer."""
+
+    def __init__(self, inventory: RuntimeInventory) -> None:
+        self.prepared = inventory
+
+    @override
+    async def inventory(self) -> RuntimeInventory:
+        return self.prepared
+
+
+class StaticCommands:
+    """Command port double answering every command with one result."""
+
+    def __init__(self, result: CommandResult | None = None) -> None:
+        self.execute = AsyncMock(return_value=result)
 
 
 @pytest.mark.asyncio
@@ -173,11 +202,15 @@ async def test_recovery_retries_transient_inspection_and_continues_other_records
     executor = make_executor(socket, journal, reconciler=reconciler)
     monkeypatch.setattr("src.operations.executor.disk_helpers_active", lambda: False)
     await executor.replay()
-    assert journal.lookup("first")[2] is None
-    assert journal.lookup("second")[2]["execution_finished"] is True
+    assert _result(journal, "first") is None
+    second = _result(journal, "second")
+    assert second is not None
+    assert second["execution_finished"] is True
     assert executor._recovered is False
     await executor.replay()
-    assert journal.lookup("first")[2]["outcome_known"] is False
+    first = _result(journal, "first")
+    assert first is not None
+    assert first["outcome_known"] is False
     assert executor._recovered is True
     assert reconciler.await_count == 3
     journal.close()
@@ -236,31 +269,39 @@ async def test_terminal_delivery_does_not_overwrite_lifecycle_checkpoint(tmp_pat
     journal.close()
 
 
+def _named_helper(ready: Connection, release: Connection) -> None:
+    """Child process: take the name of a qemu-img helper, report, then wait."""
+    ctypes.CDLL(None).prctl(15, b"qemu-img", 0, 0, 0)
+    ready.send(b"ready")
+    release.recv()
+
+
 @pytest.mark.skipif(not Path("/proc").is_dir(), reason="requires Linux /proc")
 def test_exited_unreaped_helper_is_quiescent_but_live_helper_is_not():
-    """Exercise Linux's actual zombie state without reaping through poll()."""
-    script = (
-        "import ctypes,os,sys; "
-        "ctypes.CDLL(None).prctl(15,b'qemu-img',0,0,0); "
-        "os.write(1,b'ready\\n'); sys.stdin.buffer.read(1)"
-    )
-    process = subprocess.Popen(
-        [sys.executable, "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE
-    )
+    """Exercise Linux's actual zombie state without reaping the helper early.
+
+    A multiprocessing child is reaped only on join (asyncio would reap it at
+    once), so its exited state stays observable in /proc.
+    """
+    context = multiprocessing.get_context("spawn")
+    ready_reader, ready_writer = context.Pipe(duplex=False)
+    release_reader, release_writer = context.Pipe(duplex=False)
+    helper = context.Process(target=_named_helper, args=(ready_writer, release_reader))
+    helper.start()
     try:
-        assert process.stdout.readline() == b"ready\n"
-        comm = Path(f"/proc/{process.pid}/comm")
+        assert ready_reader.poll(30)
+        assert ready_reader.recv() == b"ready"
+        pid = helper.pid
+        assert pid is not None
+        comm = Path(f"/proc/{pid}/comm")
         assert _disk_helper_active(comm) is True
-        process.stdin.write(b"x")
-        process.stdin.flush()
-        os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+        release_writer.send(b"x")
+        os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
         assert _disk_helper_active(comm) is False
     finally:
-        if process.poll() is None:
-            process.kill()
-        process.wait(timeout=5)
-        process.stdin.close()
-        process.stdout.close()
+        if helper.is_alive():
+            helper.kill()
+        helper.join(timeout=5)
 
 
 @pytest.mark.asyncio
@@ -268,30 +309,28 @@ def test_exited_unreaped_helper_is_quiescent_but_live_helper_is_not():
 async def test_capture_recovery_matches_workspace_target_and_published_image_identity(
     tmp_path, source
 ):
-    runtime = SimpleNamespace(
-        inventory=AsyncMock(
-            return_value=RuntimeInventory(
-                complete=True,
-                resources=[
-                    StorageResource(
-                        resource_id="/managed/captured.qcow2",
-                        kind="image",
-                        managed=True,
-                        state="ready",
-                        virtual_bytes=50 * 1024**3,
-                        metadata={
-                            "operation_id": "capture",
-                            "image_instance_id": "captured-image",
-                            "instance_id": source,
-                            "credential_clean": True,
-                            "name": "captured",
-                            "created_at": "2026-01-01T00:00:00Z",
-                            "size_bytes": 100,
-                        },
-                    )
-                ],
-            )
-        ),
+    runtime = InventoryRuntime(
+        RuntimeInventory(
+            complete=True,
+            resources=[
+                StorageResource(
+                    resource_id="/managed/captured.qcow2",
+                    kind="image",
+                    managed=True,
+                    state="ready",
+                    virtual_bytes=50 * 1024**3,
+                    metadata={
+                        "operation_id": "capture",
+                        "image_instance_id": "captured-image",
+                        "instance_id": source,
+                        "credential_clean": True,
+                        "name": "captured",
+                        "created_at": "2026-01-01T00:00:00Z",
+                        "size_bytes": 100,
+                    },
+                )
+            ],
+        )
     )
     service = WorkspaceService(runtime, RunnerSettings(state_dir=str(tmp_path)))
     identity = {
@@ -303,6 +342,7 @@ async def test_capture_recovery_matches_workspace_target_and_published_image_ide
     if source == "wrong-source":
         assert evidence is None
     else:
+        assert evidence is not None
         event, result = evidence
         assert event == "image_instance:created"
         assert result["image_ref"] == "captured-image"
@@ -316,7 +356,7 @@ async def test_capture_recovery_matches_workspace_target_and_published_image_ide
 async def test_orphan_guest_script_keeps_build_unfinished_until_guest_stops(
     tmp_path, monkeypatch, stage
 ):
-    snapshot = {
+    snapshot: JsonObject = {
         "complete": True,
         "runtimes": [
             {
@@ -371,12 +411,8 @@ def port_command(**updates):
 async def test_executor_requires_only_commands_storage_and_publisher(tmp_path):
     """No socket, handler table, or implicit emission capture is required."""
     journal = Journal(str(tmp_path))
-    commands = SimpleNamespace(
-        execute=AsyncMock(
-            return_value=CommandResult(
-                "workspace:created", {"credentials_present": False}
-            )
-        )
+    commands = StaticCommands(
+        CommandResult("workspace:created", {"credentials_present": False})
     )
     publisher = AsyncMock(side_effect=ConnectionError("offline"))
     executor = OperationExecutor(journal, commands, publisher)
@@ -388,10 +424,12 @@ async def test_executor_requires_only_commands_storage_and_publisher(tmp_path):
         )
         assert journal.pending()[0][0] == "workspace:created"
         # Replacing an outbound connection does not alter port_command execution.
-        executor.emit = AsyncMock()
+        emit = AsyncMock()
+        executor.emit = emit
         await executor.execute("task:create_workspace", port_command())
         assert commands.execute.await_count == 1
-        assert executor.emit.await_args.args[0] == "operation:result"
+        assert emit.await_args is not None
+        assert emit.await_args.args[0] == "operation:result"
         with pytest.raises(ValueError, match="collision"):
             await executor.execute(
                 "task:create_workspace", port_command(runner_id="foreign")
@@ -404,7 +442,7 @@ async def test_executor_requires_only_commands_storage_and_publisher(tmp_path):
 
 async def test_unrecognized_command_and_missing_identity_have_no_effect(tmp_path):
     journal = Journal(str(tmp_path))
-    commands = SimpleNamespace(execute=AsyncMock())
+    commands = StaticCommands()
     executor = OperationExecutor(journal, commands, AsyncMock())
     try:
         with pytest.raises(ValueError, match="Unsupported"):
@@ -424,9 +462,8 @@ async def test_command_progress_failure_does_not_abort_image_effect(tmp_path):
         await progress("still working")
         return {"image_path": "/images/result.qcow2"}
 
-    service = SimpleNamespace(
-        images=SimpleNamespace(build_image=AsyncMock(side_effect=build_image))
-    )
+    service = WorkspaceService(FakeRuntime(), RunnerSettings(state_dir=str(tmp_path)))
+    service.images.build_image = AsyncMock(side_effect=build_image)
     journal = Journal(str(tmp_path))
     progress = AsyncMock(side_effect=ConnectionError("offline"))
     commands = LifecycleCommands(service, WorkspaceEvidence(service, journal), progress)
@@ -444,18 +481,20 @@ async def test_application_wires_evidence_before_transport_and_releases_writer(
     tmp_path,
 ):
     settings = RunnerSettings(state_dir=str(tmp_path))
-    service = WorkspaceService(SimpleNamespace(), settings)
+    service = WorkspaceService(FakeRuntime(), settings)
     application = RunnerApplication(service, settings)
     transport = application.interface
     original_emit = transport._sio.emit
     assert original_emit.__func__.__module__ == "socketio.async_client"
-    assert application.operations.commands._evidence is application.evidence
+    commands = application.operations.commands
+    assert isinstance(commands, LifecycleCommands)
+    assert commands._evidence is application.evidence
     assert application.evidence.journal is application.journal
     assert service.journal is application.journal
     # Commands and lifecycle hooks share the one evidence the application owns.
     for manager in (service.lifecycle, service.images):
-        assert manager.checkpoint_hook.__self__ is application.evidence
-        assert manager.scrub_proof_hook.__self__ is application.evidence
+        assert manager.checkpoint_hook == application.evidence.checkpoint
+        assert manager.scrub_proof_hook == application.evidence.scrub_proof
     # Keep this test about ownership and lifecycle rather than real connections.
     transport.stop = AsyncMock()
     await application.stop()
