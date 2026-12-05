@@ -1,8 +1,9 @@
 """Guest-side atomic copy-selection clipboard helper.
 
 This module is intentionally self-contained: the runner ships its source to the
-workspace and executes it with the guest's system Python. It must not grow
-runtime package dependencies.
+workspace and executes it with the guest's system Python (3.7 or newer). It must
+not grow runtime package dependencies, and typing names newer than that Python
+are imported for type checking only.
 """
 
 from __future__ import annotations
@@ -18,7 +19,10 @@ import threading
 import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import TypeGuard
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import TypeGuard
 
 _SCRIPT_TIMEOUT_S = 2.5
 _HELPER_DEADLINE_S = 1.95
