@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from dataclasses import dataclass
 from itertools import islice
 from typing import Any
 
@@ -38,6 +39,94 @@ def _tool_part_attachments(part: HarnessPart) -> list[dict[str, Any]]:
     if not isinstance(attachments, list):
         return []
     return [item for item in attachments if isinstance(item, dict)]
+
+
+@dataclass(frozen=True)
+class _Checkpoint:
+    """Where provider replay resumes after the latest compaction."""
+
+    summary: str = ""
+    from_position: int = 0
+    tail_id: uuid.UUID | None = None
+
+
+def _tool_call(part: HarnessPart) -> dict[str, Any]:
+    tool_input = dict(part.input or {})
+    raw_args = tool_input.get("arguments", "")
+    if isinstance(raw_args, dict):
+        raw_args = json.dumps(raw_args)
+    return {
+        "id": part.call_id,
+        "name": str(tool_input.get("tool", "") or part.title or "tool"),
+        "arguments": str(raw_args or "{}"),
+    }
+
+
+def _tool_result(part: HarnessPart) -> LLMMessage:
+    clipped = truncate_tool_output(part.output or "")
+    attachments = stored_tool_attachments(_tool_part_attachments(part))
+    return LLMMessage(
+        role="tool",
+        content=build_tool_message_content(clipped.content, attachments),
+        tool_call_id=part.call_id,
+    )
+
+
+class _AssistantReplay:
+    """Rebuild one assistant turn's provider messages from its ordered parts.
+
+    Turns come from ordered parts, not the flattened message content: a
+    response can hold text, tools, more text and more tools, and provider
+    replay keeps these segments in the persisted timeline order.
+    """
+
+    def __init__(self, message_id: str) -> None:
+        self.message_id = message_id
+        self.messages: list[LLMMessage] = []
+        self._text = ""
+        self._calls: list[HarnessPart] = []
+
+    def add(self, part: HarnessPart) -> None:
+        if part.type == "text" and part.output:
+            if self._calls:
+                self.flush()
+            self._text += part.output
+        elif part.type == "steer" and part.output:
+            # A message the user sent while the turn was running sits between
+            # the answer segments that surround it.
+            self.flush()
+            self.messages.append(
+                LLMMessage(role="user", content=part.output, message_id=self.message_id)
+            )
+        elif (
+            part.type == "tool"
+            and part.state in ("completed", "error")
+            and part.call_id
+        ):
+            self._calls.append(part)
+
+    def flush(self) -> None:
+        if not self._text and not self._calls:
+            return
+        self.messages.append(
+            LLMMessage(
+                role="assistant",
+                content=self._text or None,
+                tool_calls=[_tool_call(part) for part in self._calls],
+                message_id=self.message_id,
+            )
+        )
+        self.messages.extend(_tool_result(part) for part in self._calls)
+        self._text = ""
+        self._calls = []
+
+
+def _replay_assistant(message_id: str, parts: list[HarnessPart]) -> list[LLMMessage]:
+    replay = _AssistantReplay(message_id)
+    for part in parts:
+        replay.add(part)
+    replay.flush()
+    return replay.messages
 
 
 class ProviderHistoryService:
@@ -102,37 +191,19 @@ class ProviderHistoryService:
             )
             if message_id is not None
         }
-        # Resolve compaction before loading message bodies, using only scoped
-        # positions. The unique (session, position) key defines the same suffix
-        # as slicing the complete ordered transcript.
-        checkpoint = await sync_to_async(self.parts.get_latest_completed_compaction)(
-            session.id, exclude_message_ids=excluded_ids
-        )
-        checkpoint_summary = ""
-        from_position = 0
-        tail_id: uuid.UUID | None = None
-        if checkpoint is not None:
-            checkpoint_summary = str(checkpoint.output or "").strip()
-            from_position = checkpoint.message_position
-            raw_tail = str(
-                (checkpoint.meta or {}).get("tail_start_id", "") or ""
-            ).strip()
-            try:
-                tail_id = uuid.UUID(raw_tail)
-            except ValueError:
-                tail_id = None
+        checkpoint = await self._checkpoint(session.id, excluded_ids)
         stored = await sync_to_async(self.messages.list_for_history)(
             session.id,
-            from_position=from_position,
-            from_message_id=tail_id,
+            from_position=checkpoint.from_position,
+            from_message_id=checkpoint.tail_id,
             exclude_message_ids=excluded_ids,
         )
         history: list[LLMMessage] = []
-        if checkpoint_summary:
+        if checkpoint.summary:
             history.append(
                 LLMMessage(
                     role="user",
-                    content=f"{CHECKPOINT_PREFIX}\n{checkpoint_summary}",
+                    content=f"{CHECKPOINT_PREFIX}\n{checkpoint.summary}",
                 )
             )
         assistant_ids = iter(
@@ -158,80 +229,31 @@ class ProviderHistoryService:
             else:
                 # Keep cancellation and scheduling points between assistant replays.
                 await asyncio.sleep(0)
-            parts = parts_by_message.pop(message.id)
-            # Rebuild conversational turns from ordered parts, not from the
-            # flattened message.content. A response can contain text, tools,
-            # more text, and more tools; provider replay must keep these
-            # segments in the same order as the persisted timeline.
-            text = ""
-            pending_calls: list[HarnessPart] = []
-
-            def flush_segment() -> None:
-                nonlocal text, pending_calls
-                if not text and not pending_calls:
-                    return
-                calls: list[dict[str, Any]] = []
-                for tool_part in pending_calls:
-                    tool_input = dict(tool_part.input or {})
-                    tool_name = str(
-                        tool_input.get("tool", "") or tool_part.title or "tool"
-                    )
-                    raw_args = tool_input.get("arguments", "")
-                    if isinstance(raw_args, dict):
-                        raw_args = json.dumps(raw_args)
-                    calls.append(
-                        {
-                            "id": tool_part.call_id,
-                            "name": tool_name,
-                            "arguments": str(raw_args or "{}"),
-                        }
-                    )
-                history.append(
-                    LLMMessage(
-                        role="assistant",
-                        content=text or None,
-                        tool_calls=calls,
-                        message_id=str(message.id),
-                    )
-                )
-                for tool_part in pending_calls:
-                    clipped = truncate_tool_output(tool_part.output or "")
-                    attachments = stored_tool_attachments(
-                        _tool_part_attachments(tool_part)
-                    )
-                    history.append(
-                        LLMMessage(
-                            role="tool",
-                            content=build_tool_message_content(
-                                clipped.content, attachments
-                            ),
-                            tool_call_id=tool_part.call_id,
-                        )
-                    )
-                text = ""
-                pending_calls = []
-
-            for part in parts:
-                if part.type == "text" and part.output:
-                    if pending_calls:
-                        flush_segment()
-                    text += part.output
-                elif part.type == "steer" and part.output:
-                    # A message the user sent while the turn was running sits
-                    # between the answer segments that surround it.
-                    flush_segment()
-                    history.append(
-                        LLMMessage(
-                            role="user",
-                            content=part.output,
-                            message_id=str(message.id),
-                        )
-                    )
-                elif (
-                    part.type == "tool"
-                    and part.state in ("completed", "error")
-                    and part.call_id
-                ):
-                    pending_calls.append(part)
-            flush_segment()
+            history.extend(
+                _replay_assistant(str(message.id), parts_by_message.pop(message.id))
+            )
         return history
+
+    async def _checkpoint(
+        self, session_id: uuid.UUID, excluded_ids: set[uuid.UUID]
+    ) -> _Checkpoint:
+        """Resolve the latest compaction before loading any message bodies.
+
+        Only scoped positions are read. The unique (session, position) key
+        defines the same suffix as slicing the complete ordered transcript.
+        """
+        checkpoint = await sync_to_async(self.parts.get_latest_completed_compaction)(
+            session_id, exclude_message_ids=excluded_ids
+        )
+        if checkpoint is None:
+            return _Checkpoint()
+        raw_tail = str((checkpoint.meta or {}).get("tail_start_id", "") or "").strip()
+        try:
+            tail_id: uuid.UUID | None = uuid.UUID(raw_tail)
+        except ValueError:
+            tail_id = None
+        return _Checkpoint(
+            summary=str(checkpoint.output or "").strip(),
+            from_position=checkpoint.message_position,
+            tail_id=tail_id,
+        )

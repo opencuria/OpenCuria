@@ -149,7 +149,6 @@ def _list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     else:
         workspaces = resolve.list_workspaces(ctx)
     rows = ConversationService().list_conversations(
-        organization_id=ctx.organization_id,
         workspace_ids=[w.id for w in workspaces],
     )
     rows.sort(key=lambda row: row["last_message_at"], reverse=True)

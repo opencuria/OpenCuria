@@ -115,9 +115,7 @@ def workspace_details(ctx: ToolContext, workspace: Any) -> dict[str, Any]:
             workspace=workspace, org_id=ctx.organization_id
         )
     ]
-    chats = ConversationService().list_conversations(
-        organization_id=ctx.organization_id, workspace_ids=[workspace.id]
-    )
+    chats = ConversationService().list_conversations(workspace_ids=[workspace.id])
     data["recent_chats"] = [
         compact(
             {

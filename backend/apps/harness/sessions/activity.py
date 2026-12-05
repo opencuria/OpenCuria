@@ -224,7 +224,7 @@ class ConversationActivityService:
         )
 
     @staticmethod
-    def _phase(finish: str, error: str) -> str:
+    def _phase(finish: str | None, error: str | None) -> str:
         """How a finished turn ended; a user stop wins over its abort error."""
         if finish in {"abort", "aborted", "cancelled", "interrupted"}:
             return "interrupted"

@@ -50,10 +50,7 @@ def list_harness_conversations(request: HttpRequest):
     )
     service = ConversationService()
     workspace_ids = [workspace.id for workspace in workspaces]
-    rows = service.list_conversations(
-        organization_id=org_id,
-        workspace_ids=workspace_ids,
-    )
+    rows = service.list_conversations(workspace_ids=workspace_ids)
     return Status(
         200,
         [

@@ -17,6 +17,8 @@ from django.db import models
 from django.utils import timezone
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from django.db.models.fields.related_descriptors import RelatedManager
 
 
@@ -47,6 +49,11 @@ class HarnessSession(models.Model):
     created_by_id: int | None
     children: RelatedManager[HarnessSession]
     messages: RelatedManager[HarnessMessage]
+    # Set only by the repository reads that annotate them.
+    workspace_name: str
+    latest_assistant_completed_at: datetime | None
+    latest_assistant_finish: str | None
+    latest_assistant_error: str | None
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     workspace = models.ForeignKey(
         "runners.Workspace",
@@ -169,6 +176,10 @@ class HarnessMessage(models.Model):
 
     session_id: uuid.UUID
     parts: RelatedManager[HarnessPart]
+    # Set only by the repository reads that annotate or prefetch them.
+    history_content: str
+    summary_content: str
+    summary_parts: list[HarnessPart]
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     session = models.ForeignKey(
         HarnessSession,
@@ -263,8 +274,9 @@ class HarnessPart(models.Model):
     """One streamed block (text/tool/step/subtask) of an assistant message."""
 
     message_id: uuid.UUID
-    #: Position of the parent message; set only by reads that annotate it.
+    # Set only by the repository reads that annotate them.
     message_position: int
+    summary_text: str
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     message = models.ForeignKey(
         HarnessMessage,

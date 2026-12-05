@@ -12,7 +12,7 @@ from collections.abc import Callable
 from datetime import datetime
 from functools import partial
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, TypedDict, Unpack
 
 import structlog
 from asgiref.sync import sync_to_async
@@ -39,30 +39,36 @@ from .events import ConversationEvents
 log = structlog.get_logger(__name__)
 
 
+class ConversationSeams(TypedDict, total=False):
+    """Collaborators a conversation service may be given (defaults otherwise)."""
+
+    sessions: type[HarnessSessionRepository]
+    messages: type[HarnessMessageRepository]
+    parts: type[HarnessPartRepository]
+    todos: type[TodoRepository]
+    permission_requests: type[PermissionRequestRepository]
+    questions: type[QuestionRequestRepository]
+    events: ConversationEvents
+    workspace_admission: WorkspaceAdmissionService
+
+
 class ConversationService:
     """Read and update saved conversation state independently of live runs."""
 
-    def __init__(
-        self,
-        *,
-        sessions: type[HarnessSessionRepository] | None = None,
-        messages: type[HarnessMessageRepository] | None = None,
-        parts: type[HarnessPartRepository] | None = None,
-        todos: type[TodoRepository] | None = None,
-        permission_requests: type[PermissionRequestRepository] | None = None,
-        questions: type[QuestionRequestRepository] | None = None,
-        events: ConversationEvents | None = None,
-        workspace_admission: WorkspaceAdmissionService | None = None,
-    ) -> None:
+    def __init__(self, **seams: Unpack[ConversationSeams]) -> None:
         """Inject persistence and notifications without depending on execution."""
-        self.sessions = sessions or HarnessSessionRepository
-        self.messages = messages or HarnessMessageRepository
-        self.parts = parts or HarnessPartRepository
-        self.todos = todos or TodoRepository
-        self.permission_requests = permission_requests or PermissionRequestRepository
-        self.questions = questions or QuestionRequestRepository
-        self.events = events or ConversationEvents()
-        self.workspace_admission = workspace_admission or WorkspaceAdmissionService()
+        self.sessions = seams.get("sessions") or HarnessSessionRepository
+        self.messages = seams.get("messages") or HarnessMessageRepository
+        self.parts = seams.get("parts") or HarnessPartRepository
+        self.todos = seams.get("todos") or TodoRepository
+        self.permission_requests = (
+            seams.get("permission_requests") or PermissionRequestRepository
+        )
+        self.questions = seams.get("questions") or QuestionRequestRepository
+        self.events = seams.get("events") or ConversationEvents()
+        self.workspace_admission = (
+            seams.get("workspace_admission") or WorkspaceAdmissionService()
+        )
 
     def get_session(self, session_id: uuid.UUID) -> HarnessSession:
         """Return a saved session or raise NotFoundError."""
@@ -137,7 +143,10 @@ class ConversationService:
             if deleted:
                 await self.events.emit(session.workspace_id)
         except Exception:
-            log.warning("empty_chat_cleanup_failed", session_id=str(session.id))
+            # Boundary: the caller reports the refusal that triggered cleanup.
+            log.warning(
+                "empty_chat_cleanup_failed", session_id=str(session.id), exc_info=True
+            )
 
     def list_todos(self, session_id: uuid.UUID) -> list[dict[str, Any]]:
         """Return persisted todos of a session as plain dicts."""
@@ -210,10 +219,7 @@ class ConversationService:
         return forked
 
     def list_conversations(
-        self,
-        *,
-        organization_id: uuid.UUID,
-        workspace_ids: list[uuid.UUID],
+        self, *, workspace_ids: list[uuid.UUID]
     ) -> list[dict[str, Any]]:
         """List root sessions across owned workspaces (conversations feed)."""
         sessions = self.sessions.list_for_workspaces(workspace_ids)

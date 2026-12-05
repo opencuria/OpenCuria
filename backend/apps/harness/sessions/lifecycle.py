@@ -13,20 +13,32 @@ from typing import Any, Unpack
 
 import structlog
 from asgiref.sync import sync_to_async
+from django.db import DatabaseError
 
 from apps.harness.agent_settings.service import AgentConfigService
 from apps.harness.agents.definitions import get_agent, normalize_mode
 from apps.harness.contracts.runs import EditOptions, NewSessionRequest
+from apps.harness.engines.catalog import (
+    DEFAULT_CLAUDE_EFFORT,
+    DEFAULT_CLAUDE_MODEL,
+    ENGINE_IDS,
+    normalize_claude_effort,
+    normalize_claude_model,
+)
+from apps.harness.engines.claude.runtime_state import validate_claude_skills
 from apps.harness.engines.codex.catalog import codex_provider
+from apps.harness.engines.service import EngineCatalogService
 from apps.harness.interactions.service import InteractionService
 from apps.harness.mcp_client.session_host import session_hosts
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.providers.models_catalog import normalize_reasoning_effort
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.parts import HarnessPartRepository
 from apps.harness.repositories.sessions import (
     EditedRunOptions,
     HarnessSessionRepository,
+    SessionFields,
 )
 from apps.plugins.services.skills import PluginSkillService
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
@@ -64,6 +76,94 @@ class SessionLifecyclePorts:
     workspace_admission: WorkspaceAdmissionService
 
 
+_EXTERNAL_ENGINES = frozenset({"claude", "codex"})
+_HIDDEN_AGENTS = frozenset({"title", "summary", "compaction"})
+
+
+@dataclass
+class _SessionDraft:
+    """A session request while its parent scope and engine are resolved."""
+
+    workspace_id: uuid.UUID
+    organization_id: uuid.UUID
+    prompt: str
+    title: str
+    mode: str
+    agent_name: str
+    model: str
+    reasoning_effort: str
+    parent_id: uuid.UUID | None
+    skill_ids: list[str] | None
+    user_id: int | None
+    harness_id: str
+    connection_id: uuid.UUID | str | None
+
+    @classmethod
+    def from_request(cls, request: NewSessionRequest) -> _SessionDraft:
+        return cls(
+            workspace_id=request["workspace_id"],
+            organization_id=request["organization_id"],
+            prompt=request["prompt"],
+            title=request.get("title", ""),
+            mode=request.get("mode", "build"),
+            agent_name=request.get("agent_name", "build"),
+            model=request.get("model", ""),
+            reasoning_effort=request.get("reasoning_effort", ""),
+            parent_id=request.get("parent_id"),
+            skill_ids=request.get("skill_ids"),
+            user_id=request.get("user_id"),
+            harness_id=request.get("harness_id", "native"),
+            connection_id=request.get("connection_id"),
+        )
+
+
+@dataclass(frozen=True)
+class _EngineOptions:
+    model: str
+    effort: str
+    codex_provider: str | None = None
+
+
+def _engine_id(harness_id: str) -> str:
+    engine_id = (harness_id or "native").strip().lower()
+    if engine_id not in ENGINE_IDS:
+        raise ValueError(f"Unknown harness engine {harness_id!r}")
+    return engine_id
+
+
+def _resolve_agent(draft: _SessionDraft, engine_id: str) -> tuple[str, str]:
+    """Return the normalized mode and the agent the session runs.
+
+    Root sessions: the agent follows the mode (plan|build). Child sessions
+    honor a subagent agent name while keeping the parent's plan|build mode.
+    """
+    normalized_mode = normalize_mode(draft.mode or "build")
+    requested = (draft.agent_name or "").strip().lower()
+    if engine_id in _EXTERNAL_ENGINES and requested in _HIDDEN_AGENTS:
+        raise ValueError(f"{engine_id} engine cannot use hidden harness agents")
+    resolved_agent = normalized_mode
+    if draft.parent_id is not None and requested:
+        definition = get_agent(requested)
+        if definition.mode == "hidden":
+            raise ValueError(f"Agent '{requested}' cannot be used as a subagent child")
+        if definition.mode == "subagent":
+            resolved_agent = requested
+    get_agent(resolved_agent)  # raises KeyError for unknown agents
+    return normalized_mode, resolved_agent
+
+
+def _default_effort(organization_id: uuid.UUID, agent: str) -> str:
+    """Use the agent's fixed configured effort (inherit-mode leaves it empty)."""
+    try:
+        defaults = AgentConfigService().defaults_for(organization_id, agent)
+    except (DatabaseError, ValueError):
+        log.warning("harness_agent_effort_default_unavailable", exc_info=True)
+        return ""
+    if defaults["inherit_model"]:
+        return ""
+    return normalize_reasoning_effort(defaults["effort"])
+
+
 class SessionLifecycle:
     """Create, edit and delete sessions."""
 
@@ -72,184 +172,150 @@ class SessionLifecycle:
 
     def create(self, **request: Unpack[NewSessionRequest]) -> HarnessSession:
         """Create a session row (prompt persisted on run start)."""
-        workspace_id = request["workspace_id"]
-        organization_id = request["organization_id"]
-        prompt = request["prompt"]
-        agent_name = request.get("agent_name", "build")
-        mode = request.get("mode", "build")
-        model = request.get("model", "")
-        reasoning_effort = request.get("reasoning_effort", "")
-        title = request.get("title", "")
-        parent_id = request.get("parent_id")
-        skill_ids = request.get("skill_ids")
-        user_id = request.get("user_id")
-        harness_id = request.get("harness_id", "native")
-        connection_id = request.get("connection_id")
-        self.ports.workspace_admission.ensure_interactions_available(workspace_id)
-        if parent_id is not None:
-            parent_session = self.ports.conversations.get_session(parent_id)
-            harness_id = getattr(parent_session, "harness_id", "native") or "native"
-            if (
-                parent_session.workspace_id != workspace_id
-                or parent_session.organization_id != organization_id
-            ):
-                raise ValueError(
-                    "Child sessions must share their parent workspace and organization"
-                )
-            if harness_id in {"claude", "codex"}:
-                created_by_id = getattr(parent_session, "created_by_id", None)
-                if user_id is not None and str(user_id) != str(created_by_id):
-                    raise AuthenticationError(
-                        "External child sessions inherit their owner's scope"
-                    )
-                if created_by_id is None:
-                    raise AuthenticationError(
-                        "External child sessions require an owner"
-                    )
-                user_id = created_by_id
-                connection_id = None
-                if harness_id == "codex":
-                    model = model or parent_session.model
-                    if skill_ids is None:
-                        skill_ids = list(parent_session.skill_ids or [])
-        from apps.harness.engines.catalog import (
-            DEFAULT_CLAUDE_EFFORT,
-            DEFAULT_CLAUDE_MODEL,
-            ENGINE_IDS,
-            normalize_claude_effort,
-            normalize_claude_model,
+        draft = _SessionDraft.from_request(request)
+        self.ports.workspace_admission.ensure_interactions_available(draft.workspace_id)
+        parent = (
+            self._inherit_parent(draft, draft.parent_id)
+            if draft.parent_id is not None
+            else None
         )
-
-        engine_id = (harness_id or "native").strip().lower()
-        if engine_id not in ENGINE_IDS:
-            raise ValueError(f"Unknown harness engine {harness_id!r}")
-        normalized_mode = normalize_mode(mode or "build")
-        requested = (agent_name or "").strip().lower()
-        if engine_id in {"claude", "codex"} and requested in {
-            "title",
-            "summary",
-            "compaction",
-        }:
-            raise ValueError(f"{engine_id} engine cannot use hidden harness agents")
-        # Root sessions: agent_name follows mode (plan|build). Child sessions
-        # honor subagent agent_name while keeping parent plan|build mode.
-        resolved_agent = normalized_mode
-        if parent_id is not None and requested:
-            definition = get_agent(requested)
-            if definition.mode == "hidden":
-                raise ValueError(
-                    f"Agent '{requested}' cannot be used as a subagent child"
-                )
-            if definition.mode == "subagent":
-                resolved_agent = requested
-        get_agent(resolved_agent)  # raises KeyError for unknown agents
-        if not prompt or not prompt.strip():
+        engine_id = _engine_id(draft.harness_id)
+        normalized_mode, resolved_agent = _resolve_agent(draft, engine_id)
+        if not draft.prompt or not draft.prompt.strip():
             raise ValueError("prompt must not be empty")
-        normalized_skills = PluginSkillService.normalize_ids(skill_ids)
-        if normalized_skills and user_id is not None:
+        normalized_skills = PluginSkillService.normalize_ids(draft.skill_ids)
+        if normalized_skills and draft.user_id is not None:
             self.ports.skills.resolve_bodies(
                 normalized_skills,
-                user_id=user_id,
-                organization_id=organization_id,
+                user_id=draft.user_id,
+                organization_id=draft.organization_id,
             )
-        codex_provider_id = None
-        if engine_id == "codex":
-            from apps.harness.engines.service import EngineCatalogService
-
-            if user_id is None:
-                raise AuthenticationError("A user is required for Codex authorization")
-            parent_provider = (
-                codex_provider(parent_session.model, parent_session.engine_state)
-                if parent_id is not None
-                else None
-            )
-            inherited = (
-                self.ports.provider_turn_context(parent_session) if parent_id else {}
-            )
-            model, reasoning_effort = EngineCatalogService().validate_codex_config(
-                organization_id,
-                user_id,
-                model,
-                reasoning_effort,
-                provider=parent_provider,
-                account_ids=inherited.get("account_ids"),
-            )
-            codex_provider_id = codex_provider(model)
-        normalized_effort = (
-            normalize_claude_effort(reasoning_effort or DEFAULT_CLAUDE_EFFORT)
-            if engine_id == "claude"
-            else reasoning_effort
-            if engine_id == "codex"
-            else normalize_reasoning_effort(reasoning_effort)
-        )
-        normalized_model = (
-            normalize_claude_model(model or DEFAULT_CLAUDE_MODEL)
-            if engine_id == "claude"
-            else (model or "").strip()
-        )
-        if engine_id == "native" and not normalized_effort:
-            # Fall back to the AgentConfig fixed effort of the resolved agent
-            # (inherit-mode leaves "" so the caller decides).
-            try:
-                defaults = AgentConfigService().defaults_for(
-                    organization_id, resolved_agent
-                )
-                if not defaults["inherit_model"]:
-                    normalized_effort = normalize_reasoning_effort(defaults["effort"])
-            except Exception:
-                normalized_effort = ""
-        session_kwargs: dict[str, Any] = {
-            "workspace_id": workspace_id,
-            "organization_id": organization_id,
-            "title": title or title_from_prompt(prompt),
+        engine = self._engine_options(draft, engine_id, resolved_agent, parent)
+        columns: SessionFields = {
+            "workspace_id": draft.workspace_id,
+            "organization_id": draft.organization_id,
+            "title": draft.title or title_from_prompt(draft.prompt),
             "mode": normalized_mode,
             "agent_name": resolved_agent,
-            "model": normalized_model,
-            "reasoning_effort": normalized_effort,
-            "parent_id": parent_id,
+            "model": engine.model,
+            "reasoning_effort": engine.effort,
+            "parent_id": draft.parent_id,
             "skill_ids": normalized_skills,
         }
         if engine_id != "native":
-            if user_id is None:
-                raise AuthenticationError("An engine provider account is required")
-            if engine_id == "codex":
-                if connection_id is not None:
-                    raise ValueError(
-                        "Codex uses the selected provider account, not connection_id"
-                    )
-            else:
-                from apps.harness.provider_accounts.service import (
-                    ProviderAccountService,
-                )
-
-                accounts = ProviderAccountService()
-                if connection_id is not None:
-                    account = accounts.get_account(
-                        organization_id, user_id, connection_id
-                    )
-                    if account.provider != "claude-agent":
-                        raise NotFoundError("ProviderAccount", str(connection_id))
-                else:
-                    account = accounts.selected_accounts(organization_id, user_id).get(
-                        "claude-agent"
-                    )
-                if account is None:
-                    raise NotFoundError("ProviderAccount", str(user_id))
-            session_kwargs.update(
+            self._require_engine_account(draft, engine_id)
+            columns.update(
                 harness_id=engine_id,
-                created_by_id=user_id,
                 external_session_id="",
-                engine_state={"provider_id": codex_provider_id}
-                if codex_provider_id
+                engine_state={"provider_id": engine.codex_provider}
+                if engine.codex_provider
                 else {},
             )
-        if user_id is not None:
-            session_kwargs["created_by_id"] = user_id
-        session = self.ports.sessions.create(**session_kwargs)
+        if draft.user_id is not None:
+            columns["created_by_id"] = draft.user_id
+        session = self.ports.sessions.create(**columns)
         log.info("harness_session_created", session_id=str(session.id))
         if session.parent_id is None:
             self.ports.conversation_events.emit_sync(session.workspace_id)
         return session
+
+    def _inherit_parent(
+        self, draft: _SessionDraft, parent_id: uuid.UUID
+    ) -> HarnessSession:
+        """Bind a child to its parent's scope; external children run as its owner."""
+        parent = self.ports.conversations.get_session(parent_id)
+        draft.harness_id = getattr(parent, "harness_id", "native") or "native"
+        if (
+            parent.workspace_id != draft.workspace_id
+            or parent.organization_id != draft.organization_id
+        ):
+            raise ValueError(
+                "Child sessions must share their parent workspace and organization"
+            )
+        if draft.harness_id not in _EXTERNAL_ENGINES:
+            return parent
+        created_by_id = getattr(parent, "created_by_id", None)
+        if draft.user_id is not None and str(draft.user_id) != str(created_by_id):
+            raise AuthenticationError(
+                "External child sessions inherit their owner's scope"
+            )
+        if created_by_id is None:
+            raise AuthenticationError("External child sessions require an owner")
+        draft.user_id = created_by_id
+        draft.connection_id = None
+        if draft.harness_id == "codex":
+            draft.model = draft.model or parent.model
+            if draft.skill_ids is None:
+                draft.skill_ids = list(parent.skill_ids or [])
+        return parent
+
+    def _engine_options(
+        self,
+        draft: _SessionDraft,
+        engine_id: str,
+        resolved_agent: str,
+        parent: HarnessSession | None,
+    ) -> _EngineOptions:
+        """Validate and normalize the model and effort for *engine_id*."""
+        model, effort = draft.model, draft.reasoning_effort
+        codex_provider_id: str | None = None
+        if engine_id == "codex":
+            model, effort = self._codex_config(draft, parent)
+            codex_provider_id = codex_provider(model)
+        if engine_id == "claude":
+            return _EngineOptions(
+                normalize_claude_model(model or DEFAULT_CLAUDE_MODEL),
+                normalize_claude_effort(effort or DEFAULT_CLAUDE_EFFORT),
+            )
+        if engine_id == "codex":
+            return _EngineOptions((model or "").strip(), effort, codex_provider_id)
+        normalized_effort = normalize_reasoning_effort(effort)
+        if not normalized_effort:
+            normalized_effort = _default_effort(draft.organization_id, resolved_agent)
+        return _EngineOptions((model or "").strip(), normalized_effort)
+
+    def _codex_config(
+        self, draft: _SessionDraft, parent: HarnessSession | None
+    ) -> tuple[str, str]:
+        if draft.user_id is None:
+            raise AuthenticationError("A user is required for Codex authorization")
+        parent_provider = (
+            codex_provider(parent.model, parent.engine_state)
+            if parent is not None
+            else None
+        )
+        inherited = self.ports.provider_turn_context(parent) if parent else {}
+        return EngineCatalogService().validate_codex_config(
+            draft.organization_id,
+            draft.user_id,
+            draft.model,
+            draft.reasoning_effort,
+            provider=parent_provider,
+            account_ids=inherited.get("account_ids"),
+        )
+
+    @staticmethod
+    def _require_engine_account(draft: _SessionDraft, engine_id: str) -> None:
+        """External engines run on the owner's selected provider account."""
+        if draft.user_id is None:
+            raise AuthenticationError("An engine provider account is required")
+        if engine_id == "codex":
+            if draft.connection_id is not None:
+                raise ValueError(
+                    "Codex uses the selected provider account, not connection_id"
+                )
+            return
+        accounts = ProviderAccountService()
+        if draft.connection_id is not None:
+            account = accounts.get_account(
+                draft.organization_id, draft.user_id, draft.connection_id
+            )
+            if account.provider != "claude-agent":
+                raise NotFoundError("ProviderAccount", str(draft.connection_id))
+            return
+        selected = accounts.selected_accounts(draft.organization_id, draft.user_id)
+        if selected.get("claude-agent") is None:
+            raise NotFoundError("ProviderAccount", str(draft.user_id))
 
     def available_skill_ids(
         self,
@@ -273,92 +339,29 @@ class SessionLifecycle:
     async def prepare_edit(
         self,
         session: HarnessSession,
-        *,
         message_id: uuid.UUID,
-        mode: str | None = None,
-        model: str | None = None,
-        reasoning_effort: str | None = None,
-        skill_ids: list[str] | None = None,
-        organization_id: uuid.UUID | None = None,
-        user_id: int | None = None,
+        **options: Unpack[EditOptions],
     ) -> None:
         """Validate an edit's options and apply them to the unsaved *session*.
 
         Run admission owns the fence and commits the edit only after all
         prerequisites (including provider-turn admission) have succeeded.
         """
-        owner_id = getattr(session, "created_by_id", None)
-        normalized_mode = None
-        normalized_model = None
-        normalized_effort = None
-        if mode is not None and mode.strip():
-            normalized_mode = normalize_mode(mode)
-        if model is not None and model.strip():
-            normalized_model = model.strip()
-            if getattr(session, "harness_id", "native") == "claude":
-                from apps.harness.engines.catalog import normalize_claude_model
-
-                normalized_model = normalize_claude_model(normalized_model)
-        if getattr(session, "harness_id", "native") == "codex":
-            normalized_model, normalized_effort = await sync_to_async(
-                self.ports.session_settings.validate_codex_config
-            )(
-                session,
-                normalized_model or session.model,
-                reasoning_effort
-                if reasoning_effort is not None
-                else session.reasoning_effort,
-            )
-        if (
-            getattr(session, "harness_id", "native") != "codex"
-            and reasoning_effort is not None
-            and reasoning_effort.strip()
-        ):
-            if getattr(session, "harness_id", "native") == "claude":
-                from apps.harness.engines.catalog import normalize_claude_effort
-
-                normalized_effort = normalize_claude_effort(reasoning_effort)
-            else:
-                normalized_effort = normalize_reasoning_effort(reasoning_effort)
-        if getattr(session, "harness_id", "native") == "claude":
+        engine_id = getattr(session, "harness_id", "native")
+        mode = options.get("mode")
+        normalized_mode = (
+            normalize_mode(mode) if mode is not None and mode.strip() else None
+        )
+        normalized_model, normalized_effort = await self._edit_model_effort(
+            session, options.get("model"), options.get("reasoning_effort")
+        )
+        if engine_id == "claude":
             await sync_to_async(self.ports.resolve_engine_auth)(
                 session.organization_id,
-                owner_id,
+                getattr(session, "created_by_id", None),
                 None,
             )
-        effective_skill_ids = (
-            PluginSkillService.normalize_ids(skill_ids)
-            if skill_ids is not None
-            else await sync_to_async(self.available_skill_ids)(
-                session,
-                user_id=user_id,
-                organization_id=organization_id or session.organization_id,
-            )
-        )
-        claude_session = getattr(session, "harness_id", "native") == "claude"
-        if (
-            claude_session
-            or getattr(session, "harness_id", "native") == "codex"
-            or skill_ids is not None
-        ):
-            if user_id is None and (effective_skill_ids or skill_ids is not None):
-                raise AuthenticationError(
-                    "A user is required to validate selected skills"
-                )
-            effective_skill_bodies: list[str] = []
-            if user_id is not None:
-                resolve_bodies = sync_to_async(self.ports.skills.resolve_bodies)
-                effective_skill_bodies = await resolve_bodies(
-                    effective_skill_ids,
-                    user_id=user_id,
-                    organization_id=organization_id or session.organization_id,
-                )
-            if getattr(session, "harness_id", "native") == "claude":
-                from apps.harness.engines.claude.runtime_state import (
-                    validate_claude_skills,
-                )
-
-                validate_claude_skills(effective_skill_bodies)
+        await self._validate_edit_skills(session, options)
         stored = await sync_to_async(self.ports.messages.list_for_session)(session.id)
         target = next((row for row in stored if row.id == message_id), None)
         if target is None:
@@ -372,6 +375,65 @@ class SessionLifecycle:
             session.model = normalized_model
         if normalized_effort is not None:
             session.reasoning_effort = normalized_effort
+
+    async def _edit_model_effort(
+        self,
+        session: HarnessSession,
+        model: str | None,
+        reasoning_effort: str | None,
+    ) -> tuple[str | None, str | None]:
+        """Return the edit's normalized model and effort (None keeps the session's)."""
+        engine_id = getattr(session, "harness_id", "native")
+        normalized_model = (
+            model.strip() if model is not None and model.strip() else None
+        )
+        if normalized_model is not None and engine_id == "claude":
+            normalized_model = normalize_claude_model(normalized_model)
+        if engine_id == "codex":
+            return await sync_to_async(
+                self.ports.session_settings.validate_codex_config
+            )(
+                session,
+                normalized_model or session.model,
+                reasoning_effort
+                if reasoning_effort is not None
+                else session.reasoning_effort,
+            )
+        if reasoning_effort is None or not reasoning_effort.strip():
+            return normalized_model, None
+        if engine_id == "claude":
+            return normalized_model, normalize_claude_effort(reasoning_effort)
+        return normalized_model, normalize_reasoning_effort(reasoning_effort)
+
+    async def _validate_edit_skills(
+        self, session: HarnessSession, options: EditOptions
+    ) -> None:
+        """Resolve the edit's skills; external engines also check the bodies."""
+        engine_id = getattr(session, "harness_id", "native")
+        skill_ids = options.get("skill_ids")
+        user_id = options.get("user_id")
+        organization_id = options.get("organization_id") or session.organization_id
+        effective_skill_ids = (
+            PluginSkillService.normalize_ids(skill_ids)
+            if skill_ids is not None
+            else await sync_to_async(self.available_skill_ids)(
+                session, user_id=user_id, organization_id=organization_id
+            )
+        )
+        if engine_id not in _EXTERNAL_ENGINES and skill_ids is None:
+            return
+        if user_id is None:
+            if effective_skill_ids or skill_ids is not None:
+                raise AuthenticationError(
+                    "A user is required to validate selected skills"
+                )
+            bodies: list[str] = []
+        else:
+            bodies = await sync_to_async(self.ports.skills.resolve_bodies)(
+                effective_skill_ids, user_id=user_id, organization_id=organization_id
+            )
+        if engine_id == "claude":
+            validate_claude_skills(bodies)
 
     async def suffix_child_ids(self, suffix_ids: list[uuid.UUID]) -> list[uuid.UUID]:
         """Return child session ids referenced by subtask parts in suffix."""
@@ -400,12 +462,6 @@ class SessionLifecycle:
         **options: Unpack[EditOptions],
     ) -> HarnessMessage:
         """Edit a user message, drop the suffix, and rerun with *prompt*."""
-        mode = options.get("mode")
-        model = options.get("model")
-        reasoning_effort = options.get("reasoning_effort")
-        skill_ids = options.get("skill_ids")
-        organization_id = options.get("organization_id")
-        workspace_id = options.get("workspace_id", "")
         user_id = options.get("user_id")
         if not prompt or not prompt.strip():
             raise ValueError("prompt must not be empty")
@@ -426,23 +482,14 @@ class SessionLifecycle:
             message="Only the session owner may edit an external conversation",
         )
         await ports.ensure_external_attempt_reconciled(session, force=True)
-        await self.prepare_edit(
-            session,
-            message_id=message_id,
-            mode=mode,
-            model=model,
-            reasoning_effort=reasoning_effort,
-            skill_ids=skill_ids,
-            organization_id=organization_id,
-            user_id=user_id,
-        )
+        await self.prepare_edit(session, message_id, **options)
         return await ports.start_run(
             session,
             prompt.strip(),
-            organization_id=organization_id or session.organization_id,
-            workspace_id=workspace_id or str(session.workspace_id),
+            organization_id=options.get("organization_id") or session.organization_id,
+            workspace_id=options.get("workspace_id") or str(session.workspace_id),
             user_id=user_id,
-            skill_ids=skill_ids,
+            skill_ids=options.get("skill_ids"),
             edit_message_id=message_id,
         )
 

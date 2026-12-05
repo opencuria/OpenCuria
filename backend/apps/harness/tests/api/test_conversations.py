@@ -116,7 +116,6 @@ def test_list_conversations_service_projects_public_engine(
     )
 
     rows = ConversationService().list_conversations(
-        organization_id=conv_setup["org"].id,
         workspace_ids=[conv_setup["owned"].id],
     )
 

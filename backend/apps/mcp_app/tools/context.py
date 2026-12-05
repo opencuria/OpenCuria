@@ -59,7 +59,6 @@ def _context(ctx: ToolContext) -> dict[str, Any]:
         1 for w in workspaces if str(w.status) == "running"
     )
     chats = ConversationService().list_conversations(
-        organization_id=ctx.organization_id,
         workspace_ids=[w.id for w in resolve.list_workspaces(ctx)],
     )
     counts["chats"] = len(chats)
