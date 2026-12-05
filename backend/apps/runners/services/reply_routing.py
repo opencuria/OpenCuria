@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from asgiref.sync import sync_to_async
@@ -80,13 +81,19 @@ async def _fail_runner_streams(runner_id: str) -> None:
     )
 
 
-_relay: RunnerReplyRelay | None = None
+@dataclass
+class _RelayHolder:
+    """The reply relay this process started, if any."""
+
+    relay: RunnerReplyRelay | None = None
+
+
+_holder = _RelayHolder()
 
 
 async def start_runner_reply_relay() -> None:
     """Start this API/execution process's reply transport infrastructure."""
-    global _relay
-    if _relay is not None:
+    if _holder.relay is not None:
         return
     relay = RunnerReplyRelay(
         os.environ.get("REDIS_URL", "redis://localhost:6379/0"),
@@ -100,13 +107,12 @@ async def start_runner_reply_relay() -> None:
     except BaseException:
         await relay.stop()
         raise
-    _relay = relay
+    _holder.relay = relay
 
 
 async def stop_runner_reply_relay() -> None:
     """Stop this process's subscriptions after dispatch has drained."""
-    global _relay
-    relay, _relay = _relay, None
+    relay, _holder.relay = _holder.relay, None
     if relay is not None:
         await relay.stop()
 
@@ -132,12 +138,14 @@ async def route_runner_reply(
             # The ACK goes out when this returns: pace output to its consumer.
             await service.stream_transport.pace_stream_reply(event, data)
         return True
-    if _relay is None:
+    relay = _holder.relay
+    if relay is None:
         return False
-    return await _relay.forward(event, data, runner_id)
+    return await relay.forward(event, data, runner_id)
 
 
 async def notify_runner_disconnected(runner_id: str) -> None:
     """Publish a fenced, successful runner disconnect to all execution peers."""
-    if _relay is not None:
-        await _relay.runner_disconnected(runner_id)
+    relay = _holder.relay
+    if relay is not None:
+        await relay.runner_disconnected(runner_id)

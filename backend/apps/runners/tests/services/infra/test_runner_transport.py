@@ -131,7 +131,7 @@ def artifact_reply(runner, monkeypatch):
     service = RunnerService()
     sio = sio_server.socketio.AsyncServer(async_mode="asgi")
     sio_server._register_event_handlers(sio)
-    monkeypatch.setattr("apps.runners.services.composition._runner_service", service)
+    monkeypatch.setattr("apps.runners.services.composition._root.service", service)
     monkeypatch.setattr(
         sio, "get_session", AsyncMock(return_value={"runner_id": str(runner.id)})
     )

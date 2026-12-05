@@ -67,7 +67,7 @@ async def test_stream_output_ack_rejects_unknown_connection(
     sio_server._register_event_handlers(server)
     server.get_session = AsyncMock(return_value={"runner_id": str(runner.id)})
     monkeypatch.setattr(
-        "apps.runners.services.composition._runner_service", RunnerService()
+        "apps.runners.services.composition._root.service", RunnerService()
     )
     result = await server.handlers["/"]["workspace:stream_output"](
         runner.sid,

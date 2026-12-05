@@ -50,7 +50,7 @@ def capture_socket(monkeypatch):
     )
     service.workspaces.get_by_id.return_value = workspace
     service.runner_transport.emit_to_runner = AsyncMock()
-    monkeypatch.setattr("apps.runners.services.composition._runner_service", service)
+    monkeypatch.setattr("apps.runners.services.composition._root.service", service)
     monkeypatch.setattr(realtime, "get_sio_server", lambda: server)
     return server, service, workspace, access
 

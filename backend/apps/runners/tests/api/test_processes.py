@@ -40,7 +40,7 @@ def rpc(monkeypatch) -> AsyncMock:
     service = RunnerService()
     rpc = AsyncMock(return_value={"pid": 4242})
     service.process_rpc.call = rpc
-    monkeypatch.setattr("apps.runners.services.composition._runner_service", service)
+    monkeypatch.setattr("apps.runners.services.composition._root.service", service)
     return rpc
 
 

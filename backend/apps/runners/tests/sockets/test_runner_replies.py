@@ -68,7 +68,7 @@ def rpc_socket(monkeypatch, runner):
             pace_stream_reply=AsyncMock(),
         ),
     )
-    monkeypatch.setattr("apps.runners.services.composition._runner_service", service)
+    monkeypatch.setattr("apps.runners.services.composition._root.service", service)
     server.service = service
     return server, consumers
 

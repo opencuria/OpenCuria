@@ -311,7 +311,7 @@ async def test_socket_disconnect_and_unsubscribe_release_terminals(
     service = SimpleNamespace(
         terminal_sessions=SimpleNamespace(release_frontend_terminals=AsyncMock())
     )
-    monkeypatch.setattr("apps.runners.services.composition._runner_service", service)
+    monkeypatch.setattr("apps.runners.services.composition._root.service", service)
     _connect("tab", "123", "workspace")
     handlers = server.handlers["/frontend"]
 

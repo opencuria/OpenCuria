@@ -46,7 +46,7 @@ def runner_service(monkeypatch):
             editor_file_operation=AsyncMock(return_value=result)
         ),
     )
-    monkeypatch.setattr("apps.runners.services.composition._runner_service", fake)
+    monkeypatch.setattr("apps.runners.services.composition._root.service", fake)
     return fake
 
 

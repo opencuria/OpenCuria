@@ -8,15 +8,24 @@ the runner service resolves it here, so ``apps.runners`` stays free of
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from apps.runners.services.ports import HarnessGateway
 
-_gateway: HarnessGateway | None = None
+
+@dataclass
+class _Registration:
+    """The harness gateway registered in this process, if any."""
+
+    gateway: HarnessGateway | None = None
+
+
+_registration = _Registration()
 
 
 def register_harness_gateway(gateway: HarnessGateway) -> None:
     """Install the process-wide harness gateway."""
-    global _gateway
-    _gateway = gateway
+    _registration.gateway = gateway
 
 
 def get_harness_gateway() -> HarnessGateway:
@@ -25,6 +34,6 @@ def get_harness_gateway() -> HarnessGateway:
     Raises:
         RuntimeError: If the harness app has not registered a gateway.
     """
-    if _gateway is None:
+    if _registration.gateway is None:
         raise RuntimeError("No harness gateway registered")
-    return _gateway
+    return _registration.gateway

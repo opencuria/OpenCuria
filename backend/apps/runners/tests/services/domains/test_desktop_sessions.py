@@ -46,7 +46,7 @@ def state():
 def service(runner, monkeypatch):
     service = RunnerService(sio_server=AsyncMock())
     service.session_store.set_runner_desktop_epoch(str(runner.id), "desktop-epoch")
-    monkeypatch.setattr("apps.runners.services.composition._runner_service", service)
+    monkeypatch.setattr("apps.runners.services.composition._root.service", service)
     return service
 
 

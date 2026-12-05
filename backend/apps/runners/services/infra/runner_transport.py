@@ -6,6 +6,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, TypeAlias, TypeVar, overload
 
+import socketio
 import structlog
 from asgiref.sync import sync_to_async
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
@@ -72,8 +73,8 @@ class RunnerTransportService:
         runners: type[RunnerRepository],
         harness: Callable[[], HarnessGateway],
         ownership: OwnershipService,
-        validate_file_chunk: Callable[[str, dict], bool],
-        sio_server: Any,
+        validate_file_chunk: Callable[[str, Mapping[str, object]], bool],
+        sio_server: socketio.AsyncServer | None,
     ) -> None:
         """Compose this service without inheriting sibling behavior or state."""
         self.runners = runners
@@ -85,7 +86,7 @@ class RunnerTransportService:
     async def disconnect(self, sid: str) -> None:
         """Close a runner session on whichever backend process holds it."""
         if sid:
-            await self.sio.disconnect(sid)
+            await self._server().disconnect(sid)
 
     @overload
     async def emit_to_runner(
@@ -117,11 +118,15 @@ class RunnerTransportService:
             )
             if not sid:
                 return
+            # The journaled command keeps its lease; recovery redelivers it, so
+            # a failed direct emit only defers delivery.
             try:
-                await self.sio.emit(event, envelope, to=sid)
+                await self._server().emit(event, envelope, to=sid)
             except Exception:
                 logger.warning(
-                    "lifecycle_delivery_deferred", task_id=envelope["task_id"]
+                    "lifecycle_delivery_deferred",
+                    task_id=envelope["task_id"],
+                    exc_info=True,
                 )
             return
         if self.sio is None:
@@ -154,7 +159,9 @@ class RunnerTransportService:
         )
         return sid, envelope
 
-    def record_operation_heartbeat(self, runner_id: str, data: dict) -> None:
+    def record_operation_heartbeat(
+        self, runner_id: str, data: Mapping[str, object]
+    ) -> None:
         """Record that the runner is executing the bound lifecycle attempt."""
         OperationRepository.record_heartbeat(runner_id, data)
 
@@ -206,6 +213,12 @@ class RunnerTransportService:
         }
         return {**response, "_operation_identity": identity}
 
+    def _server(self) -> socketio.AsyncServer:
+        """Return the configured Socket.IO server, or raise."""
+        if self.sio is None:
+            raise RuntimeError("No Socket.IO server configured")
+        return self.sio
+
     def _require_sid(self, runner: Runner) -> str:
         """Return the session of a connected runner, or raise."""
         if self.sio is None:
@@ -219,14 +232,14 @@ class RunnerTransportService:
     ) -> object:
         """Send one Socket.IO call and return the runner's raw acknowledgement."""
         try:
-            return await self.sio.call(event, data, to=sid, timeout=ack_timeout)
+            return await self._server().call(event, data, to=sid, timeout=ack_timeout)
         except SocketIOTimeoutError as exc:
             raise RuntimeError(f"Runner call timed out for event '{event}'") from exc
 
     def route_harness_reply(
         self,
         event: str,
-        data: dict,
+        data: object,
         runner_id: str | None = None,
     ) -> bool | None:
         """Route harness reply events to the owning accessor.
@@ -237,27 +250,17 @@ class RunnerTransportService:
         """
         if event not in HARNESS_REPLY_EVENTS:
             return None
-        workspace_id = data.get("workspace_id", "") if isinstance(data, dict) else ""
-        # Ownership stays fail-closed for harness chunk replies as well: a
-        # runner claim requires a valid, owned workspace_id; missing or
-        # malformed ids drop instead of reaching the accessor.
-        if runner_id:
-            try:
-                workspace_id_uuid = uuid.UUID(workspace_id)
-            except (ValueError, TypeError, AttributeError):
-                logger.warning(
-                    "runner_chunk_rejected",
-                    event_name=event,
-                    reason="invalid workspace_id",
-                    workspace_id=workspace_id,
-                )
-                return False
-            if not self.ownership.validate_harness_workspace_runner(
-                workspace_id_uuid, runner_id
-            ):
-                return False
+        if not isinstance(data, dict):
+            logger.warning(
+                "runner_chunk_rejected", event_name=event, reason="malformed payload"
+            )
+            return False
+        payload: dict[str, object] = data
+        workspace_id = str(payload.get("workspace_id", ""))
+        if runner_id and not self._reply_owned(event, workspace_id, runner_id):
+            return False
         if event == protocol.HARNESS_READ_FILE_CHUNK and not self.validate_file_chunk(
-            event, data if isinstance(data, dict) else {}
+            event, payload
         ):
             logger.warning(
                 "runner_chunk_rejected",
@@ -268,8 +271,29 @@ class RunnerTransportService:
             return False
         harness = self.harness()
         if event == protocol.HARNESS_READ_FILE_CHUNK:
-            return bool(harness.route_harness_file_chunk(data))
-        return bool(harness.route_harness_result(data))
+            return bool(harness.route_harness_file_chunk(payload))
+        return bool(harness.route_harness_result(payload))
+
+    def _reply_owned(self, event: str, workspace_id: str, runner_id: str) -> bool:
+        """Tell whether the sending runner owns the reply's workspace.
+
+        Ownership stays fail-closed for harness chunk replies as well: a
+        runner claim requires a valid, owned workspace_id; missing or
+        malformed ids drop instead of reaching the accessor.
+        """
+        try:
+            workspace_uuid = uuid.UUID(workspace_id)
+        except ValueError:
+            logger.warning(
+                "runner_chunk_rejected",
+                event_name=event,
+                reason="invalid workspace_id",
+                workspace_id=workspace_id,
+            )
+            return False
+        return self.ownership.validate_harness_workspace_runner(
+            workspace_uuid, runner_id
+        )
 
     async def emit_harness_event(
         self,
@@ -283,7 +307,7 @@ class RunnerTransportService:
     def handle_harness_reply(
         self,
         event: str,
-        data: dict,
+        data: object,
         runner_id: str | None = None,
     ) -> bool:
         """Route a harness reply from a runner to its accessor (sync).

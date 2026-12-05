@@ -7,11 +7,13 @@ relays listing/search requests and the revision-checked editor RPCs.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.runners.exceptions import WorkspaceNotFoundError
 from common import realtime
 from common.generated import realtime_frontend as frontend_events
 from common.generated import realtime_runner as runner_events
@@ -57,8 +59,6 @@ class FileTransferService:
             raise ValueError("Invalid editor operation")
         workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
         if workspace is None:
-            from apps.runners.exceptions import WorkspaceNotFoundError
-
             raise WorkspaceNotFoundError(str(workspace_id))
         runner = self.ownership.ensure_git_dispatchable(workspace)
         if operation == "read":
@@ -148,7 +148,7 @@ class FileTransferService:
     # logged and never routed. Whitespace is normalized and JSON framing
     # lives outside content, so the slice bound applies without slack.
     @classmethod
-    def validate_runner_file_chunk(cls, event: str, data: dict) -> bool:
+    def validate_runner_file_chunk(cls, event: str, data: object) -> bool:
         """Validate a runner-originated ``harness:read_file_chunk`` reply.
 
         Requires a dict payload, non-empty request/path strings, int
@@ -160,34 +160,12 @@ class FileTransferService:
             return True
         if not isinstance(data, dict):
             return False
-        request_id = data.get("request_id", "")
-        path = data.get("path", "")
-        if not isinstance(request_id, str) or not request_id.strip():
-            return False
-        if not isinstance(path, str) or not path.strip():
-            return False
-        try:
-            index = int(data.get("index", -1))
-            total = int(data.get("total_chunks", 0))
-        except (TypeError, ValueError):
-            return False
-        # bool is an int subclass; reject it explicitly so True/False
-        # can never pass as chunk counters.
-        if isinstance(data.get("index"), bool) or isinstance(
-            data.get("total_chunks"), bool
-        ):
-            return False
-        if total < 1 or total > FILE_READ_MAX_CHUNKS:
-            return False
-        if index < 0 or index >= total:
-            return False
-        content = data.get("content", "")
-        if not isinstance(content, str):
-            return False
-        clean = "".join(content.split())
-        if not clean:
-            return False
-        return len(clean) <= FILE_CHUNK_B64_SIZE
+        chunk: dict[str, object] = data
+        return (
+            _chunk_names_ok(chunk)
+            and _chunk_position_ok(chunk)
+            and _chunk_content_ok(chunk)
+        )
 
     async def handle_files_list_result(
         self, data: runner_events.FilesListResult, runner_id: str | None = None
@@ -245,3 +223,45 @@ class FileTransferService:
             )
             return False
         return True
+
+
+def _chunk_names_ok(chunk: Mapping[str, object]) -> bool:
+    """Tell whether a chunk names its request and path."""
+    request_id = chunk.get("request_id", "")
+    path = chunk.get("path", "")
+    return (
+        isinstance(request_id, str)
+        and bool(request_id.strip())
+        and isinstance(path, str)
+        and bool(path.strip())
+    )
+
+
+def _chunk_counter(value: object) -> int | None:
+    """Return a chunk counter as an int; booleans and garbage are refused."""
+    # bool is an int subclass; reject it explicitly so True/False can never
+    # pass as chunk counters.
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        return int(value)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _chunk_position_ok(chunk: Mapping[str, object]) -> bool:
+    """Tell whether a chunk's index lies within its announced total."""
+    index = _chunk_counter(chunk.get("index", -1))
+    total = _chunk_counter(chunk.get("total_chunks", 0))
+    if index is None or total is None:
+        return False
+    return 1 <= total <= FILE_READ_MAX_CHUNKS and 0 <= index < total
+
+
+def _chunk_content_ok(chunk: Mapping[str, object]) -> bool:
+    """Tell whether a chunk carries content within the frame budget."""
+    content = chunk.get("content", "")
+    if not isinstance(content, str):
+        return False
+    clean = "".join(content.split())
+    return bool(clean) and len(clean) <= FILE_CHUNK_B64_SIZE

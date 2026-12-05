@@ -59,7 +59,7 @@ def runner_sio(monkeypatch, runner):
     server.emit = AsyncMock()
     server.get_session = AsyncMock(return_value={"runner_id": str(runner.id)})
     service = RunnerService(sio_server=server)
-    monkeypatch.setattr("apps.runners.services.composition._runner_service", service)
+    monkeypatch.setattr("apps.runners.services.composition._root.service", service)
     return server
 
 

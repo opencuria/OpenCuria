@@ -7,7 +7,8 @@ Socket.IO, MCP, harness) call the owning service directly, e.g.
 
 from __future__ import annotations
 
-from typing import Any
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from common.realtime import get_sio_server
 
@@ -43,13 +44,16 @@ from .operation_results import apply_result
 from .ports import CredentialResolver, HarnessGateway, RunnerRepositories
 from .session_state import InteractiveSessionState
 
+if TYPE_CHECKING:
+    import socketio
+
 
 class RunnerService:
     """Composition root wiring the independently testable runner services."""
 
     def __init__(
         self,
-        sio_server: Any = None,
+        sio_server: socketio.AsyncServer | None = None,
         *,
         credential_resolver: CredentialResolver | None = None,
         harness_gateway: HarnessGateway | None = None,
@@ -208,12 +212,18 @@ class RunnerService:
         return apply_result(self, runner_id, event, data)
 
 
-_runner_service: RunnerService | None = None
+@dataclass
+class _ProcessRoot:
+    """The composition root of this process, created on first use."""
+
+    service: RunnerService | None = None
+
+
+_root = _ProcessRoot()
 
 
 def get_runner_service() -> RunnerService:
     """Return the application composition root for the current process."""
-    global _runner_service
-    if _runner_service is None:
-        _runner_service = RunnerService(sio_server=get_sio_server())
-    return _runner_service
+    if _root.service is None:
+        _root.service = RunnerService(sio_server=get_sio_server())
+    return _root.service

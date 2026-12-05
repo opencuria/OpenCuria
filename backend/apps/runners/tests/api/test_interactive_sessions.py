@@ -41,7 +41,7 @@ def desktop(workspace, monkeypatch):
     monkeypatch.setitem(
         service.session_store.state.desktops, str(workspace.id), {"computer_use": False}
     )
-    monkeypatch.setattr("apps.runners.services.composition._runner_service", service)
+    monkeypatch.setattr("apps.runners.services.composition._root.service", service)
     return service, gateway
 
 

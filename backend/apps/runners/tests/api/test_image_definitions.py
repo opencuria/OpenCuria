@@ -80,7 +80,7 @@ def _fake_lifecycle(monkeypatch, build) -> SimpleNamespace:
         activate_build_job=AsyncMock(return_value=build),
     )
     monkeypatch.setattr(
-        "apps.runners.services.composition._runner_service",
+        "apps.runners.services.composition._root.service",
         SimpleNamespace(image_lifecycle=lifecycle),
     )
     return lifecycle

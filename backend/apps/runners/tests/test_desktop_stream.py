@@ -66,7 +66,7 @@ async def test_runner_disconnect_closes_only_its_desktop_transport(monkeypatch):
     server = socketio.AsyncServer(async_mode="asgi")
     sio_server._register_event_handlers(server)
     service = Mock()
-    monkeypatch.setattr("apps.runners.services.composition._runner_service", service)
+    monkeypatch.setattr("apps.runners.services.composition._root.service", service)
     old_id, new_id = uuid.uuid4().hex, uuid.uuid4().hex
     old_queue = register_ws_tunnel(
         old_id, "workspace", "runner-1", runner_sid="old-sid"
