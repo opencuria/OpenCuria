@@ -169,19 +169,20 @@ function goToday(): void {
   anchor.value = today.value
 }
 
-function filteredWorkspaceId(): string | undefined {
-  return workspaceFilter.value === ALL_WORKSPACES ? undefined : workspaceFilter.value
+/** A new task preselects the filtered workspace, if one is filtered. */
+function workspacePrefill(): { workspace_id?: string } {
+  return workspaceFilter.value === ALL_WORKSPACES ? {} : { workspace_id: workspaceFilter.value }
 }
 
 function openNew(): void {
-  taskStore.openNew({ workspace_id: filteredWorkspaceId(), timezone_name: zone.value })
+  taskStore.openNew({ ...workspacePrefill(), timezone_name: zone.value })
 }
 
 /** New tasks use the shown zone, so a 09:00 slot becomes a 09:00 task. */
 function createAt(day: CalendarDay, minute: number): void {
   selection.value = null
   taskStore.openNew({
-    workspace_id: filteredWorkspaceId(),
+    ...workspacePrefill(),
     date: isoDate(day),
     weekdays: [weekdayIndex(day)],
     times: [formatMinutes(minute)],

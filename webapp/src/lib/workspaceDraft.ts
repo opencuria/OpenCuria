@@ -44,37 +44,18 @@ export type DraftReadResult =
   | { status: 'ok'; draft: WorkspaceDraft }
   | { status: 'missing' | 'invalid' | 'expired' | 'identity-mismatch' | 'storage-error' }
 
-const DRAFT_KEYS = new Set([
-  'version',
-  'id',
-  'userId',
-  'organizationId',
-  'createdAt',
-  'returnPath',
-  'fields',
-])
-const FIELD_KEYS = new Set([
-  'mode',
-  'name',
-  'credentialIds',
-  'pluginIds',
-  'workspaceId',
-  'repos',
-  'runnerId',
-  'qemuVcpus',
-  'qemuMemoryMb',
-  'qemuDiskSizeGb',
-  'desktopWidth',
-  'desktopHeight',
-  'imageValue',
-])
-const NUMBER_FIELDS = [
-  'qemuVcpus',
-  'qemuMemoryMb',
-  'qemuDiskSizeGb',
-  'desktopWidth',
-  'desktopHeight',
-] as const
+/** A validator of one stored value. */
+type Check = (value: unknown) => boolean
+/** One validator per property of `T`; no other property is accepted. */
+type Checks<T> = Record<keyof T, Check>
+
+function optional(check: Check): Check {
+  return (value) => value === undefined || check(value)
+}
+
+function isString(value: unknown): value is string {
+  return typeof value === 'string'
+}
 
 function isStringArray(value: unknown): value is string[] {
   return (
@@ -82,6 +63,20 @@ function isStringArray(value: unknown): value is string[] {
     value.length <= 1000 &&
     value.every((entry) => typeof entry === 'string' && entry.length <= 512)
   )
+}
+
+function isUniqueStringArray(value: unknown): value is string[] {
+  return isStringArray(value) && new Set(value).size === value.length
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+/** A finite number within `[min, max]`, even when `even` is set. */
+function numberIn(min: number, max: number, even = false): Check {
+  return (value) =>
+    isFiniteNumber(value) && value >= min && value <= max && (!even || value % 2 === 0)
 }
 
 function isSafeReturnPath(value: unknown): value is WorkspaceDraft['returnPath'] {
@@ -92,72 +87,89 @@ function isSafeReturnPath(value: unknown): value is WorkspaceDraft['returnPath']
   )
 }
 
+const FIELD_CHECKS: Checks<WorkspaceDraftFields> = {
+  mode: (value) => value === 'create' || value === 'edit',
+  name: (value) => isString(value) && value.length <= 255,
+  credentialIds: isUniqueStringArray,
+  pluginIds: isUniqueStringArray,
+  workspaceId: optional(isString),
+  repos: optional((value) => isStringArray(value) && value.length <= 100),
+  runnerId: optional(isString),
+  qemuVcpus: optional(numberIn(1, 256)),
+  qemuMemoryMb: optional(numberIn(512, 1_048_576)),
+  qemuDiskSizeGb: optional(numberIn(10, 10_000)),
+  desktopWidth: optional(numberIn(800, 3840, true)),
+  desktopHeight: optional(numberIn(600, 2160, true)),
+  imageValue: optional(
+    (value) =>
+      isString(value) && value.length <= 300 && /^(captured|definition):[\w-]+$/.test(value),
+  ),
+}
+
+const DRAFT_CHECKS: Checks<WorkspaceDraft> = {
+  version: (value) => value === 1,
+  id: isString,
+  userId: isString,
+  organizationId: isString,
+  createdAt: isFiniteNumber,
+  returnPath: isSafeReturnPath,
+  fields: isWorkspaceDraftFields,
+}
+
+/** `value` has only the properties of `checks`, and each passes its check. */
+function passes<T>(value: unknown, checks: Checks<T>): value is T {
+  const table: Record<string, Check> = checks
+  const known = new Set(Object.keys(table))
+  return (
+    isRecord(value) &&
+    Object.keys(value).every((key) => known.has(key)) &&
+    Object.entries(table).every(([key, check]) => check(value[key]))
+  )
+}
+
 function isWorkspaceDraftFields(value: unknown): value is WorkspaceDraftFields {
-  if (!isRecord(value) || Object.keys(value).some((key) => !FIELD_KEYS.has(key))) return false
-  if (
-    (value.mode !== 'create' && value.mode !== 'edit') ||
-    typeof value.name !== 'string' ||
-    value.name.length > 255 ||
-    !isStringArray(value.credentialIds) ||
-    !isStringArray(value.pluginIds) ||
-    new Set(value.credentialIds).size !== value.credentialIds.length ||
-    new Set(value.pluginIds).size !== value.pluginIds.length
-  )
-    return false
-  if (value.mode === 'edit' && (typeof value.workspaceId !== 'string' || !value.workspaceId))
-    return false
-  if (value.workspaceId !== undefined && typeof value.workspaceId !== 'string') return false
-  if (value.repos !== undefined && (!isStringArray(value.repos) || value.repos.length > 100))
-    return false
-  if (value.runnerId !== undefined && typeof value.runnerId !== 'string') return false
-  if (
-    value.imageValue !== undefined &&
-    (typeof value.imageValue !== 'string' ||
-      value.imageValue.length > 300 ||
-      !/^(captured|definition):[\w-]+$/.test(value.imageValue))
-  )
-    return false
-  for (const key of NUMBER_FIELDS) {
-    const number = value[key]
-    if (number !== undefined && (typeof number !== 'number' || !Number.isFinite(number)))
-      return false
-  }
-  const qemuVcpus = value.qemuVcpus
-  const qemuMemoryMb = value.qemuMemoryMb
-  const qemuDiskSizeGb = value.qemuDiskSizeGb
-  const desktopWidth = value.desktopWidth
-  const desktopHeight = value.desktopHeight
-  if (typeof qemuVcpus === 'number' && (qemuVcpus < 1 || qemuVcpus > 256)) return false
-  if (typeof qemuMemoryMb === 'number' && (qemuMemoryMb < 512 || qemuMemoryMb > 1_048_576))
-    return false
-  if (typeof qemuDiskSizeGb === 'number' && (qemuDiskSizeGb < 10 || qemuDiskSizeGb > 10_000))
-    return false
-  if (
-    typeof desktopWidth === 'number' &&
-    (desktopWidth < 800 || desktopWidth > 3840 || desktopWidth % 2 !== 0)
-  )
-    return false
-  if (
-    typeof desktopHeight === 'number' &&
-    (desktopHeight < 600 || desktopHeight > 2160 || desktopHeight % 2 !== 0)
-  )
-    return false
-  return true
+  // An edit draft names the workspace it edits.
+  return passes(value, FIELD_CHECKS) && (value.mode !== 'edit' || Boolean(value.workspaceId))
+}
+
+/** An edit draft returns to the workspace it edits. */
+function returnsToEditedWorkspace(fields: WorkspaceDraftFields, returnPath: string): boolean {
+  return fields.mode !== 'edit' || returnPath === `/workspaces/${fields.workspaceId ?? ''}`
 }
 
 function isDraft(value: unknown): value is WorkspaceDraft {
-  if (!isRecord(value) || Object.keys(value).some((key) => !DRAFT_KEYS.has(key))) return false
-  return (
-    value.version === 1 &&
-    typeof value.id === 'string' &&
-    typeof value.userId === 'string' &&
-    typeof value.organizationId === 'string' &&
-    typeof value.createdAt === 'number' &&
-    Number.isFinite(value.createdAt) &&
-    isSafeReturnPath(value.returnPath) &&
-    isWorkspaceDraftFields(value.fields) &&
-    (value.fields.mode !== 'edit' || value.returnPath === `/workspaces/${value.fields.workspaceId}`)
-  )
+  return passes(value, DRAFT_CHECKS) && returnsToEditedWorkspace(value.fields, value.returnPath)
+}
+
+const UNSUPPORTED_RETURN_PATH = 'Workspace return route is not supported.'
+
+/** Why `fields` cannot be saved for `identity` and `returnPath`, or null when they can. */
+function draftInputError(
+  fields: WorkspaceDraftFields,
+  identity: { userId: string | number; organizationId: string },
+  returnPath: string,
+): string | null {
+  if (!isWorkspaceDraftFields(fields))
+    return 'Workspace draft contains invalid configuration fields.'
+  if (!isSafeReturnPath(returnPath) || !returnsToEditedWorkspace(fields, returnPath)) {
+    return UNSUPPORTED_RETURN_PATH
+  }
+  if (!String(identity.userId).trim() || !identity.organizationId) {
+    return 'Sign in and choose an organization before saving a workspace draft.'
+  }
+  return null
+}
+
+/** Store `draft` as the active one; on failure nothing of it stays behind. */
+function storeDraft(draft: WorkspaceDraft): boolean {
+  try {
+    writeStored(storedFamilyKey(DRAFTS, draft.id), JSON.stringify(draft))
+    writeStored(STORED.activeWorkspaceDraft, draft.id)
+    return true
+  } catch {
+    removeWorkspaceDraft(draft.id)
+    return false
+  }
 }
 
 /** Persist only validated configuration metadata (never credential values or OAuth tokens). */
@@ -166,25 +178,13 @@ export function saveWorkspaceDraft(
   identity: { userId: string | number; organizationId: string },
   returnPath: string,
 ): { id: string; error?: string } {
-  if (!isWorkspaceDraftFields(fields))
-    return { id: '', error: 'Workspace draft contains invalid configuration fields.' }
-  if (
-    !isSafeReturnPath(returnPath) ||
-    (fields.mode === 'edit' && returnPath !== `/workspaces/${fields.workspaceId}`)
-  ) {
-    return { id: '', error: 'Workspace return route is not supported.' }
-  }
-  if (!String(identity.userId).trim() || !identity.organizationId) {
-    return { id: '', error: 'Sign in and choose an organization before saving a workspace draft.' }
+  const error = draftInputError(fields, identity, returnPath)
+  // The second test only narrows: draftInputError already rejected unsafe paths.
+  if (error !== null || !isSafeReturnPath(returnPath)) {
+    return { id: '', error: error ?? UNSUPPORTED_RETURN_PATH }
   }
   const id = createSecureUuid()
   if (!id) return { id: '', error: 'Secure workspace draft IDs are unavailable in this browser.' }
-  const safeFields: WorkspaceDraftFields = {
-    ...fields,
-    credentialIds: [...fields.credentialIds],
-    pluginIds: [...fields.pluginIds],
-    ...(fields.repos ? { repos: [...fields.repos] } : {}),
-  }
   const draft: WorkspaceDraft = {
     version: 1,
     id,
@@ -192,35 +192,23 @@ export function saveWorkspaceDraft(
     organizationId: identity.organizationId,
     createdAt: Date.now(),
     returnPath,
-    fields: safeFields,
+    fields: {
+      ...fields,
+      credentialIds: [...fields.credentialIds],
+      pluginIds: [...fields.pluginIds],
+      ...(fields.repos ? { repos: [...fields.repos] } : {}),
+    },
   }
-  try {
-    writeStored(storedFamilyKey(DRAFTS, id), JSON.stringify(draft))
-    writeStored(STORED.activeWorkspaceDraft, id)
-    return { id }
-  } catch {
-    try {
-      removeStored(storedFamilyKey(DRAFTS, id))
-      if (readStored(STORED.activeWorkspaceDraft) === id) removeStored(STORED.activeWorkspaceDraft)
-    } catch {
-      // Storage may be unavailable; no further cleanup is possible.
-    }
-    return {
-      id: '',
-      error:
-        'Workspace draft could not be saved in this browser session. Please keep this dialog open and try again.',
-    }
+  if (storeDraft(draft)) return { id }
+  return {
+    id: '',
+    error:
+      'Workspace draft could not be saved in this browser session. Please keep this dialog open and try again.',
   }
 }
 
-export function readWorkspaceDraft(
-  id: string | null | undefined,
-  identity: {
-    userId: string | number | null | undefined
-    organizationId: string | null | undefined
-  },
-): DraftReadResult {
-  if (!id) return { status: 'missing' }
+/** The stored draft `id` parsed, or why there is none to use. */
+function loadDraft(id: string): DraftReadResult {
   let raw: string | null
   try {
     raw = readStored(storedFamilyKey(DRAFTS, id))
@@ -232,25 +220,49 @@ export function readWorkspaceDraft(
   try {
     parsed = JSON.parse(raw)
   } catch {
-    removeWorkspaceDraft(id)
     return { status: 'invalid' }
   }
-  if (!isDraft(parsed) || parsed.id !== id) {
-    removeWorkspaceDraft(id)
-    return { status: 'invalid' }
-  }
-  if (Date.now() - parsed.createdAt > WORKSPACE_DRAFT_TTL_MS || parsed.createdAt > Date.now()) {
-    removeWorkspaceDraft(id)
-    return { status: 'expired' }
-  }
+  return isDraft(parsed) && parsed.id === id
+    ? { status: 'ok', draft: parsed }
+    : { status: 'invalid' }
+}
+
+/** Why `draft` may no longer be used by `identity`, or null when it may. */
+function staleDraftStatus(
+  draft: WorkspaceDraft,
+  identity: {
+    userId: string | number | null | undefined
+    organizationId: string | null | undefined
+  },
+): 'expired' | 'identity-mismatch' | null {
+  const now = Date.now()
+  if (now - draft.createdAt > WORKSPACE_DRAFT_TTL_MS || draft.createdAt > now) return 'expired'
   if (
-    String(identity.userId ?? '') !== parsed.userId ||
-    identity.organizationId !== parsed.organizationId
+    String(identity.userId ?? '') !== draft.userId ||
+    identity.organizationId !== draft.organizationId
   ) {
-    removeWorkspaceDraft(id)
-    return { status: 'identity-mismatch' }
+    return 'identity-mismatch'
   }
-  return { status: 'ok', draft: parsed }
+  return null
+}
+
+export function readWorkspaceDraft(
+  id: string | null | undefined,
+  identity: {
+    userId: string | number | null | undefined
+    organizationId: string | null | undefined
+  },
+): DraftReadResult {
+  if (!id) return { status: 'missing' }
+  const loaded = loadDraft(id)
+  if (loaded.status === 'ok') {
+    const stale = staleDraftStatus(loaded.draft, identity)
+    if (!stale) return loaded
+    removeWorkspaceDraft(id)
+    return { status: stale }
+  }
+  if (loaded.status === 'invalid') removeWorkspaceDraft(id)
+  return loaded
 }
 
 export function getActiveWorkspaceDraftId(): string | null {

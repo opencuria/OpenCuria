@@ -14,8 +14,9 @@ const authStore = useAuthStore()
 const error = ref('')
 
 onMounted(async () => {
-  const code = typeof route.query.code === 'string' ? route.query.code : ''
-  const state = typeof route.query.state === 'string' ? route.query.state : ''
+  const { code: rawCode, state: rawState } = route.query
+  const code = typeof rawCode === 'string' ? rawCode : ''
+  const state = typeof rawState === 'string' ? rawState : ''
   const expectedState = readStored(STORED.ssoState)
 
   if (!code || !state || !expectedState || state !== expectedState) {
@@ -43,10 +44,10 @@ onMounted(async () => {
 
   connectSocket()
   if (!authStore.hasOrganizations) {
-    router.replace('/create-organization')
+    void router.replace('/create-organization')
     return
   }
-  router.replace('/')
+  void router.replace('/')
 })
 </script>
 

@@ -14,8 +14,8 @@ export function useChatInputCache(
 ) {
   const scope = computed<ChatInputScope>(() => ({
     workspaceId: toValue(workspaceId),
-    sessionId: toValue(chatId),
-    harnessId: toValue(harnessId),
+    sessionId: toValue(chatId) ?? null,
+    harnessId: toValue(harnessId) ?? null,
   }))
 
   return {

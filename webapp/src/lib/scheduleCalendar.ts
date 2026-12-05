@@ -330,8 +330,8 @@ export function wallClock(date: Date, timezone: string): { weekday: number; time
       .formatToParts(date)
       .map((part) => [part.type, part.value]),
   )
-  const weekday = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(parts.weekday ?? '')
-  return { weekday, time: formatClock(Number(parts.hour), Number(parts.minute)) }
+  const weekday = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(parts['weekday'] ?? '')
+  return { weekday, time: formatClock(Number(parts['hour']), Number(parts['minute'])) }
 }
 
 /** Only one-time and set-time schedules map a dragged run back to their fields. */

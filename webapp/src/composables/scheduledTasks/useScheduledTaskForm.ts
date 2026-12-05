@@ -157,9 +157,9 @@ export function useScheduledTaskForm(options: {
       form.value.enabled,
       new Date(),
     )
-    if (timing) errors.value.date = timing
+    if (timing) errors.value['date'] = timing
     if (options.isNew.value && !form.value.workspace_id && options.workspaces.value.length === 0)
-      errors.value.workspace_id = 'Create a workspace before scheduling a task.'
+      errors.value['workspace_id'] = 'Create a workspace before scheduling a task.'
     return Object.keys(errors.value).length === 0
   }
 

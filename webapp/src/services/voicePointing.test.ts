@@ -33,8 +33,8 @@ function move(type: string, x = 200, y = 100): void {
 function viewer(): { iframe: HTMLIFrameElement; send: ReturnType<typeof vi.fn> } {
   const iframe = document.createElement('iframe')
   iframe.src = 'https://desktop.test/viewer'
-  iframe.dataset.voiceDesktop = ''
-  iframe.dataset.voiceWorkspace = 'workspace-a'
+  iframe.dataset['voiceDesktop'] = ''
+  iframe.dataset['voiceWorkspace'] = 'workspace-a'
   iframe.getBoundingClientRect = () => ({ width: 960, height: 540 }) as DOMRect
   document.body.append(iframe)
   const send = vi.fn()
@@ -105,8 +105,8 @@ describe('voice pointing', () => {
 
   it('samples a marked workspace image, clicks and explicit leaving on the shared clock', async () => {
     const image = document.createElement('img')
-    image.dataset.voiceImagePath = '/workspace/design.png'
-    image.dataset.voiceWorkspace = 'workspace-a'
+    image.dataset['voiceImagePath'] = '/workspace/design.png'
+    image.dataset['voiceWorkspace'] = 'workspace-a'
     Object.defineProperties(image, { naturalWidth: { value: 1000 }, naturalHeight: { value: 500 } })
     image.getBoundingClientRect = () => ({ left: 100, top: 50, width: 400, height: 200 }) as DOMRect
     hit = image
@@ -133,16 +133,16 @@ describe('voice pointing', () => {
 
   it('never logs browser URLs, escaped paths or images from another workspace', async () => {
     const image = document.createElement('img')
-    image.dataset.voiceImagePath = '/workspace/../secret.png'
-    image.dataset.voiceWorkspace = 'workspace-a'
+    image.dataset['voiceImagePath'] = '/workspace/../secret.png'
+    image.dataset['voiceWorkspace'] = 'workspace-a'
     hit = image
     recording = startPointing('workspace-a', recordingId, performance.now())
     move('pointermove')
     await vi.advanceTimersByTimeAsync(100)
-    image.dataset.voiceImagePath = 'blob:https://example.test/secret'
+    image.dataset['voiceImagePath'] = 'blob:https://example.test/secret'
     await vi.advanceTimersByTimeAsync(100)
-    image.dataset.voiceImagePath = '/workspace/design.png'
-    image.dataset.voiceWorkspace = 'workspace-b'
+    image.dataset['voiceImagePath'] = '/workspace/design.png'
+    image.dataset['voiceWorkspace'] = 'workspace-b'
     await vi.advanceTimersByTimeAsync(100)
     expect(pointingEngaged.value).toBe(false)
     // Nothing recordable was pointed at, so the dictation stays plain.
@@ -234,8 +234,8 @@ describe('voice pointing', () => {
 
   it('bounds click floods and reports an explicit failure instead of growing indefinitely', async () => {
     const image = document.createElement('img')
-    image.dataset.voiceImagePath = '/workspace/design.png'
-    image.dataset.voiceWorkspace = 'workspace-a'
+    image.dataset['voiceImagePath'] = '/workspace/design.png'
+    image.dataset['voiceWorkspace'] = 'workspace-a'
     Object.defineProperties(image, { naturalWidth: { value: 1000 }, naturalHeight: { value: 500 } })
     image.getBoundingClientRect = () => ({ left: 100, top: 50, width: 400, height: 200 }) as DOMRect
     hit = image

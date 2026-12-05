@@ -50,7 +50,6 @@ export const useFileExplorerStore = defineStore('fileExplorer', () => {
       path: e.path,
       type: e.type,
       size: e.size,
-      children: e.type === 'directory' ? undefined : undefined,
       isExpanded: false,
     }))
 

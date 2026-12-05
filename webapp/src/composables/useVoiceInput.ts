@@ -16,6 +16,7 @@ import {
 } from '@opencuria/chat-core/voiceTranscriptions'
 import { fileToBase64 } from '@/lib/chatUpload'
 import { createSecureUuid } from '@/lib/secureUuid'
+import { definedProps } from '@/lib/utils'
 import { monitorVoiceAudio, type VoiceAudioMonitor } from '@/lib/voiceAudio'
 import type { PointingResult } from '@opencuria/chat-core/visualRecording'
 import { startPointing } from '@/services/voicePointing'
@@ -180,10 +181,12 @@ export function useVoiceInput(onResult: (text: string, path?: string) => void) {
     const current = generation
     microphoneOwner = owner
     workspaceId = options.workspaceId
-    const limits = voiceRecordingLimits({
-      max_duration_ms: options.maxDurationMs,
-      max_audio_bytes: options.maxAudioBytes,
-    })
+    const limits = voiceRecordingLimits(
+      definedProps({
+        max_duration_ms: options.maxDurationMs,
+        max_audio_bytes: options.maxAudioBytes,
+      }),
+    )
     limitDuration = limits.maxDurationMs
     limitBytes = limits.maxAudioBytes
     state.value = 'requesting'

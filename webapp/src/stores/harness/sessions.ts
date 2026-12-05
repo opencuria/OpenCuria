@@ -27,6 +27,7 @@ import {
   setSessionMode,
 } from '@/services/harness.api'
 import { clearQuestionInputCache } from '@/lib/questionInputCache'
+import { definedProps } from '@/lib/utils'
 import { recordRecentModelUsage } from '@/services/recentModels'
 import { useAuthStore } from '../auth'
 import { useHarnessConversationStore } from '../harnessConversations'
@@ -440,7 +441,7 @@ export function createSessions(state: HarnessState, harness: HarnessActions) {
         const session = await harness.timeline.edit(
           sessionId,
           messageId,
-          { content: prompt, skillIds: options.skillIds },
+          definedProps({ content: prompt, skillIds: options.skillIds }),
           () => editHarnessMessage(sessionId, messageId, harnessMessageIn(prompt, options)),
         )
         upsertSession(session)

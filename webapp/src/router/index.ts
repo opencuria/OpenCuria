@@ -1,4 +1,4 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 
 const router = createRouter({
@@ -59,6 +59,29 @@ const router = createRouter({
   ],
 })
 
+/** The sign-in state the navigation guard decides on. */
+type AuthView = Pick<
+  ReturnType<typeof useAuthStore>,
+  'isAuthenticated' | 'hasOrganizations' | 'activeOrganizationId'
+>
+
+/** Where a signed-in user goes instead of `to`, or undefined to let them pass. */
+function signedInRedirect(to: RouteLocationNormalized, auth: AuthView): string | undefined {
+  // Users with existing organizations should never see create-organization page
+  if (to.name === 'create-organization' && auth.hasOrganizations) return '/'
+  // Guest-only pages send signed-in users home
+  if (to.meta.guest === true) return auth.hasOrganizations ? '/' : '/create-organization'
+  // If route requires an active org and user has none → create one.
+  // Skip this redirect if we have a stored activeOrganizationId —
+  // that means the user had an org before but fetchMe() may have failed to
+  // reload the list (e.g. transient network error on page reload).
+  const requiresOrg = to.matched.some((r) => r.meta.requiresOrg)
+  if (requiresOrg && !auth.hasOrganizations && !auth.activeOrganizationId) {
+    return '/create-organization'
+  }
+  return undefined
+}
+
 router.beforeEach(async (to) => {
   const authStore = useAuthStore()
 
@@ -66,41 +89,9 @@ router.beforeEach(async (to) => {
     await authStore.initialize()
   }
 
-  const requiresAuth = to.matched.some((r) => r.meta.requiresAuth)
-  const requiresOrg = to.matched.some((r) => r.meta.requiresOrg)
-  const isGuestOnly = to.meta.guest === true
-
-  // Users with existing organizations should never see create-organization page
-  if (
-    to.name === 'create-organization' &&
-    authStore.isAuthenticated &&
-    authStore.hasOrganizations
-  ) {
-    return '/'
-  }
-
-  // If authenticated and visiting a guest-only page → redirect home
-  if (isGuestOnly && authStore.isAuthenticated) {
-    return authStore.hasOrganizations ? '/' : '/create-organization'
-  }
-
+  if (authStore.isAuthenticated) return signedInRedirect(to, authStore)
   // If route requires auth and user is not authenticated → login
-  if (requiresAuth && !authStore.isAuthenticated) {
-    return '/login'
-  }
-
-  // If route requires an active org and user has none → create one.
-  // Skip this redirect if we have a stored activeOrganizationId —
-  // that means the user had an org before but fetchMe() may have failed to
-  // reload the list (e.g. transient network error on page reload).
-  if (
-    requiresOrg &&
-    authStore.isAuthenticated &&
-    !authStore.hasOrganizations &&
-    !authStore.activeOrganizationId
-  ) {
-    return '/create-organization'
-  }
+  return to.matched.some((r) => r.meta.requiresAuth) ? '/login' : undefined
 })
 
 export default router

@@ -3,8 +3,88 @@
  * deltas, todos, queues, subtasks, run status and gates. A reconnect
  * reconciles the active session from REST.
  */
+import type {
+  HarnessPermissionRequired,
+  HarnessQuestionRequired,
+  HarnessSessionStatus,
+  HarnessSubtaskStarted,
+  ServerEvents,
+} from '@opencuria/chat-core/generated/realtimeFrontend'
 import { onEvent, onReconnect, subscribeToWorkspace } from '@/services/socket'
 import { useHarnessStore } from '@/stores/harness'
+
+type HarnessStore = ReturnType<typeof useHarnessStore>
+/** The server events that belong to one workspace. */
+type WorkspaceEventName = {
+  [E in keyof ServerEvents]: ServerEvents[E] extends { workspace_id: string } ? E : never
+}[keyof ServerEvents]
+
+function onSubtaskStarted(
+  harness: HarnessStore,
+  workspaceId: string,
+  data: HarnessSubtaskStarted,
+): void {
+  harness.handleSubtaskStarted(data.session_id, data)
+  if (!data.child_session_id) return
+  // Same-workspace refresh must not flash the skeleton over the parent chat:
+  // `fetchSessions` only sets `loading` on the true initial load (store-level
+  // guard), and the container hides the skeleton while messages exist.
+  void harness.fetchSessions(workspaceId)
+  void harness.fetchParts(data.child_session_id)
+}
+
+function onSessionStatus(harness: HarnessStore, data: HarnessSessionStatus): void {
+  harness.handleSessionStatus(data.session_id, data.status, {
+    model: data.model,
+    reasoning_effort: data.reasoning_effort,
+    message_id: data.message_id,
+    user_message_id: data.user_message_id,
+  })
+  if (data.status === 'busy' && data.user_message_id) {
+    // A run opened by the server (queued steer follow-up) brings a user
+    // message this client has not loaded yet.
+    void harness.ensureUserTurnLoaded(data.session_id, data.user_message_id)
+  }
+  if (data.status === 'idle') {
+    void harness.refreshPartsAfterIdle(data.session_id)
+    void harness.fetchTodos(data.session_id)
+  }
+}
+
+function onPermission(harness: HarnessStore, data: HarnessPermissionRequired): void {
+  if (!data.request_id) return
+  if ('decision' in data) {
+    harness.handlePermissionResolved(data.request_id, data.decision)
+    return
+  }
+  harness.handlePermissionRequired({
+    request_id: data.request_id,
+    session_id: data.session_id,
+    workspace_id: data.workspace_id,
+    tool: data.tool,
+    pattern: data.pattern,
+    title: data.title,
+    call_id: data.call_id,
+    agent_name: data.agent_name,
+  })
+}
+
+function onQuestion(harness: HarnessStore, data: HarnessQuestionRequired): void {
+  if (!data.request_id) return
+  if (data.status && data.status !== 'pending') {
+    harness.handleQuestionResolved(data.request_id, data.status)
+    return
+  }
+  harness.handleQuestionRequired({
+    request_id: data.request_id,
+    session_id: data.session_id,
+    workspace_id: data.workspace_id,
+    questions: data.questions ?? [],
+    call_id: data.call_id,
+    status: 'pending',
+    agent_name: data.agent_name,
+  })
+}
 
 export function useHarnessEvents(workspaceId: () => string) {
   const harness = useHarnessStore()
@@ -16,178 +96,63 @@ export function useHarnessEvents(workspaceId: () => string) {
     void harness.fetchSessions(workspaceId()).then(() => {
       if (harness.activeSessionId !== sessionId) return
       const latest = harness.sessions.find((item) => item.id === sessionId)
-      if (latest) {
-        harness.handleSessionStatus(sessionId, latest.status)
-        refreshSessionDetails(sessionId)
-      }
+      if (!latest) return
+      harness.handleSessionStatus(sessionId, latest.status)
+      void harness.fetchParts(sessionId)
+      void harness.fetchTodos(sessionId)
+      // Pending permission/question state is authoritative in parts responses.
     })
   }
 
-  function refreshSessionDetails(sessionId: string): void {
-    void harness.fetchParts(sessionId)
-    void harness.fetchTodos(sessionId)
-    // Pending permission/question state is authoritative in parts responses.
+  /** Follow `event` for this workspace only. */
+  function listen<E extends WorkspaceEventName>(
+    event: E,
+    handle: (data: ServerEvents[E]) => void,
+  ): () => void {
+    return onEvent(event, (data) => {
+      if (data.workspace_id === workspaceId()) handle(data)
+    })
   }
 
   function setupSocketListeners(): void {
-    cleanupFns.push(subscribeToWorkspace(workspaceId()))
     cleanupFns.push(
-      onReconnect(() => {
-        reconcileActiveSession()
+      subscribeToWorkspace(workspaceId()),
+      onReconnect(reconcileActiveSession),
+      listen('harness.part_updated', (data) => {
+        harness.handlePartUpdated(data.session_id, data.delta, {
+          step: data.step,
+          partId: data.part_id,
+          partPosition: data.part_position,
+          messageId: data.message_id,
+        })
+        if (data.delta.compaction) void harness.fetchParts(data.session_id)
       }),
-    )
-
-    cleanupFns.push(
-      onEvent('harness.part_updated', (data) => {
-        if (data.workspace_id === workspaceId()) {
-          harness.handlePartUpdated(data.session_id, data.delta, {
-            step: data.step,
-            partId: data.part_id,
-            partPosition: data.part_position,
-            messageId: data.message_id,
-          })
-          if (data.delta?.compaction) {
-            void harness.fetchParts(data.session_id)
-          }
-        }
+      listen('harness.todo_updated', (data) => {
+        harness.handleTodoUpdated(data.session_id, data.todos)
       }),
-    )
-
-    cleanupFns.push(
-      onEvent('harness.todo_updated', (data) => {
-        if (data.workspace_id === workspaceId()) {
-          harness.handleTodoUpdated(data.session_id, data.todos)
-        }
+      listen('harness.steer_queue', (data) => {
+        harness.handleSteerQueue(data.session_id, data.steers)
       }),
-    )
-
-    cleanupFns.push(
-      onEvent('harness.steer_queue', (data) => {
-        if (data.workspace_id === workspaceId()) {
-          harness.handleSteerQueue(data.session_id, data.steers)
-        }
+      listen('harness.scheduled_messages', (data) => {
+        harness.handleScheduledMessages(data.session_id, data.messages)
       }),
-    )
-
-    cleanupFns.push(
-      onEvent('harness.scheduled_messages', (data) => {
-        if (data.workspace_id === workspaceId()) {
-          harness.handleScheduledMessages(data.session_id, data.messages)
-        }
+      listen('harness.subtask_started', (data) => {
+        onSubtaskStarted(harness, workspaceId(), data)
       }),
-    )
-
-    cleanupFns.push(
-      onEvent('harness.subtask_started', (data) => {
-        if (data.workspace_id === workspaceId()) {
-          harness.handleSubtaskStarted(data.session_id, {
-            subtask_id: data.subtask_id,
-            agent: data.agent,
-            description: data.description,
-            part_id: data.part_id,
-            part_position: data.part_position,
-            child_session_id: data.child_session_id,
-            model: data.model,
-            reasoning_effort: data.reasoning_effort,
-            message_id: data.message_id,
-          })
-          if (data.child_session_id) {
-            // Same-workspace refresh must not flash the skeleton over the
-            // parent chat: `fetchSessions` only sets `loading` on the true
-            // initial load (store-level guard), and the container hides the
-            // skeleton while messages exist.
-            void harness.fetchSessions(workspaceId())
-            void harness.fetchParts(data.child_session_id)
-          }
-        }
+      listen('harness.subtask_finished', (data) => {
+        harness.handleSubtaskFinished(data.session_id, data)
       }),
-    )
-
-    cleanupFns.push(
-      onEvent('harness.subtask_finished', (data) => {
-        if (data.workspace_id === workspaceId()) {
-          harness.handleSubtaskFinished(data.session_id, {
-            subtask_id: data.subtask_id,
-            agent: data.agent,
-            status: data.status,
-            summary: data.summary,
-            child_session_id: data.child_session_id,
-            message_id: data.message_id,
-          })
-        }
+      listen('harness.session_status', (data) => {
+        onSessionStatus(harness, data)
       }),
-    )
-
-    cleanupFns.push(
-      onEvent('harness.session_status', (data) => {
-        if (data.workspace_id === workspaceId()) {
-          harness.handleSessionStatus(data.session_id, data.status, {
-            model: data.model,
-            reasoning_effort: data.reasoning_effort,
-            message_id: data.message_id,
-            user_message_id: data.user_message_id,
-          })
-          if (data.status === 'busy' && data.user_message_id) {
-            // A run opened by the server (queued steer follow-up) brings a user
-            // message this client has not loaded yet.
-            void harness.ensureUserTurnLoaded(data.session_id, data.user_message_id)
-          }
-          if (data.status === 'idle') {
-            void harness.refreshPartsAfterIdle(data.session_id)
-            void harness.fetchTodos(data.session_id)
-          }
-        }
+      listen('harness.session_summary', (data) => {
+        harness.handleSessionSummary(data.session_id, data.summary)
       }),
-    )
-
-    cleanupFns.push(
-      onEvent('harness.session_summary', (data) => {
-        if (data.workspace_id === workspaceId()) {
-          harness.handleSessionSummary(data.session_id, data.summary)
-        }
+      listen('harness.permission_required', (data) => {
+        onPermission(harness, data)
       }),
-    )
-
-    cleanupFns.push(
-      onEvent('harness.permission_required', (data) => {
-        if (data.workspace_id === workspaceId()) {
-          if (!data.request_id) return
-          if ('decision' in data) {
-            harness.handlePermissionResolved(data.request_id, data.decision)
-            return
-          }
-          harness.handlePermissionRequired({
-            request_id: data.request_id,
-            session_id: data.session_id,
-            workspace_id: data.workspace_id,
-            tool: data.tool,
-            pattern: data.pattern,
-            title: data.title,
-            call_id: data.call_id,
-            agent_name: data.agent_name,
-          })
-        }
-      }),
-    )
-
-    cleanupFns.push(
-      onEvent('harness.question_required', (data) => {
-        if (data.workspace_id === workspaceId()) {
-          if (!data.request_id) return
-          if (data.status && data.status !== 'pending') {
-            harness.handleQuestionResolved(data.request_id, data.status)
-            return
-          }
-          harness.handleQuestionRequired({
-            request_id: data.request_id,
-            session_id: data.session_id,
-            workspace_id: data.workspace_id,
-            questions: data.questions ?? [],
-            call_id: data.call_id,
-            status: 'pending',
-            agent_name: data.agent_name,
-          })
-        }
+      listen('harness.question_required', (data) => {
+        onQuestion(harness, data)
       }),
     )
   }

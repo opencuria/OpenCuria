@@ -15,6 +15,7 @@ import type {
   RawGitRepoSnapshot,
   RawGitRepoSummary,
 } from '@opencuria/chat-core/gitTypes'
+import { definedProps } from '@/lib/utils'
 
 export function makeCommitFile(
   path: string,
@@ -167,12 +168,11 @@ export function setupGitRepos(
   getRepos.mockResolvedValue({
     ok: true,
     repos: repos.map(
-      (r): RawGitRepoSummary => ({
-        id: r.id,
-        name: r.name,
-        path: r.path,
-        current_branch: r.current_branch,
-        head_hash: r.head_hash,
+      ({ id, name, path, current_branch, head_hash }): RawGitRepoSummary => ({
+        id,
+        name,
+        path,
+        ...definedProps({ current_branch, head_hash }),
       }),
     ),
   })

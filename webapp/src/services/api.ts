@@ -52,7 +52,7 @@ function getAuthHeaders(): Record<string, string> {
   const headers: Record<string, string> = {}
   const token = accessToken()
   const organizationId = activeOrganizationId()
-  if (token) headers.Authorization = `Bearer ${token}`
+  if (token) headers['Authorization'] = `Bearer ${token}`
   if (organizationId) headers['X-Organization-Id'] = organizationId
   return headers
 }

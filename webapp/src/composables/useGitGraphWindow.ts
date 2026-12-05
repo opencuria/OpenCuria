@@ -40,7 +40,7 @@ interface VisibleBranchPath {
 
 export function findScrollViewport(root: HTMLElement | null): HTMLElement | null {
   if (!root) return null
-  if (root.dataset.slot === 'scroll-area-viewport') return root
+  if (root.dataset['slot'] === 'scroll-area-viewport') return root
   return root.querySelector('[data-slot="scroll-area-viewport"]')
 }
 

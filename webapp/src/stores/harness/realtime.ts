@@ -8,9 +8,12 @@ import type {
   HarnessScheduledMessage,
   HarnessSession,
   HarnessSteer,
+  HarnessSubtaskFinishedEvent,
+  HarnessSubtaskStartedEvent,
   HarnessTodo,
 } from '@opencuria/chat-core/harness'
 import {
+  type HarnessPartDeltaOptions,
   applyPartDelta,
   applySubtaskFinished,
   applySubtaskStarted,
@@ -54,16 +57,11 @@ export function createRealtime(state: HarnessState, harness: HarnessActions) {
   function handlePartUpdated(
     sessionId: string,
     delta: HarnessPartDelta,
-    opts: { step?: number; partId?: string | null; partPosition?: number; messageId: string },
+    opts: HarnessPartDeltaOptions,
   ): void {
     const routed = resolveLiveMessage(sessionId, opts.messageId)
     if (!routed) return
-    applyPartDelta(routed.messages, sessionId, delta, {
-      step: opts.step,
-      partId: opts.partId,
-      partPosition: opts.partPosition,
-      messageId: opts.messageId,
-    })
+    applyPartDelta(routed.messages, sessionId, delta, opts)
     stampRunModel(sessionId, opts.messageId)
   }
 
@@ -93,17 +91,7 @@ export function createRealtime(state: HarnessState, harness: HarnessActions) {
 
   function handleSubtaskStarted(
     sessionId: string,
-    event: {
-      subtask_id: string
-      agent: string
-      description: string
-      part_id: string
-      part_position?: number
-      child_session_id?: string
-      model?: string
-      reasoning_effort?: string
-      message_id: string
-    },
+    event: Omit<HarnessSubtaskStartedEvent, 'workspace_id' | 'session_id'>,
   ): void {
     const routed = resolveLiveMessage(sessionId, event.message_id)
     if (!routed) return
@@ -118,14 +106,7 @@ export function createRealtime(state: HarnessState, harness: HarnessActions) {
 
   function handleSubtaskFinished(
     sessionId: string,
-    event: {
-      subtask_id: string
-      agent?: string
-      status: string
-      summary: string
-      child_session_id?: string
-      message_id: string
-    },
+    event: Omit<HarnessSubtaskFinishedEvent, 'workspace_id' | 'session_id'>,
   ): void {
     const routed = resolveLiveMessage(sessionId, event.message_id)
     if (!routed) return

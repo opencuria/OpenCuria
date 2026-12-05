@@ -12,6 +12,30 @@ const workerImports = new Map([
 const virtualPrefix = '\0opencuria:monaco-worker:'
 
 /**
+ * Monaco 0.57 also embeds fallback worker constructors in its language
+ * workerManager modules. Our environment supplies every worker, so remove
+ * those unused fallbacks before Vite discovers and bundles a second copy of
+ * the compiler worker. Other modules stay untouched (`undefined`).
+ *
+ * @internal Exported for its tests; the plugin's transform hook.
+ */
+export function stripWorkerFallbacks(
+  code: string,
+  id: string,
+): { code: string; map: null } | undefined {
+  if (
+    !id.includes('/monaco-editor/esm/vs/languages/features/') ||
+    !id.endsWith('/workerManager.js')
+  )
+    return undefined
+  const transformed = code.replace(
+    /createWorker:\s*\(\)\s*=>\s*new Worker\(new URL\((['"])[^'"]+\.worker\.js\1,\s*import\.meta\.url\),\s*\{\s*type:\s*['"]module['"]\s*\}\),?/g,
+    '',
+  )
+  return transformed === code ? undefined : { code: transformed, map: null }
+}
+
+/**
  * Monaco workers duplicate part of the editor graph and include a large
  * TypeScript compiler. Bundle them directly with esbuild so Rollup does not
  * retain those ASTs alongside the application. Workers remain self-contained.
@@ -29,22 +53,9 @@ export function monacoWorkers(): Plugin {
       for (const [name, workerImport] of workerImports) {
         if (source === `${workerImport}?monaco-worker`) return `${virtualPrefix}${name}`
       }
+      return undefined
     },
-    transform(code, id) {
-      if (
-        !id.includes('/monaco-editor/esm/vs/languages/features/') ||
-        !id.endsWith('/workerManager.js')
-      )
-        return
-      // Monaco 0.57 also embeds fallback worker constructors. Our environment
-      // supplies every worker, so remove those unused fallbacks before Vite
-      // discovers and bundles a second copy of the compiler worker.
-      const transformed = code.replace(
-        /createWorker:\s*\(\)\s*=>\s*new Worker\(new URL\((['"])[^'"]+\.worker\.js\1,\s*import\.meta\.url\),\s*\{\s*type:\s*['"]module['"]\s*\}\),?/g,
-        '',
-      )
-      if (transformed !== code) return { code: transformed, map: null }
-    },
+    transform: stripWorkerFallbacks,
     async load(id) {
       if (!id.startsWith(virtualPrefix)) return
       const name = id.slice(virtualPrefix.length)
@@ -52,25 +63,28 @@ export function monacoWorkers(): Plugin {
       if (!workerImport) return
       if (!production) return `export { default } from ${JSON.stringify(`${workerImport}?worker`)};`
 
-      if (!compiledWorkers.has(name)) {
-        compiledWorkers.set(
-          name,
-          build({
-            entryPoints: [createRequire(import.meta.url).resolve(workerImport)],
-            bundle: true,
-            write: false,
-            format: 'esm',
-            platform: 'browser',
-            target: 'es2020',
-            minify: true,
-            legalComments: 'eof',
-          }).then((result) => result.outputFiles[0]!.contents),
-        )
+      let compiled = compiledWorkers.get(name)
+      if (!compiled) {
+        compiled = build({
+          entryPoints: [createRequire(import.meta.url).resolve(workerImport)],
+          bundle: true,
+          write: false,
+          format: 'esm',
+          platform: 'browser',
+          target: 'es2020',
+          minify: true,
+          legalComments: 'eof',
+        }).then(({ outputFiles }) => {
+          const [output] = outputFiles
+          if (!output) throw new Error(`esbuild wrote no output for the ${name} worker`)
+          return output.contents
+        })
+        compiledWorkers.set(name, compiled)
       }
       const referenceId = this.emitFile({
         type: 'asset',
         name: `monaco-${name}.worker.js`,
-        source: await compiledWorkers.get(name)!,
+        source: await compiled,
       })
       return `export default class MonacoWorker extends Worker {
         constructor(options = {}) {

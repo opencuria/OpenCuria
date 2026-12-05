@@ -84,7 +84,7 @@ describe('isTaskToolPart', () => {
   it('detects task tools by name, input, or Subagent title', () => {
     expect(isTaskToolPart(makePart({ tool: 'task' }))).toBe(true)
     expect(isTaskToolPart(makePart({ tool: 'read' }))).toBe(false)
-    expect(isTaskToolPart(makePart({ tool: undefined, input: { tool: 'task' } }))).toBe(true)
+    expect(isTaskToolPart(makePart({ input: { tool: 'task' } }))).toBe(true)
     expect(isTaskToolPart(makePart({ tool: 'read', title: 'Subagent: find renderer' }))).toBe(true)
     expect(isTaskToolPart(makePart({ type: 'subtask' }))).toBe(false)
   })

@@ -114,8 +114,8 @@ describe('harness transcript memory policy', () => {
       await store.fetchParts(id, false)
     }
 
-    expect(store.messagesBySession.root).toBeDefined()
-    expect(store.messagesBySession.child).toBeDefined()
+    expect(store.messagesBySession['root']).toBeDefined()
+    expect(store.messagesBySession['child']).toBeDefined()
     expect(store.messagesBySession['inactive-1']).toBeUndefined()
   })
 
@@ -131,7 +131,7 @@ describe('harness transcript memory policy', () => {
 
     await store.fetchParts('large', false)
 
-    expect(store.messagesBySession.large).toBeUndefined()
+    expect(store.messagesBySession['large']).toBeUndefined()
     expect(store.sessions[0]?.id).toBe('large')
   })
 
@@ -162,10 +162,10 @@ describe('harness transcript memory policy', () => {
       await store.fetchParts(id, false)
     }
 
-    expect(store.messagesBySession.active).toBeDefined()
-    expect(store.messagesBySession.viewed).toBeDefined()
-    expect(store.messagesBySession.busy).toBeDefined()
-    expect(store.messagesBySession.pinned).toBeDefined()
+    expect(store.messagesBySession['active']).toBeDefined()
+    expect(store.messagesBySession['viewed']).toBeDefined()
+    expect(store.messagesBySession['busy']).toBeDefined()
+    expect(store.messagesBySession['pinned']).toBeDefined()
     expect(store.messagesBySession['inactive-1']).toBeUndefined()
     expect(store.messagesBySession['inactive-5']).toBeDefined()
   })

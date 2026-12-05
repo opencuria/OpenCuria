@@ -257,7 +257,7 @@ export function startPointing(
     if (
       !iframe ||
       !iframe.hasAttribute('data-voice-desktop') ||
-      iframe.dataset.voiceWorkspace !== workspaceId
+      iframe.dataset['voiceWorkspace'] !== workspaceId
     )
       return null
     const rect = iframe.getBoundingClientRect()
@@ -311,8 +311,8 @@ export function startPointing(
     const image = element?.closest<HTMLImageElement>('img[data-voice-image-path]')
     if (
       image &&
-      image.dataset.voiceWorkspace === workspaceId &&
-      isWorkspacePath(image.dataset.voiceImagePath)
+      image.dataset['voiceWorkspace'] === workspaceId &&
+      isWorkspacePath(image.dataset['voiceImagePath'])
     ) {
       const point = imagePoint(
         image.getBoundingClientRect(),
@@ -327,7 +327,7 @@ export function startPointing(
           ...point,
           target: {
             kind: 'image',
-            path: image.dataset.voiceImagePath,
+            path: image.dataset['voiceImagePath'],
             width: image.naturalWidth,
             height: image.naturalHeight,
           },
