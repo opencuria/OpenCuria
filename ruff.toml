@@ -89,7 +89,6 @@ ignore = [
 # urllib.request: the runner's HTTPS downloads of pinned images and installers.
 "runner/src/runtime/qemu/downloads.py" = ["TID251"]
 # libvirt: the QEMU runtime modules that talk to libvirt.
-"runner/src/runtime/qemu/builds.py" = ["TID251"]
 "runner/src/runtime/qemu/display.py" = ["TID251"]
 "runner/src/runtime/qemu/host.py" = ["TID251"]
 "runner/src/runtime/qemu/image_instances.py" = ["TID251"]
