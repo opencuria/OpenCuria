@@ -31,18 +31,22 @@ class TerminalRoute:
 
     workspace_id: str
     runner_id: str | None
-    owners: set[str] = field(default_factory=set)
+    owners: set[str] = field(default_factory=set[str])
 
 
 @dataclass
 class InteractiveSessionState:
     """Per-RunnerService terminal routes and generation-fenced desktop state."""
 
-    terminals: dict[str, TerminalRoute] = field(default_factory=dict)
-    terminal_starts: dict[str, TerminalStart] = field(default_factory=dict)
+    terminals: dict[str, TerminalRoute] = field(
+        default_factory=dict[str, TerminalRoute]
+    )
+    terminal_starts: dict[str, TerminalStart] = field(
+        default_factory=dict[str, TerminalStart]
+    )
     desktops: dict[str, DesktopInfo] = field(default_factory=dict[str, DesktopInfo])
-    desktop_runners: dict[str, str] = field(default_factory=dict)
+    desktop_runners: dict[str, str] = field(default_factory=dict[str, str])
     desktop_versions: dict[str, DesktopIncarnation] = field(
         default_factory=dict[str, DesktopIncarnation]
     )
-    runner_epochs: dict[str, str] = field(default_factory=dict)
+    runner_epochs: dict[str, str] = field(default_factory=dict[str, str])
