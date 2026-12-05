@@ -16,7 +16,7 @@ import re
 import shlex
 import tarfile
 import uuid
-from typing import Any
+from typing import TypedDict
 
 import structlog
 
@@ -151,6 +151,22 @@ def build_find_files_command(query: str, limit: int) -> list[str]:
     return ["bash", "-lc", pipeline]
 
 
+class FoundFiles(TypedDict):
+    """Mention search hits under ``/workspace`` and whether more matched."""
+
+    paths: list[protocol.FoundFile]
+    truncated: bool
+
+
+class FileRead(TypedDict):
+    """A bounded file read: base64 content of the prefix, full size, MIME type."""
+
+    content: str
+    size: int
+    truncated: bool
+    mime_type: str
+
+
 class FileManager:
     """Owns stateful workspace file operations.
 
@@ -169,9 +185,7 @@ class FileManager:
         self._editor_write_lock = asyncio.Lock()
 
     @live_interaction
-    async def read_editor_file(
-        self, workspace_id: uuid.UUID, path: str
-    ) -> dict[str, Any]:
+    async def read_editor_file(self, workspace_id: uuid.UUID, path: str) -> JsonObject:
         """Read complete UTF-8 text and its revision for an editor document."""
         safe_path = self.normalize_file_path(path, allow_external=False)
         info, runtime = self._targets.running(workspace_id)
@@ -201,7 +215,7 @@ class FileManager:
         path: str,
         content: object,
         expected_revision: object,
-    ) -> dict[str, Any]:
+    ) -> JsonObject:
         """Atomically save complete text after checking the on-disk revision.
 
         *content* and *expected_revision* arrive from the RPC payload unchecked.
@@ -310,10 +324,10 @@ class FileManager:
         path: str,
         *,
         allow_external: bool = False,
-    ) -> list[dict[str, Any]]:
+    ) -> list[protocol.FileEntry]:
         """List files and directories at *path* inside the workspace.
 
-        Returns a list of dicts with ``name``, ``path``, ``type``, ``size``.
+        Directories come first, then files, each alphabetically.
         """
         safe_path = self.normalize_file_path(path, allow_external=allow_external)
         info, runtime = self._targets.running(workspace_id)
@@ -339,7 +353,7 @@ class FileManager:
         if exit_code != 0:
             raise RuntimeError(f"Failed to list files: {output}")
 
-        entries: list[JsonObject] = []
+        entries: list[protocol.FileEntry] = []
         for line in output.strip().splitlines():
             parts = line.split("\t", 2)
             if len(parts) != 3:
@@ -364,11 +378,10 @@ class FileManager:
         workspace_id: uuid.UUID,
         query: str = "",
         limit: int = FIND_FILES_DEFAULT_LIMIT,
-    ) -> dict[str, Any]:
+    ) -> FoundFiles:
         """Search workspace files for mention autocomplete.
 
-        Returns ``{"paths": [{"path", "name"}], "truncated": bool}``. Results
-        are capped at ``FIND_FILES_DEFAULT_LIMIT``.
+        Results are capped at ``FIND_FILES_DEFAULT_LIMIT``.
         """
         safe_query = sanitize_find_query(query)
         capped = max(1, min(int(limit), FIND_FILES_DEFAULT_LIMIT))
@@ -384,7 +397,7 @@ class FileManager:
         if exit_code not in _FIND_FILES_SUCCESS_EXIT_CODES:
             raise RuntimeError(f"Failed to find files: {output}")
 
-        paths: list[JsonObject] = []
+        paths: list[protocol.FoundFile] = []
         for line in output.strip().splitlines():
             parts = line.split("\t", 1)
             file_path = parts[-1].strip()
@@ -410,11 +423,8 @@ class FileManager:
         max_size: int | None = None,
         *,
         allow_external: bool = False,
-    ) -> dict[str, Any]:
-        """Read a file from the workspace VM.
-
-        Returns a dict with ``content`` (base64), ``size``, ``truncated``,
-        and ``mime_type``.
+    ) -> FileRead:
+        """Read a file from the workspace VM (content base64, size, MIME type).
 
         Concurrent reads are throttled via a per-workspace semaphore to
         avoid exceeding the SSH server's MaxSessions limit when many images

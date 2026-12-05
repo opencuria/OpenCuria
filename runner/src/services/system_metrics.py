@@ -8,7 +8,7 @@ import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import TypedDict
 
 import psutil
 
@@ -22,7 +22,7 @@ _GUEST_DISK_METRIC_KEYS = (
 )
 
 VmMetrics = dict[str, dict[str, float | int]]
-VmMetricsSource = Callable[[], Awaitable[dict[str, dict[str, Any]]]]
+VmMetricsSource = Callable[[], Awaitable[dict[str, dict[str, int]]]]
 
 
 class SystemMetrics(TypedDict):
@@ -95,7 +95,7 @@ class SystemMetricsCollector:
         return round(max(0.0, min(cpu_percent, 100.0)), 1)
 
     def _build_vm_metrics_payload(
-        self, raw_vm_metrics: dict[str, dict[str, Any]]
+        self, raw_vm_metrics: dict[str, dict[str, int]]
     ) -> VmMetrics:
         """Normalize raw VM counters and drop CPU samples for absent VMs."""
         vm_metrics: VmMetrics = {}

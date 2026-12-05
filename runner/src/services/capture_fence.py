@@ -6,7 +6,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .workspace_registry import LifecycleMark, WorkspaceRegistry
@@ -22,12 +22,12 @@ class CaptureFence:
     def __init__(self, registry: WorkspaceRegistry | None = None) -> None:
         self._registry = registry
         self._capturing: set[uuid.UUID] = set()
-        self._users: dict[tuple[uuid.UUID, asyncio.Task[Any] | None], int] = {}
+        self._users: dict[tuple[uuid.UUID, asyncio.Task[object] | None], int] = {}
         self._changed = asyncio.Condition()
         self._marks: dict[
-            tuple[uuid.UUID, asyncio.Task[Any] | None], LifecycleMark
+            tuple[uuid.UUID, asyncio.Task[object] | None], LifecycleMark
         ] = {}
-        self._coordinated: set[tuple[uuid.UUID, asyncio.Task[Any] | None]] = set()
+        self._coordinated: set[tuple[uuid.UUID, asyncio.Task[object] | None]] = set()
 
     def check_available(self, workspace_id: uuid.UUID) -> None:
         """Reject unadmitted work while this workspace is being captured."""
