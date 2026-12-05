@@ -7,7 +7,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, TypedDict
+from typing import TypedDict
 
 from django.db import transaction
 from django.db.models import Q
@@ -23,6 +23,7 @@ from apps.runners.models.workspaces import (
     WorkspaceRecreateRequest,
 )
 from apps.runners.repositories.locking import lock_runner
+from common.generated import realtime_runner as runner_events
 
 from .deletion import DeletionRepository, DeletionRequestView
 from .images import ImageAssignmentRepository
@@ -35,7 +36,7 @@ class DispositionState:
 
     operation_id: uuid.UUID
     runner: Runner
-    identity: dict[str, Any]
+    identity: runner_events.OperationIdentity
     task_type: str
     status: str
     phase: str
@@ -54,7 +55,7 @@ def _snapshot(command: LifecycleCommand) -> DispositionState:
     return DispositionState(
         operation_id=task.id,
         runner=task.runner,
-        identity=OperationRepository.envelope(command, {}),
+        identity=OperationRepository.identity(command),
         task_type=task.type,
         status=task.status,
         phase=command.phase,

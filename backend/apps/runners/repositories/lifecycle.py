@@ -24,6 +24,7 @@ from apps.runners.models.workspaces import (
 )
 from apps.runners.repositories.locking import lock_runner
 from common.exceptions import ConflictError
+from common.generated import realtime_runner as runner_events
 from common.workspace_lifecycle import WorkspaceOperation
 
 from .images import ImageAssignmentRepository
@@ -232,17 +233,21 @@ class OperationRepository:
             return runner.sid
 
     @staticmethod
+    def identity(command: LifecycleCommand) -> runner_events.OperationIdentity:
+        """Return the exact identity of the command's execution attempt."""
+        return runner_events.OperationIdentity(
+            operation_id=str(command.task_id),
+            attempt=command.attempt,
+            target=command.target,
+            runner_id=str(command.task.runner_id),
+        )
+
+    @staticmethod
     def envelope(
         command: LifecycleCommand, payload: Mapping[str, object]
     ) -> dict[str, object]:
         """Bind the immutable execution attempt and exact identity."""
-        return {
-            **payload,
-            "operation_id": str(command.task_id),
-            "attempt": command.attempt,
-            "target": command.target,
-            "runner_id": str(command.task.runner_id),
-        }
+        return {**payload, **OperationRepository.identity(command)}
 
     @staticmethod
     def list_for_inspection() -> list[LifecycleCommand]:
@@ -620,8 +625,8 @@ def _needs_attention(
     diagnostic: str,
 ) -> bool:
     """Tell whether a blocker observation applies to this exact open command."""
-    envelope = OperationRepository.envelope(command, {})
-    if any(identity.get(key) != value for key, value in envelope.items()):
+    expected = OperationRepository.identity(command)
+    if any(identity.get(key) != value for key, value in expected.items()):
         return False
     if command.phase in {"disposed", "result"} or task.status == "completed":
         return False

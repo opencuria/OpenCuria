@@ -358,7 +358,7 @@ async def inspect_lifecycle_operation(request: HttpRequest, operation_id: uuid.U
     try:
         return await DispositionService().inspect(
             get_runner_service(),
-            request.user,
+            authenticated_user(request),
             get_organization_id(request),
             operation_id,
         )
@@ -388,7 +388,7 @@ async def dispose_lifecycle_operation(
     try:
         if action == "retry":
             permission = await sync_to_async(DispositionService.retry_permission)(
-                request.user, get_organization_id(request), operation_id
+                authenticated_user(request), get_organization_id(request), operation_id
             )
             if permission is None or not check_api_key_permission(request, permission):
                 return Status(
@@ -400,7 +400,7 @@ async def dispose_lifecycle_operation(
                 )
         return await DispositionService().act(
             get_runner_service(),
-            request.user,
+            authenticated_user(request),
             get_organization_id(request),
             operation_id,
             action,

@@ -7,7 +7,7 @@ from apps.runners.models.workspaces import LifecycleCommand
 from apps.runners.repositories.disposition import DispositionRepository
 from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services.composition import RunnerService
-from apps.runners.services.disposition import DispositionService
+from apps.runners.services.disposition import DispositionService, dispose
 from apps.runners.services.operation_results import apply_result
 from apps.runners.tests.support import finish_build, request_build
 
@@ -33,7 +33,7 @@ def test_interruption_and_explicit_close_reconcile_build_assignment(
         assert job.status == ("active" if has_current else "failed")
     command = LifecycleCommand.objects.get(task=task)
     state = DispositionRepository.get(runner.organization_id, task.id)
-    result = DispositionService._dispose(
+    result = dispose(
         state,
         {
             "identity": OperationRepository.envelope(command, {}),

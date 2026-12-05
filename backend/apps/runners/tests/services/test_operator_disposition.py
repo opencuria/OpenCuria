@@ -12,7 +12,7 @@ from apps.runners.repositories.lifecycle import (
     OperationRepository,
     TaskRepository,
 )
-from apps.runners.services.disposition import DispositionService
+from apps.runners.services.disposition import DispositionService, dispose
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db
@@ -42,12 +42,12 @@ def test_acknowledge_preserves_failed_create_disk_and_releases_fence(runner, wor
     }
     for missing in ["execution_finished", "quiescent", "instance_id"]:
         with pytest.raises(ConflictError):
-            DispositionService._dispose(
+            dispose(
                 DispositionRepository.get(runner.organization_id, row.task_id),
                 {**evidence, missing: False},
                 "acknowledge_interrupted",
             )
-    result = DispositionService._dispose(
+    result = dispose(
         DispositionRepository.get(runner.organization_id, row.task_id),
         evidence,
         "acknowledge_interrupted",
@@ -78,7 +78,7 @@ def test_retry_new_identity_bounded_and_no_create_retry(runner, workspace):
         "event": "workspace:error",
         "identity": OperationRepository.envelope(row, {}),
     }
-    result = DispositionService._dispose(
+    result = dispose(
         DispositionRepository.get(runner.organization_id, row.task_id),
         evidence,
         "retry",
@@ -188,12 +188,12 @@ def test_unrecorded_interrupted_allocation_release_requires_current_scan(
         "identity": OperationRepository.envelope(row, {}),
     }
     with pytest.raises(ConflictError):
-        DispositionService._dispose(
+        dispose(
             DispositionRepository.get(runner.organization_id, row.task_id),
             {**evidence, "quiescent": False},
             "acknowledge_interrupted",
         )
-    assert DispositionService._dispose(
+    assert dispose(
         DispositionRepository.get(runner.organization_id, row.task_id),
         evidence,
         "acknowledge_interrupted",

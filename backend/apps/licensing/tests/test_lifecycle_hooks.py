@@ -24,7 +24,7 @@ from apps.runners.repositories.lifecycle import (
 )
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.composition import RunnerService
-from apps.runners.services.disposition import DispositionService
+from apps.runners.services.disposition import dispose
 from apps.runners.services.operation_results import apply_result
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceStatus
@@ -47,7 +47,7 @@ def _retry(runner, task: Task) -> dict[str, object]:
     }
     state = DispositionRepository.get(runner.organization_id, task.id)
     assert state is not None
-    return DispositionService._dispose(state, evidence, "retry")
+    return dispose(state, evidence, "retry")
 
 
 def test_start_retry_is_admitted_again(runner, admin, member, licenses):

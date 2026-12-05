@@ -9,6 +9,7 @@ from apps.runners.models.workspaces import (
 )
 from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services.capture import CaptureService
+from apps.runners.services.domains.workspace_lifecycle import WorkspaceEdit
 from apps.runners.services.infra.frontend_bus import FrontendBusService
 from apps.runners.services.runner_diagnostics import FAILED
 from apps.runners.tests.factories import capture_version_fields
@@ -290,16 +291,17 @@ def test_full_success_holds_parent_until_recovery(
             CaptureRequest.objects.count(),
             LifecycleCommand.objects.count(),
         )
-        for method, kwargs in [
-            (service.workspace_lifecycle.stop_workspace, {}),
-            (service.workspace_lifecycle.remove_workspace, {}),
-            (service.workspace_lifecycle.resume_workspace, {}),
-            (service.workspace_lifecycle.update_workspace, {"qemu_vcpus": 2}),
-            (service.workspace_lifecycle.update_workspace, {"credential_ids": []}),
-            (service.image_lifecycle.create_image_instance, {"name": "overlap"}),
+        lifecycle = service.workspace_lifecycle
+        for method, args, kwargs in [
+            (lifecycle.stop_workspace, (), {}),
+            (lifecycle.remove_workspace, (), {}),
+            (lifecycle.resume_workspace, (), {}),
+            (lifecycle.update_workspace, (WorkspaceEdit(qemu_vcpus=2),), {}),
+            (lifecycle.update_workspace, (WorkspaceEdit(credential_ids=[]),), {}),
+            (service.image_lifecycle.create_image_instance, (), {"name": "overlap"}),
         ]:
             with pytest.raises(ConflictError):
-                async_to_sync(method)(workspace.id, **kwargs)
+                async_to_sync(method)(workspace.id, *args, **kwargs)
         for kind in [
             "stop_workspace",
             "remove_workspace",

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal, Protocol, TypedDict
 
+import structlog
 from asgiref.sync import sync_to_async
 
 from apps.accounts.models import APIKeyPermission
@@ -22,6 +25,14 @@ from common.generated import realtime_runner as runner_events
 from .operation_results import apply_result
 from .runner_diagnostics import recovered_message
 
+if TYPE_CHECKING:
+    from apps.accounts.models import User
+    from apps.runners.repositories.workspaces import WorkspaceRepository
+    from apps.runners.services.infra.frontend_bus import FrontendBusService
+    from apps.runners.services.ports import RunnerTransport
+
+logger = structlog.get_logger(__name__)
+
 #: API-key scope a retry needs, per retryable lifecycle task type.
 RETRY_PERMISSIONS = {
     "stop_workspace": APIKeyPermission.WORKSPACES_STOP,
@@ -29,6 +40,353 @@ RETRY_PERMISSIONS = {
     "remove_workspace": APIKeyPermission.WORKSPACES_DELETE,
 }
 RECOVERY_BLOCKED_CODES = {"publication_ownership_conflict"}
+#: Task types whose recovery a publication conflict may block.
+_PUBLISHING_TASK_TYPES = {"build_image", "create_image_instance"}
+_CREATION_TASK_TYPES = {"create_workspace", "create_workspace_from_image_instance"}
+#: Actions that close an attempt without its outcome.
+_INTERRUPTED_ACTIONS = {"acknowledge_interrupted", "recover_interrupted"}
+_DISPOSITIONS = {*_INTERRUPTED_ACTIONS, "retry"}
+#: Workspace status after recovery, per observed guest state; others fail.
+_RECOVERED_STATUSES = {"running": "running", "stopped": "stopped", "exited": "stopped"}
+#: Retries per operation that disposition may queue.
+_RETRY_LIMIT = 2
+
+#: Runner evidence about a lifecycle attempt (journal state and outcome).
+Evidence = Mapping[str, object]
+OperationAction = Literal["reconcile", "retry", "acknowledge_interrupted"]
+
+
+class DispositionServices(Protocol):
+    """The runner service graph disposition notifies and calls through."""
+
+    @property
+    def frontend_bus(self) -> FrontendBusService:
+        """The /frontend notification bus."""
+        ...
+
+    @property
+    def workspaces(self) -> type[WorkspaceRepository]:
+        """The workspace repository."""
+        ...
+
+    @property
+    def runner_transport(self) -> RunnerTransport:
+        """The Socket.IO transport towards connected runners."""
+        ...
+
+
+class OperationSummary(TypedDict):
+    """A lifecycle operation without recipes, repository URLs or credentials."""
+
+    operation_id: str
+    task_type: str
+    status: str
+    phase: str
+    runner_id: str
+    target: str
+    attempt: int
+    diagnostic: str
+    intervention_required: bool
+
+
+class OperationInspection(OperationSummary):
+    """An operation with the runner's evidence and the next permitted steps."""
+
+    evidence: Evidence
+    permitted_actions: list[OperationAction]
+    review_message: str
+
+
+class ReconciledOperation(TypedDict):
+    """The operation took the journal's exact terminal outcome."""
+
+    operation_id: str
+    reconciled: Literal[True]
+
+
+class RetriedOperation(TypedDict):
+    """A new attempt of the operation was queued."""
+
+    operation_id: str
+    previous_operation_id: str
+
+
+class ReleasedOperation(TypedDict):
+    """The operation was released; its resources were kept."""
+
+    operation_id: str
+    released: Literal[True]
+    resources_preserved: Literal[True]
+
+
+@dataclass(frozen=True)
+class _Attempt:
+    """A runner-reported attempt bound to its operation and runner session."""
+
+    runner_id: str
+    sid: str
+    row: DispositionState
+    identity: Mapping[str, object]
+
+
+def _same_identity(reported: object, expected: Mapping[str, object]) -> bool:
+    """Tell whether reported evidence names exactly the expected attempt."""
+    if not isinstance(reported, Mapping):
+        return False
+    return all(reported.get(key) == value for key, value in expected.items())
+
+
+def _bound_attempt(runner_id: str, sid: str, evidence: Evidence) -> _Attempt | None:
+    """Bind evidence to the operation it names, on the runner's live session."""
+    identity = evidence.get("identity")
+    if not isinstance(identity, dict):
+        return None
+    row = DispositionRepository.for_runner(runner_id, identity.get("operation_id", ""))
+    if row is None or row.runner.sid != sid or not row.runner.is_online:
+        return None
+    if not _same_identity(identity, row.identity) or not evidence.get("instance_id"):
+        return None
+    return _Attempt(runner_id=runner_id, sid=sid, row=row, identity=identity)
+
+
+def _still_open(evidence: Evidence) -> bool:
+    """Tell whether the runner holds the attempt open with an unknown outcome."""
+    return (
+        isinstance(evidence.get("instance_id"), str)
+        and evidence.get("status") == "unknown"
+        and evidence.get("execution_finished") is False
+        and evidence.get("quiescent") is False
+    )
+
+
+def _blocked_diagnostic(row: DispositionState, evidence: Evidence) -> str | None:
+    """Return the diagnostic of a proven permanent recovery blocker, if any."""
+    blocked_code = evidence.get("recovery_blocked_code")
+    diagnostic = evidence.get("diagnostic")
+    if not isinstance(blocked_code, str) or blocked_code not in RECOVERY_BLOCKED_CODES:
+        return None
+    if (
+        row.task_type not in _PUBLISHING_TASK_TYPES
+        or not isinstance(diagnostic, str)
+        or not diagnostic.strip()
+    ):
+        return None
+    if not _still_open(evidence):
+        return None
+    return f"Automatic recovery blocked ({blocked_code}): " + diagnostic.strip()[:1000]
+
+
+def _notify_released(services: DispositionServices, row: DispositionState) -> None:
+    """Announce that a workspace's blocking operation ended."""
+    if not row.workspace_id:
+        return
+    services.frontend_bus.forward_workspace_operation(str(row.workspace_id), None)
+    workspace = services.workspaces.get_by_id(row.workspace_id)
+    if workspace is not None:
+        services.frontend_bus.forward_workspace_status(workspace)
+
+
+def _require_attention(
+    services: DispositionServices, attempt: _Attempt, evidence: Evidence
+) -> bool:
+    """Retain an operation for administrator repair after a proven blocker."""
+    diagnostic = _blocked_diagnostic(attempt.row, evidence)
+    if diagnostic is None:
+        return False
+    changed = OperationRepository.require_attention(
+        attempt.runner_id, attempt.sid, attempt.identity, diagnostic
+    )
+    if changed and attempt.row.workspace_id:
+        workspace_id = str(attempt.row.workspace_id)
+        services.frontend_bus.forward_workspace_operation(workspace_id, None)
+        services.frontend_bus.forward_to_frontend(
+            frontend_events.WORKSPACE_ERROR,
+            {"workspace_id": workspace_id, "error": diagnostic},
+            workspace_id,
+        )
+    return changed
+
+
+def _apply_known_outcome(
+    services: DispositionServices, attempt: _Attempt, evidence: Evidence
+) -> bool:
+    """Apply the journal's known result while the runner session still holds."""
+    event = evidence.get("event", "")
+    result = evidence.get("result", {})
+    with DispositionRepository.locked(attempt.row) as repository:
+        current = repository.state()
+        if current.runner.sid != attempt.sid or not current.runner.is_online:
+            return False
+        return apply_result(
+            services,
+            attempt.runner_id,
+            event if isinstance(event, str) else "",
+            result if isinstance(result, Mapping) else {},
+        )
+
+
+def _recover_interrupted(
+    services: DispositionServices, attempt: _Attempt, evidence: Evidence
+) -> bool:
+    """Close a finished, quiescent attempt whose outcome is unknown."""
+    try:
+        dispose(attempt.row, evidence, "recover_interrupted")
+    except ConflictError:
+        return False
+    _notify_released(services, attempt.row)
+    return True
+
+
+def _is_admin(user: User, organization_id: uuid.UUID) -> bool:
+    """Tell whether *user* administers the organization."""
+    try:
+        OrganizationService().require_admin(user, organization_id)
+    except AuthenticationError:
+        return False
+    return True
+
+
+def _require_fresh_proof(
+    state: DispositionState, evidence: Evidence, action: str
+) -> None:
+    """Refuse a disposition without fresh proof for the exact attempt."""
+    if (
+        not evidence.get("instance_id")
+        or not evidence.get("execution_finished")
+        or not evidence.get("quiescent")
+        or evidence.get("status") not in {"terminal", "unknown"}
+    ):
+        raise ConflictError(
+            "No fresh proof of finished execution and complete resource scan"
+        )
+    if not _same_identity(evidence.get("identity", {}), state.identity):
+        raise ConflictError("Runner evidence identity mismatch")
+    if action in _INTERRUPTED_ACTIONS and evidence.get("outcome_known"):
+        raise ConflictError(
+            "Known outcome must be reconciled, not acknowledged as interrupted"
+        )
+
+
+def _require_current_owner(
+    current: DispositionState, state: DispositionState, action: str
+) -> None:
+    """Refuse when the session changed or another operation owns the workspace."""
+    if current.runner.sid != state.runner.sid or not current.runner.is_online:
+        raise ConflictError("Runner session changed during inspection")
+    if current.workspace_id and current.current_task_id not in {
+        None,
+        current.operation_id,
+    }:
+        raise ConflictError("Another operation owns the workspace")
+    if (
+        action == "recover_interrupted"
+        and current.workspace_id
+        and current.current_task_id != current.operation_id
+    ):
+        raise ConflictError("The interrupted operation no longer owns the workspace")
+
+
+def _require_permitted(
+    current: DispositionState, evidence: Evidence, action: str
+) -> None:
+    """Refuse unsupported actions, exhausted or unproven retries, and closed work."""
+    if action == "retry" and current.retry_count >= _RETRY_LIMIT:
+        raise ConflictError("Safe retry limit reached")
+    if action == "retry" and (
+        evidence.get("status") != "terminal"
+        or current.task_type not in RETRY_PERMISSIONS
+        or not evidence.get("outcome_known")
+        or evidence.get("event") != "workspace:error"
+    ):
+        raise ConflictError("Only proven finished failed start/stop/remove may retry")
+    if action not in _DISPOSITIONS:
+        raise ConflictError("Unsupported disposition")
+    if current.status == "completed" or current.phase == "disposed":
+        raise ConflictError("Operation already resolved")
+
+
+def _released_status(
+    current: DispositionState,
+    evidence: Evidence,
+    repository: DispositionRepository,
+    *,
+    automatic: bool,
+) -> str | None:
+    """Return the status a released workspace keeps."""
+    if not current.workspace_id:
+        return current.workspace_status
+    if current.task_type in _CREATION_TASK_TYPES:
+        return "failed"
+    if current.task_type == "remove_workspace":
+        return "failed" if repository.has_recreate_request() else "delete_failed"
+    if automatic:
+        observed = evidence.get("workspace_status")
+        if not isinstance(observed, str):
+            return "failed"
+        return _RECOVERED_STATUSES.get(observed, "failed")
+    return current.workspace_status
+
+
+def _recovered_credentials_present(
+    current: DispositionState, evidence: Evidence, *, automatic: bool
+) -> bool | None:
+    """Return the credential presence a recovery proved, if it proved one."""
+    if not automatic:
+        return None
+    present = evidence.get("credentials_present")
+    if isinstance(present, bool):
+        return present
+    return True if current.task_type == "inject_credentials" else None
+
+
+def dispose(
+    state: DispositionState, evidence: Evidence, action: str
+) -> RetriedOperation | ReleasedOperation:
+    """Revalidate a preauthorized disposition and apply it atomically."""
+    _require_fresh_proof(state, evidence, action)
+    with DispositionRepository.locked(state) as repository:
+        current = repository.state()
+        _require_current_owner(current, state, action)
+        _require_permitted(current, evidence, action)
+        automatic = action == "recover_interrupted"
+        result = evidence.get("result")
+        repository.fail_task(
+            recovered_message(result if isinstance(result, Mapping) else None)
+            if automatic
+            else "Interrupted execution acknowledged after fresh runtime scan; "
+            "no resources deleted or recreated"
+        )
+        if action in _INTERRUPTED_ACTIONS:
+            repository.interrupt_children(
+                capture_diagnostic=(
+                    "Interrupted child closed; resources preserved, "
+                    "no automatic restart"
+                ),
+                recreate_diagnostic=(
+                    "Interrupted reset closed; retry the reset or delete the workspace"
+                ),
+            )
+        observed = evidence.get("workspace_status")
+        repository.release(
+            _released_status(current, evidence, repository, automatic=automatic),
+            credentials_present=_recovered_credentials_present(
+                current, evidence, automatic=automatic
+            ),
+            observed_status=observed if isinstance(observed, str) else None,
+        )
+        if action == "retry":
+            if current.task_type == "resume_workspace":
+                WindowsLicenseAdmission().admit(repository.workspace())
+            new_id = repository.create_retry(current.retry_count + 1)
+            return RetriedOperation(
+                operation_id=str(new_id),
+                previous_operation_id=str(current.operation_id),
+            )
+        return ReleasedOperation(
+            operation_id=str(current.operation_id),
+            released=True,
+            resources_preserved=True,
+        )
 
 
 class DispositionService:
@@ -36,7 +394,7 @@ class DispositionService:
 
     @staticmethod
     def recover_inspection(
-        service: Any, runner_id: str, sid: str, evidence: dict
+        services: DispositionServices, runner_id: str, sid: str, evidence: Evidence
     ) -> bool:
         """Resolve sealed interrupted attempts automatically, without replaying work.
 
@@ -44,87 +402,28 @@ class DispositionService:
         runtime observation only releases the reservation after the runner has
         fenced the exact identity against delayed delivery and ongoing effects.
         """
-        identity = evidence.get("identity")
-        if not isinstance(identity, dict):
+        attempt = _bound_attempt(runner_id, sid, evidence)
+        if attempt is None:
             return False
-        row = DispositionRepository.for_runner(
-            runner_id, identity.get("operation_id", "")
-        )
-        if (
-            row is None
-            or row.runner.sid != sid
-            or not row.runner.is_online
-            or any(identity.get(k) != v for k, v in row.identity.items())
-            or not evidence.get("instance_id")
-        ):
-            return False
-        blocked_code = evidence.get("recovery_blocked_code")
-        if blocked_code is not None:
-            diagnostic = evidence.get("diagnostic")
-            if (
-                not isinstance(blocked_code, str)
-                or blocked_code not in RECOVERY_BLOCKED_CODES
-                or row.task_type not in {"build_image", "create_image_instance"}
-                or not isinstance(diagnostic, str)
-                or not diagnostic.strip()
-                or not isinstance(evidence.get("instance_id"), str)
-                or evidence.get("status") != "unknown"
-                or evidence.get("execution_finished") is not False
-                or evidence.get("quiescent") is not False
-            ):
-                return False
-            diagnostic = (
-                f"Automatic recovery blocked ({blocked_code}): "
-                + diagnostic.strip()[:1000]
-            )
-            changed = OperationRepository.require_attention(
-                runner_id, sid, identity, diagnostic
-            )
-            if changed and row.workspace_id:
-                workspace_id = str(row.workspace_id)
-                service.frontend_bus.forward_workspace_operation(workspace_id, None)
-                service.frontend_bus.forward_to_frontend(
-                    frontend_events.WORKSPACE_ERROR,
-                    {"workspace_id": workspace_id, "error": diagnostic},
-                    workspace_id,
-                )
-            return changed
+        if evidence.get("recovery_blocked_code") is not None:
+            return _require_attention(services, attempt, evidence)
         if (
             evidence.get("status") != "terminal"
             or evidence.get("execution_finished") is not True
         ):
             return False
         if evidence.get("outcome_known") is True:
-            with DispositionRepository.locked(row) as repository:
-                current = repository.state()
-                if current.runner.sid != sid or not current.runner.is_online:
-                    return False
-                return apply_result(
-                    service,
-                    runner_id,
-                    evidence.get("event", ""),
-                    evidence.get("result", {}),
-                )
+            return _apply_known_outcome(services, attempt, evidence)
         if (
             evidence.get("outcome_known") is not False
             or evidence.get("quiescent") is not True
         ):
             return False
-        try:
-            DispositionService._dispose(row, evidence, "recover_interrupted")
-        except ConflictError:
-            return False
-        if row.workspace_id:
-            workspace_id = str(row.workspace_id)
-            service.frontend_bus.forward_workspace_operation(workspace_id, None)
-            workspace = service.workspaces.get_by_id(row.workspace_id)
-            if workspace is not None:
-                service.frontend_bus.forward_workspace_status(workspace)
-        return True
+        return _recover_interrupted(services, attempt, evidence)
 
     @staticmethod
     def authorized(
-        user: Any,
+        user: User,
         organization_id: uuid.UUID,
         operation_id: uuid.UUID,
         *,
@@ -141,182 +440,59 @@ class DispositionService:
         return state
 
     @staticmethod
-    def _summary(state: DispositionState) -> dict:
+    def _summary(state: DispositionState) -> OperationSummary:
         """Hide recipes, repository URLs and credential associations."""
-        return {
-            "operation_id": str(state.operation_id),
-            "task_type": state.task_type,
-            "status": state.status,
-            "phase": state.phase,
-            "runner_id": str(state.runner.id),
-            "target": state.identity["target"],
-            "attempt": state.identity["attempt"],
-            "diagnostic": state.diagnostic,
-            "intervention_required": state.phase
-            in {"intervention", "attention_required"},
-        }
+        return OperationSummary(
+            operation_id=str(state.operation_id),
+            task_type=state.task_type,
+            status=state.status,
+            phase=state.phase,
+            runner_id=str(state.runner.id),
+            target=state.identity["target"],
+            attempt=state.identity["attempt"],
+            diagnostic=state.diagnostic,
+            intervention_required=state.phase in {"intervention", "attention_required"},
+        )
 
     @staticmethod
     def permitted_actions(
-        state: DispositionState, evidence: dict, user: Any, organization_id: uuid.UUID
-    ) -> list[str]:
+        state: DispositionState,
+        evidence: Evidence,
+        user: User,
+        organization_id: uuid.UUID,
+    ) -> list[OperationAction]:
         """Presentation-only eligibility from current inspection; POST revalidates."""
         if state.status == "completed" or state.phase == "disposed":
             return []
-        terminal = evidence.get("status") == "terminal"
-        known = evidence.get("outcome_known")
-        finished = evidence.get("execution_finished")
-        actions = ["reconcile"] if terminal and known and finished else []
         identity = evidence.get("identity", {})
-        exact = all(identity.get(k) == v for k, v in state.identity.items())
-        safe = (
-            exact
+        if not isinstance(identity, Mapping):
+            return []
+        terminal = evidence.get("status") == "terminal"
+        known = bool(evidence.get("outcome_known"))
+        finished = bool(evidence.get("execution_finished"))
+        actions: list[OperationAction] = (
+            ["reconcile"] if terminal and known and finished else []
+        )
+        safe = bool(
+            _same_identity(identity, state.identity)
             and finished
             and evidence.get("instance_id")
             and evidence.get("quiescent")
         )
+        if safe and terminal and known and _retryable(state, evidence):
+            actions.append("retry")
         if (
             safe
-            and terminal
-            and known
-            and evidence.get("event") == "workspace:error"
-            and state.task_type in RETRY_PERMISSIONS
-            and state.retry_count < 2
+            and not known
+            and evidence.get("status") in {"terminal", "unknown"}
+            and _is_admin(user, organization_id)
         ):
-            actions.append("retry")
-        if safe and not known and evidence.get("status") in {"terminal", "unknown"}:
-            try:
-                OrganizationService().require_admin(user, organization_id)
-                actions.append("acknowledge_interrupted")
-            except AuthenticationError:
-                pass
+            actions.append("acknowledge_interrupted")
         return actions
 
     @staticmethod
-    def _dispose(state: DispositionState, evidence: dict, action: str) -> dict:
-        """Revalidate a preauthorized disposition and apply it atomically."""
-        if (
-            not evidence.get("instance_id")
-            or not evidence.get("execution_finished")
-            or not evidence.get("quiescent")
-            or evidence.get("status") not in {"terminal", "unknown"}
-        ):
-            raise ConflictError(
-                "No fresh proof of finished execution and complete resource scan"
-            )
-        identity = evidence.get("identity", {})
-        if any(identity.get(k) != v for k, v in state.identity.items()):
-            raise ConflictError("Runner evidence identity mismatch")
-        if action in {
-            "acknowledge_interrupted",
-            "recover_interrupted",
-        } and evidence.get("outcome_known"):
-            raise ConflictError(
-                "Known outcome must be reconciled, not acknowledged as interrupted"
-            )
-        with DispositionRepository.locked(state) as repository:
-            current = repository.state()
-            if current.runner.sid != state.runner.sid or not current.runner.is_online:
-                raise ConflictError("Runner session changed during inspection")
-            if current.workspace_id and current.current_task_id not in {
-                None,
-                current.operation_id,
-            }:
-                raise ConflictError("Another operation owns the workspace")
-            if (
-                action == "recover_interrupted"
-                and current.workspace_id
-                and current.current_task_id != current.operation_id
-            ):
-                raise ConflictError(
-                    "The interrupted operation no longer owns the workspace"
-                )
-            if action == "retry" and current.retry_count >= 2:
-                raise ConflictError("Safe retry limit reached")
-            if action == "retry" and (
-                evidence.get("status") != "terminal"
-                or current.task_type not in RETRY_PERMISSIONS
-                or not evidence.get("outcome_known")
-                or evidence.get("event") != "workspace:error"
-            ):
-                raise ConflictError(
-                    "Only proven finished failed start/stop/remove may retry"
-                )
-            if action not in {
-                "acknowledge_interrupted",
-                "recover_interrupted",
-                "retry",
-            }:
-                raise ConflictError("Unsupported disposition")
-            if current.status == "completed" or current.phase == "disposed":
-                raise ConflictError("Operation already resolved")
-            automatic = action == "recover_interrupted"
-            repository.fail_task(
-                recovered_message(evidence.get("result"))
-                if automatic
-                else "Interrupted execution acknowledged after fresh runtime scan; "
-                "no resources deleted or recreated"
-            )
-            if action in {"acknowledge_interrupted", "recover_interrupted"}:
-                repository.interrupt_children(
-                    capture_diagnostic=(
-                        "Interrupted child closed; resources preserved, "
-                        "no automatic restart"
-                    ),
-                    recreate_diagnostic=(
-                        "Interrupted reset closed; retry the reset or "
-                        "delete the workspace"
-                    ),
-                )
-            workspace_status = current.workspace_status
-            if current.workspace_id:
-                if automatic:
-                    workspace_status = {
-                        "running": "running",
-                        "stopped": "stopped",
-                        "exited": "stopped",
-                    }.get(evidence.get("workspace_status"), "failed")
-                if current.task_type in {
-                    "create_workspace",
-                    "create_workspace_from_image_instance",
-                }:
-                    workspace_status = "failed"
-                elif current.task_type == "remove_workspace":
-                    workspace_status = (
-                        "failed"
-                        if repository.has_recreate_request()
-                        else "delete_failed"
-                    )
-            repository.release(
-                workspace_status,
-                credentials_present=(
-                    evidence.get("credentials_present")
-                    if isinstance(evidence.get("credentials_present"), bool)
-                    else True
-                    if current.task_type == "inject_credentials"
-                    else None
-                )
-                if automatic
-                else None,
-                observed_status=evidence.get("workspace_status"),
-            )
-            if action == "retry":
-                if current.task_type == "resume_workspace":
-                    WindowsLicenseAdmission().admit(repository.workspace())
-                new_id = repository.create_retry(current.retry_count + 1)
-                return {
-                    "operation_id": str(new_id),
-                    "previous_operation_id": str(current.operation_id),
-                }
-            return {
-                "operation_id": str(current.operation_id),
-                "released": True,
-                "resources_preserved": True,
-            }
-
-    @staticmethod
     def retry_permission(
-        user: Any, organization_id: uuid.UUID, operation_id: uuid.UUID
+        user: User, organization_id: uuid.UUID, operation_id: uuid.UUID
     ) -> APIKeyPermission | None:
         """Return the API-key scope retrying the operation needs, if retryable."""
         row = DispositionService.authorized(user, organization_id, operation_id)
@@ -324,29 +500,33 @@ class DispositionService:
 
     async def inspect(
         self,
-        transport: Any,
-        user: Any,
+        services: DispositionServices,
+        user: User,
         organization_id: uuid.UUID,
         operation_id: uuid.UUID,
-    ) -> dict:
+    ) -> OperationInspection:
         """Request journal status and a fresh scan on the current authenticated SID."""
         row = await sync_to_async(DispositionService.authorized)(
             user, organization_id, operation_id
         )
-        result = self._summary(row)
-        result["evidence"] = {
-            "status": "unknown",
-            "execution_finished": False,
-            "diagnostic": "Runner offline or unavailable; actions disabled",
-        }
-        result["permitted_actions"] = []
-        result["review_message"] = (
-            "The runner is unavailable. Restore its connection, then check again."
+        result = OperationInspection(
+            **self._summary(row),
+            evidence={
+                "status": "unknown",
+                "execution_finished": False,
+                "diagnostic": "Runner offline or unavailable; actions disabled",
+            },
+            permitted_actions=[],
+            review_message=(
+                "The runner is unavailable. Restore its connection, then check again."
+            ),
         )
         if not row.runner.is_online or not row.runner.sid:
             return result
+        # Any failure of the round trip or the recheck leaves the offline answer
+        # with every action disabled; the operation itself is never touched.
         try:
-            evidence = await transport.runner_transport.call_runner(
+            evidence = await services.runner_transport.call_runner(
                 row.runner,
                 runner_events.OPERATION_INSPECT,
                 row.identity,
@@ -366,22 +546,19 @@ class DispositionService:
                 evidence, result["permitted_actions"]
             )
         except Exception:
-            return result
+            logger.warning(
+                "operation_inspection_failed",
+                operation_id=str(operation_id),
+                exc_info=True,
+            )
         return result
 
     @staticmethod
-    def review_message(evidence: dict, actions: list[str]) -> str:
+    def review_message(evidence: Evidence, actions: list[OperationAction]) -> str:
         """Describe the permitted next step while keeping proof details separate."""
         if evidence.get("status") == "running":
             return "This operation is still running. Wait, then check again."
-        terminal_result = evidence.get("result")
-        error = (
-            terminal_result.get("error", "")
-            if isinstance(terminal_result, dict)
-            else ""
-        )
-        error = error if isinstance(error, str) else ""
-        if "SSH" in error:
+        if "SSH" in _terminal_error(evidence):
             message = (
                 "The workspace is not reachable. Restore its connection before "
                 "trying again."
@@ -397,28 +574,16 @@ class DispositionService:
                 "The runner could not verify that this operation can be closed. "
                 "Check its connection and see Details."
             )
-        if "acknowledge_interrupted" in actions:
-            return (
-                "The operation has ended, but its result is uncertain. "
-                "You can close it and keep existing resources."
-            )
-        if "retry" in actions:
-            return (
-                "The runner confirmed that the operation failed. "
-                "Apply its result or try again."
-            )
-        return (
-            "The runner confirmed the result. Apply it to update the workspace status."
-        )
+        return _ACTION_MESSAGES[_next_action(actions)]
 
     async def act(
         self,
-        transport: Any,
-        user: Any,
+        services: DispositionServices,
+        user: User,
         organization_id: uuid.UUID,
         operation_id: uuid.UUID,
         action: str,
-    ) -> dict:
+    ) -> ReconciledOperation | RetriedOperation | ReleasedOperation:
         """Explicit reconciliation/retry/acknowledgment; never rerun create/build."""
         row = await sync_to_async(DispositionService.authorized)(
             user,
@@ -426,13 +591,13 @@ class DispositionService:
             operation_id,
             admin=action == "acknowledge_interrupted",
         )
-        inspected = await self.inspect(transport, user, organization_id, operation_id)
+        inspected = await self.inspect(services, user, organization_id, operation_id)
         evidence = inspected["evidence"]
         if (
             action == "acknowledge_interrupted"
             and evidence.get("diagnostic_code") == "identity_not_recorded"
         ):
-            evidence = await transport.runner_transport.call_runner(
+            evidence = await services.runner_transport.call_runner(
                 row.runner,
                 runner_events.OPERATION_SEAL,
                 row.identity,
@@ -446,19 +611,65 @@ class DispositionService:
         if current.runner.sid != row.runner.sid or not current.runner.is_online:
             raise ConflictError("Runner session changed during inspection")
         if action == "reconcile":
-            if (
-                evidence.get("status") != "terminal"
-                or not evidence.get("outcome_known")
-                or not evidence.get("execution_finished")
-            ):
-                raise ConflictError("Exact terminal journal outcome unavailable")
-            accepted = await sync_to_async(apply_result)(
-                transport,
-                str(row.runner.id),
-                evidence["event"],
-                evidence["result"],
-            )
-            if not accepted:
-                raise ConflictError("Journal result could not resolve this operation")
-            return {"operation_id": str(operation_id), "reconciled": True}
-        return await sync_to_async(self._dispose)(row, evidence, action)
+            return await _reconcile(services, row, evidence)
+        return await sync_to_async(dispose)(row, evidence, action)
+
+
+def _retryable(state: DispositionState, evidence: Evidence) -> bool:
+    """Tell whether a proven start/stop/remove failure may be retried."""
+    return (
+        evidence.get("event") == "workspace:error"
+        and state.task_type in RETRY_PERMISSIONS
+        and state.retry_count < _RETRY_LIMIT
+    )
+
+
+def _terminal_error(evidence: Evidence) -> str:
+    """Return the error text of the journal's terminal result, if any."""
+    result = evidence.get("result")
+    error = result.get("error", "") if isinstance(result, Mapping) else ""
+    return error if isinstance(error, str) else ""
+
+
+def _next_action(actions: list[OperationAction]) -> OperationAction:
+    """Pick the step the review message describes: close, retry, then apply."""
+    for action in ("acknowledge_interrupted", "retry"):
+        if action in actions:
+            return action
+    return "reconcile"
+
+
+_ACTION_MESSAGES: dict[OperationAction, str] = {
+    "acknowledge_interrupted": (
+        "The operation has ended, but its result is uncertain. "
+        "You can close it and keep existing resources."
+    ),
+    "retry": (
+        "The runner confirmed that the operation failed. Apply its result or try again."
+    ),
+    "reconcile": (
+        "The runner confirmed the result. Apply it to update the workspace status."
+    ),
+}
+
+
+async def _reconcile(
+    services: DispositionServices, row: DispositionState, evidence: Evidence
+) -> ReconciledOperation:
+    """Apply the exact terminal journal outcome an operator chose to reconcile."""
+    if (
+        evidence.get("status") != "terminal"
+        or not evidence.get("outcome_known")
+        or not evidence.get("execution_finished")
+    ):
+        raise ConflictError("Exact terminal journal outcome unavailable")
+    event = evidence.get("event")
+    result = evidence.get("result")
+    if not isinstance(event, str) or not isinstance(result, Mapping):
+        raise ConflictError("Journal result could not resolve this operation")
+    accepted = await sync_to_async(apply_result)(
+        services, str(row.runner.id), event, result
+    )
+    if not accepted:
+        raise ConflictError("Journal result could not resolve this operation")
+    return ReconciledOperation(operation_id=str(row.operation_id), reconciled=True)
