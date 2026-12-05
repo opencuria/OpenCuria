@@ -20,6 +20,7 @@ from apps.runners.services.session_state import TerminalRoute, TerminalStart
 from common import realtime
 from common.generated import realtime_frontend as frontend_events
 from common.generated import realtime_runner as runner_events
+from common.utils import generate_uuid
 from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
@@ -117,8 +118,6 @@ class TerminalSessionsService:
         runner = workspace.runner
         if not runner.is_online:
             raise RunnerOfflineError(str(runner.id))
-
-        from common.utils import generate_uuid
 
         task_id = generate_uuid()
         task = await sync_to_async(self.tasks.create)(

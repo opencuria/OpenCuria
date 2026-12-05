@@ -43,7 +43,7 @@ class ProcessControlService:
                 workspace_id, user=user, organization_id=organization_id
             )
         except NotFoundError:
-            raise NotFoundError("Workspace", str(workspace_id))
+            raise NotFoundError("Workspace", str(workspace_id)) from None
 
     async def list_processes(
         self,

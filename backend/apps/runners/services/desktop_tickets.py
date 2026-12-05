@@ -47,7 +47,9 @@ def redeem_desktop_ticket(ticket: str, workspace_id: str) -> int | None:
     if not isinstance(user_id, int) or not isinstance(nonce, str):
         return None
     if not cache.add(
-        f"desktop-ticket:{nonce}", True, timeout=DESKTOP_TICKET_MAX_AGE_SECONDS + 5
+        f"desktop-ticket:{nonce}",
+        value=True,
+        timeout=DESKTOP_TICKET_MAX_AGE_SECONDS + 5,
     ):
         return None
     return user_id

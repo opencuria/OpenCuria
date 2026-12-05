@@ -8,7 +8,6 @@ admin builds a recipe on a runner.
 from __future__ import annotations
 
 import uuid
-from typing import Any
 
 from django.apps import AppConfig
 from django.apps import apps as installed_apps
@@ -43,7 +42,7 @@ IMAGE_DEFINITIONS = (
 
 
 def seed(
-    sender: AppConfig, *, using: str, apps: Apps = installed_apps, **kwargs: Any
+    sender: AppConfig, *, using: str, apps: Apps = installed_apps, **_signal: object
 ) -> None:
     """``post_migrate`` receiver; ``flush`` sends no ``apps`` (global registry)."""
     if apps.all_models[sender.label]:  # Empty once migrated back to zero.
