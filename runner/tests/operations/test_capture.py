@@ -3,23 +3,26 @@
 import asyncio
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from src.config import RunnerSettings
+from src.interfaces.desktop_proxy import _NoSession, _Tunnel
 from src.models import WorkspaceInfo
 from src.operations.executor import COMMANDS
+from src.runtime.base import PtyHandle
 from src.service import WorkspaceService
 from src.services.capture_fence import CaptureFence
 from src.services.operation_journal import Journal
 from src.services.sessions.terminals import TerminalSession
 from tests.support.interface import make_executor, make_interface
+from tests.support.runtime import runtime_with
 
 
 @pytest.fixture
 def service():
-    runtime = SimpleNamespace(create_image_instance=AsyncMock())
+    runtime = runtime_with(create_image_instance=AsyncMock())
     service = WorkspaceService(runtime, RunnerSettings())
     ws = uuid.uuid4()
     service.registry._cache[ws] = WorkspaceInfo(
@@ -146,7 +149,7 @@ async def test_composed_manager_interactions_are_guarded(
 async def test_session_id_only_writes_use_original_workspace(service):
     svc, ws, runtime = service
     svc.terminal_manager._terminals["terminal"] = TerminalSession(
-        handle=None, runtime=runtime, workspace_id=ws
+        handle=PtyHandle("guest", object()), runtime=runtime, workspace_id=ws
     )
     svc.streams._streams["stream"] = SimpleNamespace(workspace_id=ws)
     async with svc.capture_fence.capture(ws):
@@ -173,7 +176,10 @@ async def test_websocket_exec_rejection_keeps_result_envelope(service, tmp_path)
             }
         )
         await asyncio.gather(*interface._running_tasks.values())
-    event, payload = interface._sio.emit.await_args.args
+    emit = interface._sio.emit
+    assert isinstance(emit, AsyncMock)
+    assert emit.await_args is not None
+    event, payload = emit.await_args.args
     assert event == "harness:exec_wait_result"
     assert payload["request_id"] == "request"
     assert "capturing image" in payload["error"]
@@ -182,15 +188,17 @@ async def test_websocket_exec_rejection_keeps_result_envelope(service, tmp_path)
 async def test_desktop_proxy_paths_are_guarded(service, tmp_path):
     svc, ws, _ = service
     interface = make_interface(svc, RunnerSettings(state_dir=str(tmp_path)))
-    interface._desktop_proxy._tunnels["tunnel"] = SimpleNamespace(workspace_id=ws)
+    proxy = interface._desktop_proxy
+    reader = asyncio.create_task(asyncio.sleep(0))
+    proxy._tunnels["tunnel"] = _Tunnel(_NoSession(), MagicMock(), reader, ws)
     async with svc.capture_fence.capture(ws):
-        for method, args in [
-            (interface._desktop_proxy.fetch_http, (ws, "/vnc.html")),
-            (interface._desktop_proxy.open_tunnel, (ws, "new")),
-            (interface._desktop_proxy.send, ("tunnel",)),
-        ]:
-            with pytest.raises(RuntimeError, match="capturing image"):
-                await method(*args)
+        with pytest.raises(RuntimeError, match="capturing image"):
+            await proxy.fetch_http(ws, "/vnc.html")
+        with pytest.raises(RuntimeError, match="capturing image"):
+            await proxy.open_tunnel(ws, "new")
+        with pytest.raises(RuntimeError, match="capturing image"):
+            await proxy.send("tunnel")
+    await reader
 
 
 async def test_second_capture_is_rejected_and_does_not_release_first():
@@ -312,7 +320,7 @@ async def test_admitted_desktop_waiter_is_rechecked_after_stop_epoch(service, tm
 def interface(tmp_path):
     ws = uuid.uuid4()
     incarnation = {"runtime": "qemu", "resource_id": "guest"}
-    runtime = SimpleNamespace(
+    runtime = runtime_with(
         start_workspace=AsyncMock(),
         validate_reconfigure=AsyncMock(),
         reconfigure_workspace=AsyncMock(),
@@ -443,7 +451,7 @@ async def test_journal_recovery_preserves_explicit_unknown_outcome(tmp_path):
         ),
     )
     await executor.replay()
-    result = journal.pending(data["operation_id"])[0][1]
+    result = journal.pending(str(data["operation_id"]))[0][1]
     assert result["outcome_known"] is False
     assert result["execution_finished"] is True
     journal.close()
