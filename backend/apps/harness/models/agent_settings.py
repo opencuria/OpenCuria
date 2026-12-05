@@ -20,10 +20,9 @@ class AgentEffortStrategy(models.TextChoices):
 
 
 class AgentConfig(models.Model):
-    """
-    Per-agent model/effort config (one row per org+agent).
-    """
+    """Per-agent model/effort config (one row per org+agent)."""
 
+    organization_id: uuid.UUID
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey(
         "organizations.Organization",
@@ -62,6 +61,7 @@ class ComputerUseConfig(models.Model):
     """Org-wide desktop runtime settings; model selection stays in AgentConfig."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    organization_id: uuid.UUID
     organization = models.OneToOneField(
         "organizations.Organization",
         on_delete=models.CASCADE,
@@ -85,6 +85,7 @@ class SubagentConfig(models.Model):
     """Org-wide maximum subagent nesting depth (no secrets)."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    organization_id: uuid.UUID
     organization = models.OneToOneField(
         "organizations.Organization",
         on_delete=models.CASCADE,
@@ -121,6 +122,8 @@ class RecentModel(models.Model):
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    organization_id: uuid.UUID
+    user_id: int
     organization = models.ForeignKey(
         "organizations.Organization",
         on_delete=models.CASCADE,

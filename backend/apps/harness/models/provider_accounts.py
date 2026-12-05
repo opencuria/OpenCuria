@@ -19,6 +19,8 @@ class ProviderOAuthFlow(models.Model):
         EXPIRED = "expired", "Expired"
         DENIED = "denied", "Denied"
 
+    organization_id: uuid.UUID
+    user_id: int
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey(
         "organizations.Organization",
@@ -61,6 +63,7 @@ class ProviderOAuthFlow(models.Model):
 class ProviderRefreshLease(models.Model):
     """One account-scoped lease shared by native and external-engine workers."""
 
+    account_id: uuid.UUID
     account = models.OneToOneField(
         "harness.ProviderConnection",
         primary_key=True,
@@ -73,6 +76,10 @@ class ProviderRefreshLease(models.Model):
 
     class Meta:
         db_table = "harness_provider_refresh_lease"
+
+    def __str__(self) -> str:
+        """Return a secret-free lease description."""
+        return f"ProviderRefreshLease({self.account_id}, generation={self.generation})"
 
 
 class ProviderType(models.TextChoices):
@@ -93,6 +100,7 @@ class ProviderConfig(models.Model):
     holds helper-model choices and effort. Agent defaults live in ``AgentConfig``.
     """
 
+    organization_id: uuid.UUID
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.OneToOneField(
         "organizations.Organization",
@@ -195,6 +203,10 @@ class ProviderConnection(models.Model):
             ),
         ]
 
+    def __str__(self) -> str:
+        """Return a secret-free description of the provider account."""
+        return f"ProviderConnection(org={self.organization_id}, {self.provider})"
+
     @property
     def auth_type(self) -> str:
         """Return the non-secret Claude authorization method, if applicable."""
@@ -204,10 +216,6 @@ class ProviderConnection(models.Model):
     def scope(self) -> str:
         """Return the account scope label."""
         return "personal" if self.user_id is not None else "organization"
-
-    def __str__(self) -> str:
-        """Return a secret-free description of the provider account."""
-        return f"ProviderConnection(org={self.organization_id}, {self.provider})"
 
 
 class ProviderSelection(models.Model):

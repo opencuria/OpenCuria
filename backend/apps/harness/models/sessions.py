@@ -11,9 +11,13 @@ identifying the owning harness session.
 from __future__ import annotations
 
 import uuid
+from typing import TYPE_CHECKING
 
 from django.db import models
 from django.utils import timezone
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 
 class HarnessSessionStatus(models.TextChoices):
@@ -41,6 +45,8 @@ class HarnessSession(models.Model):
     workspace_id: uuid.UUID
     parent_id: uuid.UUID | None
     created_by_id: int | None
+    children: RelatedManager[HarnessSession]
+    messages: RelatedManager[HarnessMessage]
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     workspace = models.ForeignKey(
         "runners.Workspace",
@@ -161,6 +167,8 @@ class HarnessMessage(models.Model):
     rows and accumulate cost/tokens here.
     """
 
+    session_id: uuid.UUID
+    parts: RelatedManager[HarnessPart]
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     session = models.ForeignKey(
         HarnessSession,
@@ -254,6 +262,7 @@ class HarnessPartState(models.TextChoices):
 class HarnessPart(models.Model):
     """One streamed block (text/tool/step/subtask) of an assistant message."""
 
+    message_id: uuid.UUID
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     message = models.ForeignKey(
         HarnessMessage,

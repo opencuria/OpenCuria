@@ -79,6 +79,10 @@ class HarnessCommand(models.Model):
             )
         ]
 
+    def __str__(self) -> str:
+        """Return a payload-free representation of the command."""
+        return f"HarnessCommand({self.kind}, {self.state})"
+
 
 class HarnessExecutionHeartbeat(models.Model):
     """Presence of one execution worker lifetime while it accepts commands.
@@ -92,10 +96,15 @@ class HarnessExecutionHeartbeat(models.Model):
     class Meta:
         db_table = "harness_execution_heartbeat"
 
+    def __str__(self) -> str:
+        """Return the worker and its last beat."""
+        return f"HarnessExecutionHeartbeat({self.owner_id}, {self.beat_at})"
+
 
 class HarnessSteeringSnapshot(models.Model):
     """Encrypted projection of the execution owner's current steering queue."""
 
+    session_id: uuid.UUID
     session = models.OneToOneField(
         "harness.HarnessSession",
         primary_key=True,
@@ -103,3 +112,7 @@ class HarnessSteeringSnapshot(models.Model):
         related_name="steering_snapshot",
     )
     payload_encrypted = models.TextField()
+
+    def __str__(self) -> str:
+        """Return the session the snapshot belongs to (never its payload)."""
+        return f"HarnessSteeringSnapshot({self.session_id})"

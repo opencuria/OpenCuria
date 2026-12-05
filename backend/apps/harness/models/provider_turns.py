@@ -17,6 +17,10 @@ class ProviderTurnMutex(models.Model):
     class Meta:
         db_table = "harness_provider_turn_mutex"
 
+    def __str__(self) -> str:
+        """Return the mutex row identity."""
+        return f"ProviderTurnMutex({self.id})"
+
 
 class ProviderTurn(models.Model):
     """Account identity snapshot and cancellation state for one answer."""

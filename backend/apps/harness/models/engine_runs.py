@@ -98,6 +98,7 @@ class HarnessTranscriptBatch(models.Model):
     """One encrypted, deduplicated engine transcript entry."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    session_id: uuid.UUID
     session = models.ForeignKey(
         "harness.HarnessSession",
         on_delete=models.CASCADE,

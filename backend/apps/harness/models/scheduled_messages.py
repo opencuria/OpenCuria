@@ -22,6 +22,8 @@ class HarnessScheduledMessage(models.Model):
         SENDING = "sending", "Sending"
         FAILED = "failed", "Failed"
 
+    session_id: uuid.UUID
+    created_by_id: int
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     session = models.ForeignKey(
         "harness.HarnessSession",
