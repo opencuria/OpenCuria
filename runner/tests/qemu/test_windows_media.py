@@ -356,8 +356,11 @@ def test_journal_keeps_the_outcome_but_not_the_request(tmp_path) -> None:
                 "windows_activation_result": {"status": "failed", "code": "0x803F7001"},
             },
         )
-        identity, event, result = journal.lookup(operation)
+        record = journal.lookup(operation)
+        assert record is not None
+        identity, event, result = record
         assert event == "workspace:resumed"
+        assert result is not None
         assert result["windows_activation_result"] == {
             "status": "failed",
             "code": "0x803F7001",
