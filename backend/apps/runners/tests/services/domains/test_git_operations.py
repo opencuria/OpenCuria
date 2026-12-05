@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
+from apps.accounts.models import User
 from apps.runners.exceptions import (
     RunnerOfflineError,
     RunnerTimeoutError,
@@ -25,7 +25,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 def _answer(service, workspace, **result):
     """Make the runner transport answer every git request with ``result``."""
-    sent: list[dict] = []
+    sent: list[dict[str, object]] = []
 
     async def emit(runner, event, payload):
         assert event == "git:operation"
@@ -99,10 +99,8 @@ async def test_commit_identity_comes_from_the_account(service, workspace, user):
         "author_name": "Ada Lovelace",
         "author_email": user.email,
     }
-    nameless = SimpleNamespace(
-        email="bob@example.com", username="", get_full_name=lambda: ""
-    )
-    anonymous = SimpleNamespace(email="", username="", get_full_name=lambda: "")
+    nameless = User(email="bob@example.com", username="")
+    anonymous = User(email="", username="")
     identity = GitOperationsService.commit_identity_for_user
     assert identity(nameless) == ("bob", "bob@example.com")
     assert identity(anonymous) == ("opencuria", "opencuria@localhost")

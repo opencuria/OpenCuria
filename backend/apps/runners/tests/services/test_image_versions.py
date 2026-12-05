@@ -1,7 +1,6 @@
 """Versioned images: capture versions, recreate (reset/update) and retention."""
 
 import pytest
-from django.contrib.auth import get_user_model
 
 from apps.harness.models.sessions import HarnessSession
 from apps.organizations.models import Membership, MembershipRole
@@ -23,7 +22,12 @@ from apps.runners.services.deletion import DeletionService
 from apps.runners.services.image_retention import ImageRetentionService
 from apps.runners.services.recreate import RecreateService
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
-from apps.runners.tests.factories import make_line, qemu_workspace
+from apps.runners.tests.factories import (
+    create_image,
+    create_user,
+    make_line,
+    qemu_workspace,
+)
 from apps.runners.tests.support import drive, has_busy_agent
 from common.exceptions import ConflictError, NotFoundError
 from common.workspace_lifecycle import WorkspaceStatus
@@ -37,7 +41,9 @@ pytestmark = pytest.mark.django_db
 
 
 def test_new_image_capture_creates_line_with_v1(runner, user):
-    ws = qemu_workspace(runner, user, None, status=WorkspaceStatus.STOPPED)
+    ws = qemu_workspace(
+        runner, user, create_image(runner, user), status=WorkspaceStatus.STOPPED
+    )
     CaptureService.allocate(
         ws.id, "  My image ", message=" first ", has_busy_agent=has_busy_agent
     )
@@ -61,7 +67,7 @@ def test_new_version_numbers_are_monotonic_and_never_reused(runner, user):
 
 
 def test_new_version_preconditions(runner, user, organization):
-    other = get_user_model().objects.create_user(email="o@example.com", password="x")
+    other = create_user("other")
     foreign_line, _ = make_line(runner, other)
     other_runner = Runner.objects.create(
         name="other", api_token_hash="h2", organization=organization
@@ -247,7 +253,7 @@ def test_create_failure_fails_workspace_on_target_and_reset_retries(
     drive(service, runner, request, "workspace:removed", result="deleted")
     done = drive(service, runner, request, "workspace:error", error="no space")
     assert done[0]["phase"] == "failed"
-    assert done[0]["status"] == "failed"
+    assert done[0].get("status") == "failed"
     ws.refresh_from_db()
     assert ws.base_image_instance_id == v2.id
     assert ws.pending_base_image_instance_id is None
@@ -330,11 +336,11 @@ def test_definition_generations_follow_the_same_retention(runner, user):
         name="Retained recipe",
         organization=runner.organization,
     )
-    built = []
-    for _ in range(3):
-        job, image, task = request_build(definition, runner, user)
+    builds = [request_build(definition, runner, user) for _ in range(3)]
+    for job, image, task in builds:
         assert finish_build(job, image, task)
-        built.append(image)
+    built = [image for _, image, _ in builds]
+    job = builds[-1][0]
     org = runner.organization
     org.image_versions_to_keep = 1
     org.save(update_fields=["image_versions_to_keep"])

@@ -6,7 +6,6 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from apps.organizations.models import Organization
@@ -22,7 +21,7 @@ from apps.runners.models.workspaces import (
 )
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.recovery import RecoveryService
-from apps.runners.tests.factories import create_workspace
+from apps.runners.tests.factories import create_user, create_workspace
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceStatus
 
@@ -79,7 +78,7 @@ def test_workspace_listing_preserves_scope_owner_and_order(
     runner, offline_runner, user, scope, owned_only
 ) -> None:
     """Runner and organization scopes apply together; owners filter every scope."""
-    other_user = get_user_model().objects.create_user(email="other-owner@example.com")
+    other_user = create_user("other-owner")
     foreign_org = Organization.objects.create(name="Foreign", slug="foreign")
     foreign_runner = Runner.objects.create(
         name="Foreign", organization=foreign_org, api_token_hash="foreign-token"

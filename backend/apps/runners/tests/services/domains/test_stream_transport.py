@@ -1,8 +1,7 @@
 """Runner byte streams: ownership, chunk validation and authoritative ACKs."""
 
 import uuid
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import socketio
@@ -94,9 +93,11 @@ async def test_stream_output_ack_rejects_unknown_connection(
         },
     ],
 )
-async def test_stream_control_returns_the_runner_ack(response: dict) -> None:
+async def test_stream_control_returns_the_runner_ack(
+    response: dict[str, object],
+) -> None:
     """The runner's ACK is authoritative, including negative close evidence."""
-    sio = SimpleNamespace(call=AsyncMock(return_value=response))
+    sio = Mock(call=AsyncMock(return_value=response))
     service = RunnerService(sio_server=sio)
     payload: runner_events.StreamClose = {
         "workspace_id": "workspace",
@@ -115,7 +116,7 @@ async def test_stream_control_returns_the_runner_ack(response: dict) -> None:
 
 async def test_stream_control_ack_off_contract_counts_as_missing() -> None:
     """An ACK without the contract's fields is no evidence (``{}``, not ok)."""
-    sio = SimpleNamespace(call=AsyncMock(return_value={"ok": True, "closed": True}))
+    sio = Mock(call=AsyncMock(return_value={"ok": True, "closed": True}))
     service = RunnerService(sio_server=sio)
 
     result = await service.stream_transport.call_stream_event(
@@ -129,7 +130,7 @@ async def test_stream_control_ack_off_contract_counts_as_missing() -> None:
 
 async def test_stream_control_ack_timeout() -> None:
     """A missing ACK fails the call instead of waiting for another protocol."""
-    sio = SimpleNamespace(call=AsyncMock(side_effect=SocketIOTimeoutError))
+    sio = Mock(call=AsyncMock(side_effect=SocketIOTimeoutError))
     service = RunnerService(sio_server=sio)
 
     with pytest.raises(RuntimeError, match=r"timed out.*workspace:stream_close"):

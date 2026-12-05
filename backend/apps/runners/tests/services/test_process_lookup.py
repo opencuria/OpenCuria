@@ -15,7 +15,7 @@ pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture
-def records(workspace, runner) -> dict:
+def records(workspace, runner) -> dict[str, object]:
     """Colliding names and UUID-shaped names in distinct scopes."""
     foreign_workspace = create_workspace(runner=runner, created_by=workspace.created_by)
     sessions = {name: uuid.uuid4() for name in ("own", "other", "absent")}

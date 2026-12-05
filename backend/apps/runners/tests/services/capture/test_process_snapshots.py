@@ -49,7 +49,7 @@ def _publish(image: ImageInstance, task) -> None:
     Workspace.objects.filter(pk=image.origin_workspace_id).update(active_operation=None)
 
 
-def _definitions(image: ImageInstance) -> dict[str, dict]:
+def _definitions(image: ImageInstance) -> dict[str, dict[str, object]]:
     return {item["name"]: item for item in image.process_definitions}
 
 
@@ -169,15 +169,15 @@ async def test_process_changes_after_a_stale_preflight_lose_to_capture(
 
     monkeypatch.setattr(service.processes, method, staticmethod(capture_first))
 
-    attempt = (
-        service.process_manager.delete_process(workspace.id, process.id)
-        if change == "delete"
-        else service.process_manager.start_process(
+    if change == "delete":
+        assert process is not None
+        attempt = service.process_manager.delete_process(workspace.id, process.id)
+    else:
+        attempt = service.process_manager.start_process(
             workspace.id,
             ProcessLaunch(command="python -m server --v2", name="api"),
             user=user,
         )
-    )
     with pytest.raises(ConflictError):
         await attempt
 

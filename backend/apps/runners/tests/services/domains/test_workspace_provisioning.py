@@ -59,10 +59,9 @@ def test_repositories_accept_https_and_ssh_addresses():
 
 
 async def _create(service, runner, user, image_id, **fields):
+    fields.setdefault("name", "New workspace")
     return await service.workspace_provisioning.create_workspace(
-        WorkspaceRequest(
-            **{"image_instance_id": image_id, "name": "New workspace", **fields}
-        ),
+        WorkspaceRequest(image_instance_id=image_id, **fields),
         user=user,
         organization_id=runner.organization_id,
     )

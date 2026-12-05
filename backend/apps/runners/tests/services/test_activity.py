@@ -23,7 +23,11 @@ from apps.runners.models.workspaces import (
 )
 from apps.runners.schemas.runners import RunnerStorageOut
 from apps.runners.services.storage import StorageService
-from apps.runners.tests.factories import capture_version_fields, create_workspace
+from apps.runners.tests.factories import (
+    capture_version_fields,
+    create_user,
+    create_workspace,
+)
 from apps.runners.tests.support import storage_detail
 from common.exceptions import AuthenticationError
 
@@ -296,12 +300,7 @@ def test_storage_names_workspaces_for_their_owner_only(
     runner: Runner, workspace: Workspace, user: User
 ) -> None:
     """Admins see other users' workspaces by owner label, never by name."""
-    admin = User.objects.create_user(
-        email=f"storage-admin-{uuid.uuid4().hex[:6]}@example.com",
-        password="secret",
-        first_name="Ada",
-        last_name="Admin",
-    )
+    admin = create_user("storage-admin", first_name="Ada", last_name="Admin")
     Membership.objects.create(user=user, organization=runner.organization)
     image = ImageInstance.objects.create(
         runner=runner,

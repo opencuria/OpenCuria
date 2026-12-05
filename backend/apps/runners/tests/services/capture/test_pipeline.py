@@ -2,6 +2,7 @@
 
 import pytest
 
+from apps.runners.enums import TaskType
 from apps.runners.models.workspaces import (
     CaptureRequest,
     LifecycleCommand,
@@ -285,7 +286,10 @@ def _assert_overlaps_rejected_without_effect(service, runner, workspace) -> None
         "create_workspace_from_image_instance",
     ]:
         new_task = NewTask(
-            task_id=uuid.uuid4(), runner=runner, task_type=kind, workspace=workspace
+            task_id=uuid.uuid4(),
+            runner=runner,
+            task_type=TaskType(kind),
+            workspace=workspace,
         )
         with pytest.raises(ConflictError):
             TaskRepository.create(new_task)

@@ -26,7 +26,7 @@ pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture
-def pending_result(runner, workspace) -> tuple[Task, dict]:
+def pending_result(runner, workspace) -> tuple[Task, dict[str, object]]:
     """Allocate a bound stop result without delivering it to a runner."""
     task = TaskRepository.create(
         NewTask(

@@ -210,6 +210,7 @@ def test_capture_corrects_source_disk_before_replacement_admission(
     assert request.image.min_disk_size_gb == 50
     outcome = CaptureService.advance(request.id)
     if capacity == 40:
+        assert outcome is not None
         assert "cannot reserve runner resources" in outcome["diagnostic"]
         assert not WorkspaceRecreateRequest.objects.exists()
         assert not Task.objects.filter(type="remove_workspace").exists()

@@ -7,7 +7,7 @@ from threading import Event
 from unittest.mock import Mock
 
 import pytest
-from django.db import connection
+from django.db import connection, connections, transaction
 from django.db.backends.sqlite3.base import DatabaseWrapper
 from django.test.utils import CaptureQueriesContext
 
@@ -42,19 +42,21 @@ def test_atomic_read_then_write_waits_for_competing_writer(tmp_path, django_db_b
 
     def recover() -> None:
         db = DatabaseWrapper(config, alias="sqlite-contention")
+        # Only this worker thread resolves the alias to the private connection.
+        connections["sqlite-contention"] = db
         try:
             db.ensure_connection()
             db.connection.set_trace_callback(statements.append)
             attempting.set()
-            # This is the same BEGIN used by Django's outer atomic blocks.
-            db._start_transaction_under_autocommit()
-            entered.set()
-            with db.cursor() as cursor:
-                cursor.execute("SELECT value FROM counter")
-                assert cursor.fetchone()[0] == 1
-                cursor.execute("UPDATE counter SET value = value + 1")
-            db.commit()
+            # Django's outer atomic block issues the BEGIN under test.
+            with transaction.atomic(using="sqlite-contention"):
+                entered.set()
+                with db.cursor() as cursor:
+                    cursor.execute("SELECT value FROM counter")
+                    assert cursor.fetchone()[0] == 1
+                    cursor.execute("UPDATE counter SET value = value + 1")
         finally:
+            del connections["sqlite-contention"]
             db.close()
 
     with django_db_blocker.unblock(), ThreadPoolExecutor(max_workers=1) as pool:

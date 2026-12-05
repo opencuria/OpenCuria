@@ -160,6 +160,7 @@ async def test_running_selection_injects_env_file_and_ssh_material(
     assert set(updated.workspace.credentials.values_list("id", flat=True)) == {
         c.id for c in selected
     }
+    assert sio_mock.call.await_args is not None
     event, payload = sio_mock.call.await_args.args[:2]
     assert event == "task:inject_credentials"
     assert payload["env_vars"] == {"GITHUB_TOKEN": "live-token"}
@@ -212,6 +213,8 @@ async def test_running_changes_send_the_whole_new_set(
     _attach(workspace, [old], True)
 
     await _select(service, workspace, [new.id] if keep_old else [])
+
+    assert sio_mock.call.await_args is not None
 
     _, payload = sio_mock.call.await_args.args[:2]
     assert payload["env_vars"] == ({"NEW_TOKEN": "new-secret"} if keep_old else {})
@@ -297,6 +300,7 @@ def test_heartbeat_requests_a_reconcile_that_writes_the_selection(
     assert not Task.objects.filter(type=TaskType.INJECT_CREDENTIALS).exists()
     sio_mock.emit.assert_not_called()
     asyncio.run(service.credential_sync.dispatch_credential_reconcile(sync_ids))
+    assert sio_mock.emit.await_args is not None
     event, payload = sio_mock.emit.await_args.args[:2]
     assert event == "task:inject_credentials"
     expected = {"GITHUB_TOKEN": "reconcile-token"} if attached else {}
@@ -318,6 +322,8 @@ def test_failed_removal_is_stripped_after_the_next_heartbeat(
     sio_mock.emit = AsyncMock()
 
     asyncio.run(service.credential_sync.dispatch_credential_reconcile(sync_ids))
+
+    assert sio_mock.emit.await_args is not None
 
     _, payload = sio_mock.emit.await_args.args[:2]
     assert payload["env_vars"] == {}

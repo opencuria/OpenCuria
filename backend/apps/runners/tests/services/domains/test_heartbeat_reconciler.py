@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from apps.credentials.services.credentials import CredentialSvc
 from apps.harness.repositories.sessions import HarnessSessionRepository
-from apps.runners.enums import ProcessStatus
+from apps.runners.enums import ProcessStatus, TaskType
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Task, Workspace, WorkspaceProcess
 from apps.runners.repositories.capacity import WorkspaceCapacityRepository
@@ -113,7 +113,7 @@ def test_stale_snapshots_cannot_overwrite_newer_lifecycle_state(
     """An owning operation or a newer commit wins over the observation."""
     stale = service.workspaces.get_by_id(workspace.id)
     if change.endswith("_task"):
-        task_type = f"{change.removesuffix('_task')}_workspace"
+        task_type = TaskType(f"{change.removesuffix('_task')}_workspace")
         TaskRepository.create(
             NewTask(
                 task_id=uuid.uuid4(),

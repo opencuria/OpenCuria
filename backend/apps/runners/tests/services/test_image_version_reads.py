@@ -5,10 +5,8 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 
-from apps.accounts.models import APIKeyPermission
 from apps.organizations.models import Membership, Organization
 from apps.runners.api.image_presenters import captured_image_to_out
 from apps.runners.models.images import (
@@ -23,8 +21,12 @@ from apps.runners.repositories.image_lines import (
 )
 from apps.runners.services.image_retention import ImageRetentionService
 from apps.runners.services.image_versions import ImageVersionService
-from apps.runners.tests.factories import api_headers as headers
-from apps.runners.tests.factories import make_line, qemu_workspace
+from apps.runners.tests.factories import (
+    api_client,
+    create_user,
+    make_line,
+    qemu_workspace,
+)
 from apps.runners.tests.support import finish_build, request_build
 
 pytestmark = pytest.mark.django_db
@@ -218,7 +220,7 @@ def test_captured_list_keeps_organization_owner_and_deletion_scope(
     visible, _ = make_line(runner, user)
     deleted, _ = make_line(runner, user)
     CapturedImage.objects.filter(pk=deleted.id).update(status="deleted")
-    other = get_user_model().objects.create_user(email="hidden-images@example.com")
+    other = create_user("hidden-images")
     make_line(runner, other)
     foreign = Organization.objects.create(name="Foreign images", slug="foreign-images")
     make_line(runner, user)
@@ -233,11 +235,11 @@ def test_captured_list_keeps_organization_owner_and_deletion_scope(
 def test_captured_list_still_requires_authorization(runner, user, failure: str) -> None:
     """The optimized service remains behind the same REST authorization gates."""
     make_line(runner, user)
-    if failure == "anonymous":
-        auth = {}
-    else:
-        permissions = [] if failure == "permission" else [APIKeyPermission.IMAGES_READ]
-        auth = headers(user, runner.organization, permissions)
+    client = (
+        Client()
+        if failure == "anonymous"
+        else api_client(user, runner.organization, permissions=[])
+    )
     Membership.objects.create(user=user, organization=runner.organization)
-    response = Client().get("/api/v1/captured-images/", **auth)
+    response = client.get("/api/v1/captured-images/")
     assert response.status_code == (401 if failure == "anonymous" else 403)

@@ -12,7 +12,10 @@ from apps.runners.models.images import (
     ImageDeletionRequest,
     ImageInstance,
 )
-from apps.runners.repositories.deletion import DeletionRepository
+from apps.runners.repositories.deletion import (
+    DeletionRepository,
+    DeletionRequestView,
+)
 from apps.runners.repositories.image_lines import (
     ImageLineRepository,
     RetentionRepository,
@@ -91,7 +94,7 @@ def test_unexpected_failure_rolls_back_the_whole_line(
     original = DeletionRepository.request
     calls = []
 
-    def request(*args, **kwargs) -> dict:
+    def request(*args, **kwargs) -> DeletionRequestView:
         assert connection.in_atomic_block
         calls.append(args[0].target_id)
         if len(calls) == 2:
@@ -136,15 +139,15 @@ def test_selection_and_retirement_follow_the_runner_lock(
         events.append("lock")
         return original_lock(runner_id)
 
-    def read(*args) -> list:
+    def read(*args) -> list[object]:
         assert connection.in_atomic_block
         events.append("read")
         return original_read(*args)
 
-    def request(*args, **kwargs) -> dict:
+    def request(*args, **kwargs) -> None:
+        # Retention ignores the request view; only the call order matters.
         assert connection.in_atomic_block
         events.append("request")
-        return {}
 
     monkeypatch.setattr(image_lines, "lock_runner", lock)
     monkeypatch.setattr(repository, method, read)

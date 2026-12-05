@@ -5,7 +5,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from django.contrib.auth import get_user_model
 
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.models import Membership
@@ -29,7 +28,7 @@ from apps.runners.services.runner_diagnostics import (
     failure_message,
     recovered_message,
 )
-from apps.runners.tests.factories import api_client, create_workspace
+from apps.runners.tests.factories import api_client, create_user, create_workspace
 
 pytestmark = pytest.mark.django_db
 
@@ -39,14 +38,14 @@ STORAGE_ACTION = "Free up storage on the runner, then try again."
 IMAGE = "The image is missing on the runner. Rebuild the image or choose another one."
 
 
-def lifecycle(runner, workspace, kind: str) -> tuple[Task, dict]:
+def lifecycle(runner, workspace, kind: str) -> tuple[Task, dict[str, object]]:
     """Allocate a delivered lifecycle operation and its exact result envelope."""
     task = TaskRepository.create(
         NewTask(
             task_id=uuid.uuid4(),
             runner=runner,
             workspace=workspace,
-            task_type=kind,
+            task_type=TaskType(kind),
             operation_payload={"workspace_id": str(workspace.id)},
         )
     )
@@ -56,7 +55,7 @@ def lifecycle(runner, workspace, kind: str) -> tuple[Task, dict]:
     )
 
 
-def runner_failure(data: dict, **fields) -> dict:
+def runner_failure(data: dict[str, object], **fields) -> dict[str, object]:
     """A sanitized runner journal failure, as published after ``finish``."""
     known = fields.get("outcome_known", True)
     return {
@@ -234,9 +233,7 @@ def test_only_the_owner_reads_the_retained_diagnostic(runner, stopped_workspace,
     Membership.objects.create(
         user=user, organization=runner.organization, role="member"
     )
-    stranger = get_user_model().objects.create_user(
-        email=f"stranger-{uuid.uuid4().hex[:6]}@example.com", password="secret"
-    )
+    stranger = create_user("stranger")
     Membership.objects.create(
         user=stranger, organization=runner.organization, role="member"
     )

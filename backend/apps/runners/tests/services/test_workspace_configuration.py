@@ -6,7 +6,6 @@ import uuid
 from typing import Any
 
 import pytest
-from django.contrib.auth import get_user_model
 
 from apps.credentials.models import (
     Credential,
@@ -36,6 +35,7 @@ from apps.runners.services.workspace_configuration import (
     WorkspaceConfigurationService,
     WorkspaceSelection,
 )
+from apps.runners.tests.factories import create_user
 from common.exceptions import ConflictError, NotFoundError
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -124,9 +124,8 @@ def test_create_commits_selections_processes_and_lifecycle_task(
     assert workspace.base_image_instance_id == image.id
     assert workspace.credentials_present is True
     assert list(workspace.credentials.all()) == [credential]
-    assert list(workspace.plugin_activations.values_list("plugin_id", flat=True)) == [
-        plugin.id
-    ]
+    activations = WorkspacePluginActivation.objects.filter(workspace=workspace)
+    assert list(activations.values_list("plugin_id", flat=True)) == [plugin.id]
     process = WorkspaceProcess.objects.get(workspace=workspace)
     assert (process.name, process.command, process.workdir) == (
         "web",
@@ -329,9 +328,7 @@ def test_update_rejects_inaccessible_or_reserved_workspace(
     org_id = runner.organization_id
     expected = NotFoundError
     if boundary == "owner":
-        workspace.created_by = get_user_model().objects.create_user(
-            email="other-config-owner@example.test"
-        )
+        workspace.created_by = create_user("other-config-owner")
         workspace.save(update_fields=["created_by"])
     elif boundary == "organization":
         org_id = uuid.uuid4()
