@@ -197,11 +197,11 @@ async def test_update_rejects_explicit_resources_below_the_guest_minimum(
 
     with pytest.raises(ConflictError) as caught:
         await lifecycle.workspace_lifecycle.update_workspace(
-            workspace.id, WorkspaceEdit(qemu_memory_mb=3072), user=user
+            workspace.id, WorkspaceEdit(resources=(None, 3072, None)), user=user
         )
     assert caught.value.code == "resources_below_guest_minimum"
     update = await lifecycle.workspace_lifecycle.update_workspace(
-        workspace.id, WorkspaceEdit(qemu_memory_mb=8192), user=user
+        workspace.id, WorkspaceEdit(resources=(None, 8192, None)), user=user
     )
     assert update.workspace.qemu_memory_mb == 8192
 

@@ -10,11 +10,10 @@ from apps.runners.services.session_state import InteractiveSessionState
 
 from .frontend_bus import FrontendBusService
 from .ownership import OwnershipService
-from .runner_transport import RunnerTransportService
 from .session_store import SessionStoreService
 
 if TYPE_CHECKING:
-    from apps.runners.services.ports import HarnessGateway
+    from apps.runners.services.ports import HarnessGateway, RunnerTransport
 
 
 @dataclass(frozen=True)
@@ -23,7 +22,8 @@ class RunnerInfra:
 
     frontend_bus: FrontendBusService
     ownership: OwnershipService
-    runner_transport: RunnerTransportService
+    #: Domain services reach runners through the transport port.
+    runner_transport: RunnerTransport
     session_store: SessionStoreService
     state: InteractiveSessionState
     harness: Callable[[], HarnessGateway]

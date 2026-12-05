@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Any, TypeAlias, TypeVar, overload
+from typing import TYPE_CHECKING, Any, TypeAlias, TypeVar
 
 import socketio
 import structlog
@@ -88,19 +88,6 @@ class RunnerTransportService:
         if sid:
             await self._server().disconnect(sid)
 
-    @overload
-    async def emit_to_runner(
-        self, runner: Runner, event: LifecycleEvent, data: LifecycleRequest
-    ) -> None: ...
-
-    @overload
-    async def emit_to_runner(
-        self,
-        runner: Runner,
-        event: protocol.BackendToRunnerEvent[P] | protocol.BackendToRunnerCall[P, Any],
-        data: P,
-    ) -> None: ...
-
     async def emit_to_runner(
         self,
         runner: Runner,
@@ -108,7 +95,11 @@ class RunnerTransportService:
         | protocol.BackendToRunnerCall[Any, Any],
         data: object,
     ) -> None:
-        """Send a catalogue event to a specific runner by its SID."""
+        """Send a catalogue event to a specific runner by its SID.
+
+        Callers reach this through the ``RunnerTransport`` port, whose
+        overloads pair every event with its payload type.
+        """
         lifecycle_type = event.removeprefix("task:")
         if lifecycle_type == "delete_image_instance":
             lifecycle_type = "delete_image"

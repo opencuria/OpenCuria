@@ -270,7 +270,7 @@ def _assert_overlaps_rejected_without_effect(service, runner, workspace) -> None
         (lifecycle.stop_workspace, (), {}),
         (lifecycle.remove_workspace, (), {}),
         (lifecycle.resume_workspace, (), {}),
-        (lifecycle.update_workspace, (WorkspaceEdit(qemu_vcpus=2),), {}),
+        (lifecycle.update_workspace, (WorkspaceEdit(resources=(2, None, None)),), {}),
         (lifecycle.update_workspace, (WorkspaceEdit(credential_ids=[]),), {}),
         (service.image_lifecycle.create_image_instance, (), {"name": "overlap"}),
     ]:

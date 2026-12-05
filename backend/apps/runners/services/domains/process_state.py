@@ -189,13 +189,8 @@ class ProcessStateService:
             exit_code=exit_code,
         )
         self.frontend_bus.push_process_status(
-            ProcessStatusUpdate(
-                workspace_id=str(workspace_id),
-                process_id=str(process_id),
-                status=ProcessStatus.EXITED,
-                exit_code=exit_code,
-                pid=stored.pid,
-                run_count=stored.run_count,
+            _exit_status(
+                workspace_id, process_id, exit_code, stored.pid, stored.run_count
             )
         )
         refreshed = await sync_to_async(self.processes.get_for_workspace)(
@@ -344,25 +339,15 @@ class ProcessStateService:
             )
             live = result.get("process") or {}
             if isinstance(live, dict) and not result.get("error"):
-                live_status = str(live.get("status") or "")
-                live_exit = live.get("exit_code")
-                if live_status == "exited" or (
-                    live_status == "unknown" and live_exit is not None
-                ):
-                    exit_code = int(live_exit) if live_exit is not None else None
+                exited, exit_code = _reported_exit(live)
+                if exited:
                     await sync_to_async(self.processes.mark_finished)(
                         process_id,
                         status=ProcessStatus.EXITED,
                         exit_code=exit_code,
                     )
                     self.frontend_bus.push_process_status(
-                        ProcessStatusUpdate(
-                            workspace_id=str(workspace_id),
-                            process_id=str(process_id),
-                            status=ProcessStatus.EXITED,
-                            exit_code=exit_code,
-                            pid=process.pid,
-                        )
+                        _exit_status(workspace_id, process_id, exit_code, process.pid)
                     )
                     refreshed = await sync_to_async(self.processes.get_for_workspace)(
                         process_id, workspace_id
@@ -556,25 +541,15 @@ class ProcessStateService:
                 # these candidates via harness:process_verify.
                 vanished.append(process)
                 continue
-            live_status = str(live.get("status") or "")
-            live_exit = live.get("exit_code")
-            if live_status == "exited" or (
-                live_status == "unknown" and live_exit is not None
-            ):
-                exit_code = int(live_exit) if live_exit is not None else None
+            exited, exit_code = _reported_exit(live)
+            if exited:
                 self.processes.mark_finished(
                     process.id,
                     status=ProcessStatus.EXITED,
                     exit_code=exit_code,
                 )
                 self.frontend_bus.push_process_status(
-                    ProcessStatusUpdate(
-                        workspace_id=str(workspace_id),
-                        process_id=str(process.id),
-                        status=ProcessStatus.EXITED,
-                        exit_code=exit_code,
-                        pid=process.pid,
-                    )
+                    _exit_status(workspace_id, process.id, exit_code, process.pid)
                 )
                 logger.info(
                     "Process %s exited on runner (exit_code=%s)",
@@ -628,3 +603,29 @@ class ProcessStateService:
         except Exception:
             logger.exception("Failed failing streams for workspace %s", workspace_id)
         return len(running)
+
+
+def _reported_exit(live: JsonObject) -> tuple[bool, int | None]:
+    """Tell whether a runner's live process record reports an exit, and its code."""
+    status = str(live.get("status") or "")
+    exit_code = live.get("exit_code")
+    exited = status == "exited" or (status == "unknown" and exit_code is not None)
+    return exited, int(exit_code) if exit_code is not None else None
+
+
+def _exit_status(
+    workspace_id: uuid.UUID | str,
+    process_id: uuid.UUID | str,
+    exit_code: int | None,
+    pid: int | None,
+    run_count: int | None = None,
+) -> ProcessStatusUpdate:
+    """Describe a process the runner reported exited, as the frontend shows it."""
+    return ProcessStatusUpdate(
+        workspace_id=str(workspace_id),
+        process_id=str(process_id),
+        status=ProcessStatus.EXITED,
+        exit_code=exit_code,
+        pid=pid,
+        run_count=run_count,
+    )

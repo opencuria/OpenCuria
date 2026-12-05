@@ -526,29 +526,28 @@ class TaskRepository:
     @staticmethod
     def complete(task: Task) -> Task:
         """Mark a task as completed."""
-        with transaction.atomic():
-            lock_runner(task.runner_id)
-            if task.workspace_id:
-                Workspace.objects.select_for_update().get(pk=task.workspace_id)
-            Task.objects.select_for_update().get(pk=task.id)
-            task.status = TaskStatus.COMPLETED
-            task.completed_at = timezone.now()
-            task.save(update_fields=["status", "completed_at"])
-            TaskRepository.release_workspace(task)
-            return task
+        return TaskRepository._finish(task, TaskStatus.COMPLETED)
 
     @staticmethod
     def fail(task: Task, error: str) -> Task:
         """Mark a task as failed with an error message."""
+        return TaskRepository._finish(task, TaskStatus.FAILED, error=error)
+
+    @staticmethod
+    def _finish(task: Task, status: TaskStatus, *, error: str | None = None) -> Task:
+        """Close a task under the runner, workspace and task locks; free its hold."""
         with transaction.atomic():
             lock_runner(task.runner_id)
             if task.workspace_id:
                 Workspace.objects.select_for_update().get(pk=task.workspace_id)
             Task.objects.select_for_update().get(pk=task.id)
-            task.status = TaskStatus.FAILED
-            task.error = error
+            task.status = status
             task.completed_at = timezone.now()
-            task.save(update_fields=["status", "error", "completed_at"])
+            fields = ["status", "completed_at"]
+            if error is not None:
+                task.error = error
+                fields.insert(1, "error")
+            task.save(update_fields=fields)
             TaskRepository.release_workspace(task)
             return task
 

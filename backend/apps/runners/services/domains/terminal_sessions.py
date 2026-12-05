@@ -11,9 +11,7 @@ from asgiref.sync import sync_to_async
 
 from apps.runners.enums import TaskType
 from apps.runners.exceptions import (
-    RunnerOfflineError,
     WorkspaceNotFoundError,
-    WorkspaceStateError,
 )
 from apps.runners.repositories.lifecycle import NewTask
 from apps.runners.services.session_state import TerminalRoute, TerminalStart
@@ -21,7 +19,6 @@ from common import realtime
 from common.generated import realtime_frontend as frontend_events
 from common.generated import realtime_runner as runner_events
 from common.utils import generate_uuid
-from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
     from apps.runners.models.runners import Runner
@@ -108,16 +105,7 @@ class TerminalSessionsService:
             raise WorkspaceNotFoundError(str(workspace_id))
 
         self.ownership.ensure_workspace_available(workspace)
-
-        if workspace.status != WorkspaceStatus.RUNNING:
-            raise WorkspaceStateError(
-                f"Workspace '{workspace_id}' is '{workspace.status}', "
-                f"must be '{WorkspaceStatus.RUNNING}' to start a terminal"
-            )
-
-        runner = workspace.runner
-        if not runner.is_online:
-            raise RunnerOfflineError(str(runner.id))
+        runner = self.ownership.running_runner(workspace, "to start a terminal")
 
         task_id = generate_uuid()
         task = await sync_to_async(self.tasks.create)(
@@ -391,19 +379,11 @@ class TerminalSessionsService:
         data: str,
     ) -> None:
         """Forward terminal input from frontend to the runner."""
-        workspace = await sync_to_async(self.workspaces.get_by_id)(
-            uuid.UUID(workspace_id)
-        )
-        if workspace is None:
+        workspace = await self.ownership.available_workspace(uuid.UUID(workspace_id))
+        if workspace is None or not workspace.runner.is_online:
             return
-
-        self.ownership.ensure_workspace_available(workspace)
-        runner = workspace.runner
-        if not runner.is_online:
-            return
-
         await self.runner_transport.emit_to_runner(
-            runner,
+            workspace.runner,
             runner_events.TERMINAL_INPUT,
             {
                 "workspace_id": workspace_id,
@@ -421,19 +401,11 @@ class TerminalSessionsService:
         rows: int,
     ) -> None:
         """Forward terminal resize from frontend to the runner."""
-        workspace = await sync_to_async(self.workspaces.get_by_id)(
-            uuid.UUID(workspace_id)
-        )
-        if workspace is None:
+        workspace = await self.ownership.available_workspace(uuid.UUID(workspace_id))
+        if workspace is None or not workspace.runner.is_online:
             return
-
-        self.ownership.ensure_workspace_available(workspace)
-        runner = workspace.runner
-        if not runner.is_online:
-            return
-
         await self.runner_transport.emit_to_runner(
-            runner,
+            workspace.runner,
             runner_events.TERMINAL_RESIZE,
             {
                 "workspace_id": workspace_id,
@@ -449,23 +421,17 @@ class TerminalSessionsService:
         terminal_id: str,
     ) -> None:
         """Forward terminal close request from frontend to the runner."""
-        workspace = await sync_to_async(self.workspaces.get_by_id)(
-            uuid.UUID(workspace_id)
-        )
+        workspace = await self.ownership.available_workspace(uuid.UUID(workspace_id))
         if workspace is None:
             return
-
-        self.ownership.ensure_workspace_available(workspace)
         route = self.state.terminals.get(terminal_id)
         if route is not None and route.workspace_id == workspace_id:
             # Stop renewing at once; the runner still confirms the close.
             self.state.terminals.pop(terminal_id, None)
-        runner = workspace.runner
-        if not runner.is_online:
+        if not workspace.runner.is_online:
             return
-
         await self.runner_transport.emit_to_runner(
-            runner,
+            workspace.runner,
             runner_events.TERMINAL_CLOSE,
             {
                 "workspace_id": workspace_id,

@@ -23,6 +23,8 @@ from apps.runners.exceptions import (
 from apps.runners.repositories.lifecycle import NewTask
 from apps.runners.services.infra.task_dispatch import WorkspaceDispatch
 from apps.runners.services.qemu_resources import (
+    NO_REQUEST,
+    ResourceRequest,
     resolve_qemu_resources,
     validate_runner_qemu_limits,
 )
@@ -91,19 +93,15 @@ class WorkspaceEdit:
     name: str | None = None
     credential_ids: list[uuid.UUID] | None = None
     plugin_ids: list[uuid.UUID] | None = None
-    qemu_vcpus: int | None = None
-    qemu_memory_mb: int | None = None
-    qemu_disk_size_gb: int | None = None
-    desktop_width: int | None = None
-    desktop_height: int | None = None
+    #: vCPUs, memory (MiB) and disk (GiB) to change.
+    resources: ResourceRequest = NO_REQUEST
+    #: Desktop framebuffer width and height to change.
+    desktop: tuple[int | None, int | None] = (None, None)
 
     @property
     def requests_resources(self) -> bool:
         """Tell whether any QEMU resource is requested."""
-        return any(
-            value is not None
-            for value in (self.qemu_vcpus, self.qemu_memory_mb, self.qemu_disk_size_gb)
-        )
+        return any(value is not None for value in self.resources)
 
 
 @dataclass(frozen=True)
@@ -129,13 +127,12 @@ def _desktop_change(
     workspace: Workspace, edit: WorkspaceEdit
 ) -> DesktopGeometry | None:
     """Validate a new desktop size; one given side keeps the other."""
-    if edit.desktop_width is None and edit.desktop_height is None:
+    width, height = edit.desktop
+    if width is None and height is None:
         return None
     return validate_desktop_geometry(
-        workspace.desktop_width if edit.desktop_width is None else edit.desktop_width,
-        workspace.desktop_height
-        if edit.desktop_height is None
-        else edit.desktop_height,
+        workspace.desktop_width if width is None else width,
+        workspace.desktop_height if height is None else height,
     )
 
 
@@ -281,7 +278,7 @@ class WorkspaceLifecycleService:
         )
         values = resolve_qemu_resources(
             runner=runner,
-            requested=(edit.qemu_vcpus, edit.qemu_memory_mb, edit.qemu_disk_size_gb),
+            requested=edit.resources,
             current=current,
             guest_os=workspace.guest_os,
         )
@@ -413,16 +410,7 @@ class WorkspaceLifecycleService:
             self.ownership.ensure_workspace_available(workspace)
 
         try:
-            if workspace.status != WorkspaceStatus.RUNNING:
-                raise WorkspaceStateError(
-                    f"Workspace '{workspace_id}' is '{workspace.status}', "
-                    f"must be '{WorkspaceStatus.RUNNING}' to stop"
-                )
-
-            runner = workspace.runner
-            if not runner.is_online:
-                raise RunnerOfflineError(str(runner.id))
-
+            runner = self.ownership.running_runner(workspace, "to stop")
             task_id = generate_uuid()
             task = await sync_to_async(self.tasks.create)(
                 NewTask(

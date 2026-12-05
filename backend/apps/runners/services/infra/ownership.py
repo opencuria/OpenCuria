@@ -57,6 +57,13 @@ class OwnershipService:
                 f"{self.operation_label(workspace.active_operation)}"
             )
 
+    async def available_workspace(self, workspace_id: uuid.UUID) -> Workspace | None:
+        """Return the workspace if it exists; raise if a lifecycle hold owns it."""
+        workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
+        if workspace is not None:
+            self.ensure_workspace_available(workspace)
+        return workspace
+
     def is_workspace_available(self, workspace_id: uuid.UUID) -> bool:
         """Return whether the workspace exists and no lifecycle hold owns it."""
         workspace = self.workspaces.get_by_id(workspace_id)
@@ -130,6 +137,22 @@ class OwnershipService:
             )
             return False
         return True
+
+    @staticmethod
+    def running_runner(workspace: Workspace, purpose: str) -> Runner:
+        """Return the online runner of a running workspace, or raise.
+
+        *purpose* completes the state error, e.g. ``"to start a terminal"``.
+        """
+        if workspace.status != WorkspaceStatus.RUNNING:
+            raise WorkspaceStateError(
+                f"Workspace '{workspace.id}' is '{workspace.status}', "
+                f"must be '{WorkspaceStatus.RUNNING}' {purpose}"
+            )
+        runner = workspace.runner
+        if not runner.is_online:
+            raise RunnerOfflineError(str(runner.id))
+        return runner
 
     def ensure_process_dispatchable(self, workspace: Workspace) -> Runner:
         """Validate that a process RPC may be dispatched (sync).

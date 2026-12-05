@@ -62,7 +62,8 @@ async def test_running_resize_restarts_and_kills_processes_off_the_event_loop(
     monkeypatch.delenv("DJANGO_ALLOW_ASYNC_UNSAFE", raising=False)
     try:
         update = await service.workspace_lifecycle.update_workspace(
-            workspace.id, WorkspaceEdit(qemu_vcpus=workspace.qemu_vcpus + 1)
+            workspace.id,
+            WorkspaceEdit(resources=(workspace.qemu_vcpus + 1, None, None)),
         )
     except SynchronousOnlyOperation:
         pytest.fail("update_workspace called the ORM from an async context")
@@ -78,9 +79,11 @@ async def test_unchanged_resources_do_not_restart(service, sio_mock, runner, wor
     update = await service.workspace_lifecycle.update_workspace(
         workspace.id,
         WorkspaceEdit(
-            qemu_vcpus=runner.qemu_default_vcpus,
-            qemu_memory_mb=runner.qemu_default_memory_mb,
-            qemu_disk_size_gb=runner.qemu_default_disk_size_gb,
+            resources=(
+                runner.qemu_default_vcpus,
+                runner.qemu_default_memory_mb,
+                runner.qemu_default_disk_size_gb,
+            )
         ),
     )
 
@@ -96,7 +99,7 @@ async def test_offline_resize_is_rejected_before_saving(service, offline_runner,
 
     with pytest.raises(RunnerOfflineError):
         await service.workspace_lifecycle.update_workspace(
-            workspace.id, WorkspaceEdit(qemu_vcpus=2)
+            workspace.id, WorkspaceEdit(resources=(2, None, None))
         )
 
     workspace.refresh_from_db()
