@@ -5,7 +5,7 @@ import { useHarnessStore } from '@/stores/harness'
 import { createHarnessSession, listHarnessParts, sendHarnessMessage } from '@/services/harness.api'
 import { messageRenderKey } from '@opencuria/chat-core/optimisticPrompts'
 import type { HarnessMessage, HarnessSession } from '@opencuria/chat-core/harness'
-import { emptyTimeline } from '@/stores/harness.fixtures'
+import { buildNewChatDraft, emptyTimeline } from '@/stores/harness.fixtures'
 import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
@@ -115,7 +115,7 @@ describe('harness store optimistic prompts', () => {
       messages: [row('u1', 'user', 'build it', 0), row('a1', 'assistant', '', 1)],
     })
 
-    const creating = store.createSession('ws-1', 'build it', 'build', 'm')
+    const creating = store.createSession(buildNewChatDraft({ prompt: 'build it', model: 'm' }))
 
     const pending = store.pendingPrompts['ws-1']!
     expect(pending.content).toBe('build it')
@@ -134,7 +134,9 @@ describe('harness store optimistic prompts', () => {
     const store = useHarnessStore()
     createMock.mockRejectedValueOnce(new Error('No provider'))
 
-    await expect(store.createSession('ws-1', 'build it', 'build', 'm')).resolves.toBeNull()
+    await expect(
+      store.createSession(buildNewChatDraft({ prompt: 'build it', model: 'm' })),
+    ).resolves.toBeNull()
 
     expect(store.pendingPrompts['ws-1']).toBeUndefined()
     expect(store.activeSessionId).toBeNull()

@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createRouter, createWebHistory } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, type PropType } from 'vue'
 
 import ChatHomeView from './ChatHomeView.vue'
 import type { Workspace } from '@opencuria/client/types/workspaces'
@@ -10,6 +11,8 @@ import { subscribeToWorkspace } from '@/services/socket'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
 import type { ComposerDraft } from '@/components/chat/composerDraft'
+import type { FileNode } from '@/types'
+import type { SelectableSkill } from '@opencuria/chat-core/plugins'
 
 const workspaceStore = {
   isWorkspaceTransitioning(id: string): boolean {
@@ -17,7 +20,7 @@ const workspaceStore = {
   },
   canUseWorkspace(id: string): boolean {
     const w = this.workspaces.find((w) => w.id === id)
-    return Boolean(w?.status === 'running' && w.runner_online && !this.isWorkspaceTransitioning(id))
+    return w?.status === 'running' && w.runner_online && !this.isWorkspaceTransitioning(id)
   },
   workspaces: [] as Workspace[],
   loaded: true,
@@ -41,7 +44,7 @@ const harnessStore = {
 }
 
 const skillStore = {
-  skills: [] as never[],
+  skills: new Array<SelectableSkill>(),
   fetchSkills: vi.fn().mockResolvedValue(undefined),
 }
 
@@ -86,7 +89,8 @@ vi.mock('@/stores/auth', () => ({
 }))
 
 const fileExplorerStore = {
-  tree: [] as never[],
+  tree: new Array<FileNode>(),
+  loadingPaths: new Set<string>(),
   fetchDirectory: vi.fn().mockResolvedValue(undefined),
   findFiles: vi.fn().mockResolvedValue([]),
   reset: vi.fn(),
@@ -122,7 +126,7 @@ vi.mock('@/services/recentModels', async () => {
 })
 
 vi.mock('@/services/socket', () => ({
-  onEvent: vi.fn(() => () => {}),
+  onEvent: vi.fn(() => vi.fn()),
   subscribeToWorkspace: vi.fn(() => vi.fn()),
 }))
 
@@ -152,6 +156,30 @@ function makeRouter() {
   })
 }
 
+/** The composer: emits drafts for the selected harness and records prefills. */
+const composerStub = defineComponent({
+  name: 'HarnessChatInput',
+  props: { selection: { type: Object as PropType<{ harnessId: string }>, required: true } },
+  emits: ['update:harnessId', 'send', 'schedule', 'prefill'],
+  methods: {
+    chooseMention: vi.fn(),
+    setPrompt(text: string, options?: { append?: boolean; skillIds?: string[] }) {
+      this.$emit('prefill', text, options)
+    },
+  },
+  template: `
+    <div data-testid="chat-home-composer">
+      <textarea data-testid="composer-textarea" />
+      <button data-testid="select-claude" @click="$emit('update:harnessId', 'claude')" />
+      <button data-testid="select-codex" @click="$emit('update:harnessId', 'codex')" />
+      <button
+        data-testid="send-composer-prompt"
+        @click="$emit('send', { prompt: 'hello', mode: 'build', model: '', skillIds: [], effort: '', harnessId: selection.harnessId })"
+      />
+    </div>
+  `,
+})
+
 async function mountHome(settle = true) {
   const router = makeRouter()
   await router.push('/')
@@ -161,31 +189,7 @@ async function mountHome(settle = true) {
       plugins: [router],
       stubs: {
         CreateWorkspaceDialog: { template: '<div />' },
-        HarnessChatInput: {
-          name: 'HarnessChatInput',
-          props: ['selection'],
-          template: `
-            <div data-testid="chat-home-composer">
-              <textarea data-testid="composer-textarea" />
-              <button data-testid="select-claude" @click="$emit('update:harnessId', 'claude')" />
-              <button data-testid="select-codex" @click="$emit('update:harnessId', 'codex')" />
-              <button
-                data-testid="send-composer-prompt"
-                @click="$emit('send', { prompt: 'hello', mode: 'build', model: '', skillIds: [], effort: '', harnessId: selection.harnessId })"
-              />
-            </div>
-          `,
-          methods: {
-            chooseMention() {},
-            setPrompt(text: string, options?: { append?: boolean; skillIds?: string[] }) {
-              ;(this as unknown as { $emit: (event: string, ...args: unknown[]) => void }).$emit(
-                'prefill',
-                text,
-                options,
-              )
-            },
-          },
-        },
+        HarnessChatInput: composerStub,
         HarnessSheetStack: {
           props: ['sheets'],
           template:
@@ -210,6 +214,23 @@ async function mountHome(settle = true) {
     await flushPromises()
   }
   return { wrapper, router }
+}
+
+const HELLO: ComposerDraft = {
+  prompt: 'hello',
+  mode: 'build',
+  model: '',
+  skillIds: [],
+  effort: '',
+  harnessId: 'native',
+}
+
+/** Send `draft` from the composer as the user would. */
+function sendDraft(
+  wrapper: Awaited<ReturnType<typeof mountHome>>['wrapper'],
+  draft: ComposerDraft,
+) {
+  wrapper.findComponent({ name: 'HarnessChatInput' }).vm.$emit('send', draft)
 }
 
 describe('ChatHomeView', () => {
@@ -261,15 +282,15 @@ describe('ChatHomeView', () => {
       await wrapper.get('[data-testid="send-composer-prompt"]').trigger('click')
       await flushPromises()
 
-      expect(harnessStore.createSession).toHaveBeenCalledWith(
-        'ws-1',
-        'hello',
-        'build',
-        '',
-        [],
-        '',
+      expect(harnessStore.createSession).toHaveBeenCalledWith({
+        workspaceId: 'ws-1',
+        prompt: 'hello',
+        mode: 'build',
+        model: '',
+        skillIds: [],
+        reasoningEffort: '',
         harnessId,
-      )
+      })
       expect(pushSpy).toHaveBeenCalledWith({
         name: 'workspace-detail',
         params: { id: 'ws-1' },
@@ -284,17 +305,7 @@ describe('ChatHomeView', () => {
     const pushSpy = vi.spyOn(router, 'push')
     harnessStore.createSession.mockResolvedValue(null)
 
-    const vm = wrapper.vm as unknown as {
-      handleSend: (draft: ComposerDraft) => Promise<void>
-    }
-    await vm.handleSend({
-      prompt: 'hello',
-      mode: 'build',
-      model: '',
-      skillIds: ['skill-1'],
-      effort: '',
-      harnessId: 'native',
-    })
+    sendDraft(wrapper, { ...HELLO, skillIds: ['skill-1'] })
     await flushPromises()
 
     expect(pushSpy).not.toHaveBeenCalled()
@@ -311,18 +322,24 @@ describe('ChatHomeView', () => {
     const { wrapper, router } = await mountHome()
     router.beforeEach((to) => to.name !== 'workspace-detail')
     harnessStore.createSession.mockResolvedValue({ id: 'session-1' })
+    const pushSpy = vi.spyOn(router, 'push')
 
-    const vm = wrapper.vm as unknown as {
-      handleSend: (
-        prompt: string,
-        mode: 'build',
-        model: string,
-        skillIds: string[],
-        effort: string,
-      ) => Promise<void>
-    }
-    await vm.handleSend('hello', 'build', '', [], '')
+    sendDraft(wrapper, HELLO)
+    // The navigation starts once the exit animation had its time.
+    await vi.waitFor(() => {
+      expect(pushSpy).toHaveBeenCalled()
+    })
     await flushPromises()
+
+    expect(harnessStore.createSession).toHaveBeenCalledWith({
+      workspaceId: 'ws-1',
+      prompt: 'hello',
+      mode: 'build',
+      model: '',
+      skillIds: [],
+      reasoningEffort: '',
+      harnessId: 'native',
+    })
 
     expect(router.currentRoute.value.name).toBe('home')
     expect(isComposerTransitionPending()).toBe(false)

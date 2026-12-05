@@ -253,16 +253,7 @@ function armComposerMorph(): void {
 async function submitDraft(draft: ComposerDraft, sessionId: string | null): Promise<boolean> {
   const { prompt, mode, model, skillIds, effort } = draft
   if (!sessionId) {
-    const session = await harness.createSession(
-      props.workspaceId,
-      prompt,
-      mode,
-      model,
-      skillIds,
-      effort,
-      draft.harnessId,
-    )
-    return session !== null
+    return (await harness.createSession(newChatDraft(props.workspaceId, draft))) !== null
   }
   const options = { mode, model, skillIds, reasoningEffort: effort }
   if (activeSession.value?.status === 'busy') {

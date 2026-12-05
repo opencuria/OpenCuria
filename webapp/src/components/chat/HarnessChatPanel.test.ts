@@ -224,15 +224,15 @@ describe('HarnessChatPanel', () => {
     })
     await flushPromises()
 
-    expect(create).toHaveBeenCalledWith(
-      'ws-1',
-      'prompt',
-      'plan',
-      'opus',
-      ['skill-1'],
-      'low',
-      'claude',
-    )
+    expect(create).toHaveBeenCalledWith({
+      workspaceId: 'ws-1',
+      prompt: 'prompt',
+      mode: 'plan',
+      model: 'opus',
+      skillIds: ['skill-1'],
+      reasoningEffort: 'low',
+      harnessId: 'claude',
+    })
   })
 
   it('hydrates a Claude session fetched on load before native composer defaults can replace it', async () => {

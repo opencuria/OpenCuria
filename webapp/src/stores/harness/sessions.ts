@@ -1,7 +1,6 @@
 /** User actions on harness sessions: selection, turns, edits and gate answers. */
 
 import type {
-  HarnessId,
   HarnessPermissionResponse,
   HarnessSession,
   HarnessSessionMode,
@@ -33,6 +32,7 @@ import { useAuthStore } from '../auth'
 import { useHarnessConversationStore } from '../harnessConversations'
 import { useNotificationStore } from '../notifications'
 import { useWorkspaceStore } from '../workspaces'
+import type { NewChatDraft } from '../scheduledChat'
 import type { HarnessActions, HarnessState, SendOptions } from './state'
 import { harnessMessageIn } from '@opencuria/chat-core/harness'
 
@@ -216,15 +216,8 @@ export function createSessions(state: HarnessState, harness: HarnessActions) {
     return Boolean(session && useWorkspaceStore().isWorkspaceTransitioning(session.workspace_id))
   }
 
-  async function createSession(
-    workspaceId: string,
-    prompt: string,
-    mode: HarnessSessionMode,
-    model: string,
-    skillIds: string[] = [],
-    reasoningEffort = '',
-    harnessId: HarnessId = 'native',
-  ): Promise<HarnessSession | null> {
+  async function createSession(draft: NewChatDraft): Promise<HarnessSession | null> {
+    const { workspaceId, prompt, mode, model, skillIds, reasoningEffort, harnessId } = draft
     if (useWorkspaceStore().isWorkspaceTransitioning(workspaceId)) return null
     const notifications = useNotificationStore()
     // The new chat shows its prompt while the server creates it.

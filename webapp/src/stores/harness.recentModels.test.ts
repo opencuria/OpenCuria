@@ -10,6 +10,7 @@ import { useHarnessStore } from '@/stores/harness'
 import { createHarnessSession, saveRecentModel } from '@/services/harness.api'
 import type { HarnessSession } from '@opencuria/chat-core/harness'
 import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
+import { buildNewChatDraft } from '@/stores/harness.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -71,7 +72,9 @@ describe('harness store recent-models save-on-send', () => {
   it('records usage after createSession succeeds', async () => {
     createMock.mockResolvedValue(makeSession())
     const store = useHarnessStore()
-    const session = await store.createSession('ws-1', 'hello', 'build', 'acme/think', [], 'high')
+    const session = await store.createSession(
+      buildNewChatDraft({ model: 'acme/think', reasoningEffort: 'high' }),
+    )
     expect(session?.id).toBe('session-1')
     expect(saveMock).toHaveBeenCalledWith('acme/think', 'high', undefined, {
       harness_id: 'native',
@@ -88,7 +91,7 @@ describe('harness store recent-models save-on-send', () => {
       }),
     )
     const store = useHarnessStore()
-    await store.createSession('ws-1', 'hello', 'build', '', [], '', 'codex')
+    await store.createSession(buildNewChatDraft({ harnessId: 'codex' }))
     expect(saveMock).toHaveBeenCalledWith('chatgpt/gpt-6.1-sol', 'high', undefined, {
       harness_id: 'codex',
       mode: 'build',
@@ -99,13 +102,7 @@ describe('harness store recent-models save-on-send', () => {
     createMock.mockResolvedValue(makeSession({ harness_id: 'claude', model: 'sonnet' }))
     const store = useHarnessStore()
     const session = await store.createSession(
-      'ws-1',
-      'hello',
-      'build',
-      'sonnet',
-      [],
-      'high',
-      'claude',
+      buildNewChatDraft({ model: 'sonnet', reasoningEffort: 'high', harnessId: 'claude' }),
     )
     expect(session?.harness_id).toBe('claude')
     expect(createMock).toHaveBeenCalledWith('ws-1', {
@@ -126,7 +123,7 @@ describe('harness store recent-models save-on-send', () => {
   it('records nothing when createSession fails', async () => {
     createMock.mockRejectedValue(new Error('down'))
     const store = useHarnessStore()
-    const session = await store.createSession('ws-1', 'hello', 'build', 'acme/think')
+    const session = await store.createSession(buildNewChatDraft({ model: 'acme/think' }))
     expect(session).toBeNull()
     expect(saveMock).not.toHaveBeenCalled()
   })

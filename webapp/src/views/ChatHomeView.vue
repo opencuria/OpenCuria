@@ -30,7 +30,7 @@ import { useChatDropZone, useMentionMirror } from '@/composables/composer/useCom
 import { scheduleNewChat } from '@/stores/scheduledChat'
 import type { MentionCandidate } from '@opencuria/chat-core/harnessMentions'
 import type { HarnessId, HarnessSessionMode } from '@opencuria/chat-core/harness'
-import type { WorkspaceStatus } from '@opencuria/client/types/workspaces'
+import type { Workspace, WorkspaceStatus } from '@opencuria/client/types/workspaces'
 import { useAuthStore } from '@/stores/auth'
 import { useFileExplorerStore } from '@/stores/fileExplorer'
 import { useHarnessStore } from '@/stores/harness'
@@ -103,7 +103,7 @@ function setupHomeFileSearch(workspaceId: string | null): void {
   releaseHomeWorkspace = subscribeToWorkspace(workspaceId)
   // The split side-panel (when open) and composer share the root listing.
   // Avoid overlapping socket requests while retaining an initial root load.
-  if (!fileExplorer.loadingPaths?.has('/workspace')) {
+  if (!fileExplorer.loadingPaths.has('/workspace')) {
     void fileExplorer.fetchDirectory(workspaceId, '/workspace')
   }
 }
@@ -220,65 +220,74 @@ function handleCreatedWorkspace(id: string | null): void {
   })
 }
 
+/** Where the prompt text sits now: the chat's first bubble flies up from here. */
+function composerPromptRect(): DOMRect | undefined {
+  return composerWrapRef.value
+    ?.querySelector('[data-testid="composer-textarea"]')
+    ?.getBoundingClientRect()
+}
+
+/**
+ * Hand the composer rect to the chat view so it can FLIP-morph the composer
+ * from this centered position to the bottom of the chat, then let the exit
+ * animation finish before unmounting (the network wait usually covers it).
+ */
+async function handOffComposer(
+  promptRect: DOMRect | undefined,
+  sendStartedAt: number,
+): Promise<void> {
+  const card =
+    composerWrapRef.value?.querySelector('[data-testid="composer-card"]') ?? composerWrapRef.value
+  const rect = card?.getBoundingClientRect()
+  if (rect) armComposerTransition(rect)
+  armPromptTransition(promptRect)
+  const remaining = HOME_EXIT_MS - (performance.now() - sendStartedAt)
+  if (remaining > 0) {
+    await new Promise((resolve) => setTimeout(resolve, remaining))
+  }
+}
+
+/** Open the new chat; an aborted navigation drops the composer handoff. */
+async function openChat(workspace: Workspace, sessionId: string): Promise<void> {
+  // Seed the detail view so it renders immediately (no loading spinner);
+  // the polling refresh merges fresh fields into it.
+  workspaceStore.activeWorkspace = workspace
+  const failure = await router.push({
+    name: 'workspace-detail',
+    params: { id: workspace.id },
+    query: { session: sessionId },
+  })
+  if (failure) {
+    // An aborted or cancelled navigation never mounts the chat: drop the
+    // handoff so a later chat does not morph from this stale rect.
+    clearComposerTransition()
+    leaving.value = false
+  }
+}
+
+/** The composer already cleared itself; give the draft back. */
+function giveDraftBack(draft: ComposerDraft): void {
+  homeChatInputRef.value?.setPrompt(draft.prompt, { append: true, skillIds: draft.skillIds })
+}
+
 async function handleSend(draft: ComposerDraft): Promise<void> {
-  const { prompt, mode, model, skillIds, effort, harnessId } = draft
   const workspace = readyWorkspace.value
   if (!workspace || sending.value) return
   sending.value = true
   const animate = !prefersReducedMotion()
   const sendStartedAt = performance.now()
-  // Where the text sits now: the chat's first bubble flies up from here.
-  const promptRect = composerWrapRef.value
-    ?.querySelector('[data-testid="composer-textarea"]')
-    ?.getBoundingClientRect()
+  const promptRect = composerPromptRect()
   if (animate) leaving.value = true
   try {
-    const session = await harnessStore.createSession(
-      workspace.id,
-      prompt,
-      mode,
-      model,
-      skillIds,
-      effort,
-      harnessId,
-    )
+    const session = await harnessStore.createSession(newChatDraft(workspace.id, draft))
     const sessionId = session?.id ?? harnessStore.activeSessionId
     if (!sessionId) {
       leaving.value = false
-      // The composer already cleared itself; give the draft back.
-      homeChatInputRef.value?.setPrompt(prompt, { append: true, skillIds })
+      giveDraftBack(draft)
       return
     }
-    if (animate) {
-      // Hand the composer rect to the chat view so it can FLIP-morph the
-      // composer from this centered position to the bottom of the chat.
-      const card =
-        composerWrapRef.value?.querySelector('[data-testid="composer-card"]') ??
-        composerWrapRef.value
-      const rect = card?.getBoundingClientRect()
-      if (rect) armComposerTransition(rect)
-      armPromptTransition(promptRect)
-      // Let the exit animation finish before unmounting (the network wait
-      // usually covers it already).
-      const remaining = HOME_EXIT_MS - (performance.now() - sendStartedAt)
-      if (remaining > 0) {
-        await new Promise((resolve) => setTimeout(resolve, remaining))
-      }
-    }
-    // Seed the detail view so it renders immediately (no loading spinner);
-    // the polling refresh merges fresh fields into it.
-    workspaceStore.activeWorkspace = workspace
-    const failure = await router.push({
-      name: 'workspace-detail',
-      params: { id: workspace.id },
-      query: { session: sessionId },
-    })
-    if (failure) {
-      // An aborted or cancelled navigation never mounts the chat: drop the
-      // handoff so a later chat does not morph from this stale rect.
-      clearComposerTransition()
-      leaving.value = false
-    }
+    if (animate) await handOffComposer(promptRect, sendStartedAt)
+    await openChat(workspace, sessionId)
   } finally {
     sending.value = false
   }
@@ -291,10 +300,7 @@ async function handleSchedule(draft: ComposerDraft, at: Date): Promise<void> {
   sending.value = true
   try {
     const scheduled = await scheduleNewChat(newChatDraft(workspace.id, draft), at)
-    // The composer already cleared itself; give the draft back.
-    if (!scheduled) {
-      homeChatInputRef.value?.setPrompt(draft.prompt, { append: true, skillIds: draft.skillIds })
-    }
+    if (!scheduled) giveDraftBack(draft)
   } finally {
     sending.value = false
   }
