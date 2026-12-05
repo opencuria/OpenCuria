@@ -78,7 +78,7 @@ def test_start_retry_is_admitted_again(runner, admin, member, licenses):
     )
     result = _retry(runner, start)
 
-    assert Task.objects.filter(pk=result["operation_id"]).exists()
+    assert Task.objects.filter(pk=result.operation_id).exists()
     assert WindowsWorkspaceLicense.objects.get(workspace=workspace).kind == "device_key"
 
 

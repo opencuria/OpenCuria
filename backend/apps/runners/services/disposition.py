@@ -18,6 +18,11 @@ from apps.runners.repositories.disposition import (
     DispositionState,
 )
 from apps.runners.repositories.lifecycle import OperationRepository
+from apps.runners.schemas.runners import (
+    OperationReconciledOut,
+    OperationReleasedOut,
+    OperationRetriedOut,
+)
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.generated import realtime_frontend as frontend_events
 from common.generated import realtime_runner as runner_events
@@ -95,28 +100,6 @@ class OperationInspection(OperationSummary):
     evidence: Evidence
     permitted_actions: list[OperationAction]
     review_message: str
-
-
-class ReconciledOperation(TypedDict):
-    """The operation took the journal's exact terminal outcome."""
-
-    operation_id: str
-    reconciled: Literal[True]
-
-
-class RetriedOperation(TypedDict):
-    """A new attempt of the operation was queued."""
-
-    operation_id: str
-    previous_operation_id: str
-
-
-class ReleasedOperation(TypedDict):
-    """The operation was released; its resources were kept."""
-
-    operation_id: str
-    released: Literal[True]
-    resources_preserved: Literal[True]
 
 
 @dataclass(frozen=True)
@@ -341,7 +324,7 @@ def _recovered_credentials_present(
 
 def dispose(
     state: DispositionState, evidence: Evidence, action: str
-) -> RetriedOperation | ReleasedOperation:
+) -> OperationRetriedOut | OperationReleasedOut:
     """Revalidate a preauthorized disposition and apply it atomically."""
     _require_fresh_proof(state, evidence, action)
     with DispositionRepository.locked(state) as repository:
@@ -378,11 +361,11 @@ def dispose(
             if current.task_type == "resume_workspace":
                 WindowsLicenseAdmission().admit(repository.workspace())
             new_id = repository.create_retry(current.retry_count + 1)
-            return RetriedOperation(
+            return OperationRetriedOut(
                 operation_id=str(new_id),
                 previous_operation_id=str(current.operation_id),
             )
-        return ReleasedOperation(
+        return OperationReleasedOut(
             operation_id=str(current.operation_id),
             released=True,
             resources_preserved=True,
@@ -583,7 +566,7 @@ class DispositionService:
         organization_id: uuid.UUID,
         operation_id: uuid.UUID,
         action: str,
-    ) -> ReconciledOperation | RetriedOperation | ReleasedOperation:
+    ) -> OperationReconciledOut | OperationRetriedOut | OperationReleasedOut:
         """Explicit reconciliation/retry/acknowledgment; never rerun create/build."""
         row = await sync_to_async(DispositionService.authorized)(
             user,
@@ -655,7 +638,7 @@ _ACTION_MESSAGES: dict[OperationAction, str] = {
 
 async def _reconcile(
     services: DispositionServices, row: DispositionState, evidence: Evidence
-) -> ReconciledOperation:
+) -> OperationReconciledOut:
     """Apply the exact terminal journal outcome an operator chose to reconcile."""
     if (
         evidence.get("status") != "terminal"
@@ -672,4 +655,4 @@ async def _reconcile(
     )
     if not accepted:
         raise ConflictError("Journal result could not resolve this operation")
-    return ReconciledOperation(operation_id=str(row.operation_id), reconciled=True)
+    return OperationReconciledOut(operation_id=str(row.operation_id), reconciled=True)

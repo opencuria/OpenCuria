@@ -19,6 +19,11 @@ from apps.runners.repositories.lifecycle import (
     OperationRepository,
     TaskRepository,
 )
+from apps.runners.schemas.runners import (
+    OperationReconciledOut,
+    OperationReleasedOut,
+    OperationRetriedOut,
+)
 from apps.runners.services.disposition import DispositionService, dispose
 from common.exceptions import AuthenticationError, ConflictError
 
@@ -98,13 +103,12 @@ def test_retry_allocation_failure_rolls_back_disposition(
     row = _operation(runner, workspace)
     prior_status = row.task.status
     prior_phase = row.phase
-    with patch.object(TaskRepository, "create", side_effect=RuntimeError("allocation")):
-        with pytest.raises(RuntimeError, match="allocation"):
-            dispose(
-                DispositionRepository.get(runner.organization_id, row.task_id),
-                _evidence(row),
-                "retry",
-            )
+    state = DispositionRepository.get(runner.organization_id, row.task_id)
+    with (
+        patch.object(TaskRepository, "create", side_effect=RuntimeError("allocation")),
+        pytest.raises(RuntimeError, match="allocation"),
+    ):
+        dispose(state, _evidence(row), "retry")
     row.refresh_from_db()
     row.task.refresh_from_db()
     workspace.refresh_from_db()
@@ -126,8 +130,9 @@ async def test_retry_workflow_keeps_rpc_and_response_contract(
     result = await DispositionService().act(
         transport, user, runner.organization_id, row.task_id, "retry"
     )
-    assert result["previous_operation_id"] == str(row.task_id)
-    assert result["operation_id"] != str(row.task_id)
+    assert isinstance(result, OperationRetriedOut)
+    assert result.previous_operation_id == str(row.task_id)
+    assert result.operation_id != str(row.task_id)
     transport.runner_transport.call_runner.assert_awaited_once_with(
         runner,
         "operation:inspect",
@@ -177,7 +182,7 @@ async def test_reconcile_passes_the_exact_runner_outcome(
     ) as apply:
         assert await DispositionService().act(
             transport, user, runner.organization_id, row.task_id, "reconcile"
-        ) == {"operation_id": str(row.task_id), "reconciled": True}
+        ) == OperationReconciledOut(operation_id=str(row.task_id), reconciled=True)
     apply.assert_called_once_with(transport, str(runner.id), "workspace:error", outcome)
 
 
@@ -195,11 +200,9 @@ async def test_acknowledge_seals_unrecorded_identity_before_release(
     ]
     assert await DispositionService().act(
         transport, user, runner.organization_id, row.task_id, "acknowledge_interrupted"
-    ) == {
-        "operation_id": str(row.task_id),
-        "released": True,
-        "resources_preserved": True,
-    }
+    ) == OperationReleasedOut(
+        operation_id=str(row.task_id), released=True, resources_preserved=True
+    )
     assert [
         call.args[1] for call in transport.runner_transport.call_runner.await_args_list
     ] == [

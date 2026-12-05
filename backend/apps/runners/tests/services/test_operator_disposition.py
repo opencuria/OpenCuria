@@ -12,6 +12,7 @@ from apps.runners.repositories.lifecycle import (
     OperationRepository,
     TaskRepository,
 )
+from apps.runners.schemas.runners import OperationReleasedOut
 from apps.runners.services.disposition import DispositionService, dispose
 from common.exceptions import ConflictError
 
@@ -53,7 +54,8 @@ def test_acknowledge_preserves_failed_create_disk_and_releases_fence(runner, wor
         "acknowledge_interrupted",
     )
     workspace.refresh_from_db()
-    assert result["resources_preserved"]
+    assert isinstance(result, OperationReleasedOut)
+    assert result.resources_preserved
     assert workspace.current_task_id is None
     assert workspace.status == "failed"
     assert workspace.base_image_instance_id == prior_pin
@@ -83,8 +85,8 @@ def test_retry_new_identity_bounded_and_no_create_retry(runner, workspace):
         evidence,
         "retry",
     )
-    assert result["operation_id"] != str(task.id)
-    next_task = TaskRepository.get_by_id(result["operation_id"])
+    assert result.operation_id != str(task.id)
+    next_task = TaskRepository.get_by_id(result.operation_id)
     assert next_task.lifecyclecommand.payload["task_id"] == str(next_task.id)
     assert next_task.lifecyclecommand.payload["_retry_count"] == 1
 
@@ -193,11 +195,13 @@ def test_unrecorded_interrupted_allocation_release_requires_current_scan(
             {**evidence, "quiescent": False},
             "acknowledge_interrupted",
         )
-    assert dispose(
+    released = dispose(
         DispositionRepository.get(runner.organization_id, row.task_id),
         evidence,
         "acknowledge_interrupted",
-    )["released"]
+    )
+    assert isinstance(released, OperationReleasedOut)
+    assert released.released
     workspace.refresh_from_db()
     assert workspace.status == "failed"
     assert workspace.current_task_id is None
