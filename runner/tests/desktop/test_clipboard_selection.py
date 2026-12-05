@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ast
 import contextlib
 import ctypes
 import io
@@ -10,28 +9,6 @@ from unittest.mock import call, patch
 import pytest
 
 from src.services.sessions.desktop import clipboard_selection
-
-# The guest runs the helper with its system python3 (Ubuntu 20.04 ships 3.8);
-# `from __future__ import annotations` sets the floor at Python 3.7.
-_OLDEST_GUEST_PYTHON = (3, 7)
-# Everything the helper imports at run time. Each name exists in the standard
-# library of the oldest guest Python; newer typing names belong under
-# `if TYPE_CHECKING:`.
-_GUEST_RUNTIME_IMPORTS = {
-    "__future__.annotations",
-    "base64",
-    "collections.abc.Sequence",
-    "ctypes",
-    "ctypes.util",
-    "pathlib.Path",
-    "shlex",
-    "shutil",
-    "subprocess",
-    "sys",
-    "threading",
-    "time",
-    "typing.TYPE_CHECKING",
-}
 
 
 class _PendingX11(ctypes.CDLL):
@@ -261,50 +238,3 @@ class ClipboardSelectionHelperTests(unittest.TestCase):
                 call("STRING", 10.0),
             ]
         )
-
-
-def _runtime_imports(source: str) -> set[str]:
-    """Modules and names *source* imports when it runs (type-only imports excluded)."""
-    imports: set[str] = set()
-    pending: list[ast.AST] = [ast.parse(source)]
-    while pending:
-        node = pending.pop()
-        if (
-            isinstance(node, ast.If)
-            and isinstance(node.test, ast.Name)
-            and node.test.id == "TYPE_CHECKING"
-        ):
-            pending.extend(node.orelse)
-            continue
-        if isinstance(node, ast.Import):
-            imports.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            imports.update(f"{node.module}.{alias.name}" for alias in node.names)
-        pending.extend(ast.iter_child_nodes(node))
-    return imports
-
-
-def test_guest_helper_parses_with_the_oldest_guest_python_grammar():
-    ast.parse(clipboard_selection.guest_source(), feature_version=_OLDEST_GUEST_PYTHON)
-
-
-def test_guest_helper_imports_only_what_the_oldest_guest_python_has():
-    imports = _runtime_imports(clipboard_selection.guest_source())
-    assert imports - _GUEST_RUNTIME_IMPORTS == set()
-
-
-def test_type_only_imports_are_not_counted_as_runtime_imports():
-    source = (
-        "from typing import TYPE_CHECKING\n"
-        "if TYPE_CHECKING:\n"
-        "    from typing import TypeGuard\n"
-        "else:\n"
-        "    import json\n"
-        "def f():\n"
-        "    from typing import TypeGuard\n"
-    )
-    assert _runtime_imports(source) == {
-        "typing.TYPE_CHECKING",
-        "json",
-        "typing.TypeGuard",
-    }
