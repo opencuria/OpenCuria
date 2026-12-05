@@ -2,14 +2,22 @@
 
 import asyncio
 import uuid
-from typing import Any
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
 from src.operations.commands import CommandResult
+from src.runtime.json_values import JsonObject
 from src.services.operation_journal import Journal
-from tests.support.interface import make_executor
+from tests.support.interface import Socket, make_executor
+
+
+def _quiescent_observer() -> SimpleNamespace:
+    """An observer whose complete runtime inventory shows nothing running."""
+    return SimpleNamespace(
+        inventory_for_runner=AsyncMock(return_value={"complete": True, "runtimes": []})
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -64,17 +72,6 @@ def test_terminal_replay_ack_retains_tombstone(tmp_path):
 
 @pytest.mark.asyncio
 async def test_duplicate_and_outage_dont_abort_work(tmp_path):
-    class Socket:
-        def __init__(self):
-            self.handlers = {"/": {}}
-            self.emit = AsyncMock(side_effect=ConnectionError("offline"))
-
-        def on(self, event, handler):
-            self.handlers["/"][event] = handler
-
-    from src.operations.executor import COMMANDS
-
-    sio = Socket()
     entered = asyncio.Event()
     release = asyncio.Event()
     calls = []
@@ -87,7 +84,8 @@ async def test_duplicate_and_outage_dont_abort_work(tmp_path):
             "workspace:created", {"task_id": "task", "workspace_id": "workspace"}
         )
 
-    sio.handlers["/"].update(dict.fromkeys(COMMANDS, handler))
+    sio = Socket(handler)
+    sio.emit = AsyncMock(side_effect=ConnectionError("offline"))
     executor = make_executor(sio, Journal(str(tmp_path)))
     wrapped = sio.handlers["/"]["task:create_workspace"]
     first = asyncio.create_task(wrapped(command()))
@@ -136,17 +134,6 @@ def test_checkpoint_survives_restart_only_exact_incarnation(tmp_path):
 
 @pytest.mark.asyncio
 async def test_inspect_running_and_interrupted_are_distinct(tmp_path):
-    from src.operations.executor import COMMANDS
-
-    class Socket:
-        def __init__(self):
-            self.handlers = {"/": {}}
-            self.emit = AsyncMock()
-
-        def on(self, event, handler):
-            self.handlers["/"][event] = handler
-
-    sio = Socket()
     gate = asyncio.Event()
     entered = asyncio.Event()
 
@@ -155,7 +142,7 @@ async def test_inspect_running_and_interrupted_are_distinct(tmp_path):
         await gate.wait()
         return CommandResult("workspace:error", {"error": "SECRET", "task_id": "task"})
 
-    sio.handlers["/"].update(dict.fromkeys(COMMANDS, handler))
+    sio = Socket(handler)
     executor = make_executor(sio, Journal(str(tmp_path)))
     work = asyncio.create_task(sio.handlers["/"]["task:stop_workspace"](command()))
     await asyncio.wait_for(entered.wait(), 2)
@@ -185,28 +172,9 @@ async def test_inspect_running_and_interrupted_are_distinct(tmp_path):
 async def test_unrecorded_identity_can_inspect_fresh_quiescence_without_execution(
     tmp_path,
 ):
-    from src.operations.executor import COMMANDS
-
-    class Socket:
-        def __init__(self):
-            self.handlers = {"/": {}}
-            self.emit = AsyncMock()
-
-        def on(self, event, handler):
-            self.handlers["/"][event] = handler
-
-    sio = Socket()
     handler = AsyncMock()
-    sio.handlers["/"].update(dict.fromkeys(COMMANDS, handler))
-    observer = type(
-        "Observer",
-        (),
-        {
-            "inventory_for_runner": AsyncMock(
-                return_value={"complete": True, "runtimes": []}
-            )
-        },
-    )()
+    sio = Socket(handler)
+    observer = _quiescent_observer()
     executor = make_executor(sio, Journal(str(tmp_path)), observer=observer)
     result = await executor.inspect(command())
     assert result["status"] == "unknown"
@@ -221,26 +189,15 @@ async def test_unrecorded_identity_can_inspect_fresh_quiescence_without_executio
 async def test_safe_transient_start_retry_is_bounded_and_terminal_only_after_finish(
     tmp_path, monkeypatch
 ):
-    from src.operations.executor import COMMANDS
+    calls: list[JsonObject] = []
 
-    class Socket:
-        def __init__(self):
-            self.handlers = {"/": {}}
-            self.emit = AsyncMock()
-
-        def on(self, event, handler):
-            self.handlers["/"][event] = handler
-
-    sio = Socket()
-    calls = []
-
-    async def handler(data):
+    async def handler(data: JsonObject) -> CommandResult:
         calls.append(data)
         result = CommandResult("workspace:error", {"error": "transient secret"})
         assert not executor.journal.pending()  # effect not finished yet
         return result
 
-    sio.handlers["/"].update(dict.fromkeys(COMMANDS, handler))
+    sio = Socket(handler)
     observer = type(
         "Observer",
         (),
@@ -266,24 +223,13 @@ async def test_safe_transient_start_retry_is_bounded_and_terminal_only_after_fin
 async def test_finished_capture_enospc_with_exact_scrub_checkpoint_stays_known(
     tmp_path,
 ):
-    from src.operations.executor import COMMANDS
-
-    class Socket:
-        def __init__(self):
-            self.handlers = {"/": {}}
-            self.emit = AsyncMock()
-
-        def on(self, event, handler):
-            self.handlers["/"][event] = handler
-
-    sio = Socket()
 
     async def handler(data):
         return CommandResult(
             "image_instance:failed", {"error": "No space left on device /secret"}
         )
 
-    sio.handlers["/"].update(dict.fromkeys(COMMANDS, handler))
+    sio = Socket(handler)
     incarnation = {"resource_id": "same-disk"}
     observer = type(
         "Observer",
@@ -309,28 +255,9 @@ async def test_finished_capture_enospc_with_exact_scrub_checkpoint_stays_known(
 
 @pytest.mark.asyncio
 async def test_sealed_unrecorded_identity_cannot_execute_delayed_recipe(tmp_path):
-    from src.operations.executor import COMMANDS
-
-    class Socket:
-        def __init__(self):
-            self.handlers = {"/": {}}
-            self.emit = AsyncMock()
-
-        def on(self, event, handler):
-            self.handlers["/"][event] = handler
-
-    sio = Socket()
     handler = AsyncMock()
-    sio.handlers["/"].update(dict.fromkeys(COMMANDS, handler))
-    observer = type(
-        "Observer",
-        (),
-        {
-            "inventory_for_runner": AsyncMock(
-                return_value={"complete": True, "runtimes": []}
-            )
-        },
-    )()
+    sio = Socket(handler)
+    observer = _quiescent_observer()
     executor = make_executor(sio, Journal(str(tmp_path)), observer=observer)
     sealed = await executor.seal(command())
     assert sealed["status"] == "terminal"
@@ -343,23 +270,11 @@ async def test_sealed_unrecorded_identity_cannot_execute_delayed_recipe(tmp_path
 
 @pytest.mark.asyncio
 async def test_effect_then_generic_exception_is_unknown(tmp_path):
-    from src.operations.executor import COMMANDS
-
-    class Socket:
-        def __init__(self):
-            self.handlers: dict[str, dict[str, Any]] = {
-                "/": dict.fromkeys(COMMANDS, handler)
-            }
-            self.emit = AsyncMock()
-
-        def on(self, event, handler):
-            self.handlers["/"][event] = handler
-
     async def handler(data):
         (tmp_path / "effect").write_text("effect already happened")
         raise RuntimeError("after effect")
 
-    socket = Socket()
+    socket = Socket(handler)
     executor = make_executor(socket, Journal(str(tmp_path / "journal")))
     await socket.handlers["/"]["task:create_workspace"](command())
     event, result = executor.journal.pending()[0]
@@ -402,17 +317,6 @@ async def test_resume_result_checkpoint_matches_terminal_envelope(
     tmp_path, credentials_present
 ):
     """Persist the same acknowledged presence for replay and incarnation proof."""
-    from src.operations.executor import COMMANDS
-
-    class Socket:
-        def __init__(self):
-            self.handlers = {"/": {}}
-            self.emit = AsyncMock()
-
-        def on(self, event, handler):
-            self.handlers["/"][event] = handler
-
-    sio = Socket()
 
     async def handler(data):
         return CommandResult(
@@ -424,7 +328,7 @@ async def test_resume_result_checkpoint_matches_terminal_envelope(
             },
         )
 
-    sio.handlers["/"].update(dict.fromkeys(COMMANDS, handler))
+    sio = Socket(handler)
     incarnation = {"resource_id": "disk"}
     observer = type(
         "Observer",
