@@ -7,20 +7,20 @@ They never connect to the runner's desktop display or monkeypatch clipboard code
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import ctypes.util
 import importlib.util
 import json
 import os
-import random
-import select
+import secrets
 import shutil
-import subprocess
 import sys
-import threading
-import time
-import unittest
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
+
+import pytest
 
 _HELPER = (
     Path(__file__).parents[2] / "src/services/sessions/desktop/clipboard_selection.py"
@@ -87,273 +87,297 @@ root.mainloop()
 """
 
 
-class LiveClipboardSelectionTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        required = ("Xvnc", "xclip", "xdotool", "xdpyinfo")
-        missing = [name for name in required if shutil.which(name) is None]
-        if missing:
-            raise unittest.SkipTest(
-                "missing live X11 integration tools: " + ", ".join(missing)
-            )
-        if importlib.util.find_spec("tkinter") is None:
-            raise unittest.SkipTest("Python tkinter is unavailable")
-        if not ctypes.util.find_library("Xfixes"):
-            raise unittest.SkipTest("libXfixes is unavailable")
+_REQUIRED = ("Xvnc", "xclip", "xdotool", "xdpyinfo")
+_MISSING = [name for name in _REQUIRED if shutil.which(name) is None]
 
-        # Xvnc's -displayfd mode chooses display :0 when it is open, while it
-        # daemonizes by default. Pick a random high display and pass both ports
-        # explicitly, so its long-running process stays owned by this fixture.
-        display_number = str(random.randrange(100, 20_000))
-        cls._xserver = subprocess.Popen(
-            [
-                shutil.which("Xvnc") or "Xvnc",
-                ":" + display_number,
-                "-geometry",
-                "800x600",
-                "-depth",
-                "24",
-                "-SecurityTypes",
-                "None",
-                "-localhost",
-                "-interface",
-                "127.0.0.1",
-                "-rfbport",
-                str(20_000 + int(display_number)),
-                "-noWebsocket",
-                "-nolisten",
-                "tcp",
-                "-quiet",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        cls.addClassCleanup(cls._stop_process, cls._xserver)
+pytestmark = [
+    pytest.mark.skipif(
+        bool(_MISSING),
+        reason="missing live X11 integration tools: " + ", ".join(_MISSING),
+    ),
+    pytest.mark.skipif(
+        importlib.util.find_spec("tkinter") is None,
+        reason="Python tkinter is unavailable",
+    ),
+    pytest.mark.skipif(
+        not ctypes.util.find_library("Xfixes"), reason="libXfixes is unavailable"
+    ),
+]
 
-        cls._env = os.environ.copy()
-        cls._env["DISPLAY"] = ":" + display_number
-        deadline = time.monotonic() + 8
-        while time.monotonic() < deadline:
-            if cls._xserver.poll() is not None:
-                raise RuntimeError("isolated Xvnc exited during startup")
-            if (
-                subprocess.run(
-                    ["xdpyinfo"],
-                    env=cls._env,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    check=False,
-                    timeout=1,
-                ).returncode
-                == 0
-            ):
-                break
-            threading.Event().wait(0.05)
-        else:
-            raise RuntimeError("isolated Xvnc did not accept X11 clients")
 
-        cls._tk = subprocess.Popen(
-            [sys.executable, "-u", "-c", _TK_SERVER],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            env=cls._env,
-            bufsize=1,
-        )
-        cls.addClassCleanup(cls._stop_process, cls._tk)
-        assert cls._tk.stdout is not None
-        ready, _, _ = select.select([cls._tk.stdout], [], [], 8)
-        if not ready or cls._tk.stdout.readline().strip() != "READY":
-            raise RuntimeError("Tk clipboard test window did not start")
+@dataclass(frozen=True)
+class _Run:
+    """Exit status and raw output of one finished X11 client."""
 
-    @staticmethod
-    def _stop_process(process: subprocess.Popen[object] | None) -> None:
-        if process is None or process.poll() is not None:
-            return
-        process.terminate()
-        try:
-            process.wait(timeout=3)
-        except subprocess.TimeoutExpired:
+    returncode: int
+    stdout: bytes
+    stderr: bytes
+
+
+async def _run(argv: list[str], env: dict[str, str], timeout: float) -> _Run:
+    """Run an X11 client to completion (argv list, no shell), keeping raw bytes."""
+    process = await asyncio.create_subprocess_exec(
+        *argv,
+        env=env,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout)
+    finally:
+        if process.returncode is None:
             process.kill()
-            process.wait(timeout=3)
+            await process.wait()
+    assert process.returncode is not None
+    return _Run(process.returncode, stdout, stderr)
 
-    def _set_tk_text(self, value: str, *, selected: bool) -> None:
-        assert self._tk.stdin is not None
-        assert self._tk.stdout is not None
-        self._tk.stdin.write(
-            json.dumps({"text": value, "selected": selected}, ensure_ascii=False) + "\n"
-        )
-        self._tk.stdin.flush()
-        ready, _, _ = select.select([self._tk.stdout], [], [], 3)
-        assert ready, "Tk did not acknowledge the text/selection update"
-        assert self._tk.stdout.readline().strip() == "ACK"
 
-    def _run_helper(self, key: str = "ctrl") -> subprocess.CompletedProcess[bytes]:
-        return subprocess.run(
-            [sys.executable, str(_HELPER), key],
-            env=self._env,
-            capture_output=True,
-            check=False,
-            timeout=4,
-        )
+async def _until(probe: Callable[[], Awaitable[bool]], timeout: float) -> bool:
+    """Whether *probe* succeeds within *timeout* seconds (polled every 20 ms)."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not await probe():
+        if loop.time() > deadline:
+            return False
+        await asyncio.sleep(0.02)
+    return True
 
-    def _clipboard_owner(self) -> int:
-        result = subprocess.run(
-            [sys.executable, "-c", _X11_OWNER],
-            env=self._env,
-            capture_output=True,
-            check=True,
-            timeout=2,
-        )
+
+async def _stop(process: asyncio.subprocess.Process) -> None:
+    """Terminate a long-running X11 helper and reap it."""
+    if process.returncode is not None:
+        return
+    process.terminate()
+    try:
+        await asyncio.wait_for(process.wait(), 3)
+    except asyncio.TimeoutError:
+        process.kill()
+        await process.wait()
+
+
+@dataclass
+class LiveDisplay:
+    """An isolated Xvnc display with a Tk text window driven over its stdio."""
+
+    env: dict[str, str]
+    tk: asyncio.subprocess.Process
+    owners: list[asyncio.subprocess.Process]
+
+    async def set_tk_text(self, value: str, *, selected: bool) -> None:
+        assert self.tk.stdin is not None
+        assert self.tk.stdout is not None
+        command = json.dumps({"text": value, "selected": selected}, ensure_ascii=False)
+        self.tk.stdin.write((command + "\n").encode("utf-8"))
+        await self.tk.stdin.drain()
+        line = await asyncio.wait_for(self.tk.stdout.readline(), 3)
+        assert line.strip() == b"ACK", "Tk did not acknowledge the text update"
+
+    async def run_helper(self, key: str = "ctrl") -> _Run:
+        return await _run([sys.executable, str(_HELPER), key], self.env, 4)
+
+    async def clipboard_owner(self) -> int:
+        result = await _run([sys.executable, "-c", _X11_OWNER], self.env, 2)
+        assert result.returncode == 0, result.stderr
         return int(result.stdout)
 
-    def _set_clipboard_text(self, value: str) -> None:
-        process = subprocess.Popen(
-            ["xclip", "-quiet", "-selection", "clipboard", "-in", "-loops", "0"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=self._env,
-        )
-        self.addCleanup(self._stop_process, process)
-        assert process.stdin is not None
-        process.stdin.write(value.encode("utf-8"))
-        process.stdin.close()
-        # Wait until xclip has become the actual CLIPBOARD owner.
-        deadline = time.monotonic() + 2
-        while time.monotonic() < deadline:
-            result = subprocess.run(
-                ["xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING"],
-                env=self._env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                check=False,
-                timeout=1,
-            )
-            if result.returncode == 0 and result.stdout == value.encode("utf-8"):
-                return
-            threading.Event().wait(0.02)
-        self._stop_process(process)
-        self.fail("xclip did not publish the test clipboard text")
-
-    def _read_clipboard(self, target: str = "UTF8_STRING") -> bytes:
-        result = subprocess.run(
-            ["xclip", "-selection", "clipboard", "-out", "-target", target],
-            env=self._env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            check=False,
-            timeout=2,
-        )
+    async def read_clipboard(self, target: str = "UTF8_STRING") -> bytes:
+        argv = ["xclip", "-selection", "clipboard", "-out", "-target", target]
+        result = await _run(argv, self.env, 2)
         assert result.returncode == 0, "could not read the X11 clipboard"
         return result.stdout
 
-    def test_repeated_and_changed_selection_returns_fresh_tk_copy(self) -> None:
-        same_text = "identical selection — 日本語 🧪"
-        self._set_tk_text(same_text, selected=True)
-
-        first = self._run_helper()
-        assert first.returncode == 0, first.stderr.decode("utf-8", "replace")
-        assert first.stdout == same_text.encode("utf-8")
-
-        # A second copy must be observed even though bytes have not changed.
-        second = self._run_helper()
-        assert second.returncode == 0, second.stderr.decode("utf-8", "replace")
-        assert second.stdout == same_text.encode("utf-8")
-
-        new_text = "fresh selection changed between copies — 🛰"
-        self._set_tk_text(new_text, selected=True)
-        third = self._run_helper()
-        assert third.returncode == 0, third.stderr.decode("utf-8", "replace")
-        assert third.stdout == new_text.encode("utf-8")
-
-    def test_no_selection_fails_without_returning_or_replacing_existing_text(
-        self,
-    ) -> None:
-        old_text = "preserve existing plain clipboard text"
-        self._set_clipboard_text(old_text)
-        self._set_tk_text("there is no selected range", selected=False)
-
-        result = self._run_helper()
-        assert result.returncode != 0
-        assert result.stdout == b""
-        assert result.stderr == b"clipboard selection failed\n"
-        assert self._read_clipboard() == old_text.encode("utf-8")
-
-    def _set_image_clipboard(self) -> subprocess.Popen[bytes]:
-        process = subprocess.Popen(
-            [
-                "xclip",
-                "-quiet",
-                "-selection",
-                "clipboard",
-                "-in",
-                "-target",
-                "image/png",
-                "-loops",
-                "0",
-            ],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=self._env,
+    async def own_clipboard(
+        self, data: bytes, target: str, published: Callable[[_Run], bool]
+    ) -> asyncio.subprocess.Process:
+        """Make an xclip process the CLIPBOARD owner of *data* as *target*."""
+        argv = ["xclip", "-quiet", "-selection", "clipboard", "-in"]
+        if target != "UTF8_STRING":
+            argv += ["-target", target]
+        owner = await asyncio.create_subprocess_exec(
+            *argv,
+            "-loops",
+            "0",
+            env=self.env,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
         )
-        assert process.stdin is not None
-        process.stdin.write(_PNG)
-        process.stdin.close()
-        deadline = time.monotonic() + 2
-        while time.monotonic() < deadline:
-            targets = subprocess.run(
-                ["xclip", "-selection", "clipboard", "-out", "-target", "TARGETS"],
-                env=self._env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                check=False,
-                timeout=1,
-            )
-            if targets.returncode == 0 and b"image/png" in targets.stdout:
-                return process
-            threading.Event().wait(0.02)
-        self._stop_process(process)
-        self.fail("xclip did not publish the image-only test clipboard")
-        return None
+        self.owners.append(owner)
+        assert owner.stdin is not None
+        owner.stdin.write(data)
+        await owner.stdin.drain()
+        owner.stdin.close()
+        probe_target = "TARGETS" if target != "UTF8_STRING" else target
+        probe = ["xclip", "-selection", "clipboard", "-out", "-target", probe_target]
 
-    def test_image_only_clipboard_is_replaced_only_after_fresh_tk_selection(
-        self,
-    ) -> None:
-        image_owner = self._set_image_clipboard()
-        try:
-            fresh_text = "selected after an image clipboard — 🌈"
-            self._set_tk_text(fresh_text, selected=True)
-            result = self._run_helper()
-            assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
-            assert result.stdout == fresh_text.encode("utf-8")
-            assert self._read_clipboard() == fresh_text.encode("utf-8")
-        finally:
-            self._stop_process(image_owner)
+        async def ready() -> bool:
+            return published(await _run(probe, self.env, 1))
 
-    def test_no_selection_preserves_image_only_clipboard_and_owner(self) -> None:
-        image_owner = self._set_image_clipboard()
-        try:
-            original_owner = self._clipboard_owner()
-            self._set_tk_text("there is no selected range", selected=False)
+        if not await _until(ready, 2):
+            await _stop(owner)
+            pytest.fail(f"xclip did not publish the {target} test clipboard")
+        return owner
 
-            result = self._run_helper()
-            assert result.returncode != 0
-            assert result.stdout == b""
-            assert result.stderr == b"clipboard selection failed\n"
-            assert self._clipboard_owner() == original_owner
-            assert self._read_clipboard("image/png") == _PNG
-        finally:
-            self._stop_process(image_owner)
+    async def set_clipboard_text(self, value: str) -> None:
+        encoded = value.encode("utf-8")
+        await self.own_clipboard(
+            encoded,
+            "UTF8_STRING",
+            lambda result: result.returncode == 0 and result.stdout == encoded,
+        )
 
-    def test_large_multiline_unicode_selection_is_copied_without_loss(self) -> None:
-        line = "Selection — 日本語 Ελληνικά café\n"
-        selected = line * 1_000
-        assert len(selected.encode("utf-8")) > 20000
-        self._set_tk_text(selected, selected=True)
+    async def set_image_clipboard(self) -> asyncio.subprocess.Process:
+        return await self.own_clipboard(
+            _PNG,
+            "image/png",
+            lambda result: result.returncode == 0 and b"image/png" in result.stdout,
+        )
 
-        result = self._run_helper()
-        assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
-        assert result.stdout == selected.encode("utf-8")
+
+async def _start_xvnc(env: dict[str, str]) -> asyncio.subprocess.Process:
+    """Start Xvnc on a random high display and wait until it accepts clients.
+
+    Xvnc's -displayfd mode chooses display :0 when it is open, while it
+    daemonizes by default. A random high display with both ports explicit
+    keeps its long-running process owned by this fixture.
+    """
+    number = 100 + secrets.randbelow(19_900)
+    env["DISPLAY"] = f":{number}"
+    server = await asyncio.create_subprocess_exec(
+        shutil.which("Xvnc") or "Xvnc",
+        f":{number}",
+        "-geometry",
+        "800x600",
+        "-depth",
+        "24",
+        "-SecurityTypes",
+        "None",
+        "-localhost",
+        "-interface",
+        "127.0.0.1",
+        "-rfbport",
+        str(20_000 + number),
+        "-noWebsocket",
+        "-nolisten",
+        "tcp",
+        "-quiet",
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+
+    async def accepting() -> bool:
+        if server.returncode is not None:
+            raise RuntimeError("isolated Xvnc exited during startup")
+        return (await _run(["xdpyinfo"], env, 1)).returncode == 0
+
+    if not await _until(accepting, 8):
+        await _stop(server)
+        raise RuntimeError("isolated Xvnc did not accept X11 clients")
+    return server
+
+
+@pytest.fixture
+async def display() -> AsyncIterator[LiveDisplay]:
+    """An isolated Xvnc server and Tk text window, both stopped afterwards."""
+    env = os.environ.copy()
+    server = await _start_xvnc(env)
+    live: LiveDisplay | None = None
+    try:
+        tk = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-u",
+            "-c",
+            _TK_SERVER,
+            env=env,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        live = LiveDisplay(env, tk, [])
+        assert tk.stdout is not None
+        ready = await asyncio.wait_for(tk.stdout.readline(), 8)
+        if ready.strip() != b"READY":
+            raise RuntimeError("Tk clipboard test window did not start")
+        yield live
+    finally:
+        if live is not None:
+            for process in [*live.owners, live.tk]:
+                await _stop(process)
+        await _stop(server)
+
+
+async def test_repeated_and_changed_selection_returns_fresh_tk_copy(
+    display: LiveDisplay,
+) -> None:
+    same_text = "identical selection — 日本語 🧪"
+    await display.set_tk_text(same_text, selected=True)
+
+    first = await display.run_helper()
+    assert first.returncode == 0, first.stderr.decode("utf-8", "replace")
+    assert first.stdout == same_text.encode("utf-8")
+
+    # A second copy must be observed even though bytes have not changed.
+    second = await display.run_helper()
+    assert second.returncode == 0, second.stderr.decode("utf-8", "replace")
+    assert second.stdout == same_text.encode("utf-8")
+
+    new_text = "fresh selection changed between copies — 🛰"
+    await display.set_tk_text(new_text, selected=True)
+    third = await display.run_helper()
+    assert third.returncode == 0, third.stderr.decode("utf-8", "replace")
+    assert third.stdout == new_text.encode("utf-8")
+
+
+async def test_no_selection_fails_without_returning_or_replacing_existing_text(
+    display: LiveDisplay,
+) -> None:
+    old_text = "preserve existing plain clipboard text"
+    await display.set_clipboard_text(old_text)
+    await display.set_tk_text("there is no selected range", selected=False)
+
+    result = await display.run_helper()
+    assert result.returncode != 0
+    assert result.stdout == b""
+    assert result.stderr == b"clipboard selection failed\n"
+    assert await display.read_clipboard() == old_text.encode("utf-8")
+
+
+async def test_image_only_clipboard_is_replaced_only_after_fresh_tk_selection(
+    display: LiveDisplay,
+) -> None:
+    await display.set_image_clipboard()
+    fresh_text = "selected after an image clipboard — 🌈"
+    await display.set_tk_text(fresh_text, selected=True)
+    result = await display.run_helper()
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+    assert result.stdout == fresh_text.encode("utf-8")
+    assert await display.read_clipboard() == fresh_text.encode("utf-8")
+
+
+async def test_no_selection_preserves_image_only_clipboard_and_owner(
+    display: LiveDisplay,
+) -> None:
+    await display.set_image_clipboard()
+    original_owner = await display.clipboard_owner()
+    await display.set_tk_text("there is no selected range", selected=False)
+
+    result = await display.run_helper()
+    assert result.returncode != 0
+    assert result.stdout == b""
+    assert result.stderr == b"clipboard selection failed\n"
+    assert await display.clipboard_owner() == original_owner
+    assert await display.read_clipboard("image/png") == _PNG
+
+
+async def test_large_multiline_unicode_selection_is_copied_without_loss(
+    display: LiveDisplay,
+) -> None:
+    line = "Selection — 日本語 Ελληνικά café\n"
+    selected = line * 1_000
+    assert len(selected.encode("utf-8")) > 20000
+    await display.set_tk_text(selected, selected=True)
+
+    result = await display.run_helper()
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+    assert result.stdout == selected.encode("utf-8")
