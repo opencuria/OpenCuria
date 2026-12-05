@@ -115,7 +115,7 @@ async def test_tool_completed_event_persists_attachments_in_meta(
     session = await acreate_session(harness_workspace)
     assistant = HarnessMessageRepository.create(session_id=session.id, role="assistant")
     big = "A" * 100
-    await service._on_runner_event(
+    await service.on_runner_event(
         session,
         assistant,
         {
@@ -127,7 +127,7 @@ async def test_tool_completed_event_persists_attachments_in_meta(
             "arguments": "{}",
         },
     )
-    await service._on_runner_event(
+    await service.on_runner_event(
         session,
         assistant,
         {
@@ -186,12 +186,12 @@ async def test_tool_media_write_failure_never_persists_bytes(
         session_id=session.id, role="assistant", content=""
     )
     attach_run_context(service, session, assistant)
-    await service._on_runner_event(
+    await service.on_runner_event(
         session,
         assistant,
         {"type": "tool_queued", "step": 1, "call_id": "call-img", "tool": "read"},
     )
-    await service._on_runner_event(
+    await service.on_runner_event(
         session,
         assistant,
         {
@@ -235,7 +235,7 @@ async def test_large_tool_payloads_are_not_emitted(
     secret = "WRITE-CONTENT-SHOULD-STAY-SERVER-SIDE"
     arguments = json.dumps({"path": "/workspace/large.py", "content": secret * 4000})
     attachment_data = "A" * 160_000
-    await service._on_runner_event(
+    await service.on_runner_event(
         session,
         assistant,
         {
@@ -247,7 +247,7 @@ async def test_large_tool_payloads_are_not_emitted(
             "arguments": arguments,
         },
     )
-    await service._on_runner_event(
+    await service.on_runner_event(
         session,
         assistant,
         {
@@ -260,7 +260,7 @@ async def test_large_tool_payloads_are_not_emitted(
         },
     )
     output = "TOOL-OUTPUT-SECRET-" * 12_000
-    await service._on_runner_event(
+    await service.on_runner_event(
         session,
         assistant,
         {
@@ -321,7 +321,7 @@ async def test_tool_error_socket_payload_is_bounded_and_sanitized(
     )
     attach_run_context(service, session, assistant)
     error = "ERROR-SECRET-" + "x" * 20_000
-    await service._on_runner_event(
+    await service.on_runner_event(
         session,
         assistant,
         {
@@ -333,7 +333,7 @@ async def test_tool_error_socket_payload_is_bounded_and_sanitized(
             "arguments": "{}",
         },
     )
-    await service._on_runner_event(
+    await service.on_runner_event(
         session,
         assistant,
         {
@@ -369,23 +369,21 @@ async def test_text_part_is_per_step_so_final_answer_stays_after_tools(
         session_id=session.id, role="assistant", content=""
     )
     attach_run_context(service, session, assistant)
-    await service._on_runner_event(
-        session, assistant, {"type": "step_start", "step": 1}
-    )
-    await service._on_runner_event(
+    await service.on_runner_event(session, assistant, {"type": "step_start", "step": 1})
+    await service.on_runner_event(
         session,
         assistant,
         {"type": "part_updated", "delta": {"text": "I'll look"}, "step": 1},
     )
     first_id = service.run_registry.get_context(str(session.id)).get("text_part_id")
     assert first_id
-    await service._on_runner_event(
+    await service.on_runner_event(
         session,
         assistant,
         {"type": "step_finish", "step": 1, "tokens": {}, "cost": 0.0},
     )
     assert service.run_registry.get_context(str(session.id)).get("text_part_id") is None
-    await service._on_runner_event(
+    await service.on_runner_event(
         session,
         assistant,
         {
@@ -397,10 +395,8 @@ async def test_text_part_is_per_step_so_final_answer_stays_after_tools(
             "arguments": "{}",
         },
     )
-    await service._on_runner_event(
-        session, assistant, {"type": "step_start", "step": 2}
-    )
-    await service._on_runner_event(
+    await service.on_runner_event(session, assistant, {"type": "step_start", "step": 2})
+    await service.on_runner_event(
         session,
         assistant,
         {"type": "part_updated", "delta": {"text": "Done"}, "step": 2},
@@ -462,12 +458,12 @@ async def test_text_tool_text_observed_order_and_live_ids(harness_workspace) -> 
     )
     attach_run_context(service, session, assistant)
 
-    await service._on_runner_event(
+    await service.on_runner_event(
         session,
         assistant,
         {"type": "part_updated", "delta": {"text": "before "}, "step": 1},
     )
-    await service._on_runner_event(
+    await service.on_runner_event(
         session,
         assistant,
         {
@@ -479,7 +475,7 @@ async def test_text_tool_text_observed_order_and_live_ids(harness_workspace) -> 
             "arguments": "{}",
         },
     )
-    await service._on_runner_event(
+    await service.on_runner_event(
         session,
         assistant,
         {
@@ -491,7 +487,7 @@ async def test_text_tool_text_observed_order_and_live_ids(harness_workspace) -> 
             "arguments": "{}",
         },
     )
-    await service._on_runner_event(
+    await service.on_runner_event(
         session,
         assistant,
         {
@@ -502,7 +498,7 @@ async def test_text_tool_text_observed_order_and_live_ids(harness_workspace) -> 
             "output": "contents",
         },
     )
-    await service._on_runner_event(
+    await service.on_runner_event(
         session,
         assistant,
         {"type": "part_updated", "delta": {"text": "after"}, "step": 1},
@@ -614,10 +610,10 @@ async def test_emit_frontend_adds_cached_part_position(harness_workspace) -> Non
     service.run_registry.attach_context(str(session.id), {})
     payload = {"session_id": str(session.id), "part_id": str(part.id)}
 
-    await service._emit_frontend(FRONTEND_EVENT_PART, dict(payload), "ws")
+    await service.emit_frontend(FRONTEND_EVENT_PART, dict(payload), "ws")
     HarnessPart.objects.filter(id=part.id).delete()
-    await service._emit_frontend(FRONTEND_EVENT_PART, dict(payload), "ws")
-    await service._emit_frontend(
+    await service.emit_frontend(FRONTEND_EVENT_PART, dict(payload), "ws")
+    await service.emit_frontend(
         FRONTEND_EVENT_PART,
         {"session_id": str(session.id), "part_id": str(uuid.uuid4())},
         "ws",

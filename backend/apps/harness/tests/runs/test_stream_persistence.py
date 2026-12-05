@@ -68,7 +68,7 @@ async def test_stream_is_committed_before_emit_and_preserves_kind_boundaries(
 
     service._emit = emit
     for delta in ({"text": "one"}, {"reasoning": "think\n"}, {"text": "two"}):
-        await service._on_runner_event(
+        await service.on_runner_event(
             session, message, {"type": "part_updated", "delta": delta, "step": 3}
         )
     assert observed == [
@@ -108,7 +108,7 @@ def test_text_stream_failure_rolls_back_both_writes(
     service._emit = emit
     with connection.execute_wrapper(fail_write):
         with pytest.raises(RuntimeError, match="synthetic write failure"):
-            async_to_sync(service._on_runner_event)(
+            async_to_sync(service.on_runner_event)(
                 session, message, {"type": "part_updated", "delta": {"text": "lost"}}
             )
     assert message.content == "existing "
@@ -138,7 +138,7 @@ async def test_cancel_during_text_write_keeps_part_and_message_consistent(
     service._emit = emit
     monkeypatch.setattr(HarnessMessage, "save", paused_save)
     task = asyncio.create_task(
-        service._on_runner_event(
+        service.on_runner_event(
             session, message, {"type": "part_updated", "delta": {"text": "tail"}}
         )
     )
@@ -168,7 +168,7 @@ async def test_concurrent_text_events_remain_ordered(harness_workspace: Any) -> 
     deltas = [f"{index}," for index in range(30)]
     await asyncio.gather(
         *[
-            service._on_runner_event(
+            service.on_runner_event(
                 session, message, {"type": "part_updated", "delta": {"text": delta}}
             )
             for delta in deltas

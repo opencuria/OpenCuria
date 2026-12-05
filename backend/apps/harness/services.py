@@ -107,7 +107,7 @@ class HarnessService:
         self.workspace_admission = workspace_admission or WorkspaceAdmissionService()
         self.plugin_runtime = plugin_runtime or WorkspacePluginRuntimeService()
         self._emit = emit
-        self.conversation_events = ConversationEvents(emit=self._emit_frontend)
+        self.conversation_events = ConversationEvents(emit=self.emit_frontend)
         self.conversations = ConversationService(
             sessions=self.sessions,
             messages=self.messages,
@@ -126,7 +126,7 @@ class HarnessService:
             sessions=self.sessions,
             workspace_admission=self.workspace_admission,
             permissions=self.permissions,
-            emit=self._emit_frontend,
+            emit=self.emit_frontend,
             is_running=self.is_running,
         )
         self.scheduled_messages = ScheduledMessageService(
@@ -137,34 +137,34 @@ class HarnessService:
             messages=self.messages,
             parts=self.parts,
             run_context=lambda session_id: self.run_registry.get_context(session_id),
-            emit=self._emit_frontend,
+            emit=self.emit_frontend,
             media=ToolMediaStore(accessor_factory),
         )
-        self._runner_factory = runner_factory
-        self._provider_factory = provider_factory
-        self._accessor_factory = accessor_factory
+        self.runner_factory = runner_factory
+        self.provider_factory = provider_factory
+        self.accessor_factory = accessor_factory
         from apps.harness.runs.state import RunRegistry
 
         self.run_registry = RunRegistry()
         from apps.harness.runs.background_tasks import BackgroundTaskSupervisor
 
-        self._background = BackgroundTaskSupervisor()
-        self._process_cleanup = process_cleanup
+        self.background = BackgroundTaskSupervisor()
+        self.process_cleanup = process_cleanup
         self._engine_registry = engine_registry
         self._engine_connections = engine_connections
         self._run_service = run_service
         self._provider_turns = None
-        self._provider_turn_roots: dict[str, dict[str, Any]] = {}
+        self.provider_turn_roots: dict[str, dict[str, Any]] = {}
         self.metadata = SessionMetadataService(
             sessions=self.sessions,
             messages=self.messages,
             provider_factory=provider_factory,
-            emit=self._emit_frontend,
+            emit=self.emit_frontend,
             conversations_changed=self.conversation_events.emit,
         )
         self.collaborators = HarnessCollaborators(self)
 
-    def _engine_registry_for_run(self) -> Any:
+    def engine_registry_for_run(self) -> Any:
         """Return the configured factory or the default native/Claude adapter."""
         if self._engine_registry is None:
             from apps.harness.engines.service_runtime import default_engine_registry
@@ -179,14 +179,14 @@ class HarnessService:
             self._engine_connections = EngineConnectionService()
         return self._engine_connections
 
-    def _run_service_for_engine(self) -> Any:
+    def run_service_for_engine(self) -> Any:
         if self._run_service is None:
             from apps.harness.engines.runs import HarnessRunService
 
             self._run_service = HarnessRunService()
         return self._run_service
 
-    def _resolve_engine_auth(
+    def resolve_engine_auth(
         self,
         organization_id: uuid.UUID,
         user_id: int,
@@ -198,7 +198,7 @@ class HarnessService:
         )
 
     @property
-    def _provider_turn_service(self):
+    def provider_turn_service(self):
         """Lazily construct and cache the per-answer domain service."""
         if self._provider_turns is None:
             from apps.harness.provider_turns.service import ProviderTurnService
@@ -206,23 +206,21 @@ class HarnessService:
             self._provider_turns = ProviderTurnService()
         return self._provider_turns
 
-    def _provider_turn_context(self, session: HarnessSession) -> dict[str, Any]:
+    def provider_turn_context(self, session: HarnessSession) -> dict[str, Any]:
         """Return the run's provider-turn context (accounts, turn id)."""
         return self.collaborators.provider_turns().context(session)
 
-    async def _register_provider_use(
+    async def register_provider_use(
         self, turn_id: uuid.UUID | str | None, account_id: uuid.UUID | str | None
     ) -> None:
         """Record that the turn used *account_id* (revocation monitoring)."""
         await self.collaborators.provider_turns().register_use(turn_id, account_id)
 
-    async def _finish_provider_hold(
-        self, turn_id: uuid.UUID | str, holder: str
-    ) -> None:
+    async def finish_provider_hold(self, turn_id: uuid.UUID | str, holder: str) -> None:
         """Release a follower's hold on the provider turn."""
         await self.collaborators.provider_turns().finish_hold(turn_id, holder)
 
-    def _watch_provider_followup(
+    def watch_provider_followup(
         self, context: dict[str, Any], task: asyncio.Task, holder: str
     ) -> None:
         """Cancel the follower task when its provider turn is revoked."""
@@ -238,13 +236,13 @@ class HarnessService:
         """Delete a session only after external process ownership is settled."""
         await self.collaborators.session_lifecycle().delete(session_id)
 
-    async def _ensure_external_attempt_reconciled(
+    async def ensure_external_attempt_reconciled(
         self, session: HarnessSession, *, force: bool = False
     ) -> bool:
         """Reject mutations that could erase a durable external process owner."""
         if (getattr(session, "harness_id", "native") or "native") == "native":
             return True
-        run_service = self._run_service_for_engine()
+        run_service = self.run_service_for_engine()
         attempt = await sync_to_async(
             run_service.repository.get_open_for_session, thread_sensitive=True
         )(session.id)
@@ -252,9 +250,9 @@ class HarnessService:
             return True
         accessor = None
         if attempt.lease_id is not None:
-            if self._accessor_factory is None:
+            if self.accessor_factory is None:
                 raise ConflictError("Previous engine process cleanup is pending")
-            accessor = self._accessor_factory(str(session.workspace_id))
+            accessor = self.accessor_factory(str(session.workspace_id))
             if asyncio.iscoroutine(accessor):
                 accessor = await accessor
         if force or attempt.status == HarnessRunStatus.CLOSING:
@@ -296,7 +294,7 @@ class HarnessService:
             session,
             user_id=options.get("user_id"),
             account_ids=options.get("account_ids"),
-            check_native_provider=self._provider_factory is None,
+            check_native_provider=self.provider_factory is None,
         )
 
     # -- run orchestration --------------------------------------------------
@@ -326,7 +324,7 @@ class HarnessService:
         **options: Unpack[StartRunOptions],
     ) -> HarnessMessage:
         """Admit and start a run of *session* with *prompt*."""
-        if self._background.closing:
+        if self.background.closing:
             raise ConflictError("Agent execution worker is stopping")
         return await self.collaborators.admission().start(session, prompt, **options)
 
@@ -348,16 +346,16 @@ class HarnessService:
         """
         self.reconcile_recovered_run(session.id, assistant.id)
         if session.status == "idle" and not self.is_running(session.id):
-            await self._emit_frontend(
+            await self.emit_frontend(
                 FRONTEND_EVENT_STATUS,
-                self._session_status_payload(session, "idle", assistant=assistant),
+                self.session_status_payload(session, "idle", assistant=assistant),
                 str(session.workspace_id),
             )
         await self.conversation_events.emit(session.workspace_id)
 
     async def shutdown_runs(self) -> None:
         """Close worker admission and settle owned runs without user-stop intent."""
-        await self._background.shutdown(self._shutdown_owned_work)
+        await self.background.shutdown(self._shutdown_owned_work)
 
     async def _shutdown_owned_work(self) -> None:
         """Stop provider producers, join executions, then release their holders."""
@@ -395,7 +393,7 @@ class HarnessService:
         await self.collaborators.steering().discard(session)
         engine_id = getattr(session, "harness_id", "native") or "native"
         if engine_id != "native" and not self.is_running(session.id):
-            await self._ensure_external_attempt_reconciled(session, force=True)
+            await self.ensure_external_attempt_reconciled(session, force=True)
             session = await sync_to_async(self.conversations.get_session)(session.id)
         if session.parent_id is not None:
             child_context = self.run_registry.get_context(str(session.id))
@@ -430,7 +428,7 @@ class HarnessService:
         """Remove a queued steer the run has not consumed yet."""
         return await self.collaborators.steering().withdraw(session, steer_id)
 
-    def _drop_run_tracking(self, key: str) -> None:
+    def drop_run_tracking(self, key: str) -> None:
         """Release local tracking of a settled run."""
         self.collaborators.cancellation().drop_run_tracking(key)
 
@@ -452,15 +450,15 @@ class HarnessService:
 
     # -- internals ----------------------------------------------------------
 
-    def _spawn_background(self, coro: Awaitable[None]) -> asyncio.Task[None]:
+    def spawn_background(self, coro: Awaitable[None]) -> asyncio.Task[None]:
         """Start *coro* as supervised work detached from the request context."""
-        return self._background.spawn(coro)
+        return self.background.spawn(coro)
 
-    def _on_run_task_done(self, task: asyncio.Task[None], key: str) -> None:
+    def on_run_task_done(self, task: asyncio.Task[None], key: str) -> None:
         """Settle tracking when a run task ends (done callback)."""
         self.collaborators.cancellation().on_run_task_done(task, key)
 
-    async def _execute_run(
+    async def execute_run(
         self,
         *,
         session: HarnessSession,
@@ -482,7 +480,7 @@ class HarnessService:
             max_depth=max_depth,
         )
 
-    async def _execute_external_run(
+    async def execute_external_run(
         self,
         *,
         engine_id: str,
@@ -510,11 +508,11 @@ class HarnessService:
             max_depth=max_depth,
         )
 
-    def _user_abort_requested(self, session: HarnessSession) -> bool:
+    def user_abort_requested(self, session: HarnessSession) -> bool:
         """Return True when a user stop is pending for the session's run tree."""
         return self.collaborators.cancellation().user_abort_requested(session)
 
-    async def _record_run_interruption(
+    async def record_run_interruption(
         self, session: HarnessSession, assistant: HarnessMessage, *, phase: str
     ) -> None:
         """Delegate to :class:`RunFinalization`."""
@@ -522,19 +520,19 @@ class HarnessService:
             session, assistant, phase=phase
         )
 
-    async def _finalize_unstarted_run(
+    async def finalize_unstarted_run(
         self, session: HarnessSession, assistant: HarnessMessage
     ) -> None:
         """Delegate to :class:`RunFinalization`."""
         await self.collaborators.finalization().finalize_unstarted(session, assistant)
 
-    async def _finalize_run(
+    async def finalize_run(
         self, session: HarnessSession, assistant: HarnessMessage
     ) -> None:
         """Delegate to :class:`RunFinalization`."""
         await self.collaborators.finalization().finalize(session, assistant)
 
-    async def _finalize_owned_claude_error(
+    async def finalize_owned_claude_error(
         self, session: HarnessSession, assistant: HarnessMessage
     ) -> None:
         """Delegate to :class:`RunFinalization`."""
@@ -542,7 +540,7 @@ class HarnessService:
             session, assistant
         )
 
-    async def _on_runner_event(
+    async def on_runner_event(
         self,
         session: HarnessSession,
         assistant: HarnessMessage,
@@ -555,9 +553,9 @@ class HarnessService:
             "tool_started",
             "part_updated",
         }
-        if advances_run and self._user_abort_requested(session):
+        if advances_run and self.user_abort_requested(session):
             raise asyncio.CancelledError()
-        context = self._provider_turn_context(session)
+        context = self.provider_turn_context(session)
         if context.get("provider_revocation_message"):
             from apps.harness.provider_turns.service import ProviderAccountRevokedError
 
@@ -566,10 +564,10 @@ class HarnessService:
             await self.timeline.record(session, assistant, event)
         # A dependency can consume Task.cancel() while persisting or emitting.
         # Keep explicit stop intent authoritative before control returns to the loop.
-        if advances_run and self._user_abort_requested(session):
+        if advances_run and self.user_abort_requested(session):
             raise asyncio.CancelledError()
 
-    def _session_status_payload(
+    def session_status_payload(
         self,
         session: HarnessSession,
         status: str,
@@ -594,7 +592,7 @@ class HarnessService:
             context=self.run_registry.get_context(str(session.id)),
         )
 
-    async def _emit_frontend(
+    async def emit_frontend(
         self,
         event: frontend_events.ServerEvent[Any],
         data: dict[str, Any],
@@ -627,7 +625,7 @@ class HarnessService:
         except Exception:  # pragma: no cover -- forwarding is best-effort
             log.warning("harness_frontend_emit_failed", event_name=event)
 
-    async def _run_subagent_tool(
+    async def run_subagent_tool(
         self,
         *,
         parent: HarnessSession,

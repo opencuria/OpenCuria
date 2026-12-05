@@ -104,11 +104,11 @@ async def test_persistent_parent_can_recover_output_subject_to_read_permissions(
         assert workspace_id == str(harness_workspace.id)
         return accessor
 
-    service._accessor_factory = workspace_accessor
+    service.accessor_factory = workspace_accessor
     service.permissions.evaluator = PermissionEvaluator(
         global_rules={"*": "allow", "read": "allow" if read_allowed else "deny"}
     )
-    service._runner_factory = lambda **kwargs: HarnessRunner(
+    service.runner_factory = lambda **kwargs: HarnessRunner(
         evaluator=service.permissions.evaluator, **kwargs
     )
     parent = await acreate_session(harness_workspace)

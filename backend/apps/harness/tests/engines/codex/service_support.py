@@ -295,7 +295,7 @@ def cold_service(data):
     """Replace the service without retaining warm engines or stores."""
     data.service = HarnessService(
         emit=data.service._emit,
-        accessor_factory=data.service._accessor_factory,
+        accessor_factory=data.service.accessor_factory,
         plugin_runtime=NoPluginRuntime(),
     )
 

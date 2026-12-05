@@ -36,9 +36,9 @@ async def test_each_answer_snapshots_current_provider_account(codex_setup):
         await context["ownership"].finalize_turn(
             status="completed", finish="stop", assistant_content="done"
         )
-        await service._finalize_run(current, kwargs["assistant"])
+        await service.finalize_run(current, kwargs["assistant"])
 
-    service._execute_run = execute
+    service.execute_run = execute
     with pytest.raises(AuthenticationError):
         await service.start_run(session, "foreign", user_id=data.owner.id + 1000)
     assert await sync_to_async(HarnessMessage.objects.count)() == 0
@@ -100,7 +100,7 @@ async def test_managed_task_rejects_provider_switch(
         max_depth=2,
     )
     with pytest.raises(ToolError, match=message):
-        await data.service._run_subagent_tool(
+        await data.service.run_subagent_tool(
             parent=parent,
             args=TaskArgs(
                 description="Child",
@@ -169,7 +169,7 @@ async def test_managed_task_happy_path_keeps_codex_owner_skills_and_snapshot(
         assert kwargs["user_id"] == data.owner.id
         assert child.skill_ids == parent.skill_ids
         assert child.engine_state == {"provider_id": "chatgpt"}
-        assert data.service._provider_turn_context(child)["account_ids"] == snapshot
+        assert data.service.provider_turn_context(child)["account_ids"] == snapshot
         return await sync_to_async(HarnessMessageRepository.create)(
             session_id=child.id,
             role="assistant",
@@ -186,7 +186,7 @@ async def test_managed_task_happy_path_keeps_codex_owner_skills_and_snapshot(
         depth=0,
         max_depth=2,
     )
-    result = await data.service._run_subagent_tool(
+    result = await data.service.run_subagent_tool(
         parent=parent,
         args=TaskArgs(
             description="Child", prompt="Investigate", subagent_type="general"

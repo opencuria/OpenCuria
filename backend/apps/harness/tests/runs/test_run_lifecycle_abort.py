@@ -128,7 +128,7 @@ async def test_abort_stops_progress_when_dependency_swallows_cancellation(
         async def get_accessor(_workspace_id: str) -> FakeAccessor:
             return accessor
 
-        service._accessor_factory = get_accessor
+        service.accessor_factory = get_accessor
     session = await acreate_session(harness_workspace)
     assistant = await service.start_run(
         session,

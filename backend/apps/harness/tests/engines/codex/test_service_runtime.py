@@ -585,10 +585,10 @@ async def test_chatgpt_runtime_preflight_refresh_exact_account_and_protocol_priv
         "apps.harness.provider_accounts.chatgpt_credentials.get_fresh_workspace_chatgpt_credentials",
         fresh,
     )
-    data.service._register_provider_use = use
+    data.service.register_provider_use = use
     runtime = await prepare_external_runtime(
-        register_provider_use=data.service._register_provider_use,
-        resolve_engine_auth=data.service._resolve_engine_auth,
+        register_provider_use=data.service.register_provider_use,
+        resolve_engine_auth=data.service.resolve_engine_auth,
         engine_id="codex",
         session=session,
         organization_id=session.organization_id,
@@ -604,7 +604,7 @@ async def test_chatgpt_runtime_preflight_refresh_exact_account_and_protocol_priv
     data.accounts.select_account(
         session.organization_id, session.created_by_id, "chatgpt", None
     )
-    engine = data.service._engine_registry_for_run().create(
+    engine = data.service.engine_registry_for_run().create(
         "codex",
         tools=harness_tools.default_tool_registry(),
         accessor=data.accessor,

@@ -564,7 +564,7 @@ async def test_edit_preserves_auto_model_and_effort(
         await sync_to_async(HarnessMessageRepository.complete)(assistant, finish="stop")
         await sync_to_async(HarnessSessionRepository.mark_status)(session, "idle")
 
-    monkeypatch.setattr(service, "_execute_run", complete_without_network)
+    monkeypatch.setattr(service, "execute_run", complete_without_network)
     assistant = await service.edit_user_message(
         session.id,
         message_id=user_message.id,

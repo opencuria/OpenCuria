@@ -208,12 +208,12 @@ async def test_todo_subtask_permission_socket_shapes(harness_workspace) -> None:
         title="shapes",
     )
     assistant = HarnessMessageRepository.create(session_id=session.id, role="assistant")
-    await service._on_runner_event(
+    await service.on_runner_event(
         session,
         assistant,
         {"type": "todo_updated", "step": 1, "todos": [{"content": "x"}]},
     )
-    await service._on_runner_event(
+    await service.on_runner_event(
         session,
         assistant,
         {
@@ -227,7 +227,7 @@ async def test_todo_subtask_permission_socket_shapes(harness_workspace) -> None:
     )
     part = parts_for_session(session.id)
     assert any(p.type == "subtask" for p in part)
-    await service._on_runner_event(
+    await service.on_runner_event(
         session,
         assistant,
         {

@@ -51,7 +51,7 @@ async def test_closing_run_blocks_mutations_until_runner_release(harness_workspa
     attempt = HarnessRunRepository.model.objects.get(assistant_message=assistant)
     assert attempt.status == "closing"
 
-    service._accessor_factory = None
+    service.accessor_factory = None
     messages_before = HarnessMessageRepository.list_for_session(session.id)
     user_message = messages_before[0]
     with pytest.raises(ConflictError):
@@ -75,7 +75,7 @@ async def test_closing_run_blocks_mutations_until_runner_release(harness_workspa
         str(session.workspace_id),
         desktop_result={"ok": True, "lease_state": "released"},
     )
-    service._accessor_factory = lambda _workspace_id: recovery_accessor
+    service.accessor_factory = lambda _workspace_id: recovery_accessor
     await service.delete_session(session.id)
     assert any(
         action == "release"
@@ -706,4 +706,4 @@ async def test_late_claude_steer_uses_a_new_provider_turn_after_settlement(
     session.refresh_from_db()
     assert registry.created[1][1]["external_session_id"] == session.external_session_id
     assert service.list_pending_steers(session.id) == []
-    assert service._provider_turn_roots == {}
+    assert service.provider_turn_roots == {}

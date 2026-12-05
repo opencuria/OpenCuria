@@ -125,14 +125,14 @@ async def test_task_resume_preserves_child_depth_and_history(harness_workspace):
         depth=0,
         max_depth=2,
     )
-    first = await service._run_subagent_tool(
+    first = await service.run_subagent_tool(
         parent=root,
         args=TaskArgs(description="child", prompt="spawn"),
         ctx=ctx,
         subtask_id="first",
         organization_id=root.organization_id,
     )
-    resumed = await service._run_subagent_tool(
+    resumed = await service.run_subagent_tool(
         parent=root,
         args=TaskArgs(
             description="resume", prompt="spawn", task_id=first.metadata["task_id"]
@@ -177,7 +177,7 @@ async def test_service_refuses_direct_task_at_limit(harness_workspace):
         max_depth=2,
     )
     with pytest.raises(ToolError, match="depth limit"):
-        await service._run_subagent_tool(
+        await service.run_subagent_tool(
             parent=root,
             args=TaskArgs(description="blocked", prompt="spawn"),
             ctx=ctx,
@@ -257,7 +257,7 @@ async def test_persistent_explore_cannot_launch_or_resume_writable_child(
         max_depth=2,
     )
     with pytest.raises(ToolError, match="Read-only explore"):
-        await service._run_subagent_tool(
+        await service.run_subagent_tool(
             parent=parent,
             args=TaskArgs(
                 description="writable",

@@ -25,7 +25,7 @@ async def test_shutdown_cancels_runs_without_user_abort_and_waits_for_finalizati
             await asyncio.Event().wait()
         except asyncio.CancelledError:
             observed.append(
-                service._user_abort_requested(SimpleNamespace(id="run", parent_id=None))
+                service.user_abort_requested(SimpleNamespace(id="run", parent_id=None))
             )
             raise
         finally:
@@ -35,7 +35,7 @@ async def test_shutdown_cancels_runs_without_user_abort_and_waits_for_finalizati
             service.run_registry.release_context("run")
             service.run_registry.release_task("run", asyncio.current_task())
 
-    task = service._spawn_background(run())
+    task = service.spawn_background(run())
     service.run_registry.attach_context("run", {"message_id": "shell"})
     service.run_registry.start_execution("run", task)
     await entered.wait()
@@ -66,7 +66,7 @@ async def test_shutdown_does_not_cancel_an_owner_already_finalizing():
         persisted.append("terminal message")
         service.run_registry.release_task("run", asyncio.current_task())
 
-    task = service._spawn_background(finalize())
+    task = service.spawn_background(finalize())
     service.run_registry.start_execution("run", task)
     await entered.wait()
     stopping = asyncio.create_task(service.shutdown_runs())
@@ -91,14 +91,14 @@ async def test_shutdown_joins_replacement_finalizer_of_preentry_cancellation():
         service.run_registry.release_context("run")
         service.run_registry.release_task("run", asyncio.current_task())
 
-    task = service._spawn_background(unstarted())
+    task = service.spawn_background(unstarted())
     service.run_registry.start_execution("run", task)
     service.run_registry.attach_context("run", {"message_id": "shell"})
 
     def done(completed):
         if completed.cancelled():
             service.run_registry.ensure("run").begin_finalization()
-            finalizer = service._spawn_background(cleanup())
+            finalizer = service.spawn_background(cleanup())
             service.run_registry.start_execution("run", finalizer)
 
     task.add_done_callback(done)
@@ -170,23 +170,23 @@ async def test_metadata_shutdown_releases_holds_and_drains_callback_cleanup():
         "provider_turn_holder": "answer",
         "provider_followup_tasks": {},
     }
-    service._provider_turn_roots["turn"] = context
+    service.provider_turn_roots["turn"] = context
     service.run_registry.attach_context("run", context)
     for index, name in enumerate(("title", "summary")):
-        task = service._spawn_background(work(name, index))
-        service._watch_provider_followup(context, task, name)
+        task = service.spawn_background(work(name, index))
+        service.watch_provider_followup(context, task, name)
         task.add_done_callback(
-            lambda _done, holder=name: service._spawn_background(
-                service._finish_provider_hold("turn", holder),
+            lambda _done, holder=name: service.spawn_background(
+                service.finish_provider_hold("turn", holder),
             ),
         )
-    context["provider_monitor_task"] = service._spawn_background(work("monitor", 2))
+    context["provider_monitor_task"] = service.spawn_background(work("monitor", 2))
     await asyncio.gather(*(event.wait() for event in entered))
     await service.shutdown_runs()
     assert sorted(finished) == ["monitor", "summary", "title"]
     assert holds == set()
     assert not state.active
-    assert service._provider_turn_roots == {}
+    assert service.provider_turn_roots == {}
     assert not any(run.abort_requested for run in service.run_registry.records.values())
 
 
@@ -281,14 +281,14 @@ async def test_shutdown_persists_native_interruption_and_releases_real_provider_
     stored_message = await sync_to_async(HarnessMessageRepository.get_required)(
         assistant.id
     )
-    turn = await sync_to_async(service._provider_turn_service.get)(turn_id)
+    turn = await sync_to_async(service.provider_turn_service.get)(turn_id)
     assert stored_session.status == "idle"
     assert stored_message.finish == "error"
     assert "aborted by user" not in stored_message.error.lower()
     assert "interrupted" in stored_message.error.lower()
     assert not turn.active
     assert turn.holder_tokens == []
-    assert service._provider_turn_roots == {}
+    assert service.provider_turn_roots == {}
     assert service.run_registry.get(str(session.id)) is None
 
 
@@ -329,7 +329,7 @@ async def test_unconfirmed_external_cleanup_retains_durable_answer_snapshot():
         entered.set()
         await asyncio.Event().wait()
 
-    task = service._spawn_background(title())
+    task = service.spawn_background(title())
     context = {
         "provider_turn_id": "external-turn",
         "provider_turn_holder": "external-answer",
@@ -338,7 +338,7 @@ async def test_unconfirmed_external_cleanup_retains_durable_answer_snapshot():
         "provider_revocation_event": revoked,
         "provider_followup_tasks": {"title": task},
     }
-    service._provider_turn_roots["external-turn"] = context
+    service.provider_turn_roots["external-turn"] = context
     await entered.wait()
     await service.shutdown_runs()
     assert task.cancelled()

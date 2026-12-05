@@ -191,7 +191,7 @@ async def test_fast_answer_cannot_release_title_snapshot_before_reservation(
     async def immediate_answer(**kwargs):
         context = service.run_registry.get_context(str(session.id))
         service.run_registry.ensure(str(session.id)).execution_started = True
-        turn = await sync_to_async(service._provider_turn_service.get)(
+        turn = await sync_to_async(service.provider_turn_service.get)(
             context["provider_turn_id"]
         )
         turn_ids.append(turn.id)
@@ -200,24 +200,24 @@ async def test_fast_answer_cannot_release_title_snapshot_before_reservation(
         await sync_to_async(HarnessMessageRepository.complete)(
             kwargs["assistant"], finish="stop"
         )
-        await service._finalize_run(session, kwargs["assistant"])
+        await service.finalize_run(session, kwargs["assistant"])
 
-    monkeypatch.setattr(service, "_execute_run", immediate_answer)
+    monkeypatch.setattr(service, "execute_run", immediate_answer)
     await service.start_run(session, PROMPT, user_id=harness_workspace.created_by_id)
     task = service.run_registry.get_task(str(session.id))
     if task is not None:
         await task
     await asyncio.wait_for(title_entered.wait(), 5)
-    turn = await sync_to_async(service._provider_turn_service.get)(turn_ids[0])
+    turn = await sync_to_async(service.provider_turn_service.get)(turn_ids[0])
     assert turn.active
     assert len(turn.holder_tokens) == 1
     allow_title.set()
     async with asyncio.timeout(5):
-        while service._provider_turn_roots:
+        while service.provider_turn_roots:
             await asyncio.sleep(0.01)
     stored = await sync_to_async(HarnessSessionRepository.get_by_id)(session.id)
     assert stored.title == TITLE
-    turn = await sync_to_async(service._provider_turn_service.get)(turn.id)
+    turn = await sync_to_async(service.provider_turn_service.get)(turn.id)
     assert not turn.active
     assert turn.holder_tokens == []
 
@@ -230,7 +230,7 @@ async def test_admission_cancelled_after_title_hold_commit_releases_both_holders
     service = HarnessService(
         emit=AsyncMock(), provider_factory=lambda _org: TitleProvider()
     )
-    reserve = service._provider_turn_service.add_hold
+    reserve = service.provider_turn_service.add_hold
     turn_ids = []
 
     def cancel_after_commit(turn_id, holder):
@@ -238,7 +238,7 @@ async def test_admission_cancelled_after_title_hold_commit_releases_both_holders
         turn_ids.append(turn_id)
         raise asyncio.CancelledError()
 
-    monkeypatch.setattr(service._provider_turn_service, "add_hold", cancel_after_commit)
+    monkeypatch.setattr(service.provider_turn_service, "add_hold", cancel_after_commit)
     with pytest.raises(asyncio.CancelledError):
         await service.start_run(
             session, PROMPT, user_id=harness_workspace.created_by_id
@@ -248,7 +248,7 @@ async def test_admission_cancelled_after_title_hold_commit_releases_both_holders
     assert not turn.active
     assert turn.holder_tokens == []
     assert turn.holder_tokens == []
-    assert not service._provider_turn_roots
+    assert not service.provider_turn_roots
 
 
 def test_prompt_title_shows_mentioned_files_by_name() -> None:

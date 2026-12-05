@@ -263,7 +263,7 @@ async def test_cleanup_cancellation_ownership_and_finalization(
         cleaned.set()
 
     service, _, _ = make_service(provider=FakeProvider([[Delta(text="finished")]]))
-    service._process_cleanup = cleanup
+    service.process_cleanup = cleanup
     parent = await acreate_session(harness_workspace)
     assistant, task = await start(service, parent)
     await checkpoint(entered)
@@ -306,7 +306,7 @@ async def test_child_mcp_startup_deadline_does_not_cancel_healthy_parent(
     def snapshot(workspace_id, organization_id):
         return prepared.pop(0)
 
-    service._accessor_factory = accessor_factory
+    service.accessor_factory = accessor_factory
     monkeypatch.setattr(service.plugin_runtime, "prepare", snapshot)
     assistant, task = await start(service, parent)
     await checkpoint(child_accessor.processes["bad"].reached)
@@ -341,7 +341,7 @@ async def test_cancellation_after_admission_preserves_or_cancels_child_by_owner(
     service, _, _ = make_service(provider=provider)
     parent = await acreate_session(harness_workspace)
     emission_entered = asyncio.Event()
-    original = service._emit_frontend
+    original = service.emit_frontend
 
     async def emit(event, data, workspace_id):
         if event == FRONTEND_EVENT_STATUS and data.get("status") == "busy":
@@ -351,7 +351,7 @@ async def test_cancellation_after_admission_preserves_or_cancels_child_by_owner(
                 await asyncio.Event().wait()
         await original(event, data, workspace_id)
 
-    monkeypatch.setattr(service, "_emit_frontend", emit)
+    monkeypatch.setattr(service, "emit_frontend", emit)
     caller = asyncio.create_task(
         service.start_run(
             parent,
@@ -395,7 +395,7 @@ async def test_user_stop_in_child_spawn_window_cancels_the_run(
     service, _, events = make_service(provider=provider)
     parent = await acreate_session(harness_workspace)
     window = asyncio.Event()
-    original = service._emit_frontend
+    original = service.emit_frontend
 
     async def emit(event, data, workspace_id):
         if (
@@ -407,7 +407,7 @@ async def test_user_stop_in_child_spawn_window_cancels_the_run(
             await asyncio.Event().wait()
         await original(event, data, workspace_id)
 
-    monkeypatch.setattr(service, "_emit_frontend", emit)
+    monkeypatch.setattr(service, "emit_frontend", emit)
     assistant, parent_task = await start(service, parent)
     await checkpoint(window)
     await checkpoint(provider.entered["child"])
@@ -488,7 +488,7 @@ async def test_cancelled_background_before_execution_entry_is_finalized(
     key = str(session.id)
     idle = asyncio.Event()
     original_emit = service._emit
-    original_spawn = service._spawn_background
+    original_spawn = service.spawn_background
     executions = []
     cancelled_coroutines = []
 
@@ -502,7 +502,7 @@ async def test_cancelled_background_before_execution_entry_is_finalized(
 
     def spawn(coro):
         task = original_spawn(coro)
-        if coro.cr_code.co_name == "_execute_run":
+        if coro.cr_code.co_name == "execute_run":
             executions.append(task)
             cancelled_coroutines.append(coro)
             assert len(executions) == 1
@@ -513,7 +513,7 @@ async def test_cancelled_background_before_execution_entry_is_finalized(
 
     service._emit = emit
     monkeypatch.setattr(service.metadata, "generate_title", no_title)
-    monkeypatch.setattr(service, "_spawn_background", spawn)
+    monkeypatch.setattr(service, "spawn_background", spawn)
     assistant = await asyncio.wait_for(
         service.start_run(
             session,
@@ -547,7 +547,7 @@ async def test_completed_run_not_rewritten_by_cancelled_busy_emission(
     session = await acreate_session(harness_workspace)
     busy = asyncio.Event()
     idle = asyncio.Event()
-    original = service._emit_frontend
+    original = service.emit_frontend
 
     async def emit(event, data, workspace_id):
         if event == FRONTEND_EVENT_STATUS:
@@ -560,7 +560,7 @@ async def test_completed_run_not_rewritten_by_cancelled_busy_emission(
                 return
         await original(event, data, workspace_id)
 
-    monkeypatch.setattr(service, "_emit_frontend", emit)
+    monkeypatch.setattr(service, "emit_frontend", emit)
     caller = asyncio.create_task(
         service.start_run(
             session,
@@ -651,8 +651,8 @@ async def test_real_client_session_scope_cancel_persists_before_async_teardown(
         "prepare",
         lambda *args: prepared_servers("first"),
     )
-    service._accessor_factory = accessor_factory
-    service._process_cleanup = clean
+    service.accessor_factory = accessor_factory
+    service.process_cleanup = clean
     assistant, task = await start(service, session)
     await checkpoint(provider_entered)
     try:
@@ -702,8 +702,8 @@ async def test_repeated_abort_during_cleanup_joins_without_cancelling_owner(
 
     provider_entered = asyncio.Event()
     provider.chat_stream = stream
-    service._provider_factory = lambda org: provider
-    service._process_cleanup = cleanup
+    service.provider_factory = lambda org: provider
+    service.process_cleanup = cleanup
     assistant, task = await start(service, session)
     await checkpoint(provider_entered)
     first_abort = asyncio.create_task(service.abort_run(session.id))

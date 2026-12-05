@@ -62,7 +62,7 @@ def test_run_now_links_provider_backed_chat_and_terminal_outcome(
             session.model or "openrouter/openai/gpt-test"
         ),
     )
-    service._on_run_task_done = lambda task, key: None
+    service.on_run_task_done = lambda task, key: None
     gate = asyncio.Event()
 
     class SlowProvider(TestProvider):
@@ -70,7 +70,7 @@ def test_run_now_links_provider_backed_chat_and_terminal_outcome(
             await gate.wait()
             yield Delta(text="scheduled answer", usage=Usage(1, 1, 2))
 
-    service._provider_factory = lambda _org: SlowProvider()
+    service.provider_factory = lambda _org: SlowProvider()
 
     async def complete_run():
         result = await ScheduledRunLauncher(harness=service).run_now(task)
@@ -251,7 +251,7 @@ def test_real_harness_failure_and_abort_settle_before_idle(
         "validate_provider_for_run",
         lambda self, organization_id, session, provider=None, **_context: session.model,
     )
-    harness._on_run_task_done = lambda task, key: None
+    harness.on_run_task_done = lambda task, key: None
 
     async def complete():
         run = await ScheduledRunLauncher(harness=harness).run_now(task)

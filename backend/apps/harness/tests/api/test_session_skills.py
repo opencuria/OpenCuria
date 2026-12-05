@@ -356,7 +356,7 @@ async def test_task_resume_rejects_foreign_and_busy_child(harness_workspace) -> 
         },
     )()
     with pytest.raises(ToolError, match="does not belong"):
-        await service._run_subagent_tool(
+        await service.run_subagent_tool(
             parent=parent,
             args=TaskArgs(
                 description="d",
@@ -382,7 +382,7 @@ async def test_task_resume_rejects_foreign_and_busy_child(harness_workspace) -> 
     )
     try:
         with pytest.raises(ToolError, match="still running"):
-            await service._run_subagent_tool(
+            await service.run_subagent_tool(
                 parent=parent,
                 args=TaskArgs(
                     description="d",
@@ -400,7 +400,7 @@ async def test_task_resume_rejects_foreign_and_busy_child(harness_workspace) -> 
         if pending is not None and not pending.done():
             pending.cancel()
     # Unknown task_id falls back to a fresh child (OpenCode parity).
-    fresh = await service._run_subagent_tool(
+    fresh = await service.run_subagent_tool(
         parent=parent,
         args=TaskArgs(
             description="d",
@@ -430,7 +430,7 @@ async def test_task_resume_rejects_foreign_and_busy_child(harness_workspace) -> 
         },
     )()
     with pytest.raises(ToolError, match=r"No model available"):
-        await service._run_subagent_tool(
+        await service.run_subagent_tool(
             parent=parent,
             args=TaskArgs(description="d", prompt="p", subagent_type="general"),
             ctx=no_model_ctx,

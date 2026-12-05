@@ -482,7 +482,7 @@ async def test_unconfirmed_cleanup_discards_the_queue_and_tells_clients(
         },
     )
 
-    service._drop_run_tracking(key)
+    service.drop_run_tracking(key)
     await asyncio.sleep(0.05)
 
     assert channel.closed

@@ -73,9 +73,7 @@ def test_harness_engine_error_finalization_settles_linked_ledger(completed_run):
         events.append(event)
 
     harness = HarnessService(emit=capture)
-    asyncio.run(
-        harness._finalize_owned_claude_error(run.session, run.assistant_message)
-    )
+    asyncio.run(harness.finalize_owned_claude_error(run.session, run.assistant_message))
     run.refresh_from_db()
     assert run.status == ScheduledTaskRun.Status.ERROR
     assert run.error == "engine failed"

@@ -111,20 +111,21 @@ async def test_run_subagent_inherit_uses_parent_model(
     # fake catalog for explore lowest strategy
     from apps.harness.providers.models_catalog import ProviderModel
 
+    catalog_model = ProviderModel(
+        id="big-model",
+        name="B",
+        reasoning_efforts=("low", "high"),
+        default_effort="high",
+        supports_tools=True,
+        context_length=1000,
+        max_output_tokens=100,
+    )
     monkeypatch.setattr(
         ProviderConfigService,
-        "list_models",
-        lambda self, oid, *, user_id, account_ids=None: [
-            ProviderModel(
-                id="big-model",
-                name="B",
-                reasoning_efforts=("low", "high"),
-                default_effort="high",
-                supports_tools=True,
-                context_length=1000,
-                max_output_tokens=100,
-            )
-        ],
+        "find_model",
+        lambda self, oid, model_id, *, user_id=None, account_ids=None: (
+            catalog_model if model_id == catalog_model.id else None
+        ),
     )
 
     async def _emit(event: str, data: dict) -> None:
@@ -163,7 +164,7 @@ async def test_run_subagent_inherit_uses_parent_model(
     )()
     # inherit strategy: effort = parent effort
     args = TaskArgs(description="r", prompt="look", subagent_type="general")
-    result = await service._run_subagent_tool(
+    result = await service.run_subagent_tool(
         parent=parent, args=args, ctx=ctx, subtask_id="s1", organization_id=org_id
     )
     assert "child output" in result.output
@@ -177,7 +178,7 @@ async def test_run_subagent_inherit_uses_parent_model(
     assert child.reasoning_effort == "high"
     # lowest strategy on explore: effort = first catalog effort
     args2 = TaskArgs(description="r", prompt="look", subagent_type="explore")
-    await service._run_subagent_tool(
+    await service.run_subagent_tool(
         parent=parent, args=args2, ctx=ctx, subtask_id="s2", organization_id=org_id
     )
     child2 = (
@@ -193,7 +194,7 @@ async def test_run_subagent_inherit_uses_parent_model(
         subagent_type="general",
         model_override="override-model",
     )
-    await service._run_subagent_tool(
+    await service.run_subagent_tool(
         parent=parent, args=args3, ctx=ctx, subtask_id="s3", organization_id=org_id
     )
     child3 = (

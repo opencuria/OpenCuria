@@ -200,9 +200,9 @@ async def test_recovery_publication_preserves_a_newly_admitted_turn(
     emit_conversations = AsyncMock()
     monkeypatch.setattr(service, "reconcile_recovered_run", reconcile)
     monkeypatch.setattr(service, "is_running", Mock(return_value=False))
-    monkeypatch.setattr(service, "_emit_frontend", emit_frontend)
+    monkeypatch.setattr(service, "emit_frontend", emit_frontend)
     monkeypatch.setattr(
-        service, "_session_status_payload", Mock(return_value={"status": "idle"})
+        service, "session_status_payload", Mock(return_value={"status": "idle"})
     )
     monkeypatch.setattr(service.conversation_events, "emit", emit_conversations)
     workspace_id = uuid.uuid4()
@@ -262,7 +262,7 @@ def test_recovery_clears_only_matching_stop_intent_and_external_projections():
     assert registry.get("other-projection") is other
     assert native.is_running
     assert other.is_running
-    assert not service._user_abort_requested(
+    assert not service.user_abort_requested(
         SimpleNamespace(id="future", parent_id="root")
     )
 
@@ -330,7 +330,7 @@ async def test_recovery_does_not_publish_stale_idle_over_local_fresh_admission(
     from apps.harness.services import HarnessService
 
     service = HarnessService()
-    service._emit_frontend = AsyncMock()
+    service.emit_frontend = AsyncMock()
     service.conversation_events.emit = AsyncMock()
     session_id, recovered_message_id, fresh_message_id = (
         uuid.uuid4(),
@@ -350,7 +350,7 @@ async def test_recovery_does_not_publish_stale_idle_over_local_fresh_admission(
     worker = HarnessRecoveryWorker(service)
     worker.runs.repository = SimpleNamespace(get_by_id=lambda _: row)
     await worker._publish_recovered(uuid.uuid4())
-    service._emit_frontend.assert_not_awaited()
+    service.emit_frontend.assert_not_awaited()
     assert registry.get(str(session_id)).admission is asyncio.current_task()
     assert registry.get(str(session_id)).assistant_message_id == str(fresh_message_id)
 
@@ -375,14 +375,14 @@ async def test_explicit_attempt_cleanup_reconciles_only_after_confirmation(recov
     service.reconcile_recovered_run = Mock()
     session = SimpleNamespace(id=uuid.uuid4(), harness_id="codex")
     if recovered:
-        assert await service._ensure_external_attempt_reconciled(session, force=True)
+        assert await service.ensure_external_attempt_reconciled(session, force=True)
         service.reconcile_recovered_run.assert_called_once_with(
             session.id,
             attempt.assistant_message_id,
         )
     else:
         with pytest.raises(ConflictError, match="cleanup pending"):
-            await service._ensure_external_attempt_reconciled(session, force=True)
+            await service.ensure_external_attempt_reconciled(session, force=True)
         service.reconcile_recovered_run.assert_not_called()
 
 

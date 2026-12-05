@@ -431,7 +431,7 @@ async def test_follower_inherits_snapshot_and_remains_revocable_after_root_finis
 
     async def generate_follower(**kwargs):
         observed.update(kwargs)
-        await service._register_provider_use(
+        await service.register_provider_use(
             kwargs["provider_turn_id"], kwargs["account_ids"]["openrouter"]
         )
         entered.set()
@@ -464,12 +464,12 @@ async def test_follower_inherits_snapshot_and_remains_revocable_after_root_finis
     await sync_to_async(accounts.delete_account)(org.id, provider_member.id, account.id)
     for _ in range(100):
         turn.refresh_from_db()
-        if not turn.active and not service._provider_turn_roots:
+        if not turn.active and not service.provider_turn_roots:
             break
         await asyncio.sleep(0.03)
     assert not turn.active
     assert turn.cancel_requested
-    assert not service._provider_turn_roots
+    assert not service.provider_turn_roots
 
 
 async def test_persistent_subagent_inherits_root_accounts_after_settings_change(

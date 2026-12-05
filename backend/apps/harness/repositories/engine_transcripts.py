@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, NotRequired, TypedDict, Unpack
@@ -179,10 +179,18 @@ def _append_tail(message_id: uuid.UUID, text: str) -> None:
     )
 
 
-def _prepare_entries(entries: list[JsonObject]) -> list[_PreparedEntry]:
+def _entry_object(entry: object) -> JsonObject:
+    """Accept only JSON objects as transcript entries."""
+    if isinstance(entry, dict):
+        return entry
+    raise ValueError("transcript entry must be an object")
+
+
+def _prepare_entries(entries: Sequence[object]) -> list[_PreparedEntry]:
     """Canonicalize entries; stable UUIDs become idempotency digests."""
     prepared: list[_PreparedEntry] = []
-    for entry in entries:
+    for raw in entries:
+        entry = _entry_object(raw)
         stable_uuid = entry.get("uuid")
         if stable_uuid is not None and (
             not isinstance(stable_uuid, str) or not stable_uuid.strip()
@@ -414,7 +422,7 @@ class HarnessEngineRepository:
         *,
         external_session_id: str,
         subpath: str,
-        entries: list[JsonObject],
+        entries: Sequence[object],
     ) -> list[HarnessTranscriptBatch]:
         """Atomically append an encrypted transcript batch in SDK order.
 

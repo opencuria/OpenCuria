@@ -318,7 +318,7 @@ async def test_spawn_background_detaches_asgiref_executor() -> None:
     sentinel = object()
     AsyncToSync.executors.current = sentinel
     try:
-        await service._spawn_background(probe())
+        await service.spawn_background(probe())
     finally:
         if getattr(AsyncToSync.executors, "current", None) is sentinel:
             del AsyncToSync.executors.current
@@ -392,7 +392,7 @@ async def test_execute_run_loads_selected_provider_without_sync_orm(
         )
         await service.run_registry.get_task(str(session.id))
     except SynchronousOnlyOperation:
-        pytest.fail("_execute_run called Django ORM from an async context")
+        pytest.fail("execute_run called Django ORM from an async context")
     finally:
         os.environ["DJANGO_ALLOW_ASYNC_UNSAFE"] = "true"
 

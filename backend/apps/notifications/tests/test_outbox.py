@@ -96,7 +96,7 @@ def test_gate_events_include_child_attention_and_resolutions(setup, device):
         "request_id": str(question.id),
     }
     asyncio.run(
-        harness._emit_frontend(
+        harness.emit_frontend(
             frontend_events.HARNESS_QUESTION_REQUIRED, data, str(workspace.id)
         )
     )

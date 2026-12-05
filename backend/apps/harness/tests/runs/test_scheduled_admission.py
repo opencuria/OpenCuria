@@ -256,7 +256,7 @@ async def test_scheduled_plugin_credential_failure_finishes_run(
         raise AssertionError("Plugin validation must precede provider construction")
 
     service, _, events = make_service()
-    service._provider_factory = forbidden_provider
+    service.provider_factory = forbidden_provider
     monkeypatch.setattr(
         service.metadata, "generate_title", lambda **kw: asyncio.sleep(0)
     )

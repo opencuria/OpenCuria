@@ -343,7 +343,7 @@ async def test_claude_admission_failure_finalizes_the_owned_attempt(
             raise asyncio.CancelledError()
         raise RuntimeError("private admission failure")
 
-    monkeypatch.setattr(service, "_execute_run", fail_before_execution)
+    monkeypatch.setattr(service, "execute_run", fail_before_execution)
     expected = asyncio.CancelledError if aborted else RuntimeError
     with pytest.raises(expected):
         await service.start_run(
@@ -457,7 +457,7 @@ async def test_rest_claude_conflicts_preserve_closing_run_and_session(
     # A CLOSING attempt with a runner lease must not be erased unless release
     # has been confirmed. Remove the fake accessor to exercise this fail-closed
     # recovery path rather than letting the fixture silently release the lease.
-    service._accessor_factory = None
+    service.accessor_factory = None
     persisted_session = await sync_to_async(HarnessSession.objects.get)(id=session.id)
     persisted_run = await sync_to_async(HarnessRunRepository.get_by_id)(run.id)
     assert persisted_session.harness_id == "claude"

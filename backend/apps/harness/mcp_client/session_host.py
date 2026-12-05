@@ -155,7 +155,7 @@ class ComputerUseSessionHost:
         attachment = HostAttachment(self, task)
         self._attachment = attachment
         # Outlives the creating run: detach from its asgiref executor (see
-        # HarnessService._spawn_background) and own an ORM thread instead.
+        # HarnessService.spawn_background) and own an ORM thread instead.
         self._task = self.loop.create_task(
             self._own_in_context(),
             name=f"computer-use-host:{self.session_id}",
