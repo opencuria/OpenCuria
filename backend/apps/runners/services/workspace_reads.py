@@ -8,7 +8,7 @@ metadata and returns plain values for adapter response validation.
 from __future__ import annotations
 
 import uuid
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import timedelta
 from typing import Any
 
@@ -25,7 +25,17 @@ from apps.runners.repositories.workspace_configuration import (
 from common.guest_os import WINDOWS, normalize_guest_os
 from common.workspace_lifecycle import WorkspaceStatus
 
-from .image_versions import ImageVersionService
+from .image_versions import ImageVersionService, VersionRef
+
+
+@dataclass(frozen=True)
+class _ReadBatch:
+    """Selections, versions and licenses read once for a list of workspaces."""
+
+    credential_ids: dict[uuid.UUID, list[uuid.UUID]]
+    plugin_ids: dict[uuid.UUID, list[uuid.UUID]]
+    versions: dict[uuid.UUID, VersionRef]
+    windows_licenses: dict[uuid.UUID, dict[str, str]]
 
 
 class WorkspaceReadService:
@@ -52,7 +62,7 @@ class WorkspaceReadService:
         related: WorkspaceReadRelations, *, prefer_annotation: bool
     ) -> dict[str, Any]:
         """Share presence and image naming while preserving annotation semantics."""
-        runner_online = related.runner_status == RunnerStatus.ONLINE
+        runner_online = related.runner_status == RunnerStatus.ONLINE.value
         if prefer_annotation and related.annotated_runner_online is not None:
             runner_online = related.annotated_runner_online
         base_image_name = related.base_image_definition_name or (
@@ -97,15 +107,14 @@ class WorkspaceReadService:
                 == WINDOWS
             ]
         )
+        batch = _ReadBatch(
+            credential_ids=credentials,
+            plugin_ids=plugins,
+            versions=versions,
+            windows_licenses=licenses,
+        )
         return [
-            self._describe(
-                workspace,
-                related[workspace.id],
-                credential_ids=credentials[workspace.id],
-                plugin_ids=plugins[workspace.id],
-                versions=versions,
-                windows_license=licenses.get(workspace.id),
-            )
+            self._describe(workspace, related[workspace.id], batch)
             for workspace in workspaces
         ]
 
@@ -113,13 +122,10 @@ class WorkspaceReadService:
         self,
         workspace: Workspace,
         related: WorkspaceReadRelations,
-        *,
-        credential_ids: list[uuid.UUID],
-        plugin_ids: list[uuid.UUID],
-        versions: dict[uuid.UUID, dict],
-        windows_license: dict[str, str] | None = None,
+        batch: _ReadBatch,
     ) -> dict[str, Any]:
         """Compose one workspace from request-local metadata without I/O."""
+        versions = batch.versions
         timeout = related.auto_stop_timeout_minutes
         auto_stop_at = None
         if (
@@ -158,8 +164,8 @@ class WorkspaceReadService:
                 getattr(workspace, "has_active_harness_session", False)
             ),
             **self._summary_values(related, prefer_annotation=True),
-            "credential_ids": credential_ids,
-            "plugin_ids": plugin_ids,
+            "credential_ids": batch.credential_ids[workspace.id],
+            "plugin_ids": batch.plugin_ids[workspace.id],
             "credentials_present": bool(
                 getattr(workspace, "credentials_present", False)
             ),
@@ -175,5 +181,5 @@ class WorkspaceReadService:
                 getattr(related.base_image, "guest_os", None)
             ),
             "repos": list(getattr(workspace, "repos", None) or []),
-            "windows_license": windows_license,
+            "windows_license": batch.windows_licenses.get(workspace.id),
         }

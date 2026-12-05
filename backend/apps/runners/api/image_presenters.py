@@ -16,7 +16,11 @@ from apps.runners.schemas.images import (
     ImageMinimumsOut,
 )
 from apps.runners.services.image_definitions import ImageDefinitionService
-from apps.runners.services.image_versions import ImageVersionService
+from apps.runners.services.image_versions import (
+    CapturedImageView,
+    ImageVersionService,
+    VersionExtra,
+)
 from common.guest_os import normalize_guest_os
 
 
@@ -36,7 +40,9 @@ def _version_guest_facts(version) -> dict:
     }
 
 
-def image_instance_to_out(image, extras: dict | None = None) -> ImageInstanceOut:
+def image_instance_to_out(
+    image, extras: VersionExtra | None = None
+) -> ImageInstanceOut:
     """Map an ImageInstance to ImageInstanceOut.
 
     Runner and runtime come from the image itself. ``origin_workspace``
@@ -111,7 +117,7 @@ def image_instances_to_out(images) -> list[ImageInstanceOut]:
     return [image_instance_to_out(a, extras[a.id]) for a in images]
 
 
-def captured_image_to_out(view: dict) -> CapturedImageOut:
+def captured_image_to_out(view: CapturedImageView) -> CapturedImageOut:
     """Map an ImageVersionService captured-image view."""
     line = view["line"]
     latest = view["latest"]
