@@ -8,9 +8,11 @@ provider adapters via :class:`~apps.harness.provider_accounts.resolver.ProviderR
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import TypedDict
 
 import structlog
+from cryptography.fernet import InvalidToken
+from django.db import DatabaseError
 
 from apps.harness.agents.definitions import AGENT_DEFINITIONS
 from apps.harness.constants import DEFAULT_MAX_DEPTH, MAX_SUBAGENT_DEPTH
@@ -21,8 +23,12 @@ from apps.harness.provider_accounts.catalog import (
     list_merged_provider_models,
     selected_catalog_connections,
 )
-from apps.harness.provider_accounts.resolver import ProviderResolver
+from apps.harness.provider_accounts.resolver import (
+    AccountUseCallback,
+    ProviderResolver,
+)
 from apps.harness.provider_accounts.service import ProviderAccountService
+from apps.harness.providers.base import ProviderError
 from apps.harness.providers.model_ref import namespaced_model_id, parse_model_ref
 from apps.harness.providers.models_catalog import (
     ProviderModel,
@@ -30,13 +36,15 @@ from apps.harness.providers.models_catalog import (
 )
 from apps.harness.repositories.agent_settings import (
     AgentConfigRepository,
+    AgentModelChoice,
     ComputerUseConfigRepository,
     ProviderConfigRepository,
     RecentModelRepository,
+    RecentModelUse,
     SubagentConfigRepository,
 )
 from apps.organizations.services import OrganizationService
-from common.exceptions import NotFoundError
+from common.exceptions import NotFoundError, ServiceError
 
 log = structlog.get_logger(__name__)
 
@@ -44,6 +52,74 @@ log = structlog.get_logger(__name__)
 CONFIGURABLE_AGENTS = ("build", "plan", "general", "explore", "computeruse")
 PRIMARY_AGENTS = ("build", "plan")
 VALID_EFFORT_STRATEGIES = ("fixed", "inherit", "lowest", "medium", "highest")
+#: Failures a best-effort catalog lookup reports as "model unknown".
+_CATALOG_LOOKUP_ERRORS = (
+    ServiceError,
+    ProviderError,
+    ValueError,
+    DatabaseError,
+    InvalidToken,
+)
+
+
+class InvalidSettingError(ValueError):
+    """A submitted setting has the wrong type or lies outside its bounds."""
+
+
+class AgentDefaults(TypedDict):
+    """Model and effort an agent starts with."""
+
+    model: str
+    effort: str
+    inherit_model: bool
+    effort_strategy: str
+
+
+class AgentConfigRow(AgentDefaults):
+    """One configurable agent with its stored values or defaults."""
+
+    agent: str
+    mode: str
+    description: str
+
+
+class AgentConfigInput(TypedDict, total=False):
+    """One agent entry of a bulk save request."""
+
+    agent: str
+    model: str
+    effort: str
+    inherit_model: bool
+    effort_strategy: str
+
+
+class SubagentSettings(TypedDict):
+    """The organization's maximum subagent nesting depth."""
+
+    max_depth: int
+
+
+class ComputerUseSettings(TypedDict):
+    """Effective organization computer-use settings."""
+
+    max_steps: int
+    enable_recording: bool
+    screenshot_max_dimension: int
+
+
+def _normalized_choice(agent: str, item: AgentConfigInput) -> AgentModelChoice:
+    """Validate one saved agent entry and apply the primary/subagent rules."""
+    model = str(item.get("model") or "").strip()
+    effort = str(item.get("effort") or "").strip()
+    inherit_model = bool(item.get("inherit_model", False))
+    effort_strategy = str(item.get("effort_strategy") or "fixed").strip()
+    if effort_strategy not in VALID_EFFORT_STRATEGIES:
+        raise ValueError(f"Invalid effort_strategy '{effort_strategy}' for '{agent}'")
+    if agent in PRIMARY_AGENTS or not inherit_model:
+        return AgentModelChoice(model, normalize_reasoning_effort(effort))
+    if effort_strategy == "fixed":
+        effort_strategy = "inherit"
+    return AgentModelChoice(inherit_model=True, effort_strategy=effort_strategy)
 
 
 class AgentConfigService:
@@ -56,50 +132,46 @@ class AgentConfigService:
         self.repository = repository or AgentConfigRepository
         self.organizations = OrganizationService()
 
-    def list_configs(self, org_id: uuid.UUID) -> list[dict[str, Any]]:
+    def list_configs(self, org_id: uuid.UUID) -> list[AgentConfigRow]:
         """Return one row per configurable agent with stored values or defaults."""
         stored = {row.agent: row for row in self.repository.list_by_org(org_id)}
-        rows: list[dict[str, Any]] = []
+        rows: list[AgentConfigRow] = []
         for name in CONFIGURABLE_AGENTS:
             definition = AGENT_DEFINITIONS[name]
             row = stored.get(name)
-            if definition.mode == "primary":
-                rows.append(
-                    {
-                        "agent": name,
-                        "mode": definition.mode,
-                        "description": definition.description,
-                        "model": (row.model if row else "") or "",
-                        "effort": (row.effort if row else "") or "",
-                        "inherit_model": False,
-                        "effort_strategy": "fixed",
-                    }
-                )
-            else:
-                rows.append(
-                    {
-                        "agent": name,
-                        "mode": definition.mode,
-                        "description": definition.description,
-                        "model": (row.model if row else "") or "",
-                        "effort": (row.effort if row else "") or "",
-                        "inherit_model": row.inherit_model if row else True,
-                        "effort_strategy": (row.effort_strategy if row else "inherit"),
-                    }
-                )
+            primary = definition.mode == "primary"
+            rows.append(
+                {
+                    "agent": name,
+                    "mode": definition.mode,
+                    "description": definition.description,
+                    "model": (row.model if row else "") or "",
+                    "effort": (row.effort if row else "") or "",
+                    "inherit_model": (
+                        False if primary else (row.inherit_model if row else True)
+                    ),
+                    "effort_strategy": (
+                        "fixed"
+                        if primary
+                        else (row.effort_strategy if row else "inherit")
+                    ),
+                }
+            )
         return rows
 
-    def configs_by_agent(self, org_id: uuid.UUID) -> dict[str, dict[str, Any]]:
+    def configs_by_agent(self, org_id: uuid.UUID) -> dict[str, AgentConfigRow]:
         """Return the configured rows keyed by agent name (best-effort)."""
         try:
-            return {str(row.get("agent", "")): row for row in self.list_configs(org_id)}
-        except Exception:
+            return {row["agent"]: row for row in self.list_configs(org_id)}
+        except DatabaseError:
+            log.warning(
+                "agent_configs_unavailable", organization_id=str(org_id), exc_info=True
+            )
             return {}
 
-    def defaults_for(self, org_id: uuid.UUID, agent_name: str) -> dict[str, Any]:
+    def defaults_for(self, org_id: uuid.UUID, agent_name: str) -> AgentDefaults:
         """Return model/effort defaults for *agent_name* (best-effort).
 
-        Keys: ``model``, ``effort``, ``inherit_model``, ``effort_strategy``.
         Missing rows fall back to ``""``/inherit for subagents.
         """
         agent = (agent_name or "").strip().lower() or "build"
@@ -112,51 +184,22 @@ class AgentConfigService:
                 "effort_strategy": "inherit",
             }
         return {
-            "model": str(row.get("model") or "").strip(),
-            "effort": normalize_reasoning_effort(str(row.get("effort") or "")),
-            "inherit_model": bool(row.get("inherit_model", False)),
-            "effort_strategy": str(row.get("effort_strategy") or "fixed").strip()
-            or "fixed",
+            "model": row["model"].strip(),
+            "effort": normalize_reasoning_effort(row["effort"]),
+            "inherit_model": row["inherit_model"],
+            "effort_strategy": row["effort_strategy"].strip() or "fixed",
         }
 
     def save_configs(
-        self, org_id: uuid.UUID, items: list[dict[str, Any]]
-    ) -> list[dict[str, Any]]:
+        self, org_id: uuid.UUID, items: list[AgentConfigInput]
+    ) -> list[AgentConfigRow]:
         """Validate and upsert per-agent configs, then return the list view."""
-        org = self.organizations.require_organization(org_id)
+        self.organizations.require_organization(org_id)
         for item in items:
             agent = str(item.get("agent") or "").strip().lower()
             if agent not in CONFIGURABLE_AGENTS:
                 raise ValueError(f"Unknown agent '{item.get('agent')}'")
-            model = str(item.get("model") or "").strip()
-            effort = str(item.get("effort") or "").strip()
-            inherit_model = bool(item.get("inherit_model", False))
-            effort_strategy = str(item.get("effort_strategy") or "fixed").strip()
-            if effort_strategy not in VALID_EFFORT_STRATEGIES:
-                raise ValueError(
-                    f"Invalid effort_strategy '{effort_strategy}' for '{agent}'"
-                )
-            if agent in PRIMARY_AGENTS:
-                inherit_model = False
-                effort_strategy = "fixed"
-                effort = normalize_reasoning_effort(effort)
-            else:
-                if inherit_model:
-                    model = ""
-                    effort = ""
-                    if effort_strategy == "fixed":
-                        effort_strategy = "inherit"
-                else:
-                    effort_strategy = "fixed"
-                    effort = normalize_reasoning_effort(effort)
-            self.repository.upsert(
-                org,
-                agent,
-                model=model,
-                effort=effort,
-                inherit_model=inherit_model,
-                effort_strategy=effort_strategy,
-            )
+            self.repository.upsert(org_id, agent, _normalized_choice(agent, item))
             log.info("agent_config_saved", organization_id=str(org_id), agent=agent)
         return self.list_configs(org_id)
 
@@ -170,12 +213,12 @@ class SubagentConfigService:
         self.repository = repository or SubagentConfigRepository
         self.organizations = OrganizationService()
 
-    def get_or_default(self, org_id: uuid.UUID) -> dict[str, int]:
+    def get_or_default(self, org_id: uuid.UUID) -> SubagentSettings:
         """Return the configured depth or defaults without creating a row."""
         row = self.repository.get_by_org(org_id)
         return {"max_depth": row.max_depth if row else DEFAULT_MAX_DEPTH}
 
-    def save_config(self, org_id: uuid.UUID, max_depth: int) -> dict[str, int]:
+    def save_config(self, org_id: uuid.UUID, max_depth: int) -> SubagentSettings:
         """Validate and upsert depth for an existing organization."""
         if type(max_depth) is not int or not 1 <= max_depth <= MAX_SUBAGENT_DEPTH:
             raise ValueError(f"max_depth must be an integer in 1..{MAX_SUBAGENT_DEPTH}")
@@ -187,42 +230,37 @@ class SubagentConfigService:
 class ComputerUseConfigService:
     """Validate the existing organization-scoped computer-use settings."""
 
-    DEFAULTS = {
+    DEFAULTS: ComputerUseSettings = {
         "max_steps": 15,
         "enable_recording": False,
         "screenshot_max_dimension": 2400,
     }
+    _BOUNDS = (("max_steps", 1, 1000), ("screenshot_max_dimension", 320, 7680))
 
-    def __init__(self, repository=None) -> None:
+    def __init__(
+        self, repository: type[ComputerUseConfigRepository] | None = None
+    ) -> None:
         self.repository = repository or ComputerUseConfigRepository
         self.organizations = OrganizationService()
 
-    def get_or_default(self, org_id: uuid.UUID) -> dict[str, Any]:
+    def get_or_default(self, org_id: uuid.UUID) -> ComputerUseSettings:
         """Read the settings without creating a database row."""
         row = self.repository.get_by_org(org_id)
+        if row is None:
+            return self.DEFAULTS.copy()
         return {
-            name: getattr(row, name) if row else default
-            for name, default in self.DEFAULTS.items()
+            "max_steps": row.max_steps,
+            "enable_recording": row.enable_recording,
+            "screenshot_max_dimension": row.screenshot_max_dimension,
         }
 
-    def save_config(self, org_id: uuid.UUID, values: dict[str, Any]) -> dict[str, Any]:
+    def save_config(
+        self, org_id: uuid.UUID, values: dict[str, object]
+    ) -> ComputerUseSettings:
         """Merge a validated partial update over the current configuration."""
         if set(values) - self.DEFAULTS.keys():
             raise ValueError("Unknown computer-use setting")
-        merged = {**self.get_or_default(org_id), **values}
-        for name, minimum, maximum in (
-            ("max_steps", 1, 1000),
-            ("screenshot_max_dimension", 320, 7680),
-        ):
-            value = merged[name]
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, int)
-                or not minimum <= value <= maximum
-            ):
-                raise ValueError(f"{name} must be an integer in {minimum}..{maximum}")
-        if not isinstance(merged["enable_recording"], bool):
-            raise ValueError("enable_recording must be a boolean")
+        merged = self._validated({**self.get_or_default(org_id), **values})
         self.organizations.require_organization(org_id)
         row = self.repository.get_by_org(org_id)
         if row is None:
@@ -230,6 +268,31 @@ class ComputerUseConfigService:
         else:
             self.repository.update(row, **merged)
         return merged
+
+    @classmethod
+    def _validated(cls, merged: dict[str, object]) -> ComputerUseSettings:
+        """Check every merged value against its type and bounds."""
+        recording = merged["enable_recording"]
+        if not isinstance(recording, bool):
+            raise InvalidSettingError("enable_recording must be a boolean")
+        max_steps, dimension = (
+            _bounded_int(merged[name], name, minimum, maximum)
+            for name, minimum, maximum in cls._BOUNDS
+        )
+        return {
+            "max_steps": max_steps,
+            "enable_recording": recording,
+            "screenshot_max_dimension": dimension,
+        }
+
+
+def _bounded_int(value: object, name: str, minimum: int, maximum: int) -> int:
+    """Return *value* if it is an integer (not a bool) within the bounds."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise InvalidSettingError(f"{name} must be an integer in {minimum}..{maximum}")
+    if not minimum <= value <= maximum:
+        raise InvalidSettingError(f"{name} must be an integer in {minimum}..{maximum}")
+    return value
 
 
 class ProviderConfigService:
@@ -296,7 +359,7 @@ class ProviderConfigService:
         *,
         user_id: int,
         account_ids: dict[str, str] | None = None,
-        on_account_used: Any | None = None,
+        on_account_used: AccountUseCallback | None = None,
     ) -> ProviderResolver:
         """Build a resolver for the user's active or answer-frozen accounts."""
         return ProviderResolver(
@@ -331,11 +394,18 @@ class ProviderConfigService:
         account_ids: dict[str, str] | None = None,
     ) -> ProviderModel | None:
         """Return the catalog entry for a plain or namespaced id (best-effort)."""
+        if user_id is None:
+            return None  # catalogs are only read for an account owner
         try:
             models = self.list_models(
                 organization_id, user_id=user_id, account_ids=account_ids
             )
-        except Exception:
+        except _CATALOG_LOOKUP_ERRORS as exc:
+            log.info(
+                "model_catalog_lookup_failed",
+                organization_id=str(organization_id),
+                error_type=type(exc).__name__,
+            )
             return None
         target = (model_id or "").strip()
         candidates = {target, namespaced_model_id(target)}
@@ -367,7 +437,7 @@ class ProviderConfigService:
         model = self.find_model(
             organization_id, model_id, user_id=user_id, account_ids=account_ids
         )
-        return list(getattr(model, "reasoning_efforts", None) or [])
+        return list(model.reasoning_efforts) if model is not None else []
 
     def provider_connected_for_model(
         self,
@@ -402,21 +472,12 @@ class RecentModelService:
     def __init__(self, repository: type[RecentModelRepository] | None = None) -> None:
         self.repository = repository or RecentModelRepository
 
-    def list_for_user(self, org_id: uuid.UUID, user_id: object) -> list[RecentModel]:
+    def list_for_user(self, org_id: uuid.UUID, user_id: int) -> list[RecentModel]:
         """Return the user's recent models, newest first."""
         return self.repository.list_by_user(org_id, user_id)
 
     def record_usage(
-        self,
-        org_id: uuid.UUID,
-        user,
-        *,
-        model: str,
-        effort: str = "",
-        harness_id: str = "native",
-        mode: str = "build",
+        self, org_id: uuid.UUID, user_id: int, use: RecentModelUse
     ) -> RecentModel | None:
         """Record one used model; None when the model id is blank."""
-        return self.repository.record_usage(
-            org_id, user, model=model, effort=effort, harness_id=harness_id, mode=mode
-        )
+        return self.repository.record_usage(org_id, user_id, use)

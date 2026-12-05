@@ -5,7 +5,7 @@ from __future__ import annotations
 from django.http import HttpRequest
 from ninja import Router, Status
 
-from apps.accounts.api_auth import check_api_key_permission
+from apps.accounts.api_auth import authenticated_user, check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.harness.presenters import computer_use_config_to_out, provider_config_to_out
 from apps.harness.schemas import (
@@ -68,7 +68,9 @@ def list_recent_models(request: HttpRequest):
         OrganizationService().require_membership(request.user, org_id)
         from apps.harness.agent_settings.service import RecentModelService
 
-        rows = RecentModelService().list_for_user(org_id, request.user.id)
+        rows = RecentModelService().list_for_user(
+            org_id, authenticated_user(request).id
+        )
         return Status(200, [_recent_model_to_out(row) for row in rows])
     except AuthenticationError as exc:
         return Status(401, {"detail": exc.message, "code": exc.code})
@@ -89,6 +91,7 @@ def save_recent_model(request: HttpRequest, payload: RecentModelSaveIn):
         org_id = get_organization_id(request)
         OrganizationService().require_membership(request.user, org_id)
         from apps.harness.agent_settings.service import RecentModelService
+        from apps.harness.repositories.agent_settings import RecentModelUse
 
         model_id = (payload.model or "").strip()
         if not model_id:
@@ -97,11 +100,13 @@ def save_recent_model(request: HttpRequest, payload: RecentModelSaveIn):
             )
         row = RecentModelService().record_usage(
             org_id,
-            request.user,
-            model=model_id,
-            effort=(payload.effort or "").strip(),
-            harness_id=payload.harness_id,
-            mode=payload.mode,
+            authenticated_user(request).id,
+            RecentModelUse(
+                model=model_id,
+                effort=(payload.effort or "").strip(),
+                harness_id=payload.harness_id,
+                mode=payload.mode,
+            ),
         )
         if row is None:
             return Status(
@@ -151,11 +156,23 @@ def save_org_agent_configs(request: HttpRequest, payload: AgentConfigSaveIn):
         org_id = get_organization_id(request)
         if denied := common.org_admin_denied(request, org_id):
             return denied
-        from apps.harness.agent_settings.service import AgentConfigService
+        from apps.harness.agent_settings.service import (
+            AgentConfigInput,
+            AgentConfigService,
+        )
 
         rows = AgentConfigService().save_configs(
             org_id,
-            [item.model_dump() for item in payload.configs],
+            [
+                AgentConfigInput(
+                    agent=item.agent,
+                    model=item.model,
+                    effort=item.effort,
+                    inherit_model=item.inherit_model,
+                    effort_strategy=item.effort_strategy,
+                )
+                for item in payload.configs
+            ],
         )
         return Status(200, [_agent_config_to_out(row) for row in rows])
     except AuthenticationError as exc:

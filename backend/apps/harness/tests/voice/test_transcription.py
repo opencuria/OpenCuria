@@ -159,15 +159,13 @@ async def test_malformed_catalog_has_safe_fallback(body) -> None:
 @pytest.mark.django_db(transaction=True)
 def test_cleanup_model_falls_back_to_build(organization) -> None:
     """New users need no unrelated small-model setting if Build is configured."""
-    from apps.harness.repositories.agent_settings import AgentConfigRepository
+    from apps.harness.repositories.agent_settings import (
+        AgentConfigRepository,
+        AgentModelChoice,
+    )
 
     AgentConfigRepository.upsert(
-        organization,
-        "build",
-        model="openrouter/test",
-        effort="low",
-        inherit_model=False,
-        effort_strategy="fixed",
+        organization.id, "build", AgentModelChoice("openrouter/test", "low")
     )
     assert VoiceService._cleanup_model(organization.id) == ("openrouter/test", "low")
 

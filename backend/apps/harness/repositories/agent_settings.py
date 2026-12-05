@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 
 from django.utils import timezone
 
@@ -13,6 +14,26 @@ from apps.harness.models.agent_settings import (
     SubagentConfig,
 )
 from apps.harness.models.provider_accounts import ProviderConfig
+
+
+@dataclass(frozen=True)
+class AgentModelChoice:
+    """The model and effort an organization stores for one agent."""
+
+    model: str = ""
+    effort: str = ""
+    inherit_model: bool = False
+    effort_strategy: str = "fixed"
+
+
+@dataclass(frozen=True)
+class RecentModelUse:
+    """One composer model selection to remember for a user."""
+
+    model: str
+    effort: str = ""
+    harness_id: str = "native"
+    mode: str = "build"
 
 
 class ProviderConfigRepository:
@@ -89,25 +110,16 @@ class AgentConfigRepository:
         )
 
     @staticmethod
-    def upsert(
-        org,
-        agent: str,
-        *,
-        model: str = "",
-        effort: str = "",
-        inherit_model: bool = False,
-        effort_strategy: str = "fixed",
-    ) -> AgentConfig:
+    def upsert(org_id: uuid.UUID, agent: str, choice: AgentModelChoice) -> AgentConfig:
         """Create or update the agent config for an org+agent."""
-        org_id = getattr(org, "id", org)
         config, _ = AgentConfig.objects.update_or_create(
             organization_id=org_id,
             agent=agent,
             defaults={
-                "model": model,
-                "effort": effort,
-                "inherit_model": inherit_model,
-                "effort_strategy": effort_strategy,
+                "model": choice.model,
+                "effort": choice.effort,
+                "inherit_model": choice.inherit_model,
+                "effort_strategy": choice.effort_strategy,
             },
         )
         return config
@@ -164,7 +176,7 @@ class RecentModelRepository:
     MAX_ENTRIES = 10
 
     @staticmethod
-    def list_by_user(org_id: uuid.UUID, user_id: object) -> list[RecentModel]:
+    def list_by_user(org_id: uuid.UUID, user_id: int) -> list[RecentModel]:
         """List recent models for an org user, newest first."""
         return list(
             RecentModel.objects.filter(
@@ -177,47 +189,35 @@ class RecentModelRepository:
 
     @staticmethod
     def record_usage(
-        org_id: uuid.UUID,
-        user,
-        *,
-        model: str,
-        effort: str = "",
-        harness_id: str = "native",
-        mode: str = "build",
+        org_id: uuid.UUID, user_id: int, use: RecentModelUse
     ) -> RecentModel | None:
         """Upsert one recent-model row (LRU); ignore blank model ids.
 
         Oldest rows beyond MAX_ENTRIES are pruned so the table stays small.
         """
-        model_id = (model or "").strip()
+        model_id = (use.model or "").strip()
         if not model_id:
             return None
-        effort_token = (effort or "").strip().lower()
-        org_pk = getattr(org_id, "id", org_id)
+        effort_token = (use.effort or "").strip().lower()
         row, _ = RecentModel.objects.update_or_create(
-            organization_id=org_pk,
-            user_id=getattr(user, "id", user),
+            organization_id=org_id,
+            user_id=user_id,
             model=model_id[:255],
             defaults={
                 "effort": effort_token[:50],
-                "harness_id": harness_id,
-                "mode": mode,
+                "harness_id": use.harness_id,
+                "mode": use.mode,
             },
         )
         # Bump recency explicitly after updating the saved selection.
         RecentModel.objects.filter(pk=row.pk).update(last_used_at=timezone.now())
         row.refresh_from_db()
         # Prune overflow (keep newest MAX_ENTRIES).
+        owned = RecentModel.objects.filter(organization_id=org_id, user_id=user_id)
         keep_ids = list(
-            RecentModel.objects.filter(
-                organization_id=org_pk,
-                user_id=getattr(user, "id", user),
-            )
-            .order_by("-last_used_at", "-created_at")
-            .values_list("id", flat=True)[: RecentModelRepository.MAX_ENTRIES]
+            owned.order_by("-last_used_at", "-created_at").values_list("id", flat=True)[
+                : RecentModelRepository.MAX_ENTRIES
+            ]
         )
-        RecentModel.objects.filter(
-            organization_id=org_pk,
-            user_id=getattr(user, "id", user),
-        ).exclude(id__in=keep_ids).delete()
+        owned.exclude(id__in=keep_ids).delete()
         return row

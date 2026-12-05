@@ -16,7 +16,10 @@ from django.test import Client
 
 from apps.accounts.models import APIKeyPermission
 from apps.harness.models.agent_settings import RecentModel
-from apps.harness.repositories.agent_settings import RecentModelRepository
+from apps.harness.repositories.agent_settings import (
+    RecentModelRepository,
+    RecentModelUse,
+)
 from apps.harness.tests.helpers import api_client
 from apps.organizations.models import Membership, MembershipRole, Organization
 
@@ -148,7 +151,9 @@ def test_recent_models_lru_cap(recent_setup):
     org = recent_setup["org"]
     owner = recent_setup["owner"]
     for i in range(12):
-        RecentModelRepository.record_usage(org.id, owner, model=f"m-{i:02d}")
+        RecentModelRepository.record_usage(
+            org.id, owner.id, RecentModelUse(model=f"m-{i:02d}")
+        )
     rows = RecentModelRepository.list_by_user(org.id, owner.id)
     assert len(rows) == RecentModelRepository.MAX_ENTRIES == 10
     assert [row.model for row in rows] == [f"m-{i:02d}" for i in range(11, 1, -1)]
