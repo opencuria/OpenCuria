@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from apps.runners.enums import ProcessStatus
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
+from apps.runners.services.infra.frontend_bus import ProcessStatusUpdate
 from common.exceptions import ConflictError
 from common.generated import realtime_runner as runner_events
 from common.generated.realtime_runner import JsonObject
@@ -152,12 +153,14 @@ class ProcessStateService:
             exit_code=exit_code,
         )
         self.frontend_bus.push_process_status(
-            workspace_id=str(workspace_id),
-            process_id=str(process_id),
-            status=status,
-            exit_code=exit_code,
-            pid=stored.pid,
-            run_count=stored.run_count,
+            ProcessStatusUpdate(
+                workspace_id=str(workspace_id),
+                process_id=str(process_id),
+                status=status,
+                exit_code=exit_code,
+                pid=stored.pid,
+                run_count=stored.run_count,
+            )
         )
         logger.info(
             "Stopped background process %s in workspace %s (status=%s)",
@@ -186,12 +189,14 @@ class ProcessStateService:
             exit_code=exit_code,
         )
         self.frontend_bus.push_process_status(
-            workspace_id=str(workspace_id),
-            process_id=str(process_id),
-            status=ProcessStatus.EXITED,
-            exit_code=exit_code,
-            pid=stored.pid,
-            run_count=stored.run_count,
+            ProcessStatusUpdate(
+                workspace_id=str(workspace_id),
+                process_id=str(process_id),
+                status=ProcessStatus.EXITED,
+                exit_code=exit_code,
+                pid=stored.pid,
+                run_count=stored.run_count,
+            )
         )
         refreshed = await sync_to_async(self.processes.get_for_workspace)(
             process_id, workspace_id
@@ -351,11 +356,13 @@ class ProcessStateService:
                         exit_code=exit_code,
                     )
                     self.frontend_bus.push_process_status(
-                        workspace_id=str(workspace_id),
-                        process_id=str(process_id),
-                        status=ProcessStatus.EXITED,
-                        exit_code=exit_code,
-                        pid=process.pid,
+                        ProcessStatusUpdate(
+                            workspace_id=str(workspace_id),
+                            process_id=str(process_id),
+                            status=ProcessStatus.EXITED,
+                            exit_code=exit_code,
+                            pid=process.pid,
+                        )
                     )
                     refreshed = await sync_to_async(self.processes.get_for_workspace)(
                         process_id, workspace_id
@@ -408,12 +415,14 @@ class ProcessStateService:
                 refreshed = await sync_to_async(self.processes.get_by_id)(process.id)
                 current = refreshed or process
                 self.frontend_bus.push_process_status(
-                    workspace_id=str(workspace_id),
-                    process_id=key,
-                    status=ProcessStatus.RUNNING,
-                    pid=current.pid,
-                    log_path=current.log_path or None,
-                    run_count=current.run_count,
+                    ProcessStatusUpdate(
+                        workspace_id=str(workspace_id),
+                        process_id=key,
+                        status=ProcessStatus.RUNNING,
+                        pid=current.pid,
+                        log_path=current.log_path or None,
+                        run_count=current.run_count,
+                    )
                 )
                 logger.info(
                     "Process %s reattached on runner (pid=%s)",
@@ -435,11 +444,13 @@ class ProcessStateService:
                     exit_code=exit_code,
                 )
                 self.frontend_bus.push_process_status(
-                    workspace_id=str(workspace_id),
-                    process_id=key,
-                    status=ProcessStatus.EXITED,
-                    exit_code=exit_code,
-                    pid=process.pid,
+                    ProcessStatusUpdate(
+                        workspace_id=str(workspace_id),
+                        process_id=key,
+                        status=ProcessStatus.EXITED,
+                        exit_code=exit_code,
+                        pid=process.pid,
+                    )
                 )
                 logger.info(
                     "Process %s vanished from runner report, marking exited",
@@ -487,10 +498,12 @@ class ProcessStateService:
                 exit_code=None,
             )
             self.frontend_bus.push_process_status(
-                workspace_id=str(workspace_id),
-                process_id=str(process.id),
-                status=ProcessStatus.FAILED,
-                pid=None,
+                ProcessStatusUpdate(
+                    workspace_id=str(workspace_id),
+                    process_id=str(process.id),
+                    status=ProcessStatus.FAILED,
+                    pid=None,
+                )
             )
             logger.info(
                 "Process %s never confirmed start (pid=None), marking failed",
@@ -555,11 +568,13 @@ class ProcessStateService:
                     exit_code=exit_code,
                 )
                 self.frontend_bus.push_process_status(
-                    workspace_id=str(workspace_id),
-                    process_id=str(process.id),
-                    status=ProcessStatus.EXITED,
-                    exit_code=exit_code,
-                    pid=process.pid,
+                    ProcessStatusUpdate(
+                        workspace_id=str(workspace_id),
+                        process_id=str(process.id),
+                        status=ProcessStatus.EXITED,
+                        exit_code=exit_code,
+                        pid=process.pid,
+                    )
                 )
                 logger.info(
                     "Process %s exited on runner (exit_code=%s)",
@@ -590,10 +605,12 @@ class ProcessStateService:
         )
         for process in running:
             self.frontend_bus.push_process_status(
-                workspace_id=str(workspace_id),
-                process_id=str(process.id),
-                status=ProcessStatus.KILLED,
-                pid=process.pid,
+                ProcessStatusUpdate(
+                    workspace_id=str(workspace_id),
+                    process_id=str(process.id),
+                    status=ProcessStatus.KILLED,
+                    pid=process.pid,
+                )
             )
         logger.info(
             "Marked %d processes killed for workspace %s (%s)",

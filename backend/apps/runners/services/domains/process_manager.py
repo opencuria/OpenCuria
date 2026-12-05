@@ -14,6 +14,7 @@ from django.db import IntegrityError
 from apps.runners.enums import ProcessStatus
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
 from apps.runners.repositories.processes import NewProcess, ProcessRestart
+from apps.runners.services.infra.frontend_bus import ProcessStatusUpdate
 from apps.runners.services.process_lookup import ProcessLookupService
 from common.exceptions import ConflictError
 from common.generated import realtime_runner as runner_events
@@ -194,12 +195,14 @@ class ProcessManagerService:
         if refreshed is None:
             raise ConflictError(f"Process record {run.process_id} vanished after start")
         self.frontend_bus.push_process_status(
-            workspace_id=str(workspace_id),
-            process_id=str(run.process_id),
-            status=ProcessStatus.RUNNING,
-            pid=refreshed.pid,
-            log_path=log_path,
-            run_count=run.run_count,
+            ProcessStatusUpdate(
+                workspace_id=str(workspace_id),
+                process_id=str(run.process_id),
+                status=ProcessStatus.RUNNING,
+                pid=refreshed.pid,
+                log_path=log_path,
+                run_count=run.run_count,
+            )
         )
         logger.info(
             "Started background process %s in workspace %s (pid=%s, run=%s)",
@@ -345,10 +348,12 @@ class ProcessManagerService:
             exit_code=None,
         )
         self.frontend_bus.push_process_status(
-            workspace_id=str(workspace_id),
-            process_id=str(process_id),
-            status=ProcessStatus.FAILED,
-            run_count=run_count,
+            ProcessStatusUpdate(
+                workspace_id=str(workspace_id),
+                process_id=str(process_id),
+                status=ProcessStatus.FAILED,
+                run_count=run_count,
+            )
         )
 
     async def restart_process(
@@ -407,12 +412,14 @@ class ProcessManagerService:
         )
         process = refreshed or current
         self.frontend_bus.push_process_status(
-            workspace_id=str(workspace_id),
-            process_id=str(process_id),
-            status=ProcessStatus.RUNNING,
-            pid=process.pid,
-            log_path=log_path,
-            run_count=run_count,
+            ProcessStatusUpdate(
+                workspace_id=str(workspace_id),
+                process_id=str(process_id),
+                status=ProcessStatus.RUNNING,
+                pid=process.pid,
+                log_path=log_path,
+                run_count=run_count,
+            )
         )
         logger.info(
             "Restarted background process %s in workspace %s (pid=%s, run=%s)",

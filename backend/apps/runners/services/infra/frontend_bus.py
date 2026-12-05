@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import uuid
+from collections.abc import Coroutine
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, TypeVar
 
 import structlog
@@ -18,13 +21,27 @@ from common.workspace_lifecycle import WorkspaceStatus
 if TYPE_CHECKING:
     from apps.runners.models.runners import Runner
     from apps.runners.models.workspaces import Workspace
-
-if TYPE_CHECKING:
     from apps.runners.repositories.workspaces import WorkspaceRepository
 
 P = TypeVar("P")
 
 logger = structlog.get_logger(__name__)
+
+#: Background process states the frontend shows.
+_PROCESS_STATUSES = ("running", "exited", "killed", "failed")
+
+
+@dataclass(frozen=True)
+class ProcessStatusUpdate:
+    """A background process status change, as subscribed frontends receive it."""
+
+    workspace_id: str
+    process_id: str
+    status: str
+    exit_code: int | None = None
+    pid: int | None = None
+    log_path: str | None = None
+    run_count: int | None = None
 
 
 class FrontendBusService:
@@ -37,6 +54,17 @@ class FrontendBusService:
     ) -> None:
         """Compose this service without inheriting sibling behavior or state."""
         self.workspaces = workspaces
+        # The loop keeps only weak references to tasks: hold every scheduled
+        # delivery until it finished.
+        self._deliveries: set[asyncio.Task[None]] = set()
+
+    def _schedule(
+        self, loop: asyncio.AbstractEventLoop, delivery: Coroutine[object, object, None]
+    ) -> None:
+        """Run a delivery on *loop* and keep it referenced until it finished."""
+        task = loop.create_task(delivery)
+        self._deliveries.add(task)
+        task.add_done_callback(self._deliveries.discard)
 
     def forward_to_frontend(
         self,
@@ -81,8 +109,9 @@ class FrontendBusService:
                     event, data, workspace_id, **recipients
                 )
             else:
-                loop.create_task(
-                    realtime.emit_to_frontend(event, data, workspace_id, **recipients)
+                self._schedule(
+                    loop,
+                    realtime.emit_to_frontend(event, data, workspace_id, **recipients),
                 )
         except Exception:
             logger.exception(
@@ -135,15 +164,16 @@ class FrontendBusService:
         else:
             # Only projection crosses the sync boundary. Delivery must stay on
             # this loop, not bounce back from the executor via async_to_sync.
-            loop.create_task(
-                self._forward_workspace_operation_async(workspace_id, active_operation)
+            self._schedule(
+                loop,
+                self._forward_workspace_operation_async(workspace_id, active_operation),
             )
 
     def _project_workspace_operation(
         self, workspace_id: str, active_operation: str | None
     ) -> events.WorkspaceOperationChanged:
         """Read the committed operation and lifecycle projection synchronously."""
-        workspace = self.workspaces.get_by_id(workspace_id)
+        workspace = self.workspaces.get_by_id(uuid.UUID(workspace_id))
         operation = WorkspaceOperationRepository.project(workspace_id, active_operation)
         payload: events.WorkspaceOperationChanged = {
             "workspace_id": workspace_id,
@@ -189,40 +219,31 @@ class FrontendBusService:
         }
         if task_id:
             payload["task_id"] = task_id
-        owner_id = workspace.created_by_id
         self.forward_to_frontend(
             events.WORKSPACE_STATUS_CHANGED,
             payload,
             str(workspace.id),
-            owner_id=str(owner_id) if owner_id is not None else None,
+            owner_id=str(workspace.created_by_id),
         )
 
-    def push_process_status(
-        self,
-        *,
-        workspace_id: str,
-        process_id: str,
-        status: str,
-        exit_code: int | None = None,
-        pid: int | None = None,
-        log_path: str | None = None,
-        run_count: int | None = None,
-    ) -> None:
+    def push_process_status(self, update: ProcessStatusUpdate) -> None:
         """Forward a background-process status change to the frontend."""
-        if status not in ("running", "exited", "killed", "failed"):
-            raise ValueError(f"Unknown background process status {status!r}")
+        if update.status not in _PROCESS_STATUSES:
+            raise ValueError(f"Unknown background process status {update.status!r}")
         payload: events.ProcessStatusChanged = {
-            "workspace_id": workspace_id,
-            "process_id": process_id,
-            "status": status,
-            "exit_code": exit_code,
-            "pid": pid,
+            "workspace_id": update.workspace_id,
+            "process_id": update.process_id,
+            "status": update.status,
+            "exit_code": update.exit_code,
+            "pid": update.pid,
         }
-        if log_path is not None:
-            payload["log_path"] = log_path
-        if run_count is not None:
-            payload["run_count"] = run_count
-        self.forward_to_frontend(events.PROCESS_STATUS_CHANGED, payload, workspace_id)
+        if update.log_path is not None:
+            payload["log_path"] = update.log_path
+        if update.run_count is not None:
+            payload["run_count"] = update.run_count
+        self.forward_to_frontend(
+            events.PROCESS_STATUS_CHANGED, payload, update.workspace_id
+        )
 
     def push_process_removed(
         self,
