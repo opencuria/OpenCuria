@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from common.exceptions import ConflictError
+
+if TYPE_CHECKING:
+    from apps.harness.models.sessions import HarnessSession
 
 
 @dataclass(frozen=True)
@@ -20,7 +23,7 @@ class RunSettingsSnapshot:
     skill_ids: tuple[str, ...]
 
     @classmethod
-    def capture(cls, session: Any) -> RunSettingsSnapshot:
+    def capture(cls, session: HarnessSession) -> RunSettingsSnapshot:
         """Copy configuration identities only, never credentials or engine secrets."""
         return cls(
             mode=getattr(session, "mode", None) or "",
@@ -38,7 +41,7 @@ class RunSettingsSnapshot:
         return payload
 
     @classmethod
-    def from_payload(cls, payload: dict[str, Any]) -> RunSettingsSnapshot:
+    def from_payload(cls, payload: object) -> RunSettingsSnapshot:
         """Validate the stored DTO before comparing it with current configuration."""
         fields = {"mode", "agent_name", "model", "reasoning_effort", "harness_id"}
         if (
@@ -54,8 +57,8 @@ class RunSettingsSnapshot:
             skill_ids=tuple(payload["skill_ids"]),
         )
 
-    def require_current(self, session: Any) -> None:
-        """A queued prompt must never silently run with subsequently changed options."""
+    def require_current(self, session: HarnessSession) -> None:
+        """Refuse a queued prompt whose options changed after it was submitted."""
         if self != self.capture(session):
             raise ConflictError(
                 "Chat settings changed while this run was queued; send it again "
@@ -63,7 +66,7 @@ class RunSettingsSnapshot:
                 code="run_configuration_changed",
             )
 
-    def retain_execution_settings(self, session: Any) -> None:
+    def retain_execution_settings(self, session: HarnessSession) -> None:
         """Keep skill-persistence rereads from replacing the captured run options.
 
         Skills retain their separately validated selection. Provider defaults are

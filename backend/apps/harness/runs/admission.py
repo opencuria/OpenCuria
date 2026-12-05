@@ -208,7 +208,7 @@ class RunAdmission:
         edit_committed = False
         original_last_message_at = session.last_message_at
         original_updated_at = session.updated_at
-        spawned_task: asyncio.Task | None = None
+        spawned_task: asyncio.Task[object] | None = None
         provider_turn_id: uuid.UUID | None = None
         provider_turn_holder: str | None = None
         title_holder: str | None = None
@@ -436,7 +436,7 @@ class RunAdmission:
             self.ports.run_registry.start_execution(key, spawned_task)
             self.ports.run_registry.release_admission(key)
 
-            def run_done(task: asyncio.Task) -> None:
+            def run_done(task: asyncio.Task[object]) -> None:
                 # A cancelled task may never execute its first instruction, so
                 # neither the run's except nor finally would finalize its shell.
                 if task.cancelled() and not active_run.execution_started:

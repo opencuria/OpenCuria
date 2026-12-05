@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from typing import Any, Protocol
+from typing import Protocol, TypedDict, Unpack
 
 from apps.harness.engines.catalog import (
     ENGINE_IDS,
@@ -34,6 +34,19 @@ class NativeRunReadiness(Protocol):
         ...
 
 
+class ScheduledRunRequest(TypedDict):
+    """An unattended run's stored engine selection and its owner's scope."""
+
+    organization_id: uuid.UUID
+    owner_id: int
+    workspace_id: uuid.UUID
+    mode: str
+    harness_id: str
+    model: str
+    reasoning_effort: str
+    skill_ids: list[str]
+
+
 class RunSettingsService:
     """Normalize stored engine settings and check the owner's run readiness."""
 
@@ -42,30 +55,19 @@ class RunSettingsService:
         self._harness = harness
 
     @staticmethod
-    def normalize_harness_id(value: Any) -> str:
+    def normalize_harness_id(value: object) -> str:
         """Return the engine id for *value*.
 
         Raises:
             ValueError: *value* is not ``native``, ``claude`` or ``codex``.
         """
-        if not isinstance(value, str):
-            raise ValueError("harness_id must be native, claude or codex")
-        harness_id = value.strip().lower()
+        harness_id = value.strip().lower() if isinstance(value, str) else ""
         if harness_id not in ENGINE_IDS:
             raise ValueError("harness_id must be native, claude or codex")
         return harness_id
 
     def validate_scheduled(
-        self,
-        *,
-        organization_id: uuid.UUID,
-        owner_id: int,
-        workspace_id: uuid.UUID,
-        mode: str,
-        harness_id: str,
-        model: str,
-        reasoning_effort: str,
-        skill_ids: list[str],
+        self, **request: Unpack[ScheduledRunRequest]
     ) -> tuple[str, str]:
         """Return the model and effort to store once the owner can run them.
 
@@ -74,22 +76,24 @@ class RunSettingsService:
                 lacks the engine authorization a scheduled run needs.
             NotFoundError: No native provider is connected for the model.
         """
-        harness_id = self.normalize_harness_id(harness_id)
-        raw_model = model.strip()
-        raw_effort = reasoning_effort.strip()
+        organization_id = request["organization_id"]
+        owner_id = request["owner_id"]
+        harness_id = self.normalize_harness_id(request["harness_id"])
+        raw_model = request["model"].strip()
+        raw_effort = request["reasoning_effort"].strip()
 
         if harness_id == "native":
             effort = normalize_reasoning_effort(raw_effort)
             validation_session = HarnessSession(
-                workspace_id=workspace_id,
+                workspace_id=request["workspace_id"],
                 organization_id=organization_id,
                 # Provider accounts are personal: validate the owner's selection.
                 created_by_id=owner_id,
-                mode=mode,
-                agent_name=mode,
+                mode=request["mode"],
+                agent_name=request["mode"],
                 model=raw_model,
                 reasoning_effort=effort,
-                skill_ids=skill_ids,
+                skill_ids=request["skill_ids"],
             )
             self._harness().validate_provider_for_run(
                 organization_id, validation_session

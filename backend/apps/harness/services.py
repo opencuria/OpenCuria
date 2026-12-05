@@ -221,7 +221,7 @@ class HarnessService:
         await self.collaborators.provider_turns().finish_hold(turn_id, holder)
 
     def watch_provider_followup(
-        self, context: dict[str, Any], task: asyncio.Task, holder: str
+        self, context: dict[str, Any], task: asyncio.Task[object], holder: str
     ) -> None:
         """Cancel the follower task when its provider turn is revoked."""
         self.collaborators.provider_turns().watch_followup(context, task, holder)

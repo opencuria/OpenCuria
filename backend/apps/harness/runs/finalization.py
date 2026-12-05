@@ -60,7 +60,7 @@ class RunFinalizationPorts:
     schedule_steer_followup: Callable[[HarnessSession, list[Any]], None]
     session_status_payload: Callable[..., dict[str, Any]]
     sessions: type[HarnessSessionRepository]
-    spawn_background: Callable[..., asyncio.Task]
+    spawn_background: Callable[..., asyncio.Task[object]]
     timeline: RunTimeline
     user_abort_requested: Callable[[HarnessSession], bool]
     watch_provider_followup: Callable[..., None]

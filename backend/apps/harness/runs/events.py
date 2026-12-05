@@ -8,7 +8,7 @@ receiver from their ``AppConfig.ready()``, so dependencies point one way.
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Any, TypedDict, Unpack
 
 import structlog
 from django.dispatch import Signal
@@ -31,7 +31,7 @@ session_activity_changed = Signal()
 """Low-frequency session status and gate events, independent of socket clients."""
 
 
-async def publish_session_activity(event: str, data: dict) -> None:
+async def publish_session_activity(event: str, data: dict[str, Any]) -> None:
     """Publish lifecycle changes without putting consumers on the token hot path."""
     if event not in {
         FRONTEND_EVENT_STATUS,
@@ -68,28 +68,35 @@ async def publish_assistant_run_finished(
             )
 
 
+class StatusIdentity(TypedDict, total=False):
+    """The turn a status belongs to; missing ids come from the run context."""
+
+    model: str
+    assistant_id: str
+    user_message_id: str
+    context: dict[str, Any] | None
+
+
 def session_status_payload(
-    session: HarnessSession,
-    status: str,
-    *,
-    model: str = "",
-    assistant_id: str = "",
-    user_message_id: str = "",
-    context: dict[str, Any] | None = None,
+    session: HarnessSession, status: str, **identity: Unpack[StatusIdentity]
 ) -> dict[str, Any]:
     """Shape a ``harness.session_status`` payload.
 
     Missing message ids fall back to the run *context* so a fresh turn is never
     attached to an older answer.
     """
-    context = context or {}
-    assistant_id = assistant_id or str(context.get("message_id", "") or "")
-    user_message_id = user_message_id or str(context.get("user_message_id", "") or "")
+    context = identity.get("context") or {}
+    assistant_id = identity.get("assistant_id") or str(
+        context.get("message_id", "") or ""
+    )
+    user_message_id = identity.get("user_message_id") or str(
+        context.get("user_message_id", "") or ""
+    )
     payload: dict[str, Any] = {
         "workspace_id": str(session.workspace_id),
         "session_id": str(session.id),
         "status": status,
-        "model": (model or session.model or "").strip(),
+        "model": (identity.get("model") or session.model or "").strip(),
         "reasoning_effort": session.reasoning_effort or "",
     }
     if assistant_id:

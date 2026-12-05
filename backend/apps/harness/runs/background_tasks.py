@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 
 import structlog
 from asgiref.sync import ThreadSensitiveContext
@@ -21,7 +21,7 @@ class BackgroundTaskSupervisor:
     """
 
     def __init__(self) -> None:
-        self._tasks: set[asyncio.Task] = set()
+        self._tasks: set[asyncio.Task[object]] = set()
         self._shutdown: asyncio.Task[None] | None = None
 
     @property
@@ -49,20 +49,20 @@ class BackgroundTaskSupervisor:
 
         task = asyncio.create_task(owned(), context=contextvars.Context())
 
-        def close_unstarted(done: asyncio.Task) -> None:
-            if done.cancelled() and not entered and hasattr(coro, "close"):
+        def close_unstarted(done: asyncio.Task[object]) -> None:
+            if done.cancelled() and not entered and isinstance(coro, Coroutine):
                 coro.close()
 
         task.add_done_callback(close_unstarted)
         self.track(task)
         return task
 
-    def track(self, task: asyncio.Task) -> None:
+    def track(self, task: asyncio.Task[object]) -> None:
         """Take ownership of a task before the caller can suspend."""
         self._tasks.add(task)
         task.add_done_callback(self._finished)
 
-    def _finished(self, task: asyncio.Task) -> None:
+    def _finished(self, task: asyncio.Task[object]) -> None:
         self._tasks.discard(task)
         if not task.cancelled() and task.exception() is not None:
             log.error("harness_supervised_task_failed", error=str(task.exception()))

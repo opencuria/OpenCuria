@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -52,7 +53,7 @@ class RunCancellation:
         """
         current = asyncio.current_task()
         while True:
-            pending: dict[asyncio.Task, str] = {}
+            pending: dict[asyncio.Task[object], str] = {}
             for key, run in tuple(self.ports.run_registry.records.items()):
                 self.cancel_owned_task(key)
                 for task in (run.task, run.admission):
@@ -112,7 +113,9 @@ class RunCancellation:
         ):
             return
         registry.unlink_parent(key)
-        parent_run = registry.get(parent) if parent else None
+        if not parent:
+            return
+        parent_run = registry.get(parent)
         if parent_run is not None and not parent_run.is_running:
             self.forget_run(parent)
 
@@ -126,12 +129,11 @@ class RunCancellation:
             # No follow-up here (the run's cleanup is unconfirmed), but clients
             # must not keep showing messages that will never be delivered.
             log.warning("harness_steers_discarded", session_id=key, count=len(dropped))
-            try:
+            # RuntimeError: no running loop to schedule the notice on.
+            with contextlib.suppress(RuntimeError):
                 self.ports.spawn_background(
                     self.ports.emit_empty_steer_queue(key, workspace_id)
                 )
-            except RuntimeError:  # pragma: no cover -- no running loop
-                pass
         self.ports.run_registry.release_context(key)
         self.ports.run_registry.release_event_lock(key)
         try:
@@ -154,7 +156,7 @@ class RunCancellation:
                     changed = True
         return keys
 
-    def owned_run_task(self, key: str) -> asyncio.Task | None:
+    def owned_run_task(self, key: str) -> asyncio.Task[object] | None:
         """Return the run owner for *key*.
 
         Child admissions are the parent tool task (``harness-tool-*``).
@@ -171,7 +173,7 @@ class RunCancellation:
             return None
         return admission
 
-    def _startup_admission(self, key: str) -> asyncio.Task | None:
+    def _startup_admission(self, key: str) -> asyncio.Task[object] | None:
         """Return an in-flight ``start_run`` when no background owner exists yet."""
         task = self.ports.run_registry.get_task(key)
         if task is not None and not task.done():
@@ -207,7 +209,7 @@ class RunCancellation:
             self.ports.run_registry.request_abort(key)
             self.cancel_owned_task(key)
 
-    async def _join_owned_task(self, key: str, task: asyncio.Task) -> None:
+    async def _join_owned_task(self, key: str, task: asyncio.Task[object]) -> None:
         """Wait for *task* without abandoning it if this stop is cancelled."""
         if task.done() or task is asyncio.current_task():
             return
@@ -229,7 +231,7 @@ class RunCancellation:
         while True:
             closure.update(self.descendant_keys(root))
             self._arm_abort_keys(closure)
-            pending: list[tuple[str, asyncio.Task]] = []
+            pending: list[tuple[str, asyncio.Task[object]]] = []
             seen: set[int] = set()
             for key in closure:
                 candidates = (
@@ -372,7 +374,7 @@ class RunCancellation:
         return self.ports.run_registry.is_aborted(key)
 
     def parent_stop_in_progress(self, session: HarnessSession) -> bool:
-        """True when user stop must end *session* instead of returning a tool error."""
+        """Return whether a user stop must end *session* instead of a tool error."""
         if self.user_abort_requested(session):
             return True
         parent_task = self.ports.run_registry.get_task(str(session.id))

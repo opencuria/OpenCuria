@@ -393,7 +393,7 @@ class HarnessPartRepository:
         return part
 
     @staticmethod
-    def append_output_by_id(part_id: uuid.UUID, delta: str) -> None:
+    def append_output_by_id(part_id: uuid.UUID | str, delta: str) -> None:
         """Append a stream delta without loading the growing output column."""
         delta = delta or ""
         if not delta:
