@@ -14,7 +14,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.models import WorkspaceInfo
-from src.runtime.base import CommandOutputLimitError
+from src.runtime.base import CommandOutputLimitError, RuntimeBackend
+from src.runtime.guest_paths import GUEST_TMP
 from src.services.files import (
     FILE_READ_ABSOLUTE_MAX_SIZE,
     FileManager,
@@ -35,7 +36,7 @@ def directory() -> Iterator[Path]:
         yield Path(path)
 
 
-def _manager(runtime: object) -> tuple[FileManager, uuid.UUID]:
+def _manager(runtime: RuntimeBackend) -> tuple[FileManager, uuid.UUID]:
     workspace_id = uuid.uuid4()
     info = WorkspaceInfo(workspace_id, "local", "running")
     return FileManager(
@@ -85,7 +86,7 @@ async def test_concurrent_reads_keep_responses_independent(directory: Path) -> N
     """Sharing the existing four-channel semaphore cannot mix file payloads."""
     sources = [directory / f"payload-{index}.bin" for index in range(8)]
     contents = [bytes([index]) * (64 * 1024 + index) for index in range(8)]
-    for source, content in zip(sources, contents):
+    for source, content in zip(sources, contents, strict=True):
         source.write_bytes(content)
     manager, workspace_id = _manager(LocalFileRuntime())
 
@@ -93,7 +94,7 @@ async def test_concurrent_reads_keep_responses_independent(directory: Path) -> N
         *(manager.read_file(workspace_id, str(source)) for source in sources)
     )
 
-    for result, content in zip(results, contents):
+    for result, content in zip(results, contents, strict=True):
         assert result["content"] == base64.encodebytes(content).decode().strip()
         assert result["size"] == len(content)
         assert result["truncated"] is False
@@ -224,8 +225,10 @@ async def test_read_without_guest_answer_hits_the_runner_deadline(
     """A guest that never answers cannot hold the read (and its channel)."""
     cancelled = asyncio.Event()
 
-    async def hang(*args: object, **kwargs: object) -> tuple[int, str]:
-        if kwargs["command"][0] == "realpath":
+    async def hang(
+        *args: object, command: list[str], **kwargs: object
+    ) -> tuple[int, str]:
+        if command[0] == "realpath":
             return 0, "/workspace/file\n"
         try:
             await asyncio.Event().wait()
@@ -259,10 +262,10 @@ class PathValidationTests(unittest.TestCase):
             sanitize_path("/workspace_backup/secrets.txt")
 
     def test_sanitize_exec_workdir_allows_tmp(self) -> None:
-        assert sanitize_exec_workdir("/tmp") == "/tmp"
+        assert sanitize_exec_workdir(GUEST_TMP) == GUEST_TMP
         assert sanitize_exec_workdir("") == "/workspace"
         assert sanitize_exec_workdir("src") == "/workspace/src"
 
     def test_sanitize_exec_workdir_rejects_newlines(self) -> None:
         with pytest.raises(ValueError, match="Invalid workdir"):
-            sanitize_exec_workdir("/tmp\n")
+            sanitize_exec_workdir(GUEST_TMP + "\n")

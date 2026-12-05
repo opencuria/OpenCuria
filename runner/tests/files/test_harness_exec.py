@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
-import random
+import hashlib
 import tracemalloc
 import uuid
 from pathlib import Path
@@ -14,7 +14,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.models import WorkspaceInfo
-from src.runtime.base import CommandOutputLimitError
+from src.runtime.base import CommandOutputLimitError, RuntimeBackend
+from src.runtime.guest_paths import GUEST_TMP
 from src.services.harness_exec import (
     HARNESS_OUTPUT_LIMIT,
     HARNESS_STREAM_LIMIT,
@@ -95,26 +96,41 @@ def test_invalid_payload_still_raises(
         )
 
 
+def _fuzz(seed: str, size: int) -> bytes:
+    """Return *size* deterministic pseudo-random bytes for *seed*."""
+    return hashlib.shake_256(seed.encode()).digest(size)
+
+
+def _decoded(payload: str) -> str | ValueError:
+    """Decode like the base64 contract, or return its error (binascii.Error)."""
+    try:
+        return base64.b64decode("".join(payload.split())).decode(
+            "utf-8", errors="replace"
+        )
+    except ValueError as exc:
+        return exc
+
+
 def test_permissive_payloads_match_base64_contract() -> None:
     """Exercise whitespace, punctuation, padding and invalid data together."""
-    rng = random.Random(20261029)
-    whitespace = " \t\r\n\v\f\x1c\x85\xa0\u2003\u2028\u3000"
+    noise = " \t\r\n\v\f\x1c\x85\xa0\u2003\u2028\u3000!?"
     for index in range(256):
-        encoded = base64.b64encode(rng.randbytes(index)).decode()
-        payload = "".join(char + rng.choice(whitespace + "!?") for char in encoded)
+        encoded = base64.b64encode(_fuzz(f"data-{index}", index)).decode()
+        picks = _fuzz(f"noise-{index}", len(encoded))
+        payload = "".join(
+            char + noise[pick % len(noise)]
+            for char, pick in zip(encoded, picks, strict=True)
+        )
         if index % 3 == 0:
-            payload = payload.rstrip("=" + whitespace + "!?")
+            payload = payload.rstrip("=" + noise)
         if index % 5 == 0:
             payload += "ñ"
         frame = f"OPENCURIA_STDOUT{payload}OPENCURIA_STDERR\nEXIT:0"
-        try:
-            expected = base64.b64decode("".join(payload.split())).decode(
-                "utf-8", errors="replace"
-            )
-        except (ValueError, binascii.Error) as exc:
-            with pytest.raises(type(exc)) as actual:
+        expected = _decoded(payload)
+        if isinstance(expected, ValueError):
+            with pytest.raises(type(expected)) as actual:
                 HarnessExecService._parse_harness_exec_output(frame)
-            assert str(actual.value) == str(exc)
+            assert str(actual.value) == str(expected)
         else:
             assert HarnessExecService._parse_harness_exec_output(frame) == (
                 expected,
@@ -163,7 +179,9 @@ def test_partial_and_reordered_markers(frame: str, expected: tuple[str, str]) ->
     assert HarnessExecService._parse_harness_exec_output(frame) == expected
 
 
-def _service(runtime: object, tmp_path: Path) -> tuple[HarnessExecService, uuid.UUID]:
+def _service(
+    runtime: RuntimeBackend, tmp_path: Path
+) -> tuple[HarnessExecService, uuid.UUID]:
     workspace_id = uuid.uuid4()
     info = WorkspaceInfo(workspace_id, "local", "running")
     return (
@@ -230,7 +248,9 @@ async def test_rejected_workdir_never_executes(tmp_path: Path) -> None:
     runtime = AsyncMock()
     service, workspace_id = _service(runtime, tmp_path)
     with pytest.raises(ValueError, match="Invalid workdir"):
-        await service.exec_harness_command(workspace_id, "true", workdir="/tmp\nfalse")
+        await service.exec_harness_command(
+            workspace_id, "true", workdir=GUEST_TMP + "\nfalse"
+        )
     runtime.exec_command_wait.assert_not_called()
 
 

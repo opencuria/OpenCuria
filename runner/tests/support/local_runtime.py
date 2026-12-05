@@ -11,8 +11,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from typing_extensions import override
 
 from src.runtime.base import CommandOutputLimitError
+from tests.support.runtime import FakeRuntime
 
 GUEST_WORKSPACE = "/workspace"
 
@@ -106,7 +108,7 @@ def workspace_tempdir(prefix: str) -> tempfile.TemporaryDirectory[str]:
     return tempfile.TemporaryDirectory(prefix=prefix, dir=GUEST_WORKSPACE)
 
 
-class LocalFileRuntime:
+class LocalFileRuntime(FakeRuntime):
     """Execute the real guest argv locally, without VM/SSH transport."""
 
     def __init__(self, env: dict[str, str] | None = None) -> None:
@@ -115,6 +117,7 @@ class LocalFileRuntime:
         self.output_bytes: list[int] = []
         self.processes: list[asyncio.subprocess.Process] = []
 
+    @override
     async def exec_command_wait(
         self,
         instance_id: str,

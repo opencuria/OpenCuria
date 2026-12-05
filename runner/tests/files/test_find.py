@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import uuid
-from unittest.mock import AsyncMock
 
 import pytest
+from typing_extensions import override
 
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
+from src.runtime.base import GuestCommand
 from src.service import WorkspaceService
 from src.services.files import (
     FIND_FILES_DEFAULT_LIMIT,
     build_find_files_command,
     sanitize_find_query,
 )
+from tests.support.runtime import FakeRuntime
 
 
 def _service() -> tuple[WorkspaceService, DummyRuntime, uuid.UUID]:
@@ -29,11 +31,17 @@ def _service() -> tuple[WorkspaceService, DummyRuntime, uuid.UUID]:
     return svc, runtime, workspace_id
 
 
-class DummyRuntime:
-    """Minimal runtime stub for find_files tests."""
+class DummyRuntime(FakeRuntime):
+    """Runtime double answering every guest command with one fixed result."""
 
     def __init__(self) -> None:
-        self.exec_command_wait = AsyncMock(return_value=(0, ""))
+        self.answer: tuple[int, str] = (0, "")
+
+    @override
+    async def _run_command(
+        self, instance_id: str, command: GuestCommand
+    ) -> tuple[int, str]:
+        return self.answer
 
 
 def test_build_find_files_command_prunes_and_caps() -> None:
@@ -65,7 +73,7 @@ def test_sanitize_find_query_rejects_globs_and_traversal() -> None:
 @pytest.mark.asyncio
 async def test_find_files_parses_depth_prefixed_output() -> None:
     svc, runtime, workspace_id = _service()
-    runtime.exec_command_wait.return_value = (
+    runtime.answer = (
         0,
         "1\t/workspace/README.md\n2\t/workspace/src/a.ts\n",
     )
@@ -80,7 +88,7 @@ async def test_find_files_parses_depth_prefixed_output() -> None:
 @pytest.mark.asyncio
 async def test_find_files_treats_sigpipe_as_success_and_truncates() -> None:
     svc, runtime, workspace_id = _service()
-    runtime.exec_command_wait.return_value = (
+    runtime.answer = (
         141,
         "\n".join(
             f"1\t/workspace/f{i}.txt" for i in range(FIND_FILES_DEFAULT_LIMIT + 1)
@@ -94,6 +102,6 @@ async def test_find_files_treats_sigpipe_as_success_and_truncates() -> None:
 @pytest.mark.asyncio
 async def test_find_files_rejects_non_workspace_paths() -> None:
     svc, runtime, workspace_id = _service()
-    runtime.exec_command_wait.return_value = (0, "1\t/etc/passwd\n")
+    runtime.answer = (0, "1\t/etc/passwd\n")
     result = await svc.files.find_files(workspace_id)
     assert result["paths"] == []
