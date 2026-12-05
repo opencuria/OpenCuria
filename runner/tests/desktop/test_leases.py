@@ -49,9 +49,9 @@ class DesktopLeaseTests(DesktopLeaseTestCase):
         assert await reopened.get("one") == row
         await reopened.mark_closing("one")
         await reopened.finish("one")
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Desktop lease ended or stale epoch"):
             await self.reserve()
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Desktop lease ended"):
             await self.store.renew("one", "epoch", 1, 180)
 
     async def test_agent_lease_can_reserve_renew_release_without_desktop_stop(self):
@@ -111,14 +111,17 @@ class DesktopLeaseTests(DesktopLeaseTestCase):
             {"revision": 2},
             {"workspace_id": "other"},
         ):
-            with pytest.raises(ValueError):
+            with pytest.raises(
+                ValueError,
+                match=r"Desktop lease (cannot advance revision|ended or stale epoch|identity mismatch)",
+            ):
                 await self.reserve(**kwargs)
 
     async def test_viewer_revision_cannot_replace_closing(self):
         await self.reserve(kind="viewer")
         await self.store.activate("one", "epoch", 1)
         await self.store.mark_closing("one")
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Desktop lease cannot advance revision"):
             await self.reserve(kind="viewer", revision=2)
         await self.store.finish("one")
         assert (await self.reserve(kind="viewer", revision=2))["revision"] == 2
@@ -157,7 +160,7 @@ class DesktopLeaseTests(DesktopLeaseTestCase):
         manager.close_owner_streams = close
         result = await manager.desktop_action(self.ws, "release", self.intent())
         assert result["lease_state"] == "released"
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Desktop lease ended or stale epoch"):
             await manager.desktop_action(self.ws, "hold", self.intent())
         manager._ensure_desktop_process_locked.assert_not_awaited()
 

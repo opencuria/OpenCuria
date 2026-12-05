@@ -228,14 +228,14 @@ class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unknown_process_id_raises(self) -> None:
         service, _runtime, ws_id = _service_with_workspace()
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Background process nope not found"):
             await service.background.get_background_status(ws_id, "nope")
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Background process nope not found"):
             await service.background.stop_background_process(ws_id, "nope")
 
     async def test_empty_command_raises(self) -> None:
         service, _runtime, ws_id = _service_with_workspace()
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="command must not be empty"):
             await _start_process(service, ws_id, "p-empty", "   ")
 
     async def test_heartbeat_skips_process_probes_for_stopped_workspace(self) -> None:
@@ -592,7 +592,7 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
 
         service.background._targets = WorkspaceTargets(_boom, _boom)
 
-        with pytest.raises(OSError):
+        with pytest.raises(OSError, match="store exploded"):
             await service.background.kill_all_background_processes(ws_id, reason="test")
 
     async def test_remove_workspace_with_evicted_cache_is_rejected(self) -> None:

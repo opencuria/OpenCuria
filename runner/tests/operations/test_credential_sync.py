@@ -96,6 +96,6 @@ async def test_inspection_reports_only_typed_publication_ownership_conflicts(
     observer.recover_interrupted_operation.side_effect = OSError(
         "temporary scan failure"
     )
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match="temporary scan failure"):
         await executor.inspect(payload)
     executor.journal.close()

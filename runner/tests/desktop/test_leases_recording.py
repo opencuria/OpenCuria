@@ -74,7 +74,7 @@ class DesktopRecordingLeaseTests(DesktopLeaseTestCase):
         assert first == second
         runtime.spawn_process.assert_awaited_once()
         await manager.desktop_action(self.ws, "record_stop", {"run_id": "run-1"})
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Recording attempt ended"):
             await manager.desktop_action(self.ws, "record_start", {"run_id": "run-1"})
         await manager.desktop_action(self.ws, "release", intent)
         assert (await self.store.recordings("one"))[0]["state"] == "closed"
@@ -82,7 +82,7 @@ class DesktopRecordingLeaseTests(DesktopLeaseTestCase):
     async def test_record_stop_before_delayed_start_is_durable_fence(self):
         manager, runtime, intent = await self.recording_manager()
         await manager.desktop_action(self.ws, "record_stop", {"run_id": "run-1"})
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Recording attempt ended"):
             await manager.desktop_action(self.ws, "record_start", {"run_id": "run-1"})
         runtime.spawn_process.assert_not_awaited()
         await manager.desktop_action(self.ws, "release", intent)
@@ -141,7 +141,7 @@ class DesktopRecordingLeaseTests(DesktopLeaseTestCase):
     async def test_invalid_recording_token_never_publishes_or_spawns(self):
         manager, runtime, intent = await self.recording_manager()
         runtime.probe_managed_token.return_value = {"boot_id": "partial"}
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Invalid managed guest token"):
             await manager.desktop_action(self.ws, "record_start", {"run_id": "run-1"})
         assert await self.store.recordings("one") == []
         runtime.spawn_process.assert_not_awaited()

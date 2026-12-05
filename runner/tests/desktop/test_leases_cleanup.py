@@ -83,7 +83,9 @@ class DesktopLeaseCleanupTests(DesktopLeaseTestCase):
             _registry,
             _streams,
         ) = await self.lifecycle_manager()
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError, match="Invalid physical workspace-ended evidence"
+        ):
             await manager.workspace_ended(
                 self.ws,
                 "guest",

@@ -65,7 +65,12 @@ class DesktopClipboardSelectionTests(unittest.IsolatedAsyncioTestCase):
             {"copy_selection": True, "shift": 1},
             {"shift": True},
         ):
-            with self.subTest(kwargs=kwargs), pytest.raises(ValueError):
+            with (
+                self.subTest(kwargs=kwargs),
+                pytest.raises(
+                    ValueError, match=r"must be a boolean|shift requires copy_selection"
+                ),
+            ):
                 await self.service.desktop.read_desktop_clipboard(
                     self.workspace_id, **kwargs
                 )

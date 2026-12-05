@@ -19,7 +19,7 @@ class HarnessServiceSandboxTests(unittest.IsolatedAsyncioTestCase):
         service = WorkspaceService(
             runtime={}, settings=RunnerSettings(state_dir=tempfile.mkdtemp())
         )
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Path must be under /workspace"):
             await service.files.write_file_content(
                 uuid.uuid4(), "/etc/passwd", base64.b64encode(b"x").decode()
             )
@@ -59,7 +59,10 @@ class HarnessServiceSandboxTests(unittest.IsolatedAsyncioTestCase):
             service.files.write_file_content(workspace_id, "/etc/passwd", content),
             service.files.list_files(workspace_id, "/etc"),
         ):
-            with self.subTest(operation=operation), pytest.raises(ValueError):
+            with (
+                self.subTest(operation=operation),
+                pytest.raises(ValueError, match="Path must be under /workspace"),
+            ):
                 await operation
 
     def test_parse_exec_output_splits_streams(self) -> None:
@@ -175,17 +178,17 @@ class HarnessServiceSymlinkEscapeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_read_file_rejects_symlink_escape(self) -> None:
         service, _runtime, workspace_id = self._service("/etc/shadow")
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Path escapes /workspace"):
             await service.files.read_file(workspace_id, "/workspace/link")
 
     async def test_list_files_rejects_symlink_escape(self) -> None:
         service, _runtime, workspace_id = self._service("/etc")
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Path escapes /workspace"):
             await service.files.list_files(workspace_id, "/workspace/link")
 
     async def test_write_file_content_rejects_symlink_escape(self) -> None:
         service, _runtime, workspace_id = self._service("/etc/cron.d/evil")
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Path escapes /workspace"):
             await service.files.write_file_content(
                 workspace_id,
                 "/workspace/link",

@@ -110,7 +110,10 @@ async def test_missing_file_is_a_not_found_read_error(directory: Path) -> None:
 async def test_invalid_limit_does_not_contact_guest(limit: int) -> None:
     runtime = AsyncMock()
     manager, workspace_id = _manager(runtime)
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match=r"max_size (exceeds allowed maximum|must be a positive integer)",
+    ):
         await manager.read_file(workspace_id, "/workspace/payload.bin", max_size=limit)
     runtime.exec_command_wait.assert_not_awaited()
 
@@ -155,7 +158,7 @@ async def test_invalid_size_still_raises() -> None:
         (0, "invalid\ntext/plain\nYWJj\n"),
     ]
     manager, workspace_id = _manager(runtime)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="invalid literal for int"):
         await manager.read_file(workspace_id, "/workspace/file")
 
 
@@ -249,10 +252,10 @@ class PathValidationTests(unittest.TestCase):
         )
 
     def test_sanitize_path_rejects_prefix_collisions_outside_workspace(self) -> None:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Path must be under /workspace"):
             sanitize_path("/workspace-entrypoint.sh")
 
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Path must be under /workspace"):
             sanitize_path("/workspace_backup/secrets.txt")
 
     def test_sanitize_exec_workdir_allows_tmp(self) -> None:
@@ -261,5 +264,5 @@ class PathValidationTests(unittest.TestCase):
         assert sanitize_exec_workdir("src") == "/workspace/src"
 
     def test_sanitize_exec_workdir_rejects_newlines(self) -> None:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Invalid workdir"):
             sanitize_exec_workdir("/tmp\n")

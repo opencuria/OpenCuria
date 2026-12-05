@@ -75,11 +75,15 @@ class DesktopGuestLeaseTests(DesktopLeaseTestCase):
 
     async def test_terminal_viewer_can_advance_instance_only_at_higher_revision(self):
         await self.reserve(kind="viewer", instance_id="old")
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError, match="Desktop lease instance transition requires ended viewer"
+        ):
             await self.reserve(kind="viewer", instance_id="new", revision=2)
         await self.store.mark_closing("one")
         await self.store.finish("one")
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError, match="Desktop lease instance transition requires ended viewer"
+        ):
             await self.reserve(kind="viewer", instance_id="new")
         row = await self.reserve(kind="viewer", instance_id="new", revision=2)
         assert row["instance_id"] == "new"
@@ -169,7 +173,9 @@ class DesktopGuestLeaseTests(DesktopLeaseTestCase):
         intent = {**self.intent(), "kind": "computeruse", "activation_revision": 1}
         await manager.desktop_action(self.ws, "hold", intent)
         for extra in ({"owner_id": "other"}, {"epoch": "old"}, {"kind": "viewer"}):
-            with pytest.raises(ValueError):
+            with pytest.raises(
+                ValueError, match=r"Desktop lease identity mismatch|Stale runner epoch"
+            ):
                 await manager.desktop_action(
                     self.ws, "unhold", {**intent, **extra, "activation_revision": 2}
                 )

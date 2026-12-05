@@ -81,18 +81,18 @@ def _service(runtime=None):
 class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
     async def test_process_requires_argv_list(self) -> None:
         service, _rt, ws_id = _service()
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="command must be a non-empty argv list"):
             await service.streams.stream_start_process(ws_id, "c1", "echo hi")
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="command must be a non-empty argv list"):
             await service.streams.stream_start_process(ws_id, "c1", [])
 
     async def test_process_rejects_blocked_env(self) -> None:
         service, _rt, ws_id = _service()
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="env var 'LD_PRELOAD' is blocked"):
             await service.streams.stream_start_process(
                 ws_id, "c1", ["env"], env={"LD_PRELOAD": "x"}
             )
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="env var 'PATH' is blocked"):
             await service.streams.stream_start_process(
                 ws_id, "c1", ["env"], env={"PATH": "/x"}
             )
@@ -109,7 +109,7 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
     async def test_duplicate_connection_id_rejected(self) -> None:
         service, _rt, ws_id = _service()
         await service.streams.stream_start_process(ws_id, "dup", ["echo", "hi"])
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Duplicate connection_id"):
             await service.streams.stream_start_process(ws_id, "dup", ["echo", "hi"])
 
     async def test_concurrent_duplicate_start_single_winner(self) -> None:
@@ -133,7 +133,7 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
         await started.wait()
         # Second start races while the first spawn is in flight: the slot
         # is already reserved, so it fails fast without spawning.
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Duplicate connection_id"):
             await service.streams.stream_start_process(ws_id, "race", ["echo", "b"])
         release.set()
         won = await first
@@ -156,14 +156,14 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_reserved_session_not_usable_before_commit(self) -> None:
         service, _rt, _ws_id = _service()
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Unknown stream"):
             service.streams.get_stream("never-started")
 
     async def test_per_workspace_limit(self) -> None:
         service, _rt, ws_id = _service()
         for i in range(STREAM_MAX_PER_WORKSPACE):
             await service.streams.stream_start_process(ws_id, f"c{i}", ["sleep", "1"])
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="too many streams for workspace"):
             await service.streams.stream_start_process(
                 ws_id, "overflow", ["sleep", "1"]
             )
@@ -171,7 +171,7 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
     async def test_bad_connection_ids_rejected(self) -> None:
         service, _rt, ws_id = _service()
         for bad in ["", "a b", "a/b", "../x", "x" * 129, "a\nb"]:
-            with self.assertRaises(ValueError, msg=bad):
+            with pytest.raises(ValueError, match="Invalid connection_id"):
                 await service.streams.stream_start_process(ws_id, bad, ["echo"])
 
     async def test_tcp_host_port_validation(self) -> None:
@@ -181,10 +181,10 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
         assert validate_stream_host("example.com") == "example.com"
         assert validate_stream_port(8080) == 8080
         for bad_host in ["", "a b", "x" * 256, "a\nb", "http://x"]:
-            with self.assertRaises(ValueError, msg=bad_host):
+            with pytest.raises(ValueError, match="Invalid stream host"):
                 validate_stream_host(bad_host)
         for bad_port in [0, 70000, -1, True, "x"]:
-            with self.assertRaises(ValueError, msg=str(bad_port)):
+            with pytest.raises(ValueError, match="Invalid stream port"):
                 validate_stream_port(bad_port)
 
     async def test_tcp_tls_flag_and_sni(self) -> None:
@@ -235,7 +235,7 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
     async def test_write_chunk_bound(self) -> None:
         service, _rt, ws_id = _service()
         await service.streams.stream_start_process(ws_id, "w1", ["cat"])
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="stream write exceeds the chunk limit"):
             await service.streams.stream_write("w1", b"x" * (1024 * 1024 + 1))
         await service.streams.stream_write("w1", b"hello")
 
@@ -422,7 +422,7 @@ class StreamReservationRaceTests(unittest.IsolatedAsyncioTestCase):
         closed = await service.streams.stream_close("racing")
         assert closed["closed"]
         release.set()
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Duplicate connection_id"):
             await first
         # The late spawn committed to a handle that nobody owns anymore:
         # it must have been closed exactly once (no leak), and never None.

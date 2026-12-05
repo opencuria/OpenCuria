@@ -323,12 +323,12 @@ async def test_failed_refresh_and_failed_resume_keep_unknown_credentials(tmp_pat
     ws_id, runtime, service, interface = setup(tmp_path)
     canonical = service.registry.get_cached(ws_id)
     runtime.list_workspaces = AsyncMock(side_effect=OSError("inventory unavailable"))
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match="inventory unavailable"):
         await service.registry.sync_from_runtime()
     assert service.registry.get_cached(ws_id) is canonical
     canonical.credentials_present = False
     runtime.start_workspace = AsyncMock(side_effect=OSError("boot uncertain"))
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match="boot uncertain"):
         await service.lifecycle.resume_workspace(
             ws_id, QemuResources(1, 512, 10), WorkspaceCredentials()
         )
@@ -342,7 +342,7 @@ async def test_incomplete_create_failure_is_preserved_for_recovery(tmp_path):
     service.registry._cache.clear()
     runtime.exists = False
     runtime.create_workspace = AsyncMock(side_effect=OSError("creation uncertain"))
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match="creation uncertain"):
         await service.lifecycle.create_workspace(
             ws_id, WorkspaceCreation(base_image_path="/base")
         )

@@ -46,11 +46,16 @@ def test_repo_and_relative_paths_stay_inside_workspace() -> None:
     assert normalize_repo_arg(None) == "/workspace"
     assert normalize_repo_arg("/workspace/a") == "/workspace/a"
     for bad in ("/etc/passwd", "/workspace/../etc", "/workspace\x00evil"):
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError, match=r"Invalid repo path|Repo path must be under /workspace"
+        ):
             normalize_repo_arg(bad)
     assert normalize_relative_path("a/b.txt") == "a/b.txt"
     for bad in ("/abs/path", "../escape", ""):
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError,
+            match=r"path (escapes repository|must be a non-empty string|must be repo-relative)",
+        ):
             normalize_relative_path(bad)
 
 
@@ -84,18 +89,18 @@ def test_parse_single_path_output_rejects_ambiguous_output() -> None:
 def test_ref_validators() -> None:
     assert validate_branch_name("feature/x") == "feature/x"
     for bad in ["-foo", "..", "a..b", "a b", "a~b", "a:b", "@{1}", "", "a//b"]:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Invalid branch"):
             validate_branch_name(bad)
     assert validate_commit_hash("AbC123") == "abc123"
     for bad in ("xyz", ""):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Invalid commit"):
             validate_commit_hash(bad)
     assert validate_remote_ref("  origin/feat/nested  ") == "origin/feat/nested"
     for bad in ("noslash", "-origin/x", "", "origin/", "/x", "x" * 256):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Invalid remote_ref"):
             validate_remote_ref(bad)
     assert validate_optional_branch(None) is None
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Invalid branch"):
         validate_optional_branch("-bad")
 
 
@@ -103,10 +108,16 @@ def test_author_identity_validation() -> None:
     assert validate_author_name(" T ") == "T"
     assert validate_author_email(" t@example.com ") == "t@example.com"
     for bad in ("", "a\nb", "T\x00x", "x" * 256):
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError,
+            match=r"Invalid author identity|author_name (must be non-empty|too long)",
+        ):
             validate_author_name(bad)
     for bad in ("", "a\rb@c", "x" * 321 + "@e.c", "no-at-sign"):
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError,
+            match=r"Invalid author(_email| identity)|author_email (must be non-empty|too long)",
+        ):
             validate_author_email(bad)
 
 
@@ -126,7 +137,7 @@ def test_allow_list_mirrors_backend_contract() -> None:
         ("repo_snapshot", {"env": {}}),
         ("working_diff", {"paths": ["a"]}),
     ]:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Unknown argument"):
             check_git_args_allowed(operation, args)
     check_git_args_allowed("commit", {"message": "m", "author_name": "T"})
     assert git_timeout_for("fetch") >= 60.0 >= git_timeout_for("repo_snapshot")

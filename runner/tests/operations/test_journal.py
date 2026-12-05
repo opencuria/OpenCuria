@@ -58,7 +58,7 @@ def test_terminal_replay_ack_retains_tombstone(tmp_path):
     journal = Journal(str(tmp_path))
     assert not journal.begin("task:stop_workspace", data)
     assert journal.pending("task")[0][1]["credentials_present"] is False
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Operation identity collision"):
         journal.begin("task:stop_workspace", {**data, "target": "other"})
 
 
