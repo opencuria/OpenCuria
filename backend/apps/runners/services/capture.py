@@ -101,9 +101,7 @@ class CaptureService:
                 raise ConflictError("Source image is retired or unavailable")
             WorkspaceCapacityService.ensure(
                 ws.runner_id,
-                vcpus=ws.qemu_vcpus,
-                memory_mb=ws.qemu_memory_mb,
-                disk_size_gb=ws.qemu_disk_size_gb,
+                (ws.qemu_vcpus, ws.qemu_memory_mb, ws.qemu_disk_size_gb),
                 exclude_workspace_id=ws.id,
             )
             line = CaptureService._reserve_line(ws, name, captured_image_id)
@@ -292,9 +290,7 @@ class CaptureService:
             if reserve:
                 WorkspaceCapacityService.ensure(
                     ws.runner_id,
-                    vcpus=ws.qemu_vcpus,
-                    memory_mb=ws.qemu_memory_mb,
-                    disk_size_gb=ws.qemu_disk_size_gb,
+                    (ws.qemu_vcpus, ws.qemu_memory_mb, ws.qemu_disk_size_gb),
                     exclude_workspace_id=ws.id,
                 )
             WindowsLicenseAdmission().admit(LicensedWorkspaceView(ws))
@@ -340,9 +336,11 @@ class CaptureService:
         try:
             WorkspaceCapacityService.ensure(
                 ws.runner_id,
-                vcpus=ws.qemu_vcpus,
-                memory_mb=ws.qemu_memory_mb,
-                disk_size_gb=disk_size_for(ws.qemu_disk_size_gb, image),
+                (
+                    ws.qemu_vcpus,
+                    ws.qemu_memory_mb,
+                    disk_size_for(ws.qemu_disk_size_gb, image),
+                ),
                 exclude_workspace_id=ws.id,
             )
         except ConflictError as exc:

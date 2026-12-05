@@ -17,6 +17,11 @@ from common.guest_os import WINDOWS, normalize_guest_os
 if TYPE_CHECKING:
     from apps.runners.models.runners import Runner
 
+#: vCPUs, memory (MiB) and disk (GiB); ``None`` leaves a dimension unrequested.
+ResourceRequest = tuple[int | None, int | None, int | None]
+#: A request that keeps every dimension (current value or runner default).
+NO_REQUEST: ResourceRequest = (None, None, None)
+
 
 def validate_runner_qemu_limits(runner: Runner) -> None:
     """Validate min/max/default and total limits for a runner's QEMU config."""
@@ -99,22 +104,20 @@ def ensure_runner_fits_guest(runner: Runner, guest_os: str | None) -> None:
 def resolve_qemu_resources(
     *,
     runner: Runner,
-    qemu_vcpus: int | None,
-    qemu_memory_mb: int | None,
-    qemu_disk_size_gb: int | None,
-    current: tuple[int | None, int | None, int | None] | None = None,
+    requested: ResourceRequest = NO_REQUEST,
+    current: ResourceRequest | None = None,
     guest_os: str | None = None,
 ) -> tuple[int, int, int]:
     """Resolve effective QEMU resources and validate against runner limits.
 
-    Explicit values win; others keep ``current`` (else the runner default),
-    raised to the guest OS minimum. Explicit values below that minimum are
-    rejected, as are runners whose maximums cannot host the guest at all.
+    Explicit (requested) values win; others keep ``current`` (else the runner
+    default), raised to the guest OS minimum. Explicit values below that
+    minimum are rejected, as are runners whose maximums cannot host the guest
+    at all.
     """
     ensure_runner_fits_guest(runner, guest_os)
     minimums = guest_minimums(guest_os)
-    requested = (qemu_vcpus, qemu_memory_mb, qemu_disk_size_gb)
-    resolved = []
+    resolved: list[int] = []
     for index, (name, label, unit) in enumerate(_DIMENSIONS):
         minimum = getattr(minimums, name)
         value = requested[index]

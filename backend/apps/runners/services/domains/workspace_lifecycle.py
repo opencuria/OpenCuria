@@ -21,6 +21,7 @@ from apps.runners.exceptions import (
     WorkspaceStateError,
 )
 from apps.runners.repositories.lifecycle import NewTask
+from apps.runners.services.infra.task_dispatch import WorkspaceDispatch
 from apps.runners.services.qemu_resources import (
     resolve_qemu_resources,
     validate_runner_qemu_limits,
@@ -280,9 +281,7 @@ class WorkspaceLifecycleService:
         )
         values = resolve_qemu_resources(
             runner=runner,
-            qemu_vcpus=edit.qemu_vcpus,
-            qemu_memory_mb=edit.qemu_memory_mb,
-            qemu_disk_size_gb=edit.qemu_disk_size_gb,
+            requested=(edit.qemu_vcpus, edit.qemu_memory_mb, edit.qemu_disk_size_gb),
             current=current,
             guest_os=workspace.guest_os,
         )
@@ -293,9 +292,7 @@ class WorkspaceLifecycleService:
                 raise RunnerOfflineError(str(workspace.runner_id))
             await sync_to_async(WorkspaceCapacityService.ensure)(
                 runner.id,
-                vcpus=values[0],
-                memory_mb=values[1],
-                disk_size_gb=values[2],
+                values,
                 exclude_workspace_id=workspace.id,
             )
         return values
@@ -308,18 +305,20 @@ class WorkspaceLifecycleService:
             str(workspace.id), reason="workspace_reconfigured"
         )
         await self.task_dispatch.dispatch_workspace_task(
-            runner=workspace.runner,
-            event=runner_events.TASK_UPDATE_WORKSPACE,
-            task=task,
-            workspace=workspace,
-            operation=task_workspace_operation(TaskType.UPDATE_WORKSPACE),
-            payload={
-                "task_id": str(task.id),
-                "workspace_id": str(workspace.id),
-                "qemu_vcpus": values[0],
-                "qemu_memory_mb": values[1],
-                "qemu_disk_size_gb": values[2],
-            },
+            WorkspaceDispatch(
+                runner=workspace.runner,
+                event=runner_events.TASK_UPDATE_WORKSPACE,
+                task=task,
+                workspace=workspace,
+                operation=task_workspace_operation(TaskType.UPDATE_WORKSPACE),
+                payload={
+                    "task_id": str(task.id),
+                    "workspace_id": str(workspace.id),
+                    "qemu_vcpus": values[0],
+                    "qemu_memory_mb": values[1],
+                    "qemu_disk_size_gb": values[2],
+                },
+            )
         )
 
     async def _sync_selected_credentials(
@@ -435,15 +434,17 @@ class WorkspaceLifecycleService:
             )
 
             await self.task_dispatch.dispatch_workspace_task(
-                runner=runner,
-                event=runner_events.TASK_STOP_WORKSPACE,
-                task=task,
-                workspace=workspace,
-                operation=task_workspace_operation(TaskType.STOP_WORKSPACE),
-                payload={
-                    "task_id": str(task_id),
-                    "workspace_id": str(workspace_id),
-                },
+                WorkspaceDispatch(
+                    runner=runner,
+                    event=runner_events.TASK_STOP_WORKSPACE,
+                    task=task,
+                    workspace=workspace,
+                    operation=task_workspace_operation(TaskType.STOP_WORKSPACE),
+                    payload={
+                        "task_id": str(task_id),
+                        "workspace_id": str(workspace_id),
+                    },
+                )
             )
         except Exception:
             if auto_stop:
@@ -479,9 +480,6 @@ class WorkspaceLifecycleService:
             qemu_disk_size_gb,
         ) = resolve_qemu_resources(
             runner=runner,
-            qemu_vcpus=None,
-            qemu_memory_mb=None,
-            qemu_disk_size_gb=None,
             current=(
                 effective["vcpus"],
                 effective["memory_mb"],
@@ -491,9 +489,7 @@ class WorkspaceLifecycleService:
         )
         await sync_to_async(WorkspaceCapacityService.ensure)(
             runner.id,
-            vcpus=qemu_vcpus,
-            memory_mb=qemu_memory_mb,
-            disk_size_gb=qemu_disk_size_gb,
+            (qemu_vcpus, qemu_memory_mb, qemu_disk_size_gb),
             exclude_workspace_id=workspace.id,
         )
         await sync_to_async(WindowsLicenseAdmission().preflight_workspace)(
@@ -510,23 +506,25 @@ class WorkspaceLifecycleService:
         workspace_credentials = await sync_to_async(resolve_call)(workspace)
 
         await self.task_dispatch.dispatch_workspace_task(
-            runner=runner,
-            event=runner_events.TASK_RESUME_WORKSPACE,
-            task=task,
-            workspace=workspace,
-            operation=task_workspace_operation(TaskType.RESUME_WORKSPACE),
-            payload={
-                "task_id": str(task_id),
-                "workspace_id": str(workspace_id),
-                "qemu_vcpus": qemu_vcpus,
-                "qemu_memory_mb": qemu_memory_mb,
-                "qemu_disk_size_gb": qemu_disk_size_gb,
-                "guest_os": workspace.guest_os,
-                **self.credential_sync.resolved_credentials_payload(
-                    workspace_credentials
-                ),
-                **await sync_to_async(windows_activation_payload)(workspace),
-            },
+            WorkspaceDispatch(
+                runner=runner,
+                event=runner_events.TASK_RESUME_WORKSPACE,
+                task=task,
+                workspace=workspace,
+                operation=task_workspace_operation(TaskType.RESUME_WORKSPACE),
+                payload={
+                    "task_id": str(task_id),
+                    "workspace_id": str(workspace_id),
+                    "qemu_vcpus": qemu_vcpus,
+                    "qemu_memory_mb": qemu_memory_mb,
+                    "qemu_disk_size_gb": qemu_disk_size_gb,
+                    "guest_os": workspace.guest_os,
+                    **self.credential_sync.resolved_credentials_payload(
+                        workspace_credentials
+                    ),
+                    **await sync_to_async(windows_activation_payload)(workspace),
+                },
+            )
         )
         return task
 
@@ -559,18 +557,13 @@ class WorkspaceLifecycleService:
         disk_size_gb = disk_size_for(workspace.qemu_disk_size_gb, target)
         vcpus, memory_mb, disk_size_gb = resolve_qemu_resources(
             runner=runner,
-            qemu_vcpus=None,
-            qemu_memory_mb=None,
-            qemu_disk_size_gb=None,
             current=(workspace.qemu_vcpus, workspace.qemu_memory_mb, disk_size_gb),
             guest_os=target.guest_os,
         )
         if workspace.status != WorkspaceStatus.RUNNING:
             await sync_to_async(WorkspaceCapacityService.ensure)(
                 runner.id,
-                vcpus=vcpus,
-                memory_mb=memory_mb,
-                disk_size_gb=disk_size_gb,
+                (vcpus, memory_mb, disk_size_gb),
                 exclude_workspace_id=workspace.id,
             )
             # The recreate boots a workspace that is not running.
@@ -658,15 +651,17 @@ class WorkspaceLifecycleService:
             await sync_to_async(self.workspaces.mark_deleting)(workspace_id)
             try:
                 await self.task_dispatch.dispatch_workspace_task(
-                    runner=runner,
-                    event=runner_events.TASK_REMOVE_WORKSPACE,
-                    task=task,
-                    workspace=workspace,
-                    operation=task_workspace_operation(TaskType.REMOVE_WORKSPACE),
-                    payload={
-                        "task_id": str(task_id),
-                        "workspace_id": str(workspace_id),
-                    },
+                    WorkspaceDispatch(
+                        runner=runner,
+                        event=runner_events.TASK_REMOVE_WORKSPACE,
+                        task=task,
+                        workspace=workspace,
+                        operation=task_workspace_operation(TaskType.REMOVE_WORKSPACE),
+                        payload={
+                            "task_id": str(task_id),
+                            "workspace_id": str(workspace_id),
+                        },
+                    )
                 )
             except Exception:
                 await sync_to_async(self.workspaces.update_status)(

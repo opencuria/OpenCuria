@@ -100,9 +100,7 @@ class WorkspaceConfigurationService:
                 }
             WorkspaceCapacityService.ensure(
                 new.runner.id,
-                vcpus=new.qemu_vcpus,
-                memory_mb=new.qemu_memory_mb,
-                disk_size_gb=new.qemu_disk_size_gb,
+                (new.qemu_vcpus, new.qemu_memory_mb, new.qemu_disk_size_gb),
             )
             credentials = self._resolve_final_credentials(
                 selection.credentials, owner=user, org_id=selection.organization_id
@@ -235,9 +233,7 @@ class WorkspaceConfigurationService:
         if workspace.status in {"running", "stopped"}:
             WorkspaceCapacityService.ensure(
                 workspace.runner_id,
-                vcpus=qemu_values[0],
-                memory_mb=qemu_values[1],
-                disk_size_gb=qemu_values[2],
+                qemu_values,
                 exclude_workspace_id=workspace.id,
                 reserve_compute=workspace.status == "running",
             )

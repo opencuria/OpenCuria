@@ -25,7 +25,9 @@ from apps.runners.domain.provisioning import (
 from apps.runners.enums import TaskType
 from apps.runners.exceptions import RunnerOfflineError
 from apps.runners.repositories.workspaces import NewWorkspace, QemuResources
+from apps.runners.services.infra.task_dispatch import WorkspaceDispatch
 from apps.runners.services.qemu_resources import (
+    ResourceRequest,
     resolve_qemu_resources,
     validate_runner_qemu_limits,
 )
@@ -180,10 +182,10 @@ class WorkspaceProvisioningService:
         self,
         runner: Runner,
         image: ImageInstance,
-        requested: tuple[int | None, int | None, int | None],
+        requested: ResourceRequest,
         *,
         owner: User | None,
-        current: tuple[int | None, int | None, int | None] | None = None,
+        current: ResourceRequest | None = None,
     ) -> QemuResources:
         """Check the runner can host the guest now; return its QEMU resources."""
         if not runner.is_online:
@@ -191,17 +193,13 @@ class WorkspaceProvisioningService:
         validate_runner_qemu_limits(runner)
         resources = resolve_qemu_resources(
             runner=runner,
-            qemu_vcpus=requested[0],
-            qemu_memory_mb=requested[1],
-            qemu_disk_size_gb=requested[2],
+            requested=requested,
             current=current,
             guest_os=image.guest_os,
         )
         await sync_to_async(WorkspaceCapacityService.ensure)(
             runner.id,
-            vcpus=resources[0],
-            memory_mb=resources[1],
-            disk_size_gb=resources[2],
+            resources,
         )
         await sync_to_async(WindowsLicenseAdmission().preflight)(
             organization_id=runner.organization_id,
@@ -300,17 +298,19 @@ class WorkspaceProvisioningService:
         # Dispatch to runner — include workspace_id so the runner
         # uses the same UUID the backend assigned.
         await self.task_dispatch.dispatch_workspace_task(
-            runner=runner,
-            event=command.event,
-            task=task,
-            workspace=workspace,
-            operation=task_workspace_operation(command.task_type),
-            payload={
-                "task_id": str(task_id),
-                **command.payload,
-                **self.credential_sync.resolved_credentials_payload(resolved),
-                **await sync_to_async(windows_activation_payload)(workspace),
-            },
+            WorkspaceDispatch(
+                runner=runner,
+                event=command.event,
+                task=task,
+                workspace=workspace,
+                operation=task_workspace_operation(command.task_type),
+                payload={
+                    "task_id": str(task_id),
+                    **command.payload,
+                    **self.credential_sync.resolved_credentials_payload(resolved),
+                    **await sync_to_async(windows_activation_payload)(workspace),
+                },
+            )
         )
         logger.info(
             "create_workspace_dispatched",
@@ -400,19 +400,21 @@ class WorkspaceProvisioningService:
         self.frontend_bus.forward_workspace_status(workspace, task_id=str(task_id))
 
         await self.task_dispatch.dispatch_workspace_task(
-            runner=runner,
-            event=runner_events.TASK_CREATE_WORKSPACE_FROM_IMAGE_INSTANCE,
-            task=task,
-            workspace=workspace,
-            operation=task_workspace_operation(
-                TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE
-            ),
-            payload={
-                "task_id": str(task_id),
-                **_clone_payload(workspace_id, None, image, resources),
-                **self.credential_sync.resolved_credentials_payload(resolved),
-                **await sync_to_async(windows_activation_payload)(workspace),
-            },
+            WorkspaceDispatch(
+                runner=runner,
+                event=runner_events.TASK_CREATE_WORKSPACE_FROM_IMAGE_INSTANCE,
+                task=task,
+                workspace=workspace,
+                operation=task_workspace_operation(
+                    TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE
+                ),
+                payload={
+                    "task_id": str(task_id),
+                    **_clone_payload(workspace_id, None, image, resources),
+                    **self.credential_sync.resolved_credentials_payload(resolved),
+                    **await sync_to_async(windows_activation_payload)(workspace),
+                },
+            )
         )
         logger.info(
             "create_workspace_from_image_instance_dispatched",

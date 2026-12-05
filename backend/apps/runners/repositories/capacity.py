@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 
 from django.db.models import OuterRef, Q, QuerySet, Subquery
 
@@ -16,13 +17,34 @@ from apps.runners.models.workspaces import (
 from common.workspace_lifecycle import WorkspaceStatus
 
 
+@dataclass(frozen=True)
+class ReservedWorkspace:
+    """A workspace holding runner capacity and its latest sizing command."""
+
+    id: uuid.UUID
+    qemu_vcpus: int
+    qemu_memory_mb: int
+    qemu_disk_size_gb: int
+    #: Payload and task status of the latest sizing command, if any.
+    command_payload: dict[str, object] | None
+    command_status: str | None
+
+    def configured(self, name: str) -> int:
+        """Return the configured size of one dimension (``vcpus``, ...)."""
+        return {
+            "vcpus": self.qemu_vcpus,
+            "memory_mb": self.qemu_memory_mb,
+            "disk_size_gb": self.qemu_disk_size_gb,
+        }[name]
+
+
 class WorkspaceCapacityRepository:
     """Read the resources each workspace reserves on its runner."""
 
     @staticmethod
     def list_reserved_qemu_by_runner(
         runner_id: uuid.UUID, *, include_retained_disk: bool = False
-    ) -> list[Workspace]:
+    ) -> list[ReservedWorkspace]:
         """Read active capacity and reservations, including ambiguous outcomes.
 
         Parent workflows retain their reservation between children. Runtime
@@ -78,7 +100,7 @@ class WorkspaceCapacityRepository:
                     .values("task__status")[:1]
                 ),
             )
-            .only(
+            .values(
                 "id",
                 "status",
                 "current_task_id",
@@ -86,22 +108,33 @@ class WorkspaceCapacityRepository:
                 "qemu_vcpus",
                 "qemu_memory_mb",
                 "qemu_disk_size_gb",
+                "capacity_observation",
+                "capacity_payload",
+                "capacity_status",
             )
         )
+        released = (
+            {"absent"} if include_retained_disk else {"absent", "stopped", "exited"}
+        )
         return [
-            row
-            for row in rows
-            if row.status not in {WorkspaceStatus.FAILED, WorkspaceStatus.DELETE_FAILED}
-            or row.current_task_id
-            or row.active_operation
-            or row.capacity_observation
-            not in (
-                {"absent"} if include_retained_disk else {"absent", "stopped", "exited"}
+            ReservedWorkspace(
+                id=row["id"],
+                qemu_vcpus=row["qemu_vcpus"],
+                qemu_memory_mb=row["qemu_memory_mb"],
+                qemu_disk_size_gb=row["qemu_disk_size_gb"],
+                command_payload=row["capacity_payload"],
+                command_status=row["capacity_status"],
             )
+            for row in rows
+            if row["status"]
+            not in {WorkspaceStatus.FAILED, WorkspaceStatus.DELETE_FAILED}
+            or row["current_task_id"]
+            or row["active_operation"]
+            or row["capacity_observation"] not in released
         ]
 
     @staticmethod
-    def _resource_commands() -> QuerySet:
+    def _resource_commands() -> QuerySet[LifecycleCommand]:
         """Read sizing changes that reserve or confirm actual guest resources."""
         return LifecycleCommand.objects.filter(
             Q(task__type=TaskType.UPDATE_WORKSPACE)
@@ -116,7 +149,7 @@ class WorkspaceCapacityRepository:
         ).order_by("-task__created_at", "-task_id")
 
     @staticmethod
-    def last_resource_command(workspace_id: uuid.UUID) -> dict:
+    def last_resource_command(workspace_id: uuid.UUID) -> dict[str, object]:
         """Read the latest sizing reservation or confirmed startup for a guest."""
         return (
             WorkspaceCapacityRepository._resource_commands()

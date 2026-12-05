@@ -188,9 +188,7 @@ class RecreateService:
         disk_size_gb = disk_size_for(ws.qemu_disk_size_gb, target)
         WorkspaceCapacityService.ensure(
             ws.runner_id,
-            vcpus=ws.qemu_vcpus,
-            memory_mb=ws.qemu_memory_mb,
-            disk_size_gb=disk_size_gb,
+            (ws.qemu_vcpus, ws.qemu_memory_mb, disk_size_gb),
             exclude_workspace_id=ws.id,
         )
         # Same identity: the workspace keeps its license (the guest OS of an

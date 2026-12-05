@@ -103,13 +103,7 @@ def test_resolution_defaults_current_and_explicit_values(
     expected: tuple[int, int, int],
 ) -> None:
     assert (
-        resolve_qemu_resources(
-            runner=limits,
-            qemu_vcpus=requested[0],
-            qemu_memory_mb=requested[1],
-            qemu_disk_size_gb=requested[2],
-            current=current,
-        )
+        resolve_qemu_resources(runner=limits, requested=requested, current=current)
         == expected
     )
 
@@ -131,11 +125,22 @@ def test_preflight_and_capacity_preserve_range_errors(
         Mock(return_value=limits),
     )
     calls = [
-        lambda: resolve_qemu_resources(runner=limits, **requested),
+        lambda: resolve_qemu_resources(
+            runner=limits,
+            requested=(
+                requested["qemu_vcpus"],
+                requested["qemu_memory_mb"],
+                requested["qemu_disk_size_gb"],
+            ),
+        ),
         *[
             lambda reserve=reserve: WorkspaceCapacityService.ensure(
                 limits.id,
-                **{key.removeprefix("qemu_"): val for key, val in requested.items()},
+                (
+                    requested["qemu_vcpus"],
+                    requested["qemu_memory_mb"],
+                    requested["qemu_disk_size_gb"],
+                ),
                 reserve_compute=reserve,
             )
             for reserve in (True, False)
@@ -196,13 +201,7 @@ def runner_limits(**overrides) -> SimpleNamespace:
 
 
 def resolve(runner, requested=(None, None, None), **kwargs):
-    return resolve_qemu_resources(
-        runner=runner,
-        qemu_vcpus=requested[0],
-        qemu_memory_mb=requested[1],
-        qemu_disk_size_gb=requested[2],
-        **kwargs,
-    )
+    return resolve_qemu_resources(runner=runner, requested=requested, **kwargs)
 
 
 def test_windows_defaults_are_raised_to_the_guest_minimum():
