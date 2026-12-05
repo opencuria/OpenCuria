@@ -263,25 +263,23 @@ def inspect_package(path: Path, target: str) -> dict[str, str]:
     found: set[str] = set()
     hashes: dict[str, str] = {}
     total = 0
-    with (
-        gzip.open(path, "rb") as compressed,
-        tarfile.open(
-            fileobj=_BoundedPackageStream(compressed, spec.max_package_size), mode="r|"
-        ) as archive,
-    ):
-        for member in archive:
-            if not _check_member(member, found, spec):
-                continue
-            total += member.size
-            if total > spec.max_package_size:
-                raise ValueError("Codex package exceeds size limit")
-            stream = archive.extractfile(member)
-            if stream is None:
-                raise ValueError("Unexpected Codex archive entry")
-            is_metadata = member.name == "codex-package.json"
-            hashes[member.name], metadata = _hash_member(stream, keep=is_metadata)
-            if is_metadata and json.loads(metadata) != package_metadata(target):
-                raise ValueError("Invalid Codex package metadata")
+    # Nested, not parenthesized: guests run this file with Python 3.8.
+    with gzip.open(path, "rb") as compressed:
+        package = _BoundedPackageStream(compressed, spec.max_package_size)
+        with tarfile.open(fileobj=package, mode="r|") as archive:
+            for member in archive:
+                if not _check_member(member, found, spec):
+                    continue
+                total += member.size
+                if total > spec.max_package_size:
+                    raise ValueError("Codex package exceeds size limit")
+                stream = archive.extractfile(member)
+                if stream is None:
+                    raise ValueError("Unexpected Codex archive entry")
+                is_metadata = member.name == "codex-package.json"
+                hashes[member.name], metadata = _hash_member(stream, keep=is_metadata)
+                if is_metadata and json.loads(metadata) != package_metadata(target):
+                    raise ValueError("Invalid Codex package metadata")
     if frozenset(found) != spec.files | DIRECTORIES:
         raise ValueError("Incomplete Codex package")
     return hashes
