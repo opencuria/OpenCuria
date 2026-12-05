@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -40,16 +39,10 @@ from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
 
 if TYPE_CHECKING:
     from apps.runners.models.workspaces import Task, Workspace
-    from apps.runners.repositories.images import ImageInstanceRepository
-    from apps.runners.repositories.lifecycle import TaskRepository
-    from apps.runners.repositories.workspaces import (
-        WorkspaceLaunchState,
-        WorkspaceRepository,
-    )
-    from apps.runners.services.infra.frontend_bus import FrontendBusService
-    from apps.runners.services.infra.ownership import OwnershipService
+    from apps.runners.repositories.workspaces import WorkspaceLaunchState
+    from apps.runners.services.infra.context import RunnerInfra
     from apps.runners.services.infra.task_dispatch import TaskDispatchService
-    from apps.runners.services.ports import HarnessGateway, RunnerTransport
+    from apps.runners.services.ports import RunnerRepositories
 
     from .credential_sync import CredentialSyncService
     from .process_state import ProcessStateService
@@ -82,28 +75,23 @@ class WorkspaceLifecycleService:
 
     def __init__(
         self,
+        repositories: RunnerRepositories,
+        infra: RunnerInfra,
         *,
-        image_instances: type[ImageInstanceRepository],
-        tasks: type[TaskRepository],
-        workspaces: type[WorkspaceRepository],
         credential_sync: CredentialSyncService,
-        frontend_bus: FrontendBusService,
-        harness: Callable[[], HarnessGateway],
-        ownership: OwnershipService,
         process_state: ProcessStateService,
-        runner_transport: RunnerTransport,
         task_dispatch: TaskDispatchService,
     ) -> None:
         """Compose this service without inheriting sibling behavior or state."""
-        self.image_instances = image_instances
-        self.tasks = tasks
-        self.workspaces = workspaces
+        self.image_instances = repositories.image_instances
+        self.tasks = repositories.tasks
+        self.workspaces = repositories.workspaces
         self.credential_sync = credential_sync
-        self.frontend_bus = frontend_bus
-        self.harness = harness
-        self.ownership = ownership
+        self.frontend_bus = infra.frontend_bus
+        self.harness = infra.harness
+        self.ownership = infra.ownership
         self.process_state = process_state
-        self.runner_transport = runner_transport
+        self.runner_transport = infra.runner_transport
         self.task_dispatch = task_dispatch
 
     async def touch_workspace_activity(

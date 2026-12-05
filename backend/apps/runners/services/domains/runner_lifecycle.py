@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import uuid
-from collections.abc import Callable
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
@@ -24,15 +23,9 @@ if TYPE_CHECKING:  # pragma: no cover -- typing only, avoids runtime cycles
     from apps.runners.models.workspaces import Workspace
 
 if TYPE_CHECKING:
-    from apps.runners.repositories.runners import (
-        RunnerRepository,
-        RunnerSystemMetricsRepository,
-    )
-    from apps.runners.repositories.workspaces import WorkspaceRepository
     from apps.runners.services.domains.stream_transport import StreamTransportService
-    from apps.runners.services.infra.frontend_bus import FrontendBusService
-    from apps.runners.services.infra.session_store import SessionStoreService
-    from apps.runners.services.ports import HarnessGateway
+    from apps.runners.services.infra.context import RunnerInfra
+    from apps.runners.services.ports import RunnerRepositories
 
 logger = structlog.get_logger(__name__)
 
@@ -84,22 +77,18 @@ class RunnerLifecycleService:
 
     def __init__(
         self,
+        repositories: RunnerRepositories,
+        infra: RunnerInfra,
         *,
-        runner_metrics: type[RunnerSystemMetricsRepository],
-        runners: type[RunnerRepository],
-        workspaces: type[WorkspaceRepository],
-        frontend_bus: FrontendBusService,
-        harness: Callable[[], HarnessGateway],
-        session_store: SessionStoreService,
         stream_transport: StreamTransportService,
     ) -> None:
         """Compose this service without inheriting sibling behavior or state."""
-        self.runner_metrics = runner_metrics
-        self.runners = runners
-        self.workspaces = workspaces
-        self.frontend_bus = frontend_bus
-        self.harness = harness
-        self.session_store = session_store
+        self.runner_metrics = repositories.runner_metrics
+        self.runners = repositories.runners
+        self.workspaces = repositories.workspaces
+        self.frontend_bus = infra.frontend_bus
+        self.harness = infra.harness
+        self.session_store = infra.session_store
         self.stream_transport = stream_transport
 
     def create_runner(self, *, name: str, organization) -> tuple[Runner, str]:

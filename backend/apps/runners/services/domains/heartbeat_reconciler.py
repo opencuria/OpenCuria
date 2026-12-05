@@ -20,15 +20,13 @@ if TYPE_CHECKING:  # pragma: no cover -- typing only, avoids runtime cycles
     from apps.runners.models.workspaces import Task, WorkspaceProcess
 
 if TYPE_CHECKING:
-    from apps.runners.repositories.runners import RunnerRepository
-    from apps.runners.repositories.workspaces import WorkspaceRepository
     from apps.runners.services.domains.process_state import ProcessStateService
     from apps.runners.services.domains.runner_lifecycle import RunnerLifecycleService
     from apps.runners.services.domains.workspace_lifecycle import (
         WorkspaceLifecycleService,
     )
-    from apps.runners.services.infra.frontend_bus import FrontendBusService
-    from apps.runners.services.infra.session_store import SessionStoreService
+    from apps.runners.services.infra.context import RunnerInfra
+    from apps.runners.services.ports import RunnerRepositories
 
 logger = structlog.get_logger(__name__)
 
@@ -38,24 +36,22 @@ class HeartbeatReconcilerService:
 
     def __init__(
         self,
+        repositories: RunnerRepositories,
+        infra: RunnerInfra,
         *,
-        runners: type[RunnerRepository],
-        workspaces: type[WorkspaceRepository],
-        frontend_bus: FrontendBusService,
         process_state: ProcessStateService,
         runner_lifecycle: RunnerLifecycleService,
-        session_store: SessionStoreService,
         workspace_lifecycle: WorkspaceLifecycleService,
     ) -> None:
         """Compose this service without inheriting sibling behavior or state."""
-        self.runners = runners
-        self.workspaces = workspaces
-        self.frontend_bus = frontend_bus
+        self.runners = repositories.runners
+        self.workspaces = repositories.workspaces
+        self.frontend_bus = infra.frontend_bus
         self.process_state = process_state
         self.runner_lifecycle = runner_lifecycle
-        self.session_store = session_store
+        self.session_store = infra.session_store
         self.workspace_lifecycle = workspace_lifecycle
-        self.pending_process_verify: dict[str, list] = {}
+        self.pending_process_verify: dict[str, list[str]] = {}
 
     def _get_workspace_auto_stop_deadline(self, workspace) -> datetime | None:
         """Return the inactivity deadline for a workspace, or None when disabled."""

@@ -26,12 +26,8 @@ from common.workspace_lifecycle import WorkspaceStatus
 if TYPE_CHECKING:
     from apps.accounts.models import User
     from apps.runners.models.workspaces import Task, Workspace
-    from apps.runners.repositories.lifecycle import TaskRepository
-    from apps.runners.repositories.workspaces import WorkspaceRepository
-    from apps.runners.services.infra.ownership import OwnershipService
-    from apps.runners.services.infra.session_store import SessionStoreService
-    from apps.runners.services.ports import HarnessGateway, RunnerTransport
-    from apps.runners.services.session_state import InteractiveSessionState
+    from apps.runners.services.infra.context import RunnerInfra
+    from apps.runners.services.ports import RunnerRepositories
 
     from .workspace_access import WorkspaceAccessService
 
@@ -51,26 +47,23 @@ class DesktopSessionsService:
 
     def __init__(
         self,
+        repositories: RunnerRepositories,
+        infra: RunnerInfra,
         *,
-        tasks: type[TaskRepository],
-        workspaces: type[WorkspaceRepository],
-        state: InteractiveSessionState,
-        desktop_action: Callable[[str, str, dict], Awaitable[dict]],
-        harness: Callable[[], HarnessGateway],
-        ownership: OwnershipService,
-        runner_transport: RunnerTransport,
-        session_store: SessionStoreService,
+        desktop_action: Callable[
+            [str, str, dict[str, object]], Awaitable[dict[str, object]]
+        ],
         workspace_access: WorkspaceAccessService,
     ) -> None:
         """Compose this service from explicit collaborators."""
-        self.tasks = tasks
-        self.workspaces = workspaces
-        self.state = state
+        self.tasks = repositories.tasks
+        self.workspaces = repositories.workspaces
+        self.state = infra.state
         self.desktop_action = desktop_action
-        self.harness = harness
-        self.ownership = ownership
-        self.runner_transport = runner_transport
-        self.session_store = session_store
+        self.harness = infra.harness
+        self.ownership = infra.ownership
+        self.runner_transport = infra.runner_transport
+        self.session_store = infra.session_store
         self.workspace_access = workspace_access
 
     @staticmethod

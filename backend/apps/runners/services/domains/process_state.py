@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
@@ -20,11 +19,8 @@ from .process_rpc import ProcessRpc, process_log_paths
 
 if TYPE_CHECKING:
     from apps.runners.models.workspaces import Workspace, WorkspaceProcess
-    from apps.runners.repositories.processes import WorkspaceProcessRepository
-    from apps.runners.repositories.workspaces import WorkspaceRepository
-    from apps.runners.services.infra.frontend_bus import FrontendBusService
-    from apps.runners.services.infra.ownership import OwnershipService
-    from apps.runners.services.ports import HarnessGateway
+    from apps.runners.services.infra.context import RunnerInfra
+    from apps.runners.services.ports import RunnerRepositories
 
 logger = structlog.get_logger(__name__)
 
@@ -42,20 +38,14 @@ class ProcessStateService:
     UNCONFIRMED_MAX_AGE_SECONDS = 2 * ProcessRpc.RPC_TIMEOUT_SECONDS
 
     def __init__(
-        self,
-        *,
-        processes: type[WorkspaceProcessRepository],
-        workspaces: type[WorkspaceRepository],
-        frontend_bus: FrontendBusService,
-        harness: Callable[[], HarnessGateway],
-        ownership: OwnershipService,
-        rpc: ProcessRpc,
+        self, repositories: RunnerRepositories, infra: RunnerInfra, *, rpc: ProcessRpc
     ) -> None:
-        self.processes = processes
-        self.workspaces = workspaces
-        self.frontend_bus = frontend_bus
-        self.harness = harness
-        self.ownership = ownership
+        """Compose this service from explicit collaborators."""
+        self.processes = repositories.processes
+        self.workspaces = repositories.workspaces
+        self.frontend_bus = infra.frontend_bus
+        self.harness = infra.harness
+        self.ownership = infra.ownership
         self.rpc = rpc
 
     async def stop_running(

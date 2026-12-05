@@ -17,11 +17,8 @@ from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
     from apps.runners.models.workspaces import Task
-    from apps.runners.repositories.lifecycle import TaskRepository
-    from apps.runners.repositories.workspaces import WorkspaceRepository
-    from apps.runners.services.infra.frontend_bus import FrontendBusService
-    from apps.runners.services.infra.ownership import OwnershipService
-    from apps.runners.services.infra.session_store import SessionStoreService
+    from apps.runners.services.infra.context import RunnerInfra
+    from apps.runners.services.ports import RunnerRepositories
 
     from .credential_sync import CredentialSyncService
     from .process_state import ProcessStateService
@@ -34,23 +31,20 @@ class WorkspaceResultService:
 
     def __init__(
         self,
+        repositories: RunnerRepositories,
+        infra: RunnerInfra,
         *,
-        tasks: type[TaskRepository],
-        workspaces: type[WorkspaceRepository],
         credential_sync: CredentialSyncService,
-        frontend_bus: FrontendBusService,
-        ownership: OwnershipService,
         process_state: ProcessStateService,
-        session_store: SessionStoreService,
     ) -> None:
         """Compose this service from explicit collaborators."""
-        self.tasks = tasks
-        self.workspaces = workspaces
+        self.tasks = repositories.tasks
+        self.workspaces = repositories.workspaces
         self.credential_sync = credential_sync
-        self.frontend_bus = frontend_bus
-        self.ownership = ownership
+        self.frontend_bus = infra.frontend_bus
+        self.ownership = infra.ownership
         self.process_state = process_state
-        self.session_store = session_store
+        self.session_store = infra.session_store
 
     def _pending_result_task(
         self,

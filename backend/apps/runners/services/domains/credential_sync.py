@@ -21,13 +21,8 @@ from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
     from apps.runners.models.workspaces import Workspace
-
-if TYPE_CHECKING:
-    from apps.runners.repositories.lifecycle import TaskRepository
-    from apps.runners.repositories.workspaces import WorkspaceRepository
-    from apps.runners.services.infra.frontend_bus import FrontendBusService
-    from apps.runners.services.infra.ownership import OwnershipService
-    from apps.runners.services.ports import CredentialResolver, RunnerTransport
+    from apps.runners.services.infra.context import RunnerInfra
+    from apps.runners.services.ports import CredentialResolver, RunnerRepositories
 
 logger = structlog.get_logger(__name__)
 
@@ -40,22 +35,19 @@ class CredentialSyncService:
 
     def __init__(
         self,
+        repositories: RunnerRepositories,
+        infra: RunnerInfra,
         *,
-        tasks: type[TaskRepository],
-        workspaces: type[WorkspaceRepository],
-        apply_operation_result: Callable[[str, str, dict], bool],
-        frontend_bus: FrontendBusService,
-        ownership: OwnershipService,
-        runner_transport: RunnerTransport,
+        apply_operation_result: Callable[[str, str, dict[str, object]], bool],
         credential_resolver: CredentialResolver | None = None,
     ) -> None:
         """Compose this service without inheriting sibling behavior or state."""
-        self.tasks = tasks
-        self.workspaces = workspaces
+        self.tasks = repositories.tasks
+        self.workspaces = repositories.workspaces
         self.apply_operation_result = apply_operation_result
-        self.frontend_bus = frontend_bus
-        self.ownership = ownership
-        self.runner_transport = runner_transport
+        self.frontend_bus = infra.frontend_bus
+        self.ownership = infra.ownership
+        self.runner_transport = infra.runner_transport
         self._credential_resolver = credential_resolver
         self.pending_inject: set[tuple[str, str]] = set()
 

@@ -572,12 +572,14 @@ layers = [
 ]
 
 [[tool.importlinter.contracts]]
-# Runner transport and task dispatch over the process-local registries.
+# The shared infrastructure bundle (context) > runner transport and task
+# dispatch > the process-local registries.
 name = "runners service infra layers"
 type = "layers"
 containers = ["apps.runners.services.infra"]
 exhaustive = true
 layers = [
+  "context",
   "runner_transport | task_dispatch",
   "desktop_tunnels | frontend_bus | harness_gateway | ownership | rpc_registry | session_store",
 ]

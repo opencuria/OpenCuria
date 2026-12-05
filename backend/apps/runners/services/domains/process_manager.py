@@ -22,10 +22,8 @@ from .process_state import ProcessStateService
 if TYPE_CHECKING:
     from apps.runners.models.runners import Runner
     from apps.runners.models.workspaces import WorkspaceProcess
-    from apps.runners.repositories.processes import WorkspaceProcessRepository
-    from apps.runners.repositories.workspaces import WorkspaceRepository
-    from apps.runners.services.infra.frontend_bus import FrontendBusService
-    from apps.runners.services.infra.ownership import OwnershipService
+    from apps.runners.services.infra.context import RunnerInfra
+    from apps.runners.services.ports import RunnerRepositories
 
 logger = structlog.get_logger(__name__)
 
@@ -35,19 +33,17 @@ class ProcessManagerService:
 
     def __init__(
         self,
+        repositories: RunnerRepositories,
+        infra: RunnerInfra,
         *,
-        processes: type[WorkspaceProcessRepository],
-        workspaces: type[WorkspaceRepository],
-        frontend_bus: FrontendBusService,
-        ownership: OwnershipService,
         rpc: ProcessRpc,
         state: ProcessStateService,
     ) -> None:
         """Compose this service without inheriting sibling behavior or state."""
-        self.processes = processes
-        self.workspaces = workspaces
-        self.frontend_bus = frontend_bus
-        self.ownership = ownership
+        self.processes = repositories.processes
+        self.workspaces = repositories.workspaces
+        self.frontend_bus = infra.frontend_bus
+        self.ownership = infra.ownership
         self.rpc = rpc
         self.state = state
 
