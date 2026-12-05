@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import structlog.testing
 from typing_extensions import override
 
 from src.application import RunnerApplication
@@ -501,3 +502,33 @@ async def test_application_wires_evidence_before_transport_and_releases_writer(
     transport.stop.assert_awaited_once()
     reopened = Journal(str(tmp_path))
     reopened.close()
+
+
+async def test_replay_skips_an_off_contract_record_and_delivers_the_rest(tmp_path):
+    """An off-contract outcome is logged and kept; it never blocks later records."""
+    journal = Journal(str(tmp_path))
+    journal.begin("task:create_workspace", command("broken", "first"))
+    # The record lacks the identity fields operation:result requires.
+    journal.finish("broken", "workspace:created", {"operation_id": "broken"})
+    delivered = command("delivered", "second")
+    journal.begin("task:create_workspace", delivered)
+    journal.finish("delivered", "workspace:created", delivered)
+    emit = AsyncMock()
+    executor = OperationExecutor(journal, StaticCommands(), emit)
+    try:
+        with structlog.testing.capture_logs() as logs:
+            await executor.replay(recover=False)
+        emit.assert_awaited_once_with(
+            "operation:result", {"event": "workspace:created", "data": delivered}
+        )
+        warnings = [entry for entry in logs if entry["log_level"] == "warning"]
+        assert [(entry["event"], entry["operation_id"]) for entry in warnings] == [
+            ("operation_result_off_contract", "broken")
+        ]
+        assert sorted(data["operation_id"] for _, data in journal.pending()) == [
+            "broken",
+            "delivered",
+        ]
+    finally:
+        await executor.drain()
+        journal.close()
