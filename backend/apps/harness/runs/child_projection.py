@@ -229,9 +229,7 @@ class ExternalChildProjection:
         child_ctx["finished"] = True
         self.ports.drop_run_tracking(str(session.id))
 
-    async def finalize_children(
-        self, session: HarnessSession, assistant: HarnessMessage
-    ) -> None:
+    async def finalize_children(self, session: HarnessSession) -> None:
         """Close any child projections left open by a cancelled native stream."""
         children = self.ports.run_registry.get_context(str(session.id)).get(
             "external_children", {}
@@ -250,7 +248,9 @@ class ExternalChildProjection:
                     },
                 )
             except Exception:
+                # Boundary: one broken child must not keep the others open.
                 log.warning(
                     "external_child_projection_finalize_failed",
-                    child_session_id=str(child_ctx.get("session").id),
+                    child_session_id=str(child_ctx["session"].id),
+                    exc_info=True,
                 )

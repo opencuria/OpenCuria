@@ -588,7 +588,7 @@ async def execute_external_run(
                             engine_meta=allowed_metadata or None,
                         )
             if context.get("cleanup_confirmed", True):
-                await ports.finalize_external_children(session, assistant)
+                await ports.finalize_external_children(session)
                 if status != HarnessRunStatus.ERROR:
                     await ports.finalize_run(session, assistant)
                 else:
