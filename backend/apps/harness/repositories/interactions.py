@@ -3,10 +3,22 @@
 from __future__ import annotations
 
 import uuid
+from typing import NotRequired, TypedDict, Unpack
 
 from django.utils import timezone
 
 from apps.harness.models.interactions import QuestionRequest, QuestionRequestStatus
+
+
+class NewQuestionRequest(TypedDict):
+    """A pending question request and where the agent asked it."""
+
+    organization_id: uuid.UUID
+    session_id: uuid.UUID
+    questions: list[dict[str, object]]
+    workspace_id: NotRequired[uuid.UUID | None]
+    message_id: NotRequired[uuid.UUID | None]
+    call_id: NotRequired[str]
 
 
 class QuestionRequestRepository:
@@ -15,23 +27,15 @@ class QuestionRequestRepository:
     model = QuestionRequest
 
     @staticmethod
-    def create(
-        *,
-        organization_id: uuid.UUID,
-        session_id: uuid.UUID,
-        questions: list[dict[str, object]],
-        workspace_id: uuid.UUID | None = None,
-        message_id: uuid.UUID | None = None,
-        call_id: str = "",
-    ) -> QuestionRequest:
+    def create(**request: Unpack[NewQuestionRequest]) -> QuestionRequest:
         """Persist a pending question request."""
         return QuestionRequest.objects.create(
-            organization_id=organization_id,
-            workspace_id=workspace_id,
-            session_id=session_id,
-            message_id=message_id,
-            call_id=call_id or "",
-            questions=list(questions or []),
+            organization_id=request["organization_id"],
+            workspace_id=request.get("workspace_id"),
+            session_id=request["session_id"],
+            message_id=request.get("message_id"),
+            call_id=request.get("call_id") or "",
+            questions=list(request["questions"] or []),
         )
 
     @staticmethod

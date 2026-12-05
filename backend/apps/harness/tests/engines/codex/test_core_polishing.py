@@ -21,7 +21,10 @@ from apps.harness.engines.codex.tools import ManagedToolInvoker, ToolCallScope
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.scopes import permission_scope_matches
-from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
+from apps.harness.repositories.engine_transcripts import (
+    HarnessEngineRepository,
+    OwnedCheckpoint,
+)
 from apps.harness.tests.engines.codex.support import drop_event, snapshot
 from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.tools import default_tool_registry
@@ -288,13 +291,15 @@ def test_repository_checkpoint_rollback_closing_and_missing_generation(
     )
     with pytest.raises(ValueError, match="badly formed hexadecimal UUID string"):
         HarnessEngineRepository.replace_owned_checkpoint(
-            session.id,
-            run_id=run.id,
-            owner_token=run.owner_token,
-            external_session_id=external,
-            subpath="codex/checkpoint-v1",
-            generation="",
-            snapshot=snapshot(session.id),
+            OwnedCheckpoint(
+                session_id=session.id,
+                run_id=run.id,
+                owner_token=run.owner_token,
+                external_session_id=external,
+                subpath="codex/checkpoint-v1",
+                generation="",
+                snapshot=snapshot(session.id),
+            )
         )
     assert (
         async_to_sync(store.load)(external, home_for(str(session.id)))["generation"]

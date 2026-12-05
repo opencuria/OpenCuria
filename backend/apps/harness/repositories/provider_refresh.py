@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import timedelta
 
@@ -24,7 +24,7 @@ class ProviderRefreshRepository:
 
     @staticmethod
     @contextmanager
-    def locked() -> Iterator[None]:
+    def locked() -> Generator[None]:
         """Serialize with account deletion, reconnect, scope and ACL changes."""
         with transaction.atomic():
             ProviderTurnRepository.lock_mutex()

@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NotRequired, TypedDict, Unpack
 
 from django.db import transaction
 from django.db.models import (
@@ -40,82 +40,70 @@ class EditedRunOptions:
     engine_state: dict[str, Any] = field(default_factory=dict)
 
 
+class ForkFields(TypedDict):
+    """Columns of a new root session; only the workspace scope is required."""
+
+    workspace_id: uuid.UUID
+    organization_id: uuid.UUID
+    title: NotRequired[str]
+    mode: NotRequired[str]
+    agent_name: NotRequired[str]
+    model: NotRequired[str]
+    reasoning_effort: NotRequired[str]
+    skill_ids: NotRequired[list[str] | None]
+    harness_id: NotRequired[str]
+    created_by_id: NotRequired[int | None]
+    external_session_id: NotRequired[str]
+    engine_state: NotRequired[dict[str, Any] | None]
+
+
+class SessionFields(ForkFields):
+    """Columns of a new session; ``parent_id`` makes it a child session."""
+
+    parent_id: NotRequired[uuid.UUID | None]
+
+
+def _session_columns(fields: ForkFields) -> dict[str, object]:
+    """Normalize the shared columns of a new session row."""
+    return {
+        "workspace_id": fields["workspace_id"],
+        "organization_id": fields["organization_id"],
+        "title": fields.get("title") or "",
+        "mode": fields.get("mode", "build"),
+        "agent_name": fields.get("agent_name", "build"),
+        "model": fields.get("model") or "",
+        "reasoning_effort": fields.get("reasoning_effort") or "",
+        "skill_ids": list(fields.get("skill_ids") or []),
+        "harness_id": (fields.get("harness_id") or "native").strip(),
+        "created_by_id": fields.get("created_by_id"),
+        "external_session_id": (fields.get("external_session_id") or "").strip(),
+        "engine_state": dict(fields.get("engine_state") or {}),
+        "last_message_at": timezone.now(),
+    }
+
+
 class HarnessSessionRepository:
     """Data access for HarnessSession records."""
 
     model = HarnessSession
 
     @staticmethod
-    def create(
-        *,
-        workspace_id: uuid.UUID,
-        organization_id: uuid.UUID,
-        title: str = "",
-        mode: str = "build",
-        agent_name: str = "build",
-        model: str = "",
-        reasoning_effort: str = "",
-        parent_id: uuid.UUID | None = None,
-        skill_ids: list[str] | None = None,
-        harness_id: str = "native",
-        created_by_id: int | None = None,
-        external_session_id: str = "",
-        engine_state: dict | None = None,
-    ) -> HarnessSession:
+    def create(**fields: Unpack[SessionFields]) -> HarnessSession:
         """Create a harness session bound to a workspace."""
         return HarnessSession.objects.create(
-            workspace_id=workspace_id,
-            organization_id=organization_id,
-            title=title or "",
-            mode=mode,
-            agent_name=agent_name,
-            model=model or "",
-            reasoning_effort=reasoning_effort or "",
-            parent_id=parent_id,
-            skill_ids=list(skill_ids or []),
-            harness_id=(harness_id or "native").strip(),
-            created_by_id=created_by_id,
-            external_session_id=(external_session_id or "").strip(),
-            engine_state=dict(engine_state or {}),
-            last_message_at=timezone.now(),
+            **_session_columns(fields), parent_id=fields.get("parent_id")
         )
 
     @staticmethod
-    def create_fork(
-        *,
-        workspace_id: uuid.UUID,
-        organization_id: uuid.UUID,
-        title: str = "",
-        mode: str = "build",
-        agent_name: str = "build",
-        model: str = "",
-        reasoning_effort: str = "",
-        skill_ids: list[str] | None = None,
-        harness_id: str = "native",
-        created_by_id: int | None = None,
-        external_session_id: str = "",
-        engine_state: dict | None = None,
-    ) -> HarnessSession:
+    def create_fork(**fields: Unpack[ForkFields]) -> HarnessSession:
         """Create a root fork session (parent always None, fresh usage)."""
         return HarnessSession.objects.create(
-            workspace_id=workspace_id,
-            organization_id=organization_id,
-            title=title or "",
-            mode=mode,
-            agent_name=agent_name,
-            model=model or "",
-            reasoning_effort=reasoning_effort or "",
+            **_session_columns(fields),
             parent_id=None,
-            skill_ids=list(skill_ids or []),
-            harness_id=(harness_id or "native").strip(),
-            created_by_id=created_by_id,
-            external_session_id=(external_session_id or "").strip(),
-            engine_state=dict(engine_state or {}),
             cost=0.0,
             tokens={},
             last_read_at=None,
             manual_unread_at=None,
-            last_message_at=timezone.now(),
         )
 
     @staticmethod
@@ -186,7 +174,7 @@ class HarnessSessionRepository:
 
     @staticmethod
     def workspace_owner_id(session_id: uuid.UUID) -> int | None:
-        """The owner of the session's workspace, if both exist."""
+        """Return the owner of the session's workspace, if both exist."""
         return (
             HarnessSession.objects.filter(id=session_id)
             .values_list("workspace__created_by_id", flat=True)

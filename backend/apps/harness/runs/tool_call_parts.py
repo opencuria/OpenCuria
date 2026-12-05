@@ -64,13 +64,13 @@ class ToolCallParts:
             if part_id:
                 part = await sync_to_async(
                     lambda: self.parts.find_by_call_id(
-                        assistant.id, call_id, type="tool", part_id=part_id
+                        assistant.id, call_id, part_type="tool", part_id=part_id
                     )
                 )()
             if part is None:
                 part = await sync_to_async(
                     lambda: self.parts.find_by_call_id(
-                        assistant.id, call_id, type="tool"
+                        assistant.id, call_id, part_type="tool"
                     )
                 )()
 

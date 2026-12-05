@@ -13,7 +13,10 @@ from typing import Any, Protocol
 from asgiref.sync import sync_to_async
 
 from apps.harness.access.base import WorkspaceAccessor
-from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
+from apps.harness.repositories.engine_transcripts import (
+    HarnessEngineRepository,
+    OwnedCheckpoint,
+)
 
 from .errors import CodexRecoveryError
 from .rollout_media import strip_snapshot_media
@@ -131,8 +134,9 @@ class CodexSessionStore:
         entry = rows[0]
         if set(entry) != {"uuid", "generation", "snapshot"}:
             raise ValueError("Invalid Codex stored checkpoint")
-        uuid.UUID(entry["generation"])
-        if entry["uuid"] != entry["generation"]:
+        generation = entry["generation"]
+        uuid.UUID(str(generation))
+        if entry["uuid"] != generation:
             raise ValueError("Invalid Codex checkpoint generation")
         validate_snapshot(entry["snapshot"], home)
         return entry
@@ -157,13 +161,15 @@ class CodexSessionStore:
         await sync_to_async(
             self.repository.replace_owned_checkpoint, thread_sensitive=True
         )(
-            self.session_id,
-            run_id=self.run_id,
-            owner_token=self.owner_token,
-            external_session_id=external_id,
-            subpath=SUBPATH,
-            generation=generation,
-            snapshot=snapshot,
+            OwnedCheckpoint(
+                session_id=self.session_id,
+                run_id=self.run_id,
+                owner_token=self.owner_token,
+                external_session_id=external_id,
+                subpath=SUBPATH,
+                generation=generation,
+                snapshot=snapshot,
+            )
         )
         self.external_session_id = external_id
 

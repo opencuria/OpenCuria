@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import TypedDict, Unpack
 
 from django.utils import timezone
 
@@ -20,11 +20,24 @@ Status = HarnessScheduledMessage.Status
 OPEN_STATUSES = (Status.PENDING, Status.FAILED)
 
 
+class NewScheduledMessage(TypedDict):
+    """A pending message and the run options it is sent with."""
+
+    session_id: uuid.UUID
+    created_by_id: int
+    prompt: str
+    mode: str
+    model: str
+    reasoning_effort: str
+    skill_ids: list[str]
+    send_at: datetime
+
+
 class ScheduledMessageRepository:
     """Persist scheduled messages; no business rules."""
 
     @staticmethod
-    def create(**fields: Any) -> HarnessScheduledMessage:
+    def create(**fields: Unpack[NewScheduledMessage]) -> HarnessScheduledMessage:
         """Insert one pending message."""
         return HarnessScheduledMessage.objects.create(**fields)
 

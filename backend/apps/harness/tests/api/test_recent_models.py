@@ -15,11 +15,9 @@ from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.accounts.models import APIKeyPermission
+from apps.harness.contracts.agent_settings import RecentModelUse
 from apps.harness.models.agent_settings import RecentModel
-from apps.harness.repositories.agent_settings import (
-    RecentModelRepository,
-    RecentModelUse,
-)
+from apps.harness.repositories.agent_settings import RecentModelRepository
 from apps.harness.tests.helpers import api_client
 from apps.organizations.models import Membership, MembershipRole, Organization
 

@@ -62,7 +62,7 @@ class ProviderHistoryService:
         )
         if prev is None:
             return 0, 0, 0
-        part = self.parts.get_latest_for_message(prev.id, type="step-finish")
+        part = self.parts.get_latest_for_message(prev.id, part_type="step-finish")
         if part is not None:
             tokens = dict(dict(part.meta or {}).get("tokens") or {})
             return (

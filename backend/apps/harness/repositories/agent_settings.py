@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
 
 from django.utils import timezone
 
+from apps.harness.contracts.agent_settings import AgentModelChoice, RecentModelUse
 from apps.harness.models.agent_settings import (
     AgentConfig,
     ComputerUseConfig,
@@ -14,26 +14,6 @@ from apps.harness.models.agent_settings import (
     SubagentConfig,
 )
 from apps.harness.models.provider_accounts import ProviderConfig
-
-
-@dataclass(frozen=True)
-class AgentModelChoice:
-    """The model and effort an organization stores for one agent."""
-
-    model: str = ""
-    effort: str = ""
-    inherit_model: bool = False
-    effort_strategy: str = "fixed"
-
-
-@dataclass(frozen=True)
-class RecentModelUse:
-    """One composer model selection to remember for a user."""
-
-    model: str
-    effort: str = ""
-    harness_id: str = "native"
-    mode: str = "build"
 
 
 class ProviderConfigRepository:

@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
+from typing import NotRequired, TypedDict, Unpack
 
-from django.db import IntegrityError, transaction
 from django.db.models import (
     Case,
     F,
-    Max,
     TextField,
     Value,
     When,
@@ -17,15 +16,72 @@ from django.db.models import (
 from django.db.models.functions import Concat
 from django.utils import timezone
 
+from apps.harness.json_types import JsonObject
 from apps.harness.models.sessions import HarnessMessage, HarnessMessageRole, HarnessPart
 from apps.harness.part_display import (
     TIMELINE_TEXT_PART_TYPES,
     append_part_display,
     build_part_display,
 )
+from apps.harness.repositories.positions import atomic_with_retries, next_position
 
 # Keep copy reads/allocations bounded and INSERTs below SQLite's parameter limit.
 FORK_COPY_BATCH_SIZE = 50
+
+
+class PartFields(TypedDict):
+    """Columns of a new part shell; only ``type`` is required."""
+
+    type: str
+    state: NotRequired[str]
+    call_id: NotRequired[str]
+    title: NotRequired[str]
+    input: NotRequired[JsonObject | None]
+    output: NotRequired[str]
+    meta: NotRequired[JsonObject | None]
+
+
+def _remap_tail(meta: JsonObject, message_id_map: dict[uuid.UUID, uuid.UUID]) -> None:
+    """Point ``tail_start_id`` at the copied message, or drop it outside the prefix."""
+    tail_raw = str(meta.get("tail_start_id", "") or "").strip()
+    if not tail_raw:
+        return
+    try:
+        target = message_id_map.get(uuid.UUID(tail_raw))
+    except ValueError:
+        target = None
+    if target is None:
+        meta.pop("tail_start_id", None)
+    else:
+        meta["tail_start_id"] = str(target)
+
+
+def _part_copy(
+    part: HarnessPart, message_id_map: dict[uuid.UUID, uuid.UUID], position: int
+) -> HarnessPart:
+    meta = HarnessPartRepository.prepare_meta(part.type, part.meta)
+    _remap_tail(meta, message_id_map)
+    if part.type == "subtask":
+        meta["child_session_id"] = ""
+    return HarnessPart(
+        message_id=message_id_map[part.message_id],
+        position=position,
+        type=part.type,
+        state=part.state,
+        call_id=part.call_id or "",
+        title=part.title or "",
+        input=dict(part.input or {}),
+        output=part.output or "",
+        meta=meta,
+        display=build_part_display(
+            part_type=part.type,
+            title=part.title or "",
+            call_id=part.call_id or "",
+            input_data=part.input or {},
+            output=part.output or "",
+            meta_data=meta,
+        ),
+    )
 
 
 class HarnessPartRepository:
@@ -34,7 +90,8 @@ class HarnessPartRepository:
     model = HarnessPart
 
     @staticmethod
-    def _prepare_meta(part_type: str, meta: dict | None) -> dict:
+    def prepare_meta(part_type: str, meta: JsonObject | None) -> JsonObject:
+        """Copy *meta*; patch parts never keep full file contents."""
         part_meta = dict(meta or {})
         if part_type == "patch":
             part_meta.pop("old_content", None)
@@ -66,46 +123,13 @@ class HarnessPartRepository:
                 )
                 .iterator(chunk_size=FORK_COPY_BATCH_SIZE)
             )
-            previous_message_id = None
+            previous_message_id: uuid.UUID | None = None
             position = 0
             for part in parts:
                 if part.message_id != previous_message_id:
                     previous_message_id = part.message_id
                     position = 0
-                meta = HarnessPartRepository._prepare_meta(part.type, part.meta)
-                tail_raw = str(meta.get("tail_start_id", "") or "").strip()
-                if tail_raw:
-                    try:
-                        tail_uuid = uuid.UUID(tail_raw)
-                    except ValueError:
-                        tail_uuid = None
-                    if tail_uuid in message_id_map:
-                        meta["tail_start_id"] = str(message_id_map[tail_uuid])
-                    else:
-                        meta.pop("tail_start_id", None)
-                if part.type == "subtask":
-                    meta["child_session_id"] = ""
-                pending.append(
-                    HarnessPart(
-                        message_id=message_id_map[part.message_id],
-                        position=position,
-                        type=part.type,
-                        state=part.state,
-                        call_id=part.call_id or "",
-                        title=part.title or "",
-                        input=dict(part.input or {}),
-                        output=part.output or "",
-                        meta=meta,
-                        display=build_part_display(
-                            part_type=part.type,
-                            title=part.title or "",
-                            call_id=part.call_id or "",
-                            input_data=part.input or {},
-                            output=part.output or "",
-                            meta_data=meta,
-                        ),
-                    )
-                )
+                pending.append(_part_copy(part, message_id_map, position))
                 position += 1
                 if len(pending) == FORK_COPY_BATCH_SIZE:
                     HarnessPart.objects.bulk_create(
@@ -118,60 +142,45 @@ class HarnessPartRepository:
     @staticmethod
     def _next_part_position(message_id: uuid.UUID) -> int:
         """Return max(position)+1 for *message_id* (0 when empty)."""
-        row = HarnessPart.objects.filter(message_id=message_id).aggregate(
-            top=Max("position")
-        )
-        top = row.get("top")
-        return int(top) + 1 if top is not None else 0
+        return next_position(HarnessPart.objects.filter(message_id=message_id))
 
     @staticmethod
-    def create(
-        *,
-        message_id: uuid.UUID,
-        type: str,
-        state: str = "pending",
-        call_id: str = "",
-        title: str = "",
-        input: dict | None = None,
-        output: str = "",
-        meta: dict | None = None,
-    ) -> HarnessPart:
+    def create(*, message_id: uuid.UUID, **fields: Unpack[PartFields]) -> HarnessPart:
         """Create a streamed part shell for an assistant message.
 
         ``position`` is allocated as ``max(position)+1`` inside a
         transaction; on unique-constraint races the allocation retries
         so concurrent writers never collide (SQLite-safe fallback).
         """
-        attempts = 0
-        while True:
-            attempts += 1
-            try:
-                with transaction.atomic():
-                    position = HarnessPartRepository._next_part_position(message_id)
-                    part_meta = HarnessPartRepository._prepare_meta(type, meta)
-                    return HarnessPart.objects.create(
-                        message_id=message_id,
-                        type=type,
-                        state=state,
-                        call_id=call_id or "",
-                        title=title or "",
-                        input=dict(input or {}),
-                        output=output or "",
-                        meta=part_meta,
-                        display=build_part_display(
-                            part_type=type,
-                            title=title or "",
-                            call_id=call_id or "",
-                            input_data=input or {},
-                            output=output or "",
-                            meta_data=part_meta,
-                        ),
-                        position=position,
-                    )
-            except IntegrityError:
-                if attempts >= 5:
-                    raise
-                continue
+        part_type = fields["type"]
+        title = fields.get("title") or ""
+        call_id = fields.get("call_id") or ""
+        input_data = fields.get("input") or {}
+        output = fields.get("output") or ""
+        part_meta = HarnessPartRepository.prepare_meta(part_type, fields.get("meta"))
+
+        def insert() -> HarnessPart:
+            return HarnessPart.objects.create(
+                message_id=message_id,
+                type=part_type,
+                state=fields.get("state", "pending"),
+                call_id=call_id,
+                title=title,
+                input=dict(input_data),
+                output=output,
+                meta=part_meta,
+                display=build_part_display(
+                    part_type=part_type,
+                    title=title,
+                    call_id=call_id,
+                    input_data=input_data,
+                    output=output,
+                    meta_data=part_meta,
+                ),
+                position=HarnessPartRepository._next_part_position(message_id),
+            )
+
+        return atomic_with_retries(insert)
 
     @staticmethod
     def timeline_rows(
@@ -257,27 +266,27 @@ class HarnessPartRepository:
         message_id: uuid.UUID,
         call_id: str,
         *,
-        type: str | None = None,
+        part_type: str | None = None,
         part_id: uuid.UUID | str | None = None,
     ) -> HarnessPart | None:
         """Return the part of *message_id* bound to *call_id*.
 
-        *type* and *part_id* narrow the match to one part type or row.
+        *part_type* and *part_id* narrow the match to one part type or row.
         """
         query = HarnessPart.objects.filter(message_id=message_id, call_id=call_id)
-        if type is not None:
-            query = query.filter(type=type)
+        if part_type is not None:
+            query = query.filter(type=part_type)
         if part_id is not None:
             query = query.filter(id=part_id)
         return query.first()
 
     @staticmethod
     def get_latest_for_message(
-        message_id: uuid.UUID, *, type: str
+        message_id: uuid.UUID, *, part_type: str
     ) -> HarnessPart | None:
-        """Return the newest *type* part of one message."""
+        """Return the newest *part_type* part of one message."""
         return (
-            HarnessPart.objects.filter(message_id=message_id, type=type)
+            HarnessPart.objects.filter(message_id=message_id, type=part_type)
             .order_by("-position", "-created_at", "-id")
             .first()
         )
@@ -357,7 +366,7 @@ class HarnessPartRepository:
 
     @staticmethod
     def rebind_call_id(
-        part: HarnessPart, call_id: str, *, meta: dict | None = None
+        part: HarnessPart, call_id: str, *, meta: JsonObject | None = None
     ) -> HarnessPart:
         """Bind *part* to the engine's real *call_id* (optionally new ``meta``)."""
         part.call_id = call_id
@@ -369,7 +378,7 @@ class HarnessPartRepository:
         return part
 
     @staticmethod
-    def set_input(part: HarnessPart, input_data: dict) -> HarnessPart:
+    def set_input(part: HarnessPart, input_data: JsonObject) -> HarnessPart:
         """Replace a part input payload and refresh its lightweight display."""
         part.input = dict(input_data or {})
         part.display = build_part_display(
@@ -424,7 +433,7 @@ class HarnessPartRepository:
         *,
         title: str | None = None,
         output: str | None = None,
-        meta: dict | None = None,
+        meta: JsonObject | None = None,
     ) -> HarnessPart:
         """Transition a part to *state* with optional field updates."""
         part.state = state

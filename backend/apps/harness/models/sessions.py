@@ -263,6 +263,8 @@ class HarnessPart(models.Model):
     """One streamed block (text/tool/step/subtask) of an assistant message."""
 
     message_id: uuid.UUID
+    #: Position of the parent message; set only by reads that annotate it.
+    message_position: int
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     message = models.ForeignKey(
         HarnessMessage,

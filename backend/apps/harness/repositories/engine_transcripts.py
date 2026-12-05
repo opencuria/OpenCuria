@@ -7,11 +7,14 @@ import json
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from datetime import datetime
+from typing import Any, NotRequired, TypedDict, Unpack
 
 from django.db import IntegrityError, transaction
 from django.db.models import F, Max
+from django.utils import timezone
 
+from apps.harness.json_types import JsonObject, parse_object
 from apps.harness.models.engine_runs import (
     HarnessRun,
     HarnessRunStatus,
@@ -28,6 +31,20 @@ from common.utils import decrypt_value, encrypt_value
 _TRANSCRIPT_LOOKUP_BATCH_SIZE = 500
 # Limit PostgreSQL's transient SQL buffers for encrypted payloads.
 _TRANSCRIPT_INSERT_BATCH_SIZE = 100
+_TRANSCRIPT_APPEND_ATTEMPTS = 5
+_OPEN_RUN_STATES = (
+    HarnessRunStatus.STARTING,
+    HarnessRunStatus.RUNNING,
+    HarnessRunStatus.CLOSING,
+)
+_TERMINAL_RUN_STATES = frozenset(
+    {
+        HarnessRunStatus.COMPLETED.value,
+        HarnessRunStatus.INTERRUPTED.value,
+        HarnessRunStatus.ERROR.value,
+    }
+)
+_TEXT_PART_TYPES = ("text", "reasoning")
 
 
 #: Resolves the provider a Codex conversation runs on from its model and
@@ -43,6 +60,221 @@ class ExternalBinding:
     engine_state: dict[str, Any]
 
 
+@dataclass(frozen=True)
+class OwnedCheckpoint:
+    """One checkpoint generation an owned run writes for its session."""
+
+    session_id: uuid.UUID
+    run_id: uuid.UUID | str
+    owner_token: uuid.UUID | str
+    external_session_id: str
+    subpath: str
+    generation: str
+    snapshot: JsonObject
+
+
+class AssistantShell(TypedDict):
+    """How an owned attempt's assistant turn looks when it stops."""
+
+    finish: str
+    error: NotRequired[str]
+    assistant_content: NotRequired[str | None]
+    engine_meta: NotRequired[dict[str, Any] | None]
+
+
+class TurnOutcome(AssistantShell):
+    """How an owned attempt ends: run status, assistant turn and session totals."""
+
+    status: str
+    session_usage: NotRequired[dict[str, int] | None]
+    session_cost: NotRequired[float]
+    tail_remainder: NotRequired[str]
+    engine_state_updates: NotRequired[dict[str, Any] | None]
+
+
+@dataclass(frozen=True)
+class _PreparedEntry:
+    canonical: str
+    digest: str
+    stable_uuid: str | None
+
+
+@dataclass(frozen=True)
+class _TranscriptKey:
+    session_id: uuid.UUID
+    external_id: str
+    subpath: str
+
+
+def _message_updates(shell: AssistantShell, moment: datetime) -> dict[str, object]:
+    updates: dict[str, object] = {
+        "finish": shell["finish"],
+        "error": shell.get("error", ""),
+        "completed_at": moment,
+    }
+    content = shell.get("assistant_content")
+    if content is not None:
+        updates["content"] = content
+    engine_meta = shell.get("engine_meta")
+    if engine_meta is not None:
+        updates["engine_meta"] = dict(engine_meta)
+    return updates
+
+
+def _close_open_parts(
+    message_id: uuid.UUID, moment: datetime, *, completed: bool
+) -> None:
+    """Complete text parts; tool parts end as errors unless the turn completed."""
+    open_parts = HarnessPart.objects.filter(
+        message_id=message_id, state__in=("pending", "running")
+    )
+    if completed:
+        open_parts.update(state="completed", updated_at=moment)
+        return
+    open_parts.exclude(type__in=_TEXT_PART_TYPES).update(
+        state="error", updated_at=moment
+    )
+    open_parts.filter(type__in=_TEXT_PART_TYPES).update(
+        state="completed", updated_at=moment
+    )
+
+
+def _session_updates(
+    session: HarnessSession, outcome: TurnOutcome, moment: datetime
+) -> dict[str, object]:
+    updates: dict[str, object] = {
+        "status": HarnessSessionStatus.IDLE,
+        "last_message_at": moment,
+        "updated_at": moment,
+    }
+    usage = outcome.get("session_usage")
+    if usage is not None:
+        tokens = dict(session.tokens or {})
+        for name in ("prompt", "completion", "total"):
+            tokens[name] = int(tokens.get(name, 0)) + int(usage.get(name, 0))
+        updates["tokens"] = tokens
+        updates["cost"] = float(session.cost or 0.0) + float(
+            outcome.get("session_cost") or 0.0
+        )
+    state_updates = outcome.get("engine_state_updates")
+    if state_updates:
+        updates["engine_state"] = {
+            **dict(session.engine_state or {}),
+            **state_updates,
+        }
+    return updates
+
+
+def _append_tail(message_id: uuid.UUID, text: str) -> None:
+    top = HarnessPart.objects.filter(message_id=message_id).aggregate(
+        top=Max("position")
+    )["top"]
+    HarnessPart.objects.create(
+        message_id=message_id,
+        type="text",
+        state="completed",
+        output=text,
+        meta={"step": None, "tail": True},
+        position=(top or 0) + 1,
+    )
+
+
+def _prepare_entries(entries: list[JsonObject]) -> list[_PreparedEntry]:
+    """Canonicalize entries; stable UUIDs become idempotency digests."""
+    prepared: list[_PreparedEntry] = []
+    for entry in entries:
+        stable_uuid = entry.get("uuid")
+        if stable_uuid is not None and (
+            not isinstance(stable_uuid, str) or not stable_uuid.strip()
+        ):
+            raise ValueError("transcript entry uuid must be a non-empty string")
+        canonical = json.dumps(
+            entry, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        )
+        digest_source = (
+            f"uuid:{stable_uuid}"
+            if stable_uuid is not None
+            else f"unkeyed:{uuid.uuid4()}"
+        )
+        digest = hashlib.sha256(digest_source.encode("utf-8")).hexdigest()
+        prepared.append(_PreparedEntry(canonical, digest, stable_uuid))
+    return prepared
+
+
+def _lock_transcript_session(key: _TranscriptKey) -> HarnessSession:
+    """Serialize writers on the session row and bind its external session id."""
+    # UPDATE provides SQLite and PostgreSQL write serialization for concurrent
+    # batches targeting the same session.
+    updated = HarnessSession.objects.filter(id=key.session_id).update(
+        updated_at=F("updated_at")
+    )
+    if not updated:
+        raise HarnessSession.DoesNotExist
+    session = HarnessSession.objects.get(id=key.session_id)
+    if session.external_session_id and session.external_session_id != key.external_id:
+        raise ValueError("Claude session ID changed for this harness session")
+    if not session.external_session_id:
+        session.external_session_id = key.external_id
+        session.save(update_fields=["external_session_id", "updated_at"])
+    return session
+
+
+def _existing_batches(
+    key: _TranscriptKey, digests: list[str]
+) -> dict[str, HarnessTranscriptBatch]:
+    transcript = HarnessTranscriptBatch.objects.filter(
+        session_id=key.session_id,
+        external_session_id=key.external_id,
+        subpath=key.subpath,
+    )
+    by_digest: dict[str, HarnessTranscriptBatch] = {}
+    # Bound lookup parameters; retain the session's write lock.
+    for offset in range(0, len(digests), _TRANSCRIPT_LOOKUP_BATCH_SIZE):
+        batch = digests[offset : offset + _TRANSCRIPT_LOOKUP_BATCH_SIZE]
+        by_digest.update(
+            (row.digest, row) for row in transcript.filter(digest__in=batch).order_by()
+        )
+    return by_digest
+
+
+def _append_batch(
+    key: _TranscriptKey, prepared: list[_PreparedEntry]
+) -> list[HarnessTranscriptBatch]:
+    """Insert the entries not stored yet, in order, inside one transaction."""
+    session = _lock_transcript_session(key)
+    top = HarnessTranscriptBatch.objects.filter(
+        session_id=session.id, external_session_id=key.external_id, subpath=key.subpath
+    ).aggregate(top=Max("position"))["top"]
+    position = int(top) + 1 if top is not None else 0
+    keyed = list(dict.fromkeys(e.digest for e in prepared if e.stable_uuid is not None))
+    by_digest = _existing_batches(key, keyed)
+    persisted: list[HarnessTranscriptBatch] = []
+    new_rows: list[HarnessTranscriptBatch] = []
+    for entry in prepared:
+        existing = (
+            by_digest.get(entry.digest) if entry.stable_uuid is not None else None
+        )
+        if existing is not None:
+            persisted.append(existing)
+            continue
+        row = HarnessTranscriptBatch(
+            session=session,
+            external_session_id=key.external_id,
+            subpath=key.subpath,
+            digest=entry.digest,
+            payload_encrypted=encrypt_value(entry.canonical),
+            position=position,
+        )
+        new_rows.append(row)
+        persisted.append(row)
+        by_digest[entry.digest] = row
+        position += 1
+    HarnessTranscriptBatch.objects.bulk_create(
+        new_rows, batch_size=_TRANSCRIPT_INSERT_BATCH_SIZE
+    )
+    return persisted
+
+
 class HarnessEngineRepository:
     """Persistence boundary for resumable Claude sessions and transcripts."""
 
@@ -51,55 +283,23 @@ class HarnessEngineRepository:
         run_id: uuid.UUID,
         owner_token: uuid.UUID,
         *,
-        finish: str,
-        error: str,
-        assistant_content: str | None = None,
-        engine_meta: dict[str, Any] | None = None,
-        now=None,
+        now: datetime | None = None,
+        **shell: Unpack[AssistantShell],
     ) -> bool:
         """Persist an owner-fenced assistant shell while the run remains unresolved."""
-        from django.utils import timezone
-
         moment = now or timezone.now()
         with transaction.atomic():
             attempt = (
                 HarnessRun.objects.select_for_update()
-                .filter(
-                    id=run_id,
-                    owner_token=owner_token,
-                    status__in=(
-                        HarnessRunStatus.STARTING,
-                        HarnessRunStatus.RUNNING,
-                        HarnessRunStatus.CLOSING,
-                    ),
-                )
+                .filter(id=run_id, owner_token=owner_token, status__in=_OPEN_RUN_STATES)
                 .first()
             )
             if attempt is None:
                 return False
-            updates: dict[str, Any] = {
-                "finish": finish,
-                "error": error,
-                "completed_at": moment,
-            }
-            if assistant_content is not None:
-                updates["content"] = assistant_content
-            if engine_meta is not None:
-                updates["engine_meta"] = dict(engine_meta)
             HarnessMessage.objects.filter(id=attempt.assistant_message_id).update(
-                **updates
+                **_message_updates(shell, moment)
             )
-            HarnessPart.objects.filter(
-                message_id=attempt.assistant_message_id,
-                state__in=("pending", "running"),
-            ).exclude(type__in=("text", "reasoning")).update(
-                state="error", updated_at=moment
-            )
-            HarnessPart.objects.filter(
-                message_id=attempt.assistant_message_id,
-                state__in=("pending", "running"),
-                type__in=("text", "reasoning"),
-            ).update(state="completed", updated_at=moment)
+            _close_open_parts(attempt.assistant_message_id, moment, completed=False)
             return True
 
     @staticmethod
@@ -107,124 +307,47 @@ class HarnessEngineRepository:
         run_id: uuid.UUID,
         owner_token: uuid.UUID,
         *,
-        status: str,
-        finish: str,
-        error: str = "",
-        assistant_content: str | None = None,
-        engine_meta: dict[str, Any] | None = None,
-        session_usage: dict[str, int] | None = None,
-        session_cost: float = 0.0,
-        tail_remainder: str = "",
-        engine_state_updates: dict[str, Any] | None = None,
-        now=None,
+        now: datetime | None = None,
+        **outcome: Unpack[TurnOutcome],
     ) -> bool:
         """Atomically finish an owned attempt, assistant turn and busy session."""
-        from django.utils import timezone
-
-        if status not in {
-            HarnessRunStatus.COMPLETED,
-            HarnessRunStatus.INTERRUPTED,
-            HarnessRunStatus.ERROR,
-        }:
+        status = outcome["status"]
+        if status not in _TERMINAL_RUN_STATES:
             raise ValueError("status must be terminal")
         moment = now or timezone.now()
         with transaction.atomic():
             attempt = (
                 HarnessRun.objects.select_for_update()
-                .filter(
-                    id=run_id,
-                    owner_token=owner_token,
-                    status__in=(
-                        HarnessRunStatus.STARTING,
-                        HarnessRunStatus.RUNNING,
-                        HarnessRunStatus.CLOSING,
-                    ),
-                )
+                .filter(id=run_id, owner_token=owner_token, status__in=_OPEN_RUN_STATES)
                 .select_related("session")
                 .first()
             )
             if attempt is None:
                 return False
             changed = HarnessRun.objects.filter(
-                id=attempt.id,
-                owner_token=owner_token,
-                status__in=(
-                    HarnessRunStatus.STARTING,
-                    HarnessRunStatus.RUNNING,
-                    HarnessRunStatus.CLOSING,
-                ),
+                id=attempt.id, owner_token=owner_token, status__in=_OPEN_RUN_STATES
             ).update(
                 status=status,
-                error="Engine run failed." if error else "",
+                error="Engine run failed." if outcome.get("error") else "",
                 heartbeat_at=moment,
                 completed_at=moment,
             )
             if not changed:
                 return False
-            message_updates: dict[str, Any] = {
-                "finish": finish,
-                "error": error,
-                "completed_at": moment,
-            }
-            if assistant_content is not None:
-                message_updates["content"] = assistant_content
-            if engine_meta is not None:
-                message_updates["engine_meta"] = dict(engine_meta)
             HarnessMessage.objects.filter(id=attempt.assistant_message_id).update(
-                **message_updates
+                **_message_updates(outcome, moment)
             )
-            session_updates: dict[str, Any] = {
-                "status": HarnessSessionStatus.IDLE,
-                "last_message_at": moment,
-                "updated_at": moment,
-            }
-            if session_usage is not None:
-                session = attempt.session
-                tokens = dict(session.tokens or {})
-                for name in ("prompt", "completion", "total"):
-                    tokens[name] = int(tokens.get(name, 0)) + int(
-                        session_usage.get(name, 0)
-                    )
-                session_updates["tokens"] = tokens
-                session_updates["cost"] = float(session.cost or 0.0) + float(
-                    session_cost or 0.0
-                )
-            if engine_state_updates:
-                session_updates["engine_state"] = {
-                    **dict(attempt.session.engine_state or {}),
-                    **engine_state_updates,
-                }
             HarnessSession.objects.filter(id=attempt.session_id).update(
-                **session_updates
+                **_session_updates(attempt.session, outcome, moment)
             )
-            if tail_remainder:
-                HarnessPart.objects.create(
-                    message_id=attempt.assistant_message_id,
-                    type="text",
-                    state="completed",
-                    output=tail_remainder,
-                    meta={"step": None, "tail": True},
-                    position=(
-                        HarnessPart.objects.filter(
-                            message_id=attempt.assistant_message_id
-                        ).aggregate(top=Max("position"))["top"]
-                        or 0
-                    )
-                    + 1,
-                )
-            open_parts = HarnessPart.objects.filter(
-                message_id=attempt.assistant_message_id,
-                state__in=("pending", "running"),
+            tail = outcome.get("tail_remainder", "")
+            if tail:
+                _append_tail(attempt.assistant_message_id, tail)
+            _close_open_parts(
+                attempt.assistant_message_id,
+                moment,
+                completed=status == HarnessRunStatus.COMPLETED.value,
             )
-            if status == HarnessRunStatus.COMPLETED:
-                open_parts.update(state="completed", updated_at=moment)
-            else:
-                open_parts.exclude(type__in=("text", "reasoning")).update(
-                    state="error", updated_at=moment
-                )
-                open_parts.filter(type__in=("text", "reasoning")).update(
-                    state="completed", updated_at=moment
-                )
             return True
 
     @staticmethod
@@ -250,11 +373,7 @@ class HarnessEngineRepository:
                 .filter(
                     id=run_id,
                     owner_token=owner_token,
-                    status__in=(
-                        HarnessRunStatus.STARTING,
-                        HarnessRunStatus.RUNNING,
-                        HarnessRunStatus.CLOSING,
-                    ),
+                    status__in=_OPEN_RUN_STATES,
                 )
                 .first()
             )
@@ -285,11 +404,7 @@ class HarnessEngineRepository:
             HarnessRun.objects.filter(
                 id=run_id,
                 owner_token=owner_token,
-                status__in=(
-                    HarnessRunStatus.STARTING,
-                    HarnessRunStatus.RUNNING,
-                    HarnessRunStatus.CLOSING,
-                ),
+                status__in=_OPEN_RUN_STATES,
             ).update(external_session_id=external_id)
             return True
 
@@ -299,130 +414,34 @@ class HarnessEngineRepository:
         *,
         external_session_id: str,
         subpath: str,
-        entries: list[dict[str, Any]],
+        entries: list[JsonObject],
     ) -> list[HarnessTranscriptBatch]:
         """Atomically append an encrypted transcript batch in SDK order.
 
         Stable UUIDs are idempotency keys; entries without UUIDs remain
         append-only as required by the SDK transcript store contract.
         """
-        external_id = (external_session_id or "").strip()
-        cleaned_subpath = (subpath or "").strip()
-        if not external_id or len(external_id) > 64:
+        key = _TranscriptKey(
+            session_id, (external_session_id or "").strip(), (subpath or "").strip()
+        )
+        if not key.external_id or len(key.external_id) > 64:
             raise ValueError("external_session_id must be 1..64 characters")
-        if len(cleaned_subpath) > 255:
+        if len(key.subpath) > 255:
             raise ValueError("subpath must be at most 255 characters")
-        prepared: list[tuple[str, str, str | None]] = []
-        for entry in entries:
-            if not isinstance(entry, dict):
-                raise ValueError("transcript entry must be an object")
-            stable_uuid = entry.get("uuid")
-            if stable_uuid is not None and (
-                not isinstance(stable_uuid, str) or not stable_uuid.strip()
-            ):
-                raise ValueError("transcript entry uuid must be a non-empty string")
-            canonical = json.dumps(
-                entry, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-            )
-            digest_source = (
-                f"uuid:{stable_uuid}"
-                if stable_uuid is not None
-                else f"unkeyed:{uuid.uuid4()}"
-            )
-            digest = hashlib.sha256(digest_source.encode("utf-8")).hexdigest()
-            prepared.append((canonical, digest, stable_uuid))
+        prepared = _prepare_entries(entries)
         if not prepared:
             return []
-        keyed_digests = list(
-            dict.fromkeys(
-                digest for _, digest, stable_uuid in prepared if stable_uuid is not None
-            )
-        )
-
-        attempts = 0
-        while attempts < 5:
-            attempts += 1
+        for attempt in range(1, _TRANSCRIPT_APPEND_ATTEMPTS + 1):
             try:
                 with transaction.atomic():
-                    # UPDATE provides SQLite and PostgreSQL write serialization
-                    # for concurrent batches targeting the same session.
-                    updated = HarnessSession.objects.filter(id=session_id).update(
-                        updated_at=F("updated_at")
-                    )
-                    if not updated:
-                        raise HarnessSession.DoesNotExist
-                    session = HarnessSession.objects.get(id=session_id)
-                    if session.external_session_id and (
-                        session.external_session_id != external_id
-                    ):
-                        raise ValueError(
-                            "Claude session ID changed for this harness session"
-                        )
-                    if not session.external_session_id:
-                        session.external_session_id = external_id
-                        session.save(
-                            update_fields=["external_session_id", "updated_at"]
-                        )
-                    transcript = HarnessTranscriptBatch.objects.filter(
-                        session_id=session.id,
-                        external_session_id=external_id,
-                        subpath=cleaned_subpath,
-                    )
-                    top = transcript.aggregate(top=Max("position"))["top"]
-                    position = int(top) + 1 if top is not None else 0
-                    by_digest: dict[str, HarnessTranscriptBatch] = {}
-                    # Bound lookup parameters; retain the session's write lock.
-                    for offset in range(
-                        0, len(keyed_digests), _TRANSCRIPT_LOOKUP_BATCH_SIZE
-                    ):
-                        batch = keyed_digests[
-                            offset : offset + _TRANSCRIPT_LOOKUP_BATCH_SIZE
-                        ]
-                        by_digest.update(
-                            (row.digest, row)
-                            for row in transcript.filter(digest__in=batch).order_by()
-                        )
-                    persisted: list[HarnessTranscriptBatch] = []
-                    new_rows: list[HarnessTranscriptBatch] = []
-                    for canonical, digest, stable_uuid in prepared:
-                        existing = (
-                            by_digest.get(digest) if stable_uuid is not None else None
-                        )
-                        if existing is not None:
-                            persisted.append(existing)
-                            continue
-                        row = HarnessTranscriptBatch(
-                            session=session,
-                            external_session_id=external_id,
-                            subpath=cleaned_subpath,
-                            digest=digest,
-                            payload_encrypted=encrypt_value(canonical),
-                            position=position,
-                        )
-                        new_rows.append(row)
-                        persisted.append(row)
-                        by_digest[digest] = row
-                        position += 1
-                    HarnessTranscriptBatch.objects.bulk_create(
-                        new_rows, batch_size=_TRANSCRIPT_INSERT_BATCH_SIZE
-                    )
-                    return persisted
+                    return _append_batch(key, prepared)
             except IntegrityError:
-                if attempts >= 5:
+                if attempt >= _TRANSCRIPT_APPEND_ATTEMPTS:
                     raise
         raise RuntimeError("Unable to allocate transcript position after retries")
 
     @staticmethod
-    def replace_owned_checkpoint(
-        session_id: uuid.UUID,
-        *,
-        run_id: uuid.UUID | str,
-        owner_token: uuid.UUID | str,
-        external_session_id: str,
-        subpath: str,
-        generation: str,
-        snapshot: dict[str, Any],
-    ) -> None:
+    def replace_owned_checkpoint(checkpoint: OwnedCheckpoint) -> None:
         """Atomically replace one encrypted checkpoint under the durable owner.
 
         Lock order matches owner-fenced binding updates (run before session).
@@ -432,36 +451,34 @@ class HarnessEngineRepository:
         preserves the previous generation. Domain snapshot validation belongs
         to the engine's store; this boundary validates persistence identifiers.
         """
-        uuid.UUID(str(generation))
-        uuid.UUID(str(external_session_id))
+        uuid.UUID(str(checkpoint.generation))
+        uuid.UUID(str(checkpoint.external_session_id))
         with transaction.atomic():
             live_owner = HarnessRun.objects.filter(
-                id=run_id,
-                owner_token=owner_token,
-                session_id=session_id,
-                status__in=(
-                    HarnessRunStatus.STARTING,
-                    HarnessRunStatus.RUNNING,
-                    HarnessRunStatus.CLOSING,
-                ),
+                id=checkpoint.run_id,
+                owner_token=checkpoint.owner_token,
+                session_id=checkpoint.session_id,
+                status__in=_OPEN_RUN_STATES,
             )
             if not live_owner.update(heartbeat_at=F("heartbeat_at")):
                 raise RuntimeError("Codex checkpoint ownership superseded")
             if not live_owner.select_for_update().exists():
                 raise RuntimeError("Codex checkpoint ownership superseded")
-            HarnessSession.objects.select_for_update().get(id=session_id)
+            HarnessSession.objects.select_for_update().get(id=checkpoint.session_id)
             HarnessEngineRepository.clear_transcript(
-                session_id, external_session_id=external_session_id, subpath=subpath
+                checkpoint.session_id,
+                external_session_id=checkpoint.external_session_id,
+                subpath=checkpoint.subpath,
             )
             HarnessEngineRepository.append_transcript_entries(
-                session_id,
-                external_session_id=external_session_id,
-                subpath=subpath,
+                checkpoint.session_id,
+                external_session_id=checkpoint.external_session_id,
+                subpath=checkpoint.subpath,
                 entries=[
                     {
-                        "uuid": generation,
-                        "generation": generation,
-                        "snapshot": snapshot,
+                        "uuid": checkpoint.generation,
+                        "generation": checkpoint.generation,
+                        "snapshot": checkpoint.snapshot,
                     }
                 ],
             )
@@ -511,20 +528,14 @@ class HarnessEngineRepository:
         *,
         external_session_id: str,
         subpath: str = "",
-    ) -> list[dict[str, Any]]:
+    ) -> list[JsonObject]:
         """Decrypt ordered transcript entries for an authorized session caller."""
         rows = HarnessTranscriptBatch.objects.filter(
             session_id=session_id,
             external_session_id=(external_session_id or "").strip(),
             subpath=(subpath or "").strip(),
         ).order_by("position", "created_at", "id")
-        entries: list[dict[str, Any]] = []
-        for row in rows:
-            parsed = json.loads(decrypt_value(row.payload_encrypted))
-            if not isinstance(parsed, dict):
-                raise ValueError("Stored transcript entry is not an object")
-            entries.append(parsed)
-        return entries
+        return [parse_object(decrypt_value(row.payload_encrypted)) for row in rows]
 
     @staticmethod
     def clear_transcript(

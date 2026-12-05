@@ -16,6 +16,7 @@ from django.db import DatabaseError
 
 from apps.harness.agents.definitions import AGENT_DEFINITIONS
 from apps.harness.constants import DEFAULT_MAX_DEPTH, MAX_SUBAGENT_DEPTH
+from apps.harness.contracts.agent_settings import AgentModelChoice, RecentModelUse
 from apps.harness.models.agent_settings import RecentModel
 from apps.harness.models.provider_accounts import ProviderConfig
 from apps.harness.provider_accounts.catalog import (
@@ -36,11 +37,9 @@ from apps.harness.providers.models_catalog import (
 )
 from apps.harness.repositories.agent_settings import (
     AgentConfigRepository,
-    AgentModelChoice,
     ComputerUseConfigRepository,
     ProviderConfigRepository,
     RecentModelRepository,
-    RecentModelUse,
     SubagentConfigRepository,
 )
 from apps.organizations.services import OrganizationService

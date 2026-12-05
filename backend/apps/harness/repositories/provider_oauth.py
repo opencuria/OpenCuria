@@ -4,59 +4,69 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from typing import TypedDict, Unpack
 
 from django.db import transaction
 from django.utils import timezone
 
-from apps.harness.models.provider_accounts import ProviderOAuthFlow
+from apps.harness.models.provider_accounts import ProviderConnection, ProviderOAuthFlow
+from apps.harness.repositories.provider_turns import ProviderTurnRepository
 from common.utils import decrypt_value, encrypt_value
+
+
+class NewOAuthFlow(TypedDict):
+    """A device-code login to persist; device material is encrypted at rest."""
+
+    organization_id: uuid.UUID
+    user_id: int
+    target_account_id: uuid.UUID | None
+    label: str
+    shared: bool
+    device_auth_id: str
+    user_code: str
+    interval: int
+
+
+def _unique_label(label: str, used: set[str]) -> str:
+    """Suffix *label* (" 2", " 3", ...) until no casefolded label in *used* matches."""
+    base_label = label
+    suffix = 2
+    while label.casefold() in used:
+        tail = f" {suffix}"
+        label = f"{base_label[: 255 - len(tail)]}{tail}"
+        suffix += 1
+    return label
 
 
 class ProviderOAuthRepository:
     """Database boundary for OAuth flow state and encrypted device codes."""
 
     @staticmethod
-    def create(
-        *,
-        organization_id: uuid.UUID,
-        user_id: int,
-        target_account_id: uuid.UUID | None,
-        label: str,
-        shared: bool,
-        device_auth_id: str,
-        user_code: str,
-        interval: int,
-    ) -> ProviderOAuthFlow:
+    def create(**flow: Unpack[NewOAuthFlow]) -> ProviderOAuthFlow:
         """Persist a pending OAuth flow, encrypting device-code material."""
-        from apps.harness.repositories.provider_turns import ProviderTurnRepository
-
+        label = flow["label"]
         with transaction.atomic():
             ProviderTurnRepository.lock_mutex()
-            if target_account_id is None:
+            if flow["target_account_id"] is None:
                 # Reserve the label with the flow, after network I/O and under
                 # the account fence. Concurrent default-name logins must not
                 # both reserve the same label and fail on completion.
                 used = {
                     value.casefold()
                     for value in ProviderOAuthRepository.labels_in_use(
-                        organization_id, user_id, shared
+                        flow["organization_id"], flow["user_id"], shared=flow["shared"]
                     )
                 }
-                base_label = label
-                suffix = 2
-                while label.casefold() in used:
-                    tail = f" {suffix}"
-                    label = f"{base_label[: 255 - len(tail)]}{tail}"
-                    suffix += 1
+                label = _unique_label(label, used)
             return ProviderOAuthFlow.objects.create(
-                organization_id=organization_id,
-                user_id=user_id,
-                target_account_id=target_account_id,
+                organization_id=flow["organization_id"],
+                user_id=flow["user_id"],
+                target_account_id=flow["target_account_id"],
                 label=label,
-                shared=shared,
-                device_auth_id_encrypted=encrypt_value(device_auth_id),
-                user_code_encrypted=encrypt_value(user_code),
-                interval=interval,
+                shared=flow["shared"],
+                device_auth_id_encrypted=encrypt_value(flow["device_auth_id"]),
+                user_code_encrypted=encrypt_value(flow["user_code"]),
+                interval=flow["interval"],
             )
 
     @staticmethod
@@ -70,11 +80,9 @@ class ProviderOAuthRepository:
 
     @staticmethod
     def labels_in_use(
-        organization_id: uuid.UUID, user_id: int, shared: bool
+        organization_id: uuid.UUID, user_id: int, *, shared: bool
     ) -> list[str]:
         """List labels reserved by live accounts and pending flows in one scope."""
-        from apps.harness.models.provider_accounts import ProviderConnection
-
         account_rows = ProviderConnection.objects.filter(
             organization_id=organization_id,
             provider="chatgpt",
@@ -106,7 +114,9 @@ class ProviderOAuthRepository:
         )
 
     @staticmethod
-    def claim(flow_id: uuid.UUID, organization_id: uuid.UUID, user_id: int):
+    def claim(
+        flow_id: uuid.UUID, organization_id: uuid.UUID, user_id: int
+    ) -> tuple[ProviderOAuthFlow | None, str]:
         """Atomically claim a pending flow using a conditional DB update."""
         now = timezone.now()
         cutoff = now - timedelta(seconds=600)
@@ -222,9 +232,7 @@ class ProviderOAuthRepository:
         )
 
     @staticmethod
-    def mark_completed(
-        flow: ProviderOAuthFlow, account_id: str, connected_account_id: str
-    ) -> None:
+    def mark_completed(flow: ProviderOAuthFlow, connected_account_id: str) -> None:
         """Consume one flow and erase its device authorization material."""
         flow.status = ProviderOAuthFlow.Status.CONSUMED
         flow.poll_token = None

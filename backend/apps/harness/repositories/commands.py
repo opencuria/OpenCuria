@@ -11,14 +11,25 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
+from apps.harness.contracts.commands import (
+    CommandResult,
+    failure,
+    parse_payload,
+    parse_result,
+)
+from apps.harness.json_types import JsonObject
 from apps.harness.models.commands import (
     ADMISSION_COMMAND_KINDS,
     CONTROL_COMMAND_KINDS,
     EXECUTION_HEARTBEAT_TTL_SECONDS,
     HarnessCommand,
     HarnessExecutionHeartbeat,
+    HarnessSteeringSnapshot,
 )
 from common.utils import decrypt_value, encrypt_value
+
+#: A steering queue entry as published for reconnecting clients.
+SteerSnapshotEntry = dict[str, str]
 
 
 class HarnessCommandRepository:
@@ -26,7 +37,7 @@ class HarnessCommandRepository:
 
     @staticmethod
     def enqueue(
-        kind: str, payload: dict, session_id: uuid.UUID | None = None
+        kind: str, payload: JsonObject, session_id: uuid.UUID | None = None
     ) -> HarnessCommand:
         """Commit encrypted intent before an API request waits for execution."""
         if kind not in ADMISSION_COMMAND_KINDS | CONTROL_COMMAND_KINDS:
@@ -61,14 +72,14 @@ class HarnessCommandRepository:
         return deleted > 0
 
     @staticmethod
-    def decode_payload(command: HarnessCommand) -> dict:
+    def decode_payload(command: HarnessCommand) -> JsonObject:
         """Decrypt request arguments only inside the execution process."""
-        return json.loads(decrypt_value(command.payload_encrypted))
+        return parse_payload(decrypt_value(command.payload_encrypted))
 
     @staticmethod
-    def decode_result(command: HarnessCommand) -> dict:
+    def decode_result(command: HarnessCommand) -> CommandResult:
         """Read a result after completion; prompts and failures remain encrypted."""
-        return json.loads(decrypt_value(command.result_encrypted))
+        return parse_result(decrypt_value(command.result_encrypted))
 
     @classmethod
     def claim(
@@ -116,7 +127,7 @@ class HarnessCommandRepository:
     def _supersede_queued_admissions(
         control: HarnessCommand, owner_id: uuid.UUID
     ) -> None:
-        """A stop must fence earlier queued starts it bypassed, never later work."""
+        """Fence the earlier queued starts a stop bypassed, never later work."""
         earlier = Q(created_at__lt=control.created_at) | Q(
             created_at=control.created_at, id__lt=control.id
         )
@@ -134,22 +145,18 @@ class HarnessCommandRepository:
             payload_encrypted="",
             result_encrypted=encrypt_value(
                 json.dumps(
-                    {
-                        "ok": False,
-                        "error": {
-                            "type": "ConflictError",
-                            "code": "execution_superseded",
-                            "message": (
-                                "A later stop or deletion replaced this queued request"
-                            ),
-                        },
-                    }
+                    failure(
+                        "execution_superseded",
+                        "A later stop or deletion replaced this queued request",
+                    )
                 )
             ),
         )
 
     @staticmethod
-    def complete(command_id: uuid.UUID, owner_id: uuid.UUID, result: dict) -> bool:
+    def complete(
+        command_id: uuid.UUID, owner_id: uuid.UUID, result: CommandResult
+    ) -> bool:
         """Publish only while the caller still owns this exact claimed request."""
         return bool(
             HarnessCommand.objects.filter(
@@ -177,19 +184,14 @@ class HarnessCommandRepository:
             cls.complete(
                 row.id,
                 row.owner_id,
-                {
-                    "ok": False,
-                    "error": {
-                        "type": "ConflictError",
-                        "code": "execution_interrupted",
-                        "message": (
-                            "Execution process restarted before completion; "
-                            "inspect the conversation before retrying"
-                        ),
-                    },
-                },
+                failure(
+                    "execution_interrupted",
+                    "Execution process restarted before completion; "
+                    "inspect the conversation before retrying",
+                ),
             )
             for row in rows
+            if row.owner_id is not None
         )
 
 
@@ -233,20 +235,16 @@ class SteeringSnapshotRepository:
     """Serve reconnect snapshots without reconstructing an execution queue."""
 
     @staticmethod
-    def set(session_id: uuid.UUID, entries: list[dict]) -> None:
+    def set(session_id: uuid.UUID, entries: list[SteerSnapshotEntry]) -> None:
         """Publish the authoritative owner's latest queue as an encrypted snapshot."""
-        from apps.harness.models.commands import HarnessSteeringSnapshot
-
         HarnessSteeringSnapshot.objects.update_or_create(
             session_id=session_id,
             defaults={"payload_encrypted": encrypt_value(json.dumps(entries))},
         )
 
     @staticmethod
-    def get(session_id: uuid.UUID) -> list[dict]:
+    def get(session_id: uuid.UUID) -> list[SteerSnapshotEntry]:
         """Read the last committed queue projection for API/reconnect clients."""
-        from apps.harness.models.commands import HarnessSteeringSnapshot
-
         encrypted = (
             HarnessSteeringSnapshot.objects.filter(session_id=session_id)
             .values_list("payload_encrypted", flat=True)
@@ -257,6 +255,4 @@ class SteeringSnapshotRepository:
     @staticmethod
     def clear() -> None:
         """Discard old process queues only after exclusive worker ownership."""
-        from apps.harness.models.commands import HarnessSteeringSnapshot
-
         HarnessSteeringSnapshot.objects.all().delete()

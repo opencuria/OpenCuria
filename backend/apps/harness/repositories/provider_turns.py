@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 
 from django.db import transaction
@@ -27,7 +27,7 @@ class ProviderTurnRepository:
 
     @classmethod
     @contextmanager
-    def admission_transaction(cls) -> Iterator[None]:
+    def admission_transaction(cls) -> Generator[None]:
         """Hold the revocation fence through snapshot reads, policy and writes."""
         with transaction.atomic():
             cls.lock_mutex()

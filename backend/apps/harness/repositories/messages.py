@@ -6,13 +6,15 @@ import uuid
 from contextlib import nullcontext
 from datetime import datetime
 from types import SimpleNamespace
+from typing import NotRequired, TypedDict, Unpack
 
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.db.models import (
     Case,
     F,
     Max,
     Prefetch,
+    Q,
     Subquery,
     TextField,
     Value,
@@ -21,6 +23,7 @@ from django.db.models import (
 from django.db.models.functions import Coalesce, Concat
 from django.utils import timezone
 
+from apps.harness.json_types import JsonObject
 from apps.harness.models.sessions import (
     HarnessMessage,
     HarnessMessageRole,
@@ -31,6 +34,63 @@ from apps.harness.part_display import (
     TIMELINE_TEXT_PART_TYPES,
 )
 from apps.harness.repositories.parts import FORK_COPY_BATCH_SIZE, HarnessPartRepository
+from apps.harness.repositories.positions import atomic_with_retries, next_position
+
+
+class MessageFields(TypedDict):
+    """Optional columns of a new message shell."""
+
+    content: NotRequired[str]
+    model: NotRequired[str]
+    reasoning_effort: NotRequired[str]
+    provider: NotRequired[str]
+    skill_ids: NotRequired[list[str] | None]
+    harness_id: NotRequired[str]
+    engine_meta: NotRequired[JsonObject | None]
+
+
+def _ordered_messages(session_id: uuid.UUID) -> list[HarnessMessage]:
+    return list(
+        HarnessMessage.objects.filter(session_id=session_id).order_by(
+            "position", "created_at", "id"
+        )
+    )
+
+
+def _prefix(
+    ordered: list[HarnessMessage], cutoff_message_id: uuid.UUID | None
+) -> list[HarnessMessage]:
+    """Cut *ordered* after the cutoff message; reject foreign cutoffs."""
+    if cutoff_message_id is None:
+        return ordered
+    for index, row in enumerate(ordered):
+        if row.id == cutoff_message_id:
+            return ordered[: index + 1]
+    raise ValueError(f"Message '{cutoff_message_id}' not in session")
+
+
+def _message_copy(
+    src: HarnessMessage, new_id: uuid.UUID, session_id: uuid.UUID, position: int
+) -> HarnessMessage:
+    return HarnessMessage(
+        id=new_id,
+        session_id=session_id,
+        position=position,
+        role=src.role,
+        content=src.content or "",
+        model=src.model or "",
+        reasoning_effort=src.reasoning_effort or "",
+        provider=src.provider or "",
+        skill_ids=list(src.skill_ids or []),
+        harness_id=src.harness_id or "native",
+        engine_meta=dict(src.engine_meta or {}),
+        cost=float(src.cost or 0.0),
+        tokens=dict(src.tokens or {}),
+        finish=src.finish or "",
+        error=src.error or "",
+        notice_dismissed_at=src.notice_dismissed_at,
+        completed_at=src.completed_at,
+    )
 
 
 class HarnessMessageRepository:
@@ -51,24 +111,11 @@ class HarnessMessageRepository:
     @staticmethod
     def _next_message_position(session_id: uuid.UUID) -> int:
         """Return max(position)+1 for *session_id* (0 when empty)."""
-        row = HarnessMessage.objects.filter(session_id=session_id).aggregate(
-            top=Max("position")
-        )
-        top = row.get("top")
-        return int(top) + 1 if top is not None else 0
+        return next_position(HarnessMessage.objects.filter(session_id=session_id))
 
     @staticmethod
     def create(
-        *,
-        session_id: uuid.UUID,
-        role: str,
-        content: str = "",
-        model: str = "",
-        reasoning_effort: str = "",
-        provider: str = "",
-        skill_ids: list[str] | None = None,
-        harness_id: str = "native",
-        engine_meta: dict | None = None,
+        *, session_id: uuid.UUID, role: str, **fields: Unpack[MessageFields]
     ) -> HarnessMessage:
         """Create a user or assistant message shell.
 
@@ -76,32 +123,23 @@ class HarnessMessageRepository:
         transaction; on unique-constraint races the allocation retries
         so concurrent writers never collide (SQLite-safe fallback).
         """
-        attempts = 0
-        while True:
-            attempts += 1
-            try:
-                with transaction.atomic():
-                    position = HarnessMessageRepository._next_message_position(
-                        session_id
-                    )
-                    message = HarnessMessage.objects.create(
-                        session_id=session_id,
-                        role=role,
-                        content=content or "",
-                        model=model or "",
-                        reasoning_effort=reasoning_effort or "",
-                        provider=provider or "",
-                        skill_ids=list(skill_ids or []),
-                        harness_id=(harness_id or "native").strip(),
-                        engine_meta=dict(engine_meta or {}),
-                        position=position,
-                    )
-                break
-            except IntegrityError:
-                if attempts >= 5:
-                    raise
-                continue
-        if role == HarnessMessageRole.USER:
+
+        def insert() -> HarnessMessage:
+            return HarnessMessage.objects.create(
+                session_id=session_id,
+                role=role,
+                content=fields.get("content") or "",
+                model=fields.get("model") or "",
+                reasoning_effort=fields.get("reasoning_effort") or "",
+                provider=fields.get("provider") or "",
+                skill_ids=list(fields.get("skill_ids") or []),
+                harness_id=(fields.get("harness_id") or "native").strip(),
+                engine_meta=dict(fields.get("engine_meta") or {}),
+                position=HarnessMessageRepository._next_message_position(session_id),
+            )
+
+        message = atomic_with_retries(insert)
+        if role == HarnessMessageRole.USER.value:
             HarnessMessageRepository._touch_last_message_at(
                 session_id, when=message.created_at
             )
@@ -364,76 +402,48 @@ class HarnessMessageRepository:
         writes are atomic and concurrent copies serialize on its session row.
         Returns the message ID map.
         """
-        ordered = list(
-            HarnessMessage.objects.filter(session_id=src_session_id).order_by(
-                "position", "created_at", "id"
-            )
-        )
-        if cutoff_message_id is not None:
-            index = next(
-                (pos for pos, row in enumerate(ordered) if row.id == cutoff_message_id),
-                None,
-            )
-            if index is None:
-                raise ValueError(f"Message '{cutoff_message_id}' not in session")
-            ordered = ordered[: index + 1]
+        ordered = _prefix(_ordered_messages(src_session_id), cutoff_message_id)
         if not ordered:
             return {}
         id_map = {src.id: uuid.uuid4() for src in ordered}
-        for attempt in range(5):
-            try:
-                with transaction.atomic():
-                    # Serialize copies without blocking appenders' FK checks.
-                    HarnessSession.objects.select_for_update(no_key=True).only(
-                        "id"
-                    ).get(id=dst_session_id)
-                    start = HarnessMessageRepository._next_message_position(
-                        dst_session_id
+
+        def copy() -> None:
+            # Serialize copies without blocking appenders' FK checks.
+            HarnessSession.objects.select_for_update(no_key=True).only("id").get(
+                id=dst_session_id
+            )
+            start = HarnessMessageRepository._next_message_position(dst_session_id)
+            last_user_at: datetime | None = None
+            for offset in range(0, len(ordered), FORK_COPY_BATCH_SIZE):
+                batch = [
+                    _message_copy(
+                        src, id_map[src.id], dst_session_id, start + offset + i
                     )
-                    last_user_at = None
-                    for offset in range(0, len(ordered), FORK_COPY_BATCH_SIZE):
-                        batch = [
-                            HarnessMessage(
-                                id=id_map[src.id],
-                                session_id=dst_session_id,
-                                position=start + offset + index,
-                                role=src.role,
-                                content=src.content or "",
-                                model=src.model or "",
-                                reasoning_effort=src.reasoning_effort or "",
-                                provider=src.provider or "",
-                                skill_ids=list(src.skill_ids or []),
-                                harness_id=src.harness_id or "native",
-                                engine_meta=dict(src.engine_meta or {}),
-                                cost=float(src.cost or 0.0),
-                                tokens=dict(src.tokens or {}),
-                                finish=src.finish or "",
-                                error=src.error or "",
-                                notice_dismissed_at=src.notice_dismissed_at,
-                                completed_at=src.completed_at,
-                            )
-                            for index, src in enumerate(
-                                ordered[offset : offset + FORK_COPY_BATCH_SIZE]
-                            )
-                        ]
-                        HarnessMessage.objects.bulk_create(
-                            batch, batch_size=FORK_COPY_BATCH_SIZE
-                        )
-                        for message in batch:
-                            if message.role == HarnessMessageRole.USER:
-                                last_user_at = message.created_at
-                    HarnessPartRepository.copy_for_messages(id_map)
-                    if last_user_at is not None:
-                        HarnessMessageRepository._touch_last_message_at(
-                            dst_session_id, when=last_user_at
-                        )
-                return id_map
-            except IntegrityError:
-                # A concurrent ordinary message append can win a position race.
-                # Retry the entire transaction, never a partially copied prefix.
-                if attempt == 4:
-                    raise
-        return None
+                    for i, src in enumerate(
+                        ordered[offset : offset + FORK_COPY_BATCH_SIZE]
+                    )
+                ]
+                HarnessMessage.objects.bulk_create(
+                    batch, batch_size=FORK_COPY_BATCH_SIZE
+                )
+                last_user_at = next(
+                    (
+                        message.created_at
+                        for message in reversed(batch)
+                        if message.role == HarnessMessageRole.USER.value
+                    ),
+                    last_user_at,
+                )
+            HarnessPartRepository.copy_for_messages(id_map)
+            if last_user_at is not None:
+                HarnessMessageRepository._touch_last_message_at(
+                    dst_session_id, when=last_user_at
+                )
+
+        # A concurrent ordinary message append can win a position race. Retry
+        # the entire transaction, never a partially copied prefix.
+        atomic_with_retries(copy)
+        return id_map
 
     @staticmethod
     def latest_assistant_completed_at_by_session(
@@ -442,8 +452,6 @@ class HarnessMessageRepository:
         """Return the latest completed assistant message timestamp per session."""
         if not session_ids:
             return {}
-        from django.db.models import Max
-
         rows = (
             HarnessMessage.objects.filter(
                 session_id__in=session_ids,
@@ -543,8 +551,6 @@ class HarnessMessageRepository:
         (``error`` set or ``finish`` in ``aborted``/``error``) that are
         not dismissed yet. Returns the number of updated rows.
         """
-        from django.db.models import Q
-
         queryset = HarnessMessage.objects.filter(
             Q(session_id=session_id)
             & Q(role=HarnessMessageRole.ASSISTANT)

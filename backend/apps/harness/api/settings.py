@@ -91,7 +91,7 @@ def save_recent_model(request: HttpRequest, payload: RecentModelSaveIn):
         org_id = get_organization_id(request)
         OrganizationService().require_membership(request.user, org_id)
         from apps.harness.agent_settings.service import RecentModelService
-        from apps.harness.repositories.agent_settings import RecentModelUse
+        from apps.harness.contracts.agent_settings import RecentModelUse
 
         model_id = (payload.model or "").strip()
         if not model_id:

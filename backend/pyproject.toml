@@ -306,7 +306,7 @@ layers = [
   "compaction | tools",
   "repositories",
   "computer_use | contracts | media | models | part_display | prompts",
-  "access | agents | constants | permissions | providers | redaction | todos | tool_names",
+  "access | agents | constants | json_types | permissions | providers | redaction | todos | tool_names",
 ]
 
 # Subpackage layers of the harness and the runners app. Orchestration on top,

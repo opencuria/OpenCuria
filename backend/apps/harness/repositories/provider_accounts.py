@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, TypedDict, Unpack
 
 from django.db import IntegrityError, transaction
 from django.db.models import Q
@@ -15,12 +15,23 @@ from apps.harness.models.provider_accounts import ProviderConnection, ProviderSe
 from apps.harness.repositories.provider_turns import ProviderTurnRepository
 
 
+class NewProviderAccount(TypedDict):
+    """A provider account to create; ``user_id`` None shares it org-wide."""
+
+    organization_id: uuid.UUID
+    user_id: int | None
+    provider: str
+    label: str
+    credential_id: uuid.UUID | None
+    config: dict[str, Any]
+
+
 class ProviderAccountRepository:
     """Persist accounts and selections, serializing account workflows."""
 
     @staticmethod
     @contextmanager
-    def account_transaction() -> Iterator[None]:
+    def account_transaction() -> Generator[None]:
         """Hold admission's fence through account reads, policy and writes.
 
         Secrets, selections and dependent turn revocations share this atomic
@@ -77,8 +88,6 @@ class ProviderAccountRepository:
         lock: bool = False,
     ) -> ProviderConnection | None:
         """Fetch an account visible to one organization member."""
-        from django.db.models import Q
-
         query = (
             ProviderConnection.objects.filter(
                 organization_id=organization_id,
@@ -93,23 +102,15 @@ class ProviderAccountRepository:
         return query.first()
 
     @staticmethod
-    def create(
-        *,
-        organization_id: uuid.UUID,
-        user_id: int | None,
-        provider: str,
-        label: str,
-        credential_id: uuid.UUID | None,
-        config: dict[str, Any],
-    ) -> ProviderConnection:
+    def create(**account: Unpack[NewProviderAccount]) -> ProviderConnection:
         """Create a provider account."""
         return ProviderConnection.objects.create(
-            organization_id=organization_id,
-            user_id=user_id,
-            provider=provider,
-            label=label,
-            credential_id=credential_id,
-            config=config,
+            organization_id=account["organization_id"],
+            user_id=account["user_id"],
+            provider=account["provider"],
+            label=account["label"],
+            credential_id=account["credential_id"],
+            config=account["config"],
         )
 
     @staticmethod

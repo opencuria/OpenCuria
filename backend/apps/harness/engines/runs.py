@@ -7,7 +7,7 @@ import contextlib
 import uuid
 from collections.abc import Callable
 from datetime import timedelta
-from typing import Any, NotRequired, Protocol, TypedDict, Unpack
+from typing import Any, Protocol, Unpack
 
 import structlog
 from asgiref.sync import sync_to_async
@@ -15,26 +15,16 @@ from django.utils import timezone
 
 from apps.harness.models.engine_runs import HarnessRun, HarnessRunStatus
 from apps.harness.repositories.engine_runs import HarnessRunRepository
-from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
+from apps.harness.repositories.engine_transcripts import (
+    AssistantShell,
+    HarnessEngineRepository,
+    TurnOutcome,
+)
 from common.exceptions import ConflictError
 
 RUN_HEARTBEAT_SECONDS = 30
 RUN_HEARTBEAT_GRACE_SECONDS = 240
 log = structlog.get_logger(__name__)
-
-
-class TurnOutcome(TypedDict):
-    """How an owned attempt ends: run status, assistant turn and session totals."""
-
-    status: str
-    finish: str
-    error: NotRequired[str]
-    assistant_content: NotRequired[str | None]
-    engine_meta: NotRequired[dict[str, Any] | None]
-    session_usage: NotRequired[dict[str, int] | None]
-    session_cost: NotRequired[float]
-    tail_remainder: NotRequired[str]
-    engine_state_updates: NotRequired[dict[str, Any] | None]
 
 
 class LeaseReleaser(Protocol):
@@ -74,26 +64,12 @@ class RunOwnership:
             self.repository.is_owner_for_finalization, thread_sensitive=True
         )(self.run_id, self.owner_token)
 
-    async def settle_shell(
-        self,
-        *,
-        finish: str,
-        error: str,
-        assistant_content: str | None = None,
-        engine_meta: dict[str, Any] | None = None,
-    ) -> bool:
+    async def settle_shell(self, **shell: Unpack[AssistantShell]) -> bool:
         """Persist a fenced terminal-looking shell without releasing admission."""
         return await sync_to_async(
             HarnessEngineRepository.settle_owned_shell,
             thread_sensitive=True,
-        )(
-            self.run_id,
-            self.owner_token,
-            finish=finish,
-            error=error,
-            assistant_content=assistant_content,
-            engine_meta=engine_meta,
-        )
+        )(self.run_id, self.owner_token, **shell)
 
     async def finalize_turn(self, **outcome: Unpack[TurnOutcome]) -> bool:
         """Atomically commit this attempt and its assistant/session state."""

@@ -270,7 +270,7 @@ class ProviderOAuthService:
                     or (target.user_id is None) != flow.shared
                 ):
                     raise NotFoundError("ProviderAccount", str(flow.target_account_id))
-            account = self.accounts.save_account(
+            self.accounts.save_account(
                 organization_id=organization_id,
                 user=user,
                 provider="chatgpt",
@@ -279,9 +279,7 @@ class ProviderOAuthService:
             )
             self.accounts.selected_accounts(organization_id, user.id)
             ProviderOAuthRepository.mark_completed(
-                flow,
-                str(account.id),
-                str(credentials.get("account_id") or ""),
+                flow, str(credentials.get("account_id") or "")
             )
             clear_models_cache(str(organization_id))
             return True
