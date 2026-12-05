@@ -241,7 +241,7 @@ def get_runner_metrics_latest(request: HttpRequest, runner_id: uuid.UUID):
         # A runner that never reported is normal, not an error to log.
         return Status(200, None)
     visible = service.runner_lifecycle.visible_vm_metric_ids(
-        runner_id, organization_id=org_id, user=request.user
+        runner_id, organization_id=org_id, user=authenticated_user(request)
     )
 
     return Status(
@@ -281,7 +281,7 @@ def get_runner_metrics_history(
 
     metrics = service.runner_lifecycle.list_runner_metrics(runner_id, hours=hours)
     visible = service.runner_lifecycle.visible_vm_metric_ids(
-        runner_id, organization_id=org_id, user=request.user
+        runner_id, organization_id=org_id, user=authenticated_user(request)
     )
 
     return Status(

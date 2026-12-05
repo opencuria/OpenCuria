@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass
 
@@ -84,7 +84,7 @@ class ImageLineRepository:
 
     @staticmethod
     def latest(line: ImageLine | None) -> ImageInstance | None:
-        """The version new workspaces and updates use; None when unavailable."""
+        """Return the version new workspaces and updates use; None if unavailable."""
         if line is None:
             return None
         return ImageLineRepository.latest_many([line])[line]
@@ -113,7 +113,8 @@ class ImageLineRepository:
                 .values("latest_id")
             )
             for image in ImageInstance.objects.filter(pk__in=Subquery(selected)):
-                selected_by_key[("captured", image.captured_image_id)] = image
+                if image.captured_image_id is not None:
+                    selected_by_key[("captured", image.captured_image_id)] = image
         if definitions:
             jobs = ImageBuildJob.objects.filter(
                 pk__in=definitions,
@@ -131,7 +132,7 @@ class ImageLineRepository:
         return ImageLineRepository.latest(ImageLineRepository.line_of(image))
 
     @staticmethod
-    def pinning_workspaces(image_ids) -> QuerySet[Workspace]:
+    def pinning_workspaces(image_ids: Iterable[uuid.UUID]) -> QuerySet[Workspace]:
         """Workspaces based on (or being recreated onto) any of the images."""
         ids = list(image_ids)
         return Workspace.objects.filter(
@@ -140,8 +141,8 @@ class ImageLineRepository:
         ).exclude(status__in=PIN_TERMINAL_STATUSES)
 
     @staticmethod
-    def pin_counts(image_ids) -> dict[uuid.UUID, int]:
-        """Number of distinct pinning workspaces per image id.
+    def pin_counts(image_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, int]:
+        """Count the distinct pinning workspaces per image id.
 
         Only counts leave this repository: workspace names are private to
         their owners and never part of image usage.
@@ -223,8 +224,10 @@ class ImageLineRepository:
         return reserved
 
     @staticmethod
-    def captured_lines(org_id: uuid.UUID, created_by_id) -> QuerySet[CapturedImage]:
-        """A user's visible captured images in an organization."""
+    def captured_lines(
+        org_id: uuid.UUID, created_by_id: int
+    ) -> QuerySet[CapturedImage]:
+        """Return a user's visible captured images in an organization."""
         return (
             CapturedImage.objects.filter(
                 organization_id=org_id, created_by_id=created_by_id
@@ -269,7 +272,7 @@ class ImageLineRepository:
 
     @staticmethod
     def finalize_captured(line_id: uuid.UUID) -> bool:
-        """A line without remaining versions is deleted; returns whether it was."""
+        """Delete a line without remaining versions; return whether it was."""
         if (
             ImageInstance.objects.filter(captured_image_id=line_id)
             .exclude(status="deleted")
@@ -303,32 +306,29 @@ class RetentionRepository:
     @staticmethod
     def lines() -> list[tuple[ImageLine, uuid.UUID]]:
         """All live lines with their organization id."""
-        result = []
-        for line in CapturedImage.objects.filter(status="active").only(
-            "id", "name", "runner_id", "organization_id"
-        ):
-            result.append(
-                (
-                    ImageLine("captured", line.id, line.name, line.runner_id),
-                    line.organization_id,
-                )
+        captured = [
+            (
+                ImageLine("captured", line.id, line.name, line.runner_id),
+                line.organization_id,
             )
-        for job in (
-            ImageBuildJob.objects.exclude(status__in=INACTIVE_JOB_STATUSES)
+            for line in CapturedImage.objects.filter(status="active").only(
+                "id", "name", "runner_id", "organization_id"
+            )
+        ]
+        built = [
+            (
+                ImageLine(
+                    "definition", job.id, job.image_definition.name, job.runner_id
+                ),
+                job.runner.organization_id,
+            )
+            for job in ImageBuildJob.objects.exclude(status__in=INACTIVE_JOB_STATUSES)
             .select_related("runner", "image_definition")
             .only(
                 "id", "runner_id", "runner__organization_id", "image_definition__name"
             )
-        ):
-            result.append(
-                (
-                    ImageLine(
-                        "definition", job.id, job.image_definition.name, job.runner_id
-                    ),
-                    job.runner.organization_id,
-                )
-            )
-        return result
+        ]
+        return [*captured, *built]
 
     @staticmethod
     def configured_keep(org_id: uuid.UUID) -> int | None:

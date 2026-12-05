@@ -153,6 +153,8 @@ class Workspace(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    #: Whether an agent session is busy; set by service reads, never stored.
+    has_active_harness_session: bool = False
 
     class Meta:
         db_table = "runners_workspace"

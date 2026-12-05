@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import uuid
+from collections.abc import Mapping
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
@@ -18,16 +19,19 @@ from common.exceptions import AuthenticationError
 from common.generated import realtime_frontend as frontend_events
 from common.utils import generate_api_token, hash_token
 
-if TYPE_CHECKING:  # pragma: no cover -- typing only, avoids runtime cycles
+if TYPE_CHECKING:
+    from apps.accounts.models import User
+    from apps.organizations.models import Organization
     from apps.runners.models.runners import Runner, RunnerSystemMetrics
     from apps.runners.models.workspaces import Workspace
-
-if TYPE_CHECKING:
     from apps.runners.services.domains.stream_transport import StreamTransportService
     from apps.runners.services.infra.context import RunnerInfra
     from apps.runners.services.ports import RunnerRepositories
 
 logger = structlog.get_logger(__name__)
+
+#: Known numeric counters per workspace id, as stored with a metrics sample.
+VmMetrics = dict[str, dict[str, float]]
 
 #: Runners report every 60 s; faster samples are dropped.
 METRICS_MIN_INTERVAL = timedelta(seconds=30)
@@ -55,9 +59,7 @@ def _counter(value: object) -> float | None:
     return value
 
 
-def _runner_vm_metrics(
-    vm_metrics: object, workspace_ids: set[str]
-) -> dict[str, dict[str, float]] | None:
+def _runner_vm_metrics(vm_metrics: object, workspace_ids: set[str]) -> VmMetrics | None:
     """Keep known numeric VM counters of the runner's own workspaces."""
     if not isinstance(vm_metrics, dict):
         return None
@@ -91,7 +93,9 @@ class RunnerLifecycleService:
         self.session_store = infra.session_store
         self.stream_transport = stream_transport
 
-    def create_runner(self, *, name: str, organization) -> tuple[Runner, str]:
+    def create_runner(
+        self, *, name: str, organization: Organization
+    ) -> tuple[Runner, str]:
         """Create a runner and return it with its one-time plaintext API token."""
         token = generate_api_token()
         runner = self.runners.create(
@@ -200,7 +204,9 @@ class RunnerLifecycleService:
         """Refresh transport liveness of the runner's current session."""
         return self.runners.update_heartbeat(runner)
 
-    def record_runner_system_metrics(self, runner: Runner, metrics: dict) -> None:
+    def record_runner_system_metrics(
+        self, runner: Runner, metrics: Mapping[str, object]
+    ) -> None:
         """Persist one host metrics sample and prune samples older than 24 h.
 
         Samples carry server time and at most one per ``METRICS_MIN_INTERVAL``
@@ -235,7 +241,7 @@ class RunnerLifecycleService:
         self._record_workspace_disk_usage(runner, vm_metrics)
 
     def _record_workspace_disk_usage(
-        self, runner: Runner, vm_metrics: dict | None
+        self, runner: Runner, vm_metrics: VmMetrics | None
     ) -> None:
         """Store reported guest filesystem usage and notify open workspaces."""
         # Server time: the UI derives staleness from it, so runner clock skew
@@ -267,9 +273,9 @@ class RunnerLifecycleService:
         return list(self.runner_metrics.get_history(runner_id, since))
 
     def visible_vm_metric_ids(
-        self, runner_id: uuid.UUID, *, organization_id: uuid.UUID, user
+        self, runner_id: uuid.UUID, *, organization_id: uuid.UUID, user: User
     ) -> set[str] | None:
-        """Workspaces whose VM metrics *user* may see; ``None`` means all.
+        """Return workspaces whose VM metrics *user* may see; ``None``: all.
 
         Organization admins see every VM of the runner; members only their
         own workspaces, which are private to their owners.
@@ -286,7 +292,7 @@ class RunnerLifecycleService:
     def update_runner_qemu_settings(
         self,
         runner_id: uuid.UUID,
-        **fields,
+        **fields: int | None,
     ) -> Runner:
         """Update per-runner QEMU resource limits/defaults."""
         runner = self.get_runner(runner_id)
@@ -319,7 +325,7 @@ class RunnerLifecycleService:
         self,
         runner_id: uuid.UUID | None = None,
         organization_id: uuid.UUID | None = None,
-        user=None,
+        user: User | None = None,
     ) -> list[Workspace]:
         """Return workspaces filtered by org and owner."""
         workspaces = self.workspaces.list_for_scope(
