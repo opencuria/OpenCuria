@@ -102,18 +102,18 @@ def _workflow_outcome(
         return "blocked"
     if blocked or flow.phase in RECOVERY_PHASES:
         return "recovering"
-    if flow.phase == "failed" and any(op["phase"] == "disposed" for op in children):
+    if flow.phase == "failed" and any(op.phase == "disposed" for op in children):
         return "resolved"
     return flow.phase if state == "history" else "in_progress"
 
 
 def _operation_state(op: OperationRecord) -> ActivityState:
     """Classify a standalone operation that no workflow encloses."""
-    if op["phase"] in ATTENTION_PHASES:
+    if op.phase in ATTENTION_PHASES:
         return "attention"
     if ActivityService.unresolved(op):
         return "active"
-    if op["phase"] in TERMINAL_PHASES or op["task__status"] in {"failed", "completed"}:
+    if op.phase in TERMINAL_PHASES or op.task_status in {"failed", "completed"}:
         return "history"
     return "active"
 
@@ -124,9 +124,9 @@ def _operation_outcome(op: OperationRecord, state: ActivityState) -> str:
         return "blocked"
     if ActivityService.unresolved(op):
         return "recovering"
-    if op["phase"] == "disposed":
+    if op.phase == "disposed":
         return "resolved"
-    return op["task__status"] if state == "history" else "in_progress"
+    return op.task_status if state == "history" else "in_progress"
 
 
 @dataclass
@@ -141,7 +141,7 @@ class _Projection:
 
     def __post_init__(self) -> None:
         """Index the runner's operations by task id."""
-        self.operations = {str(op["task_id"]): op for op in self.records["operations"]}
+        self.operations = {str(op.task_id): op for op in self.records.operations}
 
     def workspace_target(self, workspace_id: uuid.UUID, name: str | None) -> str:
         """Name a workspace for its owner, otherwise by its owner label."""
@@ -159,7 +159,7 @@ class _Projection:
         children = [op for identity, op in self.operations.items() if identity in ids]
         self.grouped.update(ids)
         blocked = [op for op in children if ActivityService.unresolved(op)]
-        repair_blocked = [op for op in blocked if op["phase"] in ATTENTION_PHASES]
+        repair_blocked = [op for op in blocked if op.phase in ATTENTION_PHASES]
         state = _workflow_state(
             flow.phase, blocked=bool(blocked), repair_blocked=bool(repair_blocked)
         )
@@ -169,7 +169,7 @@ class _Projection:
         diagnostic = flow.diagnostic
         if repair_blocked:
             diagnostic = "\n".join(
-                dict.fromkeys(op["task__error"] for op in repair_blocked)
+                dict.fromkeys(op.task_error for op in repair_blocked)
             )
         if flow.resume_suppressed:
             diagnostic = (
@@ -196,7 +196,7 @@ class _Projection:
                     "attention_required" if repair_blocked else flow.phase,
                 ),
                 diagnostic=diagnostic,
-                operation_ids=[str(op["task_id"]) for op in blocked],
+                operation_ids=[str(op.task_id) for op in blocked],
                 created_at=flow.created_at,
             )
         )
@@ -207,34 +207,34 @@ class _Projection:
         A capture hands off to recreation in the same workspace-locked
         transaction. Its latest preceding capture is the enclosing workflow.
         """
-        captures = self.records["capture_requests"]
+        captures = self.records.capture_requests
         recreates_by_capture: dict[str, list[RecreateRequestRecord]] = {}
         standalone: list[RecreateRequestRecord] = []
-        for recreate in self.records["recreate_requests"]:
+        for recreate in self.records.recreate_requests:
             capture = _enclosing_capture(recreate, captures)
             if capture is None:
                 standalone.append(recreate)
             else:
-                recreates_by_capture.setdefault(str(capture["id"]), []).append(recreate)
+                recreates_by_capture.setdefault(str(capture.id), []).append(recreate)
         for request in captures:
             self.add_workflow(
                 self._capture_workflow(
-                    request, recreates_by_capture.get(str(request["id"]), [])
+                    request, recreates_by_capture.get(str(request.id), [])
                 )
             )
         for request in standalone:
             self.add_workflow(
                 _Workflow(
-                    id=str(request["id"]),
+                    id=str(request.id),
                     kind="recreate",
-                    title=RECREATE_TITLES.get(request["reason"], "Recreate workspace"),
+                    title=RECREATE_TITLES.get(request.reason, "Recreate workspace"),
                     target=self.workspace_target(
-                        request["workspace_id"], request["workspace__name"]
+                        request.workspace_id, request.workspace_name
                     ),
-                    phase=request["phase"],
-                    diagnostic=request["diagnostic"],
-                    created_at=request["created_at"],
-                    child_ids=[request["child_id"]],
+                    phase=request.phase,
+                    diagnostic=request.diagnostic,
+                    created_at=request.created_at,
+                    child_ids=[request.child_id],
                 )
             )
 
@@ -243,30 +243,28 @@ class _Projection:
     ) -> _Workflow:
         """Describe a capture by its latest replacement step, if one started."""
         current = (
-            max(recreates, key=lambda item: item["created_at"]) if recreates else None
+            max(recreates, key=lambda item: item.created_at) if recreates else None
         )
         return _Workflow(
-            id=str(request["id"]),
+            id=str(request.id),
             kind="capture",
             title="Save workspace as image",
-            target=self.workspace_target(
-                request["workspace_id"], request["workspace__name"]
-            ),
-            phase=current["phase"] if current else request["phase"],
-            diagnostic=current["diagnostic"] if current else request["diagnostic"],
-            created_at=request["created_at"],
+            target=self.workspace_target(request.workspace_id, request.workspace_name),
+            phase=current.phase if current else request.phase,
+            diagnostic=current.diagnostic if current else request.diagnostic,
+            created_at=request.created_at,
             child_ids=[
-                request["child_id"],
-                request["image__creating_task_id"],
-                *(recreate["child_id"] for recreate in recreates),
+                request.child_id,
+                request.image_creating_task_id,
+                *(recreate.child_id for recreate in recreates),
             ],
-            resume_suppressed=request["resume_suppressed"],
+            resume_suppressed=request.resume_suppressed,
             replacement_started=bool(recreates),
         )
 
     def add_deletions(self) -> None:
         """Add image deletions with their approved and retried children."""
-        for request in self.records["deletions"]:
+        for request in self.records.deletions:
             self.add_workflow(self._deletion_workflow(request))
 
     def _deletion_workflow(self, request: DeletionRequestView) -> _Workflow:
@@ -306,21 +304,21 @@ class _Projection:
         """Present one standalone operation."""
         state = _operation_state(op)
         outcome = _operation_outcome(op, state)
-        title = OPERATION_TITLES.get(op["task__type"], "Workspace operation")
-        workspace_id = op["task__workspace_id"]
+        title = OPERATION_TITLES.get(op.task_type, "Workspace operation")
+        workspace_id = op.workspace_id
         return RunnerActivityOut(
             id=identity,
             kind="operation",
             title=title,
-            target_name=self.workspace_target(workspace_id, op["task__workspace__name"])
+            target_name=self.workspace_target(workspace_id, op.workspace_name)
             if workspace_id
-            else self.subjects.image_names.get(op["target"], "Image"),
+            else self.subjects.image_names.get(op.target, "Image"),
             state=state,
             outcome=outcome,
-            summary=ActivityService.summary(title, state, outcome, op["phase"]),
-            diagnostic=op["task__error"],
+            summary=ActivityService.summary(title, state, outcome, op.phase),
+            diagnostic=op.task_error,
             operation_ids=[identity] if ActivityService.unresolved(op) else [],
-            created_at=op["created_at"],
+            created_at=op.created_at,
         )
 
 
@@ -328,15 +326,15 @@ def _enclosing_capture(
     recreate: RecreateRequestRecord, captures: Iterable[CaptureRequestRecord]
 ) -> CaptureRequestRecord | None:
     """Return the latest capture of the same workspace a recreation replaces."""
-    if recreate["reason"] != "capture":
+    if recreate.reason != "capture":
         return None
     preceding = [
         capture
         for capture in captures
-        if capture["workspace_id"] == recreate["workspace_id"]
-        and capture["created_at"] <= recreate["created_at"]
+        if capture.workspace_id == recreate.workspace_id
+        and capture.created_at <= recreate.created_at
     ]
-    return max(preceding, key=lambda item: item["created_at"]) if preceding else None
+    return max(preceding, key=lambda item: item.created_at) if preceding else None
 
 
 class ActivityService:
@@ -364,12 +362,11 @@ class ActivityService:
     @staticmethod
     def unresolved(operation: OperationRecord) -> bool:
         """Tell whether an interrupted attempt stays active until proof closes it."""
-        return operation["phase"] != "disposed" and (
-            operation["phase"] in RECOVERY_PHASES | ATTENTION_PHASES
+        return operation.phase != "disposed" and (
+            operation.phase in RECOVERY_PHASES | ATTENTION_PHASES
             or (
-                operation["task__status"] == "failed"
-                and operation["task__workspace__current_task_id"]
-                == operation["task_id"]
+                operation.task_status == "failed"
+                and operation.workspace_current_task_id == operation.task_id
             )
         )
 

@@ -11,7 +11,6 @@ import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import TypedDict
 
 from django.utils import timezone
 
@@ -26,6 +25,15 @@ from apps.runners.repositories.inventory import (
     InventoryObservation,
     InventoryRepository,
 )
+from apps.runners.schemas.images import ImageVersionRetention
+from apps.runners.schemas.runners import (
+    StorageDiagnosticsOut,
+    StorageFilesystemOut,
+    StorageGenerationOut,
+    StorageResourceOut,
+    StorageRuntimeOut,
+    StorageWorkspaceOut,
+)
 from common.user_labels import owner_label
 
 from .activity import WorkspaceOwner
@@ -39,119 +47,20 @@ _GONE_WORKSPACE_STATES = {"deleted", "removed"}
 _INACTIVE_ASSIGNMENT_STATES = {"deleted", "retired", "deactivated"}
 
 
-class ResourceWorkspace(TypedDict):
-    """The workspace a physical resource belongs to."""
-
-    id: str
-    base_image_instance_id: str
-    owner_id: str
-    owner_label: str
-    name: str
-    status: str
-    last_activity_at: datetime | None
-
-
-class StorageResource(TypedDict):
-    """One physical runner resource as last scanned."""
-
-    physical_id: str
-    kind: str
-    managed: bool
-    state: str
-    allocated_bytes: int | None
-    logical_bytes: int | None
-    virtual_bytes: int | None
-    shared_bytes: int | None
-    reclaimable_bytes: int | None
-    aliases: list[str]
-    dependencies: list[str]
-    image_id: str | None
-    workspace: ResourceWorkspace | None
-    filesystem_id: str | None
-    file_identity: str | None
-    provenance: str
-
-
-class RuntimeDiagnostics(TypedDict):
-    """Completeness of the latest scan of one runtime."""
-
-    complete: bool
-    errors: list[str]
-    collected_at: datetime
-    foreign_resource_count: int
-
-
-class StorageRuntime(TypedDict):
-    """The cached scan of one runtime and whether it is fresh."""
-
-    fresh: bool
-    snapshot_id: int | None
-    epoch: str | None
-    sequence: int | None
-    collected_at: datetime | None
-    received_at: datetime | None
-    filesystems: list[dict[str, object]]
-    resources: list[StorageResource]
-    diagnostics: RuntimeDiagnostics | None
-
-
-class GenerationDependent(TypedDict):
-    """A workspace that depends on an image version, logically or physically."""
-
-    id: str
-    base_image_instance_id: str
-    pending_base_image_instance_id: str | None
-    allocated_bytes: int | None
-    name: str
-    owner_id: str
-    owner_label: str
-    status: str
-    last_activity_at: datetime | None
-    observed_state: str
-
-
-class StorageGeneration(TypedDict):
-    """One image version on the runner and the workspaces depending on it."""
-
-    id: str
-    name: str
-    owner_id: str | None
-    owner_label: str
-    build_job_id: str | None
-    definition_id: str | None
-    definition_name: str | None
-    generation: int | None
-    captured_image_id: str | None
-    line_name: str
-    message: str
-    is_latest: bool
-    retention: str | None
-    status: str
-    runner_ref: str
-    size_bytes: int | None
-    origin_type: str
-    revision_id: str | None
-    build_job__current_generation_id: str | None
-    is_current: bool
-    is_pending: bool
-    assignment_status: str | None
-    observed_state: str
-    size_source: str
-    dependencies: list[GenerationDependent]
-
-
-class StorageInspection(ActivityRecords):
+@dataclass(frozen=True)
+class StorageInspection:
     """Cached storage graph, version usage and the runner's workflow records."""
 
     runner_id: str
     runner_online: bool
-    runtimes: list[StorageRuntime]
+    runtimes: list[StorageRuntimeOut]
     latest_snapshot_id: int | None
     latest_complete: bool
     #: Owners of every workspace on the runner. Presentation uses them to
     #: show other users' workspaces by owner instead of their private names.
     workspace_owners: dict[str, WorkspaceOwner]
-    generations: list[StorageGeneration]
+    generations: list[StorageGenerationOut]
+    activity: ActivityRecords
 
 
 def _optional_id(value: uuid.UUID | int | None) -> str | None:
@@ -180,11 +89,11 @@ def _is_fresh(runner: Runner, data: InventoryInspectionData, now: datetime) -> b
     )
 
 
-def _resource_workspace(workspace: Workspace | None) -> ResourceWorkspace | None:
+def _resource_workspace(workspace: Workspace | None) -> StorageWorkspaceOut | None:
     """Describe the workspace of a resource, if it belongs to one."""
     if workspace is None:
         return None
-    return ResourceWorkspace(
+    return StorageWorkspaceOut(
         id=str(workspace.id),
         base_image_instance_id=str(workspace.base_image_instance_id),
         owner_id=str(workspace.created_by_id),
@@ -195,10 +104,10 @@ def _resource_workspace(workspace: Workspace | None) -> ResourceWorkspace | None
     )
 
 
-def _resource_view(observation: InventoryObservation) -> StorageResource:
+def _resource_view(observation: InventoryObservation) -> StorageResourceOut:
     """Present one scanned resource with its graph references."""
     resource = observation.resource
-    return StorageResource(
+    return StorageResourceOut(
         physical_id=resource.physical_id,
         kind=resource.kind,
         managed=resource.managed,
@@ -218,11 +127,13 @@ def _resource_view(observation: InventoryObservation) -> StorageResource:
     )
 
 
-def _diagnostics_view(diagnostic: InventoryRuntime | None) -> RuntimeDiagnostics | None:
+def _diagnostics_view(
+    diagnostic: InventoryRuntime | None,
+) -> StorageDiagnosticsOut | None:
     """Present the completeness of the latest scan, complete or not."""
     if diagnostic is None:
         return None
-    return RuntimeDiagnostics(
+    return StorageDiagnosticsOut(
         complete=diagnostic.complete,
         errors=diagnostic.errors,
         collected_at=diagnostic.collected_at,
@@ -230,12 +141,12 @@ def _diagnostics_view(diagnostic: InventoryRuntime | None) -> RuntimeDiagnostics
     )
 
 
-def _runtime_view(data: InventoryInspectionData, *, fresh: bool) -> StorageRuntime:
+def _runtime_view(data: InventoryInspectionData, *, fresh: bool) -> StorageRuntimeOut:
     """Present the cached complete scan and the latest diagnostics."""
     scan = data.scan
     diagnostics = _diagnostics_view(data.diagnostic)
     if scan is None:
-        return StorageRuntime(
+        return StorageRuntimeOut(
             fresh=fresh,
             snapshot_id=None,
             epoch=None,
@@ -246,20 +157,23 @@ def _runtime_view(data: InventoryInspectionData, *, fresh: bool) -> StorageRunti
             resources=[],
             diagnostics=diagnostics,
         )
-    return StorageRuntime(
+    return StorageRuntimeOut(
         fresh=fresh,
         snapshot_id=scan.snapshot_id,
         epoch=str(scan.snapshot.epoch),
         sequence=scan.snapshot.sequence,
         collected_at=scan.collected_at,
         received_at=scan.snapshot.received_at,
-        filesystems=scan.filesystems,
+        filesystems=[
+            StorageFilesystemOut.model_validate(filesystem)
+            for filesystem in scan.filesystems
+        ],
         resources=[_resource_view(observation) for observation in data.resources],
         diagnostics=diagnostics,
     )
 
 
-def _workspace_states(runtimes: list[StorageRuntime]) -> dict[str, str]:
+def _workspace_states(runtimes: list[StorageRuntimeOut]) -> dict[str, str]:
     """Return each workspace's observed state from its domain resources.
 
     Domain observations alone describe workspace runtime state; disks retain
@@ -269,24 +183,24 @@ def _workspace_states(runtimes: list[StorageRuntime]) -> dict[str, str]:
     states: dict[str, str] = {}
     for runtime in runtimes:
         for resource in sorted(
-            runtime["resources"],
-            key=lambda r: (not r["managed"], r["physical_id"]),
+            runtime.resources,
+            key=lambda r: (not r.managed, r.physical_id),
         ):
-            workspace = resource["workspace"]
-            if resource["kind"] == "workspace" and workspace:
-                states.setdefault(workspace["id"], resource["state"])
+            workspace = resource.workspace
+            if resource.kind == "workspace" and workspace:
+                states.setdefault(workspace.id, resource.state)
     return states
 
 
-def _workspace_bytes(runtimes: list[StorageRuntime]) -> dict[str, int]:
+def _workspace_bytes(runtimes: list[StorageRuntimeOut]) -> dict[str, int]:
     """Return the allocated bytes of each workspace's own disks and ISOs."""
     allocated: dict[str, int] = {}
     for runtime in runtimes:
-        for resource in runtime["resources"]:
-            workspace = resource["workspace"]
-            if workspace and resource["kind"] != "workspace":
-                allocated[workspace["id"]] = allocated.get(workspace["id"], 0) + (
-                    resource["allocated_bytes"] or 0
+        for resource in runtime.resources:
+            workspace = resource.workspace
+            if workspace and resource.kind != "workspace":
+                allocated[workspace.id] = allocated.get(workspace.id, 0) + (
+                    resource.allocated_bytes or 0
                 )
     return allocated
 
@@ -304,9 +218,9 @@ def _is_current(image: ImageInstance) -> bool:
 
 def _dependent_view(
     workspace: Workspace, *, states: dict[str, str], allocated: dict[str, int]
-) -> GenerationDependent:
+) -> StorageWorkspaceOut:
     """Present a workspace that depends on an image version."""
-    return GenerationDependent(
+    return StorageWorkspaceOut(
         id=str(workspace.id),
         base_image_instance_id=str(workspace.base_image_instance_id),
         pending_base_image_instance_id=_optional_id(
@@ -327,7 +241,7 @@ class _LineFacts:
     """The latest version and retention labels of one version line."""
 
     latest: uuid.UUID | None
-    labels: dict[uuid.UUID, str]
+    labels: dict[uuid.UUID, ImageVersionRetention]
 
 
 class _GenerationViews:
@@ -336,11 +250,11 @@ class _GenerationViews:
     def __init__(
         self,
         runner: Runner,
-        runtimes: list[StorageRuntime],
+        runtimes: list[StorageRuntimeOut],
         workspaces: list[Workspace],
     ) -> None:
         """Index the scanned resources and workspace facts once."""
-        self.resources = [r for runtime in runtimes for r in runtime["resources"]]
+        self.resources = [r for runtime in runtimes for r in runtime.resources]
         self.runtime = next(iter(runtimes), None)
         self.workspaces = workspaces
         self.keep = ImageRetentionService.keep_for(runner.organization_id)
@@ -358,18 +272,18 @@ class _GenerationViews:
             )
         return self._lines[line]
 
-    def consumers(self, observed: list[StorageResource]) -> set[str]:
+    def consumers(self, observed: list[StorageResourceOut]) -> set[str]:
         """Return the observed resources and everything depending on them.
 
         Reverse physical dependencies are followed recursively; provenance is
         deliberately ignored.
         """
-        consumers = {r["physical_id"] for r in observed}
+        consumers = {r.physical_id for r in observed}
         while True:
             expanded = consumers | {
-                r["physical_id"]
+                r.physical_id
                 for r in self.resources
-                if any(dep in consumers for dep in r["dependencies"])
+                if any(dep in consumers for dep in r.dependencies)
             }
             if expanded == consumers:
                 return consumers
@@ -378,13 +292,11 @@ class _GenerationViews:
     def dependents(self, image: ImageInstance, consumers: set[str]) -> list[Workspace]:
         """Return live workspaces that use a version or its physical consumers."""
         physical = {
-            r["workspace"]["id"]
+            r.workspace.id
             for r in self.resources
-            if r["physical_id"] in consumers and r["workspace"]
+            if r.physical_id in consumers and r.workspace
         }
-        images = {
-            r["image_id"] for r in self.resources if r["physical_id"] in consumers
-        }
+        images = {r.image_id for r in self.resources if r.physical_id in consumers}
         images.add(str(image.id))
         return [
             w
@@ -398,27 +310,26 @@ class _GenerationViews:
         ]
 
     def observed_state(
-        self, image: ImageInstance, observed: list[StorageResource]
+        self, image: ImageInstance, observed: list[StorageResourceOut]
     ) -> str:
         """Report a version's physical state, or why it cannot be known."""
         if observed:
-            return observed[0]["state"]
+            return observed[0].state
         referenced = bool(image.runner_ref) and any(
-            image.runner_ref in [r["physical_id"], *r["aliases"]]
-            for r in self.resources
+            image.runner_ref in [r.physical_id, *r.aliases] for r in self.resources
         )
-        if referenced or not (self.runtime and self.runtime["fresh"]):
+        if referenced or not (self.runtime and self.runtime.fresh):
             return "unknown"
         return "missing" if image.runner_ref else "not_published"
 
-    def view(self, image: ImageInstance) -> StorageGeneration:
+    def view(self, image: ImageInstance) -> StorageGenerationOut:
         """Present one image version with its facts and dependents."""
         line = ImageLineRepository.line_of(image)
         facts = self.line_facts(line)
-        observed = [r for r in self.resources if r["image_id"] == str(image.id)]
+        observed = [r for r in self.resources if r.image_id == str(image.id)]
         build = image.build_job
         dependents = self.dependents(image, self.consumers(observed))
-        return StorageGeneration(
+        return StorageGenerationOut(
             id=str(image.id),
             name=image.name,
             owner_id=_optional_id(image.created_by_id),
@@ -456,17 +367,13 @@ class _GenerationViews:
         )
 
 
-def image_names(generations: Iterable[StorageGeneration]) -> dict[str, str]:
+def image_names(generations: Iterable[StorageGenerationOut]) -> dict[str, str]:
     """Name every version, recipe and captured image by its line."""
     names: dict[str, str] = {}
     for image in generations:
-        for identity in (
-            image["id"],
-            image["definition_id"],
-            image["captured_image_id"],
-        ):
+        for identity in (image.id, image.definition_id, image.captured_image_id):
             if identity:
-                names[identity] = image["line_name"] or image["name"]
+                names[identity] = image.line_name or image.name
     return names
 
 
@@ -495,5 +402,5 @@ class InventoryInspectionService:
                 for w in data.workspaces
             },
             generations=[generations.view(image) for image in data.images],
-            **ActivityRepository.records(runner),
+            activity=ActivityRepository.records(runner),
         )

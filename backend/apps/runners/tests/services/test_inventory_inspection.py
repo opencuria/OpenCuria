@@ -19,8 +19,13 @@ from apps.runners.models.inventory import (
     InventorySnapshot,
 )
 from apps.runners.models.workspaces import Workspace
+from apps.runners.repositories.disposition import ActivityRecords, ActivityRepository
 from apps.runners.repositories.inventory import InventoryRepository
-from apps.runners.services.inventory_inspection import InventoryInspectionService
+from apps.runners.schemas.runners import StorageRuntimeOut
+from apps.runners.services.inventory_inspection import (
+    InventoryInspectionService,
+    StorageInspection,
+)
 from apps.runners.tests.factories import build_version_fields, capture_version_fields
 from apps.runners.tests.support import scan
 
@@ -29,31 +34,30 @@ pytestmark = pytest.mark.django_db
 
 def test_inspection_without_observations_preserves_empty_contract(runner) -> None:
     """Even an unscanned runner has one unknown runtime and all workflow lists."""
-    assert InventoryInspectionService.inspect(runner) == {
-        "runner_id": str(runner.id),
-        "runner_online": True,
-        "latest_snapshot_id": None,
-        "latest_complete": False,
-        "runtimes": [
-            {
-                "fresh": False,
-                "snapshot_id": None,
-                "epoch": None,
-                "sequence": None,
-                "collected_at": None,
-                "received_at": None,
-                "filesystems": [],
-                "resources": [],
-                "diagnostics": None,
-            }
+    assert InventoryInspectionService.inspect(runner) == StorageInspection(
+        runner_id=str(runner.id),
+        runner_online=True,
+        latest_snapshot_id=None,
+        latest_complete=False,
+        runtimes=[
+            StorageRuntimeOut(
+                fresh=False,
+                snapshot_id=None,
+                epoch=None,
+                sequence=None,
+                collected_at=None,
+                received_at=None,
+                filesystems=[],
+                resources=[],
+                diagnostics=None,
+            )
         ],
-        "generations": [],
-        "workspace_owners": {},
-        "operations": [],
-        "capture_requests": [],
-        "recreate_requests": [],
-        "deletions": [],
-    }
+        generations=[],
+        workspace_owners={},
+        activity=ActivityRecords(
+            operations=[], capture_requests=[], recreate_requests=[], deletions=[]
+        ),
+    )
 
 
 @pytest.mark.parametrize(
@@ -70,7 +74,7 @@ def test_inspection_freshness_uses_both_clocks(
     monkeypatch.setattr(timezone, "now", lambda: now)
 
     detail = InventoryInspectionService.inspect(runner)
-    assert detail["runtimes"][0]["fresh"] is expected
+    assert detail.runtimes[0].fresh is expected
 
 
 def test_inspection_never_reconciles_or_writes(runner, workspace) -> None:
@@ -94,8 +98,8 @@ def test_inspection_never_reconciles_or_writes(runner, workspace) -> None:
 
     assert queries.captured_queries
     assert all(query["sql"].startswith("SELECT") for query in queries)
-    [generation] = detail["generations"]
-    assert generation["dependencies"][0]["id"] == str(workspace.id)
+    [generation] = detail.generations
+    assert generation.dependencies[0].id == str(workspace.id)
     assert Workspace.objects.get(pk=workspace.pk).base_image_instance_id == (
         workspace.base_image_instance_id
     )
@@ -105,7 +109,6 @@ def test_repository_inputs_project_without_lazy_orm_queries(
     runner, workspace, user, monkeypatch, django_assert_num_queries
 ) -> None:
     """Once repository ports return, even related display fields are in memory."""
-    from apps.runners.repositories.disposition import ActivityRepository
     from apps.runners.repositories.image_lines import ImageLineRepository
     from apps.runners.services.image_retention import ImageRetentionService
 
@@ -156,20 +159,17 @@ def test_repository_inputs_project_without_lazy_orm_queries(
     monkeypatch.setattr(
         ActivityRepository,
         "records",
-        lambda _: {
-            "operations": [],
-            "capture_requests": [],
-            "recreate_requests": [],
-            "deletions": [],
-        },
+        lambda _: ActivityRecords(
+            operations=[], capture_requests=[], recreate_requests=[], deletions=[]
+        ),
     )
 
     with django_assert_num_queries(0):
         detail = InventoryInspectionService.inspect(runner)
 
-    images = {row["id"]: row for row in detail["generations"]}
-    assert images[str(built.id)]["definition_name"] == "Build line"
-    assert images[str(captured.id)]["line_name"] == "Captured line"
+    images = {row.id: row for row in detail.generations}
+    assert images[str(built.id)].definition_name == "Build line"
+    assert images[str(captured.id)].line_name == "Captured line"
     for image in (images[str(built.id)], images[str(captured.id)]):
-        assert image["dependencies"][0]["id"] == str(workspace.id)
-        assert image["dependencies"][0]["allocated_bytes"] == 123
+        assert image.dependencies[0].id == str(workspace.id)
+        assert image.dependencies[0].allocated_bytes == 123

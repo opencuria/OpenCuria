@@ -31,11 +31,12 @@ from apps.runners.repositories.image_generations import ImageGenerationRepositor
 from apps.runners.repositories.inventory import InventoryRepository
 from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.repositories.locking import lock_runner
+from apps.runners.schemas.runners import RunnerStorageOut
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.infra.harness_gateway import get_harness_gateway
 from apps.runners.services.operation_results import apply_result
 from apps.runners.services.recreate import RecreateService
-from apps.runners.services.storage import StorageDetail, StorageService
+from apps.runners.services.storage import StorageService
 from apps.runners.tests.factories import build_version_fields, capture_version_fields
 
 
@@ -268,7 +269,7 @@ def finish_deletion(service: Any, runner: Runner, task_id: Any) -> None:
     assert apply_result(service, str(runner.id), event, data)
 
 
-def storage_detail(user: User, runner: Runner) -> StorageDetail:
+def storage_detail(user: User, runner: Runner) -> RunnerStorageOut:
     """The runner storage view as an organization admin ``user``."""
     from apps.organizations.models import Membership
 

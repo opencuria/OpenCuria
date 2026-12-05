@@ -7,10 +7,9 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TypedDict
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 
 from apps.runners.models.images import ImageBuildJob, ImageInstance
@@ -241,16 +240,17 @@ class DispositionRepository:
         return new.id
 
 
-class OperationRecord(TypedDict):
+@dataclass(frozen=True)
+class OperationRecord:
     """An unfinished lifecycle command with its task facts (no command inputs)."""
 
     task_id: uuid.UUID
-    task__type: str
-    task__status: str
-    task__error: str
-    task__workspace_id: uuid.UUID | None
-    task__workspace__name: str | None
-    task__workspace__current_task_id: uuid.UUID | None
+    task_type: str
+    task_status: str
+    task_error: str
+    workspace_id: uuid.UUID | None
+    workspace_name: str | None
+    workspace_current_task_id: uuid.UUID | None
     phase: str
     target: str
     heartbeat_at: datetime | None
@@ -259,29 +259,31 @@ class OperationRecord(TypedDict):
     created_at: datetime
 
 
-class CaptureRequestRecord(TypedDict):
+@dataclass(frozen=True)
+class CaptureRequestRecord:
     """A workspace capture and the image version it publishes."""
 
     id: uuid.UUID
     workspace_id: uuid.UUID
-    workspace__name: str
+    workspace_name: str
     image_id: uuid.UUID
-    image__name: str
+    image_name: str
     phase: str
     child_id: uuid.UUID | None
-    image__creating_task_id: uuid.UUID | None
+    image_creating_task_id: uuid.UUID | None
     prior_running: bool
     resume_suppressed: bool
     diagnostic: str
     created_at: datetime
 
 
-class RecreateRequestRecord(TypedDict):
+@dataclass(frozen=True)
+class RecreateRequestRecord:
     """A workspace recreation (reset, update or a capture's replacement)."""
 
     id: uuid.UUID
     workspace_id: uuid.UUID
-    workspace__name: str
+    workspace_name: str
     phase: str
     reason: str
     child_id: uuid.UUID | None
@@ -289,7 +291,8 @@ class RecreateRequestRecord(TypedDict):
     created_at: datetime
 
 
-class ActivityRecords(TypedDict):
+@dataclass(frozen=True)
+class ActivityRecords:
     """Execution facts of one runner and the workflows that enclose them."""
 
     operations: list[OperationRecord]
@@ -312,18 +315,18 @@ class ActivityRepository:
                 .order_by("-created_at")
                 .values(
                     "task_id",
-                    "task__type",
-                    "task__status",
-                    "task__error",
-                    "task__workspace_id",
-                    "task__workspace__name",
-                    "task__workspace__current_task_id",
                     "phase",
                     "target",
                     "heartbeat_at",
                     "deadline_at",
                     "deliveries",
                     "created_at",
+                    task_type=F("task__type"),
+                    task_status=F("task__status"),
+                    task_error=F("task__error"),
+                    workspace_id=F("task__workspace_id"),
+                    workspace_name=F("task__workspace__name"),
+                    workspace_current_task_id=F("task__workspace__current_task_id"),
                 )
             ],
             capture_requests=[
@@ -333,16 +336,16 @@ class ActivityRepository:
                 .values(
                     "id",
                     "workspace_id",
-                    "workspace__name",
                     "image_id",
-                    "image__name",
                     "phase",
                     "child_id",
-                    "image__creating_task_id",
                     "prior_running",
                     "resume_suppressed",
                     "diagnostic",
                     "created_at",
+                    workspace_name=F("workspace__name"),
+                    image_name=F("image__name"),
+                    image_creating_task_id=F("image__creating_task_id"),
                 )
             ],
             recreate_requests=[
@@ -352,12 +355,12 @@ class ActivityRepository:
                 ).values(
                     "id",
                     "workspace_id",
-                    "workspace__name",
                     "phase",
                     "reason",
                     "child_id",
                     "diagnostic",
                     "created_at",
+                    workspace_name=F("workspace__name"),
                 )
             ],
             deletions=[

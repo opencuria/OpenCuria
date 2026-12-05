@@ -127,12 +127,12 @@ def test_permanent_blocker_retains_fence_and_survives_coordinator_ticks(
         assert workspace.current_task_id == task.id
         assert WorkspaceOperationRepository.project(workspace.id, None) is None
     assert task.id in {row.task_id for row in OperationRepository.list_for_inspection()}
-    activity = detail(user, runner)["activities"][0]
-    assert activity["kind"] == "capture"
-    assert activity["state"] == "attention"
-    assert activity["outcome"] == "blocked"
-    assert proof["diagnostic"] in activity["diagnostic"]
-    assert "administrator repair" in activity["summary"]
+    activity = detail(user, runner).activities[0]
+    assert activity.kind == "capture"
+    assert activity.state == "attention"
+    assert activity.outcome == "blocked"
+    assert proof["diagnostic"] in activity.diagnostic
+    assert "administrator repair" in activity.summary
     assert DispositionService._summary(
         DispositionRepository.for_runner(str(runner.id), str(task.id))
     )["intervention_required"]

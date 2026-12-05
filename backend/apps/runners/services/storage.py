@@ -9,8 +9,7 @@ import json
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
 
@@ -21,16 +20,18 @@ from apps.runners.repositories.disposition import (
 )
 from apps.runners.repositories.inventory import InventoryRepository
 from apps.runners.repositories.runners import RunnerRepository
+from apps.runners.schemas.runners import (
+    RunnerStorageOut,
+    StorageCaptureRequestOut,
+    StorageGenerationOut,
+    StorageOperationOut,
+    StorageRuntimeOut,
+)
 from common.exceptions import NotFoundError
 from common.user_labels import private_workspace_name
 
 from .activity import ActivityService, ActivitySubjects, WorkspaceOwner
-from .inventory_inspection import (
-    InventoryInspectionService,
-    StorageGeneration,
-    StorageRuntime,
-    image_names,
-)
+from .inventory_inspection import InventoryInspectionService, image_names
 
 if TYPE_CHECKING:
     from apps.accounts.models import User
@@ -41,51 +42,6 @@ MAX_INVENTORY_RESOURCES = 10_000
 MAX_RESOURCE_REFERENCES = 256
 MAX_SCAN_NOTES = 100
 MAX_JSON_FIELD_BYTES = 64 * 1024
-
-
-class PublicCaptureRequest(TypedDict):
-    """A capture request without its workspace name (names are private)."""
-
-    id: uuid.UUID
-    workspace_id: uuid.UUID
-    image_id: uuid.UUID
-    image__name: str
-    phase: str
-    child_id: uuid.UUID | None
-    image__creating_task_id: uuid.UUID | None
-    prior_running: bool
-    resume_suppressed: bool
-    diagnostic: str
-    created_at: datetime
-
-
-class ActivityView(TypedDict):
-    """One grouped runner activity, rendered as JSON."""
-
-    id: str
-    kind: str
-    title: str
-    target_name: str
-    state: str
-    outcome: str
-    summary: str
-    diagnostic: str
-    operation_ids: list[str]
-    created_at: str
-
-
-class StorageDetail(TypedDict):
-    """The admin storage view of one runner, as REST returns it."""
-
-    runner_id: str
-    runner_online: bool
-    latest_snapshot_id: int | None
-    latest_complete: bool
-    runtimes: list[StorageRuntime]
-    generations: list[StorageGeneration]
-    capture_requests: list[PublicCaptureRequest]
-    operations: list[OperationRecord]
-    activities: list[ActivityView]
 
 
 def _bounded_json(value: object, *, max_items: int | None = None) -> bool:
@@ -134,20 +90,20 @@ def is_bounded_inventory(payload: object) -> bool:
     return all(_bounded_runtime(scan) for scan in runtimes)
 
 
-def _public_capture(request: CaptureRequestRecord) -> PublicCaptureRequest:
-    """Copy a capture request without the workspace name."""
-    return PublicCaptureRequest(
-        id=request["id"],
-        workspace_id=request["workspace_id"],
-        image_id=request["image_id"],
-        image__name=request["image__name"],
-        phase=request["phase"],
-        child_id=request["child_id"],
-        image__creating_task_id=request["image__creating_task_id"],
-        prior_running=request["prior_running"],
-        resume_suppressed=request["resume_suppressed"],
-        diagnostic=request["diagnostic"],
-        created_at=request["created_at"],
+def _public_capture(request: CaptureRequestRecord) -> StorageCaptureRequestOut:
+    """Present a capture request without the workspace name."""
+    return StorageCaptureRequestOut(
+        id=request.id,
+        workspace_id=request.workspace_id,
+        image_id=request.image_id,
+        image__name=request.image_name,
+        phase=request.phase,
+        child_id=request.child_id,
+        image__creating_task_id=request.image_creating_task_id,
+        prior_running=request.prior_running,
+        resume_suppressed=request.resume_suppressed,
+        diagnostic=request.diagnostic,
+        created_at=request.created_at,
     )
 
 
@@ -167,29 +123,40 @@ class _WorkspaceNames:
             viewer_id=self.viewer_id,
         )
 
-    def hide_in_runtimes(self, runtimes: list[StorageRuntime]) -> None:
+    def hide_in_runtimes(self, runtimes: list[StorageRuntimeOut]) -> None:
         """Hide foreign names of the workspaces scanned resources belong to."""
         for runtime in runtimes:
-            for resource in runtime["resources"]:
-                workspace = resource["workspace"]
+            for resource in runtime.resources:
+                workspace = resource.workspace
                 if workspace:
-                    workspace["name"] = self.visible(workspace["id"], workspace["name"])
+                    workspace.name = self.visible(workspace.id, workspace.name)
 
-    def hide_in_generations(self, generations: list[StorageGeneration]) -> None:
+    def hide_in_generations(self, generations: list[StorageGenerationOut]) -> None:
         """Hide foreign names of the workspaces depending on image versions."""
         for generation in generations:
-            for workspace in generation["dependencies"]:
-                workspace["name"] = self.visible(workspace["id"], workspace["name"])
+            for workspace in generation.dependencies:
+                workspace.name = self.visible(workspace.id, workspace.name)
 
-    def hide_in_operations(self, operations: list[OperationRecord]) -> None:
-        """Hide foreign names of the workspaces operations act on."""
-        for operation in operations:
-            operation["task__workspace__name"] = (
-                self.visible(
-                    operation["task__workspace_id"], operation["task__workspace__name"]
-                )
-                or None
+    def operation(self, operation: OperationRecord) -> StorageOperationOut:
+        """Present an operation; its workspace is named only for its owner."""
+        return StorageOperationOut(
+            task_id=operation.task_id,
+            task__type=operation.task_type,
+            task__status=operation.task_status,
+            task__error=operation.task_error,
+            task__workspace_id=operation.workspace_id,
+            task__workspace__name=self.visible(
+                operation.workspace_id, operation.workspace_name
             )
+            or None,
+            task__workspace__current_task_id=operation.workspace_current_task_id,
+            phase=operation.phase,
+            target=operation.target,
+            heartbeat_at=operation.heartbeat_at,
+            deadline_at=operation.deadline_at,
+            deliveries=operation.deliveries,
+            created_at=operation.created_at,
+        )
 
 
 class StorageService:
@@ -220,7 +187,7 @@ class StorageService:
 
     def detail(
         self, user: User, organization_id: uuid.UUID, runner_id: uuid.UUID
-    ) -> StorageDetail:
+    ) -> RunnerStorageOut:
         """Return the cached storage graph with grouped activities.
 
         Internal workflow facts are used for grouping, not exposed as raw
@@ -228,34 +195,31 @@ class StorageService:
         """
         runner = self.authorized_runner(user, organization_id, runner_id)
         inspection = InventoryInspectionService.inspect(runner)
-        owners = inspection["workspace_owners"]
+        owners = inspection.workspace_owners
+        activity = inspection.activity
         activities = ActivityService.project(
-            inspection,
+            activity,
             ActivitySubjects(
                 owners=owners,
-                image_names=image_names(inspection["generations"]),
+                image_names=image_names(inspection.generations),
                 viewer_id=user.id,
             ),
         )
         names = _WorkspaceNames(owners, viewer_id=user.id)
-        names.hide_in_runtimes(inspection["runtimes"])
-        names.hide_in_generations(inspection["generations"])
-        names.hide_in_operations(inspection["operations"])
-        return StorageDetail(
-            runner_id=inspection["runner_id"],
-            runner_online=inspection["runner_online"],
-            latest_snapshot_id=inspection["latest_snapshot_id"],
-            latest_complete=inspection["latest_complete"],
-            runtimes=inspection["runtimes"],
-            generations=inspection["generations"],
+        names.hide_in_runtimes(inspection.runtimes)
+        names.hide_in_generations(inspection.generations)
+        return RunnerStorageOut(
+            runner_id=inspection.runner_id,
+            runner_online=inspection.runner_online,
+            latest_snapshot_id=inspection.latest_snapshot_id,
+            latest_complete=inspection.latest_complete,
+            runtimes=inspection.runtimes,
+            generations=inspection.generations,
             capture_requests=[
-                _public_capture(request) for request in inspection["capture_requests"]
+                _public_capture(request) for request in activity.capture_requests
             ],
-            operations=inspection["operations"],
-            activities=[
-                ActivityView(**activity.model_dump(mode="json"))
-                for activity in activities
-            ],
+            operations=[names.operation(op) for op in activity.operations],
+            activities=activities,
         )
 
     async def refresh(

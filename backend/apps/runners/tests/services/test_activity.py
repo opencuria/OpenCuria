@@ -101,19 +101,19 @@ def test_automatic_recovery_and_closed_capture_are_separate_from_attention(
     )
     unresolved = command(blender, "intervention")
     result = storage_detail(user, runner)
-    attention = [a for a in result["activities"] if a["state"] == "attention"]
-    history = [a for a in result["activities"] if a["state"] == "history"]
+    attention = [a for a in result.activities if a.state == "attention"]
+    history = [a for a in result.activities if a.state == "history"]
     assert not attention
-    active = [a for a in result["activities"] if a["state"] == "active"]
+    active = [a for a in result.activities if a.state == "active"]
     assert len(active) == 1
-    assert active[0]["target_name"] == "Blender"
-    assert active[0]["outcome"] == "recovering"
-    assert "automatically" in active[0]["summary"]
-    assert active[0]["operation_ids"] == [str(unresolved.id)]
+    assert active[0].target_name == "Blender"
+    assert active[0].outcome == "recovering"
+    assert "automatically" in active[0].summary
+    assert active[0].operation_ids == [str(unresolved.id)]
     assert len(history) == 1
-    assert history[0]["target_name"] == "OpenCuria 3"
-    assert history[0]["outcome"] == "resolved"
-    assert history[0]["operation_ids"] == []
+    assert history[0].target_name == "OpenCuria 3"
+    assert history[0].outcome == "resolved"
+    assert history[0].operation_ids == []
     # Presentation must never release the real fence or rewrite execution results.
     blender.refresh_from_db()
     closed.refresh_from_db()
@@ -143,9 +143,9 @@ def test_execution_failure_is_separate_from_unresolved_outcome(
     outcome: str,
 ) -> None:
     command(workspace, phase, status)
-    activity = storage_detail(user, runner)["activities"][0]
-    assert activity["state"] == state
-    assert activity["outcome"] == outcome
+    activity = storage_detail(user, runner).activities[0]
+    assert activity.state == state
+    assert activity.outcome == outcome
 
 
 def test_failed_capture_with_retained_child_stays_visible_and_counted_once(
@@ -166,11 +166,11 @@ def test_failed_capture_with_retained_child_stays_visible_and_counted_once(
         child=task,
         resume_suppressed=True,
     )
-    activities = storage_detail(user, runner)["activities"]
+    activities = storage_detail(user, runner).activities
     assert len(activities) == 1
-    assert activities[0]["kind"] == "capture"
-    assert activities[0]["state"] == "active"
-    assert activities[0]["operation_ids"] == [str(task.id)]
+    assert activities[0].kind == "capture"
+    assert activities[0].state == "active"
+    assert activities[0].operation_ids == [str(task.id)]
 
 
 def test_capture_replacement_is_part_of_the_same_workflow(
@@ -198,11 +198,11 @@ def test_capture_replacement_is_part_of_the_same_workflow(
         child=blocked,
         phase="intervention",
     )
-    activities = storage_detail(user, runner)["activities"]
+    activities = storage_detail(user, runner).activities
     assert len(activities) == 1
-    assert activities[0]["id"] == str(capture.id)
-    assert activities[0]["state"] == "active"
-    assert activities[0]["operation_ids"] == [str(blocked.id)]
+    assert activities[0].id == str(capture.id)
+    assert activities[0].state == "active"
+    assert activities[0].operation_ids == [str(blocked.id)]
 
 
 def test_deletion_approval_and_child_are_one_open_activity(
@@ -227,16 +227,16 @@ def test_deletion_approval_and_child_are_one_open_activity(
             ],
         },
     )
-    activities = storage_detail(user, runner)["activities"]
+    activities = storage_detail(user, runner).activities
     assert len(activities) == 1
-    assert activities[0]["id"] == str(deletion.id)
-    assert activities[0]["state"] == "active"
+    assert activities[0].id == str(deletion.id)
+    assert activities[0].state == "active"
     deletion.phase = "cancelled"
     deletion.save(update_fields=["phase"])
     LifecycleCommand.objects.filter(task=task).update(phase="disposed")
-    activities = storage_detail(user, runner)["activities"]
-    assert activities[0]["state"] == "history"
-    assert activities[0]["outcome"] == "cancelled"
+    activities = storage_detail(user, runner).activities
+    assert activities[0].state == "history"
+    assert activities[0].outcome == "cancelled"
 
 
 def test_activity_does_not_leak_to_members_or_another_runner(
@@ -253,11 +253,13 @@ def test_activity_does_not_leak_to_members_or_another_runner(
     membership.role = "admin"
     membership.save(update_fields=["role"])
     assert (
-        StorageService().detail(
+        StorageService()
+        .detail(
             user,
             runner.organization_id,
             offline_runner.id,
-        )["activities"]
+        )
+        .activities
         == []
     )
 
@@ -285,9 +287,9 @@ def test_only_changed_approval_or_proven_inconsistency_needs_attention(
             "workspaces": [],
         },
     )
-    activity = storage_detail(user, runner)["activities"][0]
-    assert activity["state"] == state
-    assert activity["outcome"] == outcome
+    activity = storage_detail(user, runner).activities[0]
+    assert activity.state == state
+    assert activity.outcome == outcome
 
 
 def test_storage_names_workspaces_for_their_owner_only(
@@ -324,9 +326,7 @@ def test_storage_names_workspaces_for_their_owner_only(
         workspace=workspace, image=image, phase="failed", diagnostic=""
     )
 
-    result = RunnerStorageOut.model_validate(storage_detail(admin, runner)).model_dump(
-        mode="json"
-    )
+    result = storage_detail(admin, runner).model_dump(mode="json")
 
     payload = str(result)
     assert "secret-project" not in payload

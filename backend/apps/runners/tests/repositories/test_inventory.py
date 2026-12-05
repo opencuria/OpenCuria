@@ -37,13 +37,15 @@ def test_sequence_session_and_partial_retention(runner):
     partial = scan(2, False, payload["inventory_epoch"])
     assert InventoryRepository.record(str(runner.id), runner.sid, partial)
     detail = InventoryInspectionService.inspect(runner)
-    assert not detail["latest_complete"]
-    assert not detail["runtimes"][0]["fresh"]
-    assert len(detail["runtimes"][0]["resources"]) == 2
-    assert detail["runtimes"][0]["resources"][0]["logical_bytes"] is None
-    assert detail["runtimes"][0]["diagnostics"]["errors"] == ["inspection failed"]
+    assert not detail.latest_complete
+    assert not detail.runtimes[0].fresh
+    assert len(detail.runtimes[0].resources) == 2
+    assert detail.runtimes[0].resources[0].logical_bytes is None
+    diagnostics = detail.runtimes[0].diagnostics
+    assert diagnostics is not None
+    assert diagnostics.errors == ["inspection failed"]
     InventorySnapshot.objects.update(received_at=timezone.now() - timedelta(minutes=6))
-    assert not InventoryInspectionService.inspect(runner)["runtimes"][0]["fresh"]
+    assert not InventoryInspectionService.inspect(runner).runtimes[0].fresh
 
 
 def test_malformed_snapshot_transaction_rolls_back(runner):
@@ -73,9 +75,10 @@ def test_workspace_join_uses_actual_metadata(runner, workspace):
         ]
     )
     assert InventoryRepository.record(str(runner.id), runner.sid, payload)
-    observed = InventoryInspectionService.inspect(runner)["runtimes"][0]["resources"][0]
-    assert observed["workspace"]["id"] == str(workspace.id)
-    assert observed["workspace"]["status"] == "running"
+    observed = InventoryInspectionService.inspect(runner).runtimes[0].resources[0]
+    assert observed.workspace is not None
+    assert observed.workspace.id == str(workspace.id)
+    assert observed.workspace.status == "running"
 
 
 def test_storage_admin_authorization(runner, user, organization):
@@ -94,9 +97,7 @@ def test_storage_admin_authorization(runner, user, organization):
         service.detail(user, organization.id, runner.id)
     membership.role = "admin"
     membership.save()
-    assert service.detail(user, organization.id, runner.id)["runner_id"] == str(
-        runner.id
-    )
+    assert service.detail(user, organization.id, runner.id).runner_id == str(runner.id)
     with pytest.raises(NotFoundError):
         service.detail(user, organization.id, uuid.uuid4())
 
@@ -157,31 +158,28 @@ def test_enriched_generation_db_pin_without_physical_observation(runner, workspa
     workspace.base_image_instance = image
     workspace.save(update_fields=["base_image_instance"])
     detail = InventoryInspectionService.inspect(runner)
-    generation = detail["generations"][0]
-    assert generation["name"] == "Historical base"
-    assert generation["observed_state"] == "unknown"
-    assert generation["size_bytes"] is None
-    assert generation["dependencies"][0]["name"] == workspace.name
-    assert (
-        generation["dependencies"][0]["last_activity_at"] == workspace.last_activity_at
-    )
-    assert "@" not in generation["dependencies"][0]["owner_label"]
+    generation = detail.generations[0]
+    assert generation.name == "Historical base"
+    assert generation.observed_state == "unknown"
+    assert generation.size_bytes is None
+    assert generation.dependencies[0].name == workspace.name
+    assert generation.dependencies[0].last_activity_at == workspace.last_activity_at
+    assert "@" not in generation.dependencies[0].owner_label
     assert InventoryRepository.record(str(runner.id), runner.sid, scan())
     assert (
-        InventoryInspectionService.inspect(runner)["generations"][0]["observed_state"]
+        InventoryInspectionService.inspect(runner).generations[0].observed_state
         == "missing"
     )
     runner.status = "offline"
     runner.save(update_fields=["status"])
     detail = InventoryInspectionService.inspect(runner)
-    assert not detail["runner_online"]
-    assert detail["generations"][0]["observed_state"] == "unknown"
+    assert not detail.runner_online
+    assert detail.generations[0].observed_state == "unknown"
 
 
 def test_recursive_physical_consumers_and_logical_pins_ignore_provenance(
     runner, workspace
 ):
-    from apps.runners.schemas.runners import RunnerStorageOut
     from apps.runners.tests.support import published_image, resource
 
     root = published_image(runner, None, "root")
@@ -198,10 +196,9 @@ def test_recursive_physical_consumers_and_logical_pins_ignore_provenance(
     )
     assert InventoryRepository.record(str(runner.id), runner.sid, payload)
     detail = InventoryInspectionService.inspect(runner)
-    RunnerStorageOut.model_validate(detail)
-    images = {i["id"]: i for i in detail["generations"]}
-    assert images[str(root.id)]["dependencies"][0]["id"] == str(workspace.id)
-    assert images[str(unrelated.id)]["dependencies"] == []
+    images = {i.id: i for i in detail.generations}
+    assert images[str(root.id)].dependencies[0].id == str(workspace.id)
+    assert images[str(unrelated.id)].dependencies == []
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -239,18 +236,19 @@ def test_workspace_state_authority_not_disk_order(runner, workspace, reverse, st
     ]
     observe(runner, list(reversed(resources)) if reverse else resources)
     detail = InventoryInspectionService.inspect(runner)
-    assert detail["generations"][0]["dependencies"][0]["observed_state"] == state
+    assert detail.generations[0].dependencies[0].observed_state == state
     # Partial scans retain last confirmed state without claiming freshness.
     observe(runner, [], complete=False)
     detail = InventoryInspectionService.inspect(runner)
-    assert detail["generations"][0]["dependencies"][0]["observed_state"] == state
-    assert not detail["runtimes"][0]["fresh"]
+    assert detail.generations[0].dependencies[0].observed_state == state
+    assert not detail.runtimes[0].fresh
     # Disk-only ownership still links dependents but never supplies runtime state.
     observe(runner, [r for r in resources if r["kind"] != "workspace"])
     assert (
-        InventoryInspectionService.inspect(runner)["generations"][0]["dependencies"][0][
-            "observed_state"
-        ]
+        InventoryInspectionService.inspect(runner)
+        .generations[0]
+        .dependencies[0]
+        .observed_state
         == "unknown"
     )
 
@@ -288,8 +286,8 @@ def test_current_pointer_is_not_default_after_retirement(
     )
     job.current_generation = image
     job.save()
-    generation = InventoryInspectionService.inspect(runner)["generations"][0]
-    assert generation["is_current"] is expected
+    generation = InventoryInspectionService.inspect(runner).generations[0]
+    assert generation.is_current is expected
 
 
 def test_shared_physical_alias_is_unverified_not_missing(runner):
@@ -317,7 +315,7 @@ def test_shared_physical_alias_is_unverified_not_missing(runner):
     assert InventoryRepository.record(str(runner.id), runner.sid, payload)
     assert not InventoryResource.objects.filter(image=image).exists()
     assert (
-        InventoryInspectionService.inspect(runner)["generations"][0]["observed_state"]
+        InventoryInspectionService.inspect(runner).generations[0].observed_state
         == "unknown"
     )
 
@@ -352,8 +350,8 @@ def test_qemu_uuid_manifest_requires_instance_and_operation(runner, operation_ma
         ]
     )
     assert InventoryRepository.record(str(runner.id), runner.sid, payload)
-    generation = InventoryInspectionService.inspect(runner)["generations"][0]
-    assert generation["observed_state"] == ("ready" if operation_matches else "unknown")
+    generation = InventoryInspectionService.inspect(runner).generations[0]
+    assert generation.observed_state == ("ready" if operation_matches else "unknown")
 
 
 def test_shared_database_reference_cannot_guess_identity(runner):
@@ -383,8 +381,8 @@ def test_shared_database_reference_cannot_guess_identity(runner):
     )
     assert not InventoryResource.objects.filter(image__isnull=False).exists()
     assert all(
-        g["observed_state"] == "unknown"
-        for g in InventoryInspectionService.inspect(runner)["generations"]
+        g.observed_state == "unknown"
+        for g in InventoryInspectionService.inspect(runner).generations
     )
 
 
@@ -400,7 +398,7 @@ def test_unpublished_capture_without_reference_is_not_missing(runner):
     )
     assert InventoryRepository.record(str(runner.id), runner.sid, scan())
     assert (
-        InventoryInspectionService.inspect(runner)["generations"][0]["observed_state"]
+        InventoryInspectionService.inspect(runner).generations[0].observed_state
         == "not_published"
     )
 
@@ -414,7 +412,6 @@ def test_unpublished_capture_without_reference_is_not_missing(runner):
     ],
 )
 def test_sanitized_storage_identity_serialization(runner, workspace, identity):
-    from apps.runners.schemas.runners import RunnerStorageOut
 
     metadata = {
         "workspace_id": str(workspace.id),
@@ -436,9 +433,8 @@ def test_sanitized_storage_identity_serialization(runner, workspace, identity):
         ),
     )
     detail = InventoryInspectionService.inspect(runner)
-    serialized = RunnerStorageOut.model_validate(detail).model_dump(mode="json")
-    for runtime in serialized["runtimes"]:
-        observed = runtime["resources"][0]
+    for runtime in detail.runtimes:
+        observed = runtime.resources[0].model_dump(mode="json")
         assert observed["filesystem_id"] == (
             "123" if identity and isinstance(identity["filesystem_id"], str) else None
         )
@@ -458,7 +454,6 @@ def test_sanitized_storage_identity_serialization(runner, workspace, identity):
 
 def test_exact_base_pin_serialized_without_physical_base(runner, workspace):
     from apps.runners.models.images import ImageInstance
-    from apps.runners.schemas.runners import RunnerStorageOut
 
     image = ImageInstance.objects.create(
         runner=runner,
@@ -482,16 +477,12 @@ def test_exact_base_pin_serialized_without_physical_base(runner, workspace):
             ]
         ),
     )
-    serialized = RunnerStorageOut.model_validate(
-        InventoryInspectionService.inspect(runner)
-    ).model_dump(mode="json")
-    assert serialized["generations"][0]["dependencies"][0][
-        "base_image_instance_id"
-    ] == str(image.id)
-    for runtime in serialized["runtimes"]:
-        assert runtime["resources"][0]["workspace"]["base_image_instance_id"] == str(
-            image.id
-        )
+    detail = InventoryInspectionService.inspect(runner)
+    generation = detail.generations[0].model_dump(mode="json")
+    assert generation["dependencies"][0]["base_image_instance_id"] == str(image.id)
+    for runtime in detail.runtimes:
+        resource = runtime.resources[0].model_dump(mode="json")
+        assert resource["workspace"]["base_image_instance_id"] == str(image.id)
 
 
 def test_only_the_newest_snapshots_and_last_complete_scan_are_kept(runner):
@@ -512,7 +503,7 @@ def test_only_the_newest_snapshots_and_last_complete_scan_are_kept(runner):
     )
     newest = list(range(KEEP_SNAPSHOTS + 7 - KEEP_SNAPSHOTS, KEEP_SNAPSHOTS + 7))
     assert kept == [complete.sequence, *newest]
-    assert InventoryInspectionService.inspect(runner)["runtimes"]
+    assert InventoryInspectionService.inspect(runner).runtimes
 
 
 @pytest.mark.parametrize(
