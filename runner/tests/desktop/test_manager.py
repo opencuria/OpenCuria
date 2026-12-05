@@ -7,16 +7,23 @@ import tempfile
 import unittest
 import uuid
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from typing_extensions import override
 
 from src.config import RunnerSettings
 from src.models import DesktopSession, WorkspaceInfo
+from src.runtime.base import GuestCommand, RuntimeStatus
+from src.runtime.guest_paths import guest_temp_path
+from src.runtime.json_values import JsonObject
 from src.runtime.managed_process import MANAGED_CODE
 from src.service import WorkspaceService
-from src.services.sessions.desktop.lease_store import DesktopLeaseStore, LeaseIntent
+from src.services.sessions.desktop.lease_store import (
+    DesktopLeaseStore,
+    LeaseIntent,
+    LeaseRow,
+)
 from src.services.sessions.desktop.manager import DesktopManager
 from src.services.sessions.desktop.process import (
     DESKTOP_SESSION_COMMAND,
@@ -24,23 +31,38 @@ from src.services.sessions.desktop.process import (
     DESKTOP_STOPPED_PROBE,
 )
 from src.services.sessions.streams.intents import StreamIntentStore
+from tests.support.local_runtime import run_guest_command_sync
+from tests.support.runtime import FakeRuntime
+from tests.support.waiting import eventually_in_thread
 
 
-class DummyRuntime:
+class DummyRuntime(FakeRuntime):
     def __init__(self) -> None:
         self.desktop_live = False
-        self.exec_calls: list[tuple[str, list[str], dict]] = []
-        self.exec_command_wait = AsyncMock(side_effect=self._exec_command_wait)
-        self.remove_workspace = AsyncMock(side_effect=self._remove_workspace)
+        self.exec_calls: list[tuple[str, list[str], dict[str, object]]] = []
+        self.commands = AsyncMock(side_effect=self._exec_command_wait)
+        self.removals = AsyncMock(side_effect=self._remove_workspace)
         self.workspace_status = "running"
         self.removal_started: asyncio.Event | None = None
         self.finish_removal: asyncio.Event | None = None
+
+    @override
+    async def _run_command(
+        self, instance_id: str, command: GuestCommand
+    ) -> tuple[int, str]:
+        return await self.commands(
+            instance_id, command.argv, workdir=command.workdir, env=command.env
+        )
+
+    @override
+    async def remove_workspace(self, instance_id: str) -> None:
+        await self.removals(instance_id)
 
     async def _exec_command_wait(
         self,
         instance_id: str,
         command: list[str],
-        **kwargs,
+        **kwargs: object,
     ) -> tuple[int, str]:
         self.exec_calls.append((instance_id, list(command), kwargs))
         text = " ".join(command)
@@ -65,9 +87,11 @@ class DummyRuntime:
             await asyncio.wait_for(self.finish_removal.wait(), timeout=5)
         self.workspace_status = "removed"
 
-    async def get_workspace_status(self, instance_id: str) -> SimpleNamespace:
-        return SimpleNamespace(instance_id=instance_id, status=self.workspace_status)
+    @override
+    async def get_workspace_status(self, instance_id: str) -> RuntimeStatus:
+        return RuntimeStatus(instance_id=instance_id, status=self.workspace_status)
 
+    @override
     async def workspace_exists(self, instance_id: str) -> bool:
         return self.workspace_status != "removed"
 
@@ -104,7 +128,7 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
         kind: str = "viewer",
         owner_id: str | None = None,
         revision: int = 1,
-    ) -> dict:
+    ) -> dict[str, object]:
         return {
             "lease_id": lease_id,
             "kind": kind,
@@ -113,10 +137,15 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
             "revision": revision,
         }
 
-    async def reserve(self, intent: dict) -> None:
+    async def lease(self, lease_id: str) -> LeaseRow:
+        row = await self.lease_store.get(lease_id)
+        assert row is not None
+        return row
+
+    async def reserve(self, intent: dict[str, object]) -> None:
         await self.service.desktop.desktop_action(self.workspace_id, "reserve", intent)
 
-    async def hold(self, intent: dict) -> dict:
+    async def hold(self, intent: dict[str, object]) -> JsonObject:
         await self.reserve(intent)
         return await self.service.desktop.desktop_action(
             self.workspace_id, "hold", intent
@@ -145,7 +174,7 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_start_command_waits_for_x11_socket_and_kasm_port(self) -> None:
         command = self.service.desktop._desktop_start_command(1920, 1080)
-        assert "/tmp/.X11-unix/X1" in command
+        assert guest_temp_path(".X11-unix/X1") in command
         assert "/dev/tcp/127.0.0.1/6901" in command
         assert ".xstartup-started" in command
         assert "-PublicIP 127.0.0.1" in command
@@ -199,7 +228,7 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
                 return 0, "started"
             return 0, "ok"
 
-        self.runtime.exec_command_wait.side_effect = exec_command_wait
+        self.runtime.commands.side_effect = exec_command_wait
         viewer = self.intent("viewer-lease", kind="viewer")
         computeruse = self.intent(
             "computeruse-lease", kind="computeruse", owner_id="run-1"
@@ -223,12 +252,12 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
         assert computeruse_result["ok"]
         assert session.viewer_held
         assert "run-1" in session.computeruse_run_ids
-        assert (await self.lease_store.get("viewer-lease"))["state"] == "held"
-        assert (await self.lease_store.get("computeruse-lease"))["state"] == "held"
+        assert (await self.lease("viewer-lease"))["state"] == "held"
+        assert (await self.lease("computeruse-lease"))["state"] == "held"
         assert (
             sum(
                 1
-                for call in self.runtime.exec_command_wait.await_args_list
+                for call in self.runtime.commands.await_args_list
                 if "/usr/bin/Xvnc :1 -geometry" in call.args[1][2]
             )
             == 1
@@ -252,7 +281,7 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
 
         assert result["ok"]
         assert result["lease_state"] == "released"
-        assert (await self.lease_store.get("computeruse-lease"))["state"] == "held"
+        assert (await self.lease("computeruse-lease"))["state"] == "held"
         assert self.service.desktop._desktop_sessions[
             self.workspace_id
         ].computeruse_run_ids
@@ -330,13 +359,13 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
         session = DesktopSession(self.workspace_id, "instance-1", generation=5)
         self.service.desktop._desktop_sessions[self.workspace_id] = session
         self.service.desktop._desktop_generations[self.workspace_id] = 5
-        self.runtime.exec_command_wait.reset_mock()
+        self.runtime.commands.reset_mock()
 
         await self.service.recover_desktop_sessions_from_runtime()
 
         assert self.service.desktop._desktop_sessions[self.workspace_id] is session
         assert self.service.desktop.get_desktop_generation(self.workspace_id) == 5
-        self.runtime.exec_command_wait.assert_not_awaited()
+        self.runtime.commands.assert_not_awaited()
 
     async def test_stale_session_restart_increments_generation(self) -> None:
         stale = DesktopSession(
@@ -349,6 +378,7 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
         await self.hold(self.intent("viewer-lease"))
         session = self.service.desktop.get_desktop_session(self.workspace_id)
 
+        assert session is not None
         assert session is not stale
         assert session.generation == 4
         assert self.service.desktop._desktop_sessions[self.workspace_id] is session
@@ -369,12 +399,12 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
         self.runtime.removal_started = asyncio.Event()
         self.runtime.finish_removal = asyncio.Event()
 
-        removal = asyncio.create_task(
+        removal = asyncio.ensure_future(
             self.service.lifecycle.remove_workspace(self.workspace_id)
         )
         await asyncio.wait_for(self.runtime.removal_started.wait(), timeout=1)
         assert self.workspace_id in self.service.registry._cache
-        assert (await self.lease_store.get("remove-owner"))["state"] == "closing"
+        assert (await self.lease("remove-owner"))["state"] == "closing"
 
         self.runtime.finish_removal.set()
         await asyncio.wait_for(removal, timeout=5)
@@ -382,7 +412,7 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
         confirmed.assert_awaited_once_with(self.workspace_id, "instance-1")
         assert self.workspace_id not in self.service.registry._cache
         assert self.runtime.workspace_status == "removed"
-        assert (await self.lease_store.get("remove-owner"))["state"] == "expired"
+        assert (await self.lease("remove-owner"))["state"] == "expired"
 
     async def test_remove_requires_physical_registry_identity(self) -> None:
         with pytest.raises(
@@ -390,7 +420,7 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
             match="Managed workspace removal requires physical registry identity",
         ):
             await self.service.lifecycle.remove_workspace(uuid.uuid4())
-        self.runtime.remove_workspace.assert_not_awaited()
+        self.runtime.removals.assert_not_awaited()
 
     async def test_failed_physical_confirmation_keeps_registry_identity(self) -> None:
         self.service.streams.close_workspace_streams = AsyncMock(return_value=0)
@@ -401,7 +431,7 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
             await self.service.lifecycle.remove_workspace(self.workspace_id)
 
         assert self.workspace_id in self.service.registry._cache
-        self.runtime.remove_workspace.assert_awaited_once_with("instance-1")
+        self.runtime.removals.assert_awaited_once_with("instance-1")
 
 
 def test_desktop_input_validation_and_geometry_bounds() -> None:
@@ -414,11 +444,17 @@ def test_desktop_input_validation_and_geometry_bounds() -> None:
     assert DesktopManager._resolve_desktop_geometry(1, 99999) == (800, 2160)
 
 
-class ActionRuntime:
-    """Minimal runtime stub for desktop action tests."""
+class ActionRuntime(FakeRuntime):
+    """Runtime double for desktop action tests: guest commands go to a mock."""
 
     def __init__(self) -> None:
-        self.exec_command_wait = AsyncMock()
+        self.commands = AsyncMock()
+
+    @override
+    async def _run_command(
+        self, instance_id: str, command: GuestCommand
+    ) -> tuple[int, str]:
+        return await self.commands(instance_id, command.argv)
 
 
 def _workspace_id(service: WorkspaceService) -> uuid.UUID:
@@ -426,7 +462,9 @@ def _workspace_id(service: WorkspaceService) -> uuid.UUID:
 
 
 def _runtime(service: WorkspaceService) -> ActionRuntime:
-    return service.registry.get_runtime(_workspace_id(service))
+    runtime = service.registry.get_runtime(_workspace_id(service))
+    assert isinstance(runtime, ActionRuntime)
+    return runtime
 
 
 @pytest.fixture
@@ -449,7 +487,7 @@ def service(tmp_path) -> WorkspaceService:
 async def test_ownership_actions_require_lease_identity(service, action) -> None:
     with pytest.raises(ValueError, match="lease_id is required"):
         await service.desktop.desktop_action(_workspace_id(service), action)
-    _runtime(service).exec_command_wait.assert_not_awaited()
+    _runtime(service).commands.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -470,7 +508,7 @@ async def test_record_start_rejects_path_outside_workspace_for_durable_owner(
         ),
         180,
     )
-    _runtime(service).exec_command_wait.return_value = (0, "alive")
+    _runtime(service).commands.return_value = (0, "alive")
 
     with pytest.raises(ValueError, match="/workspace"):
         await service.desktop.desktop_action(
@@ -485,11 +523,11 @@ async def test_record_start_rejects_path_outside_workspace_for_durable_owner(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("action", ["bogus", "screenshot", "display_info", "execute"])
 async def test_unknown_action_raises(service: WorkspaceService, action: str) -> None:
-    _runtime(service).exec_command_wait.return_value = (0, "alive")
+    _runtime(service).commands.return_value = (0, "alive")
 
     with pytest.raises(ValueError, match=f"Unknown desktop action: {action}"):
         await service.desktop.desktop_action(_workspace_id(service), action)
-    _runtime(service).exec_command_wait.assert_not_awaited()
+    _runtime(service).commands.assert_not_awaited()
 
 
 async def test_desktop_env_pins_xauthority(
@@ -509,20 +547,14 @@ async def named_process(name: str) -> asyncio.subprocess.Process:
         "bash", "-c", 'exec -a "$1" sleep 30', "desktop-test", name
     )
 
-    async def ready() -> None:
-        while (
-            not Path(f"/proc/{process.pid}/cmdline")
-            .read_bytes()
-            .startswith(name.encode() + b"\0")
-        ):
-            await asyncio.sleep(0.01)
+    def renamed() -> bool:
+        cmdline = Path(f"/proc/{process.pid}/cmdline").read_bytes()
+        return cmdline.startswith(name.encode() + b"\0")
 
-    try:
-        await asyncio.wait_for(ready(), 2)
-    except BaseException:
+    if not await eventually_in_thread(renamed, timeout=2):
         process.terminate()
         await process.wait()
-        raise
+        raise asyncio.TimeoutError(f"{name!r} did not start")
     return process
 
 
@@ -543,13 +575,17 @@ async def test_desktop_cleanup_preserves_agent_wrappers_and_other_displays(
             MANAGED_CODE,
         )
         processes.append(agent)
-        for name in [
-            "rofi",
-            "/usr/bin/Xvnc :1",
-            "/usr/bin/openbox",
-            "/usr/bin/Xvnc :10",
-        ]:
-            processes.append(await named_process(name))
+        processes.extend(
+            [
+                await named_process(name)
+                for name in [
+                    "rofi",
+                    "/usr/bin/Xvnc :1",
+                    "/usr/bin/openbox",
+                    "/usr/bin/Xvnc :10",
+                ]
+            ]
+        )
 
         # Use real pgrep semantics but restrict every signal to our fixtures.
         # A fake rm keeps the production script away from host X11 lock files.
@@ -620,11 +656,7 @@ def test_image_session_matches_runtime_asset() -> None:
 
 def test_generated_startup_is_valid_bash(tmp_path: Path) -> None:
     """Heredoc boundaries remain valid when the canonical asset is updated."""
-    import subprocess
-
     script = tmp_path / "start.sh"
     script.write_text(DesktopManager._desktop_start_command(1280, 720))
-    result = subprocess.run(
-        ["bash", "-n", str(script)], capture_output=True, text=True, check=False
-    )
+    result = run_guest_command_sync(["bash", "-n", str(script)])
     assert result.returncode == 0, result.stderr
