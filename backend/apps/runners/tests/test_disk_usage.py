@@ -30,7 +30,7 @@ def _guest(used: int, free: int, total: int) -> dict[str, int]:
     }
 
 
-def _metrics(vm_metrics: dict) -> dict:
+def _metrics(vm_metrics: dict[str, object]) -> dict[str, object]:
     return {
         "timestamp": datetime.now(UTC).isoformat(),
         "cpu_usage_percent": 1.0,

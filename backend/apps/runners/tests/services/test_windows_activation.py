@@ -101,7 +101,7 @@ def _workspace(runner, owner, *, status=WorkspaceStatus.STOPPED, key=None):
     return workspace
 
 
-def _headers(user, organization, permission) -> dict:
+def _headers(user, organization, permission) -> dict[str, str]:
     token = generate_api_token()
     APIKey.objects.create(
         user=user,
@@ -110,15 +110,15 @@ def _headers(user, organization, permission) -> dict:
         key_prefix=token[:12],
         permissions=[permission.value],
     )
-    return {"HTTP_X_API_KEY": token, "HTTP_X_ORGANIZATION_ID": str(organization.id)}
+    return {"X-API-Key": token, "X-Organization-ID": str(organization.id)}
 
 
-def _dispatched(emit) -> dict:
+def _dispatched(emit) -> dict[str, object]:
     emit.assert_awaited_once()
     return next(arg for arg in emit.await_args.args if isinstance(arg, dict))
 
 
-def _persisted(task_id) -> dict:
+def _persisted(task_id) -> dict[str, object]:
     payload = LifecycleCommand.objects.get(task_id=task_id).payload
     assert WINDOWS_ACTIVATION_KEY not in payload
     assert PRODUCT_KEY not in json.dumps(payload)
@@ -143,7 +143,7 @@ def test_create_dispatches_activation_without_persisting_it(
             }
         ),
         content_type="application/json",
-        **_headers(member, organization, APIKeyPermission.WORKSPACES_CREATE),
+        headers=_headers(member, organization, APIKeyPermission.WORKSPACES_CREATE),
     )
 
     assert response.status_code == 202, response.content
@@ -168,7 +168,7 @@ def test_create_is_refused_without_a_free_seat(member, runner, organization, emi
             }
         ),
         content_type="application/json",
-        **_headers(member, organization, APIKeyPermission.WORKSPACES_CREATE),
+        headers=_headers(member, organization, APIKeyPermission.WORKSPACES_CREATE),
     )
 
     assert response.status_code == 409, response.content
@@ -184,7 +184,7 @@ def test_resume_dispatches_activation_without_persisting_it(
 
     response = Client().post(
         f"/api/v1/workspaces/{workspace.id}/resume/",
-        **_headers(member, organization, APIKeyPermission.WORKSPACES_RESUME),
+        headers=_headers(member, organization, APIKeyPermission.WORKSPACES_RESUME),
     )
 
     assert response.status_code == 202, response.content
@@ -203,7 +203,7 @@ def test_resume_is_refused_by_the_running_cap(member, runner, organization, emit
 
     response = Client().post(
         f"/api/v1/workspaces/{workspace.id}/resume/",
-        **_headers(member, organization, APIKeyPermission.WORKSPACES_RESUME),
+        headers=_headers(member, organization, APIKeyPermission.WORKSPACES_RESUME),
     )
 
     assert response.status_code == 409, response.content

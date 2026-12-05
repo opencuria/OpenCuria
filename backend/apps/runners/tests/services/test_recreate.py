@@ -15,6 +15,7 @@ from apps.runners.models.workspaces import (
 from apps.runners.repositories import locking
 from apps.runners.repositories.lifecycle import (
     UNKNOWN_CHILD_DIAGNOSTIC,
+    ChildFenceNotice,
     OperationRepository,
     TaskRepository,
 )
@@ -209,7 +210,7 @@ def test_recovery_continues_after_one_request_fails(
         requests.append(request)
     advance = RecreateService.advance
 
-    def progress(request_id) -> dict | None:
+    def progress(request_id) -> ChildFenceNotice | None:
         if request_id == requests[0].id:
             raise RuntimeError("database temporarily unavailable")
         return advance(request_id)
@@ -217,7 +218,7 @@ def test_recovery_continues_after_one_request_fails(
     monkeypatch.setattr(RecreateService, "advance", progress)
     [notification] = RecreateService.tick()
     assert notification["workspace_id"] == str(requests[1].workspace_id)
-    assert notification["phase"] == notification["status"] == "failed"
+    assert notification["phase"] == notification.get("status") == "failed"
     for request, phase in zip(requests, ["remove", "failed"], strict=True):
         request.refresh_from_db()
         assert request.phase == phase

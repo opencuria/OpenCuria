@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -9,6 +10,7 @@ from unittest.mock import Mock
 import pytest
 
 from apps.runners.domain.provisioning import disk_size_for
+from apps.runners.models.runners import Runner
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.ports import RunnerRepositories
 from apps.runners.services.qemu_resources import (
@@ -29,9 +31,9 @@ DIMENSIONS = [
 
 
 @pytest.fixture
-def limits() -> SimpleNamespace:
+def limits() -> Runner:
     """Distinct ranges make each dimension and fallback observable."""
-    fields = {"id": "runner"}
+    fields: dict[str, int | None] = {}
     for name, _, _, minimum, default, maximum in DIMENSIONS:
         fields.update(
             {
@@ -41,13 +43,13 @@ def limits() -> SimpleNamespace:
                 f"qemu_max_active_{name}": None,
             }
         )
-    return SimpleNamespace(**fields)
+    return Runner(id=uuid.uuid4(), **fields)
 
 
 @pytest.mark.parametrize("dimension", DIMENSIONS)
 @pytest.mark.parametrize("failure", ["range", "default_low", "default_high", "total"])
 def test_runner_config_errors(
-    limits: SimpleNamespace, dimension: Dimension, failure: str
+    limits: Runner, dimension: Dimension, failure: str
 ) -> None:
     name, label, _, minimum, default, maximum = dimension
     field, value, message = {
@@ -77,7 +79,7 @@ def test_runner_config_errors(
 
 @pytest.mark.parametrize("at_boundary", [False, True])
 def test_runner_limits_accept_unlimited_totals_and_inclusive_bounds(
-    limits: SimpleNamespace, at_boundary: bool
+    limits: Runner, at_boundary: bool
 ) -> None:
     if at_boundary:
         for name, _, _, _, default, _ in DIMENSIONS:
@@ -97,7 +99,7 @@ def test_runner_limits_accept_unlimited_totals_and_inclusive_bounds(
     ],
 )
 def test_resolution_defaults_current_and_explicit_values(
-    limits: SimpleNamespace,
+    limits: Runner,
     current: tuple[int, int, int] | None,
     requested: Resources,
     expected: tuple[int, int, int],
@@ -111,14 +113,14 @@ def test_resolution_defaults_current_and_explicit_values(
 @pytest.mark.parametrize("dimension", DIMENSIONS)
 @pytest.mark.parametrize("above", [False, True])
 def test_preflight_and_capacity_preserve_range_errors(
-    limits: SimpleNamespace,
+    limits: Runner,
     monkeypatch: pytest.MonkeyPatch,
     dimension: Dimension,
     above: bool,
 ) -> None:
     """Disk-only admission still checks all per-VM limits before aggregate use."""
     name, label, unit, minimum, _, maximum = dimension
-    requested = {f"qemu_{item[0]}": None for item in DIMENSIONS}
+    requested: dict[str, int | None] = {f"qemu_{item[0]}": None for item in DIMENSIONS}
     requested[f"qemu_{name}"] = maximum + 1 if above else 0
     monkeypatch.setattr(
         "apps.runners.services.workspace_capacity.RunnerRepository.get_by_id",
@@ -158,7 +160,7 @@ def test_preflight_and_capacity_preserve_range_errors(
 
 @pytest.mark.parametrize("valid", [False, True])
 def test_runner_settings_validate_before_persistence(
-    limits: SimpleNamespace, valid: bool
+    limits: Runner, valid: bool
 ) -> None:
     """Settings updates validate the resulting config, then persist once."""
     runners = Mock()
@@ -184,7 +186,7 @@ def test_runner_settings_validate_before_persistence(
 # -- Guest minimums -------------------------------------------------------------
 
 
-def runner_limits(**overrides) -> SimpleNamespace:
+def runner_limits(**overrides) -> Runner:
     values = {
         "qemu_min_vcpus": 1,
         "qemu_default_vcpus": 1,
@@ -197,7 +199,7 @@ def runner_limits(**overrides) -> SimpleNamespace:
         "qemu_max_disk_size_gb": 200,
     }
     values.update(overrides)
-    return SimpleNamespace(**values)
+    return Runner(**values)
 
 
 def resolve(runner, requested=(None, None, None), **kwargs):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import TypedDict
 from unittest.mock import Mock, patch
 
 import pytest
@@ -11,6 +12,7 @@ from apps.runners.models.images import ImageDeletionRequest
 from apps.runners.models.workspaces import (
     CaptureRequest,
     LifecycleCommand,
+    Task,
 )
 from apps.runners.repositories.deletion_graph import DeletionGraphRepository
 from apps.runners.repositories.deletion_progress import DeletionProgressRepository
@@ -25,7 +27,19 @@ from apps.runners.tests.support import storage_detail as detail
 pytestmark = pytest.mark.django_db
 
 
-def blocked_capture(workspace):
+class _Proof(TypedDict):
+    """A fresh runner observation of a capture blocked by a publication conflict."""
+
+    identity: dict[str, object]
+    instance_id: str
+    status: str
+    execution_finished: bool
+    quiescent: bool
+    recovery_blocked_code: str
+    diagnostic: str
+
+
+def blocked_capture(workspace) -> tuple[Task, LifecycleCommand, _Proof]:
     """Create the real stopped-source capture and an exact permanent observation."""
     workspace.status = "stopped"
     workspace.credentials_present = False
@@ -37,15 +51,15 @@ def blocked_capture(workspace):
     return (
         task,
         command,
-        {
-            "identity": OperationRepository.envelope(command, {}),
-            "instance_id": "current-exclusive-runner",
-            "status": "unknown",
-            "execution_finished": False,
-            "quiescent": False,
-            "recovery_blocked_code": "publication_ownership_conflict",
-            "diagnostic": "Publication staging inode differs from its ownership record",
-        },
+        _Proof(
+            identity=OperationRepository.envelope(command, {}),
+            instance_id="current-exclusive-runner",
+            status="unknown",
+            execution_finished=False,
+            quiescent=False,
+            recovery_blocked_code="publication_ownership_conflict",
+            diagnostic="Publication staging inode differs from its ownership record",
+        ),
     )
 
 
@@ -133,9 +147,9 @@ def test_permanent_blocker_retains_fence_and_survives_coordinator_ticks(
     assert activity.outcome == "blocked"
     assert proof["diagnostic"] in activity.diagnostic
     assert "administrator repair" in activity.summary
-    assert DispositionService._summary(
-        DispositionRepository.for_runner(str(runner.id), str(task.id))
-    )["intervention_required"]
+    state = DispositionRepository.for_runner(str(runner.id), str(task.id))
+    assert state is not None
+    assert DispositionService._summary(state)["intervention_required"]
 
 
 def test_repeated_unknown_result_cannot_downgrade_or_spam_repair_blocker(

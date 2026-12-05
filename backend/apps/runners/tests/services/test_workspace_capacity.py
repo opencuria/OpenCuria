@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from threading import Barrier
@@ -107,8 +108,8 @@ def test_parallel_admission_reserves_capacity(runner, user, dimension, operation
             for _ in range(2 if operation == "resume" else 1)
         ]
         before = len(stopped)
-        actions = [
-            lambda ws=ws: WorkspaceCapacityService.resume(ws.id, uuid.uuid4())
+        actions: list[Callable[[], object]] = [
+            partial(WorkspaceCapacityService.resume, ws.id, uuid.uuid4())
             for ws in stopped
         ]
         if operation == "mixed":
