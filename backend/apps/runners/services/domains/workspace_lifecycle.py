@@ -25,7 +25,7 @@ from apps.runners.services.qemu_resources import (
     resolve_qemu_resources,
     validate_runner_qemu_limits,
 )
-from apps.runners.services.recreate import RecreateService
+from apps.runners.services.recreate import RecreateResources, RecreateService
 from apps.runners.services.windows_activation import windows_activation_payload
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService
 from apps.runners.services.workspace_configuration import (
@@ -588,9 +588,11 @@ class WorkspaceLifecycleService:
             image_id,
             has_busy_agent=self.harness().has_busy_session,
             requested_by=user,
-            qemu_disk_size_gb=disk_size_gb,
-            qemu_vcpus=vcpus,
-            qemu_memory_mb=memory_mb,
+            resources=RecreateResources(
+                qemu_disk_size_gb=disk_size_gb,
+                qemu_vcpus=vcpus,
+                qemu_memory_mb=memory_mb,
+            ),
         )
         await sync_to_async(self.frontend_bus.forward_workspace_operation)(
             str(workspace_id), workspace.active_operation

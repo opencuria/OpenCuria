@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from django.db import transaction
 from django.db.models import Q
@@ -81,11 +81,13 @@ DEADLINE = timedelta(hours=2)
 
 
 class ChildFenceNotice(TypedDict):
-    """Workspace notification of a fenced lifecycle child."""
+    """Workspace notification of a fenced lifecycle child or a finished workflow."""
 
     workspace_id: str
     phase: str
     diagnostic: str
+    #: The workspace status a finished recreation left, when it changed it.
+    status: NotRequired[str]
 
 
 @dataclass(frozen=True)

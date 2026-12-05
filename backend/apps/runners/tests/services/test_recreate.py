@@ -19,7 +19,7 @@ from apps.runners.repositories.lifecycle import (
     TaskRepository,
 )
 from apps.runners.services.composition import RunnerService
-from apps.runners.services.recreate import RecreateService
+from apps.runners.services.recreate import RecreateResources, RecreateService
 from apps.runners.tests.factories import make_line, qemu_workspace
 from apps.runners.tests.support import drive, has_busy_agent, result
 from common.exceptions import ConflictError
@@ -89,7 +89,10 @@ def test_failed_initial_command_rolls_back_disk_target_and_request(
     monkeypatch.setattr(OperationRepository, "prepare", fail)
     with pytest.raises(RuntimeError, match="command preparation failed"):
         RecreateService.allocate(
-            ws.id, target.id, has_busy_agent=has_busy_agent, qemu_disk_size_gb=40
+            ws.id,
+            target.id,
+            has_busy_agent=has_busy_agent,
+            resources=RecreateResources(qemu_disk_size_gb=40),
         )
     ws.refresh_from_db()
     assert ws.qemu_disk_size_gb == 20

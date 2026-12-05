@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
@@ -14,6 +15,7 @@ from apps.runners.enums import ProcessStatus
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
 from common.exceptions import ConflictError
 from common.generated import realtime_runner as runner_events
+from common.generated.realtime_runner import JsonObject
 
 from .process_rpc import ProcessRpc, process_log_paths
 
@@ -132,7 +134,7 @@ class ProcessStateService:
         self,
         workspace: Workspace,
         stored: WorkspaceProcess,
-        result: dict,
+        result: JsonObject,
     ) -> WorkspaceProcess:
         """Persist a successful stop reply (EXITED vs KILLED mapping)."""
         workspace_id = workspace.id
@@ -199,9 +201,9 @@ class ProcessStateService:
     @staticmethod
     def _verify_candidates(
         processes: list[WorkspaceProcess],
-    ) -> list[dict]:
+    ) -> list[JsonObject]:
         """Build ``expected`` payloads for a process_verify RPC."""
-        candidates: list[dict] = []
+        candidates: list[JsonObject] = []
         for process in processes:
             if process.pid is None:
                 continue
@@ -229,7 +231,7 @@ class ProcessStateService:
         self,
         workspace: Workspace,
         processes: list[WorkspaceProcess],
-    ) -> dict[str, dict]:
+    ) -> dict[str, JsonObject]:
         """Verify vanished candidates via ``harness:process_verify`` RPC.
 
         Returns ``{process_id: verify_result}``. An empty dict means the
@@ -241,7 +243,7 @@ class ProcessStateService:
         if not candidates:
             return {}
         runner = workspace.runner
-        merged: dict[str, dict] = {}
+        merged: dict[str, JsonObject] = {}
         try:
             self.ownership.ensure_workspace_available(workspace)
             for offset in range(0, len(candidates), self.VERIFY_BATCH_SIZE):
@@ -500,7 +502,7 @@ class ProcessStateService:
     def reconcile_workspace_processes(
         self,
         workspace_id: str,
-        reported: list[dict],
+        reported: Sequence[object],
     ) -> tuple[list[uuid.UUID], list[WorkspaceProcess]]:
         """Reconcile DB running processes with a runner heartbeat list (sync).
 
@@ -522,7 +524,7 @@ class ProcessStateService:
             workspace_uuid = uuid.UUID(str(workspace_id))
         except (ValueError, TypeError):
             return [], []
-        by_id: dict[str, dict] = {}
+        by_id: dict[str, JsonObject] = {}
         for entry in reported or []:
             if isinstance(entry, dict) and entry.get("process_id"):
                 by_id[str(entry["process_id"])] = entry

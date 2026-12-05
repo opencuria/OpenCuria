@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 
 import structlog
 
@@ -15,7 +16,7 @@ from apps.credentials.services.credentials import CredentialSvc
 from apps.licensing.services.admission import WindowsLicenseAdmission
 from apps.runners.domain.provisioning import disk_size_for
 from apps.runners.enums import TaskType
-from apps.runners.models.images import CapturedImage
+from apps.runners.models.images import CapturedImage, ImageInstance
 from apps.runners.models.workspaces import (
     CaptureRequest,
     Task,
@@ -23,6 +24,7 @@ from apps.runners.models.workspaces import (
     WorkspaceRecreateRequest,
 )
 from apps.runners.repositories.capture import CaptureRepository
+from apps.runners.repositories.lifecycle import ChildFenceNotice
 from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository
 from common.exceptions import ConflictError, NotFoundError
 
@@ -32,6 +34,15 @@ from .workspace_capacity import WorkspaceCapacityService
 logger = structlog.get_logger("apps.runners.capture_repository")
 
 MAX_MESSAGE_LENGTH = 500
+
+
+@dataclass(frozen=True)
+class _ChildOutcome:
+    """A capture whose current child finished, with its locked workspace."""
+
+    request: CaptureRequest
+    ws: Workspace
+    child: Task
 
 
 class CaptureService:
@@ -151,11 +162,12 @@ class CaptureService:
         return CaptureRepository.create_child(request, ws, phase, kind)
 
     @staticmethod
-    def tick() -> list[dict]:
+    def tick() -> list[ChildFenceNotice]:
         """Allocate a child after terminal evidence, never during old execution."""
         ids = CaptureRepository.pending_ids()
-        finished = []
+        finished: list[ChildFenceNotice] = []
         for request_id in ids:
+            # One broken capture must not stop the others from advancing.
             try:
                 result = CaptureService.advance(request_id)
                 if result:
@@ -166,7 +178,7 @@ class CaptureService:
         return finished
 
     @staticmethod
-    def advance(request_id: uuid.UUID) -> dict | None:
+    def advance(request_id: uuid.UUID) -> ChildFenceNotice | None:
         """Progress one child and return a final notification after commit."""
         with CaptureRepository.lock_request(request_id) as request:
             if request.phase in {"completed", "failed"}:
@@ -181,83 +193,115 @@ class CaptureService:
             )
             if fenced:
                 return notification
-            if request.phase == "stop":
-                if child.status != "completed" or ws.credentials_present:
-                    request.phase = "failed"
-                    request.diagnostic = (
-                        "Controlled stop did not confirm injected credential scrub"
-                    )
-                    CaptureRepository.fail_image(request.image_id)
-                elif CaptureRepository.image_unavailable(ws.base_image_instance_id):
-                    request.phase = "failed"
-                    request.diagnostic = "Source retired before capture command release"
-                    CaptureRepository.fail_image(request.image_id)
-                    if (
-                        request.prior_running
-                        and not request.resume_suppressed
-                        and ws.status == "stopped"
-                    ):
-                        try:
-                            WindowsLicenseAdmission().admit(ws)
-                        except ConflictError as exc:
-                            request.diagnostic += f"; workspace remains stopped: {exc}"
-                        else:
-                            CaptureService._child(request, ws, "resume")
-                            return None
-                else:
-                    CaptureService._child(request, ws, "capture")
-                    return None
-            elif request.phase == "capture":
-                # Known safe capture failures finish their runner execution and
-                # release the fence. Unknown/interrupted outcomes do not resume.
-                if child.status == "failed":
-                    request.diagnostic = "Image capture failed: " + child.error
-                    CaptureRepository.save_request(request, ["diagnostic"])
-                else:
-                    blocker = CaptureService._replacement_blocker(request, ws)
-                    if blocker is None:
-                        CaptureService._hand_off(request, ws)
-                        return None
-                    request.diagnostic = blocker
-                    CaptureRepository.save_request(request, ["diagnostic"])
-                if (
-                    request.prior_running
-                    and not request.resume_suppressed
-                    and ws.status == "stopped"
-                ):
-                    try:
-                        WorkspaceCapacityService.ensure(
-                            ws.runner_id,
-                            vcpus=ws.qemu_vcpus,
-                            memory_mb=ws.qemu_memory_mb,
-                            disk_size_gb=ws.qemu_disk_size_gb,
-                            exclude_workspace_id=ws.id,
-                        )
-                        WindowsLicenseAdmission().admit(ws)
-                    except ConflictError as exc:
-                        request.diagnostic += f"; workspace remains stopped: {exc}"
-                    else:
-                        CaptureService._child(request, ws, "resume")
-                        return None
-                request.phase = "completed" if child.status == "completed" else "failed"
-            elif request.phase == "resume":
-                request.phase = (
-                    "completed" if request.image.status == "ready" else "failed"
-                )
-                if child.status == "failed":
-                    image_result = (
-                        "Image retained; restart failed: "
-                        if request.image.status == "ready"
-                        else "Image capture and restart failed: "
-                    )
-                    request.diagnostic = image_result + child.error
+            if CaptureService._next_child(_ChildOutcome(request, ws, child)):
+                return None
             CaptureRepository.save_request(request, ["phase", "diagnostic"])
             CaptureRepository.clear_operation(ws)
-            return {
-                "workspace_id": str(ws.id),
-                "phase": request.phase,
-                "diagnostic": request.diagnostic,
-            }
+            return ChildFenceNotice(
+                workspace_id=str(ws.id),
+                phase=request.phase,
+                diagnostic=request.diagnostic,
+            )
+
+    @staticmethod
+    def _next_child(outcome: _ChildOutcome) -> bool:
+        """Act on a finished child per phase; True when the next child started."""
+        match outcome.request.phase:
+            case "stop":
+                return CaptureService._after_stop(outcome)
+            case "capture":
+                return CaptureService._after_capture(outcome)
+            case "resume":
+                return CaptureService._after_resume(outcome)
+            case _:
+                return False
+
+    @staticmethod
+    def _after_stop(outcome: _ChildOutcome) -> bool:
+        """Capture a cleanly stopped source; True when the next child started."""
+        request, ws, child = outcome.request, outcome.ws, outcome.child
+        if child.status != "completed" or ws.credentials_present:
+            request.phase = "failed"
+            request.diagnostic = (
+                "Controlled stop did not confirm injected credential scrub"
+            )
+            CaptureRepository.fail_image(request.image_id)
+            return False
+        if CaptureRepository.image_unavailable(ws.base_image_instance_id):
+            request.phase = "failed"
+            request.diagnostic = "Source retired before capture command release"
+            CaptureRepository.fail_image(request.image_id)
+            return CaptureService._resume_source(request, ws, reserve=False)
+        CaptureService._child(request, ws, "capture")
+        return True
+
+    @staticmethod
+    def _after_capture(outcome: _ChildOutcome) -> bool:
+        """Hand the source over to the new version, else resume it as it was.
+
+        Known safe capture failures finish their runner execution and release
+        the fence. Unknown/interrupted outcomes do not resume.
+        """
+        request, ws, child = outcome.request, outcome.ws, outcome.child
+        if child.status == "failed":
+            request.diagnostic = "Image capture failed: " + child.error
+            CaptureRepository.save_request(request, ["diagnostic"])
+        else:
+            blocker = CaptureService._replacement_blocker(request, ws)
+            if blocker is None:
+                CaptureService._hand_off(request, ws)
+                return True
+            request.diagnostic = blocker
+            CaptureRepository.save_request(request, ["diagnostic"])
+        if CaptureService._resume_source(request, ws, reserve=True):
+            return True
+        request.phase = "completed" if child.status == "completed" else "failed"
+        return False
+
+    @staticmethod
+    def _after_resume(outcome: _ChildOutcome) -> bool:
+        """Finish the capture once the source runs again (or failed to)."""
+        request, child = outcome.request, outcome.child
+        request.phase = "completed" if request.image.status == "ready" else "failed"
+        if child.status == "failed":
+            image_result = (
+                "Image retained; restart failed: "
+                if request.image.status == "ready"
+                else "Image capture and restart failed: "
+            )
+            request.diagnostic = image_result + child.error
+        return False
+
+    @staticmethod
+    def _resume_source(
+        request: CaptureRequest, ws: Workspace, *, reserve: bool
+    ) -> bool:
+        """Restart a source that ran before the capture; True when it starts.
+
+        ``reserve`` also re-admits its runner resources first. A refused
+        admission keeps the workspace stopped and says why.
+        """
+        if not (
+            request.prior_running
+            and not request.resume_suppressed
+            and ws.status == "stopped"
+        ):
+            return False
+        try:
+            if reserve:
+                WorkspaceCapacityService.ensure(
+                    ws.runner_id,
+                    vcpus=ws.qemu_vcpus,
+                    memory_mb=ws.qemu_memory_mb,
+                    disk_size_gb=ws.qemu_disk_size_gb,
+                    exclude_workspace_id=ws.id,
+                )
+            WindowsLicenseAdmission().admit(ws)
+        except ConflictError as exc:
+            request.diagnostic += f"; workspace remains stopped: {exc}"
+            return False
+        CaptureService._child(request, ws, "resume")
+        return True
 
     @staticmethod
     def _replacement_blocker(request: CaptureRequest, ws: Workspace) -> str | None:
@@ -278,6 +322,11 @@ class CaptureService:
                 f"Image saved as v{image.generation}, but workspace credentials "
                 "cannot be resolved; the workspace stays on its previous version"
             )
+        return CaptureService._admission_blocker(ws, image)
+
+    @staticmethod
+    def _admission_blocker(ws: Workspace, image: ImageInstance) -> str | None:
+        """Why the runner cannot boot the source on the new version, if it cannot."""
         runner = ws.runner
         if (
             image.min_disk_size_gb
