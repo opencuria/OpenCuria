@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import io
 import json
-import subprocess
 import tarfile
 import uuid
 from pathlib import Path
@@ -14,9 +13,11 @@ import pytest
 
 from src.models import WorkspaceInfo
 from src.services.files import FileManager
+from src.services.git.protocol import GitResult
 from src.services.git.service import GitService
 from src.services.workspace_targets import WorkspaceTargets
 from tests.support.git import FakeGitRuntime, commit_file, git, make_repo
+from tests.support.local_runtime import run_guest_command
 
 
 class EditorRuntime(FakeGitRuntime):
@@ -34,18 +35,12 @@ class EditorRuntime(FakeGitRuntime):
                 if payload.get(key, "").startswith("/workspace/"):
                     payload[key] = self.host_path(payload[key])
             argv = ["python3", "-c", script, json.dumps(payload)]
-            result = await asyncio.to_thread(
-                subprocess.run,
-                argv,
-                cwd=self.host_path(workdir),
-                capture_output=True,
-                text=True,
-                timeout=15,
-                check=False,
+            result = await run_guest_command(
+                argv, cwd=self.host_path(workdir), timeout=15
             )
             return result.returncode, result.stdout + result.stderr
         if command[:3] == ["rm", "-f", "--"]:
-            Path(self.host_path(command[-1])).unlink(missing_ok=True)
+            await asyncio.to_thread(Path(self.host_path(command[-1])).unlink, True)
             return 0, ""
         return await super().exec_command_wait(
             instance_id, command, workdir, env, max_output=max_output
@@ -68,18 +63,20 @@ class Editor:
         self.git = GitService(lambda _: info, lambda _: runtime)
         self.files = FileManager(WorkspaceTargets(lambda _: info, lambda _: runtime))
 
-    async def op(self, operation: str, **args) -> dict:
+    async def op(self, operation: str, **args: object) -> GitResult:
         return await self.git.execute_git_operation(
             self.workspace_id, operation, "/workspace/repo", args
         )
 
-    async def content(self, path: str, revision: str = "index") -> dict:
+    async def content(self, path: str, revision: str = "index") -> GitResult:
         result = await self.op("file_content", path=path, revision=revision)
         assert result["ok"], result
         return result
 
-    async def patch_args(self, path: str, patch: str, old_path=None) -> dict:
-        args = {
+    async def patch_args(
+        self, path: str, patch: str, old_path: str | None = None
+    ) -> dict[str, object]:
+        args: dict[str, object] = {
             "path": path,
             "patch": patch,
             "expected_index_revision": (await self.content(path))["revision"],

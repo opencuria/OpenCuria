@@ -19,9 +19,11 @@ from typing_extensions import override
 
 from src.models import WorkspaceInfo
 from src.runtime.base import RuntimeBackend
+from src.runtime.qemu.host_commands import host_program, run_host_program
 from src.services.git.commands import GIT_SOURCE_ENV_SCRIPT, git_exec_wrapper_argv
 from src.services.git.executor import GitGuest, GitRepo
 from src.services.git.service import GitService
+from tests.support.local_runtime import run_guest_command
 from tests.support.runtime import FakeRuntime
 
 GUEST_ROOT = "/workspace"
@@ -37,27 +39,25 @@ def unwrap_git_exec_argv(argv: list[str]) -> list[str] | None:
     return None
 
 
-def run_git(
+async def run_git(
     args: list[str], cwd: str, env: dict[str, str] | None = None
 ) -> tuple[int, str]:
     """Run a local command in *cwd* and return ``(exit code, stdout+stderr)``."""
-    proc = subprocess.run(
-        args,
-        cwd=cwd,
-        env={**os.environ, **env} if env else None,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=30,
+    done = await run_guest_command(
+        args, cwd=cwd, env={**os.environ, **env} if env else None
     )
-    return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+    return done.returncode, done.stdout + done.stderr
 
 
 def git(repo: str | Path, *args: str) -> str:
     """Run a successful ``git`` command in *repo* and return its output."""
-    code, output = run_git(["git", *args], str(repo))
-    assert code == 0, output
-    return output
+    try:
+        done = run_host_program(
+            [host_program("git"), "-C", str(repo), *args], timeout=30
+        )
+    except subprocess.CalledProcessError as exc:
+        raise AssertionError(f"git {args!r} failed: {exc.stdout}{exc.stderr}") from exc
+    return done.stdout + done.stderr
 
 
 def make_repo(path: str | Path, *, branch: str = "main") -> str:
@@ -163,36 +163,40 @@ class FakeGitRuntime(FakeRuntime):
         inner = unwrap_git_exec_argv(argv) or argv
         self.calls.append((argv, workdir, dict(env or {})))
         cwd = self.host_path(workdir)
-
         if self.hold_release is not None and inner[:2] == ["git", "status"]:
             self.entered += 1
             self.max_entered = max(self.max_entered, self.entered)
             await asyncio.wait_for(self.hold_release.wait(), timeout=10)
             self.entered -= 1
+        if inner[:2] == ["sh", "-c"]:
+            return await self._batch(inner, cwd)
+        if inner[:1] == ["git"]:
+            os.makedirs(cwd, exist_ok=True)
+            code, output = await run_git(inner, cwd, env)
+            if _PATH_FLAGS.intersection(inner):
+                output = output.replace(self.workspace_root, GUEST_ROOT)
+            return code, output
+        return self._probe(inner)
 
-        if inner[:2] == ["realpath", "-m"]:
-            resolved = os.path.realpath(self.host_path(inner[2]))
-            return 0, self.guest_path(resolved) + "\n"
-        if inner[:2] == ["sh", "-c"] and inner[3:4] == ["opencuria-git-state"]:
-            mapped = [*inner[:4], self.host_path(inner[4])]
-            return await asyncio.to_thread(run_git, mapped, cwd)
-        if inner[:2] == ["sh", "-c"] and inner[3:4] in (
-            ["opencuria-git-snapshot"],
-            ["opencuria-git-head"],
-        ):
+    async def _batch(self, inner: list[str], cwd: str) -> tuple[int, str]:
+        """Run the production Git batch scripts (never credential probes)."""
+        if inner[3:4] == ["opencuria-git-state"]:
+            return await run_git([*inner[:4], self.host_path(inner[4])], cwd)
+        if inner[3:4] in (["opencuria-git-snapshot"], ["opencuria-git-head"]):
             # Run the production batch without sourcing host credentials.
             mapped = list(inner)
             mapped[2] = mapped[2].removeprefix(GIT_SOURCE_ENV_SCRIPT)
-            return await asyncio.to_thread(run_git, mapped, cwd)
+            return await run_git(mapped, cwd)
+        # Credential probes and askpass creation: no token in the workspace.
+        return 1, ""
+
+    def _probe(self, inner: list[str]) -> tuple[int, str]:
+        """Answer the non-git probes: realpath, rm and the repository search."""
+        if inner[:2] == ["realpath", "-m"]:
+            resolved = os.path.realpath(self.host_path(inner[2]))
+            return 0, self.guest_path(resolved) + "\n"
         if inner[:1] == ["rm"]:
             return 0, ""
         if inner[:1] == ["find"]:
             return 0, self._find_git_entries(inner)
-        if inner[:1] == ["git"]:
-            os.makedirs(cwd, exist_ok=True)
-            code, output = await asyncio.to_thread(run_git, inner, cwd, env)
-            if _PATH_FLAGS.intersection(inner):
-                output = output.replace(self.workspace_root, GUEST_ROOT)
-            return code, output
-        # Credential probes and askpass creation: no token in the workspace.
         return 1, ""

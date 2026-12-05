@@ -13,7 +13,9 @@ from tests.support.git import commit_file, git, make_repo, run_git
 RAW_DIFF = ["diff", "--raw", "--numstat", "-z"]
 
 
-def _row(path: str, status: str = "M", additions: int = 0, deletions: int = 0) -> dict:
+def _row(
+    path: str, status: str = "M", additions: int = 0, deletions: int = 0
+) -> dict[str, object]:
     return {
         "old_path": path,
         "new_path": path,
@@ -84,7 +86,7 @@ async def test_working_diff_keeps_conflicts_next_to_patches(
     commit_file(repo, "README.md", "feature\n", "feature")
     git(repo, "checkout", "-q", "main")
     commit_file(repo, "README.md", "main\n", "main")
-    assert run_git(["git", "merge", "feature"], repo)[0] == 1
+    assert (await run_git(["git", "merge", "feature"], repo))[0] == 1
     (ws.root / "repo" / "regular.txt").write_text("staged\n")
     git(repo, "add", "regular.txt")
     (ws.root / "repo" / "regular.txt").write_text("unstaged\n")
@@ -206,12 +208,10 @@ def test_combined_diff_preserves_paths_and_metadata(
     assert by_path["binary.bin"]["binary"]
     for index, name in enumerate(names[3:]):
         assert by_path[name]["additions"] == 1
+        row = by_path[name]
         if include_patch:
-            added = [
-                line
-                for line in by_path[name]["patch"].splitlines()
-                if line[:6] == "+after"
-            ]
+            assert "patch" in row
+            added = [line for line in row["patch"].splitlines() if line[:6] == "+after"]
             assert added == [f"+after-{index}"]
     if not include_patch:
         assert all("patch" not in row for row in rows)
@@ -246,6 +246,7 @@ def test_combined_diff_renames_and_copies(
     assert (rows[0]["old_path"], rows[0]["new_path"]) == (old, new)
     assert rows[0]["status"] == ("C" if copy else "R")
     assert (rows[0]["additions"], rows[0]["deletions"]) == (1, 0)
+    assert "patch" in rows[0]
     assert "+more" in rows[0]["patch"]
 
 
@@ -283,6 +284,7 @@ def test_patches_respect_per_file_count_and_total_budgets(
 
     rows = parse_diff_z(git(repo, *RAW_DIFF, "--cached", "--patch"))
 
+    assert "patch" in rows[0]
     assert rows[0]["patch"].endswith("…[truncated]")
     assert len(rows[0]["patch"].encode()) < GIT_MAX_DIFF_BYTES + 32
     assert sum("patch" in row for row in rows) == GIT_MAX_DIFF_FILES_WITH_PATCH

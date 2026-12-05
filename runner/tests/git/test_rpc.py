@@ -10,8 +10,10 @@ import pytest
 
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
+from src.runtime.guest_paths import guest_temp_path
 from src.service import WorkspaceService
 from src.services.git.commands import GIT_ASKPASS_SCRIPT_BODY
+from src.services.git.protocol import GitResult
 from tests.git.conftest import GitWorkspace
 from tests.support.git import (
     FakeGitRuntime,
@@ -21,6 +23,8 @@ from tests.support.git import (
     unwrap_git_exec_argv,
 )
 from tests.support.interface import make_interface
+
+ASKPASS = guest_temp_path("opencuria-git-askpass-TEST.sh")
 
 
 @pytest.fixture
@@ -40,7 +44,9 @@ def transport(tmp_path, tmp_path_factory):
     return interface, service, runtime, str(workspace_id), handlers
 
 
-def _request(workspace_id: str, request_id: str = "git-1", **fields) -> dict:
+def _request(
+    workspace_id: str, request_id: str | None = "git-1", **fields: object
+) -> dict[str, object]:
     return {
         "workspace_id": workspace_id,
         "request_id": request_id,
@@ -54,9 +60,10 @@ def _request(workspace_id: str, request_id: str = "git-1", **fields) -> dict:
 async def _blocked_service(service: WorkspaceService) -> asyncio.Event:
     started = asyncio.Event()
 
-    async def blocked(*args, **kwargs):
+    async def blocked(*args: object, **kwargs: object) -> GitResult:
         started.set()
         await asyncio.Event().wait()
+        raise AssertionError("the blocked operation resumed")
 
     service.git.execute_git_operation = blocked
     return started
@@ -232,7 +239,7 @@ class TokenRuntime(FakeGitRuntime):
             self.calls.append((argv, workdir, dict(env or {})))
             if "mktemp" in argv[2]:
                 self.created.append(argv[2])
-                return 0, "/tmp/opencuria-git-askpass-TEST.sh\n"
+                return 0, ASKPASS + "\n"
             return 0, ""  # credential file and token probes succeed
         if argv[:2] == ["rm", "-f"]:
             self.removed.extend(argv[2:])
@@ -254,12 +261,10 @@ async def test_token_reaches_git_only_through_a_temporary_askpass(tmp_path) -> N
 
     assert len(runtime.created) == 1
     assert GIT_ASKPASS_SCRIPT_BODY.split(";;")[0][:40] in runtime.created[0]
-    assert runtime.removed == ["/tmp/opencuria-git-askpass-TEST.sh"]
+    assert runtime.removed == [ASKPASS]
     git_envs = [env for argv, _, env in runtime.calls if unwrap_git_exec_argv(argv)]
     assert git_envs
-    assert all(
-        env["GIT_ASKPASS"] == "/tmp/opencuria-git-askpass-TEST.sh" for env in git_envs
-    )
+    assert all(env["GIT_ASKPASS"] == ASKPASS for env in git_envs)
     assert not any("SSH_ASKPASS" in env for _, _, env in runtime.calls)
     assert not any("GITHUB_TOKEN=" in " ".join(argv) for argv, _, _ in runtime.calls)
 

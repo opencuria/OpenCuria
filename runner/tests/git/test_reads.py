@@ -6,7 +6,6 @@ import asyncio
 import itertools
 import os
 import shlex
-import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -23,32 +22,41 @@ from src.services.git.commands import (
 from src.services.git.protocol import FIELD_SEP, RECORD_SEP, GitError
 from tests.git.conftest import GitWorkspace
 from tests.support.git import commit_file, git, git_service, guest_repo, make_repo
+from tests.support.local_runtime import run_guest_command_sync
 
 MARKER = "a" * 32
 STATUS = "# branch.oid " + "b" * 40 + "\0# branch.head main\0"
 NEUTRAL = {"merging": False, "rebasing": False, "cherry_picking": False}
-SNAPSHOT_COMMANDS = [
-    ["git", "status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z"],
-    None,  # for-each-ref with the batch's format argument
-    ["git", "remote"],
-    ["git", "symbolic-ref", "refs/remotes/origin/HEAD"],
-]
+
+
+def _snapshot_commands(ref_format: str) -> list[list[str]]:
+    """Return the separate commands of the snapshot batch (its ref format)."""
+    return [
+        ["git", "status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z"],
+        [
+            "git",
+            "for-each-ref",
+            f"--format={ref_format}",
+            "refs/heads",
+            "refs/remotes",
+            "refs/tags",
+        ],
+        ["git", "remote"],
+        ["git", "symbolic-ref", "refs/remotes/origin/HEAD"],
+    ]
 
 
 def _frame(reads: list[tuple[int, str]]) -> str:
     return "".join(f"{output}\0{MARKER}:{code}\0" for code, output in reads)
 
 
-def _run(argv: list[str], cwd: Path, env: dict | None = None) -> tuple[int, str]:
-    result = subprocess.run(
-        argv,
-        cwd=cwd,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        timeout=10,
-    )
-    return result.returncode, result.stdout.decode()
+def _run(
+    argv: list[str], cwd: Path, env: dict[str, str] | None = None
+) -> tuple[int, str]:
+    """Run *argv* with stderr merged into stdout, as the batches do (``2>&1``)."""
+    merged = ["sh", "-c", 'exec "$@" 2>&1', "sh", *argv]
+    done = run_guest_command_sync(merged, cwd=cwd, env=env, timeout=10)
+    return done.returncode, done.stdout
 
 
 def _local(argv: list[str]) -> list[str]:
@@ -266,15 +274,7 @@ def test_snapshot_batch_matches_separate_commands(tmp_path: Path) -> None:
     ]:
         (tmp_path / name).write_text("untracked\n")
     argv = _local(snapshot_read_argv(MARKER))
-    commands = list(SNAPSHOT_COMMANDS)
-    commands[1] = [
-        "git",
-        "for-each-ref",
-        f"--format={argv[-1]}",
-        "refs/heads",
-        "refs/remotes",
-        "refs/tags",
-    ]
+    commands = _snapshot_commands(argv[-1])
 
     code, output = _run(argv, tmp_path)
 
@@ -358,7 +358,7 @@ def test_batches_source_credentials_and_keep_marker_literal(
         (_frame([(256, "bad")]), 4),
         (f"bad\0{MARKER}:no\0", 4),
         (f"bad\0{MARKER}:-1\0", 4),
-        (f"bad\0{MARKER}:١\0", 4),
+        (f"bad\0{MARKER}:\u0661\0", 4),  # an Arabic-Indic digit one
         (f"bad\0{MARKER}:0\0" + _frame([(0, "")] * 4), 4),
         (_frame([(1, "failure")]), 2),
         (_frame([(0, "main"), (0, "head"), (0, "extra")]), 2),
@@ -546,5 +546,6 @@ async def test_merge_state_timeout_and_cancellation_propagate(failure) -> None:
     with pytest.raises(expected) as error:
         await service._git_merge_state(guest_repo(runtime))
     if failure is TimeoutError:
+        assert isinstance(error.value, GitError)
         assert error.value.code == "timeout"
     assert runtime.exec_command_wait.await_count == 3

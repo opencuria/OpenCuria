@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
@@ -112,7 +113,7 @@ def held(request: pytest.FixtureRequest, tmp_path: Path):
     return runtime, service, operation
 
 
-async def _settle(*tasks: asyncio.Task | None) -> None:
+async def _settle(*tasks: asyncio.Task[object] | None) -> None:
     pending = [task for task in tasks if task is not None]
     for task in pending:
         task.cancel()
@@ -192,7 +193,7 @@ async def test_read_budget_is_shared_across_requests(held) -> None:
     queued = asyncio.Event()
 
     class ObservedSemaphore(asyncio.Semaphore):
-        async def acquire(self) -> bool:
+        async def acquire(self) -> Literal[True]:
             if self.locked():
                 queued.set()
             return await super().acquire()

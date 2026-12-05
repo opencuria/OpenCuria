@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import subprocess
+import inspect
 from pathlib import Path
 
 import pytest
 
+from src.runtime.guest_paths import guest_temp_path
 from src.services.git.commands import (
     GIT_ASKPASS_SCRIPT_BODY,
     build_git_env,
@@ -35,6 +36,7 @@ from src.services.git.validation import (
     validate_remote_ref,
 )
 from tests.support.git import git, make_repo, unwrap_git_exec_argv
+from tests.support.local_runtime import run_guest_command_sync
 
 
 @pytest.fixture(autouse=True)
@@ -144,15 +146,16 @@ def test_allow_list_mirrors_backend_contract() -> None:
 
 
 def test_git_env_is_non_interactive_and_never_offers_the_token_to_ssh() -> None:
-    env = build_git_env(askpass_script="/tmp/x.sh")
+    env = build_git_env(askpass_script=guest_temp_path("x.sh"))
     assert env["GIT_TERMINAL_PROMPT"] == "0"
     assert env["GIT_PAGER"] == "cat"
     assert "BatchMode=yes" in env["GIT_SSH_COMMAND"]
-    assert env["GIT_ASKPASS"] == "/tmp/x.sh"
+    assert env["GIT_ASKPASS"] == guest_temp_path("x.sh")
     assert "SSH_ASKPASS" not in env
     assert "SSH_ASKPASS_REQUIRE" not in env
-    with pytest.raises(TypeError):
-        build_git_env({"GITHUB_TOKEN": "ghp_secret"})
+    # Keyword-only: a positional token mapping cannot be passed by mistake.
+    parameters = inspect.signature(build_git_env).parameters.values()
+    assert all(p.kind is inspect.Parameter.KEYWORD_ONLY for p in parameters)
 
 
 def test_exec_wrapper_keeps_argv_literal_and_tolerates_missing_credentials(
@@ -164,12 +167,8 @@ def test_exec_wrapper_keeps_argv_literal_and_tolerates_missing_credentials(
     assert unwrap_git_exec_argv(["git", "status"]) is None
     # dash aborts an unguarded ``. <missing>``; the guard must keep git running.
     script = argv[2].replace("/root/.opencuria-env.sh", str(tmp_path / "missing.sh"))
-    probe = subprocess.run(
-        ["sh", "-c", script, argv[3], "printf", "ok:%s", "yes"],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=30,
+    probe = run_guest_command_sync(
+        ["sh", "-c", script, argv[3], "printf", "ok:%s", "yes"]
     )
     assert (probe.returncode, probe.stdout) == (0, "ok:yes")
     evil = git_exec_wrapper_argv(["git", "commit", "-m", "x'; rm -rf /; echo '"])
@@ -192,12 +191,8 @@ def test_askpass_answers_only_github_prompts(
     script = tmp_path / "askpass.sh"
     script.write_text("#!/bin/sh\n" + GIT_ASKPASS_SCRIPT_BODY + "\n")
     script.chmod(0o700)
-    result = subprocess.run(
+    result = run_guest_command_sync(
         [str(script), prompt],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=30,
         env={"GITHUB_TOKEN": "SECRET-123", "PATH": "/usr/bin:/bin"},
     )
     assert (result.returncode, result.stdout) == (code, output)
@@ -269,8 +264,7 @@ def test_status_v2_parsing(tmp_path: Path) -> None:
     git(repo, "checkout", "main")
     (tmp_path / "r" / "README.md").write_text("# main\n")
     git(repo, "commit", "-am", "main")
-    subprocess.run(
-        ["git", "-C", repo, "merge", "side"], check=False, capture_output=True
-    )
+    merge = run_guest_command_sync(["git", "-C", repo, "merge", "side"])
+    assert merge.returncode == 1, merge.stdout
     changes, _ = changes_from_status_v2(git(repo, *status))
     assert next(c for c in changes if c["path"] == "README.md")["conflict"] == "UU"

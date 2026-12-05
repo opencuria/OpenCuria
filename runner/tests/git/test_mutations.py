@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -203,7 +205,11 @@ def remotes(ws: GitWorkspace, repo: str) -> str:
     ],
 )
 async def test_push_respects_or_sets_the_upstream(
-    ws: GitWorkspace, remotes: str, upstream: str | None, args: dict, argv: list[str]
+    ws: GitWorkspace,
+    remotes: str,
+    upstream: str | None,
+    args: dict[str, Any],
+    argv: list[str],
 ) -> None:
     if upstream:
         git(remotes, "push", "-q", "-u", upstream, "main")
@@ -267,7 +273,7 @@ async def test_checkout_remote_branch_failures(ws: GitWorkspace, clone: str) -> 
         result = await ws.op("checkout_remote_branch", "clone", remote_ref=bad)
         assert result["code"] == "invalid_argument", bad
         assert not any(argv[:2] == ["git", "fetch"] for argv in ws.argv_since(start))
-    Path(clone, "README.md").write_text("# dirty-local\n")
+    await asyncio.to_thread(Path(clone, "README.md").write_text, "# dirty-local\n")
     dirty = await ws.op("checkout_remote_branch", "clone", remote_ref="origin/shared")
     assert dirty["code"] == "dirty_worktree"
 
@@ -282,11 +288,11 @@ async def test_stash_apply_pop_drop_and_branch(ws: GitWorkspace, repo: str) -> N
     _stash(repo, "# two\n", "entry two")
 
     applied = await ws.op("stash_apply", stash="stash@{0}")
-    assert Path(repo, "README.md").read_text() == "# two\n"
+    assert await asyncio.to_thread(Path(repo, "README.md").read_text) == "# two\n"
     assert len(applied["snapshot"]["stashes"]) == 2
     git(repo, "checkout", "-q", "--", "README.md")
     popped = await ws.op("stash_pop", stash="stash@{0}")
-    assert Path(repo, "README.md").read_text() == "# two\n"
+    assert await asyncio.to_thread(Path(repo, "README.md").read_text) == "# two\n"
     assert [s["message"] for s in popped["snapshot"]["stashes"]] == [
         "On main: entry one"
     ]
@@ -307,7 +313,7 @@ async def test_stash_validation_and_conflict(ws: GitWorkspace, repo: str) -> Non
 
     _stash(repo, "# stashed\n", "conflict entry")
     commit_file(repo, "README.md", "# divergent\n", "divergent")
-    Path(repo, "README.md").write_text("# local\n")
+    await asyncio.to_thread(Path(repo, "README.md").write_text, "# local\n")
     result = await ws.op("stash_pop", stash="stash@{0}")
     assert (result["ok"], result["code"], result["conflict"]) == (
         False,

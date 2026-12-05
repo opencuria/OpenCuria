@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from src.services.git.protocol import GitResult
 from src.services.git.service import GitService
 from tests.support.git import FakeGitRuntime, git_service, inner_argv
 
@@ -27,7 +28,9 @@ class GitWorkspace:
     service: GitService
     workspace_id: uuid.UUID
 
-    async def op(self, operation: str, repo: str | None = "repo", **args: Any) -> dict:
+    async def op(
+        self, operation: str, repo: str | None = "repo", **args: Any
+    ) -> GitResult:
         """Call the public RPC entry point; ``repo`` is relative to /workspace."""
         path = None if repo is None else f"/workspace/{repo}".rstrip("/")
         return await self.service.execute_git_operation(
