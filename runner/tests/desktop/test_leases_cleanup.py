@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from tests.desktop.lease_support import DesktopLeaseTestCase
+from tests.support.mocks import mocked
 
 
 class DesktopLeaseCleanupTests(DesktopLeaseTestCase):
@@ -15,7 +16,7 @@ class DesktopLeaseCleanupTests(DesktopLeaseTestCase):
 
         async def confirmed(ws, instance):
             assert ws in registry._cache
-            runtime.remove_workspace.assert_awaited_once_with("guest")
+            mocked(runtime.remove_workspace).assert_awaited_once_with("guest")
             return True
 
         streams.confirm_workspace_ended.side_effect = confirmed
@@ -24,9 +25,9 @@ class DesktopLeaseCleanupTests(DesktopLeaseTestCase):
         assert await self.store.list_unfinished(str(self.ws)) == []
         assert await self.store.unfinished_recordings(str(self.ws)) == []
         assert len(await self.store.list_workspace(str(self.ws))) == 2
-        runtime.close_managed_process.assert_not_awaited()
+        mocked(runtime.close_managed_process).assert_not_awaited()
         assert not manager._recording_waiters
-        runtime.process_detach.assert_awaited_once()
+        mocked(runtime.process_detach).assert_awaited_once()
 
     async def test_same_id_remove_allows_a_new_desktop_lease(self):
         (
@@ -52,20 +53,20 @@ class DesktopLeaseCleanupTests(DesktopLeaseTestCase):
         )
         assert result["ok"]
         assert result["lease_state"] == "held"
-        assert (await self.store.get("after-recreate"))["instance_id"] == "guest-2"
+        assert (await self.lease("after-recreate"))["instance_id"] == "guest-2"
 
     async def test_stop_failed_preclose_final_proof_finishes_owners(self):
         manager, _runtime, lifecycle, registry, streams = await self.lifecycle_manager()
         await lifecycle.stop_workspace(self.ws)
         assert registry._cache[self.ws].status == "exited"
-        manager.release_workspace.assert_awaited_once()
+        mocked(manager.release_workspace).assert_awaited_once()
         assert await self.store.list_unfinished(str(self.ws)) == []
         assert await self.store.unfinished_recordings(str(self.ws)) == []
         streams.confirm_workspace_ended.assert_awaited_once_with(self.ws, "guest")
 
     async def test_remove_failure_retains_registry_and_ownership(self):
         _manager, runtime, lifecycle, registry, streams = await self.lifecycle_manager()
-        runtime.remove_workspace.side_effect = RuntimeError("remove failed")
+        mocked(runtime.remove_workspace).side_effect = RuntimeError("remove failed")
         with pytest.raises(RuntimeError):
             await lifecycle.remove_workspace(self.ws)
         streams.confirm_workspace_ended.assert_not_awaited()
@@ -98,9 +99,11 @@ class DesktopLeaseCleanupTests(DesktopLeaseTestCase):
         streams.close_workspace_streams.side_effect = RuntimeError(
             "streams unreachable"
         )
-        manager.release_workspace.side_effect = RuntimeError("desktop unreachable")
+        mocked(manager.release_workspace).side_effect = RuntimeError(
+            "desktop unreachable"
+        )
         await lifecycle.stop_workspace(self.ws)
-        runtime.stop_workspace.assert_awaited_once_with("guest")
+        mocked(runtime.stop_workspace).assert_awaited_once_with("guest")
         assert not await self.store.list_unfinished(str(self.ws))
 
     async def test_failed_post_remove_confirmation_keeps_lookup(self):
@@ -124,11 +127,11 @@ class DesktopLeaseCleanupTests(DesktopLeaseTestCase):
         await asyncio.gather(
             manager.maintain_workspace(self.ws), manager.maintain_workspace(self.ws)
         )
-        assert (await self.store.get("one"))["state"] == "closing"
-        manager._stop_desktop_process.assert_not_awaited()
-        assert manager._ensure_desktop_process_locked.await_count == 1
+        assert (await self.lease("one"))["state"] == "closing"
+        mocked(manager._stop_desktop_process).assert_not_awaited()
+        assert mocked(manager._ensure_desktop_process_locked).await_count == 1
         await manager.maintain_workspace(self.ws)
-        assert (await self.store.get("one"))["activated"]
+        assert (await self.lease("one"))["activated"]
 
     async def test_maintenance_terminal_history_never_probes_guest_or_cache(self):
         await self.reserve()
@@ -140,7 +143,7 @@ class DesktopLeaseCleanupTests(DesktopLeaseTestCase):
         manager._get_cached = lambda _: self.fail("Terminal history accessed cache")
         manager._get_runtime = lambda _: self.fail("Terminal history probed guest")
         await manager.maintain_workspace(self.ws)
-        manager._ensure_desktop_process_locked.assert_not_awaited()
+        mocked(manager._ensure_desktop_process_locked).assert_not_awaited()
 
     async def test_maintenance_other_owner_progresses_while_first_hangs(self):
         await self.reserve(lease_id="first")
@@ -162,7 +165,7 @@ class DesktopLeaseCleanupTests(DesktopLeaseTestCase):
         await asyncio.wait_for(second_closed.wait(), 1)
         blocked.set()
         await tick
-        assert (await self.store.get("second"))["state"] == "expired"
+        assert (await self.lease("second"))["state"] == "expired"
 
     async def test_scoped_expiry_does_not_clean_other_workspace(self):
         await self.reserve()

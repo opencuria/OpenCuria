@@ -10,6 +10,7 @@ from src.models import DesktopSession
 from src.services.sessions.desktop.lease_store import DesktopLeaseStore
 from src.services.sessions.desktop.process import DESKTOP_STOP_COMMAND
 from tests.desktop.lease_support import DesktopLeaseTestCase
+from tests.support.mocks import mocked
 
 
 class DesktopGuestLeaseTests(DesktopLeaseTestCase):
@@ -25,7 +26,7 @@ class DesktopGuestLeaseTests(DesktopLeaseTestCase):
             await manager.desktop_action(
                 self.ws, "hold", {**self.intent(), "lease_id": "new"}
             )
-        manager._ensure_desktop_process_locked.assert_not_awaited()
+        mocked(manager._ensure_desktop_process_locked).assert_not_awaited()
         assert await self.store.get("new") is None
 
     async def test_old_instance_stopped_proof_never_stops_replacement(self):
@@ -41,9 +42,9 @@ class DesktopGuestLeaseTests(DesktopLeaseTestCase):
         replacement = DesktopSession(self.ws, "guest")
         manager._desktop_sessions[self.ws] = replacement
         await manager.maintain_workspace(self.ws)
-        assert (await self.store.get("one"))["state"] == "expired"
+        assert (await self.lease("one"))["state"] == "expired"
         assert manager._desktop_sessions[self.ws] is replacement
-        manager._stop_desktop_process.assert_not_awaited()
+        mocked(manager._stop_desktop_process).assert_not_awaited()
 
     async def test_old_instance_unknown_status_retains_membership(self):
         await self.reserve(instance_id="old", epoch="old-epoch")
@@ -55,9 +56,9 @@ class DesktopGuestLeaseTests(DesktopLeaseTestCase):
         manager._get_runtime = lambda _: runtime
         manager._desktop_sessions[self.ws] = DesktopSession(self.ws, "guest")
         await manager.maintain_workspace(self.ws)
-        assert (await self.store.get("one"))["state"] == "closing"
-        assert (await self.store.get("one"))["activated"]
-        manager._stop_desktop_process.assert_not_awaited()
+        assert (await self.lease("one"))["state"] == "closing"
+        assert (await self.lease("one"))["activated"]
+        mocked(manager._stop_desktop_process).assert_not_awaited()
 
     async def test_stopped_guest_closes_recording_without_guest_exec(self):
         manager, runtime, intent = await self.recording_manager()
@@ -65,13 +66,17 @@ class DesktopGuestLeaseTests(DesktopLeaseTestCase):
         runtime.get_workspace_status = AsyncMock(
             return_value=SimpleNamespace(instance_id="guest", status="stopped")
         )
-        runtime.close_managed_process.side_effect = RuntimeError("no guest exec")
-        manager._is_desktop_session_live.side_effect = RuntimeError("unreachable")
+        mocked(runtime.close_managed_process).side_effect = RuntimeError(
+            "no guest exec"
+        )
+        mocked(manager._is_desktop_session_live).side_effect = RuntimeError(
+            "unreachable"
+        )
         result = await manager.desktop_action(self.ws, "release", intent)
         assert result["ok"]
         assert (await self.store.recordings("one"))[0]["state"] == "closed"
-        runtime.close_managed_process.assert_not_awaited()
-        manager._stop_desktop_process.assert_not_awaited()
+        mocked(runtime.close_managed_process).assert_not_awaited()
+        mocked(manager._stop_desktop_process).assert_not_awaited()
 
     async def test_terminal_viewer_can_advance_instance_only_at_higher_revision(self):
         await self.reserve(kind="viewer", instance_id="old")
@@ -104,13 +109,13 @@ class DesktopGuestLeaseTests(DesktopLeaseTestCase):
             )
         )
         await manager.maintain_workspace(self.ws)
-        assert (await self.store.get("one"))["state"] == "expired"
+        assert (await self.lease("one"))["state"] == "expired"
 
     async def test_recovery_without_ledger_does_not_touch_unknown_desktop(self):
         manager = self.manager()
         manager._get_runtime = lambda _: self.fail("Unknown desktop must not be killed")
         await manager.maintain_workspace(self.ws)
-        manager._stop_desktop_process.assert_not_awaited()
+        mocked(manager._stop_desktop_process).assert_not_awaited()
 
     async def test_viewer_release_confirms_stop_on_old_guest_and_restarts(self):
         manager, guest, commands = self.guest_manager()
@@ -135,7 +140,7 @@ class DesktopGuestLeaseTests(DesktopLeaseTestCase):
             await manager.desktop_action(self.ws, "hold", self.viewer(2))
         guest["kills"] = True
         await manager.maintain_workspace(self.ws)
-        assert (await self.store.get("viewer-tab"))["state"] == "expired"
+        assert (await self.lease("viewer-tab"))["state"] == "expired"
         held = await manager.desktop_action(self.ws, "hold", self.viewer(2))
         assert held["lease_state"] == "held"
 
@@ -152,7 +157,7 @@ class DesktopGuestLeaseTests(DesktopLeaseTestCase):
         await manager.desktop_action(
             self.ws, "unhold", {**intent, "activation_revision": 2}
         )
-        assert not (await self.store.get("one"))["activated"]
+        assert not (await self.lease("one"))["activated"]
         with pytest.raises(ValueError, match="Stale desktop activation"):
             await manager.desktop_action(self.ws, "hold", intent)
         with pytest.raises(ValueError, match="Stale desktop activation"):
@@ -166,7 +171,7 @@ class DesktopGuestLeaseTests(DesktopLeaseTestCase):
             await manager.desktop_action(
                 self.ws, "unhold", {**intent, "activation_revision": 2}
             )
-        assert (await self.store.get("one"))["activated"]
+        assert (await self.lease("one"))["activated"]
 
     async def test_unhold_rejects_mismatched_identity_and_workspace(self):
         manager = self.manager()
@@ -183,7 +188,7 @@ class DesktopGuestLeaseTests(DesktopLeaseTestCase):
             await manager.desktop_action(
                 uuid.uuid4(), "unhold", {**intent, "activation_revision": 2}
             )
-        assert (await self.store.get("one"))["activated"]
+        assert (await self.lease("one"))["activated"]
 
     async def test_activation_revision_survives_ledger_reopen(self):
         await self.reserve(kind="computeruse")

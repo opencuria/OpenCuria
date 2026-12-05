@@ -7,6 +7,7 @@ import pytest
 
 from src.services.sessions.desktop.lease_store import DesktopLeaseStore, InputClaim
 from tests.desktop.lease_support import DesktopLeaseTestCase
+from tests.support.mocks import mocked
 
 
 class DesktopLeaseTests(DesktopLeaseTestCase):
@@ -76,8 +77,8 @@ class DesktopLeaseTests(DesktopLeaseTestCase):
         assert result["ok"]
         assert result["lease_state"] == "released"
         assert not result["stopped"]
-        manager._stop_desktop_process.assert_not_awaited()
-        manager._ensure_desktop_process_locked.assert_not_awaited()
+        mocked(manager._stop_desktop_process).assert_not_awaited()
+        mocked(manager._ensure_desktop_process_locked).assert_not_awaited()
 
     async def test_agent_release_does_not_require_live_workspace_lookup(self):
         manager = self.manager()
@@ -93,7 +94,7 @@ class DesktopLeaseTests(DesktopLeaseTestCase):
         result = await manager.desktop_action(self.ws, "release", intent)
         assert result["ok"]
         assert result["lease_state"] == "released"
-        manager._stop_desktop_process.assert_not_awaited()
+        mocked(manager._stop_desktop_process).assert_not_awaited()
 
     async def test_mcp_release_preserves_last_desktop_stop(self):
         manager = self.manager()
@@ -101,7 +102,7 @@ class DesktopLeaseTests(DesktopLeaseTestCase):
         await manager.desktop_action(self.ws, "hold", intent)
         result = await manager.desktop_action(self.ws, "release", intent)
         assert result["ok"]
-        manager._stop_desktop_process.assert_awaited_once()
+        mocked(manager._stop_desktop_process).assert_awaited_once()
 
     async def test_epoch_and_identity_fences(self):
         await self.reserve()
@@ -135,7 +136,7 @@ class DesktopLeaseTests(DesktopLeaseTestCase):
         manager = self.manager()
         assert (await manager.desktop_action(self.ws, "binding"))["epoch"] == "epoch"
         await manager.desktop_action(self.ws, "reserve", self.intent())
-        manager._ensure_desktop_process_locked.assert_not_awaited()
+        mocked(manager._ensure_desktop_process_locked).assert_not_awaited()
 
     async def test_failed_close_keeps_protective_membership_then_retry(self):
         close = AsyncMock(side_effect=[False, True])
@@ -143,12 +144,12 @@ class DesktopLeaseTests(DesktopLeaseTestCase):
         await manager.desktop_action(self.ws, "hold", self.intent())
         result = await manager.desktop_action(self.ws, "release", self.intent())
         assert result["lease_state"] == "closing"
-        assert (await self.store.get("one"))["activated"]
+        assert (await self.lease("one"))["activated"]
         assert result["holder_count"] == 1
-        manager._stop_desktop_process.assert_not_awaited()
+        mocked(manager._stop_desktop_process).assert_not_awaited()
         await manager.maintain_workspace(self.ws)
-        assert (await self.store.get("one"))["state"] == "expired"
-        assert not (await self.store.get("one"))["activated"]
+        assert (await self.lease("one"))["state"] == "expired"
+        assert not (await self.lease("one"))["activated"]
 
     async def test_close_hook_outside_lock_and_reserve_release_race(self):
         manager = self.manager()
@@ -162,23 +163,23 @@ class DesktopLeaseTests(DesktopLeaseTestCase):
         assert result["lease_state"] == "released"
         with pytest.raises(ValueError, match="Desktop lease ended or stale epoch"):
             await manager.desktop_action(self.ws, "hold", self.intent())
-        manager._ensure_desktop_process_locked.assert_not_awaited()
+        mocked(manager._ensure_desktop_process_locked).assert_not_awaited()
 
     async def test_recovery_old_epoch_never_resumes(self):
         await self.reserve(epoch="old")
         manager = self.manager()
         await manager.maintain_workspace(self.ws)
-        assert (await self.store.get("one"))["state"] == "expired"
-        manager._ensure_desktop_process_locked.assert_not_awaited()
+        assert (await self.lease("one"))["state"] == "expired"
+        mocked(manager._ensure_desktop_process_locked).assert_not_awaited()
 
     async def test_readiness_failure_retains_cleanup_owner(self):
         manager = self.manager()
-        manager._verify_binding.side_effect = RuntimeError("bad X11")
+        mocked(manager._verify_binding).side_effect = RuntimeError("bad X11")
         with pytest.raises(RuntimeError):
             await manager.desktop_action(self.ws, "hold", self.intent())
-        assert (await self.store.get("one"))["activated"]
+        assert (await self.lease("one"))["activated"]
         await manager.desktop_action(self.ws, "release", self.intent())
-        assert (await self.store.get("one"))["state"] == "released"
+        assert (await self.lease("one"))["state"] == "released"
 
     async def test_database_file_private(self):
         await self.reserve()

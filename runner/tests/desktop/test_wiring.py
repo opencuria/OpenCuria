@@ -10,6 +10,7 @@ from src.config import RunnerSettings
 from src.models import DesktopSession, WorkspaceInfo
 from src.service import WorkspaceService
 from tests.support.interface import make_interface
+from tests.support.mocks import mocked
 
 
 class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
@@ -61,7 +62,7 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         )
         await self.desktop.desktop_action(self.ws, "reserve", self.intent())
         await self.desktop.desktop_action(self.ws, "renew", self.intent())
-        self.desktop._ensure_desktop_process_locked.assert_not_awaited()
+        mocked(self.desktop._ensure_desktop_process_locked).assert_not_awaited()
 
     async def test_distinct_viewer_tasks_release_only_their_identity(self):
         for lease in ("one", "two"):
@@ -79,10 +80,10 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
                 **self.intent(),
             }
         )
-        self.desktop._stop_desktop_process.assert_not_awaited()
+        mocked(self.desktop._stop_desktop_process).assert_not_awaited()
         assert (await self.desktop.lease_store.get("two"))["state"] == "held"
         assert "desktop:stopped" not in [
-            call.args[0] for call in self.interface._sio.emit.await_args_list
+            call.args[0] for call in mocked(self.interface._sio.emit).await_args_list
         ]
 
     async def test_stream_rpc_owner_is_forwarded_without_rewriting(self):
@@ -149,7 +150,7 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         await self.desktop.lease_store.mark_closing("two")
         self.interface._sio.connected = True
         await self.interface._desktop_lease_tick()
-        self.interface._sio.emit.assert_any_await(
+        mocked(self.interface._sio.emit).assert_any_await(
             "desktop:stopped",
             {
                 "workspace_id": str(self.ws),
@@ -170,9 +171,9 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         )
         await asyncio.gather(*self.interface._running_tasks.values())
         assert "desktop:process" not in [
-            call.args[0] for call in self.interface._sio.emit.await_args_list
+            call.args[0] for call in mocked(self.interface._sio.emit).await_args_list
         ]
-        self.desktop._ensure_desktop_process_locked.assert_not_awaited()
+        mocked(self.desktop._ensure_desktop_process_locked).assert_not_awaited()
 
     async def test_hung_recovery_is_cancelled_without_accumulating_tasks(self):
         await self.desktop.desktop_action(self.ws, "reserve", self.intent())
@@ -265,7 +266,7 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.interface.stop(), 2)
         assert cancelled.is_set()
         assert (await self.desktop.lease_store.get("one"))["state"] == "closing"
-        self.interface._sio.emit.assert_not_awaited()
+        mocked(self.interface._sio.emit).assert_not_awaited()
 
     async def test_tick_schedules_next_guest_while_first_is_unresponsive(self):
         other = uuid.uuid4()

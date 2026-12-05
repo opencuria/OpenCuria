@@ -4,16 +4,23 @@ import asyncio
 import tempfile
 import unittest
 import uuid
-from types import SimpleNamespace
+from collections.abc import Awaitable, Callable
+from typing import Any
 from unittest.mock import AsyncMock
 
 from src.models import DesktopSession, WorkspaceInfo
+from src.runtime.base import RuntimeStatus
 from src.services.credentials import CredentialManager
-from src.services.sessions.desktop.lease_store import DesktopLeaseStore, LeaseIntent
+from src.services.sessions.desktop.lease_store import (
+    DesktopLeaseStore,
+    LeaseIntent,
+    LeaseRow,
+)
 from src.services.sessions.desktop.manager import DesktopManager
 from src.services.sessions.desktop.process import DESKTOP_STOP_COMMAND
 from src.services.workspace_lifecycle import LifecycleServices, WorkspaceLifecycle
 from src.services.workspace_registry import WorkspaceRegistry
+from tests.support.runtime import FakeRuntime, runtime_with
 
 
 class DesktopLeaseTestCase(unittest.IsolatedAsyncioTestCase):
@@ -25,8 +32,8 @@ class DesktopLeaseTestCase(unittest.IsolatedAsyncioTestCase):
         self.store = DesktopLeaseStore(self.directory.name)
         self.ws = uuid.uuid4()
 
-    async def reserve(self, **kwargs):
-        values = {
+    async def reserve(self, *, ttl: float = 180, **fields: Any) -> LeaseRow:
+        values: dict[str, Any] = {
             "workspace_id": str(self.ws),
             "instance_id": "guest",
             "lease_id": "one",
@@ -34,15 +41,21 @@ class DesktopLeaseTestCase(unittest.IsolatedAsyncioTestCase):
             "owner_id": "owner",
             "epoch": "epoch",
             "revision": 1,
-            "ttl": 180,
         }
-        values.update(kwargs)
-        ttl = values.pop("ttl")
+        values.update(fields)
         return await self.store.reserve(LeaseIntent(**values), ttl)
 
-    def manager(self, close=None):
+    async def lease(self, lease_id: str = "one") -> LeaseRow:
+        """Return a lease row of the store (it must exist)."""
+        row = await self.store.get(lease_id)
+        assert row is not None
+        return row
+
+    def manager(
+        self, close: Callable[[str], Awaitable[bool]] | None = None
+    ) -> DesktopManager:
         manager = DesktopManager(
-            get_cached=lambda _: SimpleNamespace(instance_id="guest"),
+            get_cached=lambda _: WorkspaceInfo(self.ws, "guest", "running"),
             lease_store=self.store,
             epoch="epoch",
             close_owner_streams=close or AsyncMock(return_value=True),
@@ -58,7 +71,7 @@ class DesktopLeaseTestCase(unittest.IsolatedAsyncioTestCase):
         )
         return manager
 
-    def intent(self):
+    def intent(self) -> dict[str, object]:
         return {
             "lease_id": "one",
             "kind": "mcp",
@@ -67,11 +80,13 @@ class DesktopLeaseTestCase(unittest.IsolatedAsyncioTestCase):
             "revision": 1,
         }
 
-    async def recording_manager(self):
-        async def wait_forever(_):
+    async def recording_manager(
+        self,
+    ) -> tuple[DesktopManager, FakeRuntime, dict[str, object]]:
+        async def wait_forever(_: object) -> None:
             await asyncio.sleep(3600)
 
-        runtime = SimpleNamespace(
+        runtime = runtime_with(
             probe_managed_token=AsyncMock(
                 return_value={"boot_id": "boot-1", "init_starttime": "123"}
             ),
@@ -89,7 +104,11 @@ class DesktopLeaseTestCase(unittest.IsolatedAsyncioTestCase):
         await manager.desktop_action(self.ws, "hold", intent)
         return manager, runtime, intent
 
-    async def lifecycle_manager(self):
+    async def lifecycle_manager(
+        self,
+    ) -> tuple[
+        DesktopManager, FakeRuntime, WorkspaceLifecycle, WorkspaceRegistry, AsyncMock
+    ]:
 
         manager, runtime, _intent = await self.recording_manager()
         info = WorkspaceInfo(
@@ -103,7 +122,7 @@ class DesktopLeaseTestCase(unittest.IsolatedAsyncioTestCase):
         runtime.stop_workspace = AsyncMock()
         runtime.remove_workspace = AsyncMock()
         runtime.get_workspace_status = AsyncMock(
-            return_value=SimpleNamespace(instance_id="guest", status="running")
+            return_value=RuntimeStatus(instance_id="guest", status="running")
         )
         streams = AsyncMock()
         streams.confirm_workspace_ended.return_value = True
@@ -130,21 +149,28 @@ class DesktopLeaseTestCase(unittest.IsolatedAsyncioTestCase):
         await manager.desktop_action(self.ws, "hold", viewer)
         return manager, runtime, lifecycle, registry, streams
 
-    async def cancel_record_watchers(self, manager):
+    async def cancel_record_watchers(self, manager: DesktopManager) -> None:
         for task in manager._recording_waiters.values():
             task.cancel()
         await asyncio.gather(
             *manager._recording_waiters.values(), return_exceptions=True
         )
 
-    def guest_manager(self, *, stop_kills_xvnc: bool = True):
+    def guest_manager(
+        self, *, stop_kills_xvnc: bool = True
+    ) -> tuple[DesktopManager, dict[str, bool], list[list[str]]]:
         """Exercise the real stop path against a scripted guest."""
         guest = {"xvnc": True, "kills": stop_kills_xvnc}
         commands: list[list[str]] = []
 
         async def exec_command_wait(
-            instance_id, command, workdir=None, env=None, *, max_output: int
-        ):
+            instance_id: str,
+            command: list[str],
+            workdir: str | None = None,
+            env: dict[str, str] | None = None,
+            *,
+            max_output: int,
+        ) -> tuple[int, str]:
             commands.append(list(command))
             argv = " ".join(command)
             if command == ["bash", "-lc", DESKTOP_STOP_COMMAND]:
@@ -155,10 +181,10 @@ class DesktopLeaseTestCase(unittest.IsolatedAsyncioTestCase):
                 return (1, "") if guest["xvnc"] else (0, "")
             return 0, ""
 
-        runtime = SimpleNamespace(
+        runtime = runtime_with(
             exec_command_wait=exec_command_wait,
             get_workspace_status=AsyncMock(
-                return_value=SimpleNamespace(instance_id="guest", status="running")
+                return_value=RuntimeStatus(instance_id="guest", status="running")
             ),
         )
         manager = self.manager()
@@ -166,7 +192,7 @@ class DesktopLeaseTestCase(unittest.IsolatedAsyncioTestCase):
         manager._get_runtime = lambda _: runtime
         return manager, guest, commands
 
-    def viewer(self, revision: int) -> dict:
+    def viewer(self, revision: int) -> dict[str, object]:
         return {
             "lease_id": "viewer-tab",
             "kind": "viewer",
