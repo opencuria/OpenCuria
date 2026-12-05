@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
-from typing import TYPE_CHECKING
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, TypedDict
 
 import structlog
 from asgiref.sync import sync_to_async
@@ -20,7 +20,9 @@ from common.utils import generate_uuid
 from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
-    from apps.runners.models.workspaces import Workspace
+    from apps.accounts.models import User
+    from apps.runners.models.runners import Runner
+    from apps.runners.models.workspaces import Task, Workspace
     from apps.runners.services.infra.context import RunnerInfra
     from apps.runners.services.ports import CredentialResolver, RunnerRepositories
 
@@ -28,6 +30,32 @@ logger = structlog.get_logger(__name__)
 
 #: ACK timeout for blocking credential-inject calls (seconds).
 _CREDENTIAL_INJECT_TIMEOUT_SECONDS = 30
+
+
+class CredentialFilePayload(TypedDict):
+    """A credential file the runner writes into the workspace."""
+
+    target_path: str
+    content: str
+    mode: int
+
+
+class CredentialPayload(TypedDict):
+    """Resolved credential material of a runner task payload."""
+
+    env_vars: dict[str, str]
+    files: list[CredentialFilePayload]
+    ssh_keys: list[str]
+
+
+def _open_injection(task: Task, workspace: Workspace, workspace_id: str) -> bool:
+    """Tell whether an open credential task still owns the reported workspace."""
+    return (
+        task.type == TaskType.INJECT_CREDENTIALS
+        and str(task.workspace_id) == workspace_id
+        and task.status in {TaskStatus.PENDING, TaskStatus.IN_PROGRESS}
+        and workspace.current_task_id == task.id
+    )
 
 
 class CredentialSyncService:
@@ -55,7 +83,7 @@ class CredentialSyncService:
         self,
         credential_ids: list[uuid.UUID],
         *,
-        user,
+        user: User | None,
         organization_id: uuid.UUID | None,
     ) -> ResolvedCredentials:
         """Resolve credentials requested for a workspace on behalf of *user*.
@@ -76,7 +104,7 @@ class CredentialSyncService:
             list(credential_ids), org_id=organization_id, user=user
         )
 
-    def credential_resolve_call(self, workspace):
+    def credential_resolve_call(self) -> Callable[[Workspace], ResolvedCredentials]:
         """Return the sync ``resolve_workspace_credentials`` callable to use.
 
         When the facade was constructed with ``credential_resolver=...``,
@@ -100,20 +128,22 @@ class CredentialSyncService:
         return attached != resolved.material_ids
 
     @staticmethod
-    def resolved_credentials_payload(resolved) -> dict:
-        """Serialize resolved credentials for a runner task payload."""
-        return {
-            "env_vars": dict(getattr(resolved, "env_vars", None) or {}),
-            "files": [
-                {
-                    "target_path": file.target_path,
-                    "content": file.content,
-                    "mode": file.mode,
-                }
-                for file in (getattr(resolved, "files", None) or [])
+    def resolved_credentials_payload(
+        resolved: ResolvedCredentials | None,
+    ) -> CredentialPayload:
+        """Serialize resolved credentials for a runner task payload (none: empty)."""
+        if resolved is None:
+            return CredentialPayload(env_vars={}, files=[], ssh_keys=[])
+        return CredentialPayload(
+            env_vars=dict(resolved.env_vars),
+            files=[
+                CredentialFilePayload(
+                    target_path=file.target_path, content=file.content, mode=file.mode
+                )
+                for file in resolved.files
             ],
-            "ssh_keys": list(getattr(resolved, "ssh_keys", None) or []),
-        }
+            ssh_keys=list(resolved.ssh_keys),
+        )
 
     async def dispatch_credential_inject(
         self,
@@ -149,9 +179,7 @@ class CredentialSyncService:
                 return None
             workspace = fresh
             runner = workspace.runner
-            resolved = await sync_to_async(self.credential_resolve_call(workspace))(
-                workspace
-            )
+            resolved = await sync_to_async(self.credential_resolve_call())(workspace)
 
         task_id = generate_uuid()
         task = await sync_to_async(self.tasks.create)(
@@ -162,74 +190,84 @@ class CredentialSyncService:
                 workspace=workspace,
             )
         )
-        payload = {
+        payload: dict[str, object] = {
             "task_id": str(task_id),
             "workspace_id": str(workspace.id),
             **self.resolved_credentials_payload(resolved),
         }
-        try:
-            if wait:
-                await sync_to_async(self.tasks.mark_in_progress)(task)
-                response = await self.runner_transport.call_lifecycle(
-                    runner,
-                    runner_events.TASK_INJECT_CREDENTIALS,
-                    payload,
-                    ack_timeout=_CREDENTIAL_INJECT_TIMEOUT_SECONDS,
-                )
-                # An ACK is another delivery of the exact journal result. Use
-                # the common callback boundary; never complete an unbound task
-                # or infer credential state from RPC success alone.
-                identity = response.get("_operation_identity")
-                acknowledged_present = response.get("credentials_present")
-                accepted = False
-                if isinstance(identity, dict) and (
-                    response.get("ok") is False
-                    or isinstance(acknowledged_present, bool)
-                ):
-                    accepted = await sync_to_async(self.apply_operation_result)(
-                        str(runner.id),
-                        "workspace:error"
-                        if response.get("ok") is False
-                        else "workspace:credentials_injected",
-                        {
-                            "task_id": str(task.id),
-                            "workspace_id": str(workspace.id),
-                            "credentials_present": acknowledged_present,
-                            "execution_finished": True,
-                            "outcome_known": response.get("outcome_known", True)
-                            if response.get("ok") is not False
-                            else response.get("outcome_known", False),
-                            "diagnostic_code": response.get("diagnostic_code"),
-                            **identity,
-                        },
-                    )
-                if response.get("ok") is False:
-                    raise ConflictError(
-                        failure_message(
-                            {
-                                **response,
-                                "outcome_known": response.get("outcome_known", False),
-                            }
-                        )
-                    )
-                if accepted and isinstance(acknowledged_present, bool):
-                    return acknowledged_present
-                return None
+        if wait:
+            return await self._inject_and_wait(workspace, task, payload)
+        # The durable command keeps the workspace fence on transport loss.
+        # Delivery/recovery resolves the task after backend/runner restart.
+        await self.runner_transport.emit_to_runner(
+            runner, runner_events.TASK_INJECT_CREDENTIALS, payload
+        )
+        await sync_to_async(self.tasks.mark_in_progress)(task)
+        return None
 
-            await self.runner_transport.emit_to_runner(
-                runner, runner_events.TASK_INJECT_CREDENTIALS, payload
-            )
+    async def _inject_and_wait(
+        self, workspace: Workspace, task: Task, payload: dict[str, object]
+    ) -> bool | None:
+        """Deliver credentials and apply the runner's acknowledgement.
+
+        An ACK is another delivery of the exact journal result: it goes
+        through the common callback boundary; an unbound task is never
+        completed and credential state is never inferred from RPC success
+        alone. A late secret write must settle or be sealed before
+        capture/reset, so any delivery failure is reported as a conflict.
+        """
+        runner = workspace.runner
+        try:
             await sync_to_async(self.tasks.mark_in_progress)(task)
-            return None
-        except Exception as exc:
-            # The durable command keeps the workspace fence on transport loss.
-            # A late secret write must settle or be sealed before capture/reset.
-            # Delivery/recovery resolves the task after backend/runner restart.
-            if wait:
+            response = await self.runner_transport.call_lifecycle(
+                runner,
+                runner_events.TASK_INJECT_CREDENTIALS,
+                payload,
+                ack_timeout=_CREDENTIAL_INJECT_TIMEOUT_SECONDS,
+            )
+            accepted = await self._apply_inject_ack(runner, task, workspace, response)
+            if response.get("ok") is False:
                 raise ConflictError(
-                    f"Failed to apply credentials to the running workspace: {exc}"
-                ) from exc
-            raise
+                    failure_message(
+                        {
+                            **response,
+                            "outcome_known": response.get("outcome_known", False),
+                        }
+                    )
+                )
+        except Exception as exc:
+            raise ConflictError(
+                f"Failed to apply credentials to the running workspace: {exc}"
+            ) from exc
+        present = response.get("credentials_present")
+        return present if accepted and isinstance(present, bool) else None
+
+    async def _apply_inject_ack(
+        self,
+        runner: Runner,
+        task: Task,
+        workspace: Workspace,
+        response: Mapping[str, object],
+    ) -> bool:
+        """Apply an acknowledgement that names its operation; return acceptance."""
+        identity = response.get("_operation_identity")
+        failed = response.get("ok") is False
+        present = response.get("credentials_present")
+        if not isinstance(identity, dict) or not (failed or isinstance(present, bool)):
+            return False
+        return await sync_to_async(self.apply_operation_result)(
+            str(runner.id),
+            "workspace:error" if failed else "workspace:credentials_injected",
+            {
+                "task_id": str(task.id),
+                "workspace_id": str(workspace.id),
+                "credentials_present": present,
+                "execution_finished": True,
+                "outcome_known": response.get("outcome_known", not failed),
+                "diagnostic_code": response.get("diagnostic_code"),
+                **identity,
+            },
+        )
 
     async def dispatch_credential_reconcile(
         self, workspace_ids: list[uuid.UUID]
@@ -252,10 +290,15 @@ class CredentialSyncService:
         self,
         task_id: str,
         workspace_id: str,
-        credentials_present: bool,
+        *,
+        credentials_present: object,
         runner_id: str | None = None,
     ) -> None:
-        """Handle workspace:credentials_injected event from a runner."""
+        """Handle workspace:credentials_injected event from a runner.
+
+        ``credentials_present`` is the runner's raw report; only a boolean
+        settles the task.
+        """
         task = self.tasks.get_by_id(uuid.UUID(task_id))
         if task is None:
             logger.warning("credentials_injected_unknown_task", task_id=task_id)
@@ -266,21 +309,17 @@ class CredentialSyncService:
 
         workspace = task.workspace
         if (
-            task.type != TaskType.INJECT_CREDENTIALS
-            or str(task.workspace_id) != workspace_id
-            or task.status not in {TaskStatus.PENDING, TaskStatus.IN_PROGRESS}
-            or not isinstance(credentials_present, bool)
+            not isinstance(credentials_present, bool)
             or workspace is None
-            or workspace.current_task_id != task.id
+            or not _open_injection(task, workspace, workspace_id)
         ):
             return
 
-        if workspace:
-            self.workspaces.update_credentials_present(
-                workspace, present=bool(credentials_present)
-            )
-            self.pending_inject.discard((str(workspace.runner_id), str(workspace.id)))
-            self.frontend_bus.forward_workspace_status(workspace, task_id=task_id)
+        self.workspaces.update_credentials_present(
+            workspace, present=credentials_present
+        )
+        self.pending_inject.discard((str(workspace.runner_id), str(workspace.id)))
+        self.frontend_bus.forward_workspace_status(workspace, task_id=task_id)
         self.tasks.complete(task)
         logger.info(
             "workspace_credentials_injected",

@@ -501,7 +501,7 @@ class WorkspaceLifecycleService:
         )
 
         # Phase-4 port: prefer the injected credential_resolver.
-        resolve_call = self.credential_sync.credential_resolve_call(workspace)
+        resolve_call = self.credential_sync.credential_resolve_call()
         workspace_credentials = await sync_to_async(resolve_call)(workspace)
 
         await self.task_dispatch.dispatch_workspace_task(
@@ -572,9 +572,9 @@ class WorkspaceLifecycleService:
             await sync_to_async(WindowsLicenseAdmission().preflight_recreate)(workspace)
 
         try:
-            await sync_to_async(
-                self.credential_sync.credential_resolve_call(workspace)
-            )(workspace)
+            await sync_to_async(self.credential_sync.credential_resolve_call())(
+                workspace
+            )
         except Exception as exc:
             raise ConflictError(
                 "Workspace credentials cannot be resolved. Fix or detach them "

@@ -451,7 +451,7 @@ def test_callbacks_cannot_complete_unowned_or_terminal_injections(
         present = None
 
     RunnerService().credential_sync.handle_credentials_injected(
-        str(task.id), workspace_id, present, runner_id=runner_id
+        str(task.id), workspace_id, credentials_present=present, runner_id=runner_id
     )
 
     workspace.refresh_from_db()
