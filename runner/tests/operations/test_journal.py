@@ -438,6 +438,7 @@ async def test_resume_result_checkpoint_matches_terminal_envelope(
     assert event == "workspace:resumed"
     assert result["credentials_present"] is credentials_present
     proof = journal.proof("workspace", incarnation)
+    assert proof is not None
     assert proof["credentials_present"] is credentials_present
     assert proof["event"] == event
     assert proof["operation_id"] == result["operation_id"]

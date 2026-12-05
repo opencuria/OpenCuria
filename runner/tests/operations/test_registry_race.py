@@ -2,7 +2,6 @@
 
 import asyncio
 import uuid
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -10,6 +9,7 @@ import structlog.testing
 from typing_extensions import override
 
 from src.config import RunnerSettings
+from src.interfaces.websocket.interface import WebSocketInterface
 from src.models import (
     QemuResources,
     WorkspaceCreation,
@@ -17,6 +17,8 @@ from src.models import (
     WorkspaceInfo,
     WorkspaceSetup,
 )
+from src.operations.commands import LifecycleCommands
+from src.operations.evidence import WorkspaceEvidence
 from src.runtime.base import (
     RuntimeInventory,
     RuntimeStatus,
@@ -27,7 +29,7 @@ from src.runtime.base import (
 from src.runtime.diagnostics import OperationRejectedError
 from src.service import WorkspaceService
 from tests.support.interface import make_interface
-from tests.support.runtime import FakeRuntime
+from tests.support.runtime import FakeRuntime, add_capabilities, runtime_with
 
 
 class BarrierRuntime(FakeRuntime):
@@ -127,6 +129,13 @@ class BarrierRuntime(FakeRuntime):
         assert self.state == "running"
         self.scrubs.append(instance_id)
         return 0, ""
+
+
+def _evidence(interface: WebSocketInterface) -> WorkspaceEvidence:
+    """Return the evidence the interface's lifecycle commands record."""
+    commands = interface._operations.commands
+    assert isinstance(commands, LifecycleCommands)
+    return commands._evidence
 
 
 def setup(tmp_path):
@@ -240,9 +249,7 @@ async def test_same_instance_merge_preserves_credentials_different_instance_does
     ws_id, runtime, service, interface = setup(tmp_path)
     canonical = service.registry.get_cached(ws_id)
     canonical.credentials_present = False
-    await interface._operations.commands._evidence.checkpoint(
-        ws_id, "scrubbed", credentials_present=False
-    )
+    await _evidence(interface).checkpoint(ws_id, "scrubbed", credentials_present=False)
     await service.registry.sync_from_runtime()
     assert service.registry.get_cached(ws_id) is canonical
     assert canonical.credentials_present is False
@@ -250,7 +257,7 @@ async def test_same_instance_merge_preserves_credentials_different_instance_does
     await service.registry.sync_from_runtime()
     assert service.registry.get_cached(ws_id) is not canonical
     assert service.registry.get_cached(ws_id).credentials_present is None
-    assert not await interface._operations.commands._evidence.scrub_proof(ws_id)
+    assert not await _evidence(interface).scrub_proof(ws_id)
     with pytest.raises(RuntimeError, match="no exact scrub proof"):
         await service.lifecycle.stop_workspace(ws_id)
     interface._operations.journal.close()
@@ -362,15 +369,17 @@ async def test_duplicate_create_preserves_existing_physical_registry_identity(
     runtime.create_workspace = AsyncMock()
     runtime.create_workspace_from_image_instance = AsyncMock()
     try:
+        create = (
+            service.lifecycle.create_workspace(
+                ws_id, WorkspaceCreation(base_image_path="/managed/base.qcow2")
+            )
+            if creation == "base"
+            else service.images.create_workspace_from_image_instance(
+                "base", ws_id, WorkspaceSetup()
+            )
+        )
         with pytest.raises(OperationRejectedError, match="already exists"):
-            if creation == "base":
-                await service.lifecycle.create_workspace(
-                    ws_id, WorkspaceCreation(base_image_path="/managed/base.qcow2")
-                )
-            else:
-                await service.images.create_workspace_from_image_instance(
-                    "base", ws_id, WorkspaceSetup()
-                )
+            await create
         assert service.registry.get_cached(ws_id) is canonical
         assert canonical.instance_id == runtime.instance_id
         assert canonical.credentials_present is False
@@ -389,7 +398,7 @@ async def test_credential_replacement_updates_presence_and_invalidates_old_proof
     canonical = service.registry.get_cached(ws_id)
     canonical.status = "running"
     canonical.credentials_present = False
-    await interface._operations.commands._evidence.checkpoint(
+    await _evidence(interface).checkpoint(
         ws_id, "workspace:created", credentials_present=False
     )
     incarnation = (await runtime.workspace_incarnation(str(ws_id)))[0]
@@ -416,6 +425,7 @@ async def test_credential_replacement_updates_presence_and_invalidates_old_proof
             )
             assert canonical.credentials_present is True
             proof = interface._operations.journal.proof(str(ws_id), incarnation)
+            assert proof is not None
             assert proof["credentials_present"] is True
             assert proof["event"] == "workspace:credentials_injected"
     finally:
@@ -430,7 +440,7 @@ async def test_partial_scrub_revokes_running_proof_before_any_credential_write(
     canonical = service.registry.get_cached(ws_id)
     canonical.status = "running"
     canonical.credentials_present = True
-    await interface._operations.commands._evidence.checkpoint(
+    await _evidence(interface).checkpoint(
         ws_id, "workspace:created", credentials_present=True
     )
     incarnation = (await runtime.workspace_incarnation(str(ws_id)))[0]
@@ -456,24 +466,27 @@ async def test_missing_workspace_removal_requires_complete_physical_absence(
 ):
     ws_id, runtime, service, interface = setup(tmp_path)
     service.registry._cache.clear()
-    runtime.workspace_removed = AsyncMock(
+    removal = AsyncMock(
         side_effect=removed if isinstance(removed, Exception) else None,
         return_value=removed,
     )
+    add_capabilities(runtime, workspace_removed=removal)
     runtime.remove_workspace = AsyncMock()
-    service.lifecycle._confirm_workspace_ended = AsyncMock()
+    confirm = AsyncMock()
+    service.lifecycle._confirm_workspace_ended = confirm
     try:
         if removed is True:
             await service.lifecycle.remove_workspace(ws_id)
-            evidence = service.lifecycle._confirm_workspace_ended.await_args.args[0]
+            assert confirm.await_args is not None
+            evidence = confirm.await_args.args[0]
             assert evidence.instance_id == str(ws_id)
             assert not service.registry.workspace_exists(ws_id)
         else:
             with pytest.raises((OSError, RuntimeError)):
                 await service.lifecycle.remove_workspace(ws_id)
-            service.lifecycle._confirm_workspace_ended.assert_not_awaited()
+            confirm.assert_not_awaited()
         runtime.remove_workspace.assert_not_awaited()
-        runtime.workspace_removed.assert_awaited_once_with(str(ws_id))
+        removal.assert_awaited_once_with(str(ws_id))
     finally:
         interface._operations.journal.close()
 
@@ -530,6 +543,7 @@ async def test_stale_running_observation_cannot_revoke_new_stop_checkpoint(
         release.set()
         await pending
         proof = interface._operations.journal.proof(str(ws_id), stopped_incarnation)
+        assert proof is not None
         assert proof["state"] == "stopped"
         assert proof["credentials_present"] is False
     finally:
@@ -596,7 +610,7 @@ async def test_sync_skips_image_guests_quietly_and_warns_on_foreign_ids():
         RuntimeWorkspaceInfo("not-a-workspace", "x", "running"),
     ]
     registry = WorkspaceRegistry(
-        runtime=SimpleNamespace(list_workspaces=AsyncMock(return_value=listed))
+        runtime=runtime_with(list_workspaces=AsyncMock(return_value=listed))
     )
 
     with structlog.testing.capture_logs() as logs:

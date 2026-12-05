@@ -20,6 +20,7 @@ from src.runtime.diagnostics import (
 from src.service import WorkspaceService
 from src.services.operation_journal import Journal
 from tests.support.interface import make_interface
+from tests.support.runtime import runtime_with
 
 INCARNATION = {"runtime": "qemu", "resource_id": "guest"}
 SECRET_PATH = "/var/lib/opencuria/secret-token"
@@ -35,7 +36,7 @@ def isolated_helper_observation(monkeypatch):
 def stopped(tmp_path):
     """A stopped, scrubbed guest behind the production command graph."""
     ws = uuid.uuid4()
-    runtime = SimpleNamespace(
+    runtime = runtime_with(
         validate_reconfigure=AsyncMock(),
         reconfigure_workspace=AsyncMock(),
         start_workspace=AsyncMock(),
@@ -181,7 +182,7 @@ async def test_rejected_create_leaves_no_reservation_or_allocation_lineage(
 ):
     ws = uuid.uuid4()
     refusal = OperationRejectedError(IMAGE_UNAVAILABLE, f"missing {SECRET_PATH}")
-    runtime = SimpleNamespace(
+    runtime = runtime_with(
         create_workspace=AsyncMock(side_effect=refusal),
         create_workspace_from_image_instance=AsyncMock(side_effect=refusal),
     )
@@ -267,13 +268,9 @@ def test_failure_code_classifies_without_messages():
     assert failure_code(OperationError("build_script_failed", "exit 1")) == (
         "build_script_failed"
     )
-    try:
-        try:
-            raise OSError(errno.ENOSPC, "No space left on device")
-        except OSError as exc:
-            raise RuntimeError("Image conversion failed") from exc
-    except RuntimeError as wrapped:
-        assert failure_code(wrapped) == "insufficient_storage"
+    wrapped = RuntimeError("Image conversion failed")
+    wrapped.__cause__ = OSError(errno.ENOSPC, "No space left on device")
+    assert failure_code(wrapped) == "insufficient_storage"
     assert failure_code(asyncio.TimeoutError()) == "handler_failed"
     with pytest.raises(ValueError, match="Unknown diagnostic code"):
         OperationRejectedError("not_a_code", "refused")

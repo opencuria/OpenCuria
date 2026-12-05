@@ -115,6 +115,11 @@ def runtime_with(**capabilities: object) -> FakeRuntime:
     exactly the capabilities a test names (usually ``AsyncMock`` methods).
     """
     runtime = FakeRuntime()
+    add_capabilities(runtime, **capabilities)
+    return runtime
+
+
+def add_capabilities(runtime: RuntimeBackend, **capabilities: object) -> None:
+    """Give *runtime* the named capability attributes (see :func:`runtime_with`)."""
     for name, value in capabilities.items():
         setattr(runtime, name, value)
-    return runtime
