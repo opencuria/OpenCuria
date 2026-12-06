@@ -33,30 +33,38 @@ export interface DeletionLookup {
   revalidate: () => Promise<void>;
 }
 
+/**
+ * The current lookup's number: closing the page or looking up for another
+ * client, role or target counts it up, so older results are dropped.
+ */
+type LookupRun = React.RefObject<number>;
+
 /** The forced deletion's preview of a target (admins only). */
-function usePreview(target: DeletionTarget, mounted: React.RefObject<boolean>) {
+function usePreview(target: DeletionTarget, run: LookupRun) {
   const { client, isAdmin } = useSettings();
   const [graph, setGraph] = useState<DeletionGraph | null>(null);
   const [approved, setApproved] = useState(false);
   /** Loads the preview; returns why it failed. */
   const preview = useCallback(async (): Promise<string | null> => {
     if (!isAdmin) return null;
+    const started = run.current;
     try {
       const next = await client.deletions.preview(target);
-      if (mounted.current) setGraph(next);
+      if (run.current === started) setGraph(next);
       return null;
     } catch (cause) {
-      if (mounted.current) setGraph(null);
+      if (run.current === started) setGraph(null);
       return errorMessage(cause, "Could not preview this deletion.");
     }
-  }, [client, isAdmin, target, mounted]);
+  }, [client, isAdmin, target, run]);
   return { graph, approved, setApproved, preview };
 }
 
 /**
  * Looks up the pending request and (for admins) the forced deletion's
- * preview of a target once; results that arrive after the page closed are
- * dropped.
+ * preview of a target, again whenever the client, the role or the target
+ * changes (loading, nothing approved, like `load`); results of an older
+ * lookup or of a closed page are dropped.
  */
 export function useDeletionLookup(
   targetType: DeletionTarget["target_type"],
@@ -65,7 +73,7 @@ export function useDeletionLookup(
   setRequest: (request: DeletionRequest | null) => void;
   setError: (error: string | null) => void;
 } {
-  const { client } = useSettings();
+  const { client, isAdmin } = useSettings();
   const target = useMemo<DeletionTarget>(
     () => ({ target_type: targetType, target_id: targetId }),
     [targetType, targetId],
@@ -74,36 +82,48 @@ export function useDeletionLookup(
   const [known, setKnown] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const mounted = useRef(true);
-  const { graph, approved, setApproved, preview } = usePreview(target, mounted);
+  const run = useRef(0);
+  const { graph, approved, setApproved, preview } = usePreview(target, run);
 
-  const lookUpRequest = useCallback(
-    () =>
-      client.deletions.list().then(
-        (requests) => {
-          if (!mounted.current) return null;
-          setRequest(activeDeletionRequest(requests, target));
-          setKnown(true);
-          return null;
-        },
-        (cause: unknown) =>
-          errorMessage(cause, "Could not load deletion requests."),
-      ),
-    [client, target],
-  );
+  // Another client, role or target: the lookup starts over (adjusted while
+  // rendering, so the page never shows the old target's result as loaded).
+  const [lookedUp, setLookedUp] = useState({ client, isAdmin, target });
+  if (
+    lookedUp.client !== client ||
+    lookedUp.isAdmin !== isAdmin ||
+    lookedUp.target !== target
+  ) {
+    setLookedUp({ client, isAdmin, target });
+    setLoading(true);
+    setApproved(false);
+  }
+
+  const lookUpRequest = useCallback(() => {
+    const started = run.current;
+    return client.deletions.list().then(
+      (requests) => {
+        if (run.current !== started) return null;
+        setRequest(activeDeletionRequest(requests, target));
+        setKnown(true);
+        return null;
+      },
+      (cause: unknown) =>
+        errorMessage(cause, "Could not load deletion requests."),
+    );
+  }, [client, target]);
 
   const fetchAll = useCallback(async () => {
+    const started = run.current;
     const problems = await Promise.all([lookUpRequest(), preview()]);
-    if (!mounted.current) return;
+    if (run.current !== started) return;
     setError(problems[0] ?? problems[1]);
     setLoading(false);
   }, [lookUpRequest, preview]);
 
   useEffect(() => {
-    mounted.current = true;
     void fetchAll();
     return () => {
-      mounted.current = false;
+      run.current += 1;
     };
   }, [fetchAll]);
 
@@ -114,8 +134,9 @@ export function useDeletionLookup(
   }, [fetchAll, setApproved]);
   const revalidate = useCallback(async () => {
     setApproved(false);
+    const started = run.current;
     const problem = await preview();
-    if (problem && mounted.current) setError(problem);
+    if (problem && run.current === started) setError(problem);
   }, [preview, setApproved]);
 
   return {
