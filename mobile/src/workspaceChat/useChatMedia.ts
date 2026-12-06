@@ -37,14 +37,7 @@ export function useChatMedia({
   activeSessionRef.current = activeSessionId;
 
   const media = useMemo(
-    () =>
-      client && workspaceId
-        ? new MediaCache(
-            client,
-            workspaceId,
-            `${client.api.baseUrl}:${organizationId ?? ""}`,
-          )
-        : null,
+    () => (client && workspaceId ? new MediaCache(client, workspaceId) : null),
     [client, workspaceId, organizationId],
   );
   useEffect(() => {

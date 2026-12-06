@@ -27,10 +27,8 @@ export const __setUpload = (handler: UploadHandler): void => {
   upload = handler;
 };
 
-export enum UploadType {
-  BINARY_CONTENT = 0,
-  MULTIPART = 1,
-}
+export const UploadType = { BINARY_CONTENT: 0, MULTIPART: 1 } as const;
+export type UploadType = (typeof UploadType)[keyof typeof UploadType];
 export interface UploadOptions {
   httpMethod?: "POST" | "PUT" | "PATCH";
   uploadType?: UploadType;
@@ -164,15 +162,19 @@ export class File {
   write(data: string, options?: { encoding?: string }): void {
     files.set(this.uri, { data, encoding: options?.encoding ?? "utf8" });
   }
-  async base64(): Promise<string> {
+  base64(): Promise<string> {
     const item = files.get(this.uri);
-    if (!item) throw new Error("missing file");
-    return item.encoding === "base64" ? item.data : btoa(item.data);
+    if (!item) return Promise.reject(new Error("missing file"));
+    return Promise.resolve(
+      item.encoding === "base64" ? item.data : btoa(item.data),
+    );
   }
-  async text(): Promise<string> {
+  text(): Promise<string> {
     const item = files.get(this.uri);
-    if (!item) throw new Error("missing file");
-    return item.encoding === "base64" ? atob(item.data) : item.data;
+    if (!item) return Promise.reject(new Error("missing file"));
+    return Promise.resolve(
+      item.encoding === "base64" ? atob(item.data) : item.data,
+    );
   }
   delete(): void {
     files.delete(this.uri);

@@ -1,3 +1,4 @@
+import { randomUUID } from "expo-crypto";
 import { Directory, File, Paths } from "expo-file-system";
 import {
   classifyWorkspaceFile,
@@ -88,6 +89,11 @@ interface TransferWaiter {
   reject: (error: Error) => void;
 }
 
+/** The part of the client the media cache uses. */
+interface MediaFilesClient {
+  files: Pick<OpenCuriaClient["files"], "link" | "forget">;
+}
+
 /**
  * Workspace files for one workspace and server/account scope. Images and
  * opened documents download over signed links into an app-private, random
@@ -116,9 +122,8 @@ export class MediaCache {
   private readonly maxBytes: number;
 
   constructor(
-    private readonly client: Pick<OpenCuriaClient, "files">,
+    private readonly client: MediaFilesClient,
     private readonly workspaceId: string,
-    scopeKey: string,
     limits: MediaCacheLimits = {},
   ) {
     this.lruBytes = limits.lruBytes ?? MEDIA_CACHE_MAX_BYTES;
@@ -126,12 +131,11 @@ export class MediaCache {
       this.lruBytes,
       limits.maxBytes ?? MEDIA_CACHE_HARD_MAX_BYTES,
     );
-    // The context is deliberately random: workspace, server, organization, and
-    // account identifiers never appear in cache paths or filenames.
-    // scopeKey signals ownership to callers; only this instance lifetime is
-    // represented on disk, so a stale scope can never reopen prior cache data.
-    void scopeKey;
-    this.directory = new Directory(Paths.cache, ROOT_NAME, randomId());
+    // The directory is deliberately random: workspace, server, organization
+    // and account identifiers never appear in cache paths or filenames. Only
+    // this instance's lifetime is represented on disk, so a cache made for an
+    // earlier scope can never reopen its data.
+    this.directory = new Directory(Paths.cache, ROOT_NAME, randomUUID());
   }
 
   /** Size, kind and signed URLs of a workspace file, without its bytes. */
@@ -263,12 +267,7 @@ export class MediaCache {
     this.cache.clear();
     this.openDocument = null;
     const active = [...this.activeTransfers];
-    this.clearing = (async () => {
-      await Promise.allSettled(active);
-      for (const uri of [...this.temporaryFiles]) this.deleteTemporary(uri);
-      this.temporaryFiles.clear();
-      if (this.directory.exists) this.directory.delete();
-    })();
+    this.clearing = this.deleteFilesAfter(active);
     try {
       await this.clearing;
     } finally {
@@ -293,12 +292,17 @@ export class MediaCache {
     const active = [...this.activeTransfers];
     this.disposal = (async () => {
       if (this.clearing) await this.clearing;
-      await Promise.allSettled(active);
-      for (const uri of [...this.temporaryFiles]) this.deleteTemporary(uri);
-      this.temporaryFiles.clear();
-      if (this.directory.exists) this.directory.delete();
+      await this.deleteFilesAfter(active);
     })();
     return this.disposal;
+  }
+
+  /** Once `active` transfers settled, delete every temporary file and the directory. */
+  private async deleteFilesAfter(active: Promise<void>[]): Promise<void> {
+    await Promise.allSettled(active);
+    for (const uri of [...this.temporaryFiles]) this.deleteTemporary(uri);
+    this.temporaryFiles.clear();
+    if (this.directory.exists) this.directory.delete();
   }
 
   private async link(safePath: string): Promise<WorkspaceFileLink> {
@@ -392,7 +396,7 @@ export class MediaCache {
       safeExtension(link.name) ||
       safeExtension(path) ||
       extensionForMime(mimeType);
-    const name = `${randomId()}.${extension}`;
+    const name = `${randomUUID()}.${extension}`;
     const target = new File(this.directory, name);
     const part = new File(this.directory, `${name}.part`);
     this.temporaryFiles.add(part.uri);
@@ -459,11 +463,9 @@ export class MediaCache {
 
   private pumpWaiters(): void {
     if (this.disposed || this.clearing) return;
-    while (
-      this.activeCount < MAX_CONCURRENT_TRANSFERS &&
-      this.waiters.length > 0
-    ) {
-      const waiter = this.waiters.shift()!;
+    while (this.activeCount < MAX_CONCURRENT_TRANSFERS) {
+      const waiter = this.waiters.shift();
+      if (!waiter) return;
       if (waiter.generation !== this.generation) {
         waiter.reject(
           new NativeMediaError("Media cache scope changed.", "scope_changed"),
@@ -619,19 +621,21 @@ function assertTransferable(link: WorkspaceFileLink): void {
 /** Keep the code of client and media errors; cancelled downloads are retryable. */
 function toMediaError(error: unknown, fallback: string): NativeMediaError {
   if (error instanceof NativeMediaError) return error;
-  const code =
-    typeof error === "object" &&
-    error !== null &&
-    typeof (error as { code?: unknown }).code === "string"
-      ? (error as { code: string }).code
-      : "download_failed";
+  const code: unknown =
+    typeof error === "object" && error !== null
+      ? Reflect.get(error, "code")
+      : undefined;
   const message =
     error instanceof Error && error.message ? error.message : fallback;
-  return new NativeMediaError(message, code);
+  return new NativeMediaError(
+    message,
+    typeof code === "string" ? code : "download_failed",
+  );
 }
 
 function safeMime(value?: string): string | null {
-  const mime = (value ?? "").split(";", 1)[0]!.trim().toLowerCase();
+  const [type = ""] = (value ?? "").split(";", 1);
+  const mime = type.trim().toLowerCase();
   return /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/.test(mime)
     ? mime
     : null;
@@ -660,14 +664,4 @@ function safeFilename(filename: string): string {
   return sanitized && sanitized !== "." && sanitized !== ".."
     ? sanitized
     : "download";
-}
-
-function randomId(): string {
-  try {
-    const uuid = globalThis.crypto?.randomUUID?.();
-    if (uuid) return uuid;
-  } catch {
-    // Use a non-identifying random fallback on runtimes without randomUUID.
-  }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 }

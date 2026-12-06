@@ -1,4 +1,2 @@
-export const getDocumentAsync = async (): Promise<unknown> => ({
-  canceled: true,
-  assets: null,
-});
+export const getDocumentAsync = (): Promise<unknown> =>
+  Promise.resolve({ canceled: true, assets: null });

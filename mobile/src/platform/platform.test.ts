@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, assert, describe, expect, it, vi } from "vitest";
 import {
   File,
   UploadType,
@@ -16,7 +16,7 @@ import {
   MEBIBYTE,
   type WorkspaceFileLink,
 } from "@opencuria/chat-core/workspaceFiles";
-import { NativeSessionStorage } from "./storage";
+import { NativeSessionStorage, type NativeAuthSession } from "./storage";
 import { MediaCache, NativeMediaError } from "./media";
 import { clearPickedPhotoCache, pickPhoto, uploadAttachments } from "./pickers";
 
@@ -30,7 +30,7 @@ function fileLink(
   const kind = classifyWorkspaceFile(path);
   return {
     path,
-    name: path.split("/").pop()!,
+    name: path.slice(path.lastIndexOf("/") + 1),
     type: "file",
     size,
     modifiedAt: 1,
@@ -47,11 +47,11 @@ function fileLink(
 /** A client whose links have `size` bytes; downloads serve `body`. */
 function filesClient(size: number, body = "x".repeat(size)) {
   __setDownload(() => body);
-  const link = vi.fn(async (_workspace: string, path: string) =>
-    fileLink(path, size),
+  const link = vi.fn((_workspace: string, path: string) =>
+    Promise.resolve(fileLink(path, size)),
   );
   const forget = vi.fn();
-  return { client: { files: { link, forget } } as never, link, forget };
+  return { client: { files: { link, forget } }, link, forget };
 }
 
 afterEach(() => {
@@ -75,7 +75,7 @@ describe("workspace path validation", () => {
     "/workspace/a\u0000.png",
   ])("rejects unsafe path %s", async (path) => {
     const { client, link } = filesClient(3);
-    const media = new MediaCache(client, "workspace-secret", "scope-secret");
+    const media = new MediaCache(client, "workspace-secret");
     await expect(media.resolvePinned(path)).rejects.toBeInstanceOf(
       NativeMediaError,
     );
@@ -85,7 +85,7 @@ describe("workspace path validation", () => {
 
   it("requests file paths literally, without decoding them again", async () => {
     const { client, link } = filesClient(3);
-    const media = new MediaCache(client, "workspace-secret", "scope-secret");
+    const media = new MediaCache(client, "workspace-secret");
     for (const path of [
       "/workspace/shots/my shot.png",
       "/workspace/shots/100% #1?.png",
@@ -101,7 +101,7 @@ describe("workspace path validation", () => {
 describe("MediaCache", () => {
   it("downloads images into a .part file, moves them into place, coalesces paths and disposes them", async () => {
     const { client, link } = filesClient(3, "img");
-    const media = new MediaCache(client, "workspace-secret", "scope-secret");
+    const media = new MediaCache(client, "workspace-secret");
     const [first, second] = await Promise.all([
       media.resolvePinned("/workspace/image.png"),
       media.resolvePinned("/workspace/image.png"),
@@ -114,7 +114,9 @@ describe("MediaCache", () => {
       "/workspace/image.png",
     );
     expect(__downloads).toHaveLength(1);
-    const [url, destination, options] = __downloads[0]!;
+    const [download] = __downloads;
+    assert.exists(download);
+    const [url, destination, options] = download;
     expect(url).toBe("https://curia.test/content/workspace/image.png");
     expect(destination).toBe(`${first.uri}.part`);
     expect(options).toMatchObject({ idempotent: true });
@@ -126,7 +128,7 @@ describe("MediaCache", () => {
 
   it("deletes partial and incomplete downloads and signs the link again", async () => {
     const { client, forget } = filesClient(3);
-    const media = new MediaCache(client, "workspace", "scope");
+    const media = new MediaCache(client, "workspace");
     // Android streams into the destination and leaves what arrived.
     __setDownload((_url, destination) => {
       __files.set(destination, { data: "im", encoding: "utf8" });
@@ -147,7 +149,7 @@ describe("MediaCache", () => {
 
   it("pins Git blob links by object id and file links like their path", async () => {
     const { client, link } = filesClient(3, "img");
-    const media = new MediaCache(client, "workspace", "scope");
+    const media = new MediaCache(client, "workspace");
     const blob = (objectId: string) =>
       fileLink("/workspace/repo/logo.png", 3, {
         modifiedAt: 0,
@@ -178,7 +180,7 @@ describe("MediaCache", () => {
 
   it("refuses links to non-images, unsafe paths and oversized files", async () => {
     const { client } = filesClient(3);
-    const media = new MediaCache(client, "workspace", "scope");
+    const media = new MediaCache(client, "workspace");
     await expect(
       media.pinLink(fileLink("/workspace/repo/notes.txt", 3)),
     ).rejects.toMatchObject({ code: "unsupported_preview" });
@@ -198,7 +200,7 @@ describe("MediaCache", () => {
 
   it("keeps all visible media beyond the LRU budget and trims it once released", async () => {
     const { client } = filesClient(17 * MEBIBYTE);
-    const media = new MediaCache(client, "workspace", "scope");
+    const media = new MediaCache(client, "workspace");
     const first = await media.resolvePinned("/workspace/first.png");
     const second = await media.resolvePinned("/workspace/second.png");
     await tick();
@@ -216,22 +218,20 @@ describe("MediaCache", () => {
 
   it("refuses new media above the hard cap with a retryable error before downloading", async () => {
     const { client } = filesClient(4);
-    const media = new MediaCache(client, "workspace", "scope", {
+    const media = new MediaCache(client, "workspace", {
       lruBytes: 4,
       maxBytes: 8,
     });
     const first = await media.resolvePinned("/workspace/a.png");
     await media.resolvePinned("/workspace/b.png");
-    const refused = await media
-      .resolvePinned("/workspace/c.png")
-      .catch((error: NativeMediaError) => error);
-    expect(refused).toMatchObject({ code: "cache_full", retryable: true });
+    await expect(media.resolvePinned("/workspace/c.png")).rejects.toMatchObject(
+      { code: "cache_full", retryable: true },
+    );
     expect(__downloads).toHaveLength(2);
     first.release();
     await tick();
-    await expect(
-      media.resolvePinned("/workspace/c.png"),
-    ).resolves.toMatchObject({ uri: expect.any(String) });
+    const admitted = await media.resolvePinned("/workspace/c.png");
+    expect(typeof admitted.uri).toBe("string");
     await media.dispose();
   });
 
@@ -240,7 +240,7 @@ describe("MediaCache", () => {
     link.mockImplementation((_workspace: string, path: string) =>
       Promise.resolve(fileLink(path, 3, { mimeType: "application/pdf" })),
     );
-    const media = new MediaCache(client, "workspace", "scope", {
+    const media = new MediaCache(client, "workspace", {
       lruBytes: 2,
       maxBytes: 64,
     });
@@ -249,9 +249,9 @@ describe("MediaCache", () => {
       name: "report.pdf",
       mimeType: "application/pdf",
     });
-    expect(__downloads[0]![0]).toBe(
+    expect(__downloads.map(([url]) => url)).toEqual([
       "https://curia.test/content/workspace/docs/report.pdf",
-    );
+    ]);
     await tick();
     expect(new File(report.uri).exists).toBe(true);
     // Sharing the open document reuses its download.
@@ -270,11 +270,13 @@ describe("MediaCache", () => {
 
 describe("native picker upload adapter", () => {
   function uploadClient(path = "/workspace/.opencuria/user-uploaded/x") {
-    const createUpload = vi.fn(async () => ({
-      uploadUrl: "https://curia.test/api/v1/files/upload/token",
-      expiresAt: 4_000_000_000,
-      maxBytes: FILE_TRANSFER_MAX_BYTES,
-    }));
+    const createUpload = vi.fn(() =>
+      Promise.resolve({
+        uploadUrl: "https://curia.test/api/v1/files/upload/token",
+        expiresAt: 4_000_000_000,
+        maxBytes: FILE_TRANSFER_MAX_BYTES,
+      }),
+    );
     const forget = vi.fn();
     __setUpload(() => ({
       status: 201,
@@ -282,7 +284,7 @@ describe("native picker upload adapter", () => {
       headers: {},
     }));
     return {
-      client: { files: { createUpload, forget } } as never,
+      client: { files: { createUpload, forget } },
       createUpload,
       forget,
     };
@@ -312,7 +314,9 @@ describe("native picker upload adapter", () => {
       size: 3,
       kind: "image",
     });
-    const convertedUri = heic[0]!.uri;
+    const [converted] = heic;
+    assert.exists(converted);
+    const convertedUri = converted.uri;
     expect(new File(convertedUri).exists).toBe(true);
     clearPickedPhotoCache();
     expect(new File(convertedUri).exists).toBe(false);
@@ -379,16 +383,12 @@ describe("native picker upload adapter", () => {
     small.write("small");
     const large = new File("file:///cache/large.bin");
     large.create();
-    const sizeOf = Object.getOwnPropertyDescriptor(
-      File.prototype,
-      "size",
-    )!.get!;
     vi.spyOn(File.prototype, "size", "get").mockImplementation(function (
       this: File,
     ) {
       return this.uri === large.uri
         ? FILE_TRANSFER_MAX_BYTES + 1
-        : sizeOf.call(this);
+        : (__files.get(this.uri)?.data.length ?? 0);
     });
     const { client, createUpload } = uploadClient();
     await expect(
@@ -437,25 +437,35 @@ describe("native picker upload adapter", () => {
   });
 });
 
+/** A secure store double backed by a map. */
+function memoryStore() {
+  const values = new Map<string, string>();
+  return {
+    getItemAsync: vi.fn((key: string) =>
+      Promise.resolve(values.get(key) ?? null),
+    ),
+    setItemAsync: vi.fn((key: string, value: string) => {
+      values.set(key, value);
+      return Promise.resolve();
+    }),
+    deleteItemAsync: vi.fn((key: string) => {
+      values.delete(key);
+      return Promise.resolve();
+    }),
+  };
+}
+
 describe("NativeSessionStorage", () => {
+  const session = {
+    accessToken: "access",
+    refreshToken: "refresh",
+    serverUrl: "https://server",
+    organizationId: "org",
+  };
+
   it("round-trips one secure session record and clears older queued saves on logout", async () => {
-    const values = new Map<string, string>();
-    const store = {
-      getItemAsync: vi.fn(async (key: string) => values.get(key) ?? null),
-      setItemAsync: vi.fn(async (key: string, value: string) => {
-        values.set(key, value);
-      }),
-      deleteItemAsync: vi.fn(async (key: string) => {
-        values.delete(key);
-      }),
-    };
+    const store = memoryStore();
     const storage = new NativeSessionStorage(store);
-    const session = {
-      accessToken: "access",
-      refreshToken: "refresh",
-      serverUrl: "https://server",
-      organizationId: "org",
-    };
     await storage.save(session);
     expect(await storage.load()).toEqual(session);
     const oldSave = storage.save({ ...session, accessToken: "stale" });
@@ -466,26 +476,33 @@ describe("NativeSessionStorage", () => {
   });
 
   it("keeps the account id for offline apps and loads sessions saved without it", async () => {
-    const values = new Map<string, string>();
-    const storage = new NativeSessionStorage({
-      getItemAsync: async (key: string) => values.get(key) ?? null,
-      setItemAsync: async (key: string, value: string) => {
-        values.set(key, value);
-      },
-      deleteItemAsync: async () => undefined,
-    });
-    const session = {
-      accessToken: "access",
-      refreshToken: "refresh",
-      serverUrl: "https://server",
-      organizationId: "org",
-    };
+    const storage = new NativeSessionStorage(memoryStore());
     await storage.save({ ...session, userId: 7 });
     expect(await storage.load()).toEqual({ ...session, userId: 7 });
     await storage.save(session);
     expect(await storage.load()).toEqual(session);
-    await expect(
-      storage.save({ ...session, userId: "7" as unknown as number }),
-    ).rejects.toThrow("Invalid native auth session");
+    const fromUntypedCaller: NativeAuthSession = { ...session };
+    Reflect.set(fromUntypedCaller, "userId", "7");
+    await expect(storage.save(fromUntypedCaller)).rejects.toThrow(
+      "Invalid native auth session",
+    );
+  });
+
+  it("refuses empty tokens and loads stored records without their invalid account id", async () => {
+    const store = memoryStore();
+    const storage = new NativeSessionStorage(store);
+    await expect(storage.save({ ...session, accessToken: "" })).rejects.toThrow(
+      "Invalid native auth session",
+    );
+    await store.setItemAsync(
+      "opencuria.auth-session.v1",
+      JSON.stringify({ ...session, userId: "7", extra: true }),
+    );
+    expect(await storage.load()).toEqual(session);
+    await store.setItemAsync(
+      "opencuria.auth-session.v1",
+      JSON.stringify({ ...session, serverUrl: 1 }),
+    );
+    expect(await storage.load()).toBeNull();
   });
 });

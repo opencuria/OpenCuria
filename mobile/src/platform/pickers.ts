@@ -1,3 +1,4 @@
+import { randomUUID } from "expo-crypto";
 import { File, UploadType } from "expo-file-system";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImageManipulator from "expo-image-manipulator";
@@ -10,6 +11,7 @@ import {
   canTransferFile,
   fileTransferLimitMessage,
 } from "@opencuria/chat-core/workspaceFiles";
+import { nonEmpty } from "@opencuria/chat-core/text";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 
 /** A file picked for a chat message, before it is uploaded. */
@@ -35,49 +37,66 @@ class NativePickerError extends Error {
   }
 }
 
+const PHOTO_PERMISSIONS = {
+  camera: {
+    request: () => ImagePicker.requestCameraPermissionsAsync(),
+    askAgain: "Camera permission is required to take a photo.",
+    disabled:
+      "Camera access is disabled. Enable it in your device settings to take a photo.",
+    code: "camera_permission_denied",
+  },
+  library: {
+    request: () => ImagePicker.requestMediaLibraryPermissionsAsync(),
+    askAgain: "Photo library permission is required to choose a photo.",
+    disabled:
+      "Photo library access is disabled. Enable it in your device settings to choose a photo.",
+    code: "photo_permission_denied",
+  },
+} as const;
+
+async function requirePhotoPermission(
+  source: "camera" | "library",
+): Promise<void> {
+  const rule = PHOTO_PERMISSIONS[source];
+  const permission = await rule.request();
+  if (permission.granted) return;
+  throw new NativePickerError(
+    permission.canAskAgain ? rule.askAgain : rule.disabled,
+    rule.code,
+  );
+}
+
+function launchPhotoPicker(
+  source: "camera" | "library",
+): Promise<ImagePicker.ImagePickerResult> {
+  return source === "camera"
+    ? ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 1 })
+    : ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsMultipleSelection: true,
+        quality: 1,
+      });
+}
+
 /** Open the camera or photo library and return native composer attachments. */
 export async function pickPhoto(
   source: "camera" | "library",
 ): Promise<ComposerAttachment[]> {
-  if (source === "camera") {
-    const permission = await ImagePicker.requestCameraPermissionsAsync();
-    if (!permission.granted) {
-      throw new NativePickerError(
-        permission.canAskAgain
-          ? "Camera permission is required to take a photo."
-          : "Camera access is disabled. Enable it in your device settings to take a photo.",
-        "camera_permission_denied",
-      );
-    }
-  } else {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      throw new NativePickerError(
-        permission.canAskAgain
-          ? "Photo library permission is required to choose a photo."
-          : "Photo library access is disabled. Enable it in your device settings to choose a photo.",
-        "photo_permission_denied",
-      );
-    }
-  }
-
-  const result =
-    source === "camera"
-      ? await ImagePicker.launchCameraAsync({
-          mediaTypes: ["images"],
-          quality: 1,
-        })
-      : await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: ["images"],
-          allowsMultipleSelection: true,
-          quality: 1,
-        });
-  if (result.canceled || !result.assets?.length) return [];
-
+  await requirePhotoPermission(source);
+  const result = await launchPhotoPicker(source);
+  if (result.canceled) return [];
   const attachments: ComposerAttachment[] = [];
   for (const asset of result.assets)
     attachments.push(await photoAttachment(asset));
   return attachments;
+}
+
+function attachmentKind(
+  mimeType: string | undefined,
+): NonNullable<ComposerAttachment["kind"]> {
+  if (mimeType?.startsWith("image/")) return "image";
+  if (mimeType?.startsWith("video/")) return "video";
+  return "file";
 }
 
 /** Pick multiple documents, copied into app cache for immediate content:// access. */
@@ -87,19 +106,15 @@ export async function pickDocuments(): Promise<ComposerAttachment[]> {
     multiple: true,
     copyToCacheDirectory: true,
   });
-  if (result.canceled || !result.assets?.length) return [];
+  if (result.canceled) return [];
 
   return result.assets.map((asset) => ({
-    id: randomId(),
+    id: randomUUID(),
     uri: asset.uri,
-    name: asset.name || "attachment",
-    mimeType: asset.mimeType,
-    size: asset.size,
-    kind: asset.mimeType?.startsWith("image/")
-      ? "image"
-      : asset.mimeType?.startsWith("video/")
-        ? "video"
-        : "file",
+    name: nonEmpty(asset.name) ?? "attachment",
+    ...(asset.mimeType === undefined ? {} : { mimeType: asset.mimeType }),
+    ...(asset.size === undefined ? {} : { size: asset.size }),
+    kind: attachmentKind(asset.mimeType),
   }));
 }
 
@@ -109,7 +124,7 @@ export async function pickDocuments(): Promise<ComposerAttachment[]> {
  * from the server.
  */
 export async function uploadAttachments(
-  client: Pick<OpenCuriaClient, "files">,
+  client: { files: Pick<OpenCuriaClient["files"], "createUpload" | "forget"> },
   workspaceId: string,
   attachments: ComposerAttachment[],
 ): Promise<string[]> {
@@ -192,42 +207,49 @@ interface ImageAsset {
   width?: number;
 }
 
+function isHeic(mimeType: string, name: string): boolean {
+  const mime = mimeType.toLowerCase();
+  return (
+    mime === "image/heic" ||
+    mime === "image/heif" ||
+    /\.(?:heic|heif)$/i.test(name)
+  );
+}
+
+/** The picked photo's readable size; the picker's own size is the fallback. */
+function pickedSize(asset: ImageAsset): number {
+  const size = new File(asset.uri).size || (asset.fileSize ?? 0);
+  if (size <= 0)
+    throw new NativePickerError(
+      "The selected photo could not be read.",
+      "file_unavailable",
+    );
+  return size;
+}
+
 async function photoAttachment(asset: ImageAsset): Promise<ComposerAttachment> {
   if (!asset.uri)
     throw new NativePickerError(
       "The photo picker returned no file.",
       "file_unavailable",
     );
-  let uri = asset.uri;
-  let name = asset.fileName || `photo-${randomId().slice(0, 8)}`;
-  let mimeType = asset.mimeType || mimeFromName(name) || "image/jpeg";
-  const pickedFile = new File(uri);
-  const actualSize = pickedFile.size || asset.fileSize || 0;
-  if (actualSize <= 0)
-    throw new NativePickerError(
-      "The selected photo could not be read.",
-      "file_unavailable",
-    );
-
+  const pickedName =
+    nonEmpty(asset.fileName) ?? `photo-${randomUUID().slice(0, 8)}`;
+  const pickedMime =
+    nonEmpty(asset.mimeType) ?? mimeFromName(pickedName) ?? "image/jpeg";
+  const actualSize = pickedSize(asset);
   // Models cannot read HEIC.
-  if (
-    mimeType.toLowerCase() === "image/heic" ||
-    mimeType.toLowerCase() === "image/heif" ||
-    /\.(?:heic|heif)$/i.test(name)
-  ) {
-    uri = await convertImageToJpeg(uri, asset.width);
-    name = `${withoutExtension(name)}.jpg`;
-    mimeType = "image/jpeg";
-  }
-
-  const file = new File(uri);
-  const size = file.size || actualSize;
+  const converted = isHeic(pickedMime, pickedName)
+    ? {
+        uri: await convertImageToJpeg(asset.uri, asset.width),
+        name: `${withoutExtension(pickedName)}.jpg`,
+        mimeType: "image/jpeg",
+      }
+    : { uri: asset.uri, name: pickedName, mimeType: pickedMime };
   return {
-    id: randomId(),
-    uri,
-    name,
-    mimeType,
-    size,
+    id: randomUUID(),
+    ...converted,
+    size: new File(converted.uri).size || actualSize,
     kind: asset.type === "video" ? "video" : "image",
   };
 }
@@ -284,14 +306,4 @@ function mimeFromName(name: string): string | null {
 function withoutExtension(name: string): string {
   const index = name.lastIndexOf(".");
   return index > 0 ? name.slice(0, index) : name;
-}
-
-function randomId(): string {
-  try {
-    const uuid = globalThis.crypto?.randomUUID?.();
-    if (uuid) return uuid;
-  } catch {
-    // Use a non-identifying fallback on older native runtimes.
-  }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }

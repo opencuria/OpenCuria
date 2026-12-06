@@ -17,6 +17,7 @@ import {
   temporaryUri,
   type LocalFiles,
 } from "../platform/localFiles";
+import { SerialQueue } from "../platform/serialQueue";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A saved chat is deleted when it was not opened on this device for this long. */
@@ -168,7 +169,7 @@ function mediaExtension(path: string): string {
  */
 export class OfflineStore {
   private readonly accounts = new Map<string, OfflineAccount>();
-  private queue: Promise<unknown> = Promise.resolve();
+  private readonly queue = new SerialQueue();
 
   constructor(
     private readonly files: OfflineFiles,
@@ -185,7 +186,7 @@ export class OfflineStore {
         this.files,
         this.hash,
         this.now,
-        this.serialized.bind(this),
+        this.queue,
       );
       this.accounts.set(scope, account);
     }
@@ -199,7 +200,7 @@ export class OfflineStore {
   clear(): Promise<void> {
     for (const account of this.accounts.values()) account.revoke();
     this.accounts.clear();
-    return this.serialized(async () => {
+    return this.queue.run(async () => {
       this.files.remove(this.files.root);
     });
   }
@@ -210,7 +211,7 @@ export class OfflineStore {
    * than `keep` go entirely once nothing of theirs was used for a week.
    */
   cleanUp(keep: string | null): Promise<void> {
-    return this.serialized(async () => {
+    return this.queue.run(async () => {
       const kept = keep ? await this.account(keep).key() : null;
       const now = this.now().getTime();
       for (const name of this.files.list(this.files.root)) {
@@ -250,12 +251,6 @@ export class OfflineStore {
       }
     });
   }
-
-  private serialized<T>(task: () => Promise<T>): Promise<T> {
-    const next = this.queue.then(task, task);
-    this.queue = next.catch(() => undefined);
-    return next;
-  }
 }
 
 /** One account's saved profile, lists, chats and chat pictures. */
@@ -271,7 +266,7 @@ export class OfflineAccount {
     private readonly files: OfflineFiles,
     private readonly hash: Hash,
     private readonly now: () => Date,
-    private readonly serialized: <T>(task: () => Promise<T>) => Promise<T>,
+    private readonly queue: SerialQueue,
   ) {}
 
   /** Called by the store when it deletes this account's data. */
@@ -497,7 +492,7 @@ export class OfflineAccount {
 
   /** Runs a change after the ones before it, unless the data was deleted. */
   private change(task: () => Promise<void>): Promise<void> {
-    return this.serialized(async () => {
+    return this.queue.run(async () => {
       if (!this.revoked) await task();
     });
   }

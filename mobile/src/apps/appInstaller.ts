@@ -2,6 +2,7 @@ import type { AppFileRequest, AppManifest } from "@opencuria/client/types/apps";
 import type { AppLaunchRequest } from "./appRuntime";
 import type { AppFileSystem } from "./appStorage";
 import { joinUri, temporaryUri } from "../platform/localFiles";
+import { SerialQueue } from "../platform/serialQueue";
 
 /**
  * An app installed on this device. Installed apps stay usable offline; the
@@ -150,7 +151,7 @@ function updatesManifest(
  */
 export class AppInstaller {
   private registryCache: Promise<Registry> | null = null;
-  private queue: Promise<unknown> = Promise.resolve();
+  private readonly queue = new SerialQueue();
   private readonly listeners = new Set<() => void>();
 
   constructor(
@@ -176,7 +177,7 @@ export class AppInstaller {
 
   /** Remember that an app was opened; unknown apps are ignored. */
   markOpened(appId: string): Promise<void> {
-    return this.serialized(async () => {
+    return this.queue.run(async () => {
       const registry = await this.registry();
       if (!registry.apps.some((app) => app.appId === appId)) return;
       const openedAt = this.now().toISOString();
@@ -194,12 +195,12 @@ export class AppInstaller {
     manifest: AppManifest,
     options: InstallOptions,
   ): Promise<InstalledApp> {
-    return this.serialized(() => this.installNow(manifest, options));
+    return this.queue.run(() => this.installNow(manifest, options));
   }
 
   /** Remove an app with its data from this device. */
   uninstall(appId: string): Promise<void> {
-    return this.serialized(async () => {
+    return this.queue.run(async () => {
       assertSegment(appId, "app id");
       const registry = await this.registry();
       this.fs.remove(appLayout(this.fs.root, appId).app);
@@ -251,12 +252,6 @@ export class AppInstaller {
         versionName: app.versionName,
       },
     };
-  }
-
-  private serialized<T>(task: () => Promise<T>): Promise<T> {
-    const next = this.queue.then(task, task);
-    this.queue = next.catch(() => undefined);
-    return next;
   }
 
   private registry(): Promise<Registry> {
