@@ -78,7 +78,7 @@ def _describe_element(element: VoiceElement | None) -> str:
     parts = [kind] if kind else []
     if name:
         parts.append(_quoted(name))
-    details = []
+    details: list[str] = []
     if element.label and element.text and element.label != element.text:
         details.append(f"label {_quoted(element.label)}")
     if element.test_id:
@@ -107,7 +107,7 @@ def _where(pointer: VoicePointer, root: str) -> str:
 
 
 def _moved(start: VoicePointer, end: VoicePointer) -> bool:
-    """A press that went somewhere else: another line, or beyond the slop."""
+    """Return whether a press went elsewhere: another line, or beyond the slop."""
     target = end.target
     if target is None:
         return False
@@ -119,56 +119,56 @@ def _moved(start: VoicePointer, end: VoicePointer) -> bool:
     return math.dist((start.x or 0, start.y or 0), (end.x or 0, end.y or 0)) >= slop
 
 
+def _press_verb(start: VoicePointer, end: VoicePointer, *, moved: bool) -> str:
+    """Name a finger gesture from its start, end and whether it moved."""
+    pointing = start.mode == "point"
+    if moved:
+        return "point and drag" if pointing else "swipe"
+    if pointing:
+        return "point"
+    return "long press" if end.t_ms - start.t_ms >= _LONG_PRESS_MS else "tap"
+
+
+def _press_line(start: VoicePointer, end: VoicePointer, root: str) -> _Line:
+    """Describe one finger press from *start* to *end*."""
+    moved = _moved(start, end)
+    verb = _press_verb(start, end, moved=moved)
+    target = start.target
+    if target is not None and target.kind == "file":
+        text = f"{verb}  {_where(start, root)}"
+        if moved:
+            text += f" to {_line(end)}"
+        quoted = start.element.text if start.element else ""
+        if quoted:
+            text += f"  {_quoted(quoted)}"
+    else:
+        what = _describe_element(start.element)
+        text = (f"{verb}  {what + '  ' if what else ''}{_where(start, root)}").rstrip()
+        if moved:
+            text += f" to {_point(end.x, end.y)}"
+    return _Line(start.t_ms, 2, text)
+
+
 def _press_lines(pointers: list[VoicePointer], root: str) -> list[_Line]:
     """Taps, long presses, pointing and swipes of a finger (mobile)."""
     lines: list[_Line] = []
     start: VoicePointer | None = None
     last: VoicePointer | None = None
-
-    def finish(end: VoicePointer | None) -> None:
-        if start is None:
-            return
-        end = end or last or start
-        moved = _moved(start, end)
-        held = end.t_ms - start.t_ms >= _LONG_PRESS_MS
-        pointing = start.mode == "point"
-        verb = (
-            ("point and drag" if pointing else "swipe")
-            if moved
-            else ("point" if pointing else ("long press" if held else "tap"))
-        )
-        target = start.target
-        if target is not None and target.kind == "file":
-            text = f"{verb}  {_where(start, root)}"
-            if moved:
-                text += f" to {_line(end)}"
-            quoted = start.element.text if start.element else ""
-            if quoted:
-                text += f"  {_quoted(quoted)}"
-        else:
-            what = _describe_element(start.element)
-            text = (
-                f"{verb}  {what + '  ' if what else ''}{_where(start, root)}"
-            ).rstrip()
-            if moved:
-                text += f" to {_point(end.x, end.y)}"
-        lines.append(_Line(start.t_ms, 2, text))
-
     for pointer in pointers:
         if pointer.event == "down":
-            finish(None)
-            start = pointer
+            if start is not None:
+                lines.append(_press_line(start, last or start, root))
+            start = last = pointer
+            continue
+        if start is None:
+            continue
+        if pointer.event in {"move", "up"} and pointer.target is not None:
             last = pointer
-        elif pointer.event in {"move", "up"} and start is not None:
-            if pointer.target is not None:
-                last = pointer
-            if pointer.event == "up":
-                finish(pointer if pointer.target is not None else last)
-                start = None
-        elif pointer.event == "leave" and start is not None:
-            finish(last)
+        if pointer.event in {"up", "leave"}:
+            lines.append(_press_line(start, last or start, root))
             start = None
-    finish(None)
+    if start is not None:
+        lines.append(_press_line(start, last or start, root))
     return lines
 
 
@@ -202,16 +202,16 @@ def _describe_view(target: VoiceTarget, view: VoiceView) -> str:
     if target.kind == "file":
         if region is None:
             return f"{target.path}  (all {target.height} lines)"
-        lines = f"lines {region[1] + 1}–{region[1] + region[3]} of {target.height}"
+        lines = f"lines {region[1] + 1}\u2013{region[1] + region[3]} of {target.height}"
         if view.approximate:
             return f"{target.path}  around {lines} (rendered preview)"
         return f"{target.path}  {lines}"
-    size = f"{target.width}×{target.height}"
+    size = f"{target.width}\u00d7{target.height}"
     if region is None:
         return f"{target.path} ({size})"
     return (
         f"{target.path} ({size}), visible {region[0]},{region[1]} "
-        f"{region[2]}×{region[3]}"
+        f"{region[2]}\u00d7{region[3]}"
     )
 
 
@@ -230,7 +230,7 @@ def _view_lines(views: list[VoiceView]) -> list[_Line]:
     return lines
 
 
-def _frame_line(frame: VoiceFrame, root: str, app: bool) -> _Line:
+def _frame_line(frame: VoiceFrame, root: str, *, app: bool) -> _Line:
     name = _frame_name(frame.path, root)
     if not app:
         return _Line(frame.t_ms, 0, f"desktop frame  {name}")
@@ -286,17 +286,16 @@ def render_recording_timeline(
     surfaces += (
         " Image coordinates are pixels of the original image; file lines count from 1."
     )
-    lines: list[_Line] = []
-    for segment in payload.segments:
-        lines.append(
-            _Line(
-                segment.start_ms,
-                1,
-                f"said ({_clock(segment.start_ms)}–{_clock(segment.end_ms)})  "
-                f"{_quoted(segment.text)}",
-            )
+    lines: list[_Line] = [
+        _Line(
+            segment.start_ms,
+            1,
+            f"said ({_clock(segment.start_ms)}\u2013{_clock(segment.end_ms)})  "
+            f"{_quoted(segment.text)}",
         )
-    lines.extend(_frame_line(frame, root, is_app) for frame in payload.frames)
+        for segment in payload.segments
+    ]
+    lines.extend(_frame_line(frame, root, app=is_app) for frame in payload.frames)
     lines.extend(_view_lines(payload.views))
     # Fingers (mobile) carry a mode; a hovering mouse (webapp) does not.
     lines.extend(

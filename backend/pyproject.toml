@@ -1012,6 +1012,7 @@ strict = [
   "apps/harness/sessions/settings.py",
   "apps/harness/todos",
   "apps/harness/tool_names.py",
+  "apps/harness/voice",
   "apps/licensing/*.py",
   "apps/licensing/services",
   "apps/notifications/__init__.py",

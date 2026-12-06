@@ -6,13 +6,14 @@ import uuid
 
 import pytest
 
+from apps.harness.tests.voice.voice_support import Recording
 from apps.harness.voice.schemas import (
     MAX_DURATION_MS,
 )
 
 
 @pytest.fixture
-def recording() -> dict:
+def recording() -> Recording:
     """An image and one synchronized desktop frame."""
     root = f"/workspace/.opencuria/recordings/{uuid.uuid4()}"
     path = f"{root}/frames/000001.jpg"
@@ -41,7 +42,7 @@ def recording() -> dict:
 
 
 @pytest.fixture
-def ten_minute_recording(recording: dict) -> dict:
+def ten_minute_recording(recording: Recording) -> Recording:
     """A continuously changing desktop with pointer movement and late speech."""
     root = f"/workspace/.opencuria/recordings/{recording['recording_id']}"
     recording["duration_ms"] = MAX_DURATION_MS
@@ -68,7 +69,7 @@ def ten_minute_recording(recording: dict) -> dict:
 
 
 @pytest.fixture
-def app_recording(recording: dict) -> dict:
+def app_recording(recording: Recording) -> Recording:
     """An app screen with a tap, a pointed-at button, a log and a request."""
     root = f"/workspace/.opencuria/recordings/{recording['recording_id']}"
     first, second = f"{root}/frames/000000.jpg", f"{root}/frames/000001.jpg"
@@ -148,7 +149,7 @@ def app_recording(recording: dict) -> dict:
 
 
 @pytest.fixture
-def shown_recording(recording: dict) -> dict:
+def shown_recording(recording: Recording) -> Recording:
     """Mobile: an image and a source file shown while talking, no frames."""
     image = {
         "kind": "image",

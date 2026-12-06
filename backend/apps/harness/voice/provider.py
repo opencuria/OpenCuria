@@ -6,17 +6,19 @@ import asyncio
 import base64
 import json
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypedDict, Unpack
 
 import httpx
 
+from apps.harness.json_types import dict_items, is_object
 from apps.harness.providers.base import ProviderError
 from apps.harness.providers.egress import (
     MAX_CATALOG_BYTES,
     MAX_RESPONSE_BYTES,
+    AsyncHttpClient,
     provider_client,
     read_limited,
 )
@@ -56,16 +58,115 @@ class VoiceProviderError(Exception):
         super().__init__(message)
 
 
+#: Models offered while the OpenRouter catalog is unavailable.
+_FALLBACK_MODELS = [
+    {"id": "openrouter/elevenlabs/scribe-v2", "name": "Scribe v2"},
+    {"id": "openrouter/openai/whisper-large-v3", "name": "Whisper large v3"},
+]
+
+#: Public reasons and HTTP statuses for provider error statuses.
+_REJECTED_FORMAT = (
+    (
+        "The speech model rejected this recording format or settings; "
+        "try another speech model"
+    ),
+    409,
+)
+_STATUS_ERRORS: dict[int, tuple[str, int]] = {
+    401: ("The speech provider rejected its credentials", 409),
+    403: ("The speech provider rejected its credentials", 409),
+    429: ("Speech provider rate limit reached; please retry", 429),
+    400: _REJECTED_FORMAT,
+    404: _REJECTED_FORMAT,
+    415: _REJECTED_FORMAT,
+    422: _REJECTED_FORMAT,
+}
+
+
+class _RequestOptions(TypedDict, total=False):
+    """The parts of one provider request besides method and URL."""
+
+    headers: dict[str, str]
+    params: dict[str, str]
+    json: dict[str, object]
+    data: dict[str, object]
+    files: dict[str, tuple[str, bytes, str]]
+
+
+@dataclass(frozen=True)
+class _Recording:
+    """Audio to transcribe, its upload format and MIME type."""
+
+    audio: bytes
+    fmt: str
+    mime_type: str
+
+
+def _catalog_entries(catalog: object) -> list[dict[str, str]]:
+    """Return the speech models of an OpenRouter catalog body."""
+    if not is_object(catalog):
+        return []
+    return [
+        {
+            "id": f"openrouter/{item['id']}",
+            "name": str(item.get("name") or item["id"]),
+        }
+        for item in dict_items(catalog.get("data", []))
+        if isinstance(item.get("id"), str)
+    ][:250]
+
+
+def _transcription_request(
+    account: VoiceAccount, model: str, recording: _Recording, *, verbose: bool
+) -> _RequestOptions:
+    """Build one transcription request (verbose asks for timestamps)."""
+    options: dict[str, object] = {
+        "model": model,
+        "temperature": 0,
+        "response_format": "verbose_json" if verbose else "json",
+    }
+    request: _RequestOptions = {
+        "headers": {"Authorization": f"Bearer {account.api_key}"}
+    }
+    if account.provider == "openrouter":
+        if verbose:
+            options["timestamp_granularities"] = ["segment", "word"]
+        request["json"] = {
+            **options,
+            "input_audio": {
+                "data": base64.b64encode(recording.audio).decode("ascii"),
+                "format": recording.fmt,
+            },
+        }
+        return request
+    if verbose:
+        options["timestamp_granularities[]"] = ["segment", "word"]
+    request["data"] = options
+    request["files"] = {
+        "file": (f"dictation.{recording.fmt}", recording.audio, recording.mime_type)
+    }
+    return request
+
+
+def _raise_for_status(status: int) -> None:
+    """Raise the public error of a provider error status."""
+    if status >= 400:
+        message, public_status = _STATUS_ERRORS.get(
+            status, ("Speech transcription failed", 502)
+        )
+        raise VoiceProviderError(message, status=public_status)
+
+
 class VoiceProvider:
     """Bounded STT requests with portable structured-output fallback."""
 
-    def __init__(self, client: httpx.AsyncClient | None = None) -> None:
+    def __init__(self, client: AsyncHttpClient | None = None) -> None:
         self.client = client
 
     @asynccontextmanager
     async def _http(
-        self, account: VoiceAccount, timeout: httpx.Timeout | float
-    ) -> AsyncIterator[httpx.AsyncClient]:
+        self, account: VoiceAccount, http_timeout: httpx.Timeout | float
+    ) -> AsyncGenerator[AsyncHttpClient, None]:
         """Use the injected client (tests) or one bound by the egress policy."""
         if self.client is not None:
             yield self.client
@@ -73,17 +174,21 @@ class VoiceProvider:
         async with provider_client(
             account.base_url,
             provider=account.provider,
-            http_timeout=timeout,
+            http_timeout=http_timeout,
             private_hosts=account.private_hosts,
         ) as client:
             yield client
 
     @staticmethod
     async def _json(
-        client: httpx.AsyncClient, method: str, url: str, limit: int, **kwargs: Any
-    ) -> tuple[int, Any]:
+        client: AsyncHttpClient,
+        method: str,
+        url: str,
+        limit: int,
+        **request: Unpack[_RequestOptions],
+    ) -> tuple[int, object]:
         """Send one request and decode a bounded JSON body (None if not JSON)."""
-        async with client.stream(method, url, **kwargs) as response:
+        async with client.stream(method, url, **request) as response:
             if response.is_error:
                 return response.status_code, None
             raw = await read_limited(
@@ -102,6 +207,15 @@ class VoiceProvider:
         cached = _catalog.get(key)
         if cached and cached[0] > time.monotonic():
             return cached[1]
+        # A custom ID remains possible while the catalog service is unavailable.
+        models = await self._catalog_models(account, key) or list(_FALLBACK_MODELS)
+        _catalog[key] = (time.monotonic() + 300, models)
+        return models
+
+    async def _catalog_models(
+        self, account: VoiceAccount, key: str
+    ) -> list[dict[str, str]]:
+        """Return the catalog's speech models, or none when it is unavailable."""
         try:
             async with self._http(account, 10) as client:
                 status, catalog = await self._json(
@@ -111,35 +225,9 @@ class VoiceProvider:
                     MAX_CATALOG_BYTES,
                     params={"output_modalities": "transcription"},
                 )
-                if status >= 400 or not isinstance(catalog, dict):
-                    raise ValueError("Invalid catalog")
-                data = catalog.get("data", [])
-                if not isinstance(data, list):
-                    raise ValueError("Invalid catalog models")
-                models = [
-                    {
-                        "id": f"openrouter/{item['id']}",
-                        "name": str(item.get("name") or item["id"]),
-                    }
-                    for item in data
-                    if isinstance(item, dict) and isinstance(item.get("id"), str)
-                ][:250]
-                if not models:
-                    raise ValueError("Empty catalog")
-        except (httpx.HTTPError, ProviderError, ValueError, TypeError):
-            # A custom ID remains possible while catalog service is unavailable.
-            models = [
-                {
-                    "id": "openrouter/elevenlabs/scribe-v2",
-                    "name": "Scribe v2",
-                },
-                {
-                    "id": "openrouter/openai/whisper-large-v3",
-                    "name": "Whisper large v3",
-                },
-            ]
-        _catalog[key] = (time.monotonic() + 300, models)
-        return models
+        except (httpx.HTTPError, ProviderError, ValueError):
+            return []
+        return [] if status >= 400 else _catalog_entries(catalog)
 
     async def transcribe(
         self, account: VoiceAccount, model: str, audio: bytes, mime_type: str
@@ -157,71 +245,25 @@ class VoiceProvider:
     async def _transcribe(
         self, account: VoiceAccount, model: str, audio: bytes, mime_type: str
     ) -> dict[str, Any]:
-        fmt = _FORMATS.get(mime_type.split(";", 1)[0].strip().lower())
+        mime = mime_type.split(";", 1)[0]
+        fmt = _FORMATS.get(mime.strip().lower())
         if fmt is None:
             raise ValueError("Unsupported recording format")
+        recording = _Recording(audio, fmt, mime)
+        url = f"{account.base_url.rstrip('/')}/audio/transcriptions"
         try:
             async with self._http(account, httpx.Timeout(180, connect=10)) as client:
                 for verbose in (True, False):
-                    kwargs: dict[str, Any] = {
-                        "headers": {"Authorization": f"Bearer {account.api_key}"}
-                    }
-                    options: dict[str, Any] = {
-                        "model": model,
-                        "temperature": 0,
-                        "response_format": "verbose_json" if verbose else "json",
-                    }
-                    if verbose:
-                        options["timestamp_granularities"] = ["segment", "word"]
-                    if account.provider == "openrouter":
-                        kwargs["json"] = {
-                            **options,
-                            "input_audio": {
-                                "data": base64.b64encode(audio).decode("ascii"),
-                                "format": fmt,
-                            },
-                        }
-                    else:
-                        if verbose:
-                            options.pop("timestamp_granularities")
-                            options["timestamp_granularities[]"] = ["segment", "word"]
-                        kwargs["data"] = options
-                        kwargs["files"] = {
-                            "file": (
-                                f"dictation.{fmt}",
-                                audio,
-                                mime_type.split(";", 1)[0],
-                            )
-                        }
+                    request = _transcription_request(
+                        account, model, recording, verbose=verbose
+                    )
                     status, result = await self._json(
-                        client,
-                        "POST",
-                        f"{account.base_url.rstrip('/')}/audio/transcriptions",
-                        MAX_RESPONSE_BYTES,
-                        **kwargs,
+                        client, "POST", url, MAX_RESPONSE_BYTES, **request
                     )
                     if status in (400, 422) and verbose:
                         continue
-                    if status in (401, 403):
-                        raise VoiceProviderError(
-                            "The speech provider rejected its credentials", status=409
-                        )
-                    if status == 429:
-                        raise VoiceProviderError(
-                            "Speech provider rate limit reached; please retry",
-                            status=429,
-                        )
-                    if status in (400, 404, 415, 422):
-                        raise VoiceProviderError(
-                            "The speech model rejected this recording format or "
-                            "settings; try another speech model",
-                            status=409,
-                        )
-                    if status >= 400:
-                        raise VoiceProviderError("Speech transcription failed")
-                    if not isinstance(result, dict) or not isinstance(
-                        result.get("text"), str
-                    ):
+                    _raise_for_status(status)
+                    if not is_object(result) or not isinstance(result.get("text"), str):
                         raise VoiceProviderError(
                             "Speech provider returned no transcript"
                         )

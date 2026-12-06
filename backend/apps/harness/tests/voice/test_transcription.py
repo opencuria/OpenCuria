@@ -12,12 +12,13 @@ import httpx
 import pytest
 
 from apps.harness.providers.base import Delta
+from apps.harness.tests.voice.voice_support import ScriptedVoiceProvider
 from apps.harness.voice.provider import VoiceAccount, VoiceProvider, VoiceProviderError
 from apps.harness.voice.schemas import (
     VoiceSegment,
     VoiceTranscribeIn,
 )
-from apps.harness.voice.service import VoiceService
+from apps.harness.voice.service import VoiceService, _transcript_segments
 
 
 async def test_provider_verbose_fallback() -> None:
@@ -108,11 +109,32 @@ async def test_cleanup_has_no_tools_and_edits_complete_dictation(monkeypatch) ->
     assert result == "Change this."
 
 
+async def test_cleanup_programming_errors_are_not_hidden(monkeypatch) -> None:
+    """Only cleanup failures keep the transcript; a bug fails the request."""
+    service = VoiceService(ScriptedVoiceProvider({"text": "original"}))
+    monkeypatch.setattr(
+        service,
+        "_accounts",
+        lambda *args: {"openrouter": VoiceAccount("openrouter", "secret")},
+    )
+    monkeypatch.setattr(service, "_cleanup_model", lambda *args: ("small", ""))
+    monkeypatch.setattr(service, "_speech_model", lambda *args: "openrouter/test")
+    monkeypatch.setattr(service, "_clean", AsyncMock(side_effect=TypeError("bug")))
+    with pytest.raises(TypeError, match="bug"):
+        await service.transcribe(
+            uuid.uuid4(),
+            1,
+            VoiceTranscribeIn(
+                audio_base64=base64.b64encode(b"audio").decode(),
+                mime_type="audio/webm",
+                duration_ms=1000,
+            ),
+        )
+
+
 async def test_cleanup_failure_keeps_transcript(monkeypatch) -> None:
     """An editing outage must not discard a successful transcript."""
-    service = VoiceService(
-        SimpleNamespace(transcribe=AsyncMock(return_value={"text": "original"}))
-    )
+    service = VoiceService(ScriptedVoiceProvider({"text": "original"}))
     monkeypatch.setattr(
         service,
         "_accounts",
@@ -129,7 +151,6 @@ async def test_cleanup_failure_keeps_transcript(monkeypatch) -> None:
         VoiceTranscribeIn(
             audio_base64=base64.b64encode(b"audio").decode(),
             mime_type="audio/webm",
-            model="openrouter/test",
             duration_ms=1000,
         ),
     )
@@ -170,7 +191,7 @@ def test_cleanup_model_falls_back_to_build(organization) -> None:
 
 def test_partial_provider_segments_keep_all_speech() -> None:
     """Timing metadata covering only part of a transcript cannot lose its rest."""
-    segments, timing = VoiceService._segments(
+    segments, timing = _transcript_segments(
         {
             "text": "Change this button. Keep the colors.",
             "segments": [{"start": 0, "end": 1, "text": "Change this button."}],
@@ -196,7 +217,7 @@ def test_word_timing_reconstructs_sentences(punctuate_words: bool) -> None:
         # Sentences reconstructed from words must take precedence over phrases.
         "segments": [{"start": 0, "end": 2, "text": "Change this. Keep that!"}],
     }
-    segments, timing = VoiceService._segments(raw, 2500)
+    segments, timing = _transcript_segments(raw, 2500)
     assert timing == "provider"
     assert [(item.start_ms, item.end_ms, item.text) for item in segments] == [
         (200, 800, "Change this."),
@@ -220,7 +241,7 @@ def test_word_timing_reconstructs_sentences(punctuate_words: bool) -> None:
 )
 def test_invalid_or_partial_words_fall_back_to_segments(words) -> None:
     """Malformed and incomplete words cannot lose speech or fabricate timings."""
-    segments, timing = VoiceService._segments(
+    segments, timing = _transcript_segments(
         {
             "text": "Hello there.",
             "words": words,
@@ -262,7 +283,7 @@ def test_confident_nonspeech_is_removed_without_text_heuristics(silent: bool) ->
             {"word": "this.", "start": 2.4, "end": 2.8},
         ],
     }
-    segments, timing = VoiceService._segments(raw, 4000)
+    segments, timing = _transcript_segments(raw, 4000)
     assert timing == "provider"
     assert [item.text for item in segments] == (
         ["Change this."] if silent else ["Vielen Dank.", "Change this."]
@@ -285,7 +306,7 @@ def test_repeated_text_is_not_discarded_without_acoustic_evidence(silent: bool) 
             },
         ],
     }
-    segments, timing = VoiceService._segments(raw, 3000)
+    segments, timing = _transcript_segments(raw, 3000)
     assert timing == "approximate"
     assert segments[0].text == raw["text"]
 

@@ -51,7 +51,7 @@ class VoiceConfig(Schema):
     """Secret-free capabilities and resource limits for the composer."""
 
     available: bool
-    models: list[VoiceModel] = Field(default_factory=list)
+    models: list[VoiceModel] = Field(default_factory=list[VoiceModel])
     default_model: str = ""
     cleanup_model: str = ""
     reason: str = ""
@@ -219,8 +219,12 @@ class VoiceRecordingIn(Schema):
     segments: list[VoiceSegment] = Field(max_length=3000)
     pointers: list[VoicePointer] = Field(max_length=12_000)
     frames: list[VoiceFrame] = Field(max_length=MAX_FRAMES)
-    views: list[VoiceView] = Field(default_factory=list, max_length=MAX_VIEWS)
-    events: list[VoiceAppEvent] = Field(default_factory=list, max_length=MAX_APP_EVENTS)
+    views: list[VoiceView] = Field(
+        default_factory=list[VoiceView], max_length=MAX_VIEWS
+    )
+    events: list[VoiceAppEvent] = Field(
+        default_factory=list[VoiceAppEvent], max_length=MAX_APP_EVENTS
+    )
     app: VoiceAppContext | None = None
 
 

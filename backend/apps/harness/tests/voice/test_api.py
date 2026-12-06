@@ -12,6 +12,7 @@ import pytest
 from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.harness.tests.voice.voice_support import ScriptedVoiceProvider
 from apps.harness.voice.provider import VoiceAccount
 from apps.harness.voice.schemas import (
     MAX_AUDIO_BYTES,
@@ -131,29 +132,31 @@ def test_voice_api_permission_boundaries(
     )
 
 
-@pytest.mark.parametrize("audio", ["not-base64", ""])
-async def test_invalid_audio_is_rejected_before_provider(monkeypatch, audio) -> None:
+@pytest.mark.parametrize(
+    ("audio", "reason"),
+    [("not-base64", "invalid base64 audio"), ("", "at least 1 character")],
+)
+async def test_invalid_audio_is_rejected_before_provider(audio, reason) -> None:
     """Malformed audio never triggers a billable request."""
-    provider = SimpleNamespace(transcribe=AsyncMock())
-    with pytest.raises(ValueError):
+    provider = ScriptedVoiceProvider()
+    with pytest.raises(ValueError, match=reason):
         await VoiceService(provider).transcribe(
             uuid.uuid4(),
             1,
             VoiceTranscribeIn(
-                audio_base64=audio, mime_type="audio/webm", model="test", duration_ms=1
+                audio_base64=audio, mime_type="audio/webm", duration_ms=1
             ),
         )
-    provider.transcribe.assert_not_awaited()
+    assert not provider.calls
 
 
 @pytest.mark.django_db(transaction=True)
 def test_voice_api_rejects_other_owners(harness_workspace, monkeypatch) -> None:
     """Even an org member with run permission cannot read another owner's config."""
-    from django.contrib.auth import get_user_model
-
+    from apps.accounts.tests.factories import create_user
     from apps.organizations.models import Membership, MembershipRole
 
-    other = get_user_model().objects.create_user(email="other-voice@example.com")
+    other = create_user("other-voice@example.com")
     Membership.objects.create(
         user=other,
         organization=harness_workspace.runner.organization,
@@ -180,7 +183,7 @@ def test_voice_api_rejects_other_owners(harness_workspace, monkeypatch) -> None:
 
 async def test_saved_speech_model_is_authoritative(monkeypatch) -> None:
     """A stale composer cannot override the model configured in Settings."""
-    provider = SimpleNamespace(transcribe=AsyncMock(return_value={"text": "hello"}))
+    provider = ScriptedVoiceProvider({"text": "hello"})
     service = VoiceService(provider)
     monkeypatch.setattr(
         service,
@@ -199,10 +202,9 @@ async def test_saved_speech_model_is_authoritative(monkeypatch) -> None:
             audio_base64="YXVkaW8=",
             mime_type="audio/webm",
             duration_ms=1000,
-            model="openrouter/stale-composer",
         ),
     )
-    assert provider.transcribe.await_args.args[1] == "saved-speech"
+    assert provider.calls[0][1] == "saved-speech"
     assert result.speech_model == "openrouter/saved-speech"
     assert result.raw_text == "hello"
     assert not result.cleanup_warning
