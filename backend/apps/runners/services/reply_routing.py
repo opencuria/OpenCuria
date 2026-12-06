@@ -13,7 +13,7 @@ from apps.runners.services.composition import RunnerService, get_runner_service
 from apps.runners.services.infra.harness_gateway import get_harness_gateway
 from apps.runners.services.infra.runner_transport import HARNESS_REPLY_EVENTS
 from common.generated import realtime_runner as protocol
-from common.runner_reply_relay import RunnerReplyRelay
+from common.runner_reply_relay import ReplyRouting, RunnerReplyRelay
 
 _PROCESS_REPLY_EVENTS = (
     protocol.HARNESS_PROCESS_START_RESULT,
@@ -97,10 +97,12 @@ async def start_runner_reply_relay() -> None:
         return
     relay = RunnerReplyRelay(
         os.environ.get("REDIS_URL", "redis://localhost:6379/0"),
-        events=set(RUNNER_REPLY_METHODS),
-        dispatch=_dispatch_local,
-        owns=_owns_local_reply,
-        disconnected=_fail_runner_streams,
+        ReplyRouting(
+            events=frozenset(RUNNER_REPLY_METHODS),
+            dispatch=_dispatch_local,
+            owns=_owns_local_reply,
+            disconnected=_fail_runner_streams,
+        ),
     )
     try:
         await relay.start()

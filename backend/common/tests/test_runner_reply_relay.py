@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import shutil
 import socket
 import sys
@@ -12,9 +13,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 from redis.asyncio import Redis
-from redis.exceptions import ConnectionError
+from redis.exceptions import RedisError
 
-from common.runner_reply_relay import RunnerReplyRelay
+from common.runner_reply_relay import ReplyData, ReplyRouting, RunnerReplyRelay
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
@@ -45,7 +48,7 @@ async def relay_redis():
             try:
                 await redis.ping()
                 break
-            except ConnectionError:
+            except RedisError:
                 await asyncio.sleep(0.02)
         else:
             pytest.fail("isolated Redis did not start")
@@ -57,23 +60,25 @@ async def relay_redis():
         await process.wait()
 
 
-def peer(url, channel, *, dispatch=None, owns=None, disconnected=None, timeout=1):
-    return RunnerReplyRelay(
-        url,
-        events={
-            "git:operation_result",
-            "harness:exec_wait_result",
-            "harness:read_file_chunk",
-            "harness:read_file_result",
-            "workspace:stream_output",
-            "workspace:stream_closed",
-        },
+def peer(
+    url, channel, *, dispatch=None, owns=None, disconnected=None, timeout: float = 1
+):
+    routing = ReplyRouting(
+        events=frozenset(
+            {
+                "git:operation_result",
+                "harness:exec_wait_result",
+                "harness:read_file_chunk",
+                "harness:read_file_result",
+                "workspace:stream_output",
+                "workspace:stream_closed",
+            }
+        ),
         dispatch=dispatch or AsyncMock(return_value=False),
         owns=owns or (lambda event, data: False),
         disconnected=disconnected or AsyncMock(),
-        channel=channel,
-        timeout=timeout,
     )
+    return RunnerReplyRelay(url, routing, channel=channel, timeout=timeout)
 
 
 async def test_chunks_cross_process_without_persistence(relay_redis):
@@ -81,15 +86,16 @@ async def test_chunks_cross_process_without_persistence(relay_redis):
     channel = uuid.uuid4().hex
     script = r"""
 import asyncio, sys
-from common.runner_reply_relay import RunnerReplyRelay
+from common.runner_reply_relay import ReplyRouting, RunnerReplyRelay
 async def main():
     async def dispatch(event, data, runner):
         return runner == "trusted" and data.get("content") == "x" * (256 * 1024)
     async def disconnected(runner): pass
-    relay = RunnerReplyRelay(sys.argv[1], dispatch=dispatch,
-        events={"harness:read_file_chunk", "harness:read_file_result"},
+    routing = ReplyRouting(dispatch=dispatch,
+        events=frozenset({"harness:read_file_chunk", "harness:read_file_result"}),
         owns=lambda event, data: data.get("request_id") == "owned",
-        disconnected=disconnected, channel=sys.argv[2])
+        disconnected=disconnected)
+    relay = RunnerReplyRelay(sys.argv[1], routing, channel=sys.argv[2])
     await relay.start()
     sys.stdout.write("ready\n"); sys.stdout.flush()
     await asyncio.to_thread(sys.stdin.readline)
@@ -105,13 +111,16 @@ asyncio.run(main())
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
-        cwd=Path(__file__).resolve().parents[2],
+        cwd=BACKEND_DIR,
     )
+    assert process.stdin is not None
+    assert process.stdout is not None
+    assert process.stderr is not None
     sender = peer(url, channel)
     try:
         await sender.start()
         assert await asyncio.wait_for(process.stdout.readline(), 10) == b"ready\n"
-        payload = {"request_id": "owned", "content": "x" * (256 * 1024)}
+        payload: ReplyData = {"request_id": "owned", "content": "x" * (256 * 1024)}
         assert await sender.route("harness:read_file_chunk", payload, "trusted")
         assert not await sender.route("harness:read_file_result", payload, "foreign")
         assert await redis.keys("*") == []
@@ -143,7 +152,7 @@ async def test_matches_owner_and_preserves_stream_acceptance(relay_redis):
     try:
         for instance in (sender, owner, other):
             await instance.start()
-        payload = {
+        payload: ReplyData = {
             "connection_id": "stream",
             "workspace_id": "ws",
             "data": "YQ==",
@@ -234,7 +243,9 @@ async def test_malformed_internal_envelopes_never_dispatch(relay_redis):
                 "correlation": "x",
             },
         ):
-            await relay._receive(envelope)
+            await relay._handle({"type": "message", "data": json.dumps(envelope)})
+        await relay._handle({"type": "message", "data": "not json"})
+        await relay._handle({"type": "message", "data": b"{}"})
         dispatch.assert_not_awaited()
     finally:
         await relay.stop()
@@ -288,7 +299,7 @@ async def test_remote_git_reply_resolves_real_registry_after_domain_checks(
     try:
         await sender.start()
         await owner.start()
-        payload = {
+        payload: ReplyData = {
             "request_id": "owned-git",
             "workspace_id": str(workspace),
             "operation": "repo_snapshot",
