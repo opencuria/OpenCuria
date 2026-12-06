@@ -6,6 +6,7 @@ import {
   pushAvailability,
   PushHandles,
   type ProxyRegistration,
+  type PushProxy,
 } from "./pushProxy";
 
 const input: ProxyRegistration = {
@@ -18,7 +19,9 @@ const input: ProxyRegistration = {
 };
 
 function respond(status: number, body: unknown) {
-  return vi.fn(async () => new Response(JSON.stringify(body), { status }));
+  return vi.fn(() =>
+    Promise.resolve(new Response(JSON.stringify(body), { status })),
+  );
 }
 
 describe("push proxy registration", () => {
@@ -41,18 +44,21 @@ describe("push proxy registration", () => {
     [respond(201, { handle: "not a handle" }), /could not register/],
     [respond(500, {}), /could not register/],
     [
-      vi.fn(async () => {
-        throw new TypeError("Network request failed");
-      }),
+      vi.fn(() => Promise.reject(new TypeError("Network request failed"))),
       /Could not reach the push service at push\.example\.test/,
     ],
   ])(
     "explains failures without exposing the token (%#)",
     async (fetch, message) => {
       const proxy = createPushProxy("https://push.example.test", fetch);
-      const error = await proxy.register(input).catch((cause: Error) => cause);
-      expect(error.message).toMatch(message);
-      expect(error.message).not.toContain(input.token);
+      const error = await proxy.register(input).then(
+        () => null,
+        (cause: unknown) => cause,
+      );
+      expect(error).toBeInstanceOf(Error);
+      const text = error instanceof Error ? error.message : "";
+      expect(text).toMatch(message);
+      expect(text).not.toContain(input.token);
     },
   );
 
@@ -67,8 +73,8 @@ describe("push proxy registration", () => {
 
 describe("push proxy handles", () => {
   it("asks the proxy once per destination, forgetting the oldest", async () => {
-    const register = vi.fn(
-      async (value: ProxyRegistration) => `${value.kind}-${value.environment}`,
+    const register = vi.fn((value: ProxyRegistration) =>
+      Promise.resolve(`${value.kind}-${value.environment}`),
     );
     const proxy = { url: "https://push.example.test", register };
     const handles = new PushHandles(proxy, 2);
@@ -89,7 +95,7 @@ describe("push proxy handles", () => {
 
   it("caches nothing the proxy refused", async () => {
     const register = vi
-      .fn()
+      .fn<PushProxy["register"]>()
       .mockRejectedValueOnce(new Error("busy"))
       .mockResolvedValueOnce("sealed");
     const proxy = { url: "https://push.example.test", register };

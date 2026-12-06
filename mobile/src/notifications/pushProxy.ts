@@ -1,3 +1,9 @@
+import { isRecord } from "@opencuria/chat-core/records";
+import type { FetchLike } from "@opencuria/client/api";
+import {
+  postPushRegistration,
+  type PushProxyReply,
+} from "@opencuria/client/pushProxy";
 import type { PushCapabilities } from "@opencuria/client/types/account";
 
 /** What the push proxy needs to seal a native token for one server. */
@@ -71,9 +77,26 @@ export function availabilityMessage(
 
 const HANDLE = /^[A-Za-z0-9_-]{1,8192}$/;
 
+/** The handle of a successful registration, or why the proxy refused it. */
+function registeredHandle(reply: PushProxyReply, url: string): string {
+  const body = isRecord(reply.body) ? reply.body : {};
+  const handle = body["handle"];
+  if (reply.status === 201 && typeof handle === "string" && HANDLE.test(handle))
+    return handle;
+  if (body["error"] === "unsupported_app")
+    throw new Error(
+      `The push service at ${host(url)} does not support this app build.`,
+    );
+  if (reply.status === 429)
+    throw new Error("The push service is busy. Try again in a minute.");
+  throw new Error(
+    `The push service at ${host(url)} could not register this device.`,
+  );
+}
+
 export function createPushProxy(
   url: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: FetchLike,
   timeoutMs = 15_000,
 ): PushProxy {
   return {
@@ -82,42 +105,18 @@ export function createPushProxy(
       const origin = proxyOrigin(url);
       if (!origin)
         throw new Error("This app build has no valid push service URL.");
-      const abort = new AbortController();
-      const timer = setTimeout(() => {
-        abort.abort();
-      }, timeoutMs);
-      let response: Response;
+      let reply: PushProxyReply;
       try {
-        response = await fetchImpl(`${origin}/v1/registrations`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(input),
-          signal: abort.signal,
+        reply = await postPushRegistration({
+          origin,
+          registration: input,
+          timeoutMs,
+          fetch: fetchImpl,
         });
       } catch {
         throw new Error(`Could not reach the push service at ${host(url)}.`);
-      } finally {
-        clearTimeout(timer);
       }
-      const body = (await response.json().catch(() => ({}))) as {
-        handle?: unknown;
-        error?: unknown;
-      };
-      if (
-        response.status === 201 &&
-        typeof body.handle === "string" &&
-        HANDLE.test(body.handle)
-      )
-        return body.handle;
-      if (body.error === "unsupported_app")
-        throw new Error(
-          `The push service at ${host(url)} does not support this app build.`,
-        );
-      if (response.status === 429)
-        throw new Error("The push service is busy. Try again in a minute.");
-      throw new Error(
-        `The push service at ${host(url)} could not register this device.`,
-      );
+      return registeredHandle(reply, url);
     },
   };
 }
