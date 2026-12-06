@@ -204,6 +204,10 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # Socket.IO CORS — default allows all in dev, restricted in production.py
 SIO_CORS_ALLOWED_ORIGINS = "*"
 
+# Socket.IO events reach the clients of every backend process (API server and
+# execution service) through Redis pub/sub; None keeps them in this process.
+SOCKETIO_REDIS_URL: str | None = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+
 # Mark the desktop viewer cookie Secure (production: the public URL is https).
 DESKTOP_COOKIE_SECURE = False
 

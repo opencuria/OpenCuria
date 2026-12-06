@@ -11,6 +11,19 @@ from django.test.utils import override_settings
 
 from common.process_ownership import ExecutionProcessGuard
 
+#: Socket.IO events stay in the test process: no test opens a Redis connection.
+IN_PROCESS_SOCKETIO = override_settings(SOCKETIO_REDIS_URL=None)
+
+
+def pytest_configure() -> None:
+    """Apply process-wide test settings before test modules are imported."""
+    IN_PROCESS_SOCKETIO.enable()
+
+
+def pytest_unconfigure() -> None:
+    """Restore the settings ``pytest_configure`` changed."""
+    IN_PROCESS_SOCKETIO.disable()
+
 
 @pytest.fixture(scope="session")
 def django_db_modify_db_settings(

@@ -24,15 +24,14 @@ def transport(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     return server
 
 
-@pytest.mark.parametrize("redis_url", [None, "redis://cache:6380/2"])
+@pytest.mark.parametrize(
+    "redis_url", ["redis://localhost:6379/0", "redis://cache:6380/2"]
+)
 def test_server_is_lazy_shared_and_preserves_transport_settings(
-    monkeypatch: pytest.MonkeyPatch, redis_url: str | None
+    monkeypatch: pytest.MonkeyPatch, redis_url: str
 ) -> None:
     """Retain one handler-free server, Redis channel and connection limits."""
     monkeypatch.setattr(realtime, "_sio", None)
-    monkeypatch.delenv("REDIS_URL", raising=False)
-    if redis_url:
-        monkeypatch.setenv("REDIS_URL", redis_url)
     manager = Mock()
     server = Mock()
     monkeypatch.setattr(realtime.socketio, "AsyncRedisManager", manager)
@@ -40,13 +39,14 @@ def test_server_is_lazy_shared_and_preserves_transport_settings(
     manager.assert_not_called()
     server.assert_not_called()
 
-    with override_settings(SIO_CORS_ALLOWED_ORIGINS=["https://chat.example.com"]):
+    with override_settings(
+        SIO_CORS_ALLOWED_ORIGINS=["https://chat.example.com"],
+        SOCKETIO_REDIS_URL=redis_url,
+    ):
         assert realtime.get_sio_server() is server.return_value
         assert realtime.get_sio_server() is server.return_value
 
-    manager.assert_called_once_with(
-        redis_url or "redis://localhost:6379/0", channel="opencuria-runner"
-    )
+    manager.assert_called_once_with(redis_url, channel="opencuria-runner")
     server.assert_called_once_with(
         async_mode="asgi",
         client_manager=manager.return_value,
@@ -142,13 +142,24 @@ def test_frame_limit_is_the_contract_limit_uvicorn_enforces() -> None:
 
 def test_real_server_uses_the_bounded_packet_and_limit(monkeypatch) -> None:
     monkeypatch.setattr(realtime, "_sio", None)
-    monkeypatch.setattr(realtime.socketio, "AsyncRedisManager", Mock())
     server = realtime.get_sio_server()
     try:
         assert server.packet_class is realtime.BoundedPacket
         assert server.eio.max_http_buffer_size == realtime.SOCKETIO_MAX_FRAME_BYTES
     finally:
         monkeypatch.setattr(realtime, "_sio", None)
+
+
+def test_without_a_redis_url_events_stay_in_the_process(monkeypatch) -> None:
+    """The test suite runs without Redis: no Redis manager, no connection."""
+    monkeypatch.setattr(realtime, "_sio", None)
+    redis_manager = Mock(side_effect=AssertionError("no Redis without a URL"))
+    monkeypatch.setattr(realtime.socketio, "AsyncRedisManager", redis_manager)
+
+    with override_settings(SOCKETIO_REDIS_URL=None):
+        server = realtime.get_sio_server()
+
+    assert type(server.manager) is socketio.AsyncManager
 
 
 def test_packets_announcing_too_many_attachments_are_rejected() -> None:

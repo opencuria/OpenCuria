@@ -11,12 +11,12 @@ handlers when it builds the app; this module owns no application policy.
 
 from __future__ import annotations
 
-import os
 from collections import defaultdict
 from typing import TypeVar
 
 import socketio
 import structlog
+from django.conf import settings as django_settings
 from typing_extensions import override
 
 from common.generated import realtime_runner as runner_protocol
@@ -72,19 +72,27 @@ _frontend_sid_workspaces: dict[str, set[str]] = defaultdict(set)
 _frontend_users: dict[str, str] = {}
 
 
+def _client_manager() -> socketio.AsyncManager:
+    """Return the manager that fans events out to the clients of every process.
+
+    The API server and the execution service share clients through Redis
+    pub/sub; without ``SOCKETIO_REDIS_URL`` (the test suite) events stay in
+    this process and no Redis connection is opened.
+    """
+    redis_url: str | None = django_settings.SOCKETIO_REDIS_URL
+    if redis_url is None:
+        return socketio.AsyncManager()
+    return socketio.AsyncRedisManager(redis_url, channel="opencuria-runner")
+
+
 def get_sio_server() -> socketio.AsyncServer:
     """Get or create the Socket.IO server singleton (without handlers)."""
     global _sio
     if _sio is None:
-        from django.conf import settings as django_settings
-
         cors_origins = getattr(django_settings, "SIO_CORS_ALLOWED_ORIGINS", "*")
         _sio = socketio.AsyncServer(
             async_mode="asgi",
-            client_manager=socketio.AsyncRedisManager(
-                os.environ.get("REDIS_URL", "redis://localhost:6379/0"),
-                channel="opencuria-runner",
-            ),
+            client_manager=_client_manager(),
             cors_allowed_origins=cors_origins,
             logger=False,
             engineio_logger=False,

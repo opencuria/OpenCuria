@@ -148,3 +148,23 @@ def test_empty_compose_values_keep_the_auth_defaults() -> None:
         "keycloak",
         "openid email profile",
     ]
+
+
+@pytest.mark.parametrize(
+    ("redis_url", "expected"),
+    [(None, "redis://localhost:6379/0"), ("redis://redis:6379/1", None)],
+)
+def test_socketio_events_cross_processes_through_redis(
+    redis_url: str | None, expected: str | None
+) -> None:
+    """API server and execution service share Socket.IO clients via REDIS_URL."""
+    env = {"DJANGO_SETTINGS_MODULE": "config.settings.development"}
+    if redis_url is not None:
+        env["REDIS_URL"] = redis_url
+
+    result = run_python(
+        "from django.conf import settings; print(settings.SOCKETIO_REDIS_URL)", **env
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == (expected or redis_url)
