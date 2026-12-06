@@ -18,7 +18,7 @@ import { useNotificationStore } from '@/stores/notifications'
 import { useSidePanelStore } from '@/stores/sidePanel'
 import { useEditorStore } from '@/stores/editor'
 
-export interface WorkspaceUpload {
+interface WorkspaceUpload {
   directory: string
   filename: string
   body: Blob
