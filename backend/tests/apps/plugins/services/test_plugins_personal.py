@@ -36,7 +36,7 @@ from apps.runners.services.workspace_configuration import (
     WorkspaceConfigurationService,
 )
 from common.exceptions import ConflictError, NotFoundError
-from tests.apps.plugins.personal_support import (
+from tests.apps.plugins.personal_fixtures import (
     PLUGINS,
     create_plugin,
     make_caller,

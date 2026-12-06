@@ -16,7 +16,7 @@ from apps.credentials.services.credentials import CredentialSvc
 from apps.plugins.models import Plugin
 from apps.runners.models.runners import Runner
 from common.utils import hash_token
-from tests.apps.plugins.api_support import (
+from tests.apps.plugins.api_fixtures import (
     api_context,
     org_credential,
     plugin_with_secret,

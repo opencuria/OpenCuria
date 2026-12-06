@@ -13,7 +13,7 @@ from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
 from apps.runners.repositories.workspaces import NewWorkspace
 from common.utils import hash_token
-from tests.apps.plugins.api_support import (
+from tests.apps.plugins.api_fixtures import (
     api_context,
     minimal_plugin_body,
     org_credential,

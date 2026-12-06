@@ -27,7 +27,7 @@ from apps.runners.services.workspace_configuration import (
     WorkspaceConfigurationService,
 )
 from common.utils import decrypt_value
-from tests.apps.plugins.personal_support import (
+from tests.apps.plugins.personal_fixtures import (
     DEFAULT_PERMISSIONS,
     PLUGINS,
     make_caller,

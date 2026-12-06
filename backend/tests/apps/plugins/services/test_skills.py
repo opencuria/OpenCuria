@@ -26,7 +26,7 @@ from apps.plugins.services.plugins import (
 )
 from apps.plugins.services.skills import PluginSkillService
 from apps.plugins.services.validation import normalize_skill_payload
-from tests.apps.plugins.personal_support import create_plugin, make_caller, make_org
+from tests.apps.plugins.personal_fixtures import create_plugin, make_caller, make_org
 
 # ---------------------------------------------------------------------------
 # Skills

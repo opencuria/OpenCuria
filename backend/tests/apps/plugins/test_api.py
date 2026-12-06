@@ -17,7 +17,7 @@ from apps.organizations.models import MembershipRole
 from apps.plugins.models import Plugin
 from apps.plugins.services.catalog import OPENCURIA_PLUGIN_ID
 from tests.apps.accounts.factories import create_user
-from tests.apps.plugins.api_support import (
+from tests.apps.plugins.api_fixtures import (
     api_context,
     minimal_plugin_body,
     patch_json,
