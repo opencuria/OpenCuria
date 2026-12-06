@@ -1,3 +1,13 @@
+/** The async Clipboard API exists only in secure contexts (the DOM types claim it always does). */
+export function asyncClipboard(context: Window): Partial<Clipboard> | undefined {
+  return context.navigator.clipboard
+}
+
+/** The DOM types claim a body; a document that has not parsed one yet has none. */
+function documentBody(document: Document): HTMLElement | null {
+  return document.body
+}
+
 /**
  * Browser-only writer, independent of UI/stores. Call directly in the user
  * event before unrelated awaits. Once a native write starts it cannot be
@@ -10,8 +20,9 @@ export async function writeClipboardText(
 ): Promise<boolean> {
   if (signal?.aborted) return false
   try {
-    if (typeof context.navigator.clipboard?.writeText === 'function') {
-      await context.navigator.clipboard.writeText(text)
+    const clipboard = asyncClipboard(context)
+    if (typeof clipboard?.writeText === 'function') {
+      await clipboard.writeText(text)
       return !signal?.aborted
     }
   } catch {
@@ -23,7 +34,8 @@ export async function writeClipboardText(
 
 /** Plain-HTTP execCommand path: no focus transfer outside a menu/dialog's focus scope. */
 export function copyWithExecCommand(text: string, document: Document = window.document): boolean {
-  if (typeof document === 'undefined' || !document.body) return false
+  const body = documentBody(document)
+  if (!body) return false
   const selection = document.getSelection()
   if (!selection || typeof document.execCommand !== 'function') return false
 
@@ -43,7 +55,7 @@ export function copyWithExecCommand(text: string, document: Document = window.do
     payloadSet = true
   }
   try {
-    document.body.appendChild(span)
+    body.appendChild(span)
     const range = document.createRange()
     range.selectNodeContents(span)
     selection.removeAllRanges()

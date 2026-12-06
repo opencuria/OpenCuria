@@ -1,9 +1,15 @@
 import type { editor, IRange } from 'monaco-editor/editor.js'
 
+/** Monaco's EndOfLineSequence values; this module loads no Monaco runtime for the enum. */
+const END_OF_LINE = { lf: 0, crlf: 1 } as const
+
 type EditableModel = Pick<
   editor.ITextModel,
-  'getValue' | 'setValue' | 'pushStackElement' | 'pushEditOperations' | 'pushEOL'
-> & { getFullModelRange: () => IRange }
+  'getValue' | 'setValue' | 'pushStackElement' | 'pushEditOperations'
+> & {
+  getFullModelRange: () => IRange
+  pushEOL(eol: (typeof END_OF_LINE)[keyof typeof END_OF_LINE]): void
+}
 
 /** External reloads are undoable; v-model echoes leave the history intact. */
 export function updateMonacoModel(model: EditableModel, value: string): void {
@@ -27,6 +33,7 @@ export function updateMonacoModel(model: EditableModel, value: string): void {
     ],
     () => null,
   )
-  if (value.includes('\n')) model.pushEOL(value.includes('\r\n') ? 1 : 0)
+  if (value.includes('\n'))
+    model.pushEOL(value.includes('\r\n') ? END_OF_LINE.crlf : END_OF_LINE.lf)
   model.pushStackElement()
 }

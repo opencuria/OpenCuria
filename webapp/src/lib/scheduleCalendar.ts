@@ -143,7 +143,7 @@ export function formatWeekLabel(start: CalendarDay, end: CalendarDay): string {
 
 /** Five-field cron equivalent of a recurring stored schedule. */
 function taskCronExpression(task: ScheduleFields): string {
-  if (task.recurrence === 'cron') return task.cron_expression ?? ''
+  if (task.recurrence === 'cron') return task.cron_expression
   return scheduleDraftToCron(scheduleDraftFromTask(task))
 }
 
@@ -241,6 +241,85 @@ function layoutColumns(blocks: CalendarBlock[]): CalendarBlock[] {
   return sorted
 }
 
+interface TimedOccurrence {
+  minute: number
+  item: CalendarOccurrence
+}
+
+type NonEmpty<T> = [T, ...T[]]
+
+/** Differences between consecutive values. */
+function gapsBetween(values: readonly number[]): number[] {
+  const gaps: number[] = []
+  let previous: number | undefined
+  for (const value of values) {
+    if (previous !== undefined) gaps.push(value - previous)
+    previous = value
+  }
+  return gaps
+}
+
+/** Occurrences per task, kind and visible day, keyed in first-seen order. */
+function bucketOccurrences(
+  occurrences: CalendarOccurrence[],
+  firstDay: CalendarDay,
+  dayCount: number,
+  zone: string,
+): Map<string, { day: number; items: TimedOccurrence[] }> {
+  const buckets = new Map<string, { day: number; items: TimedOccurrence[] }>()
+  for (const occurrence of occurrences) {
+    const local = zonedTime(occurrence.at, zone)
+    const day = Math.round((local.day.getTime() - firstDay.getTime()) / 86_400_000)
+    if (day < 0 || day >= dayCount) continue
+    const key = `${occurrence.taskId}:${occurrence.kind}:${String(day)}`
+    const bucket = buckets.get(key) ?? { day, items: [] }
+    bucket.items.push({ minute: local.minute, item: occurrence })
+    buckets.set(key, bucket)
+  }
+  return buckets
+}
+
+/** Runs closer than a chip's height chain into one group. */
+function chainedRuns(items: TimedOccurrence[]): NonEmpty<TimedOccurrence>[] {
+  const groups: NonEmpty<TimedOccurrence>[] = []
+  for (const entry of items) {
+    const group = groups[groups.length - 1]
+    const previous = group?.[group.length - 1]
+    if (group && previous && entry.minute - previous.minute <= SERIES_GAP_MINUTES) group.push(entry)
+    else groups.push([entry])
+  }
+  return groups
+}
+
+function calendarBlock(part: NonEmpty<TimedOccurrence>, day: number): CalendarBlock {
+  const [first] = part
+  const last = part[part.length - 1] ?? first
+  const gaps = gapsBetween(part.map((entry) => entry.minute))
+  return {
+    key: `${first.item.taskId}:${first.item.kind}:${String(first.item.at.getTime())}`,
+    taskId: first.item.taskId,
+    kind: first.item.kind,
+    day,
+    start: first.minute,
+    end: last.minute,
+    step: gaps.length ? Math.max(Math.min(...gaps), 1) : 0,
+    occurrences: part.map((entry) => entry.item),
+    column: 0,
+    columns: 1,
+    inset: false,
+  }
+}
+
+/** Three or more chained runs form one series band; the rest stay single chips. */
+function dayBlocks(items: TimedOccurrence[], day: number): CalendarBlock[] {
+  items.sort((a, b) => a.item.at.getTime() - b.item.at.getTime())
+  return chainedRuns(items).flatMap((group) => {
+    const parts: NonEmpty<TimedOccurrence>[] =
+      group.length >= SERIES_MIN_RUNS ? [group] : group.map((entry) => [entry])
+    return parts.map((part) => calendarBlock(part, day))
+  })
+}
+
 /**
  * Group occurrences into blocks per task, kind and visible day of `zone`.
  * Three or more runs closer than a chip's height become one series band; the
@@ -252,50 +331,9 @@ export function buildCalendarBlocks(
   dayCount: number,
   zone: string,
 ): CalendarBlock[][] {
-  const buckets = new Map<
-    string,
-    { day: number; items: { minute: number; item: CalendarOccurrence }[] }
-  >()
-  for (const occurrence of occurrences) {
-    const local = zonedTime(occurrence.at, zone)
-    const day = Math.round((local.day.getTime() - firstDay.getTime()) / 86_400_000)
-    if (day < 0 || day >= dayCount) continue
-    const key = `${occurrence.taskId}:${occurrence.kind}:${String(day)}`
-    const bucket = buckets.get(key) ?? { day, items: [] }
-    bucket.items.push({ minute: local.minute, item: occurrence })
-    buckets.set(key, bucket)
-  }
   const days: CalendarBlock[][] = Array.from({ length: dayCount }, () => [])
-  for (const { day, items } of buckets.values()) {
-    items.sort((a, b) => a.item.at.getTime() - b.item.at.getTime())
-    const groups: (typeof items)[] = []
-    for (const entry of items) {
-      const group = groups[groups.length - 1]
-      const previous = group?.[group.length - 1]
-      if (group && previous && entry.minute - previous.minute <= SERIES_GAP_MINUTES)
-        group.push(entry)
-      else groups.push([entry])
-    }
-    for (const group of groups) {
-      const parts = group.length >= SERIES_MIN_RUNS ? [group] : group.map((entry) => [entry])
-      for (const part of parts) {
-        const first = part[0]!
-        const gaps = part.slice(1).map((entry, index) => entry.minute - part[index]!.minute)
-        days[day]!.push({
-          key: `${first.item.taskId}:${first.item.kind}:${String(first.item.at.getTime())}`,
-          taskId: first.item.taskId,
-          kind: first.item.kind,
-          day,
-          start: first.minute,
-          end: part[part.length - 1]!.minute,
-          step: gaps.length ? Math.max(Math.min(...gaps), 1) : 0,
-          occurrences: part.map((entry) => entry.item),
-          column: 0,
-          columns: 1,
-          inset: false,
-        })
-      }
-    }
+  for (const { day, items } of bucketOccurrences(occurrences, firstDay, dayCount, zone).values()) {
+    days[day]?.push(...dayBlocks(items, day))
   }
   return days.map(layoutDayBlocks)
 }
@@ -304,9 +342,7 @@ export function buildCalendarBlocks(
 export function describeSeries(block: Pick<CalendarBlock, 'occurrences'>): string {
   const times = block.occurrences.map((item) => item.at.getTime())
   if (times.length < 2) return ''
-  const gaps = new Set(
-    times.slice(1).map((time, index) => Math.round((time - times[index]!) / 60_000)),
-  )
+  const gaps = new Set(gapsBetween(times).map((gap) => Math.round(gap / 60_000)))
   const [gap] = [...gaps]
   if (gaps.size !== 1 || !gap) return `${String(times.length)} runs`
   if (gap < 60) return `Every ${String(gap)} min`
@@ -353,7 +389,7 @@ export function currentSchedulePatch(task: ScheduledTask): SchedulePatch {
     recurrence: task.recurrence,
     weekdays: [...task.weekdays],
     local_time: task.local_time,
-    cron_expression: task.cron_expression ?? '',
+    cron_expression: task.cron_expression,
     run_date: task.run_date ?? null,
   }
 }
@@ -387,15 +423,17 @@ export function rescheduleTask(task: ScheduledTask, from: Date, to: Date): Sched
   return JSON.stringify(next) === JSON.stringify(schedulePayload(draft)) ? null : next
 }
 
+/** The palette color number for the `index`-th workspace, repeating the palette. */
+function paletteColor(index: number): string {
+  return String(WORKSPACE_PALETTE[index % WORKSPACE_PALETTE.length] ?? WORKSPACE_PALETTE[0])
+}
+
 /** Stable, distinct palette colors for the given workspaces (by name order). */
 export function workspaceColors(workspaces: { id: string; name: string }[]): Map<string, string> {
   const sorted = [...workspaces].sort(
     (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
   )
   return new Map(
-    sorted.map((workspace, index) => [
-      workspace.id,
-      `var(--git-branch-${WORKSPACE_PALETTE[index % WORKSPACE_PALETTE.length]})`,
-    ]),
+    sorted.map((workspace, index) => [workspace.id, `var(--git-branch-${paletteColor(index)})`]),
   )
 }

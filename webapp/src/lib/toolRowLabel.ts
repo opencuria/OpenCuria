@@ -34,8 +34,8 @@ export function toolRowLabel(part: HarnessPart): ToolRowLabel {
 
   const match = /^([A-Z][A-Za-z]*)\s+(\S.*)$/.exec(label)
   if (!match) return { verb: label, object: '', hint: '' }
-  const verb = match[1]!
-  const object = match[2]!
+  // Both groups are mandatory in the pattern.
+  const [, verb = '', object = ''] = match
 
   if (PATH_TOOLS.has(resolveToolName(part).toLowerCase()) && object.includes('/')) {
     const { base, dir } = splitPath(object)

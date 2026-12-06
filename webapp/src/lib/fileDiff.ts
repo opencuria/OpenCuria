@@ -53,51 +53,60 @@ export function parseFileDiff(unified: string): ParsedFileDiff {
   }
 }
 
+/** Appends lines to one hunk, numbering its old and new sides. */
+class HunkWriter {
+  private oldNo: number
+  private newNo: number
+
+  constructor(private readonly hunk: FileDiffHunk) {
+    this.oldNo = hunk.oldStart
+    this.newNo = hunk.newStart
+  }
+
+  add(kind: DiffLineType, content: string): void {
+    if (kind === 'add') {
+      this.hunk.lines.push({ type: 'add', oldNo: null, newNo: this.newNo, content })
+      this.newNo += 1
+      return
+    }
+    if (kind === 'del') {
+      this.hunk.lines.push({ type: 'del', oldNo: this.oldNo, newNo: null, content })
+      this.oldNo += 1
+      return
+    }
+    this.hunk.lines.push({ type: 'context', oldNo: this.oldNo, newNo: this.newNo, content })
+    this.oldNo += 1
+    this.newNo += 1
+  }
+}
+
+function openHunk(hunks: FileDiffHunk[], oldStart: number, newStart: number): HunkWriter {
+  const hunk = { oldStart, newStart, lines: [] }
+  hunks.push(hunk)
+  return new HunkWriter(hunk)
+}
+
+function isSkippedLine(line: string): boolean {
+  return line.startsWith('--- ') || line.startsWith('+++ ') || line.startsWith('\\')
+}
+
 function parseHunks(unified: string): FileDiffHunk[] {
   const raw = unified.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
   if (!raw.trim()) return []
 
   const hunks: FileDiffHunk[] = []
-  let current: FileDiffHunk | null = null
-  let oldNo = 1
-  let newNo = 1
-
-  function startHunk(nextOld: number, nextNew: number): void {
-    current = { oldStart: nextOld, newStart: nextNew, lines: [] }
-    hunks.push(current)
-    oldNo = nextOld
-    newNo = nextNew
-  }
-
+  let current: HunkWriter | null = null
   for (const rawLine of raw.split('\n')) {
-    if (rawLine.startsWith('--- ') || rawLine.startsWith('+++ ')) continue
-    if (rawLine.startsWith('\\')) continue
-
+    if (isSkippedLine(rawLine)) continue
     const hunkMatch = HUNK_RE.exec(rawLine)
     if (hunkMatch) {
-      startHunk(Number(hunkMatch[1]), Number(hunkMatch[3]))
+      current = openHunk(hunks, Number(hunkMatch[1]), Number(hunkMatch[3]))
       continue
     }
-
-    if (!rawLine) continue
-    const kind = lineKind(rawLine)
+    const kind = rawLine ? lineKind(rawLine) : null
     if (!kind) continue
-    if (!current) startHunk(1, 1)
-
-    const content = rawLine.slice(1)
-    if (kind === 'add') {
-      current!.lines.push({ type: 'add', oldNo: null, newNo, content })
-      newNo += 1
-      continue
-    }
-    if (kind === 'del') {
-      current!.lines.push({ type: 'del', oldNo, newNo: null, content })
-      oldNo += 1
-      continue
-    }
-    current!.lines.push({ type: 'context', oldNo, newNo, content })
-    oldNo += 1
-    newNo += 1
+    current ??= openHunk(hunks, 1, 1)
+    current.add(kind, rawLine.slice(1))
   }
 
   return hunks.filter((hunk) => hunk.lines.length > 0)
@@ -127,10 +136,11 @@ function collapsedWindow(lines: FileDiffLine[]): FileDiffLine[] {
   if (first < 0) return lines.slice(0, COLLAPSED_DIFF_LINES)
 
   if (isSingleLineChange(lines)) {
+    // `first` is the first change, so the last change over all lines is the last from `first`.
     let last = first
-    for (let i = first; i < lines.length; i++) {
-      if (lines[i]!.type !== 'context') last = i
-    }
+    lines.forEach((line, index) => {
+      if (line.type !== 'context') last = index
+    })
     const start = Math.max(0, first - 1)
     const end = Math.min(lines.length, last + 2)
     return lines.slice(start, end).slice(0, COLLAPSED_DIFF_LINES)

@@ -8,6 +8,10 @@ export const MAX_PANEL_VIEWPORT_FRACTION = 3 / 5
 const SIDE_PANEL_TABS = ['git', 'desktop', 'terminal', 'files'] as const
 export type SidePanelTab = (typeof SIDE_PANEL_TABS)[number]
 
+function isPanelTab(value: unknown): value is SidePanelTab {
+  return SIDE_PANEL_TABS.some((tab) => tab === value)
+}
+
 /** @internal Exported for its tests. */
 export const DEFAULT_PANEL_TAB: SidePanelTab = 'terminal'
 
@@ -62,9 +66,7 @@ export function loadPanelState(): SidePanelState {
     const raw = readStored(STORED.sidePanelState)
     if (raw == null) return fallback
     const parsed = JSON.parse(raw) as Partial<SidePanelState>
-    const activeTab = SIDE_PANEL_TABS.includes(parsed.activeTab!)
-      ? parsed.activeTab!
-      : DEFAULT_PANEL_TAB
+    const activeTab = isPanelTab(parsed.activeTab) ? parsed.activeTab : DEFAULT_PANEL_TAB
     return { isOpen: parsed.isOpen === true, activeTab }
   } catch {
     return fallback

@@ -1,5 +1,16 @@
 import type { HarnessConversation, HarnessSession } from '@opencuria/chat-core/harness'
 
+/** Milliseconds of a backend timestamp, NaN when it is missing or unparsable. */
+function timestamp(value: string | null | undefined): number {
+  return value ? Date.parse(value) : Number.NaN
+}
+
+/** True only when both timestamps are known and `a` is later. */
+function isNewer(a: string | null | undefined, b: string | null | undefined): boolean {
+  const [first, second] = [timestamp(a), timestamp(b)]
+  return Number.isFinite(first) && Number.isFinite(second) && first > second
+}
+
 /**
  * The conversations feed can know a generated title before the workspace's
  * session snapshot does. Prefer that title only when its backend timestamp is
@@ -10,27 +21,14 @@ export function resolveActiveChatTitle(
   workspaceId: string,
   conversations: readonly HarnessConversation[],
 ): string | null {
-  if (!session || session.workspace_id !== workspaceId) return null
+  if (session?.workspace_id !== workspaceId) return null
 
-  const sessionTitle = session.title?.trim() || null
+  const sessionTitle = session.title.trim() || null
   const conversation = conversations.find(
     (row) => row.session_id === session.id && row.workspace_id === workspaceId,
   )
-  const conversationTitle = conversation?.title?.trim() || null
-  if (!conversationTitle) return sessionTitle
+  const conversationTitle = conversation?.title.trim()
+  if (!conversation || !conversationTitle) return sessionTitle
   if (!sessionTitle) return conversationTitle
-
-  const conversationUpdatedAt = conversation?.updated_at
-    ? Date.parse(conversation.updated_at)
-    : Number.NaN
-  const sessionUpdatedAt = session.updated_at ? Date.parse(session.updated_at) : Number.NaN
-  if (
-    Number.isFinite(conversationUpdatedAt) &&
-    Number.isFinite(sessionUpdatedAt) &&
-    conversationUpdatedAt > sessionUpdatedAt
-  ) {
-    return conversationTitle
-  }
-
-  return sessionTitle
+  return isNewer(conversation.updated_at, session.updated_at) ? conversationTitle : sessionTitle
 }
