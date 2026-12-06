@@ -51,21 +51,28 @@ class BuiltinScope:
 
 
 @dataclass(frozen=True)
+class HttpEndpoint:
+    """An HTTP server's URL, rendered headers and OAuth credential."""
+
+    url: str
+    headers: dict[str, str] = field(default_factory=dict[str, str], repr=False)
+    oauth: OAuthBinding | None = field(default=None, repr=False)
+    #: Read timeout of one request (the SDK's long-poll stream included).
+    request_timeout: float = 60.0
+
+
+@dataclass(frozen=True)
 class TransportTarget:
-    """Where and how one server's transport opens; secrets are ``repr=False``."""
+    """Where and how one server's transport opens; secrets are ``repr=False``.
+
+    *kind* selects the part that is used: the stdio process launch (with
+    the rendered env), the HTTP endpoint or the built-in server's run.
+    """
 
     desc: str
     kind: str
-    command: list[str]
-    cwd: str
-    url: str = ""
-    env: dict[str, str] = field(default_factory=dict[str, str], repr=False)
-    headers: dict[str, str] = field(default_factory=dict[str, str], repr=False)
-    oauth: OAuthBinding | None = field(default=None, repr=False)
-    startup_timeout: float = 30.0
-    request_timeout: float = 60.0
-    #: The desktop lease that owns a stdio process (managed stream).
-    owner: dict[str, str] | None = None
+    stdio: ProcessStreamLaunch | None = field(default=None, repr=False)
+    http: HttpEndpoint | None = None
     builtin: BuiltinScope | None = None
 
 
@@ -86,15 +93,9 @@ _Opener = Callable[
 async def _open_stdio(
     stack: AsyncExitStack, accessor: WorkspaceAccessor, target: TransportTarget
 ) -> OpenedTransport:
-    if not target.command:
+    launch = target.stdio
+    if launch is None or not launch.command:
         raise McpServerHealthError(f"MCP server {target.desc} has no stdio command")
-    launch = ProcessStreamLaunch(
-        list(target.command),
-        target.cwd,
-        dict(target.env),
-        timeout=target.startup_timeout,
-        owner=target.owner,
-    )
     streams = await stack.enter_async_context(
         workspace_stdio_client(accessor, launch, server_desc=target.desc)
     )
@@ -131,8 +132,16 @@ async def _open_builtin(
     return OpenedTransport(server.streams, server.approval_reason)
 
 
+def _endpoint(target: TransportTarget) -> HttpEndpoint:
+    """Return the target's checked HTTP endpoint."""
+    if target.http is None:
+        raise McpServerHealthError(f"MCP server {target.desc} has no URL")
+    parse_mcp_http_url(target.http.url)
+    return target.http
+
+
 async def _client_factory(
-    accessor: WorkspaceAccessor, target: TransportTarget
+    accessor: WorkspaceAccessor, desc: str, endpoint: HttpEndpoint
 ) -> HttpClientFactory:
     """Return the client builder for where this server's requests leave.
 
@@ -141,22 +150,20 @@ async def _client_factory(
     Every other HTTP server is reached from inside the workspace, which
     may host it on its own localhost or network.
     """
-    if target.oauth is None:
-        return workspace_client_factory(accessor, target.url)
+    if endpoint.oauth is None:
+        return workspace_client_factory(accessor, endpoint.url)
     try:
-        origin = await resolve_public_origin(target.url)
+        origin = await resolve_public_origin(endpoint.url)
     except PublicEndpointError as exc:
         raise McpServerHealthError(
-            f"MCP server {target.desc} is not a public HTTPS endpoint: {exc}"
+            f"MCP server {desc} is not a public HTTPS endpoint: {exc}"
         ) from None
-    service_id = target.oauth.service_id
+    service_id = endpoint.oauth.service_id
     if service_id is None:
         # Fail closed: without its service the token cannot be resolved, and
         # the server must not fall back to the workspace relay.
-        raise McpServerHealthError(
-            f"MCP server {target.desc} has no OAuth service configured"
-        )
-    auth = McpOAuthHTTPAuth(target.oauth.credential_id, service_id, target.url)
+        raise McpServerHealthError(f"MCP server {desc} has no OAuth service configured")
+    auth = McpOAuthHTTPAuth(endpoint.oauth.credential_id, service_id, endpoint.url)
     return oauth_client_factory(origin, auth)
 
 
@@ -164,12 +171,14 @@ async def _open_streamable_http(
     stack: AsyncExitStack, accessor: WorkspaceAccessor, target: TransportTarget
 ) -> OpenedTransport:
     """Open streamable HTTP over one entered client passed to the SDK."""
-    parse_mcp_http_url(target.url)
-    new_client = await _client_factory(accessor, target)
-    client = new_client(dict(target.headers), _http_timeout(target))
+    endpoint = _endpoint(target)
+    new_client = await _client_factory(accessor, target.desc, endpoint)
+    client = new_client(
+        dict(endpoint.headers), httpx.Timeout(30.0, read=endpoint.request_timeout)
+    )
     await stack.enter_async_context(client)
     read, write, _session_id = await stack.enter_async_context(
-        streamable_http_client(target.url, http_client=client)
+        streamable_http_client(endpoint.url, http_client=client)
     )
     return OpenedTransport((read, write))
 
@@ -183,22 +192,18 @@ async def _open_sse(
     client is reused. OAuth clients always carry their own auth; the SDK
     cannot replace it.
     """
-    parse_mcp_http_url(target.url)
-    new_client = await _client_factory(accessor, target)
+    endpoint = _endpoint(target)
+    new_client = await _client_factory(accessor, target.desc, endpoint)
     streams = await stack.enter_async_context(
         mcp_sse.sse_client(
-            target.url,
-            headers=dict(target.headers),
+            endpoint.url,
+            headers=dict(endpoint.headers),
             httpx_client_factory=per_call_client_factory(
-                new_client, dict(target.headers)
+                new_client, dict(endpoint.headers)
             ),
         )
     )
     return OpenedTransport(streams)
-
-
-def _http_timeout(target: TransportTarget) -> httpx.Timeout:
-    return httpx.Timeout(30.0, read=target.request_timeout)
 
 
 _OPENERS: dict[str, _Opener] = {

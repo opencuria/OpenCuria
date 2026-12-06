@@ -33,6 +33,7 @@ from typing_extensions import TypeIs
 from apps.credentials.exceptions import McpOAuthUnauthorizedError
 from apps.harness.access.base import ACCESSOR_FAILURES, WorkspaceAccessor
 from apps.harness.access.guest import guest_of
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.access.shielding import cleanup_rpc
 from apps.harness.computer_use.desktop import AgentDesktop, DesktopBusyError
 from apps.harness.computer_use.desktop_leases import DesktopLease
@@ -51,7 +52,13 @@ from .discovery import (
 from .results import normalize_call_result
 from .stdio import accessor_diagnostics, accessor_stderr_excerpt
 from .streams import SessionStreams
-from .transports import BuiltinScope, OAuthBinding, TransportTarget, open_transport
+from .transports import (
+    BuiltinScope,
+    HttpEndpoint,
+    OAuthBinding,
+    TransportTarget,
+    open_transport,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -203,15 +210,21 @@ class McpServerConnection:
         return TransportTarget(
             desc=self.desc,
             kind=(self.transport or "").strip().lower(),
-            command=list(self.command),
-            cwd=self.cwd,
-            url=self.url,
-            env=dict(self.env),
-            headers=dict(self.headers or {}),
-            oauth=oauth,
-            startup_timeout=float(self.startup_timeout_seconds or 30.0),
-            request_timeout=float(self.request_timeout_seconds or 60.0),
-            owner=self.desktop_lease.owner if self.desktop_lease is not None else None,
+            stdio=ProcessStreamLaunch(
+                list(self.command),
+                self.cwd,
+                dict(self.env),
+                timeout=float(self.startup_timeout_seconds or 30.0),
+                owner=(
+                    self.desktop_lease.owner if self.desktop_lease is not None else None
+                ),
+            ),
+            http=HttpEndpoint(
+                self.url,
+                dict(self.headers or {}),
+                oauth,
+                request_timeout=float(self.request_timeout_seconds or 60.0),
+            ),
             builtin=builtin,
         )
 
