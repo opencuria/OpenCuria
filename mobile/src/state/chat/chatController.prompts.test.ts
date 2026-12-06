@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@opencuria/client/api";
 import type { HarnessSession } from "@opencuria/chat-core/harness";
 import { ChatController } from "./chatController";
@@ -38,7 +38,8 @@ describe("ChatController", () => {
 
     const shown = controller.getSnapshot().messages;
     expect(shown.map((row) => row.content)).toEqual(["existing", "next step"]);
-    const prompt = shown[1]!;
+    const prompt = shown[1];
+    assert.exists(prompt);
     expect(prompt.id).toMatch(/^local-user-/);
     expect(prompt.skill_ids).toEqual(["skill"]);
     expect(Object.isFrozen(prompt)).toBe(true);
@@ -62,7 +63,7 @@ describe("ChatController", () => {
     );
     vi.mocked(client.harness.timeline).mockImplementation((id) =>
       Promise.resolve(
-        timeline(rows.get(id)!, [
+        timeline(rows.get(id) ?? session(id), [
           { ...message("u1", "user", "build it"), session_id: id, position: 0 },
         ]),
       ),
@@ -73,7 +74,8 @@ describe("ChatController", () => {
     const pending = controller.getSnapshot().messages;
     expect(controller.getSnapshot().activeSessionId).toBeNull();
     expect(pending.map((row) => row.content)).toEqual(["build it"]);
-    const key = pending[0]!.client_key;
+    const key = pending[0]?.client_key;
+    assert.exists(key);
 
     const result = session("created-1", { status: "busy" });
     rows.set(result.id, result);
@@ -96,7 +98,8 @@ describe("ChatController", () => {
     await openRoot(controller);
 
     const dropPreview = controller.previewPrompt("What is this?");
-    const preview = controller.getSnapshot().messages.at(-1)!;
+    const preview = controller.getSnapshot().messages.at(-1);
+    assert.exists(preview);
     expect(preview.content).toBe("What is this?");
 
     const prompt =
@@ -196,7 +199,7 @@ describe("ChatController", () => {
       position: 1,
     };
     vi.mocked(client.harness.timeline).mockResolvedValue(
-      timeline(rows.get("root")!, [original, stopped]),
+      timeline(rows.get("root") ?? session("root"), [original, stopped]),
     );
     const controller = new ChatController(client);
     await openRoot(controller);
@@ -260,7 +263,7 @@ describe("ChatController", () => {
       { ...message("a1", "assistant", "answer"), position: 1 },
     ];
     vi.mocked(client.harness.timeline).mockResolvedValue(
-      timeline(rows.get("root")!, original),
+      timeline(rows.get("root") ?? session("root"), original),
     );
     const controller = new ChatController(client);
     await openRoot(controller);

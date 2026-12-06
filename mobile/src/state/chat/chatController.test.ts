@@ -15,6 +15,7 @@ import {
   makeClient,
   openRoot,
 } from "./chatController.fixtures";
+import type { HarnessTimeline } from "@opencuria/client/types/harness";
 
 describe("ChatController", () => {
   it.each(["sessions/", "timeline"])(
@@ -34,12 +35,12 @@ describe("ChatController", () => {
         getOrganizationId: () => "org-a",
         onAuthenticationExpired,
         requestTimeoutMs: 1_000,
-        fetch: vi.fn(async (input, init) => {
+        fetch: vi.fn<typeof fetch>(async (input, init) => {
           expect(init?.headers).toMatchObject({
             Authorization: "Bearer access",
             "X-Organization-Id": "org-a",
           });
-          const url = String(input);
+          const url = input instanceof Request ? input.url : input.toString();
           if (
             shouldStall &&
             (endpoint === "timeline"
@@ -335,7 +336,11 @@ describe("ChatController", () => {
     };
     vi.mocked(client.harness.timeline).mockImplementation((id) =>
       Promise.resolve(
-        timeline(rows.get(id)!, [], id === "child" ? [permission] : []),
+        timeline(
+          rows.get(id) ?? session(id),
+          [],
+          id === "child" ? [permission] : [],
+        ),
       ),
     );
     const controller = new ChatController(client);
@@ -426,7 +431,7 @@ describe("ChatController", () => {
       status: "pending",
     };
     const { client } = makeClient([root, child]);
-    const release = deferred<TimelineFixture>();
+    const release = deferred<HarnessTimeline>();
     vi.mocked(client.harness.timeline).mockImplementation((id) =>
       Promise.resolve(
         id === "root" ? timeline(root, [], [permission]) : release.promise,
@@ -549,7 +554,7 @@ describe("ChatController", () => {
     }));
     const { client } = makeClient([root]);
     vi.mocked(client.harness.timeline).mockImplementation(
-      async (_id, _signal, range) => {
+      (_id, _signal, range) => {
         const before = range?.before ?? Number.POSITIVE_INFINITY;
         const since = range?.since ?? 0;
         const limit = range?.limit ?? null;
@@ -558,10 +563,10 @@ describe("ChatController", () => {
         );
         if (limit !== null) shown = shown.slice(-limit);
         const first = shown[0]?.position ?? 0;
-        return {
+        return Promise.resolve({
           ...timeline(root, structuredClone(shown)),
           older_count: first,
-        };
+        });
       },
     );
     const controller = new ChatController(client);
@@ -591,7 +596,7 @@ describe("ChatController", () => {
 
   it("waits for an in-flight busy timeline before taking the post-idle snapshot", async () => {
     const root = session("root", { status: "busy" });
-    const first = deferred<TimelineFixture>();
+    const first = deferred<HarnessTimeline>();
     const final = timeline(root, [
       message("answer", "assistant", "final answer"),
     ]);

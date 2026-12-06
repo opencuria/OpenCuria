@@ -12,6 +12,12 @@ import {
   type TimelinePrefetch,
 } from "./chatStore";
 
+/** The state a refresh started from; later changes make its result stale. */
+interface RefreshStart extends SelectionContext {
+  listGeneration: number;
+  activeSessionId: string | null;
+}
+
 /** Navigation and loading of `ChatController`; see `chatController.ts`. */
 export abstract class ChatSync extends ChatStore {
   /** Load workspace session summaries and optionally open one session. */
@@ -58,101 +64,131 @@ export abstract class ChatSync extends ChatStore {
   ): Promise<void> {
     this.assertLive();
     if (!workspaceId) throw new Error("A workspace id is required");
-    if (this.workspaceId !== workspaceId) {
-      this.releaseWorkspace?.();
-      this.releaseWorkspace = null;
-      this.workspaceGeneration += 1;
-      this.selectionGeneration += 1;
-      this.workspaceId = workspaceId;
-      this.activeSessionId = null;
-      this.sessions = [];
-      this.ownedSessionIds.clear();
-      this.trustedChildSessionIds.clear();
-      this.timeline.clear();
-      this.messagesBySession.clear();
-      this.todosBySession.clear();
-      this.permissionsById.clear();
-      this.questionsById.clear();
-      this.steersBySession.clear();
-      this.scheduledBySession.clear();
-      this.steerRevisions.clear();
-      this.scheduledRevisions.clear();
-      this.sendFlights.clear();
-      this.createFlights.clear();
-      this.readFlights.clear();
-      this.unreadFlights.clear();
-      this.sessionRevisions.clear();
-      this.sessionTombstones.clear();
-      this.pendingSends.clear();
-      this.pendingPrompt = null;
-      this.preview = null;
-      this.activeWorkspaceSessionsLoaded = false;
-      this.sessionListGeneration += 1;
-      this.sessionsFlight = null;
+    if (this.workspaceId !== workspaceId) this.switchWorkspace(workspaceId);
+    if (this.activeWorkspaceSessionsLoaded && !refreshSessions) return;
+    const flight = this.sessionsFlightFor(workspaceId);
+    try {
+      await flight.promise;
+    } finally {
+      if (this.sessionsFlight === flight) this.sessionsFlight = null;
+    }
+  }
+
+  /** Forget everything of the previous workspace and join the new one's room. */
+  private switchWorkspace(workspaceId: string): void {
+    this.releaseWorkspace?.();
+    this.releaseWorkspace = null;
+    this.workspaceGeneration += 1;
+    this.selectionGeneration += 1;
+    this.workspaceId = workspaceId;
+    this.activeSessionId = null;
+    this.sessions = [];
+    for (const collection of [
+      this.ownedSessionIds,
+      this.trustedChildSessionIds,
+      this.messagesBySession,
+      this.todosBySession,
+      this.permissionsById,
+      this.questionsById,
+      this.steersBySession,
+      this.scheduledBySession,
+      this.steerRevisions,
+      this.scheduledRevisions,
+      this.sendFlights,
+      this.createFlights,
+      this.readFlights,
+      this.unreadFlights,
+      this.sessionRevisions,
+      this.sessionTombstones,
+      this.pendingSends,
+    ])
+      collection.clear();
+    this.timeline.clear();
+    this.pendingPrompt = null;
+    this.preview = null;
+    this.activeWorkspaceSessionsLoaded = false;
+    this.sessionListGeneration += 1;
+    this.sessionsFlight = null;
+    this.loading = true;
+    this.error = null;
+    this.releaseWorkspace =
+      this.client.realtime.subscribeWorkspace(workspaceId);
+    this.connected = this.client.realtime.isConnected;
+    this.publish();
+  }
+
+  /** The session list request of this workspace, joined when one travels. */
+  private sessionsFlightFor(
+    workspaceId: string,
+  ): NonNullable<typeof this.sessionsFlight> {
+    const workspaceGeneration = this.workspaceGeneration;
+    const current = this.sessionsFlight;
+    if (
+      current?.workspaceId === workspaceId &&
+      current.workspaceGeneration === workspaceGeneration
+    )
+      return current;
+    const flight = {
+      workspaceId,
+      workspaceGeneration,
+      promise: this.requestSessions(workspaceId),
+    };
+    this.sessionsFlight = flight;
+    return flight;
+  }
+
+  private async requestSessions(workspaceId: string): Promise<void> {
+    const revisions = new Map(this.sessionRevisions);
+    const list = {
+      workspaceId,
+      workspaceGeneration: this.workspaceGeneration,
+      listGeneration: ++this.sessionListGeneration,
+    };
+    if (!this.loading || this.error !== null) {
       this.loading = true;
       this.error = null;
-      this.releaseWorkspace =
-        this.client.realtime.subscribeWorkspace(workspaceId);
-      this.connected = this.client.realtime.isConnected;
       this.publish();
     }
-
-    const workspaceGeneration = this.workspaceGeneration;
-    if (!this.activeWorkspaceSessionsLoaded || refreshSessions) {
-      let flight = this.sessionsFlight;
-      if (
-        !flight ||
-        flight.workspaceId !== workspaceId ||
-        flight.workspaceGeneration !== workspaceGeneration
-      ) {
-        const revisions = new Map(this.sessionRevisions);
-        const listGeneration = ++this.sessionListGeneration;
-        if (!this.loading || this.error !== null) {
-          this.loading = true;
-          this.error = null;
-          this.publish();
-        }
-        const request = (async () => {
-          try {
-            const rows = await this.client.harness.listSessions(workspaceId);
-            if (
-              this.disposed ||
-              workspaceGeneration !== this.workspaceGeneration ||
-              this.workspaceId !== workspaceId ||
-              listGeneration !== this.sessionListGeneration
-            )
-              return;
-            this.replaceSessions(rows, revisions);
-          } catch (error) {
-            if (
-              workspaceGeneration === this.workspaceGeneration &&
-              listGeneration === this.sessionListGeneration &&
-              !this.disposed
-            ) {
-              this.loading = false;
-              this.setError(error, "Failed to load sessions");
-            }
-            throw error;
-          } finally {
-            if (
-              workspaceGeneration === this.workspaceGeneration &&
-              listGeneration === this.sessionListGeneration &&
-              !this.disposed
-            ) {
-              this.loading = false;
-              this.publish();
-            }
-          }
-        })();
-        flight = { workspaceId, workspaceGeneration, promise: request };
-        this.sessionsFlight = flight;
+    try {
+      const rows = await this.client.harness.listSessions(workspaceId);
+      if (this.listIsCurrent(list) && this.workspaceId === workspaceId)
+        this.replaceSessions(rows, revisions);
+    } catch (error) {
+      if (this.listIsCurrent(list)) {
+        this.loading = false;
+        this.setError(error, "Failed to load sessions");
       }
-      try {
-        await flight.promise;
-      } finally {
-        if (this.sessionsFlight === flight) this.sessionsFlight = null;
+      throw error;
+    } finally {
+      if (this.listIsCurrent(list)) {
+        this.loading = false;
+        this.publish();
       }
     }
+  }
+
+  /** No newer workspace or session list request replaced this one. */
+  private listIsCurrent(list: {
+    workspaceGeneration: number;
+    listGeneration: number;
+  }): boolean {
+    return (
+      !this.disposed &&
+      list.workspaceGeneration === this.workspaceGeneration &&
+      list.listGeneration === this.sessionListGeneration
+    );
+  }
+
+  /** The navigation is still the newest one in the same workspace. */
+  private navigationIsCurrent(
+    workspaceId: string,
+    navigation: number,
+  ): boolean {
+    return (
+      !this.disposed &&
+      this.workspaceId === workspaceId &&
+      navigation === this.navigationGeneration
+    );
   }
 
   /** Select a new empty composer state without creating a server session. */
@@ -176,48 +212,69 @@ export abstract class ChatSync extends ChatStore {
   async openSession(sessionId: string): Promise<void> {
     this.assertLive();
     const navigation = ++this.navigationGeneration;
-    if (!this.workspaceId)
-      throw new Error("Open a workspace before opening a session");
     const workspaceId = this.workspaceId;
-    const hadLoadedSessions = this.activeWorkspaceSessionsLoaded;
-    if (!this.activeWorkspaceSessionsLoaded)
-      await this.loadWorkspace(workspaceId);
+    if (!workspaceId)
+      throw new Error("Open a workspace before opening a session");
+    // Without a request to wait for, the chat opens in this same tick.
+    const listed =
+      this.activeWorkspaceSessionsLoaded &&
+      this.sessions.some((item) => item.id === sessionId);
     if (
-      this.disposed ||
-      this.workspaceId !== workspaceId ||
-      navigation !== this.navigationGeneration
+      !listed &&
+      !(await this.listSession(workspaceId, sessionId, navigation))
     )
       return;
-    if (
-      hadLoadedSessions &&
-      !this.sessions.some((item) => item.id === sessionId)
-    ) {
-      await this.loadWorkspace(workspaceId, true);
-      if (
-        this.disposed ||
-        this.workspaceId !== workspaceId ||
-        navigation !== this.navigationGeneration
-      )
-        return;
-    }
     const session = this.sessions.find((item) => item.id === sessionId);
-    if (!session || session.workspace_id !== this.workspaceId) {
+    if (session?.workspace_id !== workspaceId)
       throw new Error("Session does not belong to the active workspace");
-    }
     if (this.activeSessionId !== sessionId) {
       if (this.activeSessionId) this.touchTranscript(this.activeSessionId);
       this.selectionGeneration += 1;
       this.activeSessionId = sessionId;
     }
-    const context = this.captureSelection()!;
+    const context: SelectionContext = {
+      workspaceId,
+      workspaceGeneration: this.workspaceGeneration,
+      selectionGeneration: this.selectionGeneration,
+    };
     this.loading = !this.messagesBySession.has(sessionId);
     this.error = null;
     this.touchTranscript(sessionId);
     this.publish();
     this.maybeMarkRead(sessionId);
+    await this.showSession(sessionId, context);
+  }
+
+  /**
+   * Load the session list until it has the session (a chat created on
+   * another device needs a refresh); false when navigation moved on.
+   */
+  private async listSession(
+    workspaceId: string,
+    sessionId: string,
+    navigation: number,
+  ): Promise<boolean> {
+    const hadLoadedSessions = this.activeWorkspaceSessionsLoaded;
+    if (!hadLoadedSessions) await this.loadWorkspace(workspaceId);
+    if (!this.navigationIsCurrent(workspaceId, navigation)) return false;
+    if (
+      !hadLoadedSessions ||
+      this.sessions.some((item) => item.id === sessionId)
+    )
+      return true;
+    await this.loadWorkspace(workspaceId, true);
+    return this.navigationIsCurrent(workspaceId, navigation);
+  }
+
+  /**
+   * The chat is shown once its own messages are there; subtasks and the
+   * messages before the newest ones follow in the background.
+   */
+  private async showSession(
+    sessionId: string,
+    context: SelectionContext,
+  ): Promise<void> {
     try {
-      // The chat is shown once its own messages are there; subtasks and the
-      // messages before the newest ones follow in the background.
       await this.fetchTimeline(sessionId, context);
       this.loadRest(sessionId, context);
     } catch (error) {
@@ -255,10 +312,13 @@ export abstract class ChatSync extends ChatStore {
     this.assertLive();
     const workspaceId = this.workspaceId;
     if (!workspaceId) return;
-    const workspaceGeneration = this.workspaceGeneration;
-    const selectionGeneration = this.selectionGeneration;
-    const activeSessionId = this.activeSessionId;
-    const listGeneration = ++this.sessionListGeneration;
+    const started: RefreshStart = {
+      workspaceId,
+      workspaceGeneration: this.workspaceGeneration,
+      selectionGeneration: this.selectionGeneration,
+      listGeneration: ++this.sessionListGeneration,
+      activeSessionId: this.activeSessionId,
+    };
     const revisions = new Map(this.sessionRevisions);
     const initial = !this.activeWorkspaceSessionsLoaded;
     if (initial) this.loading = true;
@@ -266,55 +326,58 @@ export abstract class ChatSync extends ChatStore {
     this.publish();
     try {
       const rows = await this.client.harness.listSessions(workspaceId);
-      if (
-        this.disposed ||
-        this.workspaceId !== workspaceId ||
-        this.workspaceGeneration !== workspaceGeneration ||
-        this.sessionListGeneration !== listGeneration
-      )
-        return;
+      if (!this.refreshListIsCurrent(started)) return;
       this.replaceSessions(rows, revisions);
-      if (
-        this.selectionGeneration !== selectionGeneration ||
-        this.activeSessionId !== activeSessionId ||
-        !activeSessionId
-      )
-        return;
-      // A run that finished while the app was away is read once it is shown.
-      this.maybeMarkRead(activeSessionId);
-      const context = { workspaceId, workspaceGeneration, selectionGeneration };
-      const lineageIds = collectDescendantSessionIds(
-        activeSessionId,
-        this.sessions,
-      );
-      await Promise.all(
-        lineageIds.map((id) => this.fetchTimeline(id, context, true)),
-      );
-      // Older messages that failed to load are retried.
-      void this.timeline.backfill(activeSessionId, {
-        isCurrent: () => this.selectionIsCurrent(context, activeSessionId),
-      });
+      await this.reloadOpenChat(started);
     } catch (error) {
       if (
-        !this.disposed &&
-        this.workspaceId === workspaceId &&
-        this.workspaceGeneration === workspaceGeneration &&
-        this.sessionListGeneration === listGeneration &&
-        this.selectionGeneration === selectionGeneration
-      ) {
+        this.refreshListIsCurrent(started) &&
+        this.selectionGeneration === started.selectionGeneration
+      )
         this.setError(error, "Failed to refresh chat");
-      }
       throw error;
     } finally {
       if (
+        initial &&
         !this.disposed &&
-        this.workspaceGeneration === workspaceGeneration &&
-        initial
+        this.workspaceGeneration === started.workspaceGeneration
       ) {
         this.loading = false;
         this.publish();
       }
     }
+  }
+
+  /** No other workspace and no newer session list replaced the refresh's. */
+  private refreshListIsCurrent(started: RefreshStart): boolean {
+    return (
+      this.listIsCurrent(started) && this.workspaceId === started.workspaceId
+    );
+  }
+
+  /** Reload the chat that was open when the refresh began, if it still is. */
+  private async reloadOpenChat(started: RefreshStart): Promise<void> {
+    const { activeSessionId } = started;
+    if (
+      !activeSessionId ||
+      this.selectionGeneration !== started.selectionGeneration ||
+      this.activeSessionId !== activeSessionId
+    )
+      return;
+    // A run that finished while the app was away is read once it is shown.
+    this.maybeMarkRead(activeSessionId);
+    const context: SelectionContext = started;
+    const lineageIds = collectDescendantSessionIds(
+      activeSessionId,
+      this.sessions,
+    );
+    await Promise.all(
+      lineageIds.map((id) => this.fetchTimeline(id, context, true)),
+    );
+    // Older messages that failed to load are retried.
+    void this.timeline.backfill(activeSessionId, {
+      isCurrent: () => this.selectionIsCurrent(context, activeSessionId),
+    });
   }
 
   /** Persist a read marker. Pass `force` to clear a deliberate manual-unread flag. */

@@ -21,6 +21,27 @@ import {
 import { ChatEvents } from "./chatEvents";
 import { harnessMessageIn } from "@opencuria/chat-core/harness";
 
+/** A message for an open chat, with the workspace it was sent in. */
+interface SendRequest {
+  sessionId: string;
+  workspaceId: string;
+  workspaceGeneration: number;
+  prompt: string;
+  options: ChatRunOptions;
+}
+
+/** A prompt row shown before the server has it. */
+function optimisticPrompt(
+  sessionId: string,
+  content: string,
+  skillIds: string[] | undefined,
+  harnessId: HarnessId | undefined,
+): HarnessMessage {
+  return freezeTree(
+    createOptimisticPrompt({ sessionId, content, skillIds, harnessId }),
+  );
+}
+
 /** Turn actions of `ChatController`; see `chatController.ts`. */
 export abstract class ChatTurns extends ChatEvents {
   /** Create a new server conversation and seed its user row after POST success. */
@@ -70,14 +91,7 @@ export abstract class ChatTurns extends ChatEvents {
     // The new chat shows its prompt while the server creates it.
     const optimistic =
       this.takePreview(null, prompt) ??
-      freezeTree(
-        createOptimisticPrompt({
-          sessionId: "",
-          content: prompt,
-          skillIds: options.skillIds,
-          harnessId: options.harnessId,
-        }),
-      );
+      optimisticPrompt("", prompt, options.skillIds, options.harnessId);
     this.pendingPrompt = { workspaceId, message: optimistic };
     this.pendingSends.add(`new:${workspaceId}`);
     this.publish();
@@ -91,54 +105,58 @@ export abstract class ChatTurns extends ChatEvents {
         skill_ids: options.skillIds ?? [],
         harness_id: options.harnessId,
       });
-      if (
-        this.disposed ||
-        this.workspaceId !== workspaceId ||
-        this.workspaceGeneration !== workspaceGeneration
-      ) {
-        return session;
-      }
-      this.upsertSession(session);
-      this.selectSession(session.id);
-      // The same row moves into the chat; its echo inherits the render key.
-      this.messagesBySession.set(
-        session.id,
-        freezeMessages([
-          {
-            ...optimistic,
-            session_id: session.id,
-            harness_id: session.harness_id,
-          },
-        ]),
-      );
-      this.clearPendingPrompt(optimistic.id);
-      this.touchTranscript(session.id, true);
-      this.publish();
-      const context = this.captureSelection()!;
-      try {
-        await Promise.all(
-          collectDescendantSessionIds(session.id, this.sessions).map((id) =>
-            this.fetchTimeline(id, context),
-          ),
-        );
-      } catch (error) {
-        if (this.selectionIsCurrent(context)) {
-          this.setError(
-            error,
-            "Chat was created but its transcript could not be refreshed",
-          );
-        }
-      }
+      if (this.workspaceIsCurrent({ workspaceGeneration }))
+        await this.adoptCreatedSession(session, optimistic);
       return session;
     } catch (error) {
-      if (!this.disposed && this.workspaceGeneration === workspaceGeneration) {
+      if (this.workspaceIsCurrent({ workspaceGeneration }))
         this.setError(error, "Failed to create chat");
-      }
       throw error;
     } finally {
       this.clearPendingPrompt(optimistic.id);
       this.pendingSends.delete(`new:${workspaceId}`);
       this.publish();
+    }
+  }
+
+  /** Open the created chat with the prompt row the composer showed. */
+  private async adoptCreatedSession(
+    session: HarnessSession,
+    optimistic: HarnessMessage,
+  ): Promise<void> {
+    this.upsertSession(session);
+    this.selectSession(session.id);
+    // The same row moves into the chat; its echo inherits the render key.
+    this.messagesBySession.set(
+      session.id,
+      freezeMessages([
+        {
+          ...optimistic,
+          session_id: session.id,
+          harness_id: session.harness_id,
+        },
+      ]),
+    );
+    this.clearPendingPrompt(optimistic.id);
+    this.touchTranscript(session.id, true);
+    this.publish();
+    await this.loadLineage(
+      session.id,
+      "Chat was created but its transcript could not be refreshed",
+    );
+  }
+
+  /** Load a chat and its subtasks; a failure is reported in the open chat. */
+  private async loadLineage(sessionId: string, failure: string): Promise<void> {
+    const context = this.requireSelection();
+    try {
+      await Promise.all(
+        collectDescendantSessionIds(sessionId, this.sessions).map((id) =>
+          this.fetchTimeline(id, context),
+        ),
+      );
+    } catch (error) {
+      if (this.selectionIsCurrent(context)) this.setError(error, failure);
     }
   }
 
@@ -153,13 +171,11 @@ export abstract class ChatTurns extends ChatEvents {
     if (!workspaceId || !text.trim()) return () => undefined;
     const sessionId = this.activeSessionId;
     const session = this.sessions.find((row) => row.id === sessionId);
-    const message = freezeTree(
-      createOptimisticPrompt({
-        sessionId: sessionId ?? "",
-        content: text,
-        skillIds: options.skillIds,
-        harnessId: session?.harness_id ?? options.harnessId,
-      }),
+    const message = optimisticPrompt(
+      sessionId ?? "",
+      text,
+      options.skillIds,
+      session?.harness_id ?? options.harnessId,
     );
     if (sessionId) {
       this.messagesBySession.set(
@@ -195,8 +211,7 @@ export abstract class ChatTurns extends ChatEvents {
   ): HarnessMessage | null {
     const preview = this.preview;
     if (
-      !preview ||
-      preview.sessionId !== sessionId ||
+      preview?.sessionId !== sessionId ||
       preview.workspaceGeneration !== this.workspaceGeneration
     )
       return null;
@@ -226,19 +241,18 @@ export abstract class ChatTurns extends ChatEvents {
     if (!sessionId) return this.create(prompt, options);
     const existing = this.sendFlights.get(sessionId);
     if (existing) return existing;
-    const workspaceGeneration = this.workspaceGeneration;
     const workspaceId = this.workspaceId;
     if (!workspaceId)
       return Promise.reject(
         new Error("Open a workspace before sending a message"),
       );
-    const flight = this.performSend(
+    const flight = this.performSend({
       sessionId,
       workspaceId,
-      workspaceGeneration,
+      workspaceGeneration: this.workspaceGeneration,
       prompt,
       options,
-    ).finally(() => {
+    }).finally(() => {
       if (this.sendFlights.get(sessionId) === flight)
         this.sendFlights.delete(sessionId);
     });
@@ -246,30 +260,48 @@ export abstract class ChatTurns extends ChatEvents {
     return flight;
   }
 
-  private async performSend(
-    sessionId: string,
-    workspaceId: string,
-    workspaceGeneration: number,
-    prompt: string,
-    options: ChatRunOptions,
-  ): Promise<HarnessSession> {
+  private async performSend(request: SendRequest): Promise<HarnessSession> {
+    const { sessionId, workspaceGeneration, prompt, options } = request;
+    const optimistic = this.showSentPrompt(request);
+    this.pendingSends.add(sessionId);
+    this.publish();
+    try {
+      const updated = await this.client.harness.send(
+        sessionId,
+        harnessMessageIn(prompt, options),
+      );
+      if (this.workspaceIsCurrent({ workspaceGeneration })) {
+        this.upsertSession(updated);
+        await this.reconcileSent(sessionId);
+      }
+      return updated;
+    } catch (error) {
+      if (this.workspaceIsCurrent({ workspaceGeneration })) {
+        // The composer gets the text back; the bubble must not stay.
+        this.dropOptimisticPrompt(sessionId, optimistic.id);
+        this.setError(error, "Failed to send message");
+      }
+      throw error;
+    } finally {
+      this.pendingSends.delete(sessionId);
+      if (!this.disposed) this.publish();
+    }
+  }
+
+  /**
+   * The prompt shows at once. The send endpoint persists it before
+   * returning; the snapshot fetched then hands the row over to the server's
+   * copy (never to an identical older prompt).
+   */
+  private showSentPrompt(request: SendRequest): HarnessMessage {
+    const { sessionId, prompt, options } = request;
     const session = this.sessions.find((row) => row.id === sessionId);
     if (!session) throw new Error("The active session no longer exists");
     assertHarnessSessionSelection(session, options);
-    // The prompt shows at once. The send endpoint persists it before
-    // returning; the snapshot fetched then hands the row over to the server's
-    // copy (never to an identical older prompt).
     const previewed = this.takePreview(sessionId, prompt);
     const optimistic =
       previewed ??
-      freezeTree(
-        createOptimisticPrompt({
-          sessionId,
-          content: prompt,
-          skillIds: options.skillIds,
-          harnessId: session.harness_id,
-        }),
-      );
+      optimisticPrompt(sessionId, prompt, options.skillIds, session.harness_id);
     const shown = this.messagesBySession.get(sessionId) ?? EMPTY_MESSAGES;
     this.messagesBySession.set(
       sessionId,
@@ -280,42 +312,18 @@ export abstract class ChatTurns extends ChatEvents {
       ),
     );
     this.touchTranscript(sessionId);
-    this.pendingSends.add(sessionId);
-    this.publish();
+    return optimistic;
+  }
+
+  /** Load the open chat after a send; a failure keeps the sent message. */
+  private async reconcileSent(sessionId: string): Promise<void> {
+    const reconcile = this.captureSelection();
+    if (!reconcile || this.activeSessionId !== sessionId) return;
     try {
-      const updated = await this.client.harness.send(
-        sessionId,
-        harnessMessageIn(prompt, options),
-      );
-      if (
-        this.disposed ||
-        this.workspaceId !== workspaceId ||
-        this.workspaceGeneration !== workspaceGeneration
-      ) {
-        return updated;
-      }
-      this.upsertSession(updated);
-      const reconcile = this.captureSelection();
-      if (reconcile && this.activeSessionId === sessionId) {
-        try {
-          await this.fetchTimeline(sessionId, reconcile);
-        } catch (error) {
-          if (this.selectionIsCurrent(reconcile)) {
-            this.setError(error, "Message sent but transcript refresh failed");
-          }
-        }
-      }
-      return updated;
+      await this.fetchTimeline(sessionId, reconcile);
     } catch (error) {
-      if (!this.disposed && this.workspaceGeneration === workspaceGeneration) {
-        // The composer gets the text back; the bubble must not stay.
-        this.dropOptimisticPrompt(sessionId, optimistic.id);
-        this.setError(error, "Failed to send message");
-      }
-      throw error;
-    } finally {
-      this.pendingSends.delete(sessionId);
-      if (!this.disposed) this.publish();
+      if (this.selectionIsCurrent(reconcile))
+        this.setError(error, "Message sent but transcript refresh failed");
     }
   }
 
@@ -328,15 +336,10 @@ export abstract class ChatTurns extends ChatEvents {
     if (!context) return null;
     try {
       const updated = await this.client.harness.abort(sessionId);
-      if (
-        this.workspaceGeneration !== context.workspaceGeneration ||
-        this.disposed
-      )
-        return updated;
+      if (!this.workspaceIsCurrent(context)) return updated;
       this.upsertSession(updated);
-      if (updated.status === "idle" && this.isInActiveLineage(sessionId)) {
-        await this.fetchTimeline(sessionId, this.captureSelection()!, true);
-      }
+      if (updated.status === "idle" && this.isInActiveLineage(sessionId))
+        await this.fetchTimeline(sessionId, this.requireSelection(), true);
       return updated;
     } catch (error) {
       if (this.selectionIsCurrent(context))
@@ -366,24 +369,12 @@ export abstract class ChatTurns extends ChatEvents {
     // starts is not an unknown one to load.
     this.pendingSends.add(sessionId);
     try {
-      const request = this.timeline.edit(
-        sessionId,
-        messageId,
-        { content: prompt, skillIds: options.skillIds },
-        () =>
-          this.client.harness.edit(sessionId, messageId, {
-            prompt,
-            mode: options.mode ?? "",
-            model: options.model ?? "",
-            reasoning_effort: options.reasoningEffort ?? "",
-            skill_ids: options.skillIds ?? [],
-          }),
-      );
+      const request = this.requestEdit(sessionId, messageId, prompt, options);
       this.publish();
       const updated = await request;
       if (this.selectionIsCurrent(context)) {
         this.upsertSession(updated);
-        await this.fetchTimeline(sessionId, context).catch((error) => {
+        await this.fetchTimeline(sessionId, context).catch((error: unknown) => {
           this.setError(
             error,
             "Message was edited but transcript refresh failed",
@@ -401,6 +392,31 @@ export abstract class ChatTurns extends ChatEvents {
     }
   }
 
+  /** Show the edited prompt at once and send the edit (the timeline owns both). */
+  private requestEdit(
+    sessionId: string,
+    messageId: string,
+    prompt: string,
+    options: ChatRunOptions,
+  ): Promise<HarnessSession> {
+    return this.timeline.edit(
+      sessionId,
+      messageId,
+      {
+        content: prompt,
+        ...(options.skillIds ? { skillIds: options.skillIds } : {}),
+      },
+      () =>
+        this.client.harness.edit(sessionId, messageId, {
+          prompt,
+          mode: options.mode ?? "",
+          model: options.model ?? "",
+          reasoning_effort: options.reasoningEffort ?? "",
+          skill_ids: options.skillIds ?? [],
+        }),
+    );
+  }
+
   /** Copy through an assistant answer, or the full session, without starting a run. */
   async fork(
     afterMessageId?: string,
@@ -414,29 +430,13 @@ export abstract class ChatTurns extends ChatEvents {
         sessionId,
         afterMessageId ? { message_id: afterMessageId } : {},
       );
-      if (
-        this.disposed ||
-        this.workspaceGeneration !== context.workspaceGeneration ||
-        this.workspaceId !== context.workspaceId
-      ) {
-        return forked;
-      }
+      if (!this.workspaceIsCurrent(context)) return forked;
       this.upsertSession(forked);
       this.selectSession(forked.id);
-      const nextContext = this.captureSelection()!;
-      try {
-        await Promise.all(
-          collectDescendantSessionIds(forked.id, this.sessions).map((id) =>
-            this.fetchTimeline(id, nextContext),
-          ),
-        );
-      } catch (error) {
-        if (this.selectionIsCurrent(nextContext))
-          this.setError(
-            error,
-            "Conversation was forked but could not be loaded",
-          );
-      }
+      await this.loadLineage(
+        forked.id,
+        "Conversation was forked but could not be loaded",
+      );
       return forked;
     } catch (error) {
       if (this.selectionIsCurrent(context))

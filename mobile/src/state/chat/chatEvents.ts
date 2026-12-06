@@ -27,7 +27,7 @@ import {
 } from "@opencuria/chat-core/harnessSnapshots";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { cloneTodo, freezeMessages } from "./chatSnapshot";
-import type { ChatControllerOptions } from "./chatStore";
+import type { ChatControllerOptions, SessionEvent } from "./chatStore";
 import { ChatSync } from "./chatSync";
 
 /** Realtime events whose state a timeline snapshot also carries. */
@@ -51,6 +51,38 @@ function inheritRunSettings(
   if (!target.model && session?.model) target.model = session.model;
   if (!target.reasoning_effort && session?.reasoning_effort)
     target.reasoning_effort = session.reasoning_effort;
+}
+
+/** The assistant message of a turn that has not completed yet. */
+function isRunningAssistant(message: HarnessMessage): boolean {
+  return message.role === "assistant" && message.completed_at == null;
+}
+
+/** A started run's model and effort; the session's when the event has none. */
+function applyRunSettings(
+  target: HarnessMessage,
+  event: HarnessSessionStatusEvent,
+  session: HarnessSession | undefined,
+): void {
+  if (event.model) target.model = event.model;
+  else if (!target.model && session?.model) target.model = session.model;
+  target.reasoning_effort = event.reasoning_effort;
+}
+
+/** The session row after a status event; a started run marks it read. */
+function sessionWithStatus(
+  session: HarnessSession,
+  event: HarnessSessionStatusEvent,
+): HarnessSession {
+  return {
+    ...session,
+    status: event.status,
+    ...(event.model ? { model: event.model } : {}),
+    reasoning_effort: event.reasoning_effort,
+    ...(!session.manual_unread && event.status === "busy"
+      ? { unread: false }
+      : {}),
+  };
 }
 
 /** Realtime handling of `ChatController`; see `chatController.ts`. */
@@ -126,7 +158,8 @@ export abstract class ChatEvents extends ChatSync {
             message.role === "assistant" &&
             message.completed_at == null,
         );
-    if (index >= 0) next[index] = cloneMessage(current[index]!);
+    const found = current[index];
+    if (found) next[index] = cloneMessage(found);
     else if (!messageId) {
       const prior = current[current.length - 1];
       if (prior?.role === "assistant" && prior.completed_at != null)
@@ -144,24 +177,47 @@ export abstract class ChatEvents extends ChatSync {
     this.publish();
   }
 
-  /** A late event of a turn an edit replaced; it must not bring it back. */
-  private replacedTurn(sessionId: string, messageId?: string): boolean {
-    return this.timeline.isDiscarded(sessionId, messageId);
+  /**
+   * The event belongs to this workspace and not to a turn an edit replaced:
+   * a late event of a replaced turn must not bring it back.
+   */
+  private acceptsTurnEvent(event: SessionEvent & { message_id?: string }) {
+    return (
+      this.ownsEvent(event) &&
+      !this.timeline.isDiscarded(event.session_id, event.message_id)
+    );
+  }
+
+  /** The copied messages and the event's own message, for a subtask event. */
+  private subtaskEventMessages(event: SessionEvent & { message_id: string }): {
+    messages: HarnessMessage[];
+    message: HarnessMessage | undefined;
+  } | null {
+    if (!this.acceptsTurnEvent(event)) return null;
+    const messages = this.prepareEventMessages(
+      event.session_id,
+      event.message_id,
+    );
+    const message = messages.find((row) => row.id === event.message_id);
+    return { messages, message };
+  }
+
+  /** Reload the session's timeline when it is part of the open chat. */
+  private refreshLineageTimeline(sessionId: string): void {
+    const context = this.captureSelection();
+    if (context && this.isInActiveLineage(sessionId))
+      void this.fetchTimeline(sessionId, context, true).catch(() => undefined);
+  }
+
+  private sessionById(sessionId: string): HarnessSession | undefined {
+    return this.sessions.find((item) => item.id === sessionId);
   }
 
   private onPartUpdated(data: HarnessPartUpdatedEvent): void {
-    if (
-      !this.ownsEvent(data) ||
-      this.replacedTurn(data.session_id, data.message_id)
-    )
-      return;
+    if (!this.acceptsTurnEvent(data)) return;
     const current = this.messagesBySession.get(data.session_id) ?? [];
     const matching = current.find((message) => message.id === data.message_id);
-    if (
-      matching &&
-      (matching.role !== "assistant" || matching.completed_at != null)
-    )
-      return;
+    if (matching && !isRunningAssistant(matching)) return;
     const messages = applyPartDeltaImmutable(
       current,
       data.session_id,
@@ -173,20 +229,13 @@ export abstract class ChatEvents extends ChatSync {
         messageId: data.message_id,
       },
     );
-    const session = this.sessions.find((item) => item.id === data.session_id);
     const assistant = messages.find(
       (message) => message.id === data.message_id,
     );
-    if (assistant?.role === "assistant" && assistant.completed_at == null)
-      inheritRunSettings(assistant, session);
+    if (assistant && isRunningAssistant(assistant))
+      inheritRunSettings(assistant, this.sessionById(data.session_id));
     this.commitEventMessages(data.session_id, messages);
-    if (data.delta.compaction && this.isInActiveLineage(data.session_id)) {
-      const context = this.captureSelection();
-      if (context)
-        void this.fetchTimeline(data.session_id, context, true).catch(
-          () => undefined,
-        );
-    }
+    if (data.delta.compaction) this.refreshLineageTimeline(data.session_id);
   }
 
   private onTodoUpdated(event: HarnessTodoUpdatedEvent): void {
@@ -199,16 +248,9 @@ export abstract class ChatEvents extends ChatSync {
   }
 
   private onSubtaskStarted(event: HarnessSubtaskStartedEvent): void {
-    if (
-      !this.ownsEvent(event) ||
-      this.replacedTurn(event.session_id, event.message_id)
-    )
-      return;
-    const messages = this.prepareEventMessages(
-      event.session_id,
-      event.message_id,
-    );
-    const message = messages.find((row) => row.id === event.message_id);
+    const prepared = this.subtaskEventMessages(event);
+    if (!prepared) return;
+    const { messages, message } = prepared;
     const target =
       message?.role === "assistant"
         ? message
@@ -218,173 +260,119 @@ export abstract class ChatEvents extends ChatSync {
       workspace_id: this.workspaceId ?? event.workspace_id,
     });
     target.parts = sortHarnessParts(target.parts);
-    inheritRunSettings(
-      target,
-      this.sessions.find((item) => item.id === event.session_id),
-    );
+    inheritRunSettings(target, this.sessionById(event.session_id));
     this.commitEventMessages(event.session_id, messages);
-    if (event.child_session_id) {
-      this.trustedChildSessionIds.add(event.child_session_id);
-      const shouldLoadChild = this.isInActiveLineage(event.session_id);
-      void this.refresh()
-        .then(() => {
-          const context = this.captureSelection();
-          if (
-            shouldLoadChild &&
-            context &&
-            this.isInActiveLineage(event.session_id) &&
-            this.sessions.some(
-              (session) => session.id === event.child_session_id,
-            )
-          ) {
-            return this.fetchTimeline(event.child_session_id!, context);
-          }
-        })
-        .catch(() => undefined);
-    }
+    if (event.child_session_id)
+      this.followChildSession(event.session_id, event.child_session_id);
+  }
+
+  /**
+   * A subtask announced its chat: trust it before the session list has it,
+   * refresh the list and load the child when it belongs to the open chat.
+   */
+  private followChildSession(parentId: string, childId: string): void {
+    this.trustedChildSessionIds.add(childId);
+    const shouldLoadChild = this.isInActiveLineage(parentId);
+    void this.refresh()
+      .then(async () => {
+        const context = this.captureSelection();
+        if (
+          shouldLoadChild &&
+          context &&
+          this.isInActiveLineage(parentId) &&
+          this.sessions.some((session) => session.id === childId)
+        )
+          await this.fetchTimeline(childId, context);
+      })
+      .catch(() => undefined);
   }
 
   private onSubtaskFinished(event: HarnessSubtaskFinishedEvent): void {
-    if (
-      !this.ownsEvent(event) ||
-      this.replacedTurn(event.session_id, event.message_id)
-    )
-      return;
-    const messages = this.prepareEventMessages(
-      event.session_id,
-      event.message_id,
-    );
-    const message = messages.find((row) => row.id === event.message_id);
-    if (
-      !message ||
-      message.role !== "assistant" ||
-      message.completed_at != null
-    )
-      return;
-    applySubtaskFinished(message, {
+    const prepared = this.subtaskEventMessages(event);
+    if (!prepared?.message || !isRunningAssistant(prepared.message)) return;
+    applySubtaskFinished(prepared.message, {
       ...event,
       workspace_id: this.workspaceId ?? event.workspace_id,
     });
-    this.commitEventMessages(event.session_id, messages);
+    this.commitEventMessages(event.session_id, prepared.messages);
   }
 
   private onSessionStatus(event: HarnessSessionStatusEvent): void {
     // The stopped run's late "idle" must not end the edit's new run.
-    if (
-      !this.ownsEvent(event) ||
-      this.replacedTurn(event.session_id, event.message_id)
-    )
-      return;
-    const session = this.sessions.find((item) => item.id === event.session_id);
+    if (!this.acceptsTurnEvent(event)) return;
+    const session = this.sessionById(event.session_id);
     if (session) {
-      const next = {
-        ...session,
-        status: event.status,
-        ...(event.model ? { model: event.model } : {}),
-        ...(event.reasoning_effort !== undefined
-          ? { reasoning_effort: event.reasoning_effort }
-          : {}),
-        ...(!session.manual_unread && event.status === "busy"
-          ? { unread: false }
-          : {}),
-      };
-      this.replaceSession(event.session_id, next);
+      this.replaceSession(event.session_id, sessionWithStatus(session, event));
       this.bumpSessionRevision(event.session_id);
     }
     if (event.status === "busy") {
-      if (event.message_id) {
-        const messages = this.prepareEventMessages(
-          event.session_id,
-          event.message_id,
-        );
-        const unknownTurn = Boolean(
-          event.user_message_id &&
-          !messages.some((message) => message.id === event.user_message_id) &&
-          !this.turnRequestInFlight(event.session_id),
-        );
-        ensureBusyAssistant(
-          messages,
-          event.session_id,
-          event.message_id,
-          event.user_message_id,
-        );
-        if (unknownTurn && this.isInActiveLineage(event.session_id)) {
-          // A run this client did not ask for (a steer follow-up, a scheduled
-          // message, another device) brings a user message to load.
-          const context = this.captureSelection();
-          if (context)
-            void this.fetchTimeline(event.session_id, context, true).catch(
-              () => undefined,
-            );
-        }
-        const target = messages.find(
-          (message) => message.id === event.message_id,
-        );
-        if (target && target.role === "assistant") {
-          if (event.model) target.model = event.model;
-          else if (!target.model && session?.model)
-            target.model = session.model;
-          if (event.reasoning_effort !== undefined)
-            target.reasoning_effort = event.reasoning_effort;
-          else if (!target.reasoning_effort && session?.reasoning_effort)
-            target.reasoning_effort = session.reasoning_effort;
-        }
-        this.messagesBySession.set(event.session_id, freezeMessages(messages));
-        this.touchTranscript(event.session_id);
-      }
+      if (event.message_id) this.startTurn(event, event.message_id, session);
       this.publish();
       return;
     }
+    this.finishTurn(event);
+  }
 
-    if (event.status === "idle") {
-      const messages = this.prepareEventMessages(
-        event.session_id,
-        event.message_id,
-      );
-      const target = event.message_id
-        ? messages.find((message) => message.id === event.message_id)
-        : [...messages]
-            .reverse()
-            .find(
-              (message) =>
-                message.role === "assistant" && message.completed_at == null,
-            );
-      if (target?.role === "assistant" && target.completed_at == null)
-        target.completed_at = new Date().toISOString();
-      this.messagesBySession.set(event.session_id, freezeMessages(messages));
-      this.touchTranscript(event.session_id, true);
-      const latest = this.sessions.find((item) => item.id === event.session_id);
-      if (latest && !latest.manual_unread) {
-        this.replaceSession(event.session_id, { ...latest, unread: true });
-        this.bumpSessionRevision(event.session_id);
-      }
-      this.publish();
-      const context = this.captureSelection();
-      if (context && this.isInActiveLineage(event.session_id)) {
-        void this.fetchTimeline(event.session_id, context, true).catch(
-          () => undefined,
-        );
-      }
-      if (
-        this.activeSessionId === event.session_id &&
-        latest &&
-        !latest.manual_unread
-      ) {
-        this.maybeMarkRead(event.session_id);
-      }
-      return;
+  /** A run started: its assistant message exists and shows the run's settings. */
+  private startTurn(
+    event: HarnessSessionStatusEvent,
+    messageId: string,
+    session: HarnessSession | undefined,
+  ): void {
+    const messages = this.prepareEventMessages(event.session_id, messageId);
+    const unknownTurn = Boolean(
+      event.user_message_id &&
+      !messages.some((message) => message.id === event.user_message_id) &&
+      !this.turnRequestInFlight(event.session_id),
+    );
+    ensureBusyAssistant(
+      messages,
+      event.session_id,
+      messageId,
+      event.user_message_id,
+    );
+    // A run this client did not ask for (a steer follow-up, a scheduled
+    // message, another device) brings a user message to load.
+    if (unknownTurn) this.refreshLineageTimeline(event.session_id);
+    const target = messages.find((message) => message.id === messageId);
+    if (target?.role === "assistant") applyRunSettings(target, event, session);
+    this.messagesBySession.set(event.session_id, freezeMessages(messages));
+    this.touchTranscript(event.session_id);
+  }
+
+  /** A run ended: its message completes, the chat turns unread and reloads. */
+  private finishTurn(event: HarnessSessionStatusEvent): void {
+    const messages = this.prepareEventMessages(
+      event.session_id,
+      event.message_id,
+    );
+    const target = event.message_id
+      ? messages.find((message) => message.id === event.message_id)
+      : messages.findLast(isRunningAssistant);
+    if (target && isRunningAssistant(target))
+      target.completed_at = new Date().toISOString();
+    this.messagesBySession.set(event.session_id, freezeMessages(messages));
+    this.touchTranscript(event.session_id, true);
+    const latest = this.sessionById(event.session_id);
+    const marksUnread = Boolean(latest && !latest.manual_unread);
+    if (latest && marksUnread) {
+      this.replaceSession(event.session_id, { ...latest, unread: true });
+      this.bumpSessionRevision(event.session_id);
     }
     this.publish();
+    this.refreshLineageTimeline(event.session_id);
+    if (this.activeSessionId === event.session_id && marksUnread)
+      this.maybeMarkRead(event.session_id);
   }
 
   private onSteerQueue(event: HarnessSteerQueueEvent): void {
     if (!this.ownsEvent(event)) return;
-    this.setSteers(event.session_id, event.steers ?? []);
+    this.setSteers(event.session_id, event.steers);
   }
 
   private onScheduledMessages(event: HarnessScheduledMessagesEvent): void {
     if (!this.ownsEvent(event)) return;
-    this.setScheduled(event.session_id, event.messages ?? []);
+    this.setScheduled(event.session_id, event.messages);
   }
 
   private onPermissionRequired(event: HarnessPermissionRequiredEvent): void {
@@ -394,7 +382,6 @@ export abstract class ChatEvents extends ChatSync {
       this.publish();
       return;
     }
-    const session = this.sessions.find((item) => item.id === event.session_id);
     this.permissionsById.set(event.request_id, {
       request_id: event.request_id,
       session_id: event.session_id,
@@ -404,7 +391,7 @@ export abstract class ChatEvents extends ChatSync {
       title: event.title,
       call_id: event.call_id,
       status: "pending",
-      agent_name: event.agent_name ?? session?.agent_name,
+      agent_name: event.agent_name,
     });
     this.publish();
   }
@@ -416,15 +403,14 @@ export abstract class ChatEvents extends ChatSync {
       this.publish();
       return;
     }
-    const session = this.sessions.find((item) => item.id === event.session_id);
     this.questionsById.set(event.request_id, {
       request_id: event.request_id,
       session_id: event.session_id,
       workspace_id: event.workspace_id,
-      questions: (event.questions ?? []).map((question) => ({ ...question })),
+      questions: event.questions.map((question) => ({ ...question })),
       call_id: event.call_id,
       status: "pending",
-      agent_name: event.agent_name ?? session?.agent_name,
+      agent_name: event.agent_name,
     });
     this.publish();
   }

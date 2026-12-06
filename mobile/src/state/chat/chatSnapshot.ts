@@ -62,8 +62,8 @@ export function errorMessage(error: unknown, fallback: string): string {
 export function freezeTree<T>(value: T): T {
   if (!value || typeof value !== "object" || Object.isFrozen(value))
     return value;
-  for (const child of Object.values(value as Record<string, unknown>))
-    freezeTree(child);
+  const children: unknown[] = Object.values(value);
+  for (const child of children) freezeTree(child);
   return Object.freeze(value);
 }
 
@@ -76,7 +76,7 @@ export function cloneSession(session: HarnessSession): HarnessSession {
   return {
     ...session,
     tokens: { ...session.tokens },
-    ...(session.skill_ids ? { skill_ids: [...session.skill_ids] } : {}),
+    skill_ids: [...session.skill_ids],
   };
 }
 
@@ -87,10 +87,7 @@ export function cloneTodo(todo: HarnessTodo): HarnessTodo {
 export function cloneScheduledMessage(
   message: HarnessScheduledMessage,
 ): HarnessScheduledMessage {
-  return {
-    ...message,
-    ...(message.skill_ids ? { skill_ids: [...message.skill_ids] } : {}),
-  };
+  return { ...message, skill_ids: [...message.skill_ids] };
 }
 
 export function cloneQuestionRequest(

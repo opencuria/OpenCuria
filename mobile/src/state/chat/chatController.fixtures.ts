@@ -8,7 +8,10 @@ import type {
 } from "@opencuria/chat-core/harness";
 import type { HarnessTimeline } from "@opencuria/client/types/harness";
 import type { ChatController } from "./chatController";
-import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
+import {
+  buildHarnessSession,
+  buildScheduledMessage,
+} from "@opencuria/chat-core/harness.fixtures";
 
 /** Sessions, timelines and a fake client shared by the ChatController tests. */
 
@@ -84,9 +87,14 @@ export function timelineKept(
     .mock.calls.some(([id, signal]) => id === sessionId && !signal?.aborted);
 }
 
+/** A realtime listener; any payload the test emits reaches it as it is. */
+interface Listener {
+  deliver(payload: unknown): void;
+}
+
 class FakeRealtime {
   isConnected = false;
-  readonly handlers = new Map<string, Set<(payload: any) => void>>();
+  readonly handlers = new Map<string, Set<Listener>>();
   readonly releases = vi.fn();
   readonly subscribeWorkspace = vi.fn(() => this.releases);
   readonly onReconnect = vi.fn((callback: () => void) => {
@@ -97,52 +105,66 @@ class FakeRealtime {
   });
   reconnect: (() => void) | null = null;
 
-  on(event: string, callback: (payload: any) => void): () => void {
-    const callbacks = this.handlers.get(event) ?? new Set();
-    callbacks.add(callback);
+  on(event: string, callback: (payload: never) => void): () => void {
+    const callbacks = this.handlers.get(event) ?? new Set<Listener>();
+    const listener: Listener = { deliver: callback };
+    callbacks.add(listener);
     this.handlers.set(event, callbacks);
-    return () => callbacks.delete(callback);
+    return () => callbacks.delete(listener);
   }
 
   emit(event: string, payload: unknown): void {
-    for (const callback of this.handlers.get(event) ?? []) callback(payload);
+    for (const listener of this.handlers.get(event) ?? [])
+      listener.deliver(payload);
   }
 }
 
-export function makeClient(initialSessions: HarnessSession[] = []) {
-  const realtime = new FakeRealtime();
-  const rows = new Map(initialSessions.map((item) => [item.id, item]));
-  const harnessApi = {
-    listSessions: vi.fn(async (workspaceId: string) =>
-      [...rows.values()].filter((row) => row.workspace_id === workspaceId),
+type HarnessApi = OpenCuriaClient["harness"];
+
+/** The client's harness methods the controller calls, backed by `rows`. */
+function harnessDoubles(rows: Map<string, HarnessSession>) {
+  /** The stored session; a test asking for an unknown one fails. */
+  const stored = (id: string): Promise<HarnessSession> => {
+    const row = rows.get(id);
+    return row
+      ? Promise.resolve(row)
+      : Promise.reject(new Error(`Unknown session ${id}`));
+  };
+  return {
+    listSessions: vi.fn((workspaceId: string) =>
+      Promise.resolve(
+        [...rows.values()].filter((row) => row.workspace_id === workspaceId),
+      ),
     ),
-    createSession: vi.fn(async (workspaceId: string, input: any) => {
+    createSession: vi.fn<HarnessApi["createSession"]>((workspaceId, input) => {
       const result = session(`created-${String(rows.size + 1)}`, {
         workspace_id: workspaceId,
         status: "busy",
-        model: input.model,
+        ...(input.model === undefined ? {} : { model: input.model }),
       });
       rows.set(result.id, result);
-      return result;
+      return Promise.resolve(result);
     }),
-    send: vi.fn(async (id: string) => rows.get(id)!),
-    timeline: vi.fn(async (id: string) =>
-      timeline(rows.get(id) ?? session(id)),
+    send: vi.fn(stored),
+    timeline: vi.fn((id: string) =>
+      Promise.resolve(timeline(rows.get(id) ?? session(id))),
     ),
-    getPart: vi.fn(async () => ({
-      id: "detail-part",
-      session_id: "root",
-      type: "tool",
-      state: "completed",
-      title: "Detail",
-      output: "body",
-      input: {},
-      detail_loaded: true,
-    })),
-    abort: vi.fn(async (id: string) => rows.get(id)!),
-    edit: vi.fn(async (id: string) => rows.get(id)!),
+    getPart: vi.fn<HarnessApi["getPart"]>(() =>
+      Promise.resolve({
+        id: "detail-part",
+        session_id: "root",
+        type: "tool",
+        state: "completed",
+        title: "Detail",
+        output: "body",
+        input: {},
+        detail_loaded: true,
+      }),
+    ),
+    abort: vi.fn(stored),
+    edit: vi.fn(stored),
     fork: vi.fn(async (id: string) => {
-      const source = rows.get(id)!;
+      const source = await stored(id);
       const result = session(`${id}-fork`, {
         workspace_id: source.workspace_id,
         status: "idle",
@@ -151,42 +173,56 @@ export function makeClient(initialSessions: HarnessSession[] = []) {
       return result;
     }),
     rename: vi.fn(async (id: string, title: string) => ({
-      ...rows.get(id)!,
+      ...(await stored(id)),
       title,
     })),
-    deleteSession: vi.fn(async (id: string) => {
+    deleteSession: vi.fn((id: string) => {
       rows.delete(id);
+      return Promise.resolve();
     }),
-    markRead: vi.fn(async () => undefined),
-    markUnread: vi.fn(async () => undefined),
-    dismissNotice: vi.fn(async () => undefined),
-    resolvePermission: vi.fn(async () => ({ decision: "once" })),
-    resolveQuestion: vi.fn(async () => ({ status: "answered" })),
-    steer: vi.fn(async (_id: string, prompt: string) => ({
-      id: `steer-${prompt}`,
-      content: prompt,
-      created_at: "2026-01-01T00:00:00.000Z",
-    })),
-    withdraw: vi.fn(async (_id: string, steerId: string) => ({
-      id: steerId,
-      content: "withdrawn text",
-      created_at: "2026-01-01T00:00:00.000Z",
-    })),
-    scheduleMessage: vi.fn(async (id: string, input: any) => ({
-      id: "scheduled-1",
-      session_id: id,
-      content: input.prompt,
-      send_at: input.send_at,
-      status: "pending",
-      created_at: "2026-01-01T00:00:00.000Z",
-    })),
+    markRead: vi.fn(() => Promise.resolve()),
+    markUnread: vi.fn(() => Promise.resolve()),
+    dismissNotice: vi.fn(() => Promise.resolve()),
+    resolvePermission: vi.fn(() => Promise.resolve({ decision: "once" })),
+    resolveQuestion: vi.fn(() => Promise.resolve({ status: "answered" })),
+    steer: vi.fn((_id: string, prompt: string) =>
+      Promise.resolve({
+        id: `steer-${prompt}`,
+        content: prompt,
+        created_at: "2026-01-01T00:00:00.000Z",
+      }),
+    ),
+    withdraw: vi.fn((_id: string, steerId: string) =>
+      Promise.resolve({
+        id: steerId,
+        content: "withdrawn text",
+        created_at: "2026-01-01T00:00:00.000Z",
+      }),
+    ),
+    scheduleMessage: vi.fn<HarnessApi["scheduleMessage"]>((id, input) =>
+      Promise.resolve(
+        buildScheduledMessage({
+          id: "scheduled-1",
+          session_id: id,
+          content: input.prompt,
+          send_at: input.send_at,
+          created_at: "2026-01-01T00:00:00.000Z",
+        }),
+      ),
+    ),
     rescheduleMessage: vi.fn(),
     withdrawScheduledMessage: vi.fn(),
-    sendScheduledMessage: vi.fn(async (id: string) => rows.get(id)!),
+    sendScheduledMessage: vi.fn(stored),
   };
+}
+
+export function makeClient(initialSessions: HarnessSession[] = []) {
+  const realtime = new FakeRealtime();
+  const rows = new Map(initialSessions.map((item) => [item.id, item]));
   return {
+    // A partial client: the controller uses only these two parts.
     client: {
-      harness: harnessApi,
+      harness: harnessDoubles(rows),
       realtime,
     } as unknown as OpenCuriaClient,
     realtime,

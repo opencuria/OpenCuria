@@ -12,7 +12,10 @@ import {
   collectAncestorSessions,
   collectDescendantSessionIds,
 } from "@opencuria/chat-core/harnessSubtaskActivity";
-import type { ChatControllerSnapshot } from "../state/chat/chatSnapshot";
+import {
+  freezeTree,
+  type ChatControllerSnapshot,
+} from "../state/chat/chatSnapshot";
 import type {
   OfflineAccount,
   SavedChat,
@@ -139,14 +142,6 @@ export function conversationFromSession(
     updated_at: at,
     last_message_at: at,
   };
-}
-
-function freezeTree<T>(value: T): T {
-  if (!value || typeof value !== "object" || Object.isFrozen(value))
-    return value;
-  for (const child of Object.values(value as Record<string, unknown>))
-    freezeTree(child);
-  return Object.freeze(value);
 }
 
 function snapshotOf(transcript: SavedTranscript): ChatControllerSnapshot {

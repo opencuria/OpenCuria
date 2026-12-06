@@ -11,13 +11,24 @@ import type {
   HarnessPermissionResponse,
   HarnessScheduledMessage,
   HarnessSession,
+  HarnessSteer,
 } from "@opencuria/chat-core/harness";
 import { hasDeliveredSteer } from "@opencuria/chat-core/harnessReducer";
 import { assertHarnessSessionSelection } from "@opencuria/chat-core/harnessModels";
 import { cloneMessage } from "@opencuria/chat-core/harnessSnapshots";
 import { freezeMessages, type ChatRunOptions } from "./chatSnapshot";
+import type { SelectionContext } from "./chatStore";
 import { ChatTurns } from "./chatTurns";
 import { harnessMessageIn } from "@opencuria/chat-core/harness";
+
+/** The run already ended: the steer goes out as a regular turn instead. */
+function isNoActiveRun(error: unknown): boolean {
+  return (
+    error instanceof ApiRequestError &&
+    error.status === 409 &&
+    error.code === "no_active_run"
+  );
+}
 
 /** The withdrawn item, or `null` when the server no longer has it. */
 async function withdrawn<T>(request: Promise<T>): Promise<T | null> {
@@ -56,33 +67,21 @@ export class ChatController extends ChatTurns {
    * regular turn with `options` instead.
    */
   async steer(prompt: string, options: ChatRunOptions = {}): Promise<void> {
-    this.assertLive();
-    if (!prompt.trim()) throw new Error("Prompt cannot be empty");
-    const sessionId = this.activeSessionId;
-    const context = this.captureSelection();
-    if (!sessionId || !context)
-      throw new Error("Open a running chat before steering it");
+    const { sessionId, context } = this.openChatFor(
+      prompt,
+      "Open a running chat before steering it",
+    );
     const revision = this.steerRevisions.get(sessionId) ?? 0;
     try {
       const steer = await this.client.harness.steer(sessionId, prompt);
-      const queue = this.steersBySession.get(sessionId) ?? [];
       // The socket snapshot normally lands first; only fill the gap.
       if (
         this.selectionIsCurrent(context) &&
-        revision === (this.steerRevisions.get(sessionId) ?? 0) &&
-        !queue.some((item) => item.id === steer.id) &&
-        !hasDeliveredSteer(
-          this.messagesBySession.get(sessionId) ?? [],
-          steer.id,
-        )
+        revision === (this.steerRevisions.get(sessionId) ?? 0)
       )
-        this.setSteers(sessionId, [...queue, steer]);
+        this.addMissingSteer(sessionId, steer);
     } catch (error) {
-      if (
-        error instanceof ApiRequestError &&
-        error.status === 409 &&
-        error.code === "no_active_run"
-      ) {
+      if (isNoActiveRun(error)) {
         await this.send(prompt, options);
         return;
       }
@@ -90,6 +89,31 @@ export class ChatController extends ChatTurns {
         this.setError(error, "Failed to send message");
       throw error;
     }
+  }
+
+  /**
+   * The open chat and its selection for a prompt sent into it; throws when
+   * the controller is gone, the prompt is empty or no chat is open.
+   */
+  private openChatFor(
+    prompt: string,
+    noChat: string,
+  ): { sessionId: string; context: SelectionContext } {
+    this.assertLive();
+    if (!prompt.trim()) throw new Error("Prompt cannot be empty");
+    const sessionId = this.activeSessionId;
+    const context = this.captureSelection();
+    if (!sessionId || !context) throw new Error(noChat);
+    return { sessionId, context };
+  }
+
+  /** Queue a steer the server accepted unless it is queued or delivered. */
+  private addMissingSteer(sessionId: string, steer: HarnessSteer): void {
+    const queue = this.steersBySession.get(sessionId) ?? [];
+    const known =
+      queue.some((item) => item.id === steer.id) ||
+      hasDeliveredSteer(this.messagesBySession.get(sessionId) ?? [], steer.id);
+    if (!known) this.setSteers(sessionId, [...queue, steer]);
   }
 
   /** Withdraw a queued steer; its text, or `null` once it was delivered. */
@@ -116,12 +140,10 @@ export class ChatController extends ChatTurns {
     sendAt: Date,
     options: ChatRunOptions = {},
   ): Promise<HarnessScheduledMessage> {
-    this.assertLive();
-    if (!prompt.trim()) throw new Error("Prompt cannot be empty");
-    const sessionId = this.activeSessionId;
-    const context = this.captureSelection();
-    if (!sessionId || !context)
-      throw new Error("Open a chat before scheduling a message");
+    const { sessionId, context } = this.openChatFor(
+      prompt,
+      "Open a chat before scheduling a message",
+    );
     const session = this.sessions.find((row) => row.id === sessionId);
     if (session) assertHarnessSessionSelection(session, options);
     const revision = this.scheduledRevisions.get(sessionId) ?? 0;
@@ -203,11 +225,7 @@ export class ChatController extends ChatTurns {
     if (!context) throw new Error("Open a workspace before renaming a session");
     try {
       const updated = await this.client.harness.rename(sessionId, title);
-      if (
-        this.workspaceGeneration === context.workspaceGeneration &&
-        !this.disposed
-      )
-        this.upsertSession(updated);
+      if (this.workspaceIsCurrent(context)) this.upsertSession(updated);
       return updated;
     } catch (error) {
       if (this.selectionIsCurrent(context))
@@ -222,11 +240,7 @@ export class ChatController extends ChatTurns {
     if (!context) throw new Error("Open a workspace before deleting a session");
     try {
       await this.client.harness.deleteSession(sessionId);
-      if (
-        this.disposed ||
-        this.workspaceGeneration !== context.workspaceGeneration
-      )
-        return;
+      if (!this.workspaceIsCurrent(context)) return;
       this.sessionTombstones.add(sessionId);
       this.ownedSessionIds.delete(sessionId);
       this.trustedChildSessionIds.delete(sessionId);
@@ -257,41 +271,59 @@ export class ChatController extends ChatTurns {
     sessionId = this.activeSessionId,
   ): Promise<void> {
     if (!sessionId) return;
-    const messages = this.messagesBySession.get(sessionId);
-    const messageIndex =
-      messages?.findIndex((message) => message.id === messageId) ?? -1;
-    const previous =
-      messageIndex >= 0
-        ? messages?.[messageIndex]?.notice_dismissed_at
-        : undefined;
-    if (messageIndex >= 0 && messages) {
-      const next = [...messages];
-      const row = cloneMessage(messages[messageIndex]!);
-      row.notice_dismissed_at = new Date().toISOString();
-      next[messageIndex] = row;
-      this.messagesBySession.set(sessionId, freezeMessages(next));
-      this.publish();
-    }
+    const previous = this.setNoticeDismissed(
+      sessionId,
+      messageId,
+      new Date().toISOString(),
+    );
+    if (previous !== undefined) this.publish();
     if (messageId.startsWith("local-")) return;
     const context = this.captureSelection();
     try {
       await this.client.harness.dismissNotice(sessionId, messageId);
     } catch (error) {
-      const currentMessages = this.messagesBySession.get(sessionId);
-      const index =
-        currentMessages?.findIndex((message) => message.id === messageId) ?? -1;
-      if (index >= 0 && currentMessages) {
-        const next = [...currentMessages];
-        const row = cloneMessage(currentMessages[index]!);
-        row.notice_dismissed_at = previous ?? null;
-        next[index] = row;
-        this.messagesBySession.set(sessionId, freezeMessages(next));
-        if (context && this.selectionIsCurrent(context)) this.publish();
-      }
-      if (context && this.selectionIsCurrent(context))
+      if (this.restoreNotice(sessionId, messageId, previous ?? null, context))
         this.setError(error, "Failed to dismiss notice");
       throw error;
     }
+  }
+
+  /**
+   * Undo a dismissal the server refused; true when the chat it happened in
+   * is still open (the failure is reported there).
+   */
+  private restoreNotice(
+    sessionId: string,
+    messageId: string,
+    dismissedAt: string | null,
+    context: SelectionContext | null,
+  ): boolean {
+    const current = context !== null && this.selectionIsCurrent(context);
+    const restored =
+      this.setNoticeDismissed(sessionId, messageId, dismissedAt) !== undefined;
+    if (restored && current) this.publish();
+    return current;
+  }
+
+  /**
+   * Set when a message's notice was dismissed; returns the value before, or
+   * `undefined` when the session has no such message.
+   */
+  private setNoticeDismissed(
+    sessionId: string,
+    messageId: string,
+    dismissedAt: string | null,
+  ): string | null | undefined {
+    const messages = this.messagesBySession.get(sessionId) ?? [];
+    const index = messages.findIndex((message) => message.id === messageId);
+    const message = messages[index];
+    if (!message) return undefined;
+    const row = cloneMessage(message);
+    row.notice_dismissed_at = dismissedAt;
+    const next = [...messages];
+    next[index] = row;
+    this.messagesBySession.set(sessionId, freezeMessages(next));
+    return message.notice_dismissed_at ?? null;
   }
 
   /** Resolve a permission request by id; its owner session is in the DTO. */
@@ -308,12 +340,7 @@ export class ChatController extends ChatTurns {
         request,
         response,
       );
-      if (
-        this.disposed ||
-        !context ||
-        this.workspaceGeneration !== context.workspaceGeneration
-      )
-        return;
+      if (!this.workspaceIsCurrent(context)) return;
       this.permissionsById.delete(requestId);
       this.publish();
     } catch (error) {
@@ -337,12 +364,7 @@ export class ChatController extends ChatTurns {
         answers,
         reject,
       });
-      if (
-        this.disposed ||
-        !context ||
-        this.workspaceGeneration !== context.workspaceGeneration
-      )
-        return;
+      if (!this.workspaceIsCurrent(context)) return;
       this.questionsById.delete(requestId);
       this.publish();
     } catch (error) {

@@ -22,7 +22,8 @@ describe("ChatController", () => {
 
     // The run finished while the app was in the background.
     rows.set("root", session("root", { status: "idle", unread: true }));
-    realtime.reconnect!();
+    expect(realtime.reconnect).not.toBeNull();
+    realtime.reconnect?.();
     await vi.waitFor(() => {
       expect(client.harness.markRead).toHaveBeenCalledWith("root");
     });
