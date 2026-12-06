@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tracemalloc
+from typing import Any
 
 import pytest
 from pydantic import BaseModel, Field
@@ -49,15 +50,17 @@ class _Args(BaseModel):
     text: str = Field(default="hi")
 
 
-class _HugeTool(Tool):
+class _HugeTool(Tool[_Args]):
     """Tool that returns an oversized line and claims it already truncated."""
 
     name = "huge"
     description = "Huge output."
-    args_schema: type[BaseModel] = _Args
+    args_schema = _Args
     permission_key = "read"
 
-    async def execute(self, args: BaseModel, ctx: ToolContext) -> ToolResult:
+    async def execute(
+        self, args: BaseModel | dict[str, Any], ctx: ToolContext
+    ) -> ToolResult:
         """Return a minify-sized line with truncated=True."""
         return ToolResult(output="y" * (MAX_BYTES + 2048), truncated=True)
 

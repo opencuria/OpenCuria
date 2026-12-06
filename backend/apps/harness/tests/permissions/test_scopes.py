@@ -10,6 +10,7 @@ import pytest
 from django.conf import settings
 
 from apps.accounts.auth_backends import jwt_signing_key
+from apps.harness.access.base import MissingAccessor
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex.tools import ManagedToolInvoker
 from apps.harness.permissions.scopes import (
@@ -39,13 +40,13 @@ def test_scope_is_stable_and_not_a_mac_of_another_feature() -> None:
         assert digest != hmac.new(key, raw, hashlib.sha256).hexdigest()
 
 
-async def _noop(event: dict) -> None:
+async def _noop(event: dict[str, object]) -> None:
     return None
 
 
 @pytest.mark.parametrize("auto_approve", [False, True])
 async def test_permission_logs_show_the_display_action_only(auto_approve: bool) -> None:
-    invoker = ManagedToolInvoker(default_tool_registry(), None, _noop)
+    invoker = ManagedToolInvoker(default_tool_registry(), MissingAccessor("ws"), _noop)
     invoker._log = Mock()
 
     async def permission(**kwargs: object) -> str:

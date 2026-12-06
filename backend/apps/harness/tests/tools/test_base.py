@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from pydantic import BaseModel, Field
 
+from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.tools.base import (
     Tool,
     ToolContext,
@@ -19,22 +22,23 @@ class _Args(BaseModel):
     text: str = Field(default="hi")
 
 
-class _DummyTool(Tool):
+class _DummyTool(Tool[_Args]):
     """Minimal tool for registry tests."""
 
     name = "dummy"
     description = "Dummy tool."
-    args_schema: type[BaseModel] = _Args
+    args_schema = _Args
     permission_key = "dummy"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: _Args, /) -> str:
         """Return a static title."""
         return "Dummy"
 
-    async def execute(self, args: BaseModel, ctx: ToolContext) -> ToolResult:
+    async def execute(
+        self, args: BaseModel | dict[str, Any], ctx: ToolContext
+    ) -> ToolResult:
         """Echo the text argument."""
-        assert isinstance(args, _Args)
-        return ToolResult(output=args.text)
+        return ToolResult(output=self.coerce_args(args).text)
 
 
 def _ctx(accessor) -> ToolContext:
@@ -130,7 +134,7 @@ async def test_registry_spill_failure_does_not_break_tool(fake_accessor) -> None
         async def execute(self, args, ctx):
             return ToolResult(output=big)
 
-    class _BrokenAccessor:
+    class _BrokenAccessor(FakeAccessor):
         async def write_file(self, path, content, mode=0o644):
             raise RuntimeError("disk gone")
 

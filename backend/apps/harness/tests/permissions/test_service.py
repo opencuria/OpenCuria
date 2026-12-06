@@ -22,6 +22,21 @@ def _service() -> PermissionService:
     return PermissionService(evaluator=PermissionEvaluator(global_rules={"*": "ask"}))
 
 
+async def _pending_request(
+    session_id: uuid.UUID, *, pattern: str | None = None
+) -> PermissionRequest:
+    """Wait until the session's (matching) permission request is stored."""
+    query = PermissionRequest.objects.filter(session_id=session_id)
+    if pattern is not None:
+        query = query.filter(pattern=pattern)
+    for _ in range(50):
+        request = await sync_to_async(query.first)()
+        if request is not None:
+            return request
+        await asyncio.sleep(0.01)
+    raise AssertionError("no permission request was stored")
+
+
 @pytest.mark.django_db(transaction=True)
 async def test_redacted_actions_keep_secret_specific_always_scope(
     harness_workspace,
@@ -52,26 +67,19 @@ async def test_redacted_actions_keep_secret_specific_always_scope(
     ]
     display = "curl --token [redacted] https://example.invalid"
 
-    first = asyncio.create_task(
-        service.interactions.request_permission(
+    async def ask(action: str, call_id: str) -> str:
+        return await service.interactions.request_permission(
             session,
             assistant,
             tool="bash",
             action=display,
-            permission_action=actions[0],
+            permission_action=action,
             title=display,
-            call_id="sensitive-1",
+            call_id=call_id,
         )
-    )
-    request = None
-    for _ in range(50):
-        request = await sync_to_async(
-            PermissionRequest.objects.filter(session_id=session.id).first
-        )()
-        if request is not None:
-            break
-        await asyncio.sleep(0.01)
-    assert request is not None
+
+    first = asyncio.create_task(ask(actions[0], "sensitive-1"))
+    request = await _pending_request(session.id)
     assert actions[0] not in request.pattern
     assert actions[0] not in request.title
     assert request.pattern == permission_scope(actions[0], display)
@@ -86,60 +94,32 @@ async def test_redacted_actions_keep_secret_specific_always_scope(
     )
     assert await first == "once"
 
-    second = asyncio.create_task(
-        service.interactions.request_permission(
-            session,
-            assistant,
-            tool="bash",
-            action=display,
-            permission_action=actions[1],
-            title=display,
-            call_id="sensitive-2",
-        )
+    second = asyncio.create_task(ask(actions[1], "sensitive-2"))
+    request = await _pending_request(
+        session.id, pattern=permission_scope(actions[1], display)
     )
-    pending = None
-    for _ in range(50):
-        pending = await sync_to_async(
-            PermissionRequest.objects.filter(
-                session_id=session.id, pattern=permission_scope(actions[1], display)
-            ).first
-        )()
-        if pending is not None:
-            break
-        await asyncio.sleep(0.01)
-    assert pending is not None
-    assert pending.status == "pending"
+    assert request.status == "pending"
     assert not second.done()
     await service.interactions.resolve_permission(
-        session=session, request_id=pending.id, response="once"
+        session=session, request_id=request.id, response="once"
     )
     assert await second == "once"
 
-    matching = await service.interactions.request_permission(
-        session,
-        assistant,
-        tool="bash",
-        action=display,
-        permission_action=actions[0],
-        title=display,
-        call_id="sensitive-3",
-    )
-    assert matching == "once"
+    assert await ask(actions[0], "sensitive-3") == "once"
     assert (
         await sync_to_async(
             PermissionRequest.objects.filter(session_id=session.id).count
         )()
         == 2
     )
-    display_pattern_allow = await sync_to_async(permissions.allowlist.add)(
+    display_rule = sync_to_async(permissions.allowlist.add)(
         organization_id=org_id,
         workspace_id=session.workspace_id,
         tool="bash",
         pattern=display,
     )
-    assert display_pattern_allow.pattern == display
-    second_scope = permission_scope(actions[1], display)
-    first_scope = permission_scope(actions[0], display)
+    assert (await display_rule).pattern == display
+    first_scope, second_scope = (permission_scope(a, display) for a in actions)
     assert not await sync_to_async(permissions.is_allowlisted)(
         org_id, "bash", second_scope, session.workspace_id
     )
@@ -334,7 +314,7 @@ def test_resolve_invalid_missing_and_resolved_requests(
 ) -> None:
     """Invalid answers leave the request pending; unknown/settled IDs fail."""
     service = _service()
-    with pytest.raises(ValueError, match="once.*always.*reject"):
+    with pytest.raises(ValueError, match=r"once.*always.*reject"):
         service.resolve(pending_request.id, "maybe")
     pending_request.refresh_from_db()
     assert pending_request.status == "pending"

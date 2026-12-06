@@ -5,7 +5,9 @@ from __future__ import annotations
 import pytest
 
 from apps.harness.agents.effort_strategy import resolve_strategy_effort
+from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.tests.helpers import attach_run_context
+from apps.harness.tools.base import ToolContext
 
 
 def test_resolve_strategy_effort() -> None:
@@ -128,7 +130,7 @@ async def test_run_subagent_inherit_uses_parent_model(
         ),
     )
 
-    async def _emit(event: str, data: dict) -> None:
+    async def _emit(event: str, data: dict[str, object]) -> None:
         return None
 
     service = HarnessService(
@@ -151,17 +153,14 @@ async def test_run_subagent_inherit_uses_parent_model(
         session_id=parent.id, role="assistant", content=""
     )
     attach_run_context(service, parent, parent_assistant)
-    ctx = type(
-        "Ctx",
-        (),
-        {
-            "session_id": str(parent.id),
-            "workspace_id": str(harness_workspace.id),
-            "model": "big-model",
-            "depth": 0,
-            "max_depth": 1,
-        },
-    )()
+    ctx = ToolContext(
+        session_id=str(parent.id),
+        workspace_id=str(harness_workspace.id),
+        accessor=FakeAccessor(),
+        model="big-model",
+        depth=0,
+        max_depth=1,
+    )
     # inherit strategy: effort = parent effort
     args = TaskArgs(description="r", prompt="look", subagent_type="general")
     result = await service.run_subagent_tool(

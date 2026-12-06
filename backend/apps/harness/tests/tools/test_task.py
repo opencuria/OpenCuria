@@ -50,6 +50,7 @@ async def test_task_dispatches_callback(fake_accessor: FakeAccessor) -> None:
 
     assert result is expected
     callback.assert_awaited_once()
+    assert callback.await_args is not None
     dispatched_args, dispatched_ctx, subtask_id = callback.await_args.args
     assert dispatched_args == args
     assert dispatched_ctx is ctx

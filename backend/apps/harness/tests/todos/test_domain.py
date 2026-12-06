@@ -134,5 +134,5 @@ def test_django_todo_repository_replaces_list(harness_workspace) -> None:
     import uuid
 
     assert repo.list(str(uuid.uuid4())).items == []
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="badly formed"):
         repo.list("not-a-uuid")

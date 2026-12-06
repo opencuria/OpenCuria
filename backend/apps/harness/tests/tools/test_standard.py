@@ -289,7 +289,7 @@ async def test_bash_happy_path() -> None:
 async def test_bash_nonzero_raises() -> None:
     """Non-zero exits raise ToolError with the output attached."""
     accessor = FakeAccessor(exec_result=ExecResult(exit_code=2, stdout="o", stderr="e"))
-    with pytest.raises(ToolError, match="exit.*2"):
+    with pytest.raises(ToolError, match=r"exit.*2"):
         await BashTool().execute({"command": "false"}, _ctx(accessor))
 
 
@@ -314,7 +314,7 @@ async def test_bash_invalid_workdir_rejected() -> None:
     accessor = FakeAccessor()
     with pytest.raises(ToolError, match="Invalid workdir"):
         await BashTool().execute(
-            {"command": "pwd", "workdir": "/tmp\n"}, _ctx(accessor)
+            {"command": "pwd", "workdir": "/srv\n"}, _ctx(accessor)
         )
     assert accessor.exec_calls == []
 
@@ -422,8 +422,8 @@ def test_shell_permission_action_covers_workdir_and_env() -> None:
         == "git status"
     )
     assert (
-        shell_permission_action({"command": "git status", "workdir": "/tmp/repo x"})
-        == "cd '/tmp/repo x' && git status"
+        shell_permission_action({"command": "git status", "workdir": "/srv/repo x"})
+        == "cd '/srv/repo x' && git status"
     )
     assert (
         shell_permission_action(

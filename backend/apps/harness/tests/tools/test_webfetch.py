@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
@@ -32,7 +32,7 @@ def _ctx(accessor: FakeAccessor | None = None) -> ToolContext:
 
 
 def _tool(
-    handler: object,
+    handler: Callable[[httpx.Request], httpx.Response],
 ) -> WebfetchTool:
     return WebfetchTool(transport=httpx.MockTransport(handler))
 
@@ -296,7 +296,7 @@ def local_page() -> Iterator[int]:
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, *_args: object) -> None:
+        def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
             return
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

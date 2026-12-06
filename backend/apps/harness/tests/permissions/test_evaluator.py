@@ -17,7 +17,7 @@ def test_default_is_allow() -> None:
 def test_reserved_defaults() -> None:
     """doom_loop defaults to ask; external_directory falls through to allow."""
     evaluator = PermissionEvaluator()
-    assert evaluator.evaluate("read", "/tmp/x", external_directory=True) == "allow"
+    assert evaluator.evaluate("read", "/srv/x", external_directory=True) == "allow"
     assert evaluator.evaluate("bash", "ls", doom_loop=True) == "ask"
 
 
@@ -87,7 +87,7 @@ def test_reserved_keys_overridable() -> None:
         global_rules={"doom_loop": "deny", "external_directory": "ask"}
     )
     assert evaluator.evaluate("bash", "x", doom_loop=True) == "deny"
-    assert evaluator.evaluate("read", "/tmp/x", external_directory=True) == "ask"
+    assert evaluator.evaluate("read", "/srv/x", external_directory=True) == "ask"
 
 
 def test_external_directory_does_not_bypass_tool_deny() -> None:

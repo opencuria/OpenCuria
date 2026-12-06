@@ -72,8 +72,8 @@ async def test_allow_rule_covers_the_bare_command_in_the_session_directory():
     ("arguments", "action"),
     [
         (
-            {"command": "git status", "workdir": "/tmp/evil"},
-            "cd /tmp/evil && git status",
+            {"command": "git status", "workdir": "/srv/evil"},
+            "cd /srv/evil && git status",
         ),
         (
             {"command": "git status", "env": {"NODE_OPTIONS": "--require /x.js"}},

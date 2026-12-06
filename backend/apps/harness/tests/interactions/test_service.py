@@ -60,14 +60,13 @@ async def test_resolve_requires_pending_request_from_same_session(
 ) -> None:
     """Unknown, settled and other-session IDs cannot emit or change a gate."""
     service, session, _, events, _ = interaction_setup
-    values = {
-        "organization_id": session.organization_id,
-        "session_id": uuid.uuid4() if state == "foreign" else session.id,
-        "workspace_id": session.workspace_id,
-    }
+    session_id = uuid.uuid4() if state == "foreign" else session.id
     if kind == "question":
         row = QuestionRequestRepository.create(
-            **values, questions=[{"question": "Go?"}]
+            organization_id=session.organization_id,
+            session_id=session_id,
+            workspace_id=session.workspace_id,
+            questions=[{"question": "Go?"}],
         )
         if state == "resolved":
             QuestionRequestRepository.resolve(row, answers=["yes"], status="answered")
@@ -77,7 +76,13 @@ async def test_resolve_requires_pending_request_from_same_session(
             answers=["changed"],
         )
     else:
-        row = PermissionRequestRepository.create(**values, tool="bash", pattern="ls")
+        row = PermissionRequestRepository.create(
+            organization_id=session.organization_id,
+            session_id=session_id,
+            workspace_id=session.workspace_id,
+            tool="bash",
+            pattern="ls",
+        )
         if state == "resolved":
             PermissionRequestRepository.mark_resolved(
                 row, approved=True, remember="once"
@@ -120,6 +125,7 @@ async def test_question_rejection_wakes_waiter(
         "resumed": True,
     }
     row = QuestionRequestRepository.get_by_id(uuid.UUID(pending["request_id"]))
+    assert row is not None
     assert row.status == "rejected"
     assert service._pending_questions == {}
     assert events[-1] == (
@@ -147,6 +153,7 @@ async def test_cancelled_question_rejects_persistence_and_clears_waiter(
     with pytest.raises(asyncio.CancelledError):
         await task
     row = QuestionRequestRepository.get_by_id(uuid.UUID(pending["request_id"]))
+    assert row is not None
     assert row.status == "rejected"
     assert row.answers == []
     assert service._pending_questions == {}
@@ -173,12 +180,29 @@ async def test_question_without_waiter_still_persists_answer(
     assert events[-1][1]["status"] == "answered"
 
 
+async def _asked(
+    service: InteractionService,
+    session: HarnessSession,
+    assistant: HarnessMessage,
+    title: str,
+    tasks: list[asyncio.Task[Any]],
+    emitted: asyncio.Queue[dict[str, Any]],
+) -> dict[str, Any]:
+    """Ask *title* in a task tracked in *tasks*; return its emitted request."""
+    tasks.append(
+        asyncio.create_task(
+            service.ask_question(session, assistant, questions=[{"question": title}])
+        )
+    )
+    return await asyncio.wait_for(emitted.get(), timeout=2)
+
+
 async def test_message_edit_cancels_only_removed_interaction_waiters(
     interaction_setup: InteractionSetup,
 ) -> None:
     """Suffix cleanup cancels both gate kinds while earlier questions still work."""
     service, session, assistant, _, emitted = interaction_setup
-    tasks: list[asyncio.Task] = []
+    tasks: list[asyncio.Task[Any]] = []
     try:
         tasks.append(
             asyncio.create_task(
@@ -188,18 +212,10 @@ async def test_message_edit_cancels_only_removed_interaction_waiters(
             )
         )
         permission = await asyncio.wait_for(emitted.get(), timeout=2)
-        for title in ("Removed?", "Keep?"):
-            tasks.append(
-                asyncio.create_task(
-                    service.ask_question(
-                        session, assistant, questions=[{"question": title}]
-                    )
-                )
-            )
-            if title == "Removed?":
-                removed = await asyncio.wait_for(emitted.get(), timeout=2)
-            else:
-                kept = await asyncio.wait_for(emitted.get(), timeout=2)
+        removed, kept = [
+            await _asked(service, session, assistant, title, tasks, emitted)
+            for title in ("Removed?", "Keep?")
+        ]
 
         service.cancel_waiters(
             [uuid.UUID(permission["request_id"])],

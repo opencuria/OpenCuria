@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -25,7 +26,7 @@ from common.utils import hash_token
 REPO = "/workspace/repo"
 
 
-def _file(path: str, *lines: tuple[str, str], status: str = "M") -> dict:
+def _file(path: str, *lines: tuple[str, str], status: str = "M") -> dict[str, Any]:
     patch = "\n".join(
         {"context": " ", "add": "+", "del": "-"}[kind] + text for kind, text in lines
     )
@@ -71,8 +72,10 @@ def _service(provider: ProviderAdapter) -> CommitMessageService:
     return CommitMessageService(provider_factory=lambda _org: provider)
 
 
-def _fake_git(monkeypatch, *, diff: dict, history: dict | None = None):
-    calls: list[tuple[str, dict]] = []
+def _fake_git(
+    monkeypatch, *, diff: dict[str, Any], history: dict[str, Any] | None = None
+):
+    calls: list[tuple[str, dict[str, Any]]] = []
 
     async def run_git_operation(workspace_id, operation, *, repo_path=None, args=None):
         calls.append((operation, {"repo_path": repo_path, **(args or {})}))

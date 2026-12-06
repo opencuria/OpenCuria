@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import pytest
 from claude_agent_sdk import PermissionResultAllow, ToolPermissionContext
 from pydantic import BaseModel
 
+from apps.harness.access.base import MissingAccessor
 from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex.tools import ManagedToolInvoker
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.permissions.evaluator import PermissionEvaluator
-from apps.harness.tests.engines.claude.bridge_support import bridge_case, pre_hook
+from apps.harness.tests.engines.claude.bridge_support import (
+    bridge_case,
+    permission_decision,
+    pre_hook,
+)
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import Tool, ToolContext, ToolResult
 from apps.harness.tools.invocation import (
@@ -29,7 +35,7 @@ class AttachArgs(BaseModel):
     credentials: list[str] = []
 
 
-class AttachTool(Tool):
+class AttachTool(Tool[AttachArgs]):
     """Stands in for a built-in MCP tool with an approval rule."""
 
     name = "mcp_opencuria_mcp_workspace_update"
@@ -41,7 +47,7 @@ class AttachTool(Tool):
     def __init__(self) -> None:
         self.calls: list[list[str]] = []
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: AttachArgs, /) -> str:
         return "OpenCuria / workspace_update"
 
     async def approval_reason(self, args: dict[str, Any]) -> str | None:
@@ -69,7 +75,7 @@ async def _dispatch(
             ctx=ToolContext(
                 session_id="s",
                 workspace_id="w",
-                accessor=None,
+                accessor=MissingAccessor("w"),
                 agent_name="build",
                 registry=dispatcher.tools,
             ),
@@ -97,9 +103,9 @@ async def test_approval_turns_an_allowed_call_into_an_ask(engine: str) -> None:
         return None
 
     dispatcher = (
-        AuthorizedToolDispatcher(tools=_registry(tool), accessor=None)
+        AuthorizedToolDispatcher(tools=_registry(tool), accessor=MissingAccessor("w"))
         if engine == "native"
-        else ManagedToolInvoker(_registry(tool), None, drop)
+        else ManagedToolInvoker(_registry(tool), MissingAccessor("w"), drop)
     )
     opts = RunOptions(session_id="s", workspace_id="w", on_permission=permission)
 
@@ -167,7 +173,7 @@ async def test_claude_bridge_asks_for_approval_and_dispatches_once_approved(
     hooked = await pre_hook(bridge, engine)(
         {"tool_name": wire, "tool_input": args}, "approval-call", None
     )
-    assert hooked["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert permission_decision(hooked) == "ask"
 
     result = await bridge.can_use_tool(
         engine, wire, args, ToolPermissionContext(tool_use_id="approval-call")
@@ -179,16 +185,16 @@ async def test_claude_bridge_asks_for_approval_and_dispatches_once_approved(
     plain = await pre_hook(bridge, engine)(
         {"tool_name": wire, "tool_input": {"credentials": []}}, "plain-call", None
     )
-    assert plain["hookSpecificOutput"]["permissionDecision"] == "allow"
+    assert permission_decision(plain) == "allow"
     assert len(asked) == 1
 
 
 async def test_connection_approval_comes_from_the_builtin_server_and_fails_closed():
     connection = McpServerConnection(
-        plugin_id="p",
+        plugin_id=uuid.uuid4(),
         plugin_slug="opencuria",
         plugin_name="OpenCuria",
-        server_id="s",
+        server_id=uuid.uuid4(),
         server_slug="mcp",
         server_name="OpenCuria",
         transport="builtin",

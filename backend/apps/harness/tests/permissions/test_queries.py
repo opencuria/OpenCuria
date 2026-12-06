@@ -78,6 +78,6 @@ def test_resolved_request_leaves_pending_reads(
             first.session_id
         )
     }
-    assert PermissionRequestRepository.get_by_id(first.id).status == (
-        "approved" if approved else "rejected"
-    )
+    settled = PermissionRequestRepository.get_by_id(first.id)
+    assert settled is not None
+    assert settled.status == ("approved" if approved else "rejected")

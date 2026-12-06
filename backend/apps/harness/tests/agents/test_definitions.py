@@ -120,12 +120,12 @@ def test_global_read_env_is_allowed_for_every_agent() -> None:
     )
     for name in ("build", "general", "plan", "explore"):
         agent = get_agent(name)
-        for path in ("/workspace/.env", "/etc/app.env.local", "/tmp/readme"):
+        for path in ("/workspace/.env", "/etc/app.env.local", "/srv/readme"):
             assert runner._decide(agent, "read", path, "build") == "allow"
     for name in ("build", "general"):
-        assert runner._decide(get_agent(name), "write", "/tmp/file", "build") == "allow"
-    assert runner._decide(get_agent("plan"), "write", "/tmp/file", "plan") == "ask"
-    assert runner._decide(get_agent("explore"), "write", "/tmp/file", "build") == "deny"
+        assert runner._decide(get_agent(name), "write", "/srv/file", "build") == "allow"
+    assert runner._decide(get_agent("plan"), "write", "/srv/file", "plan") == "ask"
+    assert runner._decide(get_agent("explore"), "write", "/srv/file", "build") == "deny"
     assert (
         runner._decide(
             get_agent("build"), "read", "/srv/file", "build", reserved="doom_loop"
@@ -147,5 +147,5 @@ def test_explicit_global_rules_still_apply() -> None:
         ),
         accessor=FakeAccessor(),
     )
-    assert runner._decide(get_agent("build"), "read", "/tmp/.env", "build") == "ask"
-    assert runner._decide(get_agent("general"), "write", "/tmp/x", "build") == "deny"
+    assert runner._decide(get_agent("build"), "read", "/srv/.env", "build") == "ask"
+    assert runner._decide(get_agent("general"), "write", "/srv/x", "build") == "deny"
