@@ -22,6 +22,7 @@ from apps.runners.repositories.lifecycle import (
     OperationRepository,
     TaskRepository,
 )
+from apps.runners.schemas.runners import OperationReleasedOut, OperationRetriedOut
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.disposition import dispose
@@ -32,7 +33,7 @@ from common.workspace_lifecycle import WorkspaceStatus
 pytestmark = pytest.mark.django_db
 
 
-def _retry(runner, task: Task) -> dict[str, object]:
+def _retry(runner, task: Task) -> OperationRetriedOut | OperationReleasedOut:
     """Retry a finished start through the operator disposition."""
     row = LifecycleCommand.objects.get(task=task)
     evidence = {
