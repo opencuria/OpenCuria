@@ -7,11 +7,13 @@ import { desktopViewerSession } from '../stores/desktopViewer'
 import * as api from '@/services/workspaces.api'
 import { copyToClipboard } from '@/stores/clipboard'
 import { present } from '@/components/queries.fixtures'
+import { desktopNotifications } from './desktopSessionModules.fixtures'
 
 /*
  * Shared setup for the useDesktopSession tests. Every test file mocks
- * `@/lib/clipboard`, `@/services/workspaces.api`, `@/stores/notifications` and
- * `@/services/socket` itself, because vi.mock is hoisted per file.
+ * `@/stores/clipboard`, `@/services/workspaces.api`, `@/stores/notifications` and
+ * `@/services/socket` itself (with the doubles of ./desktopSessionModules.fixtures),
+ * because vi.mock is hoisted per file.
  */
 
 const scopes: ReturnType<typeof effectScope>[] = []
@@ -74,6 +76,8 @@ export function status(id: string, state = 'held', epoch = 'epoch-1') {
 export function setupDesktopSessionTest(): void {
   setActivePinia(createPinia())
   vi.clearAllMocks()
+  desktopNotifications.success.mockReset()
+  desktopNotifications.error.mockReset()
   vi.useFakeTimers()
   vi.mocked(api.startDesktop).mockResolvedValue({ task_id: 'start' })
   vi.mocked(api.stopDesktop).mockResolvedValue({ task_id: 'stop' })

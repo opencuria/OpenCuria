@@ -19,6 +19,14 @@ export function workspacesApiModule() {
   }
 }
 
+/** The notification calls the mocked `@/stores/notifications` records, shared with the assertions. */
+export const desktopNotifications = { success: vi.fn(), error: vi.fn() }
+
+/** `@/stores/notifications` returning {@link desktopNotifications}. */
+export function notificationsStoreModule() {
+  return { useNotificationStore: () => desktopNotifications }
+}
+
 /** `@/stores/clipboard` with copyToClipboard mocked. */
 export async function clipboardStoreModule() {
   const actual = await vi.importActual<typeof import('@/stores/clipboard')>('@/stores/clipboard')

@@ -11,8 +11,7 @@ import {
   surface,
   teardownDesktopSessionTest,
 } from './useDesktopSession.fixtures'
-
-const notificationMocks = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+import { desktopNotifications } from './desktopSessionModules.fixtures'
 
 vi.mock('@/stores/clipboard', async () =>
   (await import('./desktopSessionModules.fixtures')).clipboardStoreModule(),
@@ -20,16 +19,12 @@ vi.mock('@/stores/clipboard', async () =>
 vi.mock('@/services/workspaces.api', async () =>
   (await import('./desktopSessionModules.fixtures')).workspacesApiModule(),
 )
-vi.mock('@/stores/notifications', () => ({
-  useNotificationStore: () => notificationMocks,
-}))
+vi.mock('@/stores/notifications', async () =>
+  (await import('./desktopSessionModules.fixtures')).notificationsStoreModule(),
+)
 vi.mock('@/services/socket', () => ({ onEvent: vi.fn(() => () => undefined) }))
 let count = 0
-beforeEach(() => {
-  setupDesktopSessionTest()
-  notificationMocks.success.mockReset()
-  notificationMocks.error.mockReset()
-})
+beforeEach(setupDesktopSessionTest)
 afterEach(teardownDesktopSessionTest)
 
 describe('VM clipboard copying', () => {
@@ -160,11 +155,11 @@ describe('synchronous desktop selection copying', () => {
     expect(session.copySelectionDuringGesture(window)).toBe(false)
     expect(exec).not.toHaveBeenCalled()
     expect(setData).not.toHaveBeenCalled()
-    expect(notificationMocks.error).toHaveBeenCalledExactlyOnceWith(
+    expect(desktopNotifications.error).toHaveBeenCalledExactlyOnceWith(
       'Copy failed',
       'Unable to copy the desktop selection. Try again.',
     )
-    expect(notificationMocks.error.mock.calls.flat().join(' ')).not.toContain('secret backend')
+    expect(desktopNotifications.error.mock.calls.flat().join(' ')).not.toContain('secret backend')
     expect(copyToClipboard).not.toHaveBeenCalled()
   })
 
@@ -217,8 +212,8 @@ describe('VM clipboard pasting', () => {
       expect(await session.pasteToVmClipboard(text)).toBe(true)
       expect(readText).not.toHaveBeenCalled()
       expect(api.writeDesktopClipboard).toHaveBeenCalledExactlyOnceWith(id, text)
-      expect(notificationMocks.success).not.toHaveBeenCalled()
-      expect(notificationMocks.error).not.toHaveBeenCalled()
+      expect(desktopNotifications.success).not.toHaveBeenCalled()
+      expect(desktopNotifications.error).not.toHaveBeenCalled()
     },
   )
 
@@ -232,11 +227,11 @@ describe('VM clipboard pasting', () => {
     )
 
     expect(await session.pasteToVmClipboard()).toBe(false)
-    expect(notificationMocks.error).toHaveBeenCalledExactlyOnceWith(
+    expect(desktopNotifications.error).toHaveBeenCalledExactlyOnceWith(
       'Paste failed',
       'Unable to write to the VM clipboard. Please try again.',
     )
-    expect(notificationMocks.error.mock.calls.flat().join(' ')).not.toContain(
+    expect(desktopNotifications.error.mock.calls.flat().join(' ')).not.toContain(
       'sensitive server response',
     )
   })
@@ -265,8 +260,8 @@ describe('VM clipboard pasting', () => {
     expect(await disposedPaste).toBe(false)
 
     expect(api.writeDesktopClipboard).not.toHaveBeenCalled()
-    expect(notificationMocks.success).not.toHaveBeenCalled()
-    expect(notificationMocks.error).not.toHaveBeenCalled()
+    expect(desktopNotifications.success).not.toHaveBeenCalled()
+    expect(desktopNotifications.error).not.toHaveBeenCalled()
   })
 
   it('writes only to the captured workspace and suppresses completion feedback after switching mid-write', async () => {
@@ -287,8 +282,8 @@ describe('VM clipboard pasting', () => {
     workspaceId.value = `${id}-new`
     resolveWrite()
     expect(await pending).toBe(false)
-    expect(notificationMocks.success).not.toHaveBeenCalled()
-    expect(notificationMocks.error).not.toHaveBeenCalled()
+    expect(desktopNotifications.success).not.toHaveBeenCalled()
+    expect(desktopNotifications.error).not.toHaveBeenCalled()
   })
 
   it('rejects read-only or concurrent operations without starting another browser read', async () => {

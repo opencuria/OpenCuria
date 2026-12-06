@@ -15,17 +15,15 @@ import {
   teardownDesktopSessionTest,
 } from './useDesktopSession.fixtures'
 
-const notificationMocks = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
-
 vi.mock('@/stores/clipboard', async () =>
   (await import('./desktopSessionModules.fixtures')).clipboardStoreModule(),
 )
 vi.mock('@/services/workspaces.api', async () =>
   (await import('./desktopSessionModules.fixtures')).workspacesApiModule(),
 )
-vi.mock('@/stores/notifications', () => ({
-  useNotificationStore: () => notificationMocks,
-}))
+vi.mock('@/stores/notifications', async () =>
+  (await import('./desktopSessionModules.fixtures')).notificationsStoreModule(),
+)
 const handlers = new Map<string, (data: { workspace_id: string }) => void>()
 vi.mock('@/services/socket', () => ({
   onEvent: vi.fn((event: string, cb: (data: { workspace_id: string }) => void) => {
@@ -36,8 +34,6 @@ vi.mock('@/services/socket', () => ({
 let count = 0
 beforeEach(() => {
   setupDesktopSessionTest()
-  notificationMocks.success.mockReset()
-  notificationMocks.error.mockReset()
   handlers.clear()
 })
 afterEach(teardownDesktopSessionTest)
