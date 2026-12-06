@@ -38,7 +38,10 @@ export function useWorkspaceImageReadiness() {
   )
   /** A failed list makes readiness unknown rather than "nothing available". */
   const error = computed(
-    () => runnerStore.error || imageStore.error || imageStore.definitionsError || null,
+    () =>
+      [runnerStore.error, imageStore.error, imageStore.definitionsError].find(
+        (message) => message,
+      ) ?? null,
   )
   const ready = computed(() => readyImages.value.length > 0)
 

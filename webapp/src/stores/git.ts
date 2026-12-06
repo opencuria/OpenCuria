@@ -189,7 +189,7 @@ export const useGitStore = defineStore('git', () => {
 
   const expandedCommitDetails = computed<GitCommitDetails | null>(() => {
     const key = expandedCommitHash.value && commitKey(expandedCommitHash.value)
-    return (key && snapshot.value.commitDetails[key]) || null
+    return key ? (snapshot.value.commitDetails[key] ?? null) : null
   })
 
   function isCommitDetailsLoading(hash: string): boolean {
@@ -199,7 +199,8 @@ export const useGitStore = defineStore('git', () => {
 
   function commitDetailsErrorFor(hash: string): string | null {
     const key = commitKey(hash)
-    return (key && snapshot.value.commitDetailsError[key]) || null
+    // gitErrorMessage never stores an empty message.
+    return key ? (snapshot.value.commitDetailsError[key] ?? null) : null
   }
 
   /** Commit diff selection for the editor (hash + file), if any. */

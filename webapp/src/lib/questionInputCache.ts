@@ -35,6 +35,20 @@ export function questionInputCacheKey(identity: Identity, request: RequestId): s
   return prefix && request.request_id ? `${prefix}${encodeURIComponent(request.request_id)}` : ''
 }
 
+/** The stored draft when it has one string answer and custom text per question. */
+function parseDraft(raw: string, questionCount: number): QuestionDraft | null {
+  const draft: unknown = JSON.parse(raw)
+  if (!draft || typeof draft !== 'object' || !('answers' in draft) || !('custom' in draft))
+    return null
+  const valid = (value: unknown): value is string[] =>
+    Array.isArray(value) &&
+    value.length === questionCount &&
+    value.every((answer) => typeof answer === 'string')
+  return valid(draft.answers) && valid(draft.custom)
+    ? { answers: draft.answers, custom: draft.custom }
+    : null
+}
+
 /** Load a question draft from this tab, ignoring corrupt or unavailable storage. */
 export function loadQuestionInputCache(key: string, questionCount: number): QuestionDraft | null {
   if (!key || typeof window === 'undefined') return null
@@ -42,15 +56,8 @@ export function loadQuestionInputCache(key: string, questionCount: number): Ques
   try {
     const raw = readStored(stored)
     if (!raw) return null
-    const draft: unknown = JSON.parse(raw)
-    if (draft && typeof draft === 'object' && 'answers' in draft && 'custom' in draft) {
-      const valid = (value: unknown): value is string[] =>
-        Array.isArray(value) &&
-        value.length === questionCount &&
-        value.every((answer) => typeof answer === 'string')
-      if (valid(draft.answers) && valid(draft.custom))
-        return { answers: draft.answers, custom: draft.custom }
-    }
+    const draft = parseDraft(raw, questionCount)
+    if (draft) return draft
     removeStored(stored)
   } catch {
     // Storage can be disabled or contain an invalid draft; keep the form usable.

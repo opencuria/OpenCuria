@@ -2,6 +2,25 @@ import { ref, watch, onMounted, onUnmounted, type Ref } from 'vue'
 import { usePolling } from './usePolling'
 import * as api from '@/services/runnerStorage.api'
 import type { RunnerStorage, DeletionRequest } from '@opencuria/client/types/runners'
+
+/** Deletion requests that approve images or workspaces on this runner. */
+function deletionsOnRunner(requests: DeletionRequest[], runnerId: string): DeletionRequest[] {
+  return requests.filter(
+    (r) =>
+      r.approval.images.some((i) => i.runner_id === runnerId) ||
+      r.approval.workspaces.some((w) => w.runner_id === runnerId),
+  )
+}
+
+/** Every runtime reported a complete, fresh scan received after the refresh request. */
+function scannedSince(snapshot: RunnerStorage, requestedAt: string): boolean {
+  return (
+    snapshot.latest_complete &&
+    snapshot.runtimes.length > 0 &&
+    snapshot.runtimes.every((r) => r.fresh && r.received_at && r.received_at > requestedAt)
+  )
+}
+
 export function useRunnerStorage(runnerId: Ref<string>) {
   const data = ref<RunnerStorage | null>(null)
   const deletions = ref<DeletionRequest[]>([])
@@ -11,35 +30,27 @@ export function useRunnerStorage(runnerId: Ref<string>) {
   let requestedAt = ''
   let version = 0
   let active = true
+  function apply(snapshot: RunnerStorage, requests: DeletionRequest[], id: string): void {
+    data.value = snapshot
+    deletions.value = deletionsOnRunner(requests, id)
+    error.value = ''
+    if (refreshPending.value && scannedSince(snapshot, requestedAt)) refreshPending.value = false
+  }
   async function load() {
-    const id = runnerId.value,
-      token = ++version
+    const id = runnerId.value
+    const token = ++version
+    const current = () => active && token === version
     loading.value = true
     try {
       const [snapshot, requests] = await Promise.all([
         api.getRunnerStorage(id),
         api.listDeletions(),
       ])
-      if (!active || token !== version || id !== runnerId.value) return
-      data.value = snapshot
-      deletions.value = requests.filter(
-        (r) =>
-          r.approval.images.some((i) => i.runner_id === id) ||
-          r.approval.workspaces.some((w) => w.runner_id === id),
-      )
-      error.value = ''
-      if (
-        refreshPending.value &&
-        snapshot.latest_complete &&
-        snapshot.runtimes.length &&
-        snapshot.runtimes.every((r) => r.fresh && r.received_at && r.received_at > requestedAt)
-      )
-        refreshPending.value = false
+      if (current() && id === runnerId.value) apply(snapshot, requests, id)
     } catch (e) {
-      if (active && token === version)
-        error.value = e instanceof Error ? e.message : 'Storage inspection failed'
+      if (current()) error.value = e instanceof Error ? e.message : 'Storage inspection failed'
     } finally {
-      if (active && token === version) loading.value = false
+      if (current()) loading.value = false
     }
   }
   async function refresh() {

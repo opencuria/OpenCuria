@@ -71,7 +71,7 @@ function onPermission(harness: HarnessStore, data: HarnessPermissionRequired): v
 
 function onQuestion(harness: HarnessStore, data: HarnessQuestionRequired): void {
   if (!data.request_id) return
-  if (data.status && data.status !== 'pending') {
+  if (data.status !== 'pending') {
     harness.handleQuestionResolved(data.request_id, data.status)
     return
   }
@@ -79,7 +79,7 @@ function onQuestion(harness: HarnessStore, data: HarnessQuestionRequired): void 
     request_id: data.request_id,
     session_id: data.session_id,
     workspace_id: data.workspace_id,
-    questions: data.questions ?? [],
+    questions: data.questions,
     call_id: data.call_id,
     status: 'pending',
     agent_name: data.agent_name,
