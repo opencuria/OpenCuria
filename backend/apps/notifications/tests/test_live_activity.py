@@ -2,8 +2,9 @@
 
 import asyncio
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -86,7 +87,7 @@ def mark_read(session: HarnessSession) -> None:
     ConversationService(events=events).mark_session_read(session.id)
 
 
-def shown(transport, keys) -> list[tuple[str, dict]]:
+def shown(transport, keys) -> list[tuple[str, dict[str, Any]]]:
     """Every Live Activity message handed to the proxy, decrypted."""
     return [
         (message.type, keys.open(message.payload))
@@ -94,12 +95,20 @@ def shown(transport, keys) -> list[tuple[str, dict]]:
     ]
 
 
-def phases(snapshot: dict) -> list[tuple[str, str]]:
-    return [(row["title"], row["phase"]) for row in snapshot["activities"]]
+def activity_rows(snapshot: Mapping[str, object]) -> list[dict[str, Any]]:
+    """Return the snapshot's activity rows."""
+    activities = snapshot["activities"]
+    assert isinstance(activities, list)
+    assert all(isinstance(row, dict) for row in activities)
+    return activities
+
+
+def phases(snapshot: Mapping[str, object]) -> list[tuple[str, str]]:
+    return [(row["title"], row["phase"]) for row in activity_rows(snapshot)]
 
 
 def test_rows_show_attention_then_running_then_most_recently_finished():
-    device = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4())
+    device = MobileDevice(id=uuid.uuid4(), organization_id=uuid.uuid4())
     now = datetime(2026, 12, 1, 12, 0, 30, 123456, tzinfo=UTC)
     snapshot = activity_snapshot(
         device,
@@ -113,13 +122,13 @@ def test_rows_show_attention_then_running_then_most_recently_finished():
         ],
     )
     assert (snapshot["activeCount"], snapshot["finishedCount"]) == (2, 2)
-    assert len(snapshot["activities"]) == MAX_ACTIVITY_ROWS
+    assert len(activity_rows(snapshot)) == MAX_ACTIVITY_ROWS
     assert phases(snapshot) == [
         ("Question", "waiting_for_input"),
         ("Running", "running"),
         ("Latest", "completed"),
     ]
-    assert [row["finishedAt"] for row in snapshot["activities"]] == [
+    assert [row["finishedAt"] for row in activity_rows(snapshot)] == [
         None,
         None,
         "2026-12-01T12:00:30Z",
@@ -141,7 +150,7 @@ def test_rows_show_attention_then_running_then_most_recently_finished():
 
 
 def test_the_largest_snapshot_fits_the_padded_activity_ciphertext():
-    device = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4())
+    device = MobileDevice(id=uuid.uuid4(), organization_id=uuid.uuid4())
     widest = ConversationActivity(
         id=uuid.uuid4(),
         organization_id=uuid.uuid4(),
@@ -156,9 +165,9 @@ def test_the_largest_snapshot_fits_the_padded_activity_ciphertext():
         for _ in range(99999)
     ]
     snapshot = activity_snapshot(device, rows, rows)
-    assert len(snapshot["activities"]) == MAX_ACTIVITY_ROWS
+    assert len(activity_rows(snapshot)) == MAX_ACTIVITY_ROWS
     # Every shown row as long as any row can get, even in impossible combinations.
-    for row in snapshot["activities"]:
+    for row in activity_rows(snapshot):
         row["finishedAt"] = "2026-12-01T12:00:00Z"
     assert len(encode(snapshot)) <= ACTIVITY_PADDED_SIZE
 

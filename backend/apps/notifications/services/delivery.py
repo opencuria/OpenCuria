@@ -37,7 +37,7 @@ from apps.notifications.policy import (
     registration_cutoff,
     retry_delay,
 )
-from apps.notifications.proxy import DeliveryResult, ProxyMessage, PushProxyClient
+from apps.notifications.proxy import DeliveryResult, ProxyMessage, PushSender
 from apps.notifications.repositories import NotificationRepository
 from apps.notifications.services import messages
 from apps.notifications.services.messages import JsonObject
@@ -62,7 +62,7 @@ class NotificationDelivery:
 
     def __init__(
         self,
-        proxy: PushProxyClient,
+        proxy: PushSender,
         *,
         repository: type[NotificationRepository] | None = None,
         activity: ConversationActivityService | None = None,

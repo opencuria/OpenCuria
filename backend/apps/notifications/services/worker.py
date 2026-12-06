@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
+from typing import Protocol
 
 import structlog
 
@@ -15,6 +16,14 @@ from apps.notifications.services.outbox import NotificationOutbox
 
 log = structlog.get_logger(__name__)
 REPAIR_SECONDS = 60
+
+
+class DeliveryStep(Protocol):
+    """Attempts the next due delivery (``NotificationDelivery``)."""
+
+    async def process_one(self) -> bool:
+        """Claim, attempt and settle one due delivery; False when none is due."""
+        ...
 
 
 class NotificationWorker:
@@ -51,7 +60,7 @@ class NotificationWorker:
             await self.delivery.proxy.close()
 
     @staticmethod
-    async def _run(outbox: NotificationOutbox, delivery: NotificationDelivery) -> None:
+    async def _run(outbox: NotificationOutbox, delivery: DeliveryStep) -> None:
         last_repair = 0.0
         last_heartbeat = 0.0
         while True:

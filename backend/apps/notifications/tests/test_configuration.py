@@ -96,6 +96,8 @@ def test_proxy_url_is_normalized(settings, value, expected):
 def _settings_module(name: str):
     """Execute a settings module afresh, as at process start."""
     spec = importlib.util.find_spec(f"config.settings.{name}")
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

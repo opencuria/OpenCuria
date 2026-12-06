@@ -77,7 +77,8 @@ def test_android_alert_uses_the_same_encrypted_contract(setup, device_keys):
         ),
     )
     queue_completion(setup)
-    delivery = NotificationDelivery(fake_proxy())
+    proxy = fake_proxy()
+    delivery = NotificationDelivery(proxy)
     asyncio.run(delivery.process_one())
     (alert,) = sent(delivery.proxy)
     assert alert.handle == "android-handle"
@@ -169,10 +170,11 @@ def test_undecryptable_stored_keys_fail_without_retrying(setup, device, field, v
 
 def test_membership_revocation_and_expired_jobs_never_reach_the_proxy(setup, device):
     queue_completion(setup)
-    delivery = NotificationDelivery(fake_proxy())
+    proxy = fake_proxy()
+    delivery = NotificationDelivery(proxy)
     Membership.objects.filter(user=setup[1]).delete()
     asyncio.run(delivery.process_one())
-    assert not delivery.proxy.send.called
+    assert not proxy.send.called
     assert PushDelivery.objects.get(kind="alert").error_code == "registration_expired"
     PushDelivery.objects.all().update(
         status="pending", due_at=timezone.now() - timedelta(minutes=16)
@@ -196,9 +198,10 @@ def test_revoked_registrations_get_nothing_until_the_app_registers_again(
     else:
         # A new push identity: the proxy refuses handles of the old server key.
         settings.SECRET_KEY = "rotated-secret-key"
-    delivery = NotificationDelivery(fake_proxy())
+    proxy = fake_proxy()
+    delivery = NotificationDelivery(proxy)
     asyncio.run(delivery.process_one())
-    assert not delivery.proxy.send.called
+    assert not proxy.send.called
     assert not MobileDevice.objects.filter(id=device.id).exists()
     assert not PushDelivery.objects.exists()
     rotated = service.capabilities(user, org.id)["server_key"] != server_key
@@ -242,6 +245,7 @@ def test_outbox_claim_recovery_and_fencing(setup, device):
         locked_until=timezone.now() - timedelta(seconds=1)
     )
     second = NotificationRepository.claim(CLAIM_LEASE)
+    assert second is not None
     assert second.claim_token != first.claim_token
     NotificationRepository.settle(first, "sent")
     assert PushDelivery.objects.get(id=first.id).status == "pending"

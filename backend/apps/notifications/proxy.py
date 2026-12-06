@@ -16,7 +16,7 @@ import json
 import re
 import time
 from dataclasses import asdict, dataclass
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 import httpx
 
@@ -115,6 +115,18 @@ def classify(status: int, body: bytes, retry_after: str = "") -> DeliveryResult:
     if status in _RETRYABLE and details.get("error") != "provider_rejected":
         return DeliveryResult("retry", code, _retry_after(retry_after))
     return DeliveryResult("failed", code)
+
+
+class PushSender(Protocol):
+    """Hands messages to the push proxy (``PushProxyClient``)."""
+
+    async def send(self, message: ProxyMessage) -> DeliveryResult:
+        """Deliver once; the outbox decides about retries."""
+        ...
+
+    async def close(self) -> None:
+        """Release connections at worker shutdown."""
+        ...
 
 
 class PushProxyClient:

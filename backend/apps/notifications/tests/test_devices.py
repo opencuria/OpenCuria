@@ -8,7 +8,7 @@ import pytest
 from django.utils import timezone
 
 from apps.accounts.auth_backends import DjangoJWTBackend
-from apps.accounts.models import User
+from apps.accounts.tests.factories import create_user
 from apps.notifications.models import MobileDevice, PushDelivery
 from apps.notifications.policy import MAX_DEVICES_PER_MEMBER
 from apps.notifications.schemas import ActivityRegistrationIn, DeviceRegistrationIn
@@ -60,11 +60,11 @@ def test_device_api_enforces_scope_and_never_echoes_handles(
         "live_activities_enabled",
     }
     device = MobileDevice.objects.get(id=device_id)
-    assert decrypt_value(device.encrypted_push_handle) == payload["push_handle"]
-    assert payload["push_handle"] not in device.encrypted_push_handle
+    assert decrypt_value(device.encrypted_push_handle) == "sealed-proxy-handle"
+    assert "sealed-proxy-handle" not in device.encrypted_push_handle
     assert decrypt_value(device.encrypted_auth_secret) == device_keys.auth_secret
     assert device.encryption_key == device_keys.public
-    outsider = User.objects.create_user(email="outsider@example.com")
+    outsider = create_user("outsider@example.com")
     Membership.objects.create(user=outsider, organization=org)
     token = DjangoJWTBackend().generate_tokens(outsider).access_token
     other_headers = {
@@ -166,7 +166,7 @@ def test_handle_rotation_and_account_switch_retire_previous_binding(
     service.register(user, org.id, device.id, rotated)
     device.refresh_from_db()
     assert decrypt_value(device.encrypted_push_handle) == "rotated-handle"
-    other = User.objects.create_user(email="new-account@example.com")
+    other = create_user("new-account@example.com")
     Membership.objects.create(user=other, organization=org)
     next_device = service.register(other, org.id, uuid.uuid4(), rotated)
     assert MobileDevice.objects.filter(id=next_device.id).exists()
@@ -186,7 +186,7 @@ def test_one_phone_gets_the_pushes_of_each_organization_it_signed_in_to(
     other = service.register(user, second.id, uuid.uuid4(), registration(device_keys))
     assert MobileDevice.objects.filter(id__in=[device.id, other.id]).count() == 2
     # Another account signing in on that phone still retires both.
-    stranger = User.objects.create_user(email=f"{uuid.uuid4().hex}@example.com")
+    stranger = create_user(f"{uuid.uuid4().hex}@example.com")
     Membership.objects.create(user=stranger, organization=second)
     service.register(stranger, second.id, uuid.uuid4(), registration(device_keys))
     assert not MobileDevice.objects.filter(id__in=[device.id, other.id]).exists()
@@ -208,7 +208,7 @@ def test_new_devices_evict_the_least_recently_seen_beyond_the_cap(
         last_seen_at=timezone.now() - timedelta(days=1)
     )
     PushDelivery.objects.create(device=device, event_key="old", kind="alert")
-    other = User.objects.create_user(email="other-member@example.com")
+    other = create_user("other-member@example.com")
     Membership.objects.create(user=other, organization=org)
     others = service.register(
         other,

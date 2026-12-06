@@ -83,7 +83,15 @@ def test_unset_fields_stay_off_the_wire():
 
     update = {"handle": "h", "type": "activity_update", "payload": PAYLOAD, "ttl": 0}
     for urgent in (False, True):
-        send(handle, ProxyMessage(**update, timestamp=1, urgent=urgent), count=1)
+        message = ProxyMessage(
+            handle="h",
+            type="activity_update",
+            payload=PAYLOAD,
+            ttl=0,
+            timestamp=1,
+            urgent=urgent,
+        )
+        send(handle, message, count=1)
     routine, urgent = observed
     assert routine == {**update, "timestamp": 1}
     assert urgent == {**update, "timestamp": 1, "urgent": True}

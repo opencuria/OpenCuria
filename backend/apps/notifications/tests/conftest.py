@@ -8,6 +8,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from unittest.mock import DEFAULT, AsyncMock
 
 import jsonschema
@@ -20,7 +21,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from django.utils import timezone
 
 from apps.accounts.auth_backends import DjangoJWTBackend
-from apps.accounts.models import User
+from apps.accounts.tests.factories import create_user
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.notifications.models import PushDelivery
 from apps.notifications.proxy import DeliveryResult, ProxyMessage, request_body
@@ -99,7 +100,7 @@ class DeviceKeys:
         assert record.endswith(b"\x02")
         return record[:-1]
 
-    def open(self, payload: str) -> dict:
+    def open(self, payload: str) -> dict[str, Any]:
         return json.loads(self.decrypt(payload))
 
 
@@ -117,7 +118,7 @@ def push_settings(settings):
 
 def registration(keys: DeviceKeys, **overrides) -> DeviceRegistrationIn:
     """An iOS installation that opted into notifications and Live Activities."""
-    fields = {
+    fields: dict[str, object] = {
         "platform": "ios",
         "push_handle": "alert-handle",
         "encryption_key": keys.public,
@@ -126,16 +127,14 @@ def registration(keys: DeviceKeys, **overrides) -> DeviceRegistrationIn:
         "live_activities_enabled": True,
         **overrides,
     }
-    return DeviceRegistrationIn(**fields)
+    return DeviceRegistrationIn.model_validate(fields)
 
 
 @pytest.fixture
 def setup(db, push_settings):
     """Create the same owner/membership boundary used by workspace REST."""
     org = Organization.objects.create(name="Push test", slug=f"push-{uuid.uuid4().hex}")
-    user = User.objects.create_user(
-        email=f"{uuid.uuid4().hex}@example.com", password="test"
-    )
+    user = create_user(f"{uuid.uuid4().hex}@example.com", password="test")
     Membership.objects.create(user=user, organization=org, role="admin")
     runner = Runner.objects.create(
         name="Push runner", organization=org, api_token_hash="test"
@@ -206,21 +205,25 @@ def drain(delivery) -> None:
 SENT = DeliveryResult("sent")
 
 
-def fake_proxy(result: DeliveryResult = SENT):
+class FakeProxy:
     """A push proxy client that records messages instead of sending them.
 
     Every message must be a request body the push proxy contract accepts.
     """
 
-    def check(message: ProxyMessage) -> object:
+    def __init__(self, result: DeliveryResult) -> None:
+        self.send = AsyncMock(return_value=result, side_effect=self._check)
+        self.close = AsyncMock()
+
+    @staticmethod
+    def _check(message: ProxyMessage) -> object:
         PUSH_REQUEST.validate(request_body(message))
         return DEFAULT
 
-    class Proxy:
-        send = AsyncMock(return_value=result, side_effect=check)
-        close = AsyncMock()
 
-    return Proxy()
+def fake_proxy(result: DeliveryResult = SENT) -> FakeProxy:
+    """Return a recording push proxy client answering *result*."""
+    return FakeProxy(result)
 
 
 def sent(transport, kind="alert"):

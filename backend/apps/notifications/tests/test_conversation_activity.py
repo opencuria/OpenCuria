@@ -3,13 +3,12 @@
 import asyncio
 import uuid
 from datetime import timedelta
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from django.utils import timezone
 
-from apps.accounts.models import User
+from apps.accounts.tests.factories import create_user
 from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
@@ -34,8 +33,14 @@ def test_source_selects_latest_assistant_and_hides_non_root_completions(setup):
     )
     child_message = HarnessMessage.objects.create(session=child, role="assistant")
 
-    assert ConversationActivityService().source(session.id)[1].id == latest.id
-    assert ConversationActivityService().message_source(first.id)[1].id == first.id
+    latest_source = ConversationActivityService().source(session.id)
+    first_source = ConversationActivityService().message_source(first.id)
+    assert latest_source is not None
+    assert latest_source[1] is not None
+    assert latest_source[1].id == latest.id
+    assert first_source is not None
+    assert first_source[1] is not None
+    assert first_source[1].id == first.id
     assert ConversationActivityService().source(child.id) is None
     assert ConversationActivityService().source(uuid.uuid4()) is None
     assert ConversationActivityService().message_source(user_message.id) is None
@@ -108,7 +113,7 @@ def test_finished_rows_are_unread_latest_turns_most_recent_first(setup):
         (session.id, "error"),
     ]
     assert rows[1].finished_at == now - timedelta(minutes=5)
-    stranger = User.objects.create_user(email="stranger@example.com")
+    stranger = create_user("stranger@example.com")
     assert activity.finished_rows(org.id, stranger.id, since=since) == []
 
     # Read after it finished: off the list. Read before: still unread.
@@ -207,7 +212,10 @@ def test_completion_outcomes_preserve_abort_precedence(setup, finish, error, pha
     HarnessMessage.objects.filter(id=message.id).update(
         finish=finish, error=error, completed_at=completed_at
     )
-    _, assistant = ConversationActivityService().message_source(message.id)
+    source = ConversationActivityService().message_source(message.id)
+    assert source is not None
+    _, assistant = source
+    assert assistant is not None
     assert assistant.phase == phase
     assert assistant.completed_at == completed_at
 
@@ -219,9 +227,8 @@ def test_worker_repairs_missed_harness_events_through_activity_service(setup, de
     question = QuestionRequest.objects.create(
         organization_id=org.id, workspace_id=workspace.id, session_id=session.id
     )
-    delivery = SimpleNamespace(
-        process_one=AsyncMock(side_effect=asyncio.CancelledError)
-    )
+    delivery = AsyncMock()
+    delivery.process_one.side_effect = asyncio.CancelledError
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(NotificationWorker._run(NotificationOutbox(), delivery))
     assert set(

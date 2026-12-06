@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 from datetime import datetime, timedelta
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -87,7 +86,8 @@ def test_delivery_rechecks_recipient_after_enqueue(
     monkeypatch.setattr(timezone, "now", lambda: now)
     message.completed_at = now
     message.save(update_fields=["completed_at"])
-    transport = SimpleNamespace(send=AsyncMock(return_value=DeliveryResult("sent")))
+    transport = AsyncMock()
+    transport.send.return_value = DeliveryResult("sent")
     NotificationOutbox().record_finished(message.id)
     job = PushDelivery.objects.get(kind="alert")
     change_recipient(user, device, state, now)
@@ -110,7 +110,9 @@ def test_activity_without_owner_does_not_enqueue_notifications(
     message.completed_at = timezone.now()
     message.save(update_fields=["completed_at"])
     outbox = NotificationOutbox()
-    conversation, assistant = outbox.activity.message_source(message.id)
+    source = outbox.activity.message_source(message.id)
+    assert source is not None
+    conversation, assistant = source
     monkeypatch.setattr(
         outbox.activity,
         "message_source",
@@ -167,9 +169,8 @@ def test_worker_preserves_heartbeat_selection_and_retention_boundaries(
     PushDelivery.objects.filter(id=expired.id).update(
         created_at=now - timedelta(days=2, microseconds=1)
     )
-    delivery = SimpleNamespace(
-        process_one=AsyncMock(side_effect=asyncio.CancelledError)
-    )
+    delivery = AsyncMock()
+    delivery.process_one.side_effect = asyncio.CancelledError
 
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(NotificationWorker._run(NotificationOutbox(), delivery))

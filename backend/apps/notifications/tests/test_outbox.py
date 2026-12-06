@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from apps.accounts.models import User
+from apps.accounts.tests.factories import create_user
 from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
@@ -72,7 +72,7 @@ def test_child_completion_and_foreign_workspace_do_not_notify(setup, device):
     finish(child_message)
     NotificationOutbox().record_finished(child_message.id)
     assert not PushDelivery.objects.exists()
-    owner = User.objects.create_user(email="other-owner@example.com")
+    owner = create_user("other-owner@example.com")
     workspace.created_by = owner
     workspace.save()
     finish(setup[4])
@@ -108,10 +108,11 @@ def test_gate_events_include_child_attention_and_resolutions(setup, device):
     assert rows[0].phase == "waiting_for_input"
     question.status = "answered"
     question.save()
-    delivery = NotificationDelivery(fake_proxy())
+    proxy = fake_proxy()
+    delivery = NotificationDelivery(proxy)
     result = asyncio.run(delivery.deliver(alert))
     assert result.code == "attention_resolved"
-    assert not delivery.proxy.send.called
+    assert not proxy.send.called
 
 
 def test_permission_phase_is_current_and_payload_fits_its_padding(setup, device):
