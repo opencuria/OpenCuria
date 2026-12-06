@@ -21,6 +21,7 @@ import {
   type SettingsNavigation,
 } from "../settings/SettingsContext";
 import { SettingsNavigator } from "../settings/SettingsNavigator";
+import { pathStackMoves } from "../settings/settingsPath";
 import { SettingsPage } from "../settings/SettingsPage";
 import { CaptureImageSheet } from "./CaptureImageSheet";
 import type { WorkspaceCatalog } from "./useWorkspaceCatalog";
@@ -150,20 +151,7 @@ function useSheetNavigation(close: () => void) {
   const [path, setPath] = useState<string[]>([]);
   const navigation = useMemo<SettingsNavigation>(
     () => ({
-      push: (next) => {
-        setPath((current) =>
-          current[current.length - 1] === next ? current : [...current, next],
-        );
-      },
-      pop: () => {
-        setPath((current) => current.slice(0, -1));
-      },
-      replace: (next) => {
-        setPath((current) => [...current.slice(0, -1), next]);
-      },
-      popToRoot: () => {
-        setPath([]);
-      },
+      ...pathStackMoves(setPath),
       close,
       choose: () => undefined,
       present: () => undefined,

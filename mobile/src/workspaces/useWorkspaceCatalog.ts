@@ -8,6 +8,7 @@ import type { Credential } from "@opencuria/client/types/credentials";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { Plugin } from "@opencuria/chat-core/plugins";
 import type { Runner } from "@opencuria/client/types/runners";
+import { ExternalStore } from "../state/externalStore";
 import { errorText } from "./workspaceOperations";
 
 /** Server catalogs the workspace forms choose from. */
@@ -86,19 +87,12 @@ function failure(results: Loaded<unknown>[], fallback: string): string | null {
  * The catalogs of one client, read by React as an external store. Answers
  * to requests made before `invalidate` are dropped.
  */
-class CatalogStore {
-  private state = EMPTY_STATE;
+class CatalogStore extends ExternalStore<CatalogState> {
   private generation = 0;
-  private readonly listeners = new Set<() => void>();
 
-  constructor(private readonly client: OpenCuriaClient) {}
-
-  subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  };
-
-  getSnapshot = (): CatalogState => this.state;
+  constructor(private readonly client: OpenCuriaClient) {
+    super(EMPTY_STATE);
+  }
 
   async reload(): Promise<void> {
     const client = this.client;
@@ -140,11 +134,6 @@ class CatalogStore {
 
   invalidate(): void {
     this.generation += 1;
-  }
-
-  private set(change: Partial<CatalogState>): void {
-    this.state = { ...this.state, ...change };
-    for (const listener of [...this.listeners]) listener();
   }
 }
 

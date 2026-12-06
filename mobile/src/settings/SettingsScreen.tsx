@@ -16,6 +16,7 @@ import {
 import { ChoicePage } from "./pages/ChoicePage";
 import { DeletionPage, parseDeletionRoute } from "./pages/DeletionPage";
 import { SettingsNavigator } from "./SettingsNavigator";
+import { pathStackMoves } from "./settingsPath";
 import { SettingsPage } from "./SettingsPage";
 import { RootPage } from "./pages/RootPage";
 import { NewOrganizationPage } from "./pages/NewOrganizationPage";
@@ -149,20 +150,7 @@ function usePageStack(
   const nextChoice = useRef(0);
   const navigation = useMemo<SettingsNavigation>(
     () => ({
-      push: (next) => {
-        setPath((current) =>
-          current[current.length - 1] === next ? current : [...current, next],
-        );
-      },
-      pop: () => {
-        setPath((current) => current.slice(0, -1));
-      },
-      replace: (next) => {
-        setPath((current) => [...current.slice(0, -1), next]);
-      },
-      popToRoot: () => {
-        setPath([]);
-      },
+      ...pathStackMoves(setPath),
       close,
       choose: (choice) => {
         const id = String(++nextChoice.current);

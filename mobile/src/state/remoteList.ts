@@ -1,3 +1,5 @@
+import { ExternalStore } from "./externalStore";
+
 /** A list the server owns, as a screen shows it. */
 export interface RemoteListState<T> {
   items: T[];
@@ -13,29 +15,17 @@ export interface RemoteListState<T> {
  * `invalidate` or a local change are dropped. Without `load` (offline or
  * signed out) it stays empty.
  */
-export class RemoteList<T> {
-  private state: RemoteListState<T> = {
-    items: [],
-    loaded: false,
-    loading: false,
-    error: null,
-  };
+export class RemoteList<T> extends ExternalStore<RemoteListState<T>> {
   private generation = 0;
-  private readonly listeners = new Set<() => void>();
 
   constructor(
     readonly scope: string,
     private readonly load: (() => Promise<T[]>) | null,
     /** The message for a failed load. */
     private readonly failure: (cause: unknown) => string,
-  ) {}
-
-  subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  };
-
-  getSnapshot = (): RemoteListState<T> => this.state;
+  ) {
+    super({ items: [], loaded: false, loading: false, error: null });
+  }
 
   async refresh(): Promise<void> {
     if (!this.load) return;
@@ -59,17 +49,12 @@ export class RemoteList<T> {
 
   /** Changes the items as they are; a request in flight still applies. */
   update(change: (items: T[]) => T[]): void {
-    this.set({ items: change(this.state.items) });
+    this.set({ items: change(this.getSnapshot().items) });
   }
 
   /** A local change that supersedes the requests in flight. */
   supersede(change: (items: T[]) => T[]): void {
     this.invalidate();
-    this.set({ items: change(this.state.items), loading: false });
-  }
-
-  private set(change: Partial<RemoteListState<T>>): void {
-    this.state = { ...this.state, ...change };
-    for (const listener of [...this.listeners]) listener();
+    this.set({ items: change(this.getSnapshot().items), loading: false });
   }
 }
