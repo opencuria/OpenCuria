@@ -8,8 +8,10 @@ from dataclasses import replace
 from typing import Any
 
 from apps.harness.access.base import RunnerAccessorError, WorkspaceAccessor
+from apps.harness.json_types import is_object
 from apps.harness.providers.base import LLMMessage
 from apps.harness.redaction import redact_arguments, redact_text, redact_value
+from common.exceptions import ServiceError
 
 from .budget import (
     AuthorizeRead,
@@ -30,12 +32,16 @@ from .limits import (
     MAX_CLAUDE_TOOL_ARGUMENT_BYTES,
     MAX_USER_IMAGE_BLOCKS,
 )
-from .references import media_references
+from .references import MediaReference, media_references
+
+#: Failures that leave a referenced image as a path: unreadable or denied
+#: files, runner errors, budgets and images that cannot be previewed.
+_IMAGE_LOAD_FAILURES = (OSError, RuntimeError, ValueError, ServiceError)
 
 
 def mcp_content_blocks(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Preserve checked text/image ordering when returning managed MCP results."""
-    canonical = []
+    canonical: list[dict[str, Any]] = []
     for item in content:
         if item.get("type") == "inputText":
             canonical.append({"type": "text", "text": item["text"]})
@@ -47,7 +53,7 @@ def mcp_content_blocks(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
             canonical.append(item)
     blocks = content_blocks(canonical)
     checked_content(blocks)
-    result = []
+    result: list[dict[str, Any]] = []
     for block in blocks:
         if block["type"] == "text":
             result.append(block)
@@ -67,12 +73,12 @@ def mcp_content_blocks(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _tool_call_text(call: dict[str, Any]) -> str:
     """Serialize a historical tool call with redacted, bounded arguments."""
-    function = call.get("function")
-    function = function if isinstance(function, dict) else {}
+    raw_function = call.get("function")
+    function: dict[str, Any] = raw_function if is_object(raw_function) else {}
     name = str(call.get("name") or function.get("name") or "tool")
     call_id = str(call.get("id") or "")
     arguments = call.get("arguments", function.get("arguments", ""))
-    if isinstance(arguments, dict):
+    if is_object(arguments):
         safe: Any = redact_arguments(arguments)
         serialized = json.dumps(safe, ensure_ascii=False, separators=(",", ":"))
     elif isinstance(arguments, str):
@@ -108,9 +114,7 @@ def _user_texts(content: str | list[dict[str, Any]] | None) -> list[str]:
         return [
             str(part["text"])
             for part in content
-            if isinstance(part, dict)
-            and part.get("type") == "text"
-            and isinstance(part.get("text"), str)
+            if part.get("type") == "text" and isinstance(part.get("text"), str)
         ]
     return []
 
@@ -126,11 +130,31 @@ def _image_count(messages: list[LLMMessage]) -> int:
                 for reference in media_references(text)
             )
         if isinstance(message.content, list):
-            count += sum(
-                isinstance(part, dict) and part.get("type") == "image_url"
-                for part in message.content
-            )
+            count += sum(part.get("type") == "image_url" for part in message.content)
     return count
+
+
+async def _inline_preview(part: dict[str, Any]) -> dict[str, Any]:
+    """Return a historical inline image as a bounded preview part.
+
+    Raises:
+        ValueError: Unsupported, oversized or undecodable image data.
+    """
+    value = part.get("image_url")
+    url = value.get("url") if is_object(value) else value
+    match = DATA_URL_RE.fullmatch(url) if isinstance(url, str) else None
+    if (
+        match is None
+        or match.group(1).lower() not in SUPPORTED_IMAGE_MIMES
+        or len(match.group(2)) > (MAX_IMAGE_SOURCE_BYTES + 2) // 3 * 4
+    ):
+        raise ValueError("Unsupported or oversized image data URL")
+    preview = await prepare_image(base64.b64decode(match.group(2), validate=True))
+    encoded = base64.b64encode(preview.content).decode("ascii")
+    return {
+        "type": "image_url",
+        "image_url": {"url": f"data:{preview.mime};base64,{encoded}"},
+    }
 
 
 async def _prepare_inline_images(
@@ -141,55 +165,29 @@ async def _prepare_inline_images(
         return content
     prepared: list[dict[str, Any]] = []
     for part in content:
-        if not isinstance(part, dict) or part.get("type") != "image_url":
+        if part.get("type") != "image_url":
             prepared.append(part)
             continue
         label = str(part.get("path") or part.get("filename") or "image attachment")
         reason = "too many images in this request"
         if not paths_only:
             try:
-                value = part.get("image_url")
-                url = value.get("url") if isinstance(value, dict) else value
-                match = DATA_URL_RE.fullmatch(url) if isinstance(url, str) else None
-                if (
-                    match is None
-                    or match.group(1).lower() not in SUPPORTED_IMAGE_MIMES
-                    or len(match.group(2)) > (MAX_IMAGE_SOURCE_BYTES + 2) // 3 * 4
-                ):
-                    raise ValueError("Unsupported or oversized image data URL")
-                preview = await prepare_image(
-                    base64.b64decode(match.group(2), validate=True)
-                )
-                encoded = base64.b64encode(preview.content).decode("ascii")
-                prepared.append(
-                    {
-                        "type": "image_url",
-                        "image_url": {"url": f"data:{preview.mime};base64,{encoded}"},
-                    }
-                )
+                prepared.append(await _inline_preview(part))
                 continue
-            except Exception:
-                # Cancellation is a BaseException and must still stop the run.
+            except ValueError:
                 reason = "preview unavailable; inspect the file if needed"
         prepared.append({"type": "text", "text": image_path_notice(label, reason)})
     return prepared
 
 
 def _request_plan(
+    plan: RequestPlan,
     prompt: str,
     history: list[LLMMessage] | None,
     *,
     include_history: bool,
-    images_as_paths: bool = False,
-    include_documents: bool = True,
-    enforce_content_limit: bool = True,
 ) -> RequestPlan:
     """Preflight exact text/media inputs and the same user refs later hydrated."""
-    plan = RequestPlan(
-        images_as_paths=images_as_paths,
-        include_documents=include_documents,
-        enforce_content_limit=enforce_content_limit,
-    )
     if include_history and history:
         plan.add_text("Prior conversation context:")
         for message in history:
@@ -206,17 +204,14 @@ def _request_plan(
                         [
                             block
                             for part in message.content
-                            if not (
-                                isinstance(part, dict) and part.get("type") == "text"
-                            )
+                            if part.get("type") != "text"
                             for block in part_blocks(part)
                         ]
                     )
             else:
                 plan.add_blocks(content_blocks(message.content))
             for call in message.tool_calls or []:
-                if isinstance(call, dict):
-                    plan.add_text(_tool_call_text(call))
+                plan.add_text(_tool_call_text(call))
         plan.add_text("\n\nCurrent user request: ")
     plan.add_user_text(prompt.strip())
     plan.check()
@@ -247,20 +242,57 @@ async def _prepare_request(
             )
             for message in messages
         ]
+        plan = RequestPlan(
+            images_as_paths=paths_only,
+            include_documents=include_documents,
+            enforce_content_limit=enforce_content_limit,
+        )
         try:
-            plan = _request_plan(
-                prompt,
-                prepared,
-                include_history=include_history,
-                images_as_paths=paths_only,
-                include_documents=include_documents,
-                enforce_content_limit=enforce_content_limit,
-            )
-            return plan, prepared
+            _request_plan(plan, prompt, prepared, include_history=include_history)
         except MediaLimitError:
             if paths_only or not image_count:
                 raise
             paths_only = True
+        else:
+            return plan, prepared
+
+
+async def _image_reference_blocks(
+    text: str, reference: MediaReference, loader: MediaLoader
+) -> list[dict[str, Any]]:
+    """Keep an image reference's text and add its preview, or a path notice."""
+    # Retain the original path even when a preview is successfully sent.
+    blocks = content_blocks(text[reference.start : reference.end])
+    if loader.plan.images_as_paths:
+        notice = image_path_notice(
+            reference.path, "too many images or image budget exceeded"
+        )
+        return [*blocks, *content_blocks(notice)]
+    try:
+        return [*blocks, await loader.load(reference.path, reference.kind)]
+    except _IMAGE_LOAD_FAILURES:
+        loader.skip(reference.path, reference.kind)
+        notice = image_path_notice(
+            reference.path, "preview unavailable; inspect the file if needed"
+        )
+        return [*blocks, *content_blocks(notice)]
+
+
+async def _document_reference_blocks(
+    text: str, reference: MediaReference, loader: MediaLoader
+) -> list[dict[str, Any]]:
+    """Attach a referenced document; a missing Markdown link stays plain text."""
+    visible = content_blocks(text[reference.start : reference.end])
+    prefix = [] if reference.markdown else visible
+    try:
+        return [*prefix, await loader.load(reference.path, reference.kind)]
+    except MediaLimitError:
+        raise
+    except (OSError, RunnerAccessorError, ValueError):
+        if not reference.markdown:
+            raise
+        loader.skip(reference.path, reference.kind)
+        return visible
 
 
 async def _user_text_blocks(text: str, loader: MediaLoader) -> list[dict[str, Any]]:
@@ -268,47 +300,14 @@ async def _user_text_blocks(text: str, loader: MediaLoader) -> list[dict[str, An
     output: list[dict[str, Any]] = []
     cursor = 0
     for reference in media_references(text):
-        if reference.kind == "document" and not loader._plan.include_documents:
+        if reference.kind == "document" and not loader.plan.include_documents:
             continue
         if reference.start > cursor:
             output.extend(content_blocks(text[cursor : reference.start]))
         if reference.kind == "image":
-            # Retain the original path even when a preview is successfully sent.
-            output.extend(content_blocks(text[reference.start : reference.end]))
-            if loader._plan.images_as_paths:
-                output.extend(
-                    content_blocks(
-                        image_path_notice(
-                            reference.path, "too many images or image budget exceeded"
-                        )
-                    )
-                )
-            else:
-                try:
-                    output.append(await loader.load(reference.path, reference.kind))
-                except Exception:
-                    loader.skip(reference.path, reference.kind)
-                    output.extend(
-                        content_blocks(
-                            image_path_notice(
-                                reference.path,
-                                "preview unavailable; inspect the file if needed",
-                            )
-                        )
-                    )
-            cursor = reference.end
-            continue
-        if not reference.markdown:
-            output.extend(content_blocks(text[reference.start : reference.end]))
-        try:
-            output.append(await loader.load(reference.path, reference.kind))
-        except MediaLimitError:
-            raise
-        except (FileNotFoundError, OSError, RunnerAccessorError, ValueError) as exc:
-            if not reference.markdown or isinstance(exc, MediaLimitError):
-                raise
-            loader.skip(reference.path, reference.kind)
-            output.extend(content_blocks(text[reference.start : reference.end]))
+            output.extend(await _image_reference_blocks(text, reference, loader))
+        else:
+            output.extend(await _document_reference_blocks(text, reference, loader))
         cursor = reference.end
     if cursor < len(text):
         output.extend(content_blocks(text[cursor:]))
@@ -323,9 +322,9 @@ async def _history_message_blocks(
         if isinstance(message.content, str):
             blocks = await _user_text_blocks(message.content, loader)
         elif isinstance(message.content, list):
-            blocks = []
+            blocks: list[dict[str, Any]] = []
             for part in message.content:
-                if isinstance(part, dict) and part.get("type") == "text":
+                if part.get("type") == "text":
                     text = part.get("text")
                     if isinstance(text, str):
                         blocks.extend(await _user_text_blocks(text, loader))
@@ -336,8 +335,7 @@ async def _history_message_blocks(
     else:
         blocks = content_blocks(message.content)
     for call in message.tool_calls or []:
-        if isinstance(call, dict):
-            blocks.extend(content_blocks(_tool_call_text(call)))
+        blocks.extend(content_blocks(_tool_call_text(call)))
     return blocks
 
 
@@ -429,12 +427,12 @@ def limit_image_messages(messages: list[LLMMessage]) -> list[LLMMessage]:
         for message in messages
         if isinstance(message.content, list)
         for part in message.content
-        if isinstance(part, dict) and part.get("type") == "image_url"
+        if part.get("type") == "image_url"
     ]
     chars = 0
     for part in images:
         value = part.get("image_url")
-        url = value.get("url") if isinstance(value, dict) else value
+        url = value.get("url") if is_object(value) else value
         if isinstance(url, str):
             chars += len(url)
     if (
@@ -457,7 +455,7 @@ def limit_image_messages(messages: list[LLMMessage]) -> list[LLMMessage]:
                         "image budget exceeded; read files individually",
                     ),
                 }
-                if isinstance(part, dict) and part.get("type") == "image_url"
+                if part.get("type") == "image_url"
                 else part
                 for part in message.content
             ],

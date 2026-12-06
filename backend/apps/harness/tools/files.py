@@ -330,7 +330,7 @@ class ReadTool(Tool):
                     raise ValueError("Image read was truncated")
                 preview = await prepare_image(content)
                 content, mime = preview.content, preview.mime
-            except Exception:
+            except ValueError:
                 return ToolResult(
                     output=image_path_notice(safe_path, "preview unavailable"),
                     metadata={"path": safe_path, "size": on_disk},

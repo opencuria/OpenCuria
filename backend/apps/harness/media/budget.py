@@ -11,7 +11,7 @@ from typing import Any
 
 from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.access.file_types import FileContent
-from apps.harness.access.safe_files import read_file_no_follow
+from apps.harness.json_types import is_object
 
 from .formats import (
     SUPPORTED_IMAGE_MIMES,
@@ -41,10 +41,12 @@ async def read_media_no_follow(
     accessor: WorkspaceAccessor, path: str, *, max_size: int
 ) -> FileContent:
     """Read media without following symlinks, never falling back to normal reads."""
-    reader = getattr(accessor, "read_file_no_follow", None)
-    if callable(reader):
-        return await reader(path, max_size=max_size)
-    return await read_file_no_follow(accessor, path, max_size=max_size)
+    return await accessor.read_file_no_follow(path, max_size=max_size)
+
+
+def _text(value: object) -> str | None:
+    """Return *value* when it is a string."""
+    return value if isinstance(value, str) else None
 
 
 class MediaLimitError(ValueError):
@@ -55,7 +57,7 @@ class MediaLimitError(ValueError):
 class RequestPlan:
     """Single preflight accounting for text, inline media, and user references."""
 
-    references: Counter[MediaKey] = field(default_factory=Counter)
+    references: Counter[MediaKey] = field(default_factory=Counter[MediaKey])
     text_bytes: int = 0
     media_chars: int = 0
     image_bytes: int = 0
@@ -78,10 +80,10 @@ class RequestPlan:
                 self.add_text(str(block.get("text") or ""))
                 continue
             source = block.get("source")
-            if not isinstance(source, dict):
+            if not is_object(source):
                 raise ValueError("Claude media block has no valid source")
-            mime, encoded = source.get("media_type"), source.get("data")
-            if not isinstance(mime, str) or not isinstance(encoded, str):
+            mime, encoded = _text(source.get("media_type")), _text(source.get("data"))
+            if mime is None or encoded is None:
                 raise ValueError("Claude media block has no valid base64 source")
             if kind == "image":
                 checked = image_block(mime, encoded)
@@ -203,6 +205,11 @@ class MediaLoader:
             raise MediaLimitError("Claude aggregate media limit exceeded")
         return limit
 
+    @property
+    def plan(self) -> RequestPlan:
+        """Return the preflight plan this loader meters against."""
+        return self._plan
+
     async def load(self, path: str, kind: str) -> dict[str, Any]:
         """Return one validated media block, reading/authorizing a path once."""
         safe_path = workspace_media_path(path)
@@ -215,44 +222,7 @@ class MediaLoader:
             raise self._failed[key]
         if key not in self._loaded:
             try:
-                if (
-                    safe_path not in self._authorized
-                    and self._authorize_read is not None
-                ):
-                    if not await self._authorize_read(safe_path):
-                        raise MediaAuthorizationError(
-                            f"Access to user-referenced media was denied: {safe_path}"
-                        )
-                    self._authorized.add(safe_path)
-                limit = (
-                    MAX_IMAGE_SOURCE_BYTES if kind == "image" else self._read_limit(key)
-                )
-                stored = await read_media_no_follow(
-                    self._accessor,
-                    safe_path,
-                    max_size=limit if kind == "image" else limit + 1,
-                )
-                if (
-                    stored.truncated
-                    or stored.size > limit
-                    or len(stored.content) > limit
-                ):
-                    raise MediaLimitError(
-                        f"Workspace {kind} exceeds Claude's input limit"
-                    )
-                mime = sniff_attachment_mime(
-                    stored.content[:4096], safe_path, getattr(stored, "mime", "")
-                )
-                allowed = (
-                    SUPPORTED_IMAGE_MIMES if kind == "image" else {"application/pdf"}
-                )
-                if mime not in allowed:
-                    raise ValueError(f"Unsupported Claude workspace media type: {mime}")
-                if kind == "image":
-                    preview = await prepare_image(stored.content)
-                    stored = FileContent(content=preview.content, mime=preview.mime)
-                    mime = preview.mime
-                self._loaded[key] = (stored, mime)
+                self._loaded[key] = await self._read(key)
             except Exception as exc:
                 self._failed[key] = exc
                 raise
@@ -272,6 +242,37 @@ class MediaLoader:
         else:
             self._file_pdf_bytes += len(stored.content)
         return block
+
+    async def _authorize(self, safe_path: str) -> None:
+        """Ask once per path whether the user may have it read."""
+        if safe_path in self._authorized or self._authorize_read is None:
+            return
+        if not await self._authorize_read(safe_path):
+            raise MediaAuthorizationError(
+                f"Access to user-referenced media was denied: {safe_path}"
+            )
+        self._authorized.add(safe_path)
+
+    async def _read(self, key: MediaKey) -> tuple[FileContent, str]:
+        """Read, type-check and (for images) preview one media file."""
+        safe_path, kind = key
+        await self._authorize(safe_path)
+        limit = MAX_IMAGE_SOURCE_BYTES if kind == "image" else self._read_limit(key)
+        stored = await read_media_no_follow(
+            self._accessor,
+            safe_path,
+            max_size=limit if kind == "image" else limit + 1,
+        )
+        if stored.truncated or stored.size > limit or len(stored.content) > limit:
+            raise MediaLimitError(f"Workspace {kind} exceeds Claude's input limit")
+        mime = sniff_attachment_mime(stored.content[:4096], safe_path, stored.mime)
+        allowed = SUPPORTED_IMAGE_MIMES if kind == "image" else {"application/pdf"}
+        if mime not in allowed:
+            raise ValueError(f"Unsupported Claude workspace media type: {mime}")
+        if kind != "image":
+            return stored, mime
+        preview = await prepare_image(stored.content)
+        return FileContent(content=preview.content, mime=preview.mime), preview.mime
 
     def skip(self, path: str, kind: str) -> None:
         """Release one preflight reference that a missing Markdown image skipped."""

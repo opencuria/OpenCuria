@@ -8,17 +8,22 @@ stays small and restores stay within their limits.
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import binascii
 import hashlib
+import inspect
 import re
-from collections.abc import Awaitable, Callable
 from typing import Any
 
 import structlog
 
-from apps.harness.access.base import HARNESS_WORKSPACE_ROOT, WorkspaceAccessor
+from apps.harness.access.base import (
+    HARNESS_WORKSPACE_ROOT,
+    AccessorFactory,
+    WorkspaceAccessor,
+)
+from apps.harness.json_types import is_object
+from common.exceptions import ServiceError
 
 from .formats import DATA_URL_RE
 from .image_preview import image_path_notice
@@ -45,8 +50,6 @@ _PATH_RE = re.compile(
     rf"^{re.escape(TOOL_MEDIA_DIR)}/[0-9a-f]{{64}}\.({'|'.join(_EXTENSIONS.values())})$"
 )
 
-AccessorFactory = Callable[[str], "Awaitable[WorkspaceAccessor] | WorkspaceAccessor"]
-
 
 def tool_media_path(mime: str, content: bytes) -> str:
     """Return the content-addressed workspace path for one media payload."""
@@ -55,7 +58,7 @@ def tool_media_path(mime: str, content: bytes) -> str:
 
 def is_tool_media_reference(attachment: object) -> bool:
     """Return True for a ``{type, mime, path, filename}`` tool media reference."""
-    if not isinstance(attachment, dict) or attachment.get("type") != "file":
+    if not is_object(attachment) or attachment.get("type") != "file":
         return False
     path, mime = attachment.get("path"), attachment.get("mime")
     match = _PATH_RE.fullmatch(path) if isinstance(path, str) else None
@@ -114,7 +117,8 @@ class ToolMediaStore:
                 if accessor is None:
                     accessor = await self._accessor(workspace_id)
                 await accessor.write_file(path, payload)
-            except Exception as exc:  # noqa: BLE001 -- never fail the tool part
+            except (OSError, RuntimeError, ValueError, ServiceError) as exc:
+                # The tool part keeps its text; only the media is dropped.
                 log.warning(
                     "tool_media_not_persisted",
                     workspace_id=workspace_id,
@@ -136,7 +140,5 @@ class ToolMediaStore:
         """Resolve the workspace accessor from a sync or async factory."""
         if self._accessor_factory is None:
             raise RuntimeError("No workspace accessor configured")
-        accessor = self._accessor_factory(workspace_id)
-        if asyncio.iscoroutine(accessor):
-            accessor = await accessor
-        return accessor
+        opened = self._accessor_factory(workspace_id)
+        return await opened if inspect.isawaitable(opened) else opened

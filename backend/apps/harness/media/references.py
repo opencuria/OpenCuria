@@ -154,9 +154,8 @@ def _code_mask(text: str) -> list[bool]:
     return mask
 
 
-def media_references(text: str) -> list[MediaReference]:
-    """Find supported, safe media references outside code using shared spans."""
-    masked = _code_mask(text)
+def _markdown_references(text: str, masked: list[bool]) -> list[MediaReference]:
+    """Return Markdown image references outside code."""
     found: list[MediaReference] = []
     for match in MARKDOWN_IMAGE_RE.finditer(text):
         if any(masked[match.start() : match.end()]):
@@ -170,25 +169,37 @@ def media_references(text: str) -> list[MediaReference]:
             or not path.lower().endswith(_IMAGE_EXTENSIONS)
         ):
             continue
-        found.append(MediaReference(match.start(), match.end(), path, "image", True))
+        found.append(
+            MediaReference(match.start(), match.end(), path, "image", markdown=True)
+        )
+    return found
 
+
+def _file_references(text: str, masked: list[bool]) -> list[MediaReference]:
+    """Return visible ``@file`` media references outside code."""
+    found: list[MediaReference] = []
     for match in _FILE_REFERENCE.finditer(text):
-        raw_path = match.group(1)
-        path = raw_path.rstrip("),;!?]")
+        path = match.group(1).rstrip("),;!?]")
         end = match.start(1) + len(path)
         if any(masked[match.start() : end]):
             continue
         suffix = text[end:]
         if not path or (suffix and not re.match(r"[\s),;!?\]]", suffix)):
             continue
-        if any(masked[match.start() : end]):
-            continue
         safe_path = workspace_media_path(path)
         if safe_path is None or not safe_path.lower().endswith(_MEDIA_EXTENSIONS):
             continue
         kind = "document" if safe_path.lower().endswith(".pdf") else "image"
-        found.append(MediaReference(match.start(), end, safe_path, kind, False))
+        found.append(
+            MediaReference(match.start(), end, safe_path, kind, markdown=False)
+        )
+    return found
 
+
+def media_references(text: str) -> list[MediaReference]:
+    """Find supported, safe media references outside code using shared spans."""
+    masked = _code_mask(text)
+    found = [*_markdown_references(text, masked), *_file_references(text, masked)]
     # Markdown image destinations and visible @file text are mutually exclusive
     # spans. Prefer the larger Markdown construct if unusual text overlaps them.
     found.sort(key=lambda item: (item.start, not item.markdown, -item.end))

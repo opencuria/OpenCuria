@@ -57,7 +57,7 @@ def test_resolve_workspace_image_path_relative_and_absolute() -> None:
     assert resolve_workspace_image_path('cat.png "kitten"') == "/workspace/cat.png"
     assert resolve_workspace_image_path("https://example.com/a.png") is None
     assert resolve_workspace_image_path("../etc/passwd.png") is None
-    assert resolve_workspace_image_path("/tmp/x.png") is None
+    assert resolve_workspace_image_path("/srv/x.png") is None
     assert resolve_workspace_image_path("notes.txt") is None
     assert resolve_workspace_image_path("/workspace/clip.mp4") is None
 

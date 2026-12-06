@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -44,49 +45,55 @@ class ImageCase:
     denied: bool = False
 
 
+def _large_file() -> ImageCase:
+    output = io.BytesIO()
+    Image.new("RGB", (2500, 1000), "white").save(output, format="PNG", compress_level=0)
+    return ImageCase(files={"image.png": output.getvalue()}, images=1)
+
+
+def _many_images(count: int) -> ImageCase:
+    paths = [f"image-{index}.png" for index in range(count)]
+    return ImageCase(
+        prompt="Inspect " + " ".join(f"@file:/workspace/{path}" for path in paths),
+        files=dict.fromkeys(paths, TINY_PNG),
+        images=count if count <= 16 else 0,
+    )
+
+
+def _history_limit() -> ImageCase:
+    paths = [f"image-{index}.png" for index in range(17)]
+    return ImageCase(
+        prompt="Inspect " + " ".join(f"@file:/workspace/{path}" for path in paths[8:]),
+        history=[
+            LLMMessage(
+                role="user",
+                content="Previously "
+                + " ".join(f"@file:/workspace/{path}" for path in paths[:8]),
+            )
+        ],
+        files=dict.fromkeys(paths, TINY_PNG),
+    )
+
+
+_CASES: dict[str, Callable[[], ImageCase]] = {
+    "png": lambda: ImageCase(files={"image.png": TINY_PNG}, images=1),
+    "large_file": _large_file,
+    "corrupt": lambda: ImageCase(files={"image.png": b"\x89PNG\r\n\x1a\ncorrupt"}),
+    "mixed": lambda: ImageCase(
+        prompt="Inspect @file:/workspace/image.png and @file:/workspace/broken.png",
+        files={"image.png": TINY_PNG, "broken.png": b"broken"},
+        images=1,
+    ),
+    "16_images": lambda: _many_images(16),
+    "17_images": lambda: _many_images(17),
+    "history_limit": _history_limit,
+    "denied": lambda: ImageCase(files={"image.png": TINY_PNG}, denied=True),
+}
+
+
 @cache
 def _case(name: str) -> ImageCase:
-    if name == "png":
-        return ImageCase(files={"image.png": TINY_PNG}, images=1)
-    if name == "large_file":
-        output = io.BytesIO()
-        Image.new("RGB", (2500, 1000), "white").save(
-            output, format="PNG", compress_level=0
-        )
-        return ImageCase(files={"image.png": output.getvalue()}, images=1)
-    if name == "corrupt":
-        return ImageCase(files={"image.png": b"\x89PNG\r\n\x1a\ncorrupt"})
-    if name == "mixed":
-        return ImageCase(
-            prompt="Inspect @file:/workspace/image.png and @file:/workspace/broken.png",
-            files={"image.png": TINY_PNG, "broken.png": b"broken"},
-            images=1,
-        )
-    if name in {"16_images", "17_images"}:
-        count = int(name.split("_", 1)[0])
-        paths = [f"image-{index}.png" for index in range(count)]
-        return ImageCase(
-            prompt="Inspect " + " ".join(f"@file:/workspace/{path}" for path in paths),
-            files=dict.fromkeys(paths, TINY_PNG),
-            images=count if count <= 16 else 0,
-        )
-    if name == "history_limit":
-        paths = [f"image-{index}.png" for index in range(17)]
-        return ImageCase(
-            prompt="Inspect "
-            + " ".join(f"@file:/workspace/{path}" for path in paths[8:]),
-            history=[
-                LLMMessage(
-                    role="user",
-                    content="Previously "
-                    + " ".join(f"@file:/workspace/{path}" for path in paths[:8]),
-                )
-            ],
-            files=dict.fromkeys(paths, TINY_PNG),
-        )
-    if name == "denied":
-        return ImageCase(files={"image.png": TINY_PNG}, denied=True)
-    raise AssertionError(name)
+    return _CASES[name]()
 
 
 def _walk(value: Any) -> Any:
@@ -145,7 +152,7 @@ async def _native_run(case: ImageCase) -> tuple[Any, list[dict[str, Any]]]:
     await server.setup()
     site = web.TCPSite(server, "127.0.0.1", 0)
     await site.start()
-    port = site._server.sockets[0].getsockname()[1]
+    port = server.addresses[0][1]
     evaluator = (
         PermissionEvaluator(global_rules={"read": "deny"}) if case.denied else None
     )
@@ -205,12 +212,14 @@ async def test_image_request_reaches_provider_and_run_completes(
         )
         assert state.get("codex_dirty") is False
         assert all(stream.process.returncode is not None for stream in accessor.streams)
+        for path, payload in case.files.items():
+            assert accessor.path(f"/workspace/{path}").read_bytes() == payload
         requests = [
             request for request in requests if request.get("model") == "~test/model"
         ]
     else:
         await require_pinned_cli()
-        result, _, _, requests, _, _, accessor = await run_local_cli_fixture(
+        result, _, _, requests, _, _, _ = await run_local_cli_fixture(
             tmp_path,
             tool_name="",
             tool_arguments={},
@@ -227,9 +236,6 @@ async def test_image_request_reaches_provider_and_run_completes(
     assert "/workspace/image" in json_text(requests[0])
     if case.images == 0:
         assert "Image not loaded" in json_text(requests[0])
-    if harness == "codex":
-        for path, payload in case.files.items():
-            assert accessor.path(f"/workspace/{path}").read_bytes() == payload
 
 
 def json_text(request: dict[str, Any]) -> str:

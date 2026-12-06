@@ -5,6 +5,9 @@ from __future__ import annotations
 import base64
 import hashlib
 
+import pytest
+
+from apps.harness.access.base import RunnerAccessorError
 from apps.harness.media.attachments import (
     build_tool_message_content,
     stored_tool_attachments,
@@ -16,12 +19,13 @@ from apps.harness.media.tool_media import (
     tool_media_path,
 )
 from apps.harness.tests.fakes import FakeAccessor
+from apps.runners.exceptions import RunnerOfflineError
 
 PNG = b"\x89PNG\r\n\x1a\nfake"
 PDF = b"%PDF-1.7 fake"
 
 
-def _attachment(mime: str, payload: bytes, filename: str = "") -> dict:
+def _attachment(mime: str, payload: bytes, filename: str = "") -> dict[str, str]:
     encoded = base64.b64encode(payload).decode()
     return {
         "type": "file",
@@ -74,6 +78,25 @@ async def test_externalize_drops_media_when_the_workspace_is_unavailable() -> No
 
     assert await failing.externalize("ws-1", [_attachment("image/png", PNG)]) == []
     assert await unwired.externalize("ws-1", [_attachment("image/png", PNG)]) == []
+
+
+@pytest.mark.parametrize(
+    "error",
+    [RunnerAccessorError("disk full"), TimeoutError(), RunnerOfflineError("r")],
+)
+async def test_externalize_drops_media_on_workspace_failures(error: Exception) -> None:
+    """Runner, timeout and offline failures drop the media, not the tool part."""
+    store = ToolMediaStore(lambda _workspace_id: FakeAccessor(error=error))
+
+    assert await store.externalize("ws-1", [_attachment("image/png", PNG)]) == []
+
+
+async def test_externalize_does_not_hide_programming_errors() -> None:
+    """A broken accessor fails loudly instead of silently dropping media."""
+    store = ToolMediaStore(lambda _workspace_id: FakeAccessor(error=TypeError("bug")))
+
+    with pytest.raises(TypeError, match="bug"):
+        await store.externalize("ws-1", [_attachment("image/png", PNG)])
 
 
 def test_references_must_point_into_the_tool_media_directory() -> None:

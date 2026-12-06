@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from apps.harness.access.file_types import guess_mime_type
+from apps.harness.json_types import is_object
 
 from .limits import MAX_CLAUDE_DOCUMENT_BYTES, MAX_CLAUDE_IMAGE_BASE64_CHARS
 
@@ -23,9 +24,7 @@ DATA_URL_RE = re.compile(r"^data:([^;,]+);base64,([A-Za-z0-9+/]*={0,2})$")
 
 def _starts_with(content: bytes, prefix: tuple[int, ...]) -> bool:
     """Return True when *content* starts with the given byte prefix."""
-    if len(content) < len(prefix):
-        return False
-    return all(byte == value for byte, value in zip(content, prefix))
+    return content.startswith(bytes(prefix))
 
 
 def _sniff_image_mime(sample: bytes) -> str | None:
@@ -121,9 +120,9 @@ def data_url_block(url: str, *, filename: str = "") -> dict[str, Any]:
     return image_block(mime, encoded)
 
 
-def part_blocks(part: Any) -> list[dict[str, Any]]:
+def part_blocks(part: object) -> list[dict[str, Any]]:
     """Convert canonical harness text/image/file parts to Anthropic blocks."""
-    if not isinstance(part, dict):
+    if not is_object(part):
         raise ValueError("Claude message content part must be an object")
     kind = str(part.get("type") or "")
     if kind == "text":
@@ -133,7 +132,7 @@ def part_blocks(part: Any) -> list[dict[str, Any]]:
         )
     if kind == "image_url":
         value = part.get("image_url")
-        url = value.get("url") if isinstance(value, dict) else value
+        url = value.get("url") if is_object(value) else value
         if not isinstance(url, str):
             raise ValueError("Claude image_url part has no data URL")
         block = data_url_block(url)
@@ -160,6 +159,4 @@ def content_blocks(content: str | list[dict[str, Any]] | None) -> list[dict[str,
         return []
     if isinstance(content, str):
         return [{"type": "text", "text": content}] if content else []
-    if not isinstance(content, list):
-        raise ValueError("Claude message content has an unsupported shape")
     return [block for part in content for block in part_blocks(part)]

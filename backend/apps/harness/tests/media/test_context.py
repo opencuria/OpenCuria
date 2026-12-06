@@ -61,13 +61,22 @@ async def _input(
     return [{"type": "text", "text": content}] if isinstance(content, str) else content
 
 
-def _text(blocks: list[dict[str, Any]]) -> str:
-    return "".join(block.get("text", "") for block in blocks)
+Content = str | list[dict[str, Any]] | None
 
 
-def _images(blocks: list[dict[str, Any]]) -> list[bytes]:
-    images = []
-    for block in blocks:
+def _blocks(content: Content) -> list[dict[str, Any]]:
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}]
+    return content or []
+
+
+def _text(content: Content) -> str:
+    return "".join(block.get("text", "") for block in _blocks(content))
+
+
+def _images(content: Content) -> list[bytes]:
+    images: list[bytes] = []
+    for block in _blocks(content):
         if block["type"] == "image_url":
             encoded = block["image_url"]["url"].split(",", 1)[1]
         elif block["type"] == "image":
@@ -162,6 +171,19 @@ async def test_large_image_is_reduced_without_modifying_original(harness: str) -
     assert "/workspace/a.png" in _text(blocks)
 
 
+@pytest.mark.parametrize("harness", ["native", "claude"])
+async def test_image_programming_errors_are_not_kept_as_paths(harness: str) -> None:
+    """Only read, budget and preview failures become path notices."""
+    accessor = MediaAccessor({"/workspace/a.png": TINY_PNG})
+
+    async def broken(*_args: Any, **_kwargs: Any) -> Any:
+        raise TypeError("unexpected keyword")
+
+    accessor.read_file_no_follow = broken
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        await _input(harness, "Inspect @file:/workspace/a.png", accessor)
+
+
 @pytest.mark.parametrize("harness", ["native", "claude", "codex"])
 async def test_image_cancellation_still_stops_run(harness: str) -> None:
     accessor = MediaAccessor()
@@ -217,20 +239,20 @@ async def test_invalid_inline_history_image_does_not_abort_current_turn() -> Non
 
 def test_tool_image_limit_retains_roles_calls_and_file_references() -> None:
     messages = [LLMMessage(role="user", content="@file:/workspace/a.png")]
-    for index in range(media.MAX_USER_IMAGE_BLOCKS + 1):
-        messages.append(
-            LLMMessage(
-                role="tool",
-                tool_call_id=f"call-{index}",
-                content=[
-                    {"type": "text", "text": "/workspace/a.png"},
-                    {
-                        "type": "image_url",
-                        "image_url": {"url": "data:image/png;base64,AAAA"},
-                    },
-                ],
-            )
+    messages.extend(
+        LLMMessage(
+            role="tool",
+            tool_call_id=f"call-{index}",
+            content=[
+                {"type": "text", "text": "/workspace/a.png"},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": "data:image/png;base64,AAAA"},
+                },
+            ],
         )
+        for index in range(media.MAX_USER_IMAGE_BLOCKS + 1)
+    )
     bounded = media.limit_image_messages(messages)
     assert [message.tool_call_id for message in bounded] == [
         message.tool_call_id for message in messages
@@ -238,7 +260,9 @@ def test_tool_image_limit_retains_roles_calls_and_file_references() -> None:
     assert bounded[0] == messages[0]
     assert all(not _images(message.content) for message in bounded[1:])
     assert all("/workspace/a.png" in _text(message.content) for message in bounded[1:])
-    assert messages[-1].content[-1]["type"] == "image_url"
+    last = messages[-1].content
+    assert isinstance(last, list)
+    assert last[-1]["type"] == "image_url"
 
 
 @pytest.mark.parametrize("count", [1, media.MAX_USER_IMAGE_BLOCKS + 1])
@@ -257,11 +281,7 @@ async def test_native_run_completes_with_unavailable_images(count: int) -> None:
         part
         for message in provider.messages[0]
         if message.role == "user"
-        for part in (
-            [{"type": "text", "text": message.content}]
-            if isinstance(message.content, str)
-            else message.content
-        )
+        for part in _blocks(message.content)
     ]
     assert not _images(blocks)
     assert "/workspace/a.png" in _text(blocks)
