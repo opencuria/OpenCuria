@@ -42,7 +42,6 @@ Answer = Status[_Body] | Status[ErrorBody]
 
 #: HTTP status of the service errors endpoints answer instead of raising.
 _SERVICE_ERROR_STATUS: tuple[tuple[type[ServiceError], int], ...] = (
-    (AuthenticationError, 403),
     (NotFoundError, 404),
     (ConflictError, 409),
 )
@@ -86,8 +85,14 @@ def scope_denied(
     return api_key_permission_denied(permission.value)
 
 
-def error_answer(exc: Exception) -> Status[ErrorBody]:
-    """Answer a service error by its type, anything else as a validation error."""
+def error_answer(exc: Exception, *, auth_status: int = 403) -> Status[ErrorBody]:
+    """Answer a service error by its type, anything else as a validation error.
+
+    *auth_status* is the status of an authentication failure (settings and
+    catalogs answer 401).
+    """
+    if isinstance(exc, AuthenticationError):
+        return Status(auth_status, {"detail": exc.message, "code": exc.code})
     if isinstance(exc, ServiceError):
         for error_type, status in _SERVICE_ERROR_STATUS:
             if isinstance(exc, error_type):
