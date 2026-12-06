@@ -114,6 +114,8 @@ async def test_manual_chat_can_start_while_scheduled_run_is_active(
     # avoid unrelated simultaneous-write locks in SQLite's shared-memory DB.
     scheduled_background = service.run_registry.get_task(str(scheduled_session.id))
     manual_background = service.run_registry.get_task(str(manual_session.id))
+    assert scheduled_background is not None
+    assert manual_background is not None
     scheduled_gate.set()
     await scheduled_background
     manual_gate.set()
@@ -263,7 +265,7 @@ async def test_scheduled_plugin_credential_failure_finishes_run(
     )
     scheduler = ScheduledRunLauncher(harness=service)
     run = await scheduler._create_and_start_run(task, ledger, service)
-    background = service.run_registry.get_task(str(run.session_id))
+    background = service.run_registry.get_task(str(run.session.id))
     if background is not None:
         await background
     await scheduler.reconcile_runs()
@@ -276,8 +278,8 @@ async def test_scheduled_plugin_credential_failure_finishes_run(
     assert run.assistant_message.completed_at is not None
     assert "required" in run.error.lower()
     assert run.session.status == "idle"
-    assert not service.is_running(run.session_id)
-    assert service.run_registry.get(str(run.session_id)) is None
+    assert not service.is_running(run.session.id)
+    assert service.run_registry.get(str(run.session.id)) is None
     assert provider_calls == []
     statuses = [e for e in events if e["event"] == FRONTEND_EVENT_STATUS]
     assert statuses[-1]["status"] == "idle"

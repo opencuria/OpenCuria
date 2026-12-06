@@ -126,6 +126,7 @@ async def test_tool_finish_adopts_queued_part_call_id(
     )
 
     queued.refresh_from_db()
+    assert part is not None
     assert part.id == queued.id
     assert queued.call_id == "real-1"
     assert queued.state == "completed"

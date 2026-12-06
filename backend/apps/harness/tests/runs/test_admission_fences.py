@@ -5,13 +5,16 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid
+from collections.abc import Coroutine
 from dataclasses import fields
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from asgiref.sync import sync_to_async
 
+from apps.harness.models.sessions import HarnessSession
 from apps.harness.runs.admission import (
     RunAdmission,
     RunAdmissionPorts,
@@ -34,129 +37,131 @@ class CommitBarrier:
             raise RuntimeError("Test did not release committed write")
 
 
-@pytest.fixture
-async def admission_fixture():
-    registry = RunRegistry()
-    session = SimpleNamespace(
-        id=uuid.uuid4(),
-        workspace_id=uuid.uuid4(),
-        parent_id=None,
-        status="idle",
-        last_message_at=None,
-        updated_at=None,
-        skill_ids=[],
-        reasoning_effort="",
-    )
-    rows = []
-    hold = {"active": False}
-    sidecar = SimpleNamespace(id=uuid.uuid4(), holder_tokens=["answer-holder"])
-    owner = SimpleNamespace(
-        stop_heartbeat=AsyncMock(),
-        begin_close=AsyncMock(),
-        finalize_turn=AsyncMock(return_value=True),
-    )
-    created = {"attempt": False}
-    spawned = []
+class _AdmissionWorld:
+    """The collaborators of one admission, recording what it persists."""
 
-    def create(**values):
+    def __init__(self) -> None:
+        self.registry = RunRegistry()
+        self.session = HarnessSession(
+            id=uuid.uuid4(),
+            workspace_id=uuid.uuid4(),
+            parent_id=None,
+            status="idle",
+            last_message_at=None,
+            updated_at=None,
+            skill_ids=[],
+            reasoning_effort="",
+        )
+        self.rows: list[SimpleNamespace] = []
+        self.hold = {"active": False}
+        self.sidecar = SimpleNamespace(id=uuid.uuid4(), holder_tokens=["answer-holder"])
+        self.owner = SimpleNamespace(
+            stop_heartbeat=AsyncMock(),
+            begin_close=AsyncMock(),
+            finalize_turn=AsyncMock(return_value=True),
+        )
+        self.created = {"attempt": False}
+        self.spawned: list[asyncio.Task[object]] = []
+        self.messages = SimpleNamespace(
+            create=Mock(side_effect=self._create),
+            count_for_session=Mock(return_value=1),
+            list_for_session=Mock(return_value=[]),
+            complete=Mock(),
+            dismiss_prior_notices=Mock(),
+            discard_edit_run=Mock(),
+        )
+        self.providers = SimpleNamespace(
+            admit=Mock(side_effect=self._admit),
+            finish_once=Mock(side_effect=self._finish_once),
+        )
+        self.run_service = SimpleNamespace(
+            create_attempt=Mock(side_effect=self._create_attempt)
+        )
+        self.prepared = PreparedRun(
+            session=self.session,
+            prompt="prompt",
+            org_id=uuid.uuid4(),
+            workspace_id=str(self.session.workspace_id),
+            run_user_id=42,
+            scheduled=False,
+            account_ids={},
+            max_depth=3,
+            depth=0,
+            edit_message_id=None,
+            key=str(self.session.id),
+            engine_id="native",
+            inherited_context={},
+            skill_bodies=[],
+            edit_model="",
+            edit_effort="",
+            resolved_model="model",
+            resolved_provider="provider",
+        )
+        self.preparation = Mock(prepare=AsyncMock(return_value=self.prepared))
+        self.ports = RunAdmissionPorts(**self._dependencies())
+        self.admission = RunAdmission(self.ports, self.preparation)
+
+    def _dependencies(self) -> dict[str, Any]:
+        dependencies: dict[str, Any] = {
+            field.name: Mock() for field in fields(RunAdmissionPorts)
+        }
+        dependencies.update(
+            run_registry=self.registry,
+            provider_turn_roots={},
+            messages=self.messages,
+            provider_turn_service=self.providers,
+            reserve_run=Mock(return_value=True),
+            sessions=SimpleNamespace(
+                mark_status=Mock(side_effect=self._mark_status), clear_summary=Mock()
+            ),
+            history=SimpleNamespace(build=AsyncMock(return_value=[])),
+            run_service_for_engine=lambda: self.run_service,
+            user_abort_requested=Mock(return_value=False),
+            spawn_background=self._spawn,
+            monitor_provider_turn=AsyncMock(),
+            commit_message_edit=AsyncMock(),
+        )
+        return dependencies
+
+    def _create(self, **values: object) -> SimpleNamespace:
         row = SimpleNamespace(id=uuid.uuid4(), **values)
-        rows.append(row)
+        self.rows.append(row)
         return row
 
-    def admit(**kwargs):
-        hold["active"] = True
-        return sidecar
+    def _admit(self, **kwargs: object) -> SimpleNamespace:
+        self.hold["active"] = True
+        return self.sidecar
 
-    def finish_once(turn_id, token):
-        assert turn_id == sidecar.id
+    def _finish_once(self, turn_id: uuid.UUID, token: str) -> None:
+        assert turn_id == self.sidecar.id
         assert token == "answer-holder"
-        hold["active"] = False
+        self.hold["active"] = False
 
-    def create_attempt(**kwargs):
-        created["attempt"] = True
-        return owner
+    def _create_attempt(self, **kwargs: object) -> SimpleNamespace:
+        self.created["attempt"] = True
+        return self.owner
 
-    def mark_status(row, status):
+    @staticmethod
+    def _mark_status(row: HarnessSession, status: str) -> None:
         row.status = status
 
-    def spawn(coro):
+    def _spawn(self, coro: Coroutine[object, object, object]) -> asyncio.Task[object]:
         task = asyncio.create_task(coro)
-        spawned.append(task)
+        self.spawned.append(task)
         return task
 
-    messages = SimpleNamespace(
-        create=Mock(side_effect=create),
-        count_for_session=Mock(return_value=1),
-        list_for_session=Mock(return_value=[]),
-        complete=Mock(),
-        dismiss_prior_notices=Mock(),
-        discard_edit_run=Mock(),
-    )
-    providers = SimpleNamespace(
-        admit=Mock(side_effect=admit),
-        finish_once=Mock(side_effect=finish_once),
-    )
-    run_service = SimpleNamespace(create_attempt=Mock(side_effect=create_attempt))
-    dependencies = {field.name: Mock() for field in fields(RunAdmissionPorts)}
-    dependencies.update(
-        run_registry=registry,
-        provider_turn_roots={},
-        messages=messages,
-        provider_turn_service=providers,
-        reserve_run=Mock(return_value=True),
-        sessions=SimpleNamespace(
-            mark_status=Mock(side_effect=mark_status), clear_summary=Mock()
-        ),
-        history=SimpleNamespace(build=AsyncMock(return_value=[])),
-        run_service_for_engine=lambda: run_service,
-        user_abort_requested=Mock(return_value=False),
-        spawn_background=spawn,
-        monitor_provider_turn=AsyncMock(),
-        commit_message_edit=AsyncMock(),
-    )
-    prepared = PreparedRun(
-        session=session,
-        prompt="prompt",
-        org_id=uuid.uuid4(),
-        workspace_id=str(session.workspace_id),
-        run_user_id=42,
-        scheduled=False,
-        account_ids={},
-        max_depth=3,
-        depth=0,
-        edit_message_id=None,
-        key=str(session.id),
-        engine_id="native",
-        inherited_context={},
-        skill_bodies=[],
-        edit_model="",
-        edit_effort="",
-        resolved_model="model",
-        resolved_provider="provider",
-    )
-    preparation = SimpleNamespace(prepare=AsyncMock(return_value=prepared))
-    ports = RunAdmissionPorts(**dependencies)
-    admission = RunAdmission(ports, preparation)
-    yield SimpleNamespace(
-        registry=registry,
-        session=session,
-        rows=rows,
-        hold=hold,
-        sidecar=sidecar,
-        owner=owner,
-        created=created,
-        messages=messages,
-        providers=providers,
-        run_service=run_service,
-        ports=ports,
-        prepared=prepared,
-        preparation=preparation,
-        admission=admission,
-    )
-    for task in spawned:
-        if not task.done():
-            task.cancel()
-    await asyncio.gather(*spawned, return_exceptions=True)
+    async def settle_spawned(self) -> None:
+        for task in self.spawned:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*self.spawned, return_exceptions=True)
+
+
+@pytest.fixture
+async def admission_fixture():
+    world = _AdmissionWorld()
+    yield world
+    await world.settle_spawned()
 
 
 async def cancel_during_committed_write(admission, session, barrier):

@@ -9,13 +9,16 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from apps.harness.execution.commands import HarnessCommandDispatcher
+from apps.harness.json_types import JsonObject
+from apps.harness.models.sessions import HarnessSession
 from apps.harness.runs.settings import RunSettingsService
 from apps.harness.runs.settings_snapshot import RunSettingsSnapshot
+from apps.harness.tests.execution.commands_support import service_double
 from common.exceptions import ConflictError
 
 
-def session():
-    return SimpleNamespace(
+def session() -> HarnessSession:
+    return HarnessSession(
         id=uuid.uuid4(),
         mode="build",
         agent_name="build",
@@ -29,27 +32,29 @@ def session():
 async def test_queued_prompt_rejects_changed_configuration_before_execution():
     current = session()
     snapshot = RunSettingsSnapshot.capture(current)
-    payload = {
+    payload: JsonObject = {
         "session_id": str(current.id),
         "prompt": "first prompt",
         "expected_settings": snapshot.to_payload(),
     }
     current.model = "second-model"
-    service = SimpleNamespace(
+    start_run = AsyncMock()
+    service = service_double(
         conversations=SimpleNamespace(get_session=Mock(return_value=current)),
-        start_run=AsyncMock(),
+        start_run=start_run,
     )
     with pytest.raises(ConflictError) as caught:
         await HarnessCommandDispatcher(service).execute("start", payload)
     assert caught.value.code == "run_configuration_changed"
-    service.start_run.assert_not_awaited()
+    start_run.assert_not_awaited()
 
 
 async def test_unchanged_configuration_reaches_execution_once():
     current = session()
-    service = SimpleNamespace(
+    start_run = AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4()))
+    service = service_double(
         conversations=SimpleNamespace(get_session=Mock(return_value=current)),
-        start_run=AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4())),
+        start_run=start_run,
     )
     await HarnessCommandDispatcher(service).execute(
         "start",
@@ -59,7 +64,7 @@ async def test_unchanged_configuration_reaches_execution_once():
             "expected_settings": RunSettingsSnapshot.capture(current).to_payload(),
         },
     )
-    service.start_run.assert_awaited_once_with(current, prompt="first prompt")
+    start_run.assert_awaited_once_with(current, prompt="first prompt")
 
 
 def test_skill_persistence_reread_preserves_captured_engine_but_updated_skills():
@@ -95,7 +100,7 @@ async def test_skill_update_cannot_redirect_real_run_to_a_concurrently_saved_mod
     from apps.harness.repositories.sessions import HarnessSessionRepository
     from apps.harness.services import HarnessService
     from apps.harness.tests.fakes import FakeProvider
-    from apps.harness.tests.helpers import create_session, finish_run
+    from apps.harness.tests.helpers import create_session, finish_run, stored_session
 
     current = await sync_to_async(create_session)(harness_workspace)
     service = HarnessService(
@@ -119,7 +124,7 @@ async def test_skill_update_cannot_redirect_real_run_to_a_concurrently_saved_mod
         )
         await finish_run(service, current.id)
         assert assistant.model == "fake-model"
-        stored = await sync_to_async(HarnessSessionRepository.get_by_id)(current.id)
+        stored = await sync_to_async(stored_session)(current.id)
         assert stored.model == "concurrently-saved-model"
     finally:
         await service.shutdown_runs()
@@ -131,8 +136,8 @@ async def test_omitted_edit_overrides_retain_submission_defaults(monkeypatch):
 
     current = session()
     result = SimpleNamespace(id=uuid.uuid4())
-    client = SimpleNamespace(call=AsyncMock(return_value=str(result.id)))
-    reads = SimpleNamespace(
+    client = Mock(call=AsyncMock(return_value=str(result.id)))
+    reads = service_double(
         sessions=Mock(),
         messages=Mock(),
         parts=Mock(),

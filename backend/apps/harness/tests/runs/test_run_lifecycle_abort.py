@@ -26,6 +26,7 @@ from apps.harness.repositories.interactions import QuestionRequestRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.timeline import FRONTEND_EVENT_PART
+from apps.harness.services import HarnessService
 from apps.harness.tests.fakes import FakeAccessor, FakeProvider, tool_step
 from apps.harness.tests.helpers import (
     acreate_session,
@@ -79,55 +80,65 @@ async def test_abort_marks_message_and_parts(harness_workspace) -> None:
     assert idle_events[-1]["status"] == "idle"
 
 
+class _CancellationSwallowingProvider(FakeProvider):
+    """A provider that swallows the cancellation at one *boundary* of a step."""
+
+    def __init__(self, boundary: str) -> None:
+        super().__init__([])
+        self.boundary = boundary
+        self.stream_calls = 0
+        self.entered = asyncio.Event()
+        self.continued = asyncio.Event()
+
+    async def chat_stream(self, model, messages, tools, opts=None):
+        self.stream_calls += 1
+        if self.boundary in {"provider", "completion"}:
+            self.entered.set()
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.Event().wait()
+        if self.boundary == "tool":
+            for delta in tool_step("bash", {"command": "must not execute"}):
+                yield delta
+        elif self.boundary != "completion":
+            yield Delta(text="streamed text")
+            self.continued.set()
+        yield Delta(usage=Usage(1, 1, 2))
+
+
+def _swallow_cancelled_emit(
+    service: HarnessService, boundary: str, entered: asyncio.Event
+) -> None:
+    """Make the frontend emit of the first text or tool start swallow its cancellation."""
+    original_emit = service._emit
+    assert original_emit is not None
+    key = "tool_started" if boundary == "tool" else "text"
+
+    async def swallow_cancel(event: ServerEvent[Any], data: dict[str, Any]) -> None:
+        if event == FRONTEND_EVENT_PART and data.get("delta", {}).get(key):
+            entered.set()
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.Event().wait()
+        await original_emit(event, data)
+
+    service._emit = swallow_cancel
+
+
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("boundary", ["provider", "event", "tool", "completion"])
 async def test_abort_stops_progress_when_dependency_swallows_cancellation(
     harness_workspace: Any, boundary: str
 ) -> None:
     """A swallowed cancellation must not allow another model or tool step."""
-    entered = asyncio.Event()
-    continued = asyncio.Event()
-    provider_calls = 0
-
-    class CancellationSwallowingProvider(FakeProvider):
-        async def chat_stream(self, model, messages, tools, opts=None):
-            nonlocal provider_calls
-            provider_calls += 1
-            if boundary in {"provider", "completion"}:
-                entered.set()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await asyncio.Event().wait()
-            if boundary == "tool":
-                for delta in tool_step("bash", {"command": "must not execute"}):
-                    yield delta
-            elif boundary != "completion":
-                yield Delta(text="streamed text")
-                continued.set()
-            yield Delta(usage=Usage(1, 1, 2))
-
-    provider = CancellationSwallowingProvider([])
+    provider = _CancellationSwallowingProvider(boundary)
     service, _, events = make_service(provider=provider)
     if boundary in {"event", "tool"}:
-        original_emit = service._emit
-        assert original_emit is not None
+        _swallow_cancelled_emit(service, boundary, provider.entered)
+    accessor = FakeAccessor()
 
-        async def swallow_cancel(event: ServerEvent[Any], data: dict[str, Any]) -> None:
-            key = "tool_started" if boundary == "tool" else "text"
-            if event == FRONTEND_EVENT_PART and data.get("delta", {}).get(key):
-                entered.set()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await asyncio.Event().wait()
-            await original_emit(event, data)
+    async def get_accessor(_workspace_id: str) -> FakeAccessor:
+        return accessor
 
-        service._emit = swallow_cancel
     if boundary == "tool":
-        from apps.harness.tests.fakes import FakeAccessor
-
-        accessor = FakeAccessor()
-
-        async def get_accessor(_workspace_id: str) -> FakeAccessor:
-            return accessor
-
         service.accessor_factory = get_accessor
     session = await acreate_session(harness_workspace)
     assistant = await service.start_run(
@@ -136,16 +147,15 @@ async def test_abort_stops_progress_when_dependency_swallows_cancellation(
         organization_id=session.organization_id,
         workspace_id=str(session.workspace_id),
     )
-    await asyncio.wait_for(entered.wait(), timeout=2)
+    await asyncio.wait_for(provider.entered.wait(), timeout=2)
     await asyncio.wait_for(service.abort_run(session.id), timeout=2)
 
     assistant.refresh_from_db()
     assert assistant.finish == "aborted"
     assert assistant.error == "aborted by user"
-    assert not continued.is_set()
-    assert provider_calls == 1
-    if boundary == "tool":
-        assert accessor.exec_calls == []
+    assert not provider.continued.is_set()
+    assert provider.stream_calls == 1
+    assert accessor.exec_calls == []
     assert not service.is_running(session.id)
     assert events[-2]["status"] == "idle"
 

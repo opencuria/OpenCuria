@@ -19,6 +19,7 @@ from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.repositories.sessions import HarnessSessionRepository
+from apps.harness.runs.state import ActiveRun, RunRegistry
 from apps.harness.tests.fakes import (
     FakeAccessor,
     FakeProvider,
@@ -109,11 +110,18 @@ async def acreate_session(workspace: Any, **fields: Any) -> HarnessSession:
     return create_session(workspace, **fields)
 
 
-def stored_session(session_id: uuid.UUID | str) -> HarnessSession:
+def stored_session(session_id: uuid.UUID) -> HarnessSession:
     """Read a session the test expects to exist."""
     session = HarnessSessionRepository.get_by_id(session_id)
     assert session is not None
     return session
+
+
+def run_record(registry: RunRegistry, key: str) -> ActiveRun:
+    """Return the run record of *key*, which the test expects to exist."""
+    record = registry.get(key)
+    assert record is not None
+    return record
 
 
 async def finish_run(service: HarnessService, session_id: uuid.UUID | str) -> None:

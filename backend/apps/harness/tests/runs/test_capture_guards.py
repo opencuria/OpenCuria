@@ -167,13 +167,16 @@ def test_interaction_target_applies_the_interaction_fence(harness_workspace, fen
             )
         }
     admission = WorkspaceAdmissionService()
-    assert admission.interaction_target(harness_workspace.id).runner.sid
+    open_target = admission.interaction_target(harness_workspace.id)
+    assert open_target is not None
+    assert open_target.runner.sid
     Workspace.objects.filter(id=harness_workspace.id).update(**fence)
     with pytest.raises(ConflictError):
         admission.ensure_interactions_available(harness_workspace.id)
     with pytest.raises(ConflictError):
         admission.interaction_target(harness_workspace.id)
     target = admission.interaction_target(harness_workspace.id, fenced=False)
+    assert target is not None
     assert target.runner_id == harness_workspace.runner_id
 
 

@@ -179,6 +179,7 @@ class HarnessMessage(models.Model):
     # Set only by the repository reads that annotate or prefetch them.
     history_content: str
     summary_content: str
+    timeline_content: str
     summary_parts: list[HarnessPart]
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     session = models.ForeignKey(

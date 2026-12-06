@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from apps.harness.models.sessions import HarnessSession
 from apps.harness.runs.background_tasks import BackgroundTaskSupervisor
 from apps.harness.runs.state import RunPhase
 from apps.harness.services import HarnessService
+from apps.harness.tests.helpers import run_record, stored_session
 from common.exceptions import ConflictError
 
 
@@ -25,7 +28,7 @@ async def test_shutdown_cancels_runs_without_user_abort_and_waits_for_finalizati
             await asyncio.Event().wait()
         except asyncio.CancelledError:
             observed.append(
-                service.user_abort_requested(SimpleNamespace(id="run", parent_id=None))
+                service.user_abort_requested(HarnessSession(id="run", parent_id=None))
             )
             raise
         finally:
@@ -41,11 +44,11 @@ async def test_shutdown_cancels_runs_without_user_abort_and_waits_for_finalizati
     await entered.wait()
     stopping = asyncio.create_task(service.shutdown_runs())
     await finalizing.wait()
-    assert service.run_registry.get("run").phase == RunPhase.FINALIZING
+    assert run_record(service.run_registry, "run").phase == RunPhase.FINALIZING
     assert not stopping.done()
     assert not any(run.abort_requested for run in service.run_registry.records.values())
     with pytest.raises(ConflictError, match="worker is stopping"):
-        await service.start_run(SimpleNamespace(id="new"), "prompt")
+        await service.start_run(HarnessSession(id="new"), "prompt")
     release.set()
     await stopping
     assert observed == [False]
@@ -152,7 +155,7 @@ async def test_metadata_shutdown_releases_holds_and_drains_callback_cleanup():
         state.monitor_required = False
         state.active = bool(holds)
 
-    service._provider_turns = SimpleNamespace(
+    service._provider_turns = Mock(
         finish_once=Mock(side_effect=finish_once),
         get=Mock(return_value=state),
         clear_monitor_required=Mock(side_effect=clear_monitor),
@@ -165,7 +168,7 @@ async def test_metadata_shutdown_releases_holds_and_drains_callback_cleanup():
         finally:
             finished.append(name)
 
-    context = {
+    context: dict[str, Any] = {
         "provider_turn_id": "turn",
         "provider_turn_holder": "answer",
         "provider_followup_tasks": {},
@@ -274,15 +277,17 @@ async def test_shutdown_persists_native_interruption_and_releases_real_provider_
     )
     await asyncio.wait_for(running.wait(), 5)
     await asyncio.wait_for(title_running.wait(), 5)
-    context = service.run_registry.get(str(session.id)).context
+    context = run_record(service.run_registry, str(session.id)).context
+    assert context is not None
     turn_id = context["provider_turn_id"]
     await service.shutdown_runs()
-    stored_session = await sync_to_async(HarnessSessionRepository.get_by_id)(session.id)
+    stored = await sync_to_async(stored_session)(session.id)
     stored_message = await sync_to_async(HarnessMessageRepository.get_required)(
         assistant.id
     )
     turn = await sync_to_async(service.provider_turn_service.get)(turn_id)
-    assert stored_session.status == "idle"
+    assert turn is not None
+    assert stored.status == "idle"
     assert stored_message.finish == "error"
     assert "aborted by user" not in stored_message.error.lower()
     assert "interrupted" in stored_message.error.lower()
@@ -318,7 +323,7 @@ async def test_unconfirmed_external_cleanup_retains_durable_answer_snapshot():
         state.holder_tokens = sorted(holds)
         state.active = bool(holds)
 
-    service._provider_turns = SimpleNamespace(
+    service._provider_turns = Mock(
         finish_once=Mock(side_effect=finish),
         get=Mock(return_value=state),
         clear_monitor_required=Mock(),
@@ -330,7 +335,7 @@ async def test_unconfirmed_external_cleanup_retains_durable_answer_snapshot():
         await asyncio.Event().wait()
 
     task = service.spawn_background(title())
-    context = {
+    context: dict[str, Any] = {
         "provider_turn_id": "external-turn",
         "provider_turn_holder": "external-answer",
         "cleanup_confirmed": False,
