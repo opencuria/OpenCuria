@@ -16,6 +16,7 @@ from typing import Protocol
 from apps.harness.access.base import ExecResult, WorkspaceByteStream
 from apps.harness.access.file_types import FileContent
 from apps.mobile_apps.services.export import ExportFiles
+from common.workspace_lifecycle import WorkspaceLaunches, WorkspaceOwners
 
 
 class GuestCommands(Protocol):
@@ -49,51 +50,6 @@ class GatewayShell(GuestCommands, Protocol):
         self, host: str, port: int, *, timeout: float | None = None
     ) -> Awaitable[WorkspaceByteStream]:
         """Open a byte stream to *host*:*port* inside the workspace."""
-        ...
-
-
-class LaunchState(Protocol):
-    """A workspace's lifecycle state as the gateway reads it."""
-
-    @property
-    def status(self) -> str | None:
-        """Lifecycle status (``WorkspaceStatus`` value); None when gone."""
-        ...
-
-    @property
-    def active_operation(self) -> str | None:
-        """Lifecycle operation in flight, if any."""
-        ...
-
-    @property
-    def runner_status(self) -> str | None:
-        """Status of the workspace's runner."""
-        ...
-
-
-class WorkspaceOwners(Protocol):
-    """Who may use a workspace."""
-
-    def is_active_workspace_owner(
-        self, user_id: int, workspace_id: uuid.UUID, /, *, organization_id: uuid.UUID
-    ) -> bool:
-        """Whether *user_id* owns the workspace and is an active member."""
-        ...
-
-
-class WorkspaceLaunches(Protocol):
-    """Starting a workspace on demand and counting gateway traffic as activity."""
-
-    def get_workspace_launch_state(self, workspace_id: uuid.UUID, /) -> LaunchState:
-        """Return the workspace's lifecycle state."""
-        ...
-
-    async def resume_workspace(self, workspace_id: uuid.UUID, /) -> object:
-        """Start a stopped workspace."""
-        ...
-
-    async def touch_workspace_activity(self, workspace_id: uuid.UUID, /) -> None:
-        """Record activity so the workspace does not auto-stop."""
         ...
 
 

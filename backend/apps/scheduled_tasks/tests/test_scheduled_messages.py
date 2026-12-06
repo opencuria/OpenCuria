@@ -30,7 +30,7 @@ from apps.scheduled_tasks.services.scheduler import ScheduledTaskScheduler
 from common.utils import hash_token
 from common.workspace_lifecycle import WorkspaceStatus
 
-from .launch_support import HarnessStub, RunnerStub, make_message
+from .launch_support import HarnessStub, Launch, RunnerStub, make_message
 
 
 class FakeRunner(RunnerStub):
@@ -46,7 +46,7 @@ class FakeRunner(RunnerStub):
 
     @override
     def get_workspace_launch_state(self, workspace_id, /):
-        return self.status, None, "online", True, None
+        return Launch(self.status)
 
     @override
     def is_active_workspace_owner(self, user_id, workspace_id, /, *, organization_id):

@@ -19,10 +19,7 @@ from apps.harness.contracts.runs import NewSessionRequest, StartRunOptions
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.scheduled_messages.service import HarnessDelivery
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
-
-#: A workspace's lifecycle facts: status, operation, runner status, whether
-#: the owner is an active member and the task holding the lifecycle fence.
-LaunchState = tuple[str | None, str | None, str | None, bool, uuid.UUID | None]
+from common.workspace_lifecycle import WorkspaceLaunches, WorkspaceOwners
 
 
 class TaskStore(Protocol):
@@ -149,32 +146,6 @@ class TaskStore(Protocol):
         next_run_at: datetime | None,
     ) -> None:
         """Record a missed occurrence and advance the task."""
-        ...
-
-
-class WorkspaceLaunches(Protocol):
-    """Starting the task's workspace and counting runs as activity."""
-
-    def get_workspace_launch_state(self, workspace_id: uuid.UUID, /) -> LaunchState:
-        """Return the workspace's lifecycle facts."""
-        ...
-
-    async def resume_workspace(self, workspace_id: uuid.UUID, /) -> object:
-        """Start a stopped workspace."""
-        ...
-
-    async def touch_workspace_activity(self, workspace_id: uuid.UUID, /) -> None:
-        """Record activity so the workspace does not auto-stop."""
-        ...
-
-
-class WorkspaceOwners(Protocol):
-    """Whether the task's owner may still use the workspace."""
-
-    def is_active_workspace_owner(
-        self, user_id: int, workspace_id: uuid.UUID, /, *, organization_id: uuid.UUID
-    ) -> bool:
-        """Whether *user_id* owns the workspace and is an active member."""
         ...
 
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from datetime import UTC, datetime, time
 from typing import Any
 
@@ -17,7 +18,7 @@ from typing_extensions import Unpack, override
 from apps.harness.contracts.runs import NewSessionRequest, StartRunOptions
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
-from apps.scheduled_tasks.services.ports import LaunchState
+from common.workspace_lifecycle import LaunchFacts
 
 #: Fields of a new daily task due at 09:00 UTC on 2025-01-04.
 TASK_DEFAULTS: dict[str, object] = {
@@ -60,6 +61,17 @@ def make_session(**fields: object) -> HarnessSession:
 def make_message(**fields: object) -> HarnessMessage:
     """Return an unsaved assistant message with a fresh id."""
     return HarnessMessage(id=uuid.uuid4(), **fields)
+
+
+@dataclass(frozen=True)
+class Launch:
+    """A workspace's lifecycle facts as a runner double reports them."""
+
+    status: str | None
+    active_operation: str | None = None
+    runner_status: str | None = "online"
+    owner_is_active: bool = True
+    current_task_id: uuid.UUID | None = None
 
 
 def _unexpected(name: str) -> AssertionError:
@@ -188,7 +200,7 @@ class RunnerStub:
     def heartbeat_reconciler(self) -> RunnerStub:
         return self
 
-    def get_workspace_launch_state(self, workspace_id: uuid.UUID, /) -> LaunchState:
+    def get_workspace_launch_state(self, workspace_id: uuid.UUID, /) -> LaunchFacts:
         raise _unexpected("get_workspace_launch_state")
 
     async def resume_workspace(self, workspace_id: uuid.UUID, /) -> object:

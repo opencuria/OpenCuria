@@ -10,7 +10,6 @@ from apps.harness.contracts.runs import NewSessionRequest, StartRunOptions
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
-from apps.scheduled_tasks.services.ports import LaunchState
 from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceOperation
@@ -18,6 +17,7 @@ from common.workspace_lifecycle import WorkspaceOperation
 from .launch_support import (
     ChatsStub,
     HarnessStub,
+    Launch,
     RunnerStub,
     StartingHarness,
     StoreStub,
@@ -108,9 +108,9 @@ class FakeRepository(StoreStub):
         return claimed_run(task, scheduled_for)
 
 
-def running(status: str = "running") -> LaunchState:
+def running(status: str = "running") -> Launch:
     """Return the launch state of an idle workspace with an online runner."""
-    return status, None, "online", True, None
+    return Launch(status)
 
 
 class FakeRunner(RunnerStub):
@@ -119,7 +119,7 @@ class FakeRunner(RunnerStub):
     def __init__(self, status: str = "running") -> None:
         self.status = status
         #: The launch state reads; tests replace it to script them.
-        self.states: Callable[[], LaunchState] = lambda: running(self.status)
+        self.states: Callable[[], Launch] = lambda: running(self.status)
 
     @override
     def get_workspace_launch_state(self, workspace_id, /):
@@ -206,18 +206,16 @@ async def test_stopped_workspace_resumes_then_starts_a_new_root_session():
 async def test_heartbeat_running_status_does_not_end_own_resume_wait(monkeypatch):
     """A heartbeat may report running before the runner confirms the resume."""
     repo = FakeRepository()
-    state: dict[str, LaunchState] = {"value": running("stopped")}
+    state: dict[str, Launch] = {"value": running("stopped")}
 
     class HeartbeatRunner(FakeRunner):
         @override
         async def resume_workspace(self, workspace_id, /):
             # The resume operation is allocated, then a heartbeat sees the VM.
-            state["value"] = (
+            state["value"] = Launch(
                 "running",
                 WorkspaceOperation.STARTING.value,
-                "online",
-                True,
-                uuid.uuid4(),
+                current_task_id=uuid.uuid4(),
             )
 
     async def runner_confirms_resume(_):
@@ -245,7 +243,7 @@ async def test_running_workspace_is_skipped_when_runner_unavailable_or_busy(stat
     repo = FakeRepository()
     status, operation, runner_status = state
     runner = FakeRunner()
-    runner.states = lambda: (status, operation, runner_status, True, None)
+    runner.states = lambda: Launch(status, operation, runner_status)
     task = make_task(next_run_at=datetime.now(UTC))
     harness = UnexpectedHarness("an unsafe workspace cannot start a harness run")
     service = make_service(repo, runner=runner, harness=harness)
@@ -259,9 +257,9 @@ async def test_resume_revalidates_state_before_start(monkeypatch):
     repo = FakeRepository()
     state_reads = iter(
         [
-            ("stopped", WorkspaceOperation.STARTING.value, "online", True, None),
+            Launch("stopped", WorkspaceOperation.STARTING.value),
             running(),
-            ("running", WorkspaceOperation.STOPPING.value, "online", True, None),
+            Launch("running", WorkspaceOperation.STOPPING.value),
         ]
     )
     runner = FakeRunner()
@@ -283,7 +281,7 @@ async def test_resume_revalidates_state_before_start(monkeypatch):
 async def test_resume_waits_when_status_is_resuming(monkeypatch):
     states = iter(
         [
-            ("resuming", WorkspaceOperation.STARTING.value, "online", True, None),
+            Launch("resuming", WorkspaceOperation.STARTING.value),
             running(),
         ]
     )
@@ -398,7 +396,7 @@ async def test_intervention_fence_skips_before_chat_creation_or_resume(status):
             pytest.fail("intervention must block resume")
 
     runner = UnexpectedRunner()
-    runner.states = lambda: (status, None, "online", True, uuid.uuid4())
+    runner.states = lambda: Launch(status, current_task_id=uuid.uuid4())
     service = make_service(
         FakeRepository(),
         harness=UnexpectedHarness("intervention must block chat creation"),
@@ -433,7 +431,9 @@ async def test_admission_conflict_uses_fresh_lifecycle_state(
     task = lifecycle_task()
 
     def conflict() -> ConflictError:
-        runner.states = lambda: ("running", operation, "online", True, current_task)
+        runner.states = lambda: Launch(
+            "running", operation, current_task_id=current_task
+        )
         # Deliberately unrelated wording: persisted state determines the reason.
         return ConflictError("Admission denied")
 

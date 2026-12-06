@@ -125,22 +125,21 @@ class WorkspaceAdmission:
 
     async def _launch_state(self, owner: _Owner) -> _LaunchState:
         runner = self._runner()
-        (
-            status,
-            operation,
-            runner_status,
-            owner_is_active,
-            task_id,
-        ) = await sync_to_async(runner.workspace_lifecycle.get_workspace_launch_state)(
-            owner.workspace_id
-        )
+        facts = await sync_to_async(
+            runner.workspace_lifecycle.get_workspace_launch_state
+        )(owner.workspace_id)
         owned = await sync_to_async(runner.workspace_access.is_active_workspace_owner)(
             owner.owner_id,
             owner.workspace_id,
             organization_id=owner.organization_id,
         )
         return _LaunchState(
-            status, operation, runner_status, owner_is_active, task_id, owned
+            facts.status,
+            facts.active_operation,
+            facts.runner_status,
+            facts.owner_is_active,
+            facts.current_task_id,
+            owned,
         )
 
     async def _bring_up(
@@ -209,9 +208,10 @@ class WorkspaceAdmission:
         """
         deadline = asyncio.get_running_loop().time() + timeout_seconds
         while asyncio.get_running_loop().time() < deadline:
-            status, active_operation, *_ = await sync_to_async(
+            facts = await sync_to_async(
                 self._runner().workspace_lifecycle.get_workspace_launch_state
             )(workspace_id)
+            status, active_operation = facts.status, facts.active_operation
             if (
                 status == WorkspaceStatus.RUNNING.value
                 and active_operation != WorkspaceOperation.STARTING.value
@@ -231,20 +231,15 @@ class WorkspaceAdmission:
         self, workspace_id: uuid.UUID, exc: ConflictError
     ) -> WorkspaceSkip:
         """Classify admission races from persisted lifecycle state, not error text."""
-        (
-            status,
-            operation,
-            runner_status,
-            owner_active,
-            current_task_id,
-        ) = await sync_to_async(
+        facts = await sync_to_async(
             self._runner().workspace_lifecycle.get_workspace_launch_state
         )(workspace_id)
-        if status is None or not owner_active:
+        status, operation = facts.status, facts.active_operation
+        if status is None or not facts.owner_is_active:
             reason = "workspace_unavailable"
-        elif current_task_id and not operation:
+        elif facts.current_task_id and not operation:
             reason = "workspace_lifecycle_unresolved"
-        elif operation or runner_status != "online":
+        elif operation or facts.runner_status != "online":
             reason = "workspace_operation_active"
         elif status != WorkspaceStatus.RUNNING.value:
             reason = "workspace_not_running" if status else "workspace_unavailable"
