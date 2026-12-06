@@ -10,7 +10,7 @@ import pytest
 from mcp.types import CallToolResult, TextContent
 
 from apps.harness.mcp_client.connection import McpServerConnection
-from apps.harness.mcp_client.runtime import McpRuntime
+from apps.harness.mcp_client.runtime import McpRuntime, RunScope
 from apps.harness.tools.base import ToolContext, ToolRegistry
 from apps.harness.tools.desktop import DesktopTool
 from apps.plugins.services.runtime_snapshot import (
@@ -208,7 +208,10 @@ async def test_cancelled_scope_actor_finalizes_then_unwinds_its_sdk_scopes(
     import anyio
     from structlog.testing import capture_logs
 
-    from apps.harness.mcp_client.runtime import _open_desktop_scope
+    from apps.harness.mcp_client.runtime import (
+        _DesktopScopeRequest,
+        _open_desktop_scope,
+    )
 
     world = desktop_workspace
     prepared, opened, closed = _scripted_computer_use(
@@ -224,12 +227,14 @@ async def test_cancelled_scope_actor_finalizes_then_unwinds_its_sdk_scopes(
         # Cancels the SDK scopes entered inside it, as a failing SDK task would.
         with anyio.CancelScope() as cancelled:
             async with _open_desktop_scope(
-                prepared=prepared,
-                accessor=world.accessor,
-                core_tool_names=None,
-                session_id="",
-                turn_id="turn",
-                runtime_options={"enable_recording": True},
+                _DesktopScopeRequest(
+                    prepared,
+                    world.accessor,
+                    RunScope(
+                        turn_id="turn", runtime_options={"enable_recording": True}
+                    ),
+                    None,
+                )
             ) as resources:
                 await resources.tools.get(DesktopTool.name).execute(
                     {"action": "start"}, ctx
@@ -297,12 +302,14 @@ async def test_child_scope_opens_only_desktop_servers_with_frozen_config(
     runtime = McpRuntime()
     try:
         await runtime.setup(
-            prepared=prepared,
-            accessor=desktop_workspace.accessor,
-            session_id="session",
-            turn_id="turn",
-            runtime_options={"option": "value"},
-            mode="plan",
+            prepared,
+            desktop_workspace.accessor,
+            RunScope(
+                session_id="session",
+                turn_id="turn",
+                runtime_options={"option": "value"},
+                mode="plan",
+            ),
         )
         assert len(opened) == 3
         opened.clear()

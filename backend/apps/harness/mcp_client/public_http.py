@@ -13,6 +13,7 @@ import asyncio
 from dataclasses import dataclass
 
 import httpx
+from typing_extensions import override
 
 from common.public_egress import (
     EgressError,
@@ -20,7 +21,13 @@ from common.public_egress import (
     resolve_public_addresses,
 )
 
-from .workspace_http import parse_mcp_http_url, request_origin, validate_header_items
+from .discovery import McpServerHealthError
+from .workspace_http import (
+    HttpClientFactory,
+    parse_mcp_http_url,
+    request_origin,
+    validate_header_items,
+)
 
 #: Concurrent connections per client: the SSE or streamable-HTTP GET stream
 #: stays open while tool calls POST on further connections.
@@ -67,6 +74,7 @@ class _PinnedOriginTransport(httpx.AsyncBaseTransport):
             origin.host, origin.addresses, max_connections=MAX_CONNECTIONS
         )
 
+    @override
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         """Reject every request that leaves the pinned origin."""
         if request_origin(request.url) != self._origin:
@@ -75,6 +83,7 @@ class _PinnedOriginTransport(httpx.AsyncBaseTransport):
             )
         return await self._inner.handle_async_request(request)
 
+    @override
     async def aclose(self) -> None:
         """Close the pinned connection pool."""
         await self._inner.aclose()
@@ -100,3 +109,22 @@ def build_public_http_client(
         trust_env=False,
         cookies=httpx.Cookies(),
     )
+
+
+def oauth_client_factory(origin: PublicOrigin, auth: httpx.Auth) -> HttpClientFactory:
+    """Return a builder of clients for *origin* that always carry *auth*.
+
+    Headers may never set ``Authorization``: the OAuth bearer token comes
+    from *auth* only.
+    """
+
+    def build(headers: dict[str, str], timeout: httpx.Timeout) -> httpx.AsyncClient:
+        if any(key.lower() == "authorization" for key in headers):
+            raise McpServerHealthError(
+                "OAuth Authorization header cannot be overridden"
+            )
+        client = build_public_http_client(origin, headers=headers, timeout=timeout)
+        client.auth = auth
+        return client
+
+    return build

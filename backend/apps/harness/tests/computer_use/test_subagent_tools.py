@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
 
 from apps.harness.agents.definitions import get_agent
-from apps.harness.mcp_client.discovery import McpTool
 from apps.harness.permissions.evaluator import PermissionEvaluator
+from apps.harness.tests.mcp_client.support import StubToolConnection, mcp_tool
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolContext, ToolError
 from apps.harness.tools.invocation import AuthorizedToolDispatcher
@@ -40,18 +38,9 @@ async def test_task_accepts_computeruse_subagent(fake_accessor) -> None:
 def test_computer_use_schemas_and_permission_gates(fake_accessor) -> None:
     """Specialist gets only its MCP surface; plan asks and explore denies."""
     registry = default_tool_registry()
-    connection = SimpleNamespace(tool_policy={"execution_tools": ["js", "js_reset"]})
+    connection = StubToolConnection(tool_policy={"execution_tools": ["js", "js_reset"]})
     name = "mcp_computer-use_cua_repl_js"
-    registry.register(
-        McpTool(
-            namespaced_name=name,
-            original_name="js",
-            description="Computer Use",
-            input_schema={"type": "object"},
-            connection=connection,
-            title_text="Computer Use",
-        )
-    )
+    registry.register(mcp_tool(name, "js", connection))
     dispatcher = AuthorizedToolDispatcher(
         tools=registry,
         accessor=fake_accessor,

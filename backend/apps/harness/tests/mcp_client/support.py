@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from dataclasses import dataclass, field
+from typing import Any
 
 import anyio
 import anyio.lowlevel
@@ -12,6 +14,12 @@ import anyio.lowlevel
 from apps.harness.access.file_types import FileContent
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.mcp_client.connection import McpServerConnection
+from apps.harness.mcp_client.discovery import (
+    DiscoveredMcpTool,
+    McpTool,
+    McpToolConnection,
+)
+from apps.harness.tools.base import ToolError, ToolResult
 from apps.plugins.services.runtime_snapshot import (
     EffectivePluginSnapshot,
     PluginMcpServerSnapshot,
@@ -228,4 +236,43 @@ def stdio_connection(name: str, timeout: float) -> McpServerConnection:
         cwd="/workspace",
         startup_timeout_seconds=timeout,
         request_timeout_seconds=10,
+    )
+
+
+@dataclass
+class StubToolConnection:
+    """``McpToolConnection`` double: no approvals; calls fail unless scripted."""
+
+    plugin_slug: str = "plug"
+    server_slug: str = "srv"
+    tool_policy: dict[str, object] = field(default_factory=dict[str, object])
+    calls: list[tuple[str, dict[str, Any]]] = field(
+        default_factory=list[tuple[str, dict[str, Any]]]
+    )
+
+    async def approval_reason(self, tool: str, arguments: dict[str, Any]) -> str | None:
+        return None
+
+    async def call_tool(self, original_name: str, args: dict[str, Any]) -> ToolResult:
+        self.calls.append((original_name, dict(args)))
+        raise ToolError("stub connection", tool=original_name)
+
+
+def mcp_tool(
+    namespaced: str,
+    original: str = "echo",
+    connection: McpToolConnection | None = None,
+    *,
+    schema: dict[str, Any] | None = None,
+) -> McpTool:
+    """Return an MCP tool proxying *original* through *connection*."""
+    return McpTool(
+        DiscoveredMcpTool(
+            name=original,
+            namespaced_name=namespaced,
+            description="echo it",
+            input_schema=schema or {"type": "object"},
+            title=f"P / S / {original}",
+        ),
+        connection if connection is not None else StubToolConnection(),
     )

@@ -28,8 +28,9 @@ from apps.harness.providers.base import (
     Usage,
 )
 from apps.harness.services import HarnessService
+from apps.harness.tests.mcp_client.support import mcp_tool
 from apps.harness.tools import default_tool_registry
-from apps.harness.tools.base import ToolContext, ToolRegistry, ToolResult
+from apps.harness.tools.base import ToolContext, ToolError, ToolRegistry, ToolResult
 
 
 class FakeProvider(ProviderAdapter):
@@ -70,14 +71,15 @@ class FakeProvider(ProviderAdapter):
 class FakeMcpConnection:
     """Stand-in for McpServerConnection returning canned results."""
 
-    def __init__(self, tool: FakeMcpTool | None = None, *, fail: str = "") -> None:
-        self._tool = tool
+    plugin_slug = "demo"
+    server_slug = "srv"
+
+    def __init__(self, *, fail: str = "") -> None:
         self._fail = fail
-        self.calls: list[tuple[str, dict]] = []
+        self.tool_policy: dict[str, object] = {}
+        self.calls: list[tuple[str, dict[str, Any]]] = []
         self.closed = False
         self.healthy = not fail
-        if tool is not None:
-            tool._connection = self
 
     async def approval_reason(self, name: str, args: dict[str, Any]) -> str | None:
         return None
@@ -85,23 +87,13 @@ class FakeMcpConnection:
     async def call_tool(self, name: str, args: dict[str, Any]) -> ToolResult:
         self.calls.append((name, dict(args)))
         if self._fail:
-            from apps.harness.tools.base import ToolError
-
             raise ToolError(self._fail)
-        assert self._tool is not None
         return ToolResult(output=f"echo:{args.get('text')}")
 
 
-class FakeMcpTool(McpTool):
-    def __init__(self, namespaced: str, original: str = "echo") -> None:
-        super().__init__(
-            namespaced_name=namespaced,
-            original_name=original,
-            description="echo it",
-            input_schema={"type": "object"},
-            connection=None,
-            title_text=f"P / S / {original}",
-        )
+def fake_mcp_tool(connection: FakeMcpConnection) -> McpTool:
+    """Return the ``echo`` tool of the demo server, proxied by *connection*."""
+    return mcp_tool("mcp_demo_srv_echo", "echo", connection)
 
 
 async def _async_fake_accessor(workspace_id: str):
@@ -132,8 +124,8 @@ def test_explore_denies_all_mcp_tools():
 
 
 async def test_runner_run_with_fake_mcp_tool_round_trip():
-    fake_tool = FakeMcpTool("mcp_demo_srv_echo")
-    connection = FakeMcpConnection(fake_tool)
+    connection = FakeMcpConnection()
+    fake_tool = fake_mcp_tool(connection)
     registry = default_tool_registry()
     registry.register(fake_tool)
     provider = FakeProvider()
@@ -169,10 +161,8 @@ async def test_runner_run_with_fake_mcp_tool_round_trip():
 
 
 async def test_mcp_tool_error_becomes_tool_error_message():
-    from apps.harness.tools.base import ToolError
-
-    fake_tool = FakeMcpTool("mcp_demo_srv_echo")
-    connection = FakeMcpConnection(fake_tool, fail="kaput")
+    connection = FakeMcpConnection(fail="kaput")
+    fake_tool = fake_mcp_tool(connection)
     with pytest.raises(ToolError, match="kaput"):
         await fake_tool.execute({"text": "x"}, _ctx("o", "w"))
     assert connection.calls == [("echo", {"text": "x"})]
@@ -213,23 +203,11 @@ async def test_harness_service_mcp_wiring_success_and_cleanup(harness_workspace)
         def __init__(self) -> None:
             self.skipped: list[dict] = []
 
-        async def setup(
-            self,
-            *,
-            prepared,
-            accessor,
-            core_tool_names,
-            owner_id=None,
-            session_id="",
-            turn_id="",
-            runtime_options=None,
-            mode="",
-        ):
+        async def setup(self, prepared, accessor, scope, *, core_tool_names):
             seen["skills"] = prepared.snapshot.plugin_skills
 
         def register_tools(self, registry: ToolRegistry) -> list[str]:
-            fake_tool = FakeMcpTool("mcp_demo_srv_echo")
-            FakeMcpConnection(fake_tool)
+            fake_tool = fake_mcp_tool(FakeMcpConnection())
             registry.register(fake_tool)
             seen["tool"] = fake_tool
             return [fake_tool.name]
@@ -297,7 +275,7 @@ async def test_harness_service_mcp_missing_credentials_fail_run(harness_workspac
     class FailingRuntime:
         skipped: list[dict] = []
 
-        async def setup(self, **kwargs):
+        async def setup(self, *args, **kwargs):
             from apps.plugins.services.runtime import PluginCredentialConfigError
 
             raise PluginCredentialConfigError("missing required credential 'api_key'")
@@ -340,12 +318,9 @@ async def test_harness_run_survives_failing_http_mcp_startup(harness_workspace):
     real_mcp_runtime = mcp_runtime_module.McpRuntime
 
     class FailingHttpRuntime(real_mcp_runtime):
-        async def setup(self, **kwargs):
+        async def setup(self, *args, **kwargs):
             prepared = prepared_with_http()
-            await super().setup(
-                accessor=FailingRelayAccessor({}),
-                prepared=prepared,
-            )
+            await super().setup(prepared, FailingRelayAccessor({}))
             assert [item["server"] for item in self.skipped] == ["web"]
 
     class TextProvider(FakeProvider):

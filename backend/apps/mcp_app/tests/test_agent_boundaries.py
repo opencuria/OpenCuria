@@ -12,7 +12,8 @@ from django.utils import timezone
 
 from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
 from apps.credentials.services.credentials import CredentialSvc
-from apps.harness.mcp_client.runtime import McpRuntime
+from apps.harness.access.base import MissingAccessor
+from apps.harness.mcp_client.runtime import McpRuntime, RunScope
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.services import HarnessService
@@ -283,10 +284,9 @@ async def test_runs_bind_their_chat_and_mode_to_the_builtin_server(world):
     runtime = McpRuntime()
     try:
         await runtime.setup(
-            prepared=prepared,
-            accessor=None,
-            session_id=str(session.id),
-            mode="plan",
+            prepared,
+            MissingAccessor(str(world.workspace.id)),
+            RunScope(session_id=str(session.id), mode="plan"),
         )
         registry = ToolRegistry()
         runtime.register_tools(registry)

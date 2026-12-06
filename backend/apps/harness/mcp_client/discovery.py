@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+import jsonschema
 import mcp.types as types
+from jsonschema.validators import validator_for
 from mcp.client.session import ClientSession
 from pydantic import BaseModel, ConfigDict
+from typing_extensions import override
 
+from apps.harness.json_types import is_array
 from apps.harness.tool_names import TOOL_NAME_RE, mcp_tool_name
 from apps.harness.tools.base import Tool, ToolContext, ToolError, ToolResult
 
@@ -27,16 +32,71 @@ class McpServerHealthError(RuntimeError):
     """Raised when a server cannot be discovered/used (skipped, not fatal)."""
 
 
+def _names(value: object) -> tuple[str, ...] | None:
+    """Return the names of a policy list, or None when it is not a list."""
+    if not is_array(value):
+        return None
+    return tuple(str(item) for item in value)
+
+
+@dataclass(frozen=True)
+class ToolPolicy:
+    """Typed view of a server's ``tool_policy`` (validated by the plugins app).
+
+    ``exposed_tools``/``desktop_tools`` of None mean "all tools".
+    """
+
+    exposed_tools: tuple[str, ...] | None = None
+    internal_tools: tuple[str, ...] = ()
+    desktop_tools: tuple[str, ...] | None = None
+    execution_tools: tuple[str, ...] = ()
+    omit_tools_from: tuple[str, ...] = ()
+    on_run_end: str = ""
+    desktop_kind: str = "mcp"
+    exclusive_input: bool = False
+
+    @classmethod
+    def of(cls, raw: Mapping[str, object]) -> ToolPolicy:
+        """Read *raw* (the stored policy dict); unknown shapes count as unset."""
+        on_run_end = raw.get("on_run_end")
+        desktop_kind = raw.get("desktop_kind")
+        return cls(
+            exposed_tools=_names(raw.get("exposed_tools")),
+            internal_tools=_names(raw.get("internal_tools")) or (),
+            desktop_tools=_names(raw.get("desktop_tools")),
+            execution_tools=_names(raw.get("execution_tools")) or (),
+            omit_tools_from=_names(raw.get("omit_tools_from")) or (),
+            on_run_end=on_run_end if isinstance(on_run_end, str) else "",
+            desktop_kind=desktop_kind if isinstance(desktop_kind, str) else "mcp",
+            exclusive_input=bool(raw.get("exclusive_input")),
+        )
+
+
 class McpToolConnection(Protocol):
     """The server connection an :class:`McpTool` proxies its calls to."""
 
-    async def approval_reason(
-        self, tool: str, arguments: dict[str, Any]
-    ) -> str | None: ...
+    @property
+    def plugin_slug(self) -> str:
+        """Slug of the server's plugin."""
+        ...
 
-    async def call_tool(
-        self, original_name: str, args: dict[str, Any]
-    ) -> ToolResult: ...
+    @property
+    def server_slug(self) -> str:
+        """Slug of the server."""
+        ...
+
+    @property
+    def tool_policy(self) -> Mapping[str, object]:
+        """The server's stored tool policy."""
+        ...
+
+    async def approval_reason(self, tool: str, arguments: dict[str, Any]) -> str | None:
+        """Why calling *tool* with *arguments* needs the user's approval."""
+        ...
+
+    async def call_tool(self, original_name: str, args: dict[str, Any]) -> ToolResult:
+        """Call the server tool *original_name*."""
+        ...
 
 
 class _AllowExtraArgs(BaseModel):
@@ -52,8 +112,6 @@ def validate_mcp_args(input_schema: dict[str, Any], args: dict[str, Any]) -> Non
     translating the schema into Pydantic types, so no constraint is
     lost. Raises :class:`ToolError` on violations.
     """
-    import jsonschema
-
     try:
         jsonschema.validate(instance=args, schema=input_schema or {"type": "object"})
     except (
@@ -75,7 +133,7 @@ class DiscoveredMcpTool:
     annotations: dict[str, Any] | None = None
 
 
-class McpTool(Tool):
+class McpTool(Tool[_AllowExtraArgs]):
     """Harness tool proxying one MCP server tool.
 
     The provider-facing schema is the *original* MCP ``inputSchema``
@@ -83,45 +141,35 @@ class McpTool(Tool):
     ``extra='allow'`` container so registry dispatch still validates.
     """
 
-    def __init__(
-        self,
-        *,
-        namespaced_name: str,
-        original_name: str,
-        description: str,
-        input_schema: dict[str, Any],
-        connection: McpToolConnection,
-        title_text: str,
-        annotations: dict[str, Any] | None = None,
-    ) -> None:
-        self.name = namespaced_name
-        self.description = description or f"MCP tool {original_name}"
-        self.args_schema = _AllowExtraArgs
-        self.permission_key = namespaced_name
+    args_schema = _AllowExtraArgs
+
+    def __init__(self, tool: DiscoveredMcpTool, connection: McpToolConnection) -> None:
+        policy = ToolPolicy.of(connection.tool_policy)
+        self.name = tool.namespaced_name
+        self.description = tool.description or f"MCP tool {tool.name}"
+        self.permission_key = tool.namespaced_name
         self.truncate_direction = "head"
-        self.original_name = original_name
-        self.input_schema = dict(input_schema or {"type": "object"})
-        self.annotations = annotations
+        self.original_name = tool.name
+        self.input_schema = dict(tool.input_schema or {"type": "object"})
+        self.annotations = tool.annotations
         self._connection = connection
-        self._title_text = title_text
-        self.omit_tools_from = tuple(
-            getattr(connection, "tool_policy", {}).get("omit_tools_from", [])
-        )
+        self._title_text = tool.title
+        self.omit_tools_from = policy.omit_tools_from
         self.native_mcp_server = (
             "opencuria_"
-            + getattr(connection, "plugin_slug", "managed").replace("-", "_")
+            + connection.plugin_slug.replace("-", "_")
             + "_"
-            + getattr(connection, "server_slug", "tools").replace("-", "_")
+            + connection.server_slug.replace("-", "_")
         )
-        self.execution_tool = original_name in getattr(
-            connection, "tool_policy", {}
-        ).get("execution_tools", [])
+        self.execution_tool = tool.name in policy.execution_tools
 
+    @override
     async def approval_reason(self, args: dict[str, Any]) -> str | None:
         """Ask the server whether this call needs the user's approval."""
         return await self._connection.approval_reason(self.original_name, args)
 
-    def title(self, args: BaseModel) -> str:
+    @override
+    def title(self, args: _AllowExtraArgs, /) -> str:
         """Return the Plugin / Server / Tool title for permission UI."""
         if self.execution_tool:
             value = getattr(args, "title", "")
@@ -129,20 +177,17 @@ class McpTool(Tool):
                 return value.strip()[:80]
         return self._title_text
 
+    @override
     def parameters_schema(self) -> dict[str, Any]:
         """Return the original MCP input schema for provider payloads."""
         return dict(self.input_schema)
 
+    @override
     async def execute(
         self, args: BaseModel | dict[str, Any], ctx: ToolContext
     ) -> ToolResult:
         """Validate raw args and proxy the call to the MCP server."""
-        if isinstance(args, BaseModel):
-            raw = dict(args.model_dump())
-        elif isinstance(args, dict):
-            raw = dict(args)
-        else:
-            raise ToolError(f"Invalid arguments for tool '{self.name}'", tool=self.name)
+        raw = args.model_dump() if isinstance(args, BaseModel) else dict(args)
         validate_mcp_args(self.input_schema, raw)
         try:
             return await self._connection.call_tool(self.original_name, raw)
@@ -185,14 +230,42 @@ def check_input_schema(schema: dict[str, Any]) -> None:
     An invalid schema skips the whole server (see ``open``): never fall
     back to a permissive object schema, which would widen the tool.
     """
-    import jsonschema
-
     try:
-        jsonschema.validators.validator_for(schema).check_schema(schema)
+        validator_for(schema).check_schema(schema)
     except (jsonschema.SchemaError, jsonschema.ValidationError) as exc:
         raise McpServerHealthError("MCP tool schema is invalid") from exc
-    if not isinstance(schema, dict) or schema.get("type", "object") != "object":
+    if schema.get("type", "object") != "object":
         raise McpServerHealthError("MCP tool schema must be an object schema")
+
+
+async def _list_page(
+    session: ClientSession, cursor: str | None, server_desc: str
+) -> types.ListToolsResult:
+    """Fetch one ``tools/list`` page (the first one without params)."""
+    params = types.PaginatedRequestParams(cursor=cursor) if cursor else None
+    try:
+        return await session.list_tools(params=params)
+    except Exception as exc:
+        # Secret-free on purpose: the chained exception (``from exc``) keeps
+        # the traceback for debugging, but the health message itself only
+        # carries the exception *type* — remote error text may echo request
+        # data.
+        raise McpServerHealthError(
+            f"MCP discovery failed for {server_desc or 'server'}: {type(exc).__name__}"
+        ) from exc
+
+
+def _check_tool(tool: types.Tool, collected: int, server_desc: str) -> None:
+    """Enforce the schema size and tool count caps for one more tool."""
+    serialized = json.dumps(tool.inputSchema or {}).encode("utf-8")
+    if len(serialized) > MAX_SCHEMA_SERIALIZED_BYTES:
+        raise McpServerHealthError(
+            f"MCP tool '{tool.name}' schema exceeds {MAX_SCHEMA_SERIALIZED_BYTES} bytes"
+        )
+    if collected + 1 > MAX_TOOLS_PER_SERVER:
+        raise McpServerHealthError(
+            f"MCP server {server_desc} exposes more than {MAX_TOOLS_PER_SERVER} tools"
+        )
 
 
 async def discover_tools(
@@ -203,35 +276,11 @@ async def discover_tools(
     seen_cursors: set[str] = set()
     cursor: str | None = None
     for _ in range(MAX_DISCOVERY_PAGES):
-        try:
-            page = await session.list_tools(cursor=cursor)
-        except Exception as exc:
-            # Secret-free on purpose: the chained exception (``from
-            # exc``) keeps the traceback for debugging, but the health
-            # message itself only carries the exception *type* — remote
-            # error text may echo request data.
-            raise McpServerHealthError(
-                "MCP discovery failed for "
-                f"{server_desc or 'server'}: {type(exc).__name__}"
-            ) from exc
-        tools = list(page.tools or [])
-        for tool in tools:
-            try:
-                serialized = json.dumps(tool.inputSchema or {}).encode("utf-8")
-            except Exception:  # pragma: no cover -- defensive
-                serialized = b"{}"
-            if len(serialized) > MAX_SCHEMA_SERIALIZED_BYTES:
-                raise McpServerHealthError(
-                    f"MCP tool '{tool.name}' schema exceeds "
-                    f"{MAX_SCHEMA_SERIALIZED_BYTES} bytes"
-                )
+        page = await _list_page(session, cursor, server_desc)
+        for tool in page.tools:
+            _check_tool(tool, len(collected), server_desc)
             collected.append(tool)
-            if len(collected) > MAX_TOOLS_PER_SERVER:
-                raise McpServerHealthError(
-                    f"MCP server {server_desc or ''} exposes more than "
-                    f"{MAX_TOOLS_PER_SERVER} tools"
-                )
-        cursor = getattr(page, "nextCursor", None)
+        cursor = page.nextCursor
         if not cursor:
             return collected
         if cursor in seen_cursors:
@@ -256,12 +305,7 @@ def describe_tools(
     """Validate discovered tools and namespace them for one server."""
     discovered: list[DiscoveredMcpTool] = []
     for tool in raw_tools:
-        try:
-            schema = dict(tool.inputSchema or {"type": "object"})
-        except Exception as exc:
-            raise McpServerHealthError(
-                f"MCP tool '{tool.name}' has an invalid schema"
-            ) from exc
+        schema = dict(tool.inputSchema or {"type": "object"})
         check_input_schema(schema)
         namespaced = mcp_tool_name(plugin_slug, server_slug, tool.name)
         if not TOOL_NAME_RE.match(namespaced):

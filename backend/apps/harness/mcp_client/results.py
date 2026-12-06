@@ -2,16 +2,114 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from typing import Any
 
 import mcp.types as types
 
+from apps.harness.json_types import is_object
 from apps.harness.tools.base import ToolError, ToolResult
 
 #: Hard cap for decoded MCP image bytes (never unbounded into the model).
 # Fits both the 8 MiB stdio line cap and 8M-character persisted attachment cap.
 MAX_MCP_IMAGE_BYTES = 5 * 1024 * 1024
+
+#: Private result metadata the Computer Use REPL sets on every answer.
+_COMPUTER_USE_META = "codex/nodeReplExecutionDurationMs"
+_SUPPORTED_IMAGE_MIMES = frozenset(
+    {"image/png", "image/jpeg", "image/gif", "image/webp"}
+)
+#: Images kept per result (the persistence cap).
+_MAX_IMAGES = 2
+_COMPUTER_USE_FIELDS = frozenset({"title", "code", "effect_status"})
+
+
+def _is_computer_use(result: types.CallToolResult) -> bool:
+    return _COMPUTER_USE_META in (result.meta or {})
+
+
+class _RenderedContent:
+    """Text, model content and attachments rendered from result blocks."""
+
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+        self.content: list[dict[str, Any]] = []
+        self.attachments: list[dict[str, str]] = []
+
+    def add(self, block: types.ContentBlock) -> None:
+        """Render one content block."""
+        match block:
+            case types.TextContent():
+                self.texts.append(block.text or "")
+                self.content.append({"type": "text", "text": block.text})
+            case types.ImageContent():
+                self._add_image(block)
+            case types.ResourceLink():
+                uri = str(block.uri or "")
+                self.texts.append(f"[resource: {block.name or uri} ({uri})]")
+            case types.EmbeddedResource():
+                self.texts.append(_embedded_resource_text(block.resource))
+            case types.AudioContent():
+                self.texts.append(
+                    f"[audio content ({block.mimeType or 'audio'}) not supported]"
+                )
+
+    def _add_image(self, block: types.ImageContent) -> None:
+        mime = str(block.mimeType or "").lower()
+        descriptor, attachment = _decode_image_block(
+            mime, str(block.data or ""), len(self.attachments)
+        )
+        if attachment:
+            self.attachments.append(attachment)
+            self.content.append(
+                {"type": "image_url", "image_url": {"url": attachment["url"]}}
+            )
+        if descriptor:
+            self.texts.append(descriptor)
+
+    def add_structured(self, structured: dict[str, Any] | None) -> None:
+        """Append ``structuredContent`` as JSON unless a text block carries it."""
+        if not structured:
+            return
+        rendered = json.dumps(structured, ensure_ascii=False, sort_keys=True)
+        if not self.texts or (
+            rendered
+            and rendered not in "\n".join(self.texts)
+            and not _serializes(self.texts, structured)
+        ):
+            self.texts.append(rendered)
+
+    def output(self) -> str:
+        """Return the joined, non-empty text parts."""
+        return "\n".join(part for part in self.texts if part).strip()
+
+
+def _error_from(result: types.CallToolResult) -> ToolError:
+    """Return the tool error an ``isError`` result becomes (text blocks joined)."""
+    texts = [
+        block.text for block in result.content if isinstance(block, types.TextContent)
+    ]
+    message = "\n".join(texts).strip() or "MCP tool reported an error"
+    content = (
+        [{"type": "text", "text": message[:4000]}] if _is_computer_use(result) else None
+    )
+    return ToolError(message[:2000], tool="", content=content)
+
+
+def _metadata(
+    structured: dict[str, Any] | None, attachments: list[dict[str, str]]
+) -> dict[str, Any]:
+    """Attachments plus the bounded Computer Use summary fields, if any."""
+    metadata: dict[str, Any] = {"attachments": attachments} if attachments else {}
+    computer_use = (structured or {}).get("computer_use")
+    if is_object(computer_use):
+        metadata["computer_use"] = {
+            key: value[:240]
+            for key, value in computer_use.items()
+            if key in _COMPUTER_USE_FIELDS and isinstance(value, str)
+        }
+    return metadata
 
 
 def normalize_call_result(result: types.CallToolResult) -> ToolResult:
@@ -24,90 +122,25 @@ def normalize_call_result(result: types.CallToolResult) -> ToolResult:
     - Bounded image blocks become tool attachments for the model and
       persisted chat.
     """
-    if getattr(result, "isError", False):
-        texts = [
-            block.text
-            for block in (result.content or [])
-            if getattr(block, "type", "") == "text"
-        ]
-        message = "\n".join(texts).strip() or "MCP tool reported an error"
-        private_meta = getattr(result, "meta", None) or {}
-        content = (
-            [{"type": "text", "text": message[:4000]}]
-            if "codex/nodeReplExecutionDurationMs" in private_meta
-            else None
-        )
-        raise ToolError(message[:2000], tool="", content=content)
-    texts: list[str] = []
-    attachments: list[dict[str, str]] = []
-    content: list[dict[str, Any]] = []
-    for block in result.content or []:
-        block_type = getattr(block, "type", "")
-        if block_type == "text":
-            texts.append(getattr(block, "text", "") or "")
-            content.append({"type": "text", "text": block.text})
-        elif block_type == "image":
-            mime = str(getattr(block, "mimeType", "") or "").lower()
-            data = str(getattr(block, "data", "") or "")
-            descriptor, attachment = _decode_image_block(mime, data, len(attachments))
-            if attachment:
-                attachments.append(attachment)
-                content.append(
-                    {
-                        "type": "image_url",
-                        "image_url": {"url": attachment["url"]},
-                    }
-                )
-            if descriptor:
-                texts.append(descriptor)
-        elif block_type == "resource_link":
-            uri = str(getattr(block, "uri", "") or "")
-            name = str(getattr(block, "name", "") or uri)
-            texts.append(f"[resource: {name} ({uri})]")
-        elif block_type == "resource":
-            resource = getattr(block, "resource", None)
-            texts.append(_embedded_resource_text(resource))
-        elif block_type == "audio":
-            mime = str(getattr(block, "mimeType", "") or "audio")
-            texts.append(f"[audio content ({mime}) not supported]")
-        else:  # pragma: no cover -- forward-compatible
-            texts.append(f"[unsupported MCP content: {block_type}]")
-    structured = getattr(result, "structuredContent", None)
-    if structured:
-        try:
-            rendered = json.dumps(structured, ensure_ascii=False, sort_keys=True)
-        except Exception:  # pragma: no cover -- defensive
-            rendered = str(structured)
-        if not texts or (
-            rendered
-            and rendered not in "\n".join(texts)
-            and not _serializes(texts, structured)
-        ):
-            texts.append(rendered)
-    output = "\n".join(part for part in texts if part).strip()
-    private_meta = getattr(result, "meta", None) or {}
-    is_computer_use = "codex/nodeReplExecutionDurationMs" in private_meta
-    if not output and not is_computer_use:
+    if result.isError:
+        raise _error_from(result)
+    rendered = _RenderedContent()
+    for block in result.content:
+        rendered.add(block)
+    rendered.add_structured(result.structuredContent)
+    computer_use = _is_computer_use(result)
+    output = rendered.output()
+    if not output and not computer_use:
         output = "[MCP tool returned no text output]"
-    metadata = {"attachments": attachments} if attachments else {}
-    computer_use = (
-        structured.get("computer_use") if isinstance(structured, dict) else None
-    )
-    if isinstance(computer_use, dict):
-        metadata["computer_use"] = {
-            key: value[:240]
-            for key, value in computer_use.items()
-            if key in {"title", "code", "effect_status"} and isinstance(value, str)
-        }
     return ToolResult(
         output=output,
-        metadata=metadata,
-        attachments=attachments,
-        content=content if is_computer_use else None,
+        metadata=_metadata(result.structuredContent, rendered.attachments),
+        attachments=rendered.attachments,
+        content=rendered.content if computer_use else None,
     )
 
 
-def _serializes(texts: list[str], structured: Any) -> bool:
+def _serializes(texts: list[str], structured: dict[str, Any]) -> bool:
     """Whether a text block already is *structured* as JSON (MCP spec advice)."""
     for text in texts:
         try:
@@ -116,6 +149,19 @@ def _serializes(texts: list[str], structured: Any) -> bool:
         except ValueError:
             continue
     return False
+
+
+def _image_rejection(mime: str, data: str, attachment_count: int) -> str | None:
+    """Return why an image block is not decoded, or None to decode it."""
+    if ("image/jpeg" if mime == "image/jpg" else mime) not in _SUPPORTED_IMAGE_MIMES:
+        return f"[image ({mime or 'unknown'}) not supported]"
+    if not data:
+        return "[empty image content]"
+    if len(data) > (MAX_MCP_IMAGE_BYTES * 4) // 3 + 16:
+        return f"[image ({mime}) exceeds {MAX_MCP_IMAGE_BYTES} byte limit]"
+    if attachment_count >= _MAX_IMAGES:
+        return f"[additional image ({mime}) omitted]"
+    return None
 
 
 def _decode_image_block(
@@ -127,21 +173,13 @@ def _decode_image_block(
     formats accepted by our image provider path;
     never send untrusted/unsupported MIME data URLs to a provider.
     """
-    import base64 as _base64
-
-    supported = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+    rejection = _image_rejection(mime, data, attachment_count)
+    if rejection is not None:
+        return rejection, None
     normalized_mime = "image/jpeg" if mime == "image/jpg" else mime
-    if normalized_mime not in supported:
-        return f"[image ({mime or 'unknown'}) not supported]", None
-    if not data:
-        return "[empty image content]", None
-    if len(data) > (MAX_MCP_IMAGE_BYTES * 4) // 3 + 16:
-        return f"[image ({mime}) exceeds {MAX_MCP_IMAGE_BYTES} byte limit]", None
-    if attachment_count >= 2:
-        return f"[additional image ({mime}) omitted]", None
     try:
-        raw = _base64.b64decode(data, validate=True)
-    except Exception:
+        raw = base64.b64decode(data, validate=True)
+    except ValueError:  # binascii.Error
         return f"[image ({mime}) with undecodable data]", None
     if len(raw) > MAX_MCP_IMAGE_BYTES:
         return (
@@ -160,15 +198,14 @@ def _decode_image_block(
     return "", attachment
 
 
-def _embedded_resource_text(resource: Any) -> str:
+def _embedded_resource_text(
+    resource: types.TextResourceContents | types.BlobResourceContents,
+) -> str:
     """Render an embedded resource as a short text descriptor."""
-    if resource is None:
-        return "[embedded resource]"
-    uri = str(getattr(resource, "uri", "") or "")
-    mime = str(getattr(resource, "mimeType", "") or "")
-    text = getattr(resource, "text", None)
-    if isinstance(text, str) and text.strip():
-        snippet = text.strip()
+    uri = str(resource.uri or "")
+    mime = str(resource.mimeType or "")
+    if isinstance(resource, types.TextResourceContents) and resource.text.strip():
+        snippet = resource.text.strip()
         if len(snippet) > 4000:
             snippet = snippet[:4000] + "…"
         prefix = (
@@ -177,11 +214,10 @@ def _embedded_resource_text(resource: Any) -> str:
             else "[embedded resource]"
         )
         return f"{prefix}\n{snippet}"
-    blob = getattr(resource, "blob", None)
     size_note = ""
-    if isinstance(blob, str) and blob:
+    if isinstance(resource, types.BlobResourceContents) and resource.blob:
         # Never str() the whole payload: it is already a base64 string
         # in memory — its length alone sizes the descriptor.
-        size_note = f" ({len(blob)} chars)"
+        size_note = f" ({len(resource.blob)} chars)"
     label = uri or mime or "resource"
     return f"[embedded resource: {label}{size_note}]"

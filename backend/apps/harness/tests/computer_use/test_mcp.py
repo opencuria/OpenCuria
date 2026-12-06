@@ -5,7 +5,8 @@ from unittest.mock import AsyncMock
 
 import anyio
 import pytest
-from mcp.types import CallToolResult, TextContent
+from mcp.shared.exceptions import McpError
+from mcp.types import CallToolResult, ErrorData, TextContent
 
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.mcp_client.discovery import DiscoveredMcpTool, McpServerHealthError
@@ -138,3 +139,27 @@ def test_stop_automation_finds_only_current_busy_desktop_runs(harness_workspace)
             workspace.id
         )
     } == {current.id, specialist.id}
+
+
+@pytest.mark.parametrize(
+    "error", [McpError(ErrorData(code=-1, message="gone")), TimeoutError()]
+)
+async def test_unconfirmed_lifecycle_marks_the_connection_unhealthy(error):
+    """A failed or timed-out lifecycle call leaves the server unhealthy."""
+    conn = connection()
+    conn._session = AsyncMock()
+    conn._session.call_tool.side_effect = error
+    await conn.notify_turn_ended("Interrupt")
+    assert conn.healthy is False
+
+
+async def test_lifecycle_bug_is_not_taken_for_an_unhealthy_server():
+    """Only session failures mark the server unhealthy; a bug surfaces."""
+    conn = connection()
+    conn._session = AsyncMock()
+    conn._session.call_tool.side_effect = TypeError("bug")
+    with pytest.raises(TypeError, match="bug"):
+        await conn.notify_turn_ended("Interrupt")
+    conn._session.send_ping.side_effect = TypeError("ping bug")
+    with pytest.raises(TypeError, match="ping bug"):
+        await conn.check_alive()

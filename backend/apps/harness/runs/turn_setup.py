@@ -23,8 +23,8 @@ from apps.harness.agent_settings.service import (
     ComputerUseSettings,
 )
 from apps.harness.interactions.service import InteractionService
-from apps.harness.mcp_client.reload import PluginReloader
-from apps.harness.mcp_client.runtime import McpRuntime
+from apps.harness.mcp_client.reload import PluginReloader, PluginSource
+from apps.harness.mcp_client.runtime import McpRuntime, RunScope
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.providers.base import LLMMessage
 from apps.harness.runs.state import AdmittedTurn
@@ -140,14 +140,16 @@ async def connect_mcp(
     runs no second ORM/decrypt round.
     """
     await runtime.setup(
-        accessor=accessor,
+        prepared,
+        accessor,
+        RunScope(
+            session_id=setup.session_id,
+            turn_id=setup.turn_id,
+            runtime_options=dict(setup.computer_options),
+            mode=setup.turn["session"].mode,
+            owner_id=setup.turn_id,
+        ),
         core_tool_names=tools.names(),
-        prepared=prepared,
-        owner_id=setup.turn_id,
-        session_id=setup.session_id,
-        turn_id=setup.turn_id,
-        runtime_options=dict(setup.computer_options),
-        mode=setup.turn["session"].mode,
     )
     runtime.register_tools(tools)
     accessor = await runtime.execution_accessor(accessor)
@@ -167,21 +169,18 @@ def plugin_reloader(
     accessor: WorkspaceAccessor,
     catalog: SkillCatalog | None = None,
 ) -> PluginReloader:
-    """Return the reloader that adds and retires plugin servers mid-run."""
+    """Return the reloader that adds and retires plugin servers mid-run.
+
+    Added servers open with the run *runtime* was set up for.
+    """
     plugins = setup.plugin_runtime
-    return PluginReloader(
+    source = PluginSource(
         fingerprint=partial(plugins.fingerprint, setup.workspace_id),
         prepare=partial(
             plugins.prepare, setup.workspace_id, setup.turn["organization_id"]
         ),
-        runtime=runtime,
-        registry=tools,
-        accessor=accessor,
-        catalog=catalog,
-        session_id=setup.session_id,
-        turn_id=setup.turn_id,
-        runtime_options=dict(setup.computer_options),
     )
+    return PluginReloader(source, runtime, tools, accessor, catalog)
 
 
 async def close_mcp(

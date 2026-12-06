@@ -26,16 +26,12 @@ import asyncio
 import codecs
 from collections.abc import AsyncGenerator, Awaitable
 from contextlib import asynccontextmanager, suppress
-from typing import Protocol, TypeAlias, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 import anyio
 import anyio.lowlevel
 import mcp.types as types
 import structlog
-from anyio.streams.memory import (
-    MemoryObjectReceiveStream,
-    MemoryObjectSendStream,
-)
 from mcp.shared.message import SessionMessage
 
 from apps.harness.access.base import (
@@ -45,6 +41,8 @@ from apps.harness.access.base import (
 )
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from common import stream_diagnostics
+
+from .streams import ByteStream, SessionStreams
 
 logger = structlog.get_logger(__name__)
 
@@ -62,37 +60,11 @@ _STREAM_FAILURES: tuple[type[Exception], ...] = (
     anyio.BrokenResourceError,
 )
 
-#: The SDK's ``(read, write)`` memory streams of one server session.
-StdioStreams: TypeAlias = tuple[
-    MemoryObjectReceiveStream[SessionMessage | Exception],
-    MemoryObjectSendStream[SessionMessage],
-]
-
-
-class StdioStream(Protocol):
-    """The workspace byte stream a stdio server speaks over."""
-
-    async def receive(self) -> bytes:
-        """Return the next stdout chunk; ``b""`` marks clean EOF."""
-        ...
-
-    async def send(self, data: bytes) -> None:
-        """Write at most ``MAX_CHUNK_SIZE`` bytes to the process stdin."""
-        ...
-
-    async def send_eof(self) -> None:
-        """Half-close the process stdin."""
-        ...
-
-    async def aclose(self) -> None:
-        """Close the stream."""
-        ...
-
 
 class ProcessOpener(Protocol):
     """Opens a workspace stdio process (a :class:`WorkspaceAccessor`)."""
 
-    def open_process(self, launch: ProcessStreamLaunch) -> Awaitable[StdioStream]:
+    def open_process(self, launch: ProcessStreamLaunch) -> Awaitable[ByteStream]:
         """Open the process described by *launch*."""
         ...
 
@@ -177,7 +149,7 @@ async def _quietly(operation: Awaitable[None]) -> None:
 class _StdioPumps:
     """Move bytes between one workspace stream and the SDK's memory streams."""
 
-    def __init__(self, stream: StdioStream, desc: str) -> None:
+    def __init__(self, stream: ByteStream, desc: str) -> None:
         self.stream = stream
         self.desc = desc
         self._read_tx, self.read_rx = anyio.create_memory_object_stream[
@@ -354,7 +326,7 @@ class _StdioPumps:
 @asynccontextmanager
 async def workspace_stdio_client(
     accessor: ProcessOpener, launch: ProcessStreamLaunch, *, server_desc: str = ""
-) -> AsyncGenerator[StdioStreams, None]:
+) -> AsyncGenerator[SessionStreams, None]:
     """Yield ``(read_stream, write_stream)`` for one workspace stdio server.
 
     Stderr is captured per stream (bounded to

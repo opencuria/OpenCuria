@@ -13,12 +13,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
 
 import anyio
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.tools.base import ToolRegistry
 from apps.harness.tools.skill import SkillCatalog
 from apps.plugins.services.runtime import PluginCredentialConfigError
@@ -37,8 +37,8 @@ class PluginChange:
     """What changed in the workspace's plugins since the last check."""
 
     tools: RuntimeChange = field(default_factory=RuntimeChange)
-    added_skills: list[str] = field(default_factory=list)
-    removed_skills: list[str] = field(default_factory=list)
+    added_skills: list[str] = field(default_factory=list[str])
+    removed_skills: list[str] = field(default_factory=list[str])
     error: str = ""
 
     def __bool__(self) -> bool:
@@ -56,7 +56,7 @@ class PluginChange:
         )
 
     def message(self, name_of: Callable[[str], str] | None = None) -> str:
-        """A note for the model; never contains secrets or server output.
+        """Return a note for the model; never contains secrets or server output.
 
         *name_of* maps registry tool names to the names the engine's model
         calls them by (Claude Code prefixes MCP server names).
@@ -89,11 +89,11 @@ class PluginChange:
                     for name in self.tools.restarted_tools[:_MAX_LISTED_TOOLS]
                 )
             )
-        for failure in self.tools.failed:
-            lines.append(
-                f"MCP server '{failure.get('server')}' of plugin "
-                f"'{failure.get('plugin')}' did not start: {failure.get('error')}"
-            )
+        lines.extend(
+            f"MCP server '{failure.get('server')}' of plugin "
+            f"'{failure.get('plugin')}' did not start: {failure.get('error')}"
+            for failure in self.tools.failed
+        )
         if self.tools.deferred:
             lines.append(
                 "Changes to "
@@ -111,38 +111,45 @@ class PluginChange:
         return "\n".join(lines)
 
 
+@dataclass(frozen=True)
+class PluginSource:
+    """Where a run's plugin state comes from (both run on the ORM thread)."""
+
+    #: Cheap change marker of the workspace's plugins.
+    fingerprint: Callable[[], str]
+    #: The prepared runtime (snapshot plus resolved credentials).
+    prepare: Callable[[], PreparedPluginRuntime]
+
+
 class PluginReloader:
-    """Detects and applies plugin changes for one running agent."""
+    """Detects and applies plugin changes for one running agent.
+
+    Servers added mid-run open with the run of *runtime*'s setup (session,
+    turn, Computer Use settings, mode) through *accessor*.
+    """
 
     def __init__(
         self,
-        *,
-        fingerprint: Callable[[], str],
-        prepare: Callable[[], PreparedPluginRuntime],
+        source: PluginSource,
         runtime: McpRuntime,
         registry: ToolRegistry,
-        accessor: Any,
+        accessor: WorkspaceAccessor,
         catalog: SkillCatalog | None = None,
-        session_id: str = "",
-        turn_id: str = "",
-        runtime_options: dict[str, Any] | None = None,
     ) -> None:
-        self._fingerprint = fingerprint
-        self._prepare = prepare
+        self._source = source
         self.runtime = runtime
         self.registry = registry
         self.accessor = accessor
         self.catalog = catalog
-        self.session_id = session_id
-        self.turn_id = turn_id
-        self.runtime_options = runtime_options
         self._seen: str | None = None
-        self._worker: asyncio.Task | None = None
-        self._requests: asyncio.Queue = asyncio.Queue()
+        self._worker: asyncio.Task[None] | None = None
+        self._requests: asyncio.Queue[asyncio.Future[PluginChange | None] | None] = (
+            asyncio.Queue()
+        )
 
     async def prime(self) -> None:
         """Record the current fingerprint as the run's starting point."""
-        self._seen = await sync_to_async(self._fingerprint)()
+        self._seen = await sync_to_async(self._source.fingerprint)()
 
     async def check(self) -> PluginChange | None:
         """Apply changes since the last check; ``None`` when nothing changed.
@@ -154,7 +161,9 @@ class PluginReloader:
         if self._worker is None:
             self._requests = asyncio.Queue()
             self._worker = asyncio.create_task(self._serve())
-        future: asyncio.Future = asyncio.get_running_loop().create_future()
+        future: asyncio.Future[PluginChange | None] = (
+            asyncio.get_running_loop().create_future()
+        )
         self._requests.put_nowait(future)
         return await future
 
@@ -168,6 +177,7 @@ class PluginReloader:
             try:
                 await asyncio.wait_for(asyncio.shield(worker), 60)
             except Exception:
+                # Shutdown boundary: a stuck or failed worker is cancelled.
                 worker.cancel()
                 log.warning("plugin_reload_close_failed", exc_info=True)
 
@@ -180,6 +190,8 @@ class PluginReloader:
                 try:
                     result = await self._apply()
                 except Exception as exc:
+                    # Worker boundary: the asking engine gets the failure.
+                    log.warning("plugin_reload_failed", exc_info=exc)
                     if not future.done():
                         future.set_exception(exc)
                     continue
@@ -190,28 +202,23 @@ class PluginReloader:
 
     async def _apply(self) -> PluginChange | None:
         try:
-            current = await sync_to_async(self._fingerprint)()
+            current = await sync_to_async(self._source.fingerprint)()
         except Exception:
+            # Best effort: a failed read retries at the next check.
             log.warning("plugin_reload_fingerprint_failed", exc_info=True)
             return None
         if current == self._seen:
             return None
         self._seen = current
         try:
-            prepared = await sync_to_async(self._prepare)()
+            prepared = await sync_to_async(self._source.prepare)()
         except PluginCredentialConfigError as exc:
             return PluginChange(error=str(exc))
         except Exception:
+            # Secret-safe boundary: the model sees a generic note only.
             log.warning("plugin_reload_prepare_failed", exc_info=True)
             return PluginChange(error="the plugin configuration could not be read")
-        tools = await self.runtime.refresh(
-            prepared=prepared,
-            accessor=self.accessor,
-            registry=self.registry,
-            session_id=self.session_id,
-            turn_id=self.turn_id,
-            runtime_options=self.runtime_options,
-        )
+        tools = await self.runtime.refresh(prepared, self.accessor, self.registry)
         added_skills: list[str] = []
         removed_skills: list[str] = []
         if self.catalog is not None:

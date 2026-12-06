@@ -17,14 +17,17 @@ import contextlib
 import contextvars
 import hashlib
 import json
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
 import anyio
 import structlog
 from asgiref.sync import ThreadSensitiveContext
+from django.conf import settings
 
+from apps.harness.access.base import ACCESSOR_FAILURES, WorkspaceAccessor
 from apps.harness.computer_use.desktop import AgentDesktop
 from apps.harness.mcp_client.connection import McpServerConnection
 
@@ -38,17 +41,37 @@ HEALTH_TIMEOUT_SECONDS = 5.0
 OpenConnection = Callable[[McpServerConnection], Awaitable[None]]
 
 
-def idle_timeout_seconds() -> float:
-    """Seconds a host stays open after its last run detached."""
-    from django.conf import settings
+@dataclass(frozen=True)
+class HostRequest:
+    """A run asking for its chat's kept Computer Use host."""
 
+    session_id: str
+    workspace_id: str
+    #: Opened only when a new host starts for the run.
+    connection: McpServerConnection
+    fingerprint: str
+    accessor: WorkspaceAccessor
+    open_connection: OpenConnection
+    run_context: dict[str, object]
+    recording_owner: str
+    #: Cancelled when the desktop lease fails while the run is attached.
+    task: asyncio.Task[Any] | None
+
+
+def idle_timeout_seconds() -> float:
+    """Return the seconds a host stays open after its last run detached."""
     return float(
         getattr(settings, "COMPUTER_USE_SESSION_IDLE_SECONDS", DEFAULT_IDLE_SECONDS)
     )
 
 
-def connection_fingerprint(connection: McpServerConnection, **extra: Any) -> str:
-    """Digest of the started server's configuration; keeps no plaintext secrets."""
+def connection_fingerprint(
+    connection: McpServerConnection,
+    *,
+    server_version: str,
+    runtime_artifact: Mapping[str, object],
+) -> str:
+    """Return a digest of the started server's configuration (no plaintexts)."""
     payload = {
         "plugin_id": connection.plugin_id,
         "server_id": connection.server_id,
@@ -63,13 +86,14 @@ def connection_fingerprint(connection: McpServerConnection, **extra: Any) -> str
         "startup_timeout_seconds": connection.startup_timeout_seconds,
         "request_timeout_seconds": connection.request_timeout_seconds,
         "desktop_activation": connection.desktop_activation,
-        **extra,
+        "server_version": server_version,
+        "runtime_artifact": dict(runtime_artifact),
     }
     encoded = json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
 
-async def _join(task: asyncio.Future) -> bool:
+async def _join(task: asyncio.Future[Any]) -> bool:
     """Wait for *task* without raising its outcome; report caller cancellation.
 
     The shield only nests inside the caller's scopes (never exits them), so it
@@ -88,7 +112,9 @@ async def _join(task: asyncio.Future) -> bool:
 class HostAttachment:
     """One run's use of a kept host; detached exactly once at run end."""
 
-    def __init__(self, host: ComputerUseSessionHost, task: asyncio.Task | None) -> None:
+    def __init__(
+        self, host: ComputerUseSessionHost, task: asyncio.Task[Any] | None
+    ) -> None:
         self.host = host
         #: Cancelled when the desktop lease fails while this run is attached.
         self.task = task
@@ -104,28 +130,25 @@ class ComputerUseSessionHost:
 
     def __init__(
         self,
-        *,
-        session_id: str,
-        workspace_id: str,
-        fingerprint: str,
-        connection: McpServerConnection,
-        accessor: Any,
-        open_connection: OpenConnection,
+        request: HostRequest,
         idle_seconds: float,
         on_closed: Callable[[ComputerUseSessionHost], None] | None = None,
     ) -> None:
-        self.session_id = session_id
-        self.workspace_id = str(workspace_id)
-        self.fingerprint = fingerprint
-        self.connection = connection
+        self.session_id = request.session_id
+        self.workspace_id = str(request.workspace_id)
+        self.fingerprint = request.fingerprint
+        self.connection = request.connection
         self.loop = asyncio.get_running_loop()
         self.desktop = AgentDesktop(
-            accessor, str(uuid4()), on_failure=self._on_failure, kind="computeruse"
+            request.accessor,
+            str(uuid4()),
+            on_failure=self._on_failure,
+            kind="computeruse",
         )
-        connection.agent_desktop = self.desktop
+        self.connection.agent_desktop = self.desktop
         self.close_reason = ""
-        self._accessor = accessor
-        self._open_connection = open_connection
+        self._accessor = request.accessor
+        self._open_connection = request.open_connection
         self._idle_seconds = idle_seconds
         self._on_closed = on_closed
         self._attachment: HostAttachment | None = None
@@ -133,7 +156,9 @@ class ComputerUseSessionHost:
         self._stopped = asyncio.Event()
         self._idle_timer: asyncio.TimerHandle | None = None
         self._task: asyncio.Task[None] | None = None
-        self._log = log.bind(session_id=session_id, workspace_id=self.workspace_id)
+        self._log = log.bind(
+            session_id=request.session_id, workspace_id=self.workspace_id
+        )
 
     @property
     def closing(self) -> bool:
@@ -150,7 +175,7 @@ class ComputerUseSessionHost:
         """Whether a run currently uses the host."""
         return self._attachment is not None
 
-    def start(self, task: asyncio.Task | None) -> HostAttachment:
+    def start(self, task: asyncio.Task[Any] | None) -> HostAttachment:
         """Start the actor with the creating run already attached."""
         attachment = HostAttachment(self, task)
         self._attachment = attachment
@@ -182,29 +207,14 @@ class ComputerUseSessionHost:
 
     async def _own(self) -> None:
         try:
-            try:
-                await self.desktop.prepare()
-                self.connection.desktop_lease = self.desktop.lease
-                await self._open_connection(self.connection)
-            except BaseException as exc:
-                if not self._ready.done():
-                    if isinstance(exc, asyncio.CancelledError):
-                        self._ready.cancel()
-                    else:
-                        self._ready.set_exception(exc)
-                        # The creating run may already have stopped waiting.
-                        self._ready.exception()
-                raise
-            self.desktop.before_stop.append(self.connection.stop_desktop_work)
-            self._ready.set_result(None)
-            self._log.info("computer_use_host_started")
-            await self._stopped.wait()
+            if await self._start_server():
+                self.desktop.before_stop.append(self.connection.stop_desktop_work)
+                self._ready.set_result(None)
+                self._log.info("computer_use_host_started")
+                await self._stopped.wait()
         except asyncio.CancelledError:
             self.close_reason = self.close_reason or "cancelled"
             raise
-        except Exception:
-            # Reported to the creating run through the ready future.
-            self.close_reason = self.close_reason or "startup_failed"
         finally:
             self._stopped.set()
             self._cancel_idle_timer()
@@ -213,15 +223,48 @@ class ComputerUseSessionHost:
             try:
                 await self.connection.aclose()
             finally:
-                try:
-                    await self.desktop.aclose()
-                except Exception:
-                    self._log.warning("computer_use_host_release_failed")
-                self._log.info("computer_use_host_closed", reason=self.close_reason)
-                if self._on_closed is not None:
-                    self._on_closed(self)
+                await self._release_desktop()
 
-    def try_attach(self, task: asyncio.Task | None) -> HostAttachment | None:
+    async def _start_server(self) -> bool:
+        """Reserve the desktop and open the server; report a failure as not ready."""
+        try:
+            await self.desktop.prepare()
+            self.connection.desktop_lease = self.desktop.lease
+            await self._open_connection(self.connection)
+        except BaseException as exc:
+            self._report_not_ready(exc)
+            if not isinstance(exc, Exception):
+                raise
+            # Actor boundary: the creating run gets the failure through the
+            # ready future (it may already have stopped waiting).
+            self.close_reason = self.close_reason or "startup_failed"
+            self._log.warning("computer_use_host_start_failed", exc_info=exc)
+            return False
+        return True
+
+    def _report_not_ready(self, exc: BaseException) -> None:
+        """Hand a startup failure (or cancellation) to the creating run."""
+        if self._ready.done():
+            return
+        if isinstance(exc, asyncio.CancelledError):
+            self._ready.cancel()
+        else:
+            self._ready.set_exception(exc)
+            # The creating run may already have stopped waiting.
+            self._ready.exception()
+
+    async def _release_desktop(self) -> None:
+        try:
+            await self.desktop.aclose()
+        except ACCESSOR_FAILURES as exc:
+            self._log.warning(
+                "computer_use_host_release_failed", error=type(exc).__name__
+            )
+        self._log.info("computer_use_host_closed", reason=self.close_reason)
+        if self._on_closed is not None:
+            self._on_closed(self)
+
+    def try_attach(self, task: asyncio.Task[Any] | None) -> HostAttachment | None:
         """Reserve the started host for one run, or return None when unavailable."""
         if self.closing or self._attachment is not None or not self._started():
             return None
@@ -237,16 +280,12 @@ class ComputerUseSessionHost:
             if not self.closing and self._started():
                 self._arm_idle_timer()
 
-    def bind(
-        self,
-        attachment: HostAttachment,
-        run_context: dict[str, Any],
-        recording_owner: str,
-    ) -> None:
+    def bind(self, attachment: HostAttachment, request: HostRequest) -> None:
         """Point the kept connection and desktop at the attached run."""
-        assert self._attachment is attachment
-        self.connection.begin_run(run_context)
-        self.desktop.begin_run(recording_owner)
+        if self._attachment is not attachment:
+            raise RuntimeError("Only the attached run can bind the host")
+        self.connection.begin_run(request.run_context)
+        self.desktop.begin_run(request.recording_owner)
 
     async def healthy(self) -> bool:
         """Probe the lease at the runner (live, same epoch) and the MCP server."""
@@ -260,13 +299,10 @@ class ComputerUseSessionHost:
                 self._accessor.desktop_action("lease_status", lease.claim()),
                 HEALTH_TIMEOUT_SECONDS,
             )
-        except asyncio.CancelledError:
-            raise
-        except Exception:
+        except ACCESSOR_FAILURES:
             return False
         if (
-            not isinstance(status, dict)
-            or not status.get("ok")
+            not status.get("ok")
             or status.get("epoch") != lease.epoch
             or not status.get("lease_live")
         ):
@@ -281,7 +317,13 @@ class ComputerUseSessionHost:
                 return False
             await self.desktop.detach()
         except Exception:
-            self._log.warning("computer_use_host_detach_failed", exc_info=True)
+            # Unconfirmed end of the run: the host closes instead of staying.
+            log.warning(
+                "computer_use_host_detach_failed",
+                session_id=self.session_id,
+                workspace_id=self.workspace_id,
+                exc_info=True,
+            )
             return False
         return True
 
@@ -370,7 +412,7 @@ class ComputerUseSessionHosts:
         self._attaching: set[str] = set()
 
     def get(self, session_id: str) -> ComputerUseSessionHost | None:
-        """The registered host of *session_id* on the running loop, if any."""
+        """Return the registered host of *session_id* on the running loop, if any."""
         host = self._hosts.get(str(session_id))
         if host is None:
             return None
@@ -379,26 +421,14 @@ class ComputerUseSessionHosts:
             return None
         return host
 
-    async def attach(
-        self,
-        *,
-        session_id: str,
-        workspace_id: str,
-        connection: McpServerConnection,
-        fingerprint: str,
-        accessor: Any,
-        open_connection: OpenConnection,
-        run_context: dict[str, Any],
-        recording_owner: str,
-        task: asyncio.Task | None,
-    ) -> HostAttachment | None:
+    async def attach(self, request: HostRequest) -> HostAttachment | None:
         """Attach a run to its chat's host, replacing a host that cannot serve it.
 
         Returns None while another run of the chat is attached or attaching;
-        that run then uses its own per-run connection. *connection* is opened
-        only when a new host starts.
+        that run then uses its own per-run connection. The request's
+        connection is opened only when a new host starts.
         """
-        session_id = str(session_id)
+        session_id = request.session_id
         if session_id in self._attaching:
             return None
         self._attaching.add(session_id)
@@ -407,54 +437,60 @@ class ComputerUseSessionHosts:
             if host is not None:
                 if host.attached:
                     return None
-                reason = "configuration_changed"
-                if host.workspace_id == str(workspace_id) and (
-                    host.fingerprint == fingerprint
-                ):
-                    attachment = host.try_attach(task)
-                    if attachment is not None:
-                        try:
-                            healthy = await host.healthy()
-                        except BaseException:
-                            # The run was cancelled while probing.
-                            host.release_unbound(attachment)
-                            raise
-                        if healthy:
-                            host.bind(attachment, run_context, recording_owner)
-                            log.info(
-                                "computer_use_host_reused",
-                                session_id=session_id,
-                                workspace_id=host.workspace_id,
-                            )
-                            return attachment
-                        host.release_unbound(attachment)
-                    reason = "unhealthy"
-                await host.aclose(reason)
-            host = ComputerUseSessionHost(
-                session_id=session_id,
-                workspace_id=str(workspace_id),
-                fingerprint=fingerprint,
-                connection=connection,
-                accessor=accessor,
-                open_connection=open_connection,
-                idle_seconds=idle_timeout_seconds(),
-                on_closed=self._forget,
-            )
-            self._hosts[session_id] = host
-            attachment = host.start(task)
-            try:
-                await host.wait_ready()
-            except BaseException as exc:
-                host.release_unbound(attachment)
-                cancelled = isinstance(exc, asyncio.CancelledError)
-                await host.aclose(
-                    "startup_cancelled" if cancelled else "startup_failed"
-                )
-                raise
-            host.bind(attachment, run_context, recording_owner)
-            return attachment
+                attachment = await self._reuse(host, request)
+                if attachment is not None:
+                    return attachment
+            return await self._start_host(request)
         finally:
             self._attaching.discard(session_id)
+
+    @staticmethod
+    async def _reuse(
+        host: ComputerUseSessionHost, request: HostRequest
+    ) -> HostAttachment | None:
+        """Bind the run to *host* if it serves the same, healthy setup; else close it."""
+        reason = "configuration_changed"
+        if (
+            host.workspace_id == request.workspace_id
+            and host.fingerprint == request.fingerprint
+        ):
+            attachment = host.try_attach(request.task)
+            if attachment is not None:
+                try:
+                    healthy = await host.healthy()
+                except BaseException:
+                    # The run was cancelled while probing.
+                    host.release_unbound(attachment)
+                    raise
+                if healthy:
+                    host.bind(attachment, request)
+                    log.info(
+                        "computer_use_host_reused",
+                        session_id=request.session_id,
+                        workspace_id=host.workspace_id,
+                    )
+                    return attachment
+                host.release_unbound(attachment)
+            reason = "unhealthy"
+        await host.aclose(reason)
+        return None
+
+    async def _start_host(self, request: HostRequest) -> HostAttachment:
+        """Start a host for the run and wait until its server is open."""
+        host = ComputerUseSessionHost(
+            request, idle_timeout_seconds(), on_closed=self._forget
+        )
+        self._hosts[request.session_id] = host
+        attachment = host.start(request.task)
+        try:
+            await host.wait_ready()
+        except BaseException as exc:
+            host.release_unbound(attachment)
+            cancelled = isinstance(exc, asyncio.CancelledError)
+            await host.aclose("startup_cancelled" if cancelled else "startup_failed")
+            raise
+        host.bind(attachment, request)
+        return attachment
 
     def _forget(self, host: ComputerUseSessionHost) -> None:
         if self._hosts.get(host.session_id) is host:
@@ -483,11 +519,7 @@ class ComputerUseSessionHosts:
     ) -> None:
         """Close hosts of matching workspaces; callable from any thread."""
         for host in list(self._hosts.values()):
-            try:
-                matched = matches_workspace(host.workspace_id)
-            except Exception:
-                continue
-            if matched:
+            if matches_workspace(host.workspace_id):
                 host.request_close_threadsafe(reason)
 
     @staticmethod

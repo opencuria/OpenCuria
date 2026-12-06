@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from contextlib import AsyncExitStack
 
 import anyio
 import mcp.types as types
@@ -20,14 +21,17 @@ import pytest
 import structlog
 from mcp.shared.message import SessionMessage
 
+from apps.harness.access.base import MissingAccessor
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.mcp_client import connection as conn_module
 from apps.harness.mcp_client.discovery import McpServerHealthError
+from apps.harness.mcp_client.transports import open_transport
 from apps.harness.mcp_client.stdio import (
     MAX_STDIO_LINE_BYTES,
     workspace_stdio_client,
 )
 from apps.harness.mcp_client.workspace_http import (
+    TlsRelay,
     WorkspaceNetworkStream,
     parse_mcp_http_url,
     validate_header_items,
@@ -104,11 +108,7 @@ async def test_tls_upgrade_writes_no_plaintext_before_relay():
     accessor = Accessor()
     raw = await accessor.open_tcp("example.internal", 443, tls=False)
     stream = WorkspaceNetworkStream(
-        raw,
-        already_tls=False,
-        accessor=accessor,
-        host="example.internal",
-        port=443,
+        raw, relay=TlsRelay(accessor, "example.internal", 443)
     )
     await stream.start_tls(None, server_hostname="example.internal")
     # The plain probe never saw HTTP bytes; only the TLS relay was opened.
@@ -119,11 +119,7 @@ async def test_tls_upgrade_writes_no_plaintext_before_relay():
     # SNI mismatch fails closed.
     raw2 = await accessor.open_tcp("example.internal", 443, tls=False)
     stream2 = WorkspaceNetworkStream(
-        raw2,
-        already_tls=False,
-        accessor=accessor,
-        host="example.internal",
-        port=443,
+        raw2, relay=TlsRelay(accessor, "example.internal", 443)
     )
     with pytest.raises(RuntimeError):
         await stream2.start_tls(None, server_hostname="evil.example")
@@ -220,6 +216,7 @@ async def test_sse_oauth_factory_rejects_sdk_authorization_override(
 ):
     connection = server_connection(transport="sse", url="https://mcp.example/mcp")
     connection.oauth_credential_id = uuid.uuid4()
+    connection.oauth_service_id = uuid.uuid4()
 
     def sse_client(*args, **kwargs):
         factory = kwargs["httpx_client_factory"]
@@ -229,10 +226,25 @@ async def test_sse_oauth_factory_rejects_sdk_authorization_override(
 
     monkeypatch.setattr(sse, "sse_client", sse_client)
     with pytest.raises(McpServerHealthError, match="Authorization header"):
-        await connection._open_http_transport(
-            __import__("contextlib").AsyncExitStack(),
-            accessor=object(),
-            transport="sse",
+        await open_transport(
+            AsyncExitStack(), MissingAccessor("ws"), connection.transport_target()
+        )
+
+
+async def test_oauth_server_without_its_service_fails_closed(monkeypatch, fake_dns):
+    """No service, no token: the server never falls back to the workspace."""
+    connection = server_connection(transport="sse", url="https://mcp.example/mcp")
+    connection.oauth_credential_id = uuid.uuid4()
+
+    def sse_client(*args, **kwargs):
+        raise AssertionError("no client may be built")
+
+    from mcp.client import sse
+
+    monkeypatch.setattr(sse, "sse_client", sse_client)
+    with pytest.raises(McpServerHealthError, match="no OAuth service"):
+        await open_transport(
+            AsyncExitStack(), MissingAccessor("ws"), connection.transport_target()
         )
 
 
@@ -347,7 +359,7 @@ class _ScriptedSession:
             ),
         )
 
-    async def list_tools(self, cursor=None):
+    async def list_tools(self, cursor=None, *, params=None):
         return types.ListToolsResult(
             tools=list(self._tools),
             nextCursor=None,

@@ -12,7 +12,7 @@ import pytest
 
 from apps.harness.access.base import WorkspaceByteStream
 from apps.harness.access.process_launch import ProcessStreamLaunch
-from apps.harness.mcp_client.runtime import McpRuntime
+from apps.harness.mcp_client.runtime import McpRuntime, RunScope
 from apps.harness.mcp_client.session_host import ComputerUseSessionHost, session_hosts
 from apps.harness.tests.computer_use.lease_support import (
     DesktopWorld,
@@ -234,12 +234,14 @@ def run(world, *, chat="chat", turn="turn-1", plan=None, options=None, version="
 
         try:
             await runtime.setup(
-                prepared=prepared(world, version=version),
-                accessor=world.accessor,
-                owner_id=turn,
-                session_id=chat,
-                turn_id=turn,
-                runtime_options=dict(options or {}),
+                prepared(world, version=version),
+                world.accessor,
+                RunScope(
+                    session_id=chat,
+                    turn_id=turn,
+                    runtime_options=dict(options or {}),
+                    owner_id=turn,
+                ),
             )
             runtime.register_tools(registry)
             result = SimpleNamespace(runtime=runtime, js=js, desktop=desktop)
@@ -312,10 +314,9 @@ async def test_server_change_and_removal_replace_the_host(world):
     runtime = McpRuntime()
     try:
         await runtime.setup(
-            prepared=prepared(world, plugins=False),
-            accessor=world.accessor,
-            session_id="chat",
-            turn_id="turn-3",
+            prepared(world, plugins=False),
+            world.accessor,
+            RunScope(session_id="chat", turn_id="turn-3"),
         )
     finally:
         await runtime.aclose()
@@ -350,10 +351,9 @@ async def test_startup_failure_is_skipped_and_leaves_no_host_or_lease(world):
     runtime = McpRuntime()
     try:
         await runtime.setup(
-            prepared=prepared(world),
-            accessor=world.accessor,
-            session_id="chat",
-            turn_id="turn-1",
+            prepared(world),
+            world.accessor,
+            RunScope(session_id="chat", turn_id="turn-1"),
         )
         assert [skip["server"] for skip in runtime.skipped] == ["cua_repl"]
         assert runtime.connections == []

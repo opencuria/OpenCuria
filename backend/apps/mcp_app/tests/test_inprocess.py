@@ -9,6 +9,7 @@ import uuid
 import pytest
 from asgiref.sync import sync_to_async
 
+from apps.harness.access.base import MissingAccessor
 from apps.harness.mcp_client.runtime import McpRuntime
 from apps.harness.tools.base import ToolRegistry
 from apps.mcp_app.context import ContextError
@@ -65,7 +66,7 @@ async def test_enabled_plugin_gives_the_agent_every_mcp_tool(world):
     prepared = await sync_to_async(_prepare_run)(world)
     runtime = McpRuntime()
     try:
-        await runtime.setup(prepared=prepared, accessor=None)
+        await runtime.setup(prepared, MissingAccessor(str(world.workspace.id)))
         names = runtime.register_tools(ToolRegistry())
 
         assert runtime.skipped == []
@@ -111,7 +112,8 @@ async def test_unbound_server_is_skipped_without_failing_the_run(world):
     runtime = McpRuntime()
     try:
         await runtime.setup(
-            prepared=PreparedPluginRuntime(snapshot=foreign), accessor=None
+            PreparedPluginRuntime(snapshot=foreign),
+            MissingAccessor(str(world.workspace.id)),
         )
 
         assert runtime.connections == []

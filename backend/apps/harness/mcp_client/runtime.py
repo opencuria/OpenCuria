@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+import uuid
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -13,25 +14,31 @@ from uuid import uuid4
 import anyio
 import structlog
 
+from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.access.environment import ExecutionEnvironmentAccessor
 from apps.harness.access.guest import guest_of
 from apps.harness.computer_use.desktop import AgentDesktop
 from apps.harness.mcp_client.session_host import (
     HostAttachment,
+    HostRequest,
     connection_fingerprint,
     session_hosts,
 )
-from apps.harness.tools.base import ToolRegistry
+from apps.harness.tools.base import Tool, ToolRegistry
 from apps.harness.tools.desktop import DesktopTool
 from apps.plugins.services import runtime as plugin_runtime
 from apps.plugins.services.runtime_snapshot import (
+    EffectivePluginSnapshot,
+    PluginMcpServerSnapshot,
     PreparedPluginRuntime,
+    WorkspacePluginSnapshot,
 )
 
 from .connection import McpServerConnection
 from .discovery import McpServerHealthError, McpTool, check_name_collisions
 from .scopes import DesktopAgentScopes, DesktopScopeResources, ScopedDesktopTool
 from .server_entries import (
+    SERVER_FAILURES,
     ServerEntry,
     is_computer_use,
     new_connection,
@@ -44,7 +51,10 @@ from .stdio import accessor_diagnostics
 log = structlog.get_logger(__name__)
 
 
-def _discard(callbacks: list[Any], callback: Any) -> None:
+def _discard(
+    callbacks: list[Callable[[], Awaitable[None]]],
+    callback: Callable[[], Awaitable[None]],
+) -> None:
     """Remove *callback* by identity if still registered."""
     for index, item in enumerate(callbacks):
         if item is callback:
@@ -52,17 +62,35 @@ def _discard(callbacks: list[Any], callback: Any) -> None:
             return
 
 
+@dataclass(frozen=True)
+class RunScope:
+    """The run whose MCP servers a runtime opens."""
+
+    session_id: str = ""
+    turn_id: str = ""
+    #: The organization's Computer Use settings (e.g. ``enable_recording``).
+    runtime_options: Mapping[str, object] = field(default_factory=dict[str, object])
+    #: The run's mode (``build``/``plan``); the built-in server never grants
+    #: a looser one.
+    mode: str = ""
+    #: Desktop lease owner and default turn id; a fresh id when empty.
+    owner_id: str = ""
+
+
+_NO_SCOPE = RunScope()
+
+
 @dataclass
 class RuntimeChange:
     """What a mid-run :meth:`McpRuntime.refresh` changed."""
 
-    added_tools: list[str] = field(default_factory=list)
-    removed_tools: list[str] = field(default_factory=list)
-    failed: list[dict[str, str]] = field(default_factory=list)
+    added_tools: list[str] = field(default_factory=list[str])
+    removed_tools: list[str] = field(default_factory=list[str])
+    failed: list[dict[str, str]] = field(default_factory=list[dict[str, str]])
     #: Servers that only change with the next message (managed desktop).
-    deferred: list[str] = field(default_factory=list)
+    deferred: list[str] = field(default_factory=list[str])
     #: Tools of edited servers that were reopened under the same names.
-    restarted_tools: list[str] = field(default_factory=list)
+    restarted_tools: list[str] = field(default_factory=list[str])
 
     def __bool__(self) -> bool:
         return bool(
@@ -72,6 +100,75 @@ class RuntimeChange:
             or self.deferred
             or self.restarted_tools
         )
+
+    def settle_restarts(self) -> None:
+        """Report a restarted server's unchanged tool names as restarted only."""
+        restarted = set(self.added_tools) & set(self.removed_tools)
+        self.restarted_tools = [n for n in self.added_tools if n in restarted]
+        self.added_tools = [n for n in self.added_tools if n not in restarted]
+        self.removed_tools = [n for n in self.removed_tools if n not in restarted]
+
+
+@dataclass
+class _Opening:
+    """What one :meth:`McpRuntime.setup` shares while opening its servers."""
+
+    accessor: WorkspaceAccessor
+    snapshot: WorkspacePluginSnapshot
+    run_context: dict[str, object]
+    owner_id: str
+    owner_task: asyncio.Task[Any] | None
+    #: Desktop kind of a per-run desktop (Computer Use declared or not).
+    desktop_kind: str
+    #: Lowercase tool names already claimed (core tools, earlier servers).
+    claimed: set[str]
+    attachment: HostAttachment | None = None
+    kept_entry: ServerEntry | None = None
+
+
+def _declares_computer_use(snapshot: WorkspacePluginSnapshot, guest: str) -> bool:
+    return any(
+        is_computer_use(plugin, server)
+        for plugin in snapshot.plugins
+        for server in plugin.mcp_servers
+        if server.resources.desktop is not None and server.runs_on(guest)
+    )
+
+
+def _canceller(task: asyncio.Task[Any] | None) -> Callable[[], None] | None:
+    """Return a callback that cancels *task* (the run, on a desktop failure)."""
+    if task is None:
+        return None
+
+    def cancel() -> None:
+        task.cancel()
+
+    return cancel
+
+
+def _run_context(scope: RunScope, owner_id: str) -> dict[str, object]:
+    return {
+        "session_id": scope.session_id,
+        "turn_id": scope.turn_id or owner_id,
+        **dict(scope.runtime_options),
+        # The run's mode; the built-in server never grants a looser one.
+        "mode": scope.mode,
+    }
+
+
+def _exposes_desktop_tool(
+    connection: McpServerConnection, desktop: AgentDesktop
+) -> bool:
+    """Whether *connection* is the healthy Computer Use REPL exposing ``desktop``."""
+    policy = connection.policy
+    return (
+        connection.plugin_slug == "computer-use"
+        and connection.server_slug == "cua_repl"
+        and connection.healthy
+        and connection.agent_desktop is desktop
+        and (policy.exposed_tools is None or "desktop" in policy.exposed_tools)
+        and "desktop" not in policy.internal_tools
+    )
 
 
 class McpRuntime:
@@ -93,15 +190,17 @@ class McpRuntime:
         self._scope_enabled = scope_enabled
         self._session_host = session_host
         #: server ID -> version of every server this run attempted to open.
-        self._known: dict[Any, str] = {}
+        self._known: dict[uuid.UUID, str] = {}
         #: Live servers added mid-run, one child runtime each, by server ID.
-        self._children: dict[Any, McpRuntime] = {}
+        self._children: dict[uuid.UUID, McpRuntime] = {}
         #: Every child in creation order (live and retired); closed in reverse.
         self._child_order: list[McpRuntime] = []
-        #: The run's mode (``build``/``plan``), passed on to added servers.
-        self._mode = ""
+        #: The run, passed on to servers added mid-run.
+        self._scope = _NO_SCOPE
 
-    async def execution_accessor(self, accessor: Any) -> Any:
+    async def execution_accessor(
+        self, accessor: WorkspaceAccessor
+    ) -> ExecutionEnvironmentAccessor:
         """Give all three engines the binding before their processes start."""
         if self.desktop is None:
             # A viewer may own the display even without any desktop plugin.
@@ -116,15 +215,11 @@ class McpRuntime:
 
     async def setup(
         self,
-        *,
         prepared: PreparedPluginRuntime,
-        accessor: Any,
+        accessor: WorkspaceAccessor,
+        scope: RunScope = _NO_SCOPE,
+        *,
         core_tool_names: list[str] | None = None,
-        owner_id: str | None = None,
-        session_id: str = "",
-        turn_id: str = "",
-        runtime_options: dict[str, Any] | None = None,
-        mode: str = "",
     ) -> None:
         """Open connections using the harness's already resolved credentials.
 
@@ -132,11 +227,12 @@ class McpRuntime:
         including servers with duplicate normalized names within their own
         discovery result or collisions with already-kept names (first server
         wins deterministically, the colliding server is closed and skipped).
-        With a *session_id*, the Computer Use server and the run's desktop come
+        With a session id, the Computer Use server and the run's desktop come
         from the chat's kept host unless another run of the chat holds it.
         """
         snapshot = prepared.snapshot
         guest = guest_of(accessor)
+        self._scope = scope
         self._known.update(
             {
                 server.id: server.updated_at
@@ -144,189 +240,39 @@ class McpRuntime:
                 for server in plugin.mcp_servers
             }
         )
-        computer_use_declared = any(
-            is_computer_use(plugin, server)
-            for plugin in snapshot.plugins
-            for server in plugin.mcp_servers
-            if server.resources.desktop is not None and server.runs_on(guest.name)
-        )
+        computer_use_declared = _declares_computer_use(snapshot, guest.name)
         if self._scope_enabled:
             self.agent_scopes = DesktopAgentScopes(
                 partial(
                     _open_desktop_scope,
-                    prepared=_desktop_only(prepared),
-                    accessor=accessor,
-                    core_tool_names=core_tool_names,
-                    session_id=session_id,
-                    turn_id=turn_id,
-                    runtime_options=runtime_options,
-                    mode=mode,
+                    _DesktopScopeRequest(
+                        _desktop_only(prepared), accessor, scope, core_tool_names
+                    ),
                 )
             )
-        keep = self._session_host and bool(session_id)
+        keep = self._session_host and bool(scope.session_id)
         if keep and not computer_use_declared:
             # Computer Use was removed from the workspace: drop the kept REPL.
-            await session_hosts.close_idle(session_id, reason="server_removed")
+            await session_hosts.close_idle(scope.session_id, reason="server_removed")
         if not snapshot.plugins:
             return
-        owner_id = owner_id or str(uuid4())
-        owner_task = asyncio.current_task()
-        self._mode = mode
-        run_context = {
-            "session_id": session_id,
-            "turn_id": turn_id or owner_id,
-            **dict(runtime_options or {}),
-            # The run's mode; the built-in server never grants a looser one.
-            "mode": mode,
-        }
+        owner_id = scope.owner_id or str(uuid4())
+        opening = _Opening(
+            accessor=accessor,
+            snapshot=snapshot,
+            run_context=_run_context(scope, owner_id),
+            owner_id=owner_id,
+            owner_task=asyncio.current_task(),
+            desktop_kind="computeruse" if computer_use_declared else "mcp",
+            claimed={str(name).strip().lower() for name in (core_tool_names or [])},
+        )
         await self._stack.__aenter__()
         try:
             entries = resolve_server_entries(prepared, guest.name, self.skipped)
-            kept_entry = (
-                next(
-                    (
-                        entry
-                        for entry in entries
-                        if entry.server.resources.desktop is not None
-                        and is_computer_use(entry.plugin, entry.server)
-                    ),
-                    None,
-                )
-                if keep
-                else None
-            )
-            attachment: HostAttachment | None = None
-            if kept_entry is not None:
-                try:
-                    attachment = await self._attach_host(
-                        kept_entry,
-                        accessor=accessor,
-                        workspace_id=snapshot.workspace_id,
-                        organization_id=snapshot.organization_id,
-                        session_id=session_id,
-                        recording_owner=owner_id,
-                        task=owner_task,
-                        run_context=run_context,
-                    )
-                except Exception as exc:
-                    record_skip(
-                        self.skipped,
-                        plugin=kept_entry.plugin.slug,
-                        server=kept_entry.server.slug,
-                        error=exc,
-                    )
-                    entries = [entry for entry in entries if entry is not kept_entry]
-                if attachment is None:
-                    # Busy (another run of this chat) or failed: per-run path.
-                    kept_entry = None
-                else:
-                    self.desktop = attachment.host.desktop
-                    # Detach only after every per-run connection has closed.
-                    self._stack.push_async_callback(attachment.detach)
-            seen: set[str] = set()
-            core = {str(name).strip().lower() for name in (core_tool_names or [])}
+            if keep:
+                entries = await self._attach_kept(entries, opening)
             for entry in entries:
-                plugin, server = entry.plugin, entry.server
-                kept = entry is kept_entry
-                if kept:
-                    assert attachment is not None
-                    connection = attachment.host.connection
-                else:
-                    connection = new_connection(
-                        entry,
-                        workspace_id=snapshot.workspace_id,
-                        organization_id=snapshot.organization_id,
-                        run_context=run_context,
-                    )
-                    desktop = getattr(
-                        getattr(server, "resources", None), "desktop", None
-                    )
-                    if desktop is not None:
-                        if self.desktop is None:
-                            self.desktop = AgentDesktop(
-                                accessor,
-                                owner_id,
-                                on_failure=(
-                                    owner_task.cancel
-                                    if owner_task is not None
-                                    else None
-                                ),
-                                kind="computeruse" if computer_use_declared else "mcp",
-                            )
-                            # Registered before connections: release the display
-                            # only after all SDK scopes and processes are closed.
-                            self._stack.push_async_callback(self.desktop.aclose)
-                            await self.desktop.prepare()
-                        connection.agent_desktop = self.desktop
-                        connection.desktop_lease = self.desktop.lease
-                        connection.desktop_activation = desktop.activation
-                    try:
-                        await open_server_connection(connection, server, accessor)
-                    except plugin_runtime.PluginCredentialConfigError:
-                        raise
-                    except Exception as exc:
-                        connection.healthy = False
-                        log.warning(
-                            "mcp_server_setup_skipped",
-                            plugin=plugin.slug,
-                            server=server.slug,
-                            transport=(server.transport or "").strip().lower(),
-                            error=f"{type(exc).__name__}: "
-                            f"{str(exc).strip().splitlines()[0][:200]}".strip(),
-                            diagnostics=accessor_diagnostics(accessor),
-                        )
-                        record_skip(
-                            self.skipped,
-                            plugin=plugin.slug,
-                            server=server.slug,
-                            error=exc,
-                        )
-                        try:
-                            await connection.aclose()
-                        except Exception:  # pragma: no cover -- best effort
-                            pass
-                        continue
-                try:
-                    tools = self._tools_for_connection(connection)
-                    names = [tool.name for tool in tools]
-                    lowered = [name.strip().lower() for name in names]
-                    # Validate this server's names together before registering
-                    # any of them, as well as against core + kept servers.
-                    check_name_collisions(names, existing=[*core, *seen])
-                except McpServerHealthError:
-                    # Deterministic: keep the first server that claimed a
-                    # name; skip + close the colliding server. This also
-                    # rejects aliases created by name normalization within
-                    # one server, without dropping any other connection.
-                    # A kept connection stays open for the chat's next run.
-                    record_skip(
-                        self.skipped,
-                        plugin=plugin.slug,
-                        server=server.slug,
-                        error=McpServerHealthError(
-                            "MCP tool name collision; server skipped"
-                        ),
-                    )
-                    if not kept:
-                        connection.healthy = False
-                        try:
-                            await connection.aclose()
-                        except Exception:  # pragma: no cover -- best effort
-                            pass
-                    continue
-                connection.harness_tools = tools
-                if connection.agent_desktop is not None and not kept:
-                    stop_work = connection.stop_desktop_work
-                    connection.agent_desktop.before_stop.append(stop_work)
-                    if attachment is not None:
-                        # The kept desktop outlives this run's connections.
-                        self._stack.callback(
-                            _discard, connection.agent_desktop.before_stop, stop_work
-                        )
-                self.connections.append(connection)
-                if not kept:
-                    self._stack.push_async_callback(connection.aclose)
-                seen.update(lowered)
+                await self._add_entry(entry, opening)
             if self.skipped:
                 log.warning(
                     "mcp_discovery_health",
@@ -334,34 +280,178 @@ class McpRuntime:
                     servers=len(self.connections),
                 )
         except BaseException:
-            try:
-                await self._stack.aclose()
-            except Exception:  # pragma: no cover -- best effort
-                pass
-            self.connections = []
+            await self._unwind_setup()
             raise
 
+    async def _unwind_setup(self) -> None:
+        """Close what a failed setup opened; the setup failure stays the outcome."""
+        try:
+            await self._stack.aclose()
+        except Exception:
+            # Unwind boundary: the caller re-raises the original failure.
+            log.warning("mcp_runtime_setup_unwind_failed", exc_info=True)
+        self.connections = []
+
+    async def _attach_kept(
+        self, entries: list[ServerEntry], opening: _Opening
+    ) -> list[ServerEntry]:
+        """Borrow the chat's kept Computer Use host; return the entries to open.
+
+        A failed host skips its server; a busy one (another run of the chat)
+        leaves it to the per-run path.
+        """
+        kept_entry = next(
+            (
+                entry
+                for entry in entries
+                if entry.server.resources.desktop is not None
+                and is_computer_use(entry.plugin, entry.server)
+            ),
+            None,
+        )
+        if kept_entry is None:
+            return entries
+        try:
+            attachment = await self._attach_host(kept_entry, opening)
+        except SERVER_FAILURES as exc:
+            record_skip(
+                self.skipped,
+                plugin=kept_entry.plugin.slug,
+                server=kept_entry.server.slug,
+                error=exc,
+            )
+            return [entry for entry in entries if entry is not kept_entry]
+        if attachment is not None:
+            opening.attachment = attachment
+            opening.kept_entry = kept_entry
+            self.desktop = attachment.host.desktop
+            # Detach only after every per-run connection has closed.
+            self._stack.push_async_callback(attachment.detach)
+        return entries
+
+    async def _add_entry(self, entry: ServerEntry, opening: _Opening) -> None:
+        """Open (or borrow) one server's connection and admit its tools."""
+        kept = entry is opening.kept_entry
+        if kept and opening.attachment is not None:
+            connection = opening.attachment.host.connection
+        else:
+            connection = await self._open_per_run(entry, opening)
+            if connection is None:
+                return
+        tools = self._admitted_tools(connection, entry, opening)
+        if tools is None:
+            if not kept:
+                connection.healthy = False
+                await connection.aclose()
+            return
+        connection.harness_tools = tools
+        desktop = connection.agent_desktop
+        if desktop is not None and not kept:
+            stop_work = connection.stop_desktop_work
+            desktop.before_stop.append(stop_work)
+            if opening.attachment is not None:
+                # The kept desktop outlives this run's connections.
+                self._stack.callback(_discard, desktop.before_stop, stop_work)
+        self.connections.append(connection)
+        if not kept:
+            self._stack.push_async_callback(connection.aclose)
+        opening.claimed.update(tool.name.strip().lower() for tool in tools)
+
+    async def _open_per_run(
+        self, entry: ServerEntry, opening: _Opening
+    ) -> McpServerConnection | None:
+        """Open a run-owned connection; None when the server was skipped."""
+        plugin, server = entry.plugin, entry.server
+        connection = new_connection(
+            entry,
+            workspace_id=opening.snapshot.workspace_id,
+            organization_id=opening.snapshot.organization_id,
+            run_context=opening.run_context,
+        )
+        desktop = server.resources.desktop
+        if desktop is not None:
+            agent_desktop = await self._run_desktop(opening)
+            connection.agent_desktop = agent_desktop
+            connection.desktop_lease = agent_desktop.lease
+            connection.desktop_activation = desktop.activation
+        try:
+            await open_server_connection(connection, server, opening.accessor)
+        except plugin_runtime.PluginCredentialConfigError:
+            raise
+        except SERVER_FAILURES as exc:
+            connection.healthy = False
+            log.warning(
+                "mcp_server_setup_skipped",
+                plugin=plugin.slug,
+                server=server.slug,
+                transport=(server.transport or "").strip().lower(),
+                error=f"{type(exc).__name__}: "
+                f"{str(exc).strip().splitlines()[0][:200]}".strip(),
+                diagnostics=accessor_diagnostics(opening.accessor),
+            )
+            record_skip(self.skipped, plugin=plugin.slug, server=server.slug, error=exc)
+            await connection.aclose()
+            return None
+        return connection
+
+    async def _run_desktop(self, opening: _Opening) -> AgentDesktop:
+        """Return the run's desktop, reserving it on first use."""
+        if self.desktop is not None:
+            return self.desktop
+        self.desktop = AgentDesktop(
+            opening.accessor,
+            opening.owner_id,
+            on_failure=_canceller(opening.owner_task),
+            kind=opening.desktop_kind,
+        )
+        # Registered before connections: release the display only after all
+        # SDK scopes and processes are closed.
+        self._stack.push_async_callback(self.desktop.aclose)
+        await self.desktop.prepare()
+        return self.desktop
+
+    def _admitted_tools(
+        self, connection: McpServerConnection, entry: ServerEntry, opening: _Opening
+    ) -> list[McpTool] | None:
+        """Return the server's tools, or None when they are unusable (skipped).
+
+        A tool contract missing from discovery or a colliding name skips the
+        server.
+
+        This server's names are checked together before any is registered,
+        and against core tools and kept servers. Deterministic: the first
+        server that claimed a name wins; this also rejects aliases created
+        by name normalization within one server. A kept connection stays
+        open for the chat's next run.
+        """
+        try:
+            tools = self._tools_for_connection(connection)
+            check_name_collisions(
+                [tool.name for tool in tools], existing=sorted(opening.claimed)
+            )
+        except McpServerHealthError:
+            record_skip(
+                self.skipped,
+                plugin=entry.plugin.slug,
+                server=entry.server.slug,
+                error=McpServerHealthError("MCP tool name collision; server skipped"),
+            )
+            return None
+        return tools
+
     async def _attach_host(
-        self,
-        entry: ServerEntry,
-        *,
-        accessor: Any,
-        workspace_id: Any,
-        organization_id: Any,
-        session_id: str,
-        recording_owner: str,
-        task: asyncio.Task | None,
-        run_context: dict[str, Any],
+        self, entry: ServerEntry, opening: _Opening
     ) -> HostAttachment | None:
         """Borrow the chat's kept Computer Use host, starting one if needed."""
         server = entry.server
         connection = new_connection(
             entry,
-            workspace_id=workspace_id,
-            organization_id=organization_id,
-            run_context=run_context,
+            workspace_id=opening.snapshot.workspace_id,
+            organization_id=opening.snapshot.organization_id,
+            run_context=opening.run_context,
         )
-        connection.desktop_activation = server.resources.desktop.activation
+        if server.resources.desktop is not None:
+            connection.desktop_activation = server.resources.desktop.activation
         fingerprint = connection_fingerprint(
             connection,
             server_version=server.updated_at,
@@ -369,24 +459,26 @@ class McpRuntime:
         )
 
         async def open_connection(kept: McpServerConnection) -> None:
-            await open_server_connection(kept, server, accessor)
+            await open_server_connection(kept, server, opening.accessor)
             # A broken tool contract must not be kept for later runs.
             kept.model_tools()
 
         return await session_hosts.attach(
-            session_id=session_id,
-            workspace_id=str(workspace_id),
-            connection=connection,
-            fingerprint=fingerprint,
-            accessor=accessor,
-            open_connection=open_connection,
-            run_context=run_context,
-            recording_owner=recording_owner,
-            task=task,
+            HostRequest(
+                session_id=self._scope.session_id,
+                workspace_id=str(opening.snapshot.workspace_id),
+                connection=connection,
+                fingerprint=fingerprint,
+                accessor=opening.accessor,
+                open_connection=open_connection,
+                run_context=opening.run_context,
+                recording_owner=opening.owner_id,
+                task=opening.owner_task,
+            )
         )
 
-    def _connection_for(self, server_id: Any) -> McpServerConnection | None:
-        """The live (not retired) connection of *server_id*, if any."""
+    def _connection_for(self, server_id: uuid.UUID) -> McpServerConnection | None:
+        """Return the live (not retired) connection of *server_id*, if any."""
         for connection in self.connections:
             if connection.server_id == server_id and connection.healthy:
                 return connection
@@ -395,13 +487,9 @@ class McpRuntime:
 
     async def refresh(
         self,
-        *,
         prepared: PreparedPluginRuntime,
-        accessor: Any,
+        accessor: WorkspaceAccessor,
         registry: ToolRegistry,
-        session_id: str = "",
-        turn_id: str = "",
-        runtime_options: dict[str, Any] | None = None,
     ) -> RuntimeChange:
         """Apply plugin changes made while the run is going.
 
@@ -420,6 +508,42 @@ class McpRuntime:
             for plugin in prepared.snapshot.plugins
             for server in plugin.mcp_servers
         }
+        self._retire_changed(desired, registry, change)
+        for server_id, (plugin, server) in desired.items():
+            if server_id in self._known:
+                continue
+            if server.resources.desktop is not None:
+                change.deferred.append(server.name)
+                continue
+            self._known[server_id] = server.updated_at
+            delta = replace(
+                prepared,
+                snapshot=replace(
+                    prepared.snapshot,
+                    plugins=(replace(plugin, mcp_servers=(server,)),),
+                ),
+            )
+            await self._add_child(delta, accessor, registry, change)
+        change.settle_restarts()
+        if change:
+            log.info(
+                "mcp_runtime_refreshed",
+                added=len(change.added_tools),
+                removed=len(change.removed_tools),
+                failed=change.failed,
+                deferred=change.deferred,
+            )
+        return change
+
+    def _retire_changed(
+        self,
+        desired: Mapping[
+            uuid.UUID, tuple[EffectivePluginSnapshot, PluginMcpServerSnapshot]
+        ],
+        registry: ToolRegistry,
+        change: RuntimeChange,
+    ) -> None:
+        """Unregister the tools of servers that were removed or edited."""
         for server_id, version in list(self._known.items()):
             entry = desired.get(server_id)
             if entry is not None and entry[1].updated_at == version:
@@ -436,74 +560,45 @@ class McpRuntime:
                 connection.healthy = False
             self._children.pop(server_id, None)
             del self._known[server_id]
-        for server_id, (plugin, server) in desired.items():
-            if server_id in self._known:
-                continue
-            if server.resources.desktop is not None:
-                change.deferred.append(server.name)
-                continue
-            self._known[server_id] = server.updated_at
-            child = McpRuntime(scope_enabled=False, session_host=False)
-            delta = replace(
-                prepared,
-                snapshot=replace(
-                    prepared.snapshot,
-                    plugins=(replace(plugin, mcp_servers=(server,)),),
-                ),
+
+    async def _add_child(
+        self,
+        delta: PreparedPluginRuntime,
+        accessor: WorkspaceAccessor,
+        registry: ToolRegistry,
+        change: RuntimeChange,
+    ) -> None:
+        """Open the one server of *delta* in a child runtime; register its tools."""
+        plugin = delta.snapshot.plugins[0]
+        server = plugin.mcp_servers[0]
+        child = McpRuntime(scope_enabled=False, session_host=False)
+        try:
+            await child.setup(
+                delta,
+                accessor,
+                replace(self._scope, owner_id=""),
+                core_tool_names=registry.names(),
             )
-            try:
-                await child.setup(
-                    prepared=delta,
-                    accessor=accessor,
-                    core_tool_names=registry.names(),
-                    session_id=session_id,
-                    turn_id=turn_id,
-                    runtime_options=runtime_options,
-                    mode=self._mode,
-                )
-            except Exception as exc:
-                record_skip(
-                    change.failed, plugin=plugin.slug, server=server.slug, error=exc
-                )
-                await child.aclose()
-                continue
-            change.failed.extend(child.skipped)
-            if not child.connections:
-                await child.aclose()
-                continue
-            self._children[server_id] = child
-            self._child_order.append(child)
-            change.added_tools.extend(child.register_tools(registry))
-        # A restarted server keeps its tool names: report neither side.
-        restarted = set(change.added_tools) & set(change.removed_tools)
-        change.restarted_tools = [n for n in change.added_tools if n in restarted]
-        change.added_tools = [n for n in change.added_tools if n not in restarted]
-        change.removed_tools = [n for n in change.removed_tools if n not in restarted]
-        if change:
-            log.info(
-                "mcp_runtime_refreshed",
-                added=len(change.added_tools),
-                removed=len(change.removed_tools),
-                failed=change.failed,
-                deferred=change.deferred,
+        except SERVER_FAILURES as exc:
+            # Includes PluginCredentialConfigError (a ValueError): reported to
+            # the model as a server that did not start.
+            record_skip(
+                change.failed, plugin=plugin.slug, server=server.slug, error=exc
             )
-        return change
+            await child.aclose()
+            return
+        change.failed.extend(child.skipped)
+        if not child.connections:
+            await child.aclose()
+            return
+        self._children[server.id] = child
+        self._child_order.append(child)
+        change.added_tools.extend(child.register_tools(registry))
 
     @staticmethod
     def _tools_for_connection(connection: McpServerConnection) -> list[McpTool]:
         """Wrap discovered tools of one connection as harness tools."""
-        return [
-            McpTool(
-                namespaced_name=item.namespaced_name,
-                original_name=item.name,
-                description=item.description,
-                input_schema=item.input_schema,
-                connection=connection,
-                title_text=item.title,
-                annotations=item.annotations,
-            )
-            for item in connection.model_tools()
-        ]
+        return [McpTool(item, connection) for item in connection.model_tools()]
 
     def register_tools(self, registry: ToolRegistry) -> list[str]:
         """Register discovered MCP tools into a run-local registry."""
@@ -512,35 +607,34 @@ class McpRuntime:
             if not connection.healthy:
                 continue
             for tool in connection.harness_tools:
+                registered: Tool[Any] = tool
                 if (
                     connection.agent_desktop is not None
                     and self.agent_scopes is not None
                 ):
-                    tool = ScopedDesktopTool(tool, self.agent_scopes)
-                registry.register(tool)
-                names.append(tool.name)
-        if self.desktop is not None and any(
-            connection.plugin_slug == "computer-use"
-            and connection.server_slug == "cua_repl"
-            and connection.healthy
-            and connection.agent_desktop is self.desktop
-            and (
-                connection.tool_policy.get("exposed_tools") is None
-                or "desktop" in connection.tool_policy["exposed_tools"]
-            )
-            and "desktop" not in connection.tool_policy.get("internal_tools", [])
+                    registered = ScopedDesktopTool(tool, self.agent_scopes)
+                registry.register(registered)
+                names.append(registered.name)
+        desktop = self.desktop
+        if desktop is not None and any(
+            _exposes_desktop_tool(connection, desktop)
             for connection in self.connections
         ):
-            tool = DesktopTool(self.desktop)
-            if tool.name in registry.names():
-                raise McpServerHealthError("Desktop tool name collision")
-            registry.register(
-                ScopedDesktopTool(tool, self.agent_scopes)
-                if self.agent_scopes is not None
-                else tool
-            )
-            names.append(tool.name)
+            names.append(self._register_desktop_tool(registry, desktop))
         return names
+
+    def _register_desktop_tool(
+        self, registry: ToolRegistry, desktop: AgentDesktop
+    ) -> str:
+        tool = DesktopTool(desktop)
+        if tool.name in registry.names():
+            raise McpServerHealthError("Desktop tool name collision")
+        registry.register(
+            ScopedDesktopTool(tool, self.agent_scopes)
+            if self.agent_scopes is not None
+            else tool
+        )
+        return tool.name
 
     async def finish(self) -> list[str]:
         """Finalize runtime effects and return only confirmed recording paths."""
@@ -572,8 +666,10 @@ class McpRuntime:
             )
 
     async def close_children(self) -> None:
-        """Close servers added mid-run, newest first (in the task that opened
-        them; see :class:`apps.harness.mcp_client.reload.PluginReloader`).
+        """Close servers added mid-run, newest first.
+
+        Runs in the task that opened them; see
+        :class:`apps.harness.mcp_client.reload.PluginReloader`.
         """
         children, self._child_order = self._child_order, []
         self._children = {}
@@ -595,8 +691,9 @@ class McpRuntime:
             finally:
                 await self.close_children()
                 await self._stack.aclose()
-        except Exception:  # pragma: no cover -- best effort
-            log.warning("mcp_runtime_close_failed")
+        except Exception:
+            # Teardown boundary: closing the run's servers never raises.
+            log.warning("mcp_runtime_close_failed", exc_info=True)
         finally:
             self.connections = []
 
@@ -618,17 +715,20 @@ def _desktop_only(prepared: PreparedPluginRuntime) -> PreparedPluginRuntime:
     return replace(prepared, snapshot=replace(prepared.snapshot, plugins=plugins))
 
 
+@dataclass(frozen=True)
+class _DesktopScopeRequest:
+    """What a native child agent's desktop runtime opens."""
+
+    prepared: PreparedPluginRuntime
+    accessor: WorkspaceAccessor
+    scope: RunScope
+    core_tool_names: list[str] | None
+
+
 @asynccontextmanager
 async def _open_desktop_scope(
-    *,
-    prepared: PreparedPluginRuntime,
-    accessor: Any,
-    core_tool_names: list[str] | None,
-    session_id: str,
-    turn_id: str,
-    runtime_options: dict[str, Any] | None,
-    mode: str = "",
-) -> AsyncIterator[DesktopScopeResources]:
+    request: _DesktopScopeRequest,
+) -> AsyncGenerator[DesktopScopeResources, None]:
     """Compose one child runtime and tear it down in the task that opened it.
 
     ``setup`` leaves the SDK sessions' cancel scopes entered in this task, and
@@ -641,14 +741,10 @@ async def _open_desktop_scope(
     resources = DesktopScopeResources(ToolRegistry())
     try:
         await runtime.setup(
-            prepared=prepared,
-            accessor=accessor,
-            core_tool_names=core_tool_names,
-            owner_id=str(uuid4()),
-            session_id=session_id,
-            turn_id=turn_id,
-            runtime_options=runtime_options,
-            mode=mode,
+            request.prepared,
+            request.accessor,
+            replace(request.scope, owner_id=str(uuid4())),
+            core_tool_names=request.core_tool_names,
         )
         runtime.register_tools(resources.tools)
         yield resources

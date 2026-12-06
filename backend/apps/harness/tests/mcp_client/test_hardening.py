@@ -15,8 +15,10 @@ import uuid
 import mcp.types as types
 import pytest
 
+from apps.harness.access.base import MissingAccessor, RunnerAccessorError
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.mcp_client.discovery import (
+    DiscoveredMcpTool,
     McpServerHealthError,
     McpTool,
     build_mcp_tool_title,
@@ -25,6 +27,7 @@ from apps.harness.mcp_client.discovery import (
 from apps.harness.mcp_client.results import normalize_call_result
 from apps.harness.mcp_client.runtime import McpRuntime
 from apps.harness.tests.mcp_client.hardening_support import server_connection
+from apps.harness.tests.mcp_client.support import prepared_servers
 from apps.harness.tool_names import mcp_tool_name
 from apps.harness.tools.invocation import (
     _action_for_registered_tool,
@@ -38,12 +41,14 @@ def _namespaced(plugin: str, server: str, tool: str) -> str:
 
 def _mcp_tool(namespaced: str, original: str = "echo", connection=None) -> McpTool:
     return McpTool(
-        namespaced_name=namespaced,
-        original_name=original,
-        description="echo it",
-        input_schema={"type": "object"},
-        connection=connection or server_connection(),
-        title_text=build_mcp_tool_title("P", "S", original),
+        DiscoveredMcpTool(
+            name=original,
+            namespaced_name=namespaced,
+            description="echo it",
+            input_schema={"type": "object"},
+            title=build_mcp_tool_title("P", "S", original),
+        ),
+        connection or server_connection(),
     )
 
 
@@ -158,11 +163,7 @@ async def test_runtime_collision_first_wins_collider_closed():
     McpServerConnection.aclose = _fake_close
     try:
         prepared = PreparedPluginRuntime(snapshot=snapshot, plaintexts={plugin_id: {}})
-        await runtime.setup(
-            accessor=object(),
-            core_tool_names=[],
-            prepared=prepared,
-        )
+        await runtime.setup(prepared, MissingAccessor("ws"), core_tool_names=[])
         assert opened == ["a", "b"]
         # First server kept, colliding server skipped + closed.
         assert [c.server_slug for c in runtime.connections] == ["a"]
@@ -257,10 +258,7 @@ async def test_runtime_same_server_normalized_name_collision_skips_server(monkey
     monkeypatch.setattr(McpServerConnection, "aclose", _tracking_close)
     prepared = PreparedPluginRuntime(snapshot=snapshot, plaintexts={plugin_id: {}})
 
-    await runtime.setup(
-        accessor=object(),
-        prepared=prepared,
-    )
+    await runtime.setup(prepared, MissingAccessor("ws"))
 
     assert _namespaced("plug", "colliding", "foo.bar") == _namespaced(
         "plug", "colliding", "foo_bar"
@@ -309,3 +307,35 @@ def test_embedded_blob_size_never_str_payload():
     out = normalize_call_result(result)
     assert blob not in out.output
     assert "100 chars" in out.output
+
+
+async def test_server_open_failures_skip_the_server(monkeypatch):
+    """A server, runtime or workspace failure skips the server; the run goes on."""
+
+    async def failing_open(self, accessor):
+        raise RunnerAccessorError("runner offline")
+
+    monkeypatch.setattr(McpServerConnection, "open", failing_open)
+    runtime = McpRuntime(scope_enabled=False, session_host=False)
+    try:
+        await runtime.setup(prepared_servers("one"), MissingAccessor("ws"))
+        assert [skip["server"] for skip in runtime.skipped] == ["one"]
+        assert runtime.connections == []
+    finally:
+        await runtime.aclose()
+
+
+async def test_server_open_bug_fails_the_setup(monkeypatch):
+    """A programming error is not taken for an unhealthy server."""
+
+    async def broken_open(self, accessor):
+        raise TypeError("bug")
+
+    monkeypatch.setattr(McpServerConnection, "open", broken_open)
+    runtime = McpRuntime(scope_enabled=False, session_host=False)
+    try:
+        with pytest.raises(TypeError, match="bug"):
+            await runtime.setup(prepared_servers("one"), MissingAccessor("ws"))
+        assert runtime.connections == []
+    finally:
+        await runtime.aclose()

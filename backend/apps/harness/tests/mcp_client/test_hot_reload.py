@@ -14,7 +14,8 @@ import pytest
 
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.mcp_client.discovery import DiscoveredMcpTool
-from apps.harness.mcp_client.reload import PluginChange, PluginReloader
+from apps.harness.access.base import MissingAccessor
+from apps.harness.mcp_client.reload import PluginChange, PluginReloader, PluginSource
 from apps.harness.mcp_client.runtime import McpRuntime, RuntimeChange
 from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.tools.base import ToolContext, ToolError, ToolRegistry
@@ -106,7 +107,7 @@ async def test_refresh_adds_changes_and_removes_servers(fake_open) -> None:
     alpha = _plugin("alpha", _server("one"))
     runtime = McpRuntime(scope_enabled=False)
     registry = ToolRegistry()
-    accessor = SimpleNamespace(workspace_id="ws")
+    accessor = MissingAccessor("ws")
     try:
         await runtime.setup(prepared=_prepared(alpha), accessor=accessor)
         runtime.register_tools(registry)
@@ -152,7 +153,7 @@ async def test_refresh_adds_changes_and_removes_servers(fake_open) -> None:
 async def test_refresh_reports_failures_once_and_defers_desktop(fake_open) -> None:
     runtime = McpRuntime(scope_enabled=False)
     registry = ToolRegistry()
-    accessor = SimpleNamespace(workspace_id="ws")
+    accessor = MissingAccessor("ws")
     fake_open.failing.add("broken")
     plugin = _plugin("tools", _server("broken"), _server("screen", desktop=True))
     try:
@@ -191,12 +192,11 @@ async def test_reloader_checks_fingerprint_and_reports_skills(fake_open) -> None
     catalog = SkillCatalog()
     registry = ToolRegistry()
     reloader = PluginReloader(
-        fingerprint=lambda: states["fingerprint"],
-        prepare=prepare,
-        runtime=McpRuntime(scope_enabled=False),
-        registry=registry,
-        accessor=SimpleNamespace(workspace_id="ws"),
-        catalog=catalog,
+        PluginSource(fingerprint=lambda: states["fingerprint"], prepare=prepare),
+        McpRuntime(scope_enabled=False),
+        registry,
+        MissingAccessor("ws"),
+        catalog,
     )
     try:
         await reloader.prime()
@@ -223,11 +223,10 @@ async def test_reloader_reports_credential_errors_without_failing() -> None:
         raise PluginCredentialConfigError("Plugin 'x' is missing credential 'token'")
 
     reloader = PluginReloader(
-        fingerprint=lambda: "changed",
-        prepare=prepare,
-        runtime=McpRuntime(scope_enabled=False),
-        registry=ToolRegistry(),
-        accessor=None,
+        PluginSource(fingerprint=lambda: "changed", prepare=prepare),
+        McpRuntime(scope_enabled=False),
+        ToolRegistry(),
+        MissingAccessor("ws"),
     )
     change = await reloader.check()
     assert change is not None
@@ -491,3 +490,36 @@ async def test_real_claude_cli_sees_tools_of_a_plugin_enabled_mid_turn(
         event.get("tool") for event in events if event.get("type") == "tool_completed"
     ]
     assert "mcp_probe_server_ping" in completed, completed
+
+
+@pytest.mark.parametrize(
+    ("error", "reported"),
+    [
+        (PluginCredentialConfigError("missing credential 'token'"), True),
+        (TypeError("bug"), False),
+    ],
+)
+async def test_refresh_reports_server_failures_and_surfaces_bugs(
+    monkeypatch, error, reported
+) -> None:
+    """A server that cannot start is reported; a programming error surfaces."""
+
+    def resolve(*_args):
+        raise error
+
+    monkeypatch.setattr(
+        "apps.harness.mcp_client.runtime.resolve_server_entries", resolve
+    )
+    runtime = McpRuntime(scope_enabled=False)
+    prepared = _prepared(_plugin("beta", _server("two")))
+    try:
+        if reported:
+            change = await runtime.refresh(
+                prepared, MissingAccessor("ws"), ToolRegistry()
+            )
+            assert [failure["server"] for failure in change.failed] == ["two"]
+        else:
+            with pytest.raises(TypeError, match="bug"):
+                await runtime.refresh(prepared, MissingAccessor("ws"), ToolRegistry())
+    finally:
+        await runtime.aclose()

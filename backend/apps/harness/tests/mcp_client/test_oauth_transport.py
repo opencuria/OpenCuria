@@ -14,7 +14,7 @@ from contextlib import AsyncExitStack
 import httpx
 import pytest
 
-from apps.harness.mcp_client import public_http, transports
+from apps.harness.mcp_client import public_http, transports, workspace_http
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.mcp_client.discovery import McpServerHealthError
 from apps.harness.mcp_client.public_http import (
@@ -161,7 +161,9 @@ async def test_sse_oauth_clients_are_backend_clients(
     accessor = WorkspaceAccessor()
     connection = _oauth_connection("sse", "https://mcp.example/sse")
     with pytest.raises(RuntimeError, match="stop after"):
-        await connection._open_http_transport(AsyncExitStack(), accessor, "sse")
+        await transports.open_transport(
+            AsyncExitStack(), accessor, connection.transport_target()
+        )
 
     assert accessor.tcp_calls == []
     (client,) = built
@@ -188,8 +190,8 @@ async def test_oauth_server_must_be_public_https_before_any_connection(
     accessor = WorkspaceAccessor()
     connection = _oauth_connection("streamable_http", url)
     with pytest.raises(McpServerHealthError, match="not a public HTTPS endpoint"):
-        await connection._open_http_transport(
-            AsyncExitStack(), accessor, "streamable_http"
+        await transports.open_transport(
+            AsyncExitStack(), accessor, connection.transport_target()
         )
     assert accessor.tcp_calls == calls == requests == []
 
@@ -201,12 +203,12 @@ async def test_servers_without_oauth_still_use_the_workspace(monkeypatch):
         seen.append(url)
         raise RuntimeError("workspace transport selected")
 
-    monkeypatch.setattr(transports, "build_workspace_http_client", workspace_client)
+    monkeypatch.setattr(workspace_http, "build_workspace_http_client", workspace_client)
     connection = _oauth_connection("streamable_http", "http://localhost:8123/mcp")
     connection.oauth_credential_id = None
     with pytest.raises(RuntimeError, match="workspace transport selected"):
-        await connection._open_http_transport(
-            AsyncExitStack(), WorkspaceAccessor(), "streamable_http"
+        await transports.open_transport(
+            AsyncExitStack(), WorkspaceAccessor(), connection.transport_target()
         )
     assert seen == ["http://localhost:8123/mcp"]
 

@@ -10,12 +10,11 @@ import pytest
 
 from apps.harness.mcp_client.discovery import (
     McpServerHealthError,
-    McpTool,
-    build_mcp_tool_title,
     check_name_collisions,
     validate_mcp_args,
 )
 from apps.harness.mcp_client.results import normalize_call_result
+from apps.harness.tests.mcp_client.support import mcp_tool
 from apps.harness.tool_names import (
     MAX_TOOL_NAME_LEN,
     TOOL_NAME_RE,
@@ -71,13 +70,9 @@ def test_args_validated_against_original_schema_not_lossy():
 
 
 def test_provider_schema_is_original_input_schema():
-    tool = McpTool(
-        namespaced_name="mcp_p_s_echo",
-        original_name="echo",
-        description="echo it",
-        input_schema={"type": "object", "properties": {"x": {"type": "integer"}}},
-        connection=None,
-        title_text=build_mcp_tool_title("P", "S", "echo"),
+    tool = mcp_tool(
+        "mcp_p_s_echo",
+        schema={"type": "object", "properties": {"x": {"type": "integer"}}},
     )
     assert tool.permission_key == "mcp_p_s_echo"
     assert tool.title(tool.coerce_args({})) == "P / S / echo"

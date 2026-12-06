@@ -466,6 +466,7 @@ layers = [
   "transports",
   "public_http",
   "builtin | discovery | results | scopes | stdio | workspace_http",
+  "streams",
 ]
 
 [[tool.importlinter.contracts]]

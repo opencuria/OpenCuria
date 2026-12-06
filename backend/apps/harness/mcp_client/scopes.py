@@ -10,6 +10,7 @@ from typing import Any
 
 import anyio
 from pydantic import BaseModel
+from typing_extensions import override
 
 from apps.harness.access.shielding import cleanup_rpc
 from apps.harness.tools.base import (
@@ -34,10 +35,10 @@ DesktopScopeFactory = Callable[[], AbstractAsyncContextManager[DesktopScopeResou
 
 @dataclass
 class _Scope:
-    ready: asyncio.Future
+    ready: asyncio.Future[ToolRegistry]
     stop: asyncio.Event = field(default_factory=asyncio.Event)
-    task: asyncio.Task | None = None
-    callers: set[asyncio.Task] = field(default_factory=set)
+    task: asyncio.Task[None] | None = None
+    callers: set[asyncio.Task[Any]] = field(default_factory=set[asyncio.Task[Any]])
 
 
 class DesktopAgentScopes:
@@ -91,7 +92,11 @@ class DesktopAgentScopes:
                 self.recordings.extend(resources.recordings)
 
     async def execute(
-        self, identity: str, name: str, args: Any, ctx: ToolContext
+        self,
+        identity: str,
+        name: str,
+        args: BaseModel | dict[str, Any],
+        ctx: ToolContext,
     ) -> ToolResult:
         """Track individual invocations so a child's exit fences its pending calls."""
         registry = await self.tools(identity)
@@ -112,7 +117,7 @@ class DesktopAgentScopes:
                 scope.callers.discard(caller)
 
     async def close(self, identity: str) -> None:
-        """A native child turn ends its own claim, independently of its parent."""
+        """End a native child turn's claim, independently of its parent."""
         self._ended.add(identity)
         scope = self._scopes.get(identity)
         if scope is None or scope.task is None:
@@ -136,17 +141,17 @@ class DesktopAgentScopes:
                     *(self.close(key) for key in self._scopes), return_exceptions=True
                 )
             )
-        for result in results:
-            if isinstance(result, BaseException) and not isinstance(
-                result, asyncio.CancelledError
-            ):
-                raise result
+            for result in results:
+                if isinstance(result, BaseException) and not isinstance(
+                    result, asyncio.CancelledError
+                ):
+                    raise result
 
 
-class ScopedDesktopTool(Tool):
+class ScopedDesktopTool(Tool[BaseModel]):
     """Retain the ordinary schema/permissions while selecting trusted agent scope."""
 
-    def __init__(self, tool: Tool, scopes: DesktopAgentScopes) -> None:
+    def __init__(self, tool: Tool[Any], scopes: DesktopAgentScopes) -> None:
         self._tool = tool
         self.desktop_scopes = scopes
         for name in (
@@ -162,15 +167,20 @@ class ScopedDesktopTool(Tool):
         ):
             setattr(self, name, getattr(tool, name, None))
 
-    def title(self, args: BaseModel) -> str:
+    @override
+    def title(self, args: BaseModel, /) -> str:
         """Preserve the source tool's permission title."""
         return self._tool.title(args)
 
+    @override
     def parameters_schema(self) -> dict[str, Any]:
         """Preserve original MCP schema constraints."""
         return self._tool.parameters_schema()
 
-    async def execute(self, args: Any, ctx: ToolContext) -> ToolResult:
+    @override
+    async def execute(
+        self, args: BaseModel | dict[str, Any], ctx: ToolContext
+    ) -> ToolResult:
         """Only engines can choose a scope; it is never a model argument."""
         if ctx.agent_scope:
             return await self.desktop_scopes.execute(

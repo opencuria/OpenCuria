@@ -631,8 +631,8 @@ async def test_real_client_session_scope_cancel_persists_before_async_teardown(
     cleanup = asyncio.Event()
     observed = []
 
-    async def setup(runtime, **kwargs):
-        await original_setup(runtime, **kwargs)
+    async def setup(runtime, *args, **kwargs):
+        await original_setup(runtime, *args, **kwargs)
         runtimes.append(runtime)
 
     async def close_stream():

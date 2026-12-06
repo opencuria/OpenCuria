@@ -11,7 +11,7 @@ import pytest
 from mcp.types import CallToolResult, ImageContent, TextContent
 
 from apps.harness.computer_use.desktop import AgentDesktop
-from apps.harness.mcp_client.discovery import McpTool
+from apps.harness.mcp_client.discovery import DiscoveredMcpTool, McpTool
 from apps.harness.mcp_client.results import normalize_call_result
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tests.engines.codex.support import extension_registry, fixture_run
@@ -83,16 +83,18 @@ async def test_native_mcp_stays_direct_and_preserves_media_and_permissions(
     registry = extension_registry()
     registry.register(
         McpTool(
-            namespaced_name="mcp_computer-use_cua_repl_js",
-            original_name="js",
-            description="Direct Computer Use",
-            input_schema={
-                "type": "object",
-                "properties": {"code": {"type": "string"}},
-                "required": ["code"],
-            },
-            connection=connection,
-            title_text="Computer Use",
+            DiscoveredMcpTool(
+                name="js",
+                namespaced_name="mcp_computer-use_cua_repl_js",
+                description="Direct Computer Use",
+                input_schema={
+                    "type": "object",
+                    "properties": {"code": {"type": "string"}},
+                    "required": ["code"],
+                },
+                title="Computer Use",
+            ),
+            connection,
         )
     )
     _, events, accessor, requests, permissions, _ = await fixture_run(

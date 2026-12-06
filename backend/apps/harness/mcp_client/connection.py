@@ -16,63 +16,102 @@ from __future__ import annotations
 
 import asyncio
 import math
-from collections.abc import AsyncIterator
+import uuid
+from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
 import anyio
+import mcp.types as types
 import structlog
 from mcp.client.session import ClientSession
+from mcp.shared.exceptions import McpError
 
+from apps.credentials.exceptions import McpOAuthUnauthorizedError
+from apps.harness.access.base import ACCESSOR_FAILURES, WorkspaceAccessor
 from apps.harness.access.guest import guest_of
 from apps.harness.access.shielding import cleanup_rpc
 from apps.harness.computer_use.desktop import AgentDesktop, DesktopBusyError
 from apps.harness.computer_use.desktop_leases import DesktopLease
+from apps.harness.computer_use.recordings import is_valid_recording_path
 from apps.harness.tools.base import ToolError, ToolResult
 
 from .builtin import ApprovalCheck
 from .discovery import (
     DiscoveredMcpTool,
     McpServerHealthError,
+    McpTool,
+    ToolPolicy,
     describe_tools,
     discover_tools,
 )
 from .results import normalize_call_result
 from .stdio import accessor_diagnostics, accessor_stderr_excerpt
-from .transports import McpTransports
+from .streams import SessionStreams
+from .transports import BuiltinScope, OAuthBinding, TransportTarget, open_transport
 
 log = structlog.get_logger(__name__)
+
+#: What a lifecycle call or ping over a live session raises when the server
+#: or its transport fails (the connection then counts as unhealthy).
+_SESSION_FAILURES: tuple[type[Exception], ...] = (
+    *ACCESSOR_FAILURES,
+    McpError,
+    ToolError,
+    anyio.ClosedResourceError,
+    anyio.BrokenResourceError,
+    anyio.EndOfStream,
+)
+
+#: Runner binding fields a managed server receives with every request.
+_CONTEXT_BINDING_KEYS = (
+    "display",
+    "xauthority",
+    "epoch",
+    "generation",
+    "input_generation",
+    "dbus_session_bus_address",
+)
 
 
 def _first_leaf(exc: BaseException) -> BaseException:
     """Return the first actionable leaf of a (nested) exception group."""
-    nested = getattr(exc, "exceptions", None)
-    while isinstance(nested, tuple) and nested:
+    while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        nested: tuple[BaseException, ...] = exc.exceptions
         leaves = [
             item for item in nested if not isinstance(item, asyncio.CancelledError)
         ]
         exc = (leaves or list(nested))[0]
-        nested = getattr(exc, "exceptions", None)
     return exc
 
 
 def _exc_note(exc: BaseException) -> str:
-    """Bounded single-line note (type + first message line) for logs."""
+    """Return a bounded single-line note (type + first message line) for logs."""
     text = str(exc).strip()
     detail = text.splitlines()[0][:200] if text else ""
     return type(exc).__name__ + (f": {detail}" if detail else "")
 
 
 def _owner_cancelled() -> bool:
-    """True while the current task has a pending external cancellation."""
+    """Return True while the current task has a pending external cancellation."""
     task = asyncio.current_task()
     return task is not None and bool(task.cancelling())
 
 
 @dataclass
-class McpServerConnection(McpTransports):
+class _ToolCall:
+    """One serialized tool call and whether it claimed desktop input."""
+
+    name: str
+    arguments: dict[str, Any]
+    timeout: float
+    owns_input: bool = False
+
+
+@dataclass
+class McpServerConnection:
     """One live MCP server connection for one harness run.
 
     A chat's Computer Use connection is kept across runs by
@@ -82,56 +121,97 @@ class McpServerConnection(McpTransports):
     health payloads never carry credential material.
     """
 
-    plugin_id: Any
+    plugin_id: uuid.UUID
     plugin_slug: str
     plugin_name: str
-    server_id: Any
+    server_id: uuid.UUID
     server_slug: str
     server_name: str
     transport: str
     command: list[str]
     cwd: str
     url: str = ""
-    env: dict[str, str] = field(default_factory=dict, repr=False)
-    headers: dict[str, str] = field(default_factory=dict, repr=False)
-    oauth_credential_id: Any = field(default=None, repr=False)
-    oauth_service_id: Any = field(default=None, repr=False)
+    env: dict[str, str] = field(default_factory=dict[str, str], repr=False)
+    headers: dict[str, str] = field(default_factory=dict[str, str], repr=False)
+    oauth_credential_id: uuid.UUID | None = field(default=None, repr=False)
+    oauth_service_id: uuid.UUID | None = field(default=None, repr=False)
     #: Run scope; the ``builtin`` transport binds its server to it.
-    workspace_id: Any = None
-    organization_id: Any = None
+    workspace_id: uuid.UUID | None = None
+    organization_id: uuid.UUID | None = None
     startup_timeout_seconds: float = 30.0
     request_timeout_seconds: float = 60.0
-    tool_policy: dict[str, Any] = field(default_factory=dict)
-    run_context: dict[str, Any] = field(default_factory=dict, repr=False)
-    tools: list[DiscoveredMcpTool] = field(default_factory=list)
+    tool_policy: dict[str, object] = field(default_factory=dict[str, object])
+    run_context: dict[str, object] = field(
+        default_factory=dict[str, object], repr=False
+    )
+    tools: list[DiscoveredMcpTool] = field(default_factory=list[DiscoveredMcpTool])
     healthy: bool = True
-    harness_tools: list[Any] = field(default_factory=list)
+    harness_tools: list[McpTool] = field(default_factory=list[McpTool])
 
     desktop_lease: DesktopLease | None = field(default=None, repr=False)
     agent_desktop: AgentDesktop | None = field(default=None, repr=False)
     desktop_activation: str = "server_start"
+    recording_path: str = ""
 
-    _stack: AsyncExitStack | None = None
-    _session: ClientSession | None = None
+    _stack: AsyncExitStack | None = field(default=None, init=False, repr=False)
+    _session: ClientSession | None = field(default=None, init=False, repr=False)
+    _streams: SessionStreams | None = field(default=None, init=False, repr=False)
     #: The built-in server's approval policy (other servers have none).
-    _approval_check: ApprovalCheck | None = field(default=None, repr=False)
-    _lock: Any = None
-    _closed: bool = False
-    _accessor: Any = field(default=None, repr=False)
-    _turn_ended: bool = False
+    _approval_check: ApprovalCheck | None = field(default=None, init=False, repr=False)
+    _lock: anyio.Lock = field(default_factory=anyio.Lock, init=False, repr=False)
+    _closed: bool = field(default=False, init=False)
+    _accessor: WorkspaceAccessor | None = field(default=None, init=False, repr=False)
+    _turn_ended: bool = field(default=False, init=False)
     #: The run's terminal "Stop" was sent; it fences the turn even after an
     #: earlier interrupt notification.
-    _turn_stopped: bool = False
-    _recording_path: str = ""
-    recording_path: str = ""
-    _finished: bool = False
+    _turn_stopped: bool = field(default=False, init=False)
+    _recording_path: str = field(default="", init=False)
+    _finished: bool = field(default=False, init=False)
 
     @property
     def desc(self) -> str:
+        """Return ``plugin/server`` for logs and errors."""
         return f"{self.plugin_slug}/{self.server_slug}"
 
+    @property
+    def policy(self) -> ToolPolicy:
+        """Return the typed view of :attr:`tool_policy`."""
+        return ToolPolicy.of(self.tool_policy)
+
+    def transport_target(self) -> TransportTarget:
+        """Return where and how this server's transport opens."""
+        oauth = (
+            OAuthBinding(self.oauth_credential_id, self.oauth_service_id)
+            if self.oauth_credential_id is not None
+            else None
+        )
+        builtin = (
+            BuiltinScope(
+                self.workspace_id,
+                self.organization_id,
+                session_id=str(self.run_context.get("session_id") or ""),
+                mode=str(self.run_context.get("mode") or ""),
+            )
+            if self.workspace_id is not None and self.organization_id is not None
+            else None
+        )
+        return TransportTarget(
+            desc=self.desc,
+            kind=(self.transport or "").strip().lower(),
+            command=list(self.command),
+            cwd=self.cwd,
+            url=self.url,
+            env=dict(self.env),
+            headers=dict(self.headers or {}),
+            oauth=oauth,
+            startup_timeout=float(self.startup_timeout_seconds or 30.0),
+            request_timeout=float(self.request_timeout_seconds or 60.0),
+            owner=self.desktop_lease.owner if self.desktop_lease is not None else None,
+            builtin=builtin,
+        )
+
     async def approval_reason(self, tool: str, arguments: dict[str, Any]) -> str | None:
-        """Why calling *tool* with *arguments* needs the user's approval, if so.
+        """Return why calling *tool* with *arguments* needs the user's approval.
 
         Only the built-in server declares approvals; a failing check fails
         closed and asks.
@@ -141,10 +221,13 @@ class McpServerConnection(McpTransports):
         try:
             return await self._approval_check(tool, dict(arguments))
         except Exception:
-            log.warning("mcp_approval_check_failed", server=self.desc, tool=tool)
+            # Fail-closed boundary: any failure of the policy asks the user.
+            log.warning(
+                "mcp_approval_check_failed", server=self.desc, tool=tool, exc_info=True
+            )
             return "OpenCuria could not check this call"
 
-    async def open(self, accessor: Any) -> list[DiscoveredMcpTool]:
+    async def open(self, accessor: WorkspaceAccessor) -> list[DiscoveredMcpTool]:
         """Open the transport, initialize the session, discover tools.
 
         Startup is bounded by ``fail_after``: an outer timeout raises a
@@ -162,8 +245,6 @@ class McpServerConnection(McpTransports):
         reverse entry order, so closing restores a strictly nested
         unwind (session task group, then transport, then timeout).
         """
-        if self._lock is None:
-            self._lock = anyio.Lock()
         self._accessor = accessor
         stack = AsyncExitStack()
         timeout = float(self.startup_timeout_seconds or 30.0)
@@ -173,64 +254,10 @@ class McpServerConnection(McpTransports):
             transport=(self.transport or "").strip().lower(),
             timeout_s=timeout,
         )
-        startup_ok = False
+        started = False
         scope = stack.enter_context(anyio.fail_after(timeout))
         try:
-            try:
-                if self.desktop_lease is not None:
-                    binding = (
-                        self.agent_desktop.binding
-                        if self.agent_desktop is not None
-                        else await self.desktop_lease.reserve()
-                    )
-                    self.env.update(guest_of(accessor).desktop_environment(binding))
-                    if self.desktop_activation == "server_start":
-                        if self.agent_desktop is not None:
-                            await self.agent_desktop.action("start")
-                        else:
-                            await self.desktop_lease.hold()
-                await self._open_transport(stack, accessor)
-                await self._open_session(stack)
-                await self._discover()
-                startup_ok = True
-            except BaseException as exc:
-                # Pass the active exception through the nested scopes in LIFO
-                # order. fail_after must see its own cancellation to turn it
-                # into TimeoutError; aclose() would lose that exception state.
-                cancelled = isinstance(exc, asyncio.CancelledError)
-                try:
-                    suppressed = await stack.__aexit__(
-                        type(exc), exc, exc.__traceback__
-                    )
-                except TimeoutError:
-                    # The startup deadline is converted to a health error below.
-                    raise
-                except Exception as close_exc:
-                    # SDK task groups may wrap the original health error in an
-                    # ExceptionGroup. Keep the actionable startup failure, as
-                    # before, while logging unexpected teardown failures.
-                    cause = _first_leaf(close_exc)
-                    log.warning(
-                        "mcp_server_open_close_failed",
-                        server=self.desc,
-                        error=f"{type(close_exc).__name__}",
-                        cause=_exc_note(cause),
-                    )
-                    if cancelled and not _owner_cancelled():
-                        # A failed SDK child cancelled this task through the
-                        # SDK's own (now exited) scope. That is a server
-                        # failure, never an abort of the run.
-                        raise McpServerHealthError(
-                            f"MCP server {self.desc} startup failed "
-                            f"({type(cause).__name__})"
-                        ) from cause
-                    raise exc
-                if cancelled and not _owner_cancelled():
-                    raise McpServerHealthError(
-                        f"MCP server {self.desc} startup was interrupted"
-                    ) from exc
-                if not suppressed:
-                    raise
+            started = await self._start(stack, accessor)
         except TimeoutError as exc:
             log.warning(
                 "mcp_server_open_timeout",
@@ -245,7 +272,7 @@ class McpServerConnection(McpTransports):
             # Startup failure (transport/initialize/discovery): log phase
             # + secret-free stream diagnostics + sanitized stderr tail so
             # the next failure is diagnosable from this one line + the
-            # chained traceback (kept via ``exc_info`` in _record_skip).
+            # chained traceback (kept via ``exc_info`` in record_skip).
             log.warning(
                 "mcp_server_open_failed",
                 server=self.desc,
@@ -255,32 +282,114 @@ class McpServerConnection(McpTransports):
             )
             raise
         finally:
-            if (
-                not startup_ok
-                and self.desktop_lease is not None
-                and self.agent_desktop is None
-            ):
-                try:
-                    await self.desktop_lease.aclose()
-                except BaseException:
-                    log.warning("mcp_desktop_compensation_failed", server=self.desc)
+            if not started:
+                await self._release_startup_lease()
         # Startup succeeded: disarm the timeout for the connection's
         # lifetime. The scope is still exited by the stack (last, after
         # the session/transport) exactly once in ``aclose``.
         scope.deadline = math.inf
         self._stack = stack
-        log.info(
-            "mcp_server_open_ok",
-            server=self.desc,
-            tools=len(self.tools),
-        )
+        log.info("mcp_server_open_ok", server=self.desc, tools=len(self.tools))
         return list(self.tools)
+
+    async def _start(self, stack: AsyncExitStack, accessor: WorkspaceAccessor) -> bool:
+        """Run the startup steps; return False when the stack swallowed a failure."""
+        try:
+            await self._prepare_startup_desktop(accessor)
+            await self._open_transport(stack, accessor)
+            await self._open_session(stack)
+            await self._discover()
+        except BaseException as exc:
+            if not await self._unwind_failed_start(stack, exc):
+                raise
+            return False
+        return True
+
+    async def _unwind_failed_start(
+        self, stack: AsyncExitStack, exc: BaseException
+    ) -> bool:
+        """Pass a startup failure through the stack's scopes in LIFO order.
+
+        ``fail_after`` must see its own cancellation to turn it into
+        ``TimeoutError``; ``aclose()`` would lose that exception state.
+        Return whether the stack suppressed *exc*; raise a health error when
+        an SDK failure (not the run's owner) cancelled the startup.
+        """
+        cancelled = isinstance(exc, asyncio.CancelledError)
+        try:
+            suppressed = await stack.__aexit__(type(exc), exc, exc.__traceback__)
+        except TimeoutError:
+            # The startup deadline is converted to a health error by open().
+            raise
+        except Exception as close_exc:
+            # SDK task groups may wrap the original health error in an
+            # ExceptionGroup. Keep the actionable startup failure while
+            # logging unexpected teardown failures.
+            cause = _first_leaf(close_exc)
+            log.warning(
+                "mcp_server_open_close_failed",
+                server=self.desc,
+                error=f"{type(close_exc).__name__}",
+                cause=_exc_note(cause),
+                exc_info=close_exc,
+            )
+            if cancelled and not _owner_cancelled():
+                # A failed SDK child cancelled this task through the SDK's
+                # own (now exited) scope. That is a server failure, never an
+                # abort of the run.
+                raise McpServerHealthError(
+                    f"MCP server {self.desc} startup failed ({type(cause).__name__})"
+                ) from cause
+            return False
+        if cancelled and not _owner_cancelled():
+            raise McpServerHealthError(
+                f"MCP server {self.desc} startup was interrupted"
+            ) from exc
+        return bool(suppressed)
+
+    async def _prepare_startup_desktop(self, accessor: WorkspaceAccessor) -> None:
+        """Bind the desktop environment; hold it when the server needs it at once."""
+        lease = self.desktop_lease
+        if lease is None:
+            return
+        desktop = self.agent_desktop
+        binding = desktop.binding if desktop is not None else await lease.reserve()
+        self.env.update(guest_of(accessor).desktop_environment(binding))
+        if self.desktop_activation != "server_start":
+            return
+        if desktop is not None:
+            await desktop.action("start")
+        else:
+            await lease.hold()
+
+    async def _release_startup_lease(self) -> None:
+        """Release a per-run lease a failed startup reserved."""
+        if self.desktop_lease is None or self.agent_desktop is not None:
+            return
+        try:
+            await self.desktop_lease.aclose()
+        except BaseException:
+            # Compensation boundary: the startup failure stays the outcome.
+            log.warning(
+                "mcp_desktop_compensation_failed", server=self.desc, exc_info=True
+            )
+
+    async def _open_transport(
+        self, stack: AsyncExitStack, accessor: WorkspaceAccessor
+    ) -> None:
+        """Open the workspace-local transport into ``(read, write)``."""
+        opened = await open_transport(stack, accessor, self.transport_target())
+        self._streams = opened.streams
+        self._approval_check = opened.approval_check
 
     async def _open_session(self, stack: AsyncExitStack) -> None:
         """Enter ``ClientSession`` and run ``initialize``."""
+        if self._streams is None:
+            raise McpServerHealthError(f"MCP server {self.desc} has no transport")
+        read, write = self._streams
         session = ClientSession(
-            self._read,
-            self._write,
+            read,
+            write,
             read_timeout_seconds=timedelta(
                 seconds=float(self.request_timeout_seconds or 60.0)
             ),
@@ -290,13 +399,11 @@ class McpServerConnection(McpTransports):
             await session.initialize()
         except McpServerHealthError:
             raise
+        except McpOAuthUnauthorizedError:
+            raise McpServerHealthError(
+                "MCP OAuth authorization failed; reconnect required"
+            ) from None
         except Exception as exc:
-            from apps.credentials.exceptions import McpOAuthUnauthorizedError
-
-            if isinstance(exc, McpOAuthUnauthorizedError):
-                raise McpServerHealthError(
-                    "MCP OAuth authorization failed; reconnect required"
-                ) from None
             raise McpServerHealthError(
                 f"MCP server {self.desc} initialize failed"
             ) from exc
@@ -304,13 +411,9 @@ class McpServerConnection(McpTransports):
 
     async def _discover(self) -> None:
         """Discover tools into :attr:`tools` (health error on invalid)."""
-        assert self._session is not None
-        try:
-            raw_tools = await discover_tools(self._session, server_desc=self.desc)
-        except McpServerHealthError:
-            raise
-        except Exception as exc:
-            raise McpServerHealthError(f"MCP discovery failed for {self.desc}") from exc
+        if self._session is None:
+            raise McpServerHealthError(f"MCP server {self.desc} has no session")
+        raw_tools = await discover_tools(self._session, server_desc=self.desc)
         self.tools = describe_tools(
             raw_tools,
             plugin_slug=self.plugin_slug,
@@ -321,8 +424,9 @@ class McpServerConnection(McpTransports):
 
     def model_tools(self) -> list[DiscoveredMcpTool]:
         """Filter model exposure independently from internal tool discovery."""
-        exposed = self.tool_policy.get("exposed_tools")
-        internal = set(self.tool_policy.get("internal_tools", []))
+        policy = self.policy
+        exposed = policy.exposed_tools
+        internal = set(policy.internal_tools)
         available = {tool.name for tool in self.tools}
         if self.plugin_slug == "computer-use" and self.server_slug == "cua_repl":
             # This control-plane tool is implemented by the backend, not the
@@ -340,33 +444,21 @@ class McpServerConnection(McpTransports):
         ]
 
     def _request_meta(self) -> dict[str, Any] | None:
-        if not self.tool_policy.get("on_run_end"):
+        if not self.policy.on_run_end:
             return None
-        binding = (
-            self.agent_desktop.binding
-            if self.agent_desktop is not None
-            else self.desktop_lease.binding
-            if self.desktop_lease
-            else {}
-        )
+        if self.agent_desktop is not None:
+            binding = self.agent_desktop.binding
+        elif self.desktop_lease is not None:
+            binding = self.desktop_lease.binding
+        else:
+            binding = {}
         context = {
             **self.run_context,
-            **{
-                key: binding[key]
-                for key in (
-                    "display",
-                    "xauthority",
-                    "epoch",
-                    "generation",
-                    "input_generation",
-                    "dbus_session_bus_address",
-                )
-                if key in binding
-            },
+            **{key: binding[key] for key in _CONTEXT_BINDING_KEYS if key in binding},
         }
         return {"opencuria/context": context}
 
-    def begin_run(self, run_context: dict[str, Any]) -> None:
+    def begin_run(self, run_context: dict[str, object]) -> None:
         """Bind a kept connection to the next run of its chat."""
         self.run_context = dict(run_context)
         self._turn_ended = False
@@ -375,16 +467,14 @@ class McpServerConnection(McpTransports):
         self._recording_path = ""
         self.recording_path = ""
 
-    async def check_alive(self, timeout: float = 5.0) -> bool:
+    async def check_alive(self, wait_seconds: float = 5.0) -> bool:
         """Confirm the server still answers an MCP ping, bypassing the call lock."""
         session = self._session
         if session is None or self._closed or not self.healthy:
             return False
         try:
-            await asyncio.wait_for(session.send_ping(), timeout)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
+            await asyncio.wait_for(session.send_ping(), wait_seconds)
+        except _SESSION_FAILURES:
             return False
         return True
 
@@ -395,8 +485,9 @@ class McpServerConnection(McpTransports):
         sent once per run; ``Interrupt`` and ``DesktopStop`` only cancel the
         active execution and are sent once per desktop operation.
         """
-        name = self.tool_policy.get("on_run_end")
-        if not name or self._session is None or not self.healthy:
+        name = self.policy.on_run_end
+        session = self._session
+        if not name or session is None or not self.healthy:
             return
         if reason == "Stop":
             if self._turn_stopped:
@@ -407,7 +498,7 @@ class McpServerConnection(McpTransports):
         self._turn_ended = True
         try:
             result = await asyncio.wait_for(
-                self._session.call_tool(
+                session.call_tool(
                     name,
                     {
                         "session_id": self.run_context.get("session_id", ""),
@@ -420,43 +511,52 @@ class McpServerConnection(McpTransports):
                 5,
             )
             normalize_call_result(result)
-        except Exception:
+        except _SESSION_FAILURES as exc:
             self.healthy = False
-            log.warning("mcp_lifecycle_unconfirmed", server=self.desc)
+            log.warning(
+                "mcp_lifecycle_unconfirmed",
+                server=self.desc,
+                error=type(exc).__name__,
+            )
 
     async def _prepare_desktop(self, original_name: str) -> bool:
         """Activate only operational tools and acquire their input ownership."""
         lease = self.desktop_lease
-        required = self.tool_policy.get("desktop_tools")
+        policy = self.policy
+        required = policy.desktop_tools
         if lease is None or (required is not None and original_name not in required):
             return False
         lease.check_health()
         await lease.hold()
         if (
-            self.tool_policy.get("desktop_kind") == "computeruse"
+            policy.desktop_kind == "computeruse"
             and self.run_context.get("enable_recording")
             and not self._recording_path
         ):
-            result = await self._accessor.desktop_action(
-                "record_start", {"run_id": lease.owner_id, **lease.owner}
-            )
-            from apps.harness.computer_use.recordings import is_valid_recording_path
+            await self._start_recording(lease)
+        if not policy.exclusive_input:
+            return False
+        binding = await self._workspace().desktop_action("input_acquire", lease.claim())
+        if not binding.get("ok"):
+            raise ToolError("Workspace desktop is busy", tool=self.desc)
+        lease.binding.update(binding)
+        return True
 
-            path = result.get("path", "")
-            if not is_valid_recording_path(path):
-                raise ToolError(
-                    "Invalid recording path returned by runner", tool=self.desc
-                )
-            self._recording_path = path
-        if self.tool_policy.get("exclusive_input"):
-            binding = await self._accessor.desktop_action(
-                "input_acquire", lease.claim()
-            )
-            if not binding.get("ok"):
-                raise ToolError("Workspace desktop is busy", tool=self.desc)
-            lease.binding.update(binding)
-            return True
-        return False
+    async def _start_recording(self, lease: DesktopLease) -> None:
+        """Start this run's recording; the runner names a checked path."""
+        result = await self._workspace().desktop_action(
+            "record_start", {"run_id": lease.owner_id, **lease.owner}
+        )
+        path = result.get("path", "")
+        if not is_valid_recording_path(path):
+            raise ToolError("Invalid recording path returned by runner", tool=self.desc)
+        self._recording_path = path
+
+    def _workspace(self) -> WorkspaceAccessor:
+        """Return the accessor the connection was opened with."""
+        if self._accessor is None:
+            raise ToolError(f"MCP server {self.desc} is not connected", tool=self.desc)
+        return self._accessor
 
     async def stop_desktop_work(self) -> None:
         """Confirm the worker stopped before allowing activation to be released."""
@@ -467,19 +567,20 @@ class McpServerConnection(McpTransports):
             raise RuntimeError("Desktop worker stop could not be confirmed")
 
     @asynccontextmanager
-    async def _desktop_operation(self, original_name: str) -> AsyncIterator[None]:
+    async def _desktop_operation(
+        self, original_name: str
+    ) -> AsyncGenerator[None, None]:
         """Share activation and serialization across this agent's MCP servers."""
-        required = self.tool_policy.get("desktop_tools")
+        policy = self.policy
+        required = policy.desktop_tools
         desktop = self.agent_desktop
         if desktop is None or (required is not None and original_name not in required):
             yield
             return
-        async with desktop.operation(
-            exclusive_input=bool(self.tool_policy.get("exclusive_input"))
-        ):
-            if self.tool_policy.get(
-                "desktop_kind"
-            ) == "computeruse" and self.run_context.get("enable_recording"):
+        async with desktop.operation(exclusive_input=policy.exclusive_input):
+            if policy.desktop_kind == "computeruse" and self.run_context.get(
+                "enable_recording"
+            ):
                 await desktop.record()
             self._turn_ended = False
             try:
@@ -491,6 +592,22 @@ class McpServerConnection(McpTransports):
                     await cleanup_rpc(self.desktop_lease.aclose())
                 raise
 
+    def _live_session(self) -> ClientSession | None:
+        """Return the session while the connection is open."""
+        return None if self._closed else self._session
+
+    def _call_timeout(self, args: dict[str, Any]) -> float:
+        """Return the call's budget; Computer Use extends it to its own timeout."""
+        timeout = float(self.request_timeout_seconds or 60.0)
+        requested = args.get("timeout_ms")
+        if (
+            self.policy.desktop_kind == "computeruse"
+            and isinstance(requested, int)
+            and 0 < requested <= 2_147_483_647
+        ):
+            timeout = max(timeout, requested / 1000 + 15)
+        return timeout
+
     async def call_tool(self, original_name: str, args: dict[str, Any]) -> ToolResult:
         """Call one tool with per-server serialization + request timeout.
 
@@ -498,78 +615,70 @@ class McpServerConnection(McpTransports):
         timeout becomes a :class:`ToolError`. The SDK ``read_timeout``
         stays aligned with the outer budget.
         """
-        if self._session is None or self._closed:
+        if self._live_session() is None:
             raise ToolError(f"MCP server {self.desc} is not connected", tool=self.desc)
-        if original_name in self.tool_policy.get("internal_tools", []):
+        if original_name in self.policy.internal_tools:
             raise ToolError(
                 "Internal lifecycle tools cannot be invoked by agents", tool=self.desc
             )
-        lock = self._lock or anyio.Lock()
-        async with lock:
-            if self._closed or self._session is None or not self.healthy:
+        async with self._lock:
+            session = self._live_session()
+            if session is None or not self.healthy:
                 raise ToolError("MCP connection is closed", tool=self.desc)
-            timeout = float(self.request_timeout_seconds or 60.0)
-            requested_timeout = (args or {}).get("timeout_ms")
-            if (
-                self.tool_policy.get("desktop_kind") == "computeruse"
-                and isinstance(requested_timeout, int)
-                and 0 < requested_timeout <= 2_147_483_647
-            ):
-                timeout = max(timeout, requested_timeout / 1000 + 15)
-            owns_input = False
+            call = _ToolCall(original_name, dict(args), self._call_timeout(args))
             try:
-                try:
-                    with anyio.fail_after(timeout):
-                        async with self._desktop_operation(original_name):
-                            if self.agent_desktop is None:
-                                owns_input = await self._prepare_desktop(original_name)
-                            result = await self._session.call_tool(
-                                original_name,
-                                dict(args or {}),
-                                read_timeout_seconds=timedelta(seconds=timeout),
-                                **(
-                                    {"meta": self._request_meta()}
-                                    if self._request_meta()
-                                    else {}
-                                ),
-                            )
-                except TimeoutError as exc:
-                    await cleanup_rpc(self.notify_turn_ended("Interrupt"))
-                    raise ToolError(
-                        f"MCP tool '{original_name}' timed out after {timeout}s",
-                        tool=original_name,
-                    ) from exc
-            except ToolError:
-                raise
-            except DesktopBusyError as exc:
-                raise ToolError(str(exc), tool=original_name) from exc
-            except (asyncio.CancelledError, anyio.get_cancelled_exc_class()):
-                await cleanup_rpc(self.notify_turn_ended("Interrupt"))
-                raise
-            except Exception as exc:
-                from apps.credentials.exceptions import McpOAuthUnauthorizedError
-
-                if isinstance(exc, McpOAuthUnauthorizedError):
-                    raise ToolError(
-                        "MCP OAuth authorization was rejected; reconnect required",
-                        tool=original_name,
-                    ) from None
-                raise ToolError(
-                    f"MCP tool '{original_name}' failed", tool=original_name
-                ) from exc
+                result = await self._run_call(session, call)
             finally:
-                if owns_input and self.desktop_lease is not None:
+                if call.owns_input and self.desktop_lease is not None:
                     await cleanup_rpc(
-                        self._accessor.desktop_action(
+                        self._workspace().desktop_action(
                             "input_release", self.desktop_lease.claim()
                         )
                     )
-            try:
-                return normalize_call_result(result)
-            except ToolError:
-                raise
-            except Exception as exc:  # pragma: no cover -- defensive
-                raise ToolError("MCP result invalid", tool=original_name) from exc
+            return normalize_call_result(result)
+
+    async def _run_call(
+        self, session: ClientSession, call: _ToolCall
+    ) -> types.CallToolResult:
+        """Run *call*, mapping every failure but an abort to a tool error."""
+        try:
+            return await self._call_under_deadline(session, call)
+        except ToolError:
+            raise
+        except DesktopBusyError as exc:
+            raise ToolError(str(exc), tool=call.name) from exc
+        except (asyncio.CancelledError, anyio.get_cancelled_exc_class()):
+            await cleanup_rpc(self.notify_turn_ended("Interrupt"))
+            raise
+        except McpOAuthUnauthorizedError:
+            raise ToolError(
+                "MCP OAuth authorization was rejected; reconnect required",
+                tool=call.name,
+            ) from None
+        except Exception as exc:
+            raise ToolError(f"MCP tool '{call.name}' failed", tool=call.name) from exc
+
+    async def _call_under_deadline(
+        self, session: ClientSession, call: _ToolCall
+    ) -> types.CallToolResult:
+        """Run *call* within its budget under the desktop operation."""
+        try:
+            with anyio.fail_after(call.timeout):
+                async with self._desktop_operation(call.name):
+                    if self.agent_desktop is None:
+                        call.owns_input = await self._prepare_desktop(call.name)
+                    return await session.call_tool(
+                        call.name,
+                        dict(call.arguments),
+                        read_timeout_seconds=timedelta(seconds=call.timeout),
+                        meta=self._request_meta(),
+                    )
+        except TimeoutError as exc:
+            await cleanup_rpc(self.notify_turn_ended("Interrupt"))
+            raise ToolError(
+                f"MCP tool '{call.name}' timed out after {call.timeout}s",
+                tool=call.name,
+            ) from exc
 
     async def finish(self) -> None:
         """Fence execution and finalize recording before the final chat message."""
@@ -578,21 +687,24 @@ class McpServerConnection(McpTransports):
         self._finished = True
         with anyio.CancelScope(shield=True):
             await self.notify_turn_ended()
-            if self._recording_path and self.desktop_lease is not None:
-                try:
-                    result = await cleanup_rpc(
-                        self._accessor.desktop_action(
-                            "record_stop",
-                            {
-                                "run_id": self.desktop_lease.owner_id,
-                                **self.desktop_lease.owner,
-                            },
-                        )
+            lease = self.desktop_lease
+            if not self._recording_path or lease is None:
+                return
+            try:
+                result = await cleanup_rpc(
+                    self._workspace().desktop_action(
+                        "record_stop", {"run_id": lease.owner_id, **lease.owner}
                     )
-                    if result and result.get("ok"):
-                        self.recording_path = self._recording_path
-                except Exception:
-                    log.warning("mcp_recording_close_failed", server=self.desc)
+                )
+            except (*ACCESSOR_FAILURES, ToolError) as exc:
+                log.warning(
+                    "mcp_recording_close_failed",
+                    server=self.desc,
+                    error=type(exc).__name__,
+                )
+                return
+            if result.get("ok"):
+                self.recording_path = self._recording_path
 
     async def aclose(self) -> None:
         """Close the session + transport (idempotent, never raises)."""
@@ -608,15 +720,20 @@ class McpServerConnection(McpTransports):
             return
         try:
             await stack.aclose()
-        except Exception:  # pragma: no cover -- best effort
-            log.warning("mcp_server_close_failed", server=self.desc)
+        except Exception:
+            # Teardown boundary: SDK sessions and transports close with any
+            # error (task groups wrap them); closing must go on.
+            log.warning("mcp_server_close_failed", server=self.desc, exc_info=True)
         finally:
             await self._close_desktop_lease()
 
     async def _close_desktop_lease(self) -> None:
         """Best-effort authoritative RPC closure without masking owner errors."""
-        if self.desktop_lease is not None and self.agent_desktop is None:
-            try:
-                await self.desktop_lease.aclose()
-            except Exception:
-                log.warning("mcp_desktop_release_failed", server=self.desc)
+        if self.desktop_lease is None or self.agent_desktop is not None:
+            return
+        try:
+            await self.desktop_lease.aclose()
+        except ACCESSOR_FAILURES as exc:
+            log.warning(
+                "mcp_desktop_release_failed", server=self.desc, error=type(exc).__name__
+            )
