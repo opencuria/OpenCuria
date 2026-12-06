@@ -23,7 +23,8 @@ jest.mock("@expo/ui/community/segmented-control", () => ({
     mockSegmentChange = (index) => {
       props.onChange({ nativeEvent: { selectedSegmentIndex: index } });
     };
-    const { Text: NativeText } = require("react-native");
+    const { Text: NativeText } =
+      jest.requireActual<typeof import("react-native")>("react-native");
     return (
       <NativeText testID="sections">{`${props.values.join("|")}@${String(props.selectedIndex)}`}</NativeText>
     );
@@ -81,17 +82,17 @@ beforeEach(() => {
 
 it("opens on Git with the sections trailing and mounts others on first use", () => {
   renderSheet();
-  expect(screen.getByTestId("sections").props.children).toBe(
+  expect(screen.getByTestId("sections")).toHaveTextContent(
     "Git|Desktop|Terminal|Files@0",
   );
-  expect(screen.getByTestId("panel-git").props.children).toBe(
+  expect(screen.getByTestId("panel-git")).toHaveTextContent(
     "git:active:demo-app",
   );
   expect(screen.queryByTestId("panel-desktop")).toBeNull();
   expect(screen.queryByTestId("panel-terminal")).toBeNull();
 
   React.act(() => mockSegmentChange?.(2));
-  expect(screen.getByTestId("panel-terminal").props.children).toBe(
+  expect(screen.getByTestId("panel-terminal")).toHaveTextContent(
     "terminal:active:demo-app",
   );
   // The desktop between Git and Terminal starts only once it is shown.
@@ -100,9 +101,8 @@ it("opens on Git with the sections trailing and mounts others on first use", () 
   // Git stays mounted (and keeps its state), hidden from assistive technology.
   expect(screen.queryByTestId("panel-git")).toBeNull();
   expect(
-    screen.getByTestId("panel-git", { includeHiddenElements: true }).props
-      .children,
-  ).toBe("git:hidden:demo-app");
+    screen.getByTestId("panel-git", { includeHiddenElements: true }),
+  ).toHaveTextContent("git:hidden:demo-app");
   expect(mockMounts).toEqual(["git", "terminal"]);
 });
 
@@ -113,7 +113,7 @@ it("hides its header while a panel is full screen, without remounting it", () =>
 
   React.act(() => mockFullscreen.get("desktop")?.(true));
   expect(screen.queryByTestId("workspace-tools-header")).toBeNull();
-  expect(screen.getByTestId("panel-desktop").props.children).toBe(
+  expect(screen.getByTestId("panel-desktop")).toHaveTextContent(
     "desktop:active:demo-app",
   );
 

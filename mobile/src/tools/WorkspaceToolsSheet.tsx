@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { Modal, Platform, StyleSheet, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { StatusBar } from "expo-status-bar";
@@ -35,7 +35,131 @@ export interface WorkspaceToolsSheetProps {
   workspaceId: string;
   workspaceName: string;
   media: MediaCache | null;
-  onInsertIntoChat?: (text: string) => void;
+  onInsertIntoChat?: ((text: string) => void) | undefined;
+}
+
+/**
+ * The section on screen and the sections mounted so far; every presentation
+ * starts on Git again.
+ */
+function useToolSections(visible: boolean) {
+  const [tool, setTool] = useState<WorkspaceToolId>("git");
+  const [mounted, setMounted] = useState<ReadonlySet<WorkspaceToolId>>(
+    () => new Set(["git"]),
+  );
+  // Set by the visible panel, e.g. the desktop on a phone turned sideways.
+  const [fullscreen, setFullscreen] = useState(false);
+  const [shown, setShown] = useState(visible);
+  if (shown !== visible) {
+    setShown(visible);
+    if (!visible) {
+      setTool("git");
+      setMounted(new Set(["git"]));
+      setFullscreen(false);
+    }
+  }
+  const choose = (next: WorkspaceToolId) => {
+    setTool(next);
+    setMounted((current) =>
+      current.has(next) ? current : new Set([...current, next]),
+    );
+  };
+  return { tool, choose, mounted, fullscreen, setFullscreen };
+}
+
+/** Close leading, the sections trailing. */
+function ToolsHeader({
+  tool,
+  choose,
+  onClose,
+}: {
+  tool: WorkspaceToolId;
+  choose: (tool: WorkspaceToolId) => void;
+  onClose: () => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  return (
+    <View
+      testID="workspace-tools-header"
+      style={[
+        styles.header,
+        { paddingTop: insets.top + (Platform.OS === "ios" ? 4 : 6) },
+      ]}
+    >
+      <IconButton
+        label="Close"
+        symbol="xmark"
+        icon={<X size={22} color={theme.text} />}
+        tone="floating"
+        onPress={onClose}
+        testID="workspace-tools-close"
+      />
+      {Platform.OS === "android" ? (
+        // Material's SegmentedButton reserves a checkmark per segment, so
+        // four labels wrap on phones; the app's Compose row does not.
+        <View style={styles.segments}>
+          <NativeSegmentedPicker
+            label="Workspace tools"
+            value={tool}
+            options={TOOLS.map((item) => ({
+              value: item.id,
+              label: item.label,
+            }))}
+            onChange={(value) => {
+              const next = TOOLS.find((item) => item.id === value);
+              if (next) choose(next.id);
+            }}
+            testID="workspace-tools-sections"
+          />
+        </View>
+      ) : (
+        <SegmentedControl
+          values={TOOLS.map((item) => item.label)}
+          selectedIndex={TOOLS.findIndex((item) => item.id === tool)}
+          appearance={theme.scheme}
+          onChange={({ nativeEvent }) => {
+            const next = TOOLS[nativeEvent.selectedSegmentIndex]?.id;
+            if (next) choose(next);
+          }}
+          style={styles.segments}
+          testID="workspace-tools-sections"
+        />
+      )}
+    </View>
+  );
+}
+
+/** Mounted sections stacked; only the one on screen takes touches. */
+function ToolPanels({
+  tool,
+  mounted,
+  panel,
+}: {
+  tool: WorkspaceToolId;
+  mounted: ReadonlySet<WorkspaceToolId>;
+  panel: Omit<WorkspaceToolProps, "active">;
+}): React.JSX.Element {
+  return (
+    <View style={styles.content}>
+      {TOOLS.filter((item) => mounted.has(item.id)).map((item) => {
+        const Panel = TOOL_PANELS[item.id];
+        const active = tool === item.id;
+        return (
+          <View
+            key={item.id}
+            testID={`workspace-tools-${item.id}`}
+            pointerEvents={active ? "auto" : "none"}
+            accessibilityElementsHidden={!active}
+            importantForAccessibility={active ? "auto" : "no-hide-descendants"}
+            style={[StyleSheet.absoluteFill, active ? null : styles.hidden]}
+          >
+            <Panel {...panel} active={active} />
+          </View>
+        );
+      })}
+    </View>
+  );
 }
 
 /**
@@ -55,30 +179,8 @@ export function WorkspaceToolsSheet({
 }: WorkspaceToolsSheetProps): React.JSX.Element | null {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const [tool, setTool] = useState<WorkspaceToolId>("git");
-  const [mounted, setMounted] = useState<Set<WorkspaceToolId>>(
-    () => new Set(["git"]),
-  );
-  // Set by the visible panel, e.g. the desktop on a phone turned sideways.
-  const [fullscreen, setFullscreen] = useState(false);
-  useEffect(() => {
-    if (visible) return;
-    // Every presentation starts on Git again.
-    setTool("git");
-    setMounted(new Set(["git"]));
-    setFullscreen(false);
-  }, [visible]);
-  useEffect(() => {
-    setMounted((current) =>
-      current.has(tool) ? current : new Set([...current, tool]),
-    );
-  }, [tool]);
-
+  const sections = useToolSections(visible);
   if (!visible) return null;
-  const select = (index: number) => {
-    const next = TOOLS[index]?.id;
-    if (next) setTool(next);
-  };
   return (
     <Modal
       visible
@@ -93,7 +195,7 @@ export function WorkspaceToolsSheet({
       {/* Android keeps its bar: keyboard-controller's status bar module hides
           only the activity window's, not this modal's (content stays below). */}
       <StatusBar
-        hidden={fullscreen}
+        hidden={sections.fullscreen}
         style={theme.scheme === "dark" ? "light" : "dark"}
         animated
       />
@@ -105,85 +207,26 @@ export function WorkspaceToolsSheet({
         style={[styles.root, { backgroundColor: theme.background }]}
       >
         {/* A full-screen panel keeps its place (no remount, e.g. desktop). */}
-        {fullscreen ? null : (
-          <View
-            testID="workspace-tools-header"
-            style={[
-              styles.header,
-              { paddingTop: insets.top + (Platform.OS === "ios" ? 4 : 6) },
-            ]}
-          >
-            <IconButton
-              label="Close"
-              symbol="xmark"
-              icon={<X size={22} color={theme.text} />}
-              tone="floating"
-              onPress={onClose}
-              testID="workspace-tools-close"
-            />
-            {Platform.OS === "android" ? (
-              // Material's SegmentedButton reserves a checkmark per segment, so
-              // four labels wrap on phones; the app's Compose row does not.
-              <View style={styles.segments}>
-                <NativeSegmentedPicker
-                  label="Workspace tools"
-                  value={tool}
-                  options={TOOLS.map((item) => ({
-                    value: item.id,
-                    label: item.label,
-                  }))}
-                  onChange={(value) => {
-                    setTool(value as WorkspaceToolId);
-                  }}
-                  testID="workspace-tools-sections"
-                />
-              </View>
-            ) : (
-              <SegmentedControl
-                values={TOOLS.map((item) => item.label)}
-                selectedIndex={TOOLS.findIndex((item) => item.id === tool)}
-                appearance={theme.scheme}
-                onChange={({ nativeEvent }) => {
-                  select(nativeEvent.selectedSegmentIndex);
-                }}
-                style={styles.segments}
-                testID="workspace-tools-sections"
-              />
-            )}
-          </View>
+        {sections.fullscreen ? null : (
+          <ToolsHeader
+            tool={sections.tool}
+            choose={sections.choose}
+            onClose={onClose}
+          />
         )}
-        <View style={styles.content}>
-          {TOOLS.filter((item) => mounted.has(item.id)).map((item) => {
-            const Panel = TOOL_PANELS[item.id];
-            const props: WorkspaceToolProps = {
-              client,
-              workspaceId,
-              workspaceName,
-              active: tool === item.id,
-              media,
-              bottomInset: insets.bottom,
-              onInsertIntoChat,
-              onFullscreenChange: setFullscreen,
-            };
-            return (
-              <View
-                key={item.id}
-                testID={`workspace-tools-${item.id}`}
-                pointerEvents={tool === item.id ? "auto" : "none"}
-                accessibilityElementsHidden={tool !== item.id}
-                importantForAccessibility={
-                  tool === item.id ? "auto" : "no-hide-descendants"
-                }
-                style={[
-                  StyleSheet.absoluteFill,
-                  tool === item.id ? null : styles.hidden,
-                ]}
-              >
-                <Panel {...props} />
-              </View>
-            );
-          })}
-        </View>
+        <ToolPanels
+          tool={sections.tool}
+          mounted={sections.mounted}
+          panel={{
+            client,
+            workspaceId,
+            workspaceName,
+            media,
+            bottomInset: insets.bottom,
+            onInsertIntoChat,
+            onFullscreenChange: sections.setFullscreen,
+          }}
+        />
         {/* The tools cover the composer: a running recording shows here. */}
         <RecordingOverlay />
         <ToastHost />
