@@ -14,7 +14,11 @@ from apps.harness.permissions.models import PermissionRequest
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.repositories.interactions import QuestionRequestRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
-from apps.harness.sessions.conversations import ConversationService
+from apps.harness.sessions.conversations import (
+    NO_ATTENTION,
+    ConversationService,
+    SessionAttention,
+)
 from apps.runners.models.workspaces import Workspace
 
 pytestmark = pytest.mark.django_db
@@ -101,7 +105,7 @@ def test_attention_reads_only_gate_ids_and_keeps_descendant_flags(
     with CaptureQueriesContext(connection) as queries:
         flags = service.attention_for_sessions([root, child])
     assert flags == {
-        session.id: {"needs_attention": True, "attention_kind": "both"}
+        session.id: SessionAttention(needs_attention=True, attention_kind="both")
         for session in [root, child]
     }
     assert len(queries) == 3  # One ancestry read and two ID projections.
@@ -111,14 +115,10 @@ def test_attention_reads_only_gate_ids_and_keeps_descendant_flags(
         assert "pattern" not in query["sql"]
 
     QuestionRequest.objects.filter(pk=question.pk).update(status="answered")
-    assert service.attention_for_sessions([root])[root.id] == {
-        "needs_attention": True,
-        "attention_kind": "permission",
-    }
+    assert service.attention_for_sessions([root])[root.id] == SessionAttention(
+        needs_attention=True, attention_kind="permission"
+    )
     PermissionRequestRepository.mark_resolved(
         permission, approved=False, remember="once"
     )
-    assert service.attention_for_sessions([root])[root.id] == {
-        "needs_attention": False,
-        "attention_kind": "",
-    }
+    assert service.attention_for_sessions([root])[root.id] == NO_ATTENTION

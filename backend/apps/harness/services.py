@@ -176,8 +176,10 @@ class HarnessService:
         self.run_registry = RunRegistry()
         self.background = BackgroundTaskSupervisor()
         self.process_cleanup = seams.get("process_cleanup")
-        self._engine_registry = seams.get("engine_registry")
-        self._engine_connections = seams.get("engine_connections")
+        engine_registry = seams.get("engine_registry")
+        engine_connections = seams.get("engine_connections")
+        self._engine_registry = engine_registry
+        self._engine_connections = engine_connections
         self._run_service = seams.get("run_service")
         self._provider_turns: ProviderTurnService | None = None
         self.provider_turn_roots: dict[str, dict[str, Any]] = {}

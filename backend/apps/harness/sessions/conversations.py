@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
 from typing import Any, Literal, TypedDict, Unpack
@@ -46,14 +47,22 @@ log = structlog.get_logger(__name__)
 AttentionKind = Literal["permission", "question", "both", ""]
 
 
-class SessionAttention(TypedDict):
+@dataclass(frozen=True)
+class SessionAttention:
     """Whether a session (or a descendant) waits on a pending gate."""
 
     needs_attention: bool
     attention_kind: AttentionKind
 
+    def as_row(self) -> dict[str, bool | str]:
+        """Return the flags as conversation-feed row fields."""
+        return {
+            "needs_attention": self.needs_attention,
+            "attention_kind": self.attention_kind,
+        }
 
-NO_ATTENTION: SessionAttention = {"needs_attention": False, "attention_kind": ""}
+
+NO_ATTENTION = SessionAttention(needs_attention=False, attention_kind="")
 
 
 def _attention(*, has_permission: bool, has_question: bool) -> SessionAttention:
@@ -64,7 +73,7 @@ def _attention(*, has_permission: bool, has_question: bool) -> SessionAttention:
         kind = "permission"
     elif has_question:
         kind = "question"
-    return {"needs_attention": bool(kind), "attention_kind": kind}
+    return SessionAttention(needs_attention=bool(kind), attention_kind=kind)
 
 
 class ConversationSeams(TypedDict, total=False):
@@ -267,7 +276,7 @@ class ConversationService:
                 "reasoning_effort": session.reasoning_effort or "",
                 "unread": unread_map.get(session.id, False),
                 "manual_unread": session.manual_unread_at is not None,
-                **attention_map.get(session.id, NO_ATTENTION),
+                **attention_map.get(session.id, NO_ATTENTION).as_row(),
                 "updated_at": session.updated_at.isoformat(),
                 "last_message_at": (
                     session.last_message_at or session.created_at

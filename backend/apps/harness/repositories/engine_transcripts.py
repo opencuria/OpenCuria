@@ -112,9 +112,9 @@ def _message_updates(shell: AssistantShell, moment: datetime) -> dict[str, objec
         "error": shell.get("error", ""),
         "completed_at": moment,
     }
-    content = shell.get("assistant_content")
-    if content is not None:
-        updates["content"] = content
+    assistant_content = shell.get("assistant_content")
+    if assistant_content is not None:
+        updates["content"] = assistant_content
     engine_meta = shell.get("engine_meta")
     if engine_meta is not None:
         updates["engine_meta"] = dict(engine_meta)
@@ -147,20 +147,19 @@ def _session_updates(
         "last_message_at": moment,
         "updated_at": moment,
     }
-    usage = outcome.get("session_usage")
-    if usage is not None:
+    session_usage = outcome.get("session_usage")
+    if session_usage is not None:
         tokens = dict(session.tokens or {})
         for name in ("prompt", "completion", "total"):
-            tokens[name] = int(tokens.get(name, 0)) + int(usage.get(name, 0))
+            tokens[name] = int(tokens.get(name, 0)) + int(session_usage.get(name, 0))
         updates["tokens"] = tokens
-        updates["cost"] = float(session.cost or 0.0) + float(
-            outcome.get("session_cost") or 0.0
-        )
-    state_updates = outcome.get("engine_state_updates")
-    if state_updates:
+        session_cost = outcome.get("session_cost") or 0.0
+        updates["cost"] = float(session.cost or 0.0) + float(session_cost)
+    engine_state_updates = outcome.get("engine_state_updates")
+    if engine_state_updates:
         updates["engine_state"] = {
             **dict(session.engine_state or {}),
-            **state_updates,
+            **engine_state_updates,
         }
     return updates
 

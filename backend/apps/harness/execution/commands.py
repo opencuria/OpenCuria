@@ -122,7 +122,8 @@ class HarnessCommandClient:
             state = await sync_to_async(self.repository.get)(row.id)
             if state.state == HarnessCommand.State.COMPLETED:
                 result = self.repository.decode_result(state)
-                if result["ok"] is True:
+                ok = result["ok"] is True
+                if ok:
                     return result["value"]
                 _raise_error(result["error"])
             if loop.time() >= liveness_due:
@@ -206,9 +207,11 @@ class HarnessCommandDispatcher:
         return await sync_to_async(self.service.conversations.get_session)(session_id)
 
     @staticmethod
-    def _require_settings(session: HarnessSession, expected: JsonObject | None) -> None:
-        if expected is not None:
-            RunSettingsSnapshot.from_payload(expected).require_current(session)
+    def _require_settings(
+        session: HarnessSession, expected_settings: JsonObject | None
+    ) -> None:
+        if expected_settings is not None:
+            RunSettingsSnapshot.from_payload(expected_settings).require_current(session)
 
     async def _start(self, payload: JsonObject) -> JsonValue:
         command = _validated(_START, "start", payload)

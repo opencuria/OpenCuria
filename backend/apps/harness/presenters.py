@@ -109,8 +109,8 @@ def session_to_out(
         skill_ids=[str(skill_id) for skill_id in (session.skill_ids or [])],
         unread=unread,
         manual_unread=manual_unread,
-        needs_attention=gate["needs_attention"],
-        attention_kind=gate["attention_kind"],
+        needs_attention=gate.needs_attention,
+        attention_kind=gate.attention_kind,
         created_at=session.created_at,
         updated_at=session.updated_at,
     )
