@@ -10,6 +10,7 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from apps.accounts.models import User
+from apps.accounts.tests.factories import create_user
 from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
 from apps.credentials.services.credentials import CredentialSvc
 from apps.organizations.models import Membership, MembershipRole
@@ -152,7 +153,9 @@ async def test_member_creates_a_personal_plugin_enabled_in_the_workspace(world):
     assert created["workspace"]["current_workspace"] is True
     assert created["workspace"]["note"]
 
-    def stored() -> tuple:
+    def stored() -> tuple[
+        int | None, uuid.UUID | None, list[uuid.UUID], str, list[str]
+    ]:
         plugin = Plugin.objects.get(id=created["plugin_id"])
         mcp = plugin.mcp_servers.get()
         return (
@@ -199,6 +202,7 @@ async def test_member_creates_a_personal_plugin_enabled_in_the_workspace(world):
             .credential_requirements.select_related("credential")
             .get()
         )
+        assert requirement.credential is not None
         return (
             requirement.credential.name,
             decrypt_value(requirement.credential.encrypted_value),
@@ -252,7 +256,7 @@ async def test_personal_plugins_are_private_to_their_owner(world):
     )
 
     def make_member(role: str) -> User:
-        user = User.objects.create_user(email=f"{role}-{uuid.uuid4().hex[:8]}@x.com")
+        user = create_user(f"{role}-{uuid.uuid4().hex[:8]}@x.com")
         Membership.objects.create(user=user, organization=world.org, role=role)
         return user
 
@@ -423,6 +427,7 @@ async def test_workspace_create_attaches_credentials_by_name(world, monkeypatch)
     )
     assert attached == [credential.id]
     assert "create-secret" not in json.dumps(created, default=str)
+    assert emit.await_args is not None
     payload = next(arg for arg in emit.await_args.args if isinstance(arg, dict))
     assert payload["env_vars"] == {"ACME_TOKEN": "create-secret"}
 

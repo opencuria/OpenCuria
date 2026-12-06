@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from apps.accounts.tests.factories import create_user
 from apps.mobile_apps.services import published_apps as services
 from apps.mobile_apps.services.export import ExportError
 from apps.mobile_apps.tests.conftest import FakeReader, build_files
@@ -82,7 +83,6 @@ async def test_offline_runner_is_reported(world, monkeypatch):
 async def test_apps_are_private_to_their_owner(world, monkeypatch):
     from asgiref.sync import sync_to_async
 
-    from apps.accounts.models import User
     from apps.organizations.models import Membership, MembershipRole
 
     files, package = build_files()
@@ -90,7 +90,7 @@ async def test_apps_are_private_to_their_owner(world, monkeypatch):
     await ok(world.ctx(), "app_publish", project_path="/workspace/todo")
 
     def stranger():
-        user = User.objects.create_user(email="stranger-apps@example.com")
+        user = create_user("stranger-apps@example.com")
         Membership.objects.create(
             user=user, organization=world.org, role=MembershipRole.MEMBER
         )

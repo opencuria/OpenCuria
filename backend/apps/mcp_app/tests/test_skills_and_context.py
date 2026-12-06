@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 import pytest
 from asgiref.sync import sync_to_async
 
 from apps.accounts.models import User
+from apps.accounts.tests.factories import create_user
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.services import HarnessService
 from apps.mcp_app import resolve
@@ -20,9 +22,9 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.fixture
-def runs(monkeypatch) -> list:
-    """Record started runs instead of executing an agent."""
-    started: list = []
+def runs(monkeypatch) -> list[list[str] | None]:
+    """Record started runs' skills instead of executing an agent."""
+    started: list[list[str] | None] = []
 
     async def start_run(self, target, prompt, **kwargs):
         started.append(kwargs["skill_ids"])
@@ -31,7 +33,7 @@ def runs(monkeypatch) -> list:
     return started
 
 
-async def _personal_plugin(ctx, name: str, *skills: str) -> dict:
+async def _personal_plugin(ctx, name: str, *skills: str) -> dict[str, Any]:
     return await ok(
         ctx,
         "plugin_create",
@@ -42,7 +44,7 @@ async def _personal_plugin(ctx, name: str, *skills: str) -> dict:
 
 
 def _make_member() -> User:
-    return User.objects.create_user(email=f"s-{uuid.uuid4().hex[:8]}@x.com")
+    return create_user(f"s-{uuid.uuid4().hex[:8]}@x.com")
 
 
 async def test_chat_skills_resolve_personal_plugin_skills_by_name_or_slug(world, runs):

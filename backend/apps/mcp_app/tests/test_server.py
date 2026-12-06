@@ -5,22 +5,25 @@ from __future__ import annotations
 import json
 import uuid
 
+from apps.accounts.models import User
 from apps.mcp_app.context import ToolContext
 from apps.mcp_app.errors import ToolError
 from apps.mcp_app.registry import ToolSpec
 from apps.mcp_app.schema import obj, string
 from apps.mcp_app.server import call_tool
-from common.exceptions import ConflictError, NotFoundError
+from apps.plugins.schemas import PluginGap
+from apps.plugins.services.workspace_selection import PluginSelectionError
+from common.exceptions import NotFoundError
 
+from .conftest import text_of
 
-class _User:
-    id = 7
-    email = "user@example.com"
+#: The caller (never saved: the dispatcher only reads its id).
+_USER = User(id=7, email="user@example.com")
 
 
 def _ctx() -> ToolContext:
     return ToolContext(
-        user=_User(),
+        user=_USER,
         organization_id=uuid.uuid4(),
         organization_name="Acme",
         role="member",
@@ -56,8 +59,8 @@ async def test_successful_call_returns_json_text_and_structured_content():
         "name": "Ä",
         "id": "00000000-0000-0000-0000-000000000001",
     }
-    assert json.loads(result.content[0].text) == result.structuredContent
-    assert "Ä" in result.content[0].text  # no ASCII escaping
+    assert json.loads(text_of(result)) == result.structuredContent
+    assert "Ä" in text_of(result)  # no ASCII escaping
 
 
 async def test_unknown_tool_and_bad_arguments_are_tool_errors():
@@ -73,11 +76,11 @@ async def test_unknown_tool_and_bad_arguments_are_tool_errors():
     missing = await call_tool(_ctx(), "skill_probe", {}, tools=tools)
 
     assert unknown.isError
-    assert "Unknown tool" in unknown.content[0].text
+    assert "Unknown tool" in text_of(unknown)
     assert invalid.isError
-    assert "'nmae'" in invalid.content[0].text
+    assert "'nmae'" in text_of(invalid)
     assert missing.isError
-    assert "'name' is a required property" in missing.content[0].text
+    assert "'name' is a required property" in text_of(missing)
 
 
 async def test_service_errors_become_actionable_messages():
@@ -88,9 +91,15 @@ async def test_service_errors_become_actionable_messages():
         raise NotFoundError("Skill", "abc")
 
     async def conflict(ctx, args):
-        exc = ConflictError("Plugin selection is incomplete")
-        exc.gaps = [{"service_name": "GitHub token", "plugin_name": "GitHub"}]
-        raise exc
+        gap = PluginGap(
+            plugin_id=str(uuid.uuid4()),
+            plugin_name="GitHub",
+            key="github_token",
+            service_id=str(uuid.uuid4()),
+            service_name="GitHub token",
+            credential_type="env",
+        )
+        raise PluginSelectionError("Plugin selection is incomplete", gaps=[gap])
 
     ctx = _ctx()
     texts = []
@@ -99,7 +108,7 @@ async def test_service_errors_become_actionable_messages():
             ctx, "skill_probe", {"name": "x"}, tools=[_spec(handler)]
         )
         assert result.isError
-        texts.append(result.content[0].text)
+        texts.append(text_of(result))
 
     assert texts[0] == "Error: Call skill_list first."
     assert "Skill 'abc' not found" in texts[1]
@@ -119,5 +128,5 @@ async def test_unexpected_errors_do_not_leak_details():
     )
 
     assert result.isError
-    assert "hunter2" not in result.content[0].text
-    assert "failed unexpectedly" in result.content[0].text
+    assert "hunter2" not in text_of(result)
+    assert "failed unexpectedly" in text_of(result)

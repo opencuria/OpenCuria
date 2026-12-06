@@ -8,7 +8,7 @@ import pytest
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
-from apps.accounts.models import User
+from apps.accounts.tests.factories import create_user
 from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.permissions.repositories import PermissionRequestRepository
@@ -187,16 +187,15 @@ async def test_chat_read_keeps_mixed_child_gates_ordered_and_scoped(world):
         tool="bash",
         pattern="pwd",
     )
-    questions = []
-    for session in [child, sibling]:
-        questions.append(
-            await sync_to_async(QuestionRequest.objects.create)(
-                organization_id=world.org.id,
-                workspace_id=world.workspace.id,
-                session_id=session.id,
-                questions=[{"question": "Continue?"}],
-            )
+    questions = [
+        await sync_to_async(QuestionRequest.objects.create)(
+            organization_id=world.org.id,
+            workspace_id=world.workspace.id,
+            session_id=session.id,
+            questions=[{"question": "Continue?"}],
         )
+        for session in [child, sibling]
+    ]
 
     page = await ok(world.ctx(), "chat_read", chat_id=str(root.id))
     gates = page["waiting_for_input"]
@@ -368,7 +367,7 @@ async def test_chats_of_other_users_are_not_found(world):
     session = await sync_to_async(_chat)(world)
 
     def make_stranger():
-        stranger = User.objects.create_user(email=f"s-{uuid.uuid4().hex[:8]}@x.com")
+        stranger = create_user(f"s-{uuid.uuid4().hex[:8]}@x.com")
         Membership.objects.create(
             user=stranger, organization=world.org, role=MembershipRole.MEMBER
         )
@@ -394,9 +393,7 @@ async def test_external_chat_actions_preserve_owner_denial_contract(
         owner = (
             None
             if missing_owner
-            else User.objects.create_user(
-                email=f"other-chat-owner-{uuid.uuid4()}@example.com"
-            )
+            else create_user(f"other-chat-owner-{uuid.uuid4()}@example.com")
         )
         return HarnessSession.objects.create(
             workspace=world.workspace,

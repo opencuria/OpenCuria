@@ -209,7 +209,7 @@ async def test_high_impact_calls_name_what_the_user_approves(world):
     foreign_chat = await sync_to_async(_session)(world, workspace=other)
     own_chat = await sync_to_async(_session)(world)
 
-    async def reason(context: ToolContext, tool: str, **arguments: Any):
+    async def reason(context: ToolContext, tool: str, **arguments: Any) -> str | None:
         return await approval_reason(context, tool, arguments)
 
     assert await reason(
@@ -235,9 +235,9 @@ async def test_high_impact_calls_name_what_the_user_approves(world):
         "start an agent in workspace 'payments'"
     )
     assert await reason(ctx, "chat_send", chat_id=str(own_chat.id), prompt="x") is None
-    assert "workspace 'payments'" in await reason(
-        ctx, "chat_send", chat_id=str(foreign_chat.id), prompt="x"
-    )
+    foreign = await reason(ctx, "chat_send", chat_id=str(foreign_chat.id), prompt="x")
+    assert foreign is not None
+    assert "workspace 'payments'" in foreign
     assert await reason(ctx, "plugin_create", name="Tools") == "create plugin 'Tools'"
     assert await reason(ctx, "plugin_update", plugin="Tools") == "change plugin 'Tools'"
     assert await reason(
@@ -353,6 +353,7 @@ async def test_plugin_secrets_never_overwrite_an_existing_credential(world):
             .get()
             .credential
         )
+        assert linked is not None
         assert Credential.objects.filter(id=shared.id).exists()
         return (
             decrypt_value(shared.encrypted_value),

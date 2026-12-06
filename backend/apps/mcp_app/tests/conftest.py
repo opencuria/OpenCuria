@@ -5,13 +5,16 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
 import pytest
 from asgiref.sync import sync_to_async
+from mcp.types import CallToolResult, TextContent
 
 from apps.accounts.models import User
+from apps.accounts.tests.factories import create_user
 from apps.mcp_app.context import ToolContext
 from apps.mcp_app.server import call_tool
 from apps.organizations.models import Membership, MembershipRole, Organization
@@ -50,7 +53,7 @@ def _build_world() -> World:
     org = Organization.objects.create(
         name="MCP Org", slug=f"mcp-org-{uuid.uuid4().hex[:10]}"
     )
-    user = User.objects.create_user(email=f"mcp-{uuid.uuid4().hex[:8]}@example.com")
+    user = create_user(f"mcp-{uuid.uuid4().hex[:8]}@example.com")
     Membership.objects.create(user=user, organization=org, role=MembershipRole.MEMBER)
     runner = Runner.objects.create(
         organization=org,
@@ -70,7 +73,7 @@ def _build_world() -> World:
 
 
 @pytest.fixture
-async def world(transactional_db, monkeypatch) -> World:
+async def world(transactional_db, monkeypatch) -> AsyncIterator[World]:
     """Organization member with one online runner and one running workspace."""
     from apps.harness.execution import service as process_service
     from apps.harness.services import HarnessService
@@ -102,7 +105,14 @@ async def codex_account(world: World):
     )
 
 
-async def call(ctx: ToolContext, tool: str, /, **arguments: Any):
+def text_of(result: CallToolResult) -> str:
+    """Return the text of a tool result (the dispatcher sends one text item)."""
+    (content,) = result.content
+    assert isinstance(content, TextContent), content
+    return content.text
+
+
+async def call(ctx: ToolContext, tool: str, /, **arguments: Any) -> CallToolResult:
     """Run a tool through the real dispatcher (validation + error mapping)."""
     return await call_tool(ctx, tool, arguments)
 
@@ -110,13 +120,16 @@ async def call(ctx: ToolContext, tool: str, /, **arguments: Any):
 async def ok(ctx: ToolContext, tool: str, /, **arguments: Any) -> dict[str, Any]:
     """Call a tool and return its structured result, failing on tool errors."""
     result = await call(ctx, tool, **arguments)
-    assert not result.isError, result.content[0].text
-    assert json.loads(result.content[0].text) == result.structuredContent
+    text = text_of(result)
+    assert not result.isError, text
+    assert result.structuredContent is not None
+    assert json.loads(text) == result.structuredContent
     return result.structuredContent
 
 
 async def fails(ctx: ToolContext, tool: str, /, **arguments: Any) -> str:
     """Call a tool that must fail and return its error text."""
     result = await call(ctx, tool, **arguments)
-    assert result.isError, result.content[0].text
-    return result.content[0].text
+    text = text_of(result)
+    assert result.isError, text
+    return text
