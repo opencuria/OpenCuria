@@ -305,28 +305,30 @@ export function DesktopPanel({
             width: area.width - GAP * 2,
             height: Math.max(0, body - GAP * 2 - trackpadMin),
           });
+  const boxWidth = box.width;
+  const boxHeight = box.height;
   useEffect(() => {
     const { box: shown, zoom, panX, panY } = viewport;
+    const size = { width: boxWidth, height: boxHeight };
     runOnUI(() => {
       "worklet";
       // A resized screen (rotation, keyboard) keeps showing the same part of
       // a zoomed desktop.
       const previous = shown.value;
-      shown.value = box;
+      shown.value = size;
       if (previous.width <= 0 || previous.height <= 0) return;
       const pan = clampPan(
         {
-          x: (panX.value * box.width) / previous.width,
-          y: (panY.value * box.height) / previous.height,
+          x: (panX.value * size.width) / previous.width,
+          y: (panY.value * size.height) / previous.height,
         },
-        box,
+        size,
         zoom.value,
       );
       panX.value = pan.x;
       panY.value = pan.y;
     })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `box` is new per render; its size identifies it
-  }, [box.width, box.height, viewport]);
+  }, [boxWidth, boxHeight, viewport]);
 
   // --- Presentation ---
   const stopped = !snapshot.wanted && !snapshot.connecting;

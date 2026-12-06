@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-// @ts-expect-error -- plain Node script without type declarations
+import { isRecord } from "@opencuria/chat-core/records";
 import { packageDir, PRIVATE } from "../../scripts/sync-app-runtime.mjs";
 
 const MOBILE = fileURLToPath(new URL("../../", import.meta.url));
@@ -10,22 +10,60 @@ const RUNTIME = join(MOBILE, "modules/opencuria-app-runtime");
 const PUSH = join(MOBILE, "modules/opencuria-push");
 
 interface ExpoModuleConfig {
-  apple?: {
-    modules?: string[];
-    podspecPath?: string;
-    swiftModuleName?: string;
+  apple: {
+    modules: string[];
+    podspecPath: string | undefined;
+    swiftModuleName: string | undefined;
   };
-  android?: { modules?: string[] };
+  android: { modules: string[] };
 }
 
 const isPrivate = (name: string) =>
   PRIVATE.some((pattern) => pattern.test(name));
 
+function readJson(file: string): Record<string, unknown> {
+  const value: unknown = JSON.parse(readFileSync(file, "utf8"));
+  return isRecord(value) ? value : {};
+}
+
+function section(value: unknown): Record<string, unknown> {
+  return isRecord(value) ? value : {};
+}
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
+}
+
+function text(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+/** The module lists and Swift naming of an `expo-module.config.json`. */
+function moduleConfig(file: string): ExpoModuleConfig {
+  const config = readJson(file);
+  const apple = section(config["apple"]);
+  return {
+    apple: {
+      modules: strings(apple["modules"]),
+      podspecPath: text(apple["podspecPath"]),
+      swiftModuleName: text(apple["swiftModuleName"]),
+    },
+    android: { modules: strings(section(config["android"])["modules"]) },
+  };
+}
+
+/** The dependency names of a package.json. */
+function dependencies(file: string): string[] {
+  return Object.keys(section(readJson(file)["dependencies"]));
+}
+
 /** The first capture of `pattern` in a native source. */
 function capture(file: string, pattern: RegExp): string {
-  const match = readFileSync(file, "utf8").match(pattern);
-  expect(match?.[1], `${pattern} in ${file}`).toBeTruthy();
-  return match![1]!;
+  const found = readFileSync(file, "utf8").match(pattern)?.[1];
+  expect(found, `${pattern.source} in ${file}`).toBeTruthy();
+  return found ?? "";
 }
 
 /** String literals of the first `<start> … <end>` block in a native source. */
@@ -34,7 +72,7 @@ function literals(file: string, start: string, end: string): string[] {
   const from = source.indexOf(start);
   expect(from, `${start} in ${file}`).toBeGreaterThanOrEqual(0);
   const block = source.slice(from, source.indexOf(end, from + start.length));
-  return [...block.matchAll(/"([^"]+)"/g)].map((match) => match[1]!);
+  return [...block.matchAll(/"([^"]+)"/g)].map((match) => match[1] ?? "");
 }
 
 const ANDROID_PREFIXES = literals(
@@ -55,14 +93,12 @@ function hostOnlyPackages(): Map<string, string> {
   for (const name of readdirSync(join(MOBILE, "modules"))) {
     packages.set(name, join(MOBILE, "modules", name));
   }
-  const manifest = JSON.parse(
-    readFileSync(join(MOBILE, "package.json"), "utf8"),
-  );
-  for (const name of Object.keys(manifest.dependencies).filter(isPrivate)) {
+  for (const name of dependencies(join(MOBILE, "package.json")).filter(
+    isPrivate,
+  )) {
     const dir = packageDir(name);
     packages.set(name, dir);
-    const own = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
-    for (const dependency of Object.keys(own.dependencies ?? {}).filter(
+    for (const dependency of dependencies(join(dir, "package.json")).filter(
       isPrivate,
     )) {
       packages.set(dependency, packageDir(dependency));
@@ -72,16 +108,16 @@ function hostOnlyPackages(): Map<string, string> {
 }
 
 function swiftModule(dir: string, config: ExpoModuleConfig): string {
-  if (config.apple?.swiftModuleName) return config.apple.swiftModuleName;
+  if (config.apple.swiftModuleName) return config.apple.swiftModuleName;
   const podspec =
-    config.apple?.podspecPath ??
+    config.apple.podspecPath ??
     [dir, join(dir, "ios")]
       .flatMap((base) =>
         existsSync(base) ? readdirSync(base).map((f) => join(base, f)) : [],
       )
       .find((file) => file.endsWith(".podspec"));
   expect(podspec, `podspec of ${dir}`).toBeTruthy();
-  return basename(podspec!, ".podspec");
+  return basename(podspec ?? "", ".podspec");
 }
 
 describe("app runtime host modules", () => {
@@ -100,15 +136,15 @@ describe("app runtime host modules", () => {
     for (const [name, dir] of packages) {
       const file = join(dir, "expo-module.config.json");
       if (!existsSync(file)) continue;
-      const config = JSON.parse(readFileSync(file, "utf8")) as ExpoModuleConfig;
-      for (const module of config.android?.modules ?? []) {
+      const config = moduleConfig(file);
+      for (const module of config.android.modules) {
         expect(
           ANDROID_PREFIXES.some((prefix) => module.startsWith(prefix)),
           `${name}: ${module} (AppRuntimePackages.HOST_ONLY_PREFIXES)`,
         ).toBe(true);
         checked++;
       }
-      if (config.apple?.modules?.length) {
+      if (config.apple.modules.length) {
         const swift = swiftModule(dir, config);
         expect(
           swift.startsWith(IOS_SWIFT_PREFIX) ||
@@ -129,23 +165,20 @@ describe("push decryption keys", () => {
   // Keychain only under their own prefix, and files only in their own
   // directories (AppFileAccess); the key store keeps no files.
   it("hides the push module from apps on both platforms", () => {
-    const config = JSON.parse(
-      readFileSync(join(PUSH, "expo-module.config.json"), "utf8"),
-    ) as ExpoModuleConfig;
-    expect(config.android?.modules).toEqual([
+    const config = moduleConfig(join(PUSH, "expo-module.config.json"));
+    expect(config.android.modules).toEqual([
       "expo.modules.opencuriapush.OpenCuriaPushModule",
     ]);
-    for (const module of config.android!.modules!) {
+    for (const module of config.android.modules) {
       expect(ANDROID_PREFIXES.some((prefix) => module.startsWith(prefix))).toBe(
         true,
       );
     }
     expect(swiftModule(PUSH, config).startsWith(IOS_SWIFT_PREFIX)).toBe(true);
     const spec = join(MOBILE, "../backend/apps/mobile_apps/runtime.json");
-    const runtime = JSON.parse(readFileSync(spec, "utf8")) as {
-      packages: Record<string, string>;
-    };
-    expect(Object.keys(runtime.packages)).not.toContain("opencuria-push");
+    expect(Object.keys(section(readJson(spec)["packages"]))).not.toContain(
+      "opencuria-push",
+    );
   });
 
   it("keeps the key storage outside every app's namespace", () => {

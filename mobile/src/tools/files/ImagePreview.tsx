@@ -31,6 +31,7 @@ import {
 } from "../../components/PointerOverlay";
 import { useImageSize } from "../../components/useImageSize";
 import { useTheme } from "../../ui/theme";
+import { useLatest } from "../../ui/useLatest";
 import { usePointMode } from "../../voice/voiceRecording";
 
 /**
@@ -53,12 +54,13 @@ export function ImagePreview({
   const pointMode = usePointMode();
   // The file's own pixels, not the size the image view decoded it at.
   const natural = useImageSize(uri);
-  const sizeRef = useRef(onSize);
-  sizeRef.current = onSize;
+  const reportSize = useLatest(onSize);
+  const naturalWidth = natural?.width;
+  const naturalHeight = natural?.height;
   useEffect(() => {
-    if (natural) sizeRef.current?.(natural);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `natural` is new per render; its numbers identify it
-  }, [natural?.width, natural?.height]);
+    if (naturalWidth === undefined || naturalHeight === undefined) return;
+    reportSize()?.({ width: naturalWidth, height: naturalHeight });
+  }, [naturalWidth, naturalHeight, reportSize]);
   const viewport = useRef<Size>({ width: 0, height: 0 });
   /** The image box in the scroll content at zoom 1. */
   const box = useRef<LayoutRectangle | null>(null);
