@@ -53,6 +53,8 @@ def test_create_session_returns_busy_without_waiting(api_setup, monkeypatch):
     assert response.status_code == 201, response.content[:500]
     body = response.json()
     assert body["status"] == "busy"
+    # The request loop is closed: nothing it started may still be pending.
+    assert all(task.done() for task in service.background._tasks)
 
 
 def test_create_session_invalid_mode_is_400(api_setup, fake_harness_service):
@@ -93,7 +95,7 @@ def test_missing_key_permission_is_403(api_setup, fake_harness_service):
     assert response.json()["code"] == "permission_denied"
 
 
-def test_double_message_is_409_while_busy(api_setup, monkeypatch):
+def test_double_message_is_409_while_busy(api_setup, monkeypatch, busy_run):
     """A second prompt while busy is rejected with 409 (no provider)."""
     service = HarnessService(emit=drop_emit)
     monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: service)
@@ -102,30 +104,14 @@ def test_double_message_is_409_while_busy(api_setup, monkeypatch):
         organization_id=api_setup["org"].id,
         prompt="first",
     )
-    # Fake a busy task without running the loop.
-    import asyncio as _asyncio
-
-    async def _never() -> None:
-        await _asyncio.Event().wait()
-
-    loop = _asyncio.new_event_loop()
-    task = loop.create_task(_never())
-    service.run_registry.start_execution(str(session.id), task)
-    try:
-        client = api_client(
-            user=api_setup["owner"],
-            org=api_setup["org"],
-            permissions=RUN,
-        )
-        response = client.post(
-            f"/api/v1/harness/sessions/{session.id}/message",
-            data=json.dumps({"prompt": "second"}),
-            content_type="application/json",
-        )
-        assert response.status_code == 409
-    finally:
-        task.cancel()
-        loop.close()
+    busy_run(service, session.id)
+    client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
+    response = client.post(
+        f"/api/v1/harness/sessions/{session.id}/message",
+        data=json.dumps({"prompt": "second"}),
+        content_type="application/json",
+    )
+    assert response.status_code == 409
 
 
 def test_permission_resolve_via_api(api_setup, fake_harness_service):
@@ -184,37 +170,21 @@ def test_mode_switch_happy_path(api_setup, fake_harness_service):
     assert row.agent_name == "plan"
 
 
-def test_mode_switch_while_busy_is_409(api_setup, fake_harness_service):
+def test_mode_switch_while_busy_is_409(api_setup, fake_harness_service, busy_run):
     """Mode switch on a session with an active run is rejected with 409."""
     session = fake_harness_service.create_session(
         workspace_id=api_setup["owned"].id,
         organization_id=api_setup["org"].id,
         prompt="mode busy",
     )
-    # Fake a busy task without running the loop.
-    import asyncio as _asyncio
-
-    async def _never() -> None:
-        await _asyncio.Event().wait()
-
-    loop = _asyncio.new_event_loop()
-    task = loop.create_task(_never())
-    fake_harness_service.run_registry.start_execution(str(session.id), task)
-    try:
-        client = api_client(
-            user=api_setup["owner"],
-            org=api_setup["org"],
-            permissions=RUN,
-        )
-        response = client.patch(
-            f"/api/v1/harness/sessions/{session.id}/mode",
-            data=json.dumps({"mode": "plan"}),
-            content_type="application/json",
-        )
-        assert response.status_code == 409
-    finally:
-        task.cancel()
-        loop.close()
+    busy_run(fake_harness_service, session.id)
+    client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
+    response = client.patch(
+        f"/api/v1/harness/sessions/{session.id}/mode",
+        data=json.dumps({"mode": "plan"}),
+        content_type="application/json",
+    )
+    assert response.status_code == 409
 
 
 def test_mode_switch_foreign_workspace_is_404(api_setup, fake_harness_service):

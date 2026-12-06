@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import uuid
 
@@ -307,7 +306,7 @@ def test_edit_admission_failure_preserves_existing_state(
     assert not service.is_running(session.id)
 
 
-def test_edit_while_busy_is_409(api_setup, monkeypatch):
+def test_edit_while_busy_is_409(api_setup, monkeypatch, busy_run):
     """Editing a session with an active run is rejected with 409."""
     service = HarnessService(emit=drop_emit)
     monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: service)
@@ -319,28 +318,14 @@ def test_edit_while_busy_is_409(api_setup, monkeypatch):
     user_msg = HarnessMessageRepository.create(
         session_id=session.id, role="user", content="first"
     )
-    loop = asyncio.new_event_loop()
-
-    async def _never() -> None:
-        await asyncio.Event().wait()
-
-    task = loop.create_task(_never())
-    service.run_registry.start_execution(str(session.id), task)
-    try:
-        client = api_client(
-            user=api_setup["owner"],
-            org=api_setup["org"],
-            permissions=RUN,
-        )
-        response = client.post(
-            f"/api/v1/harness/sessions/{session.id}/messages/{user_msg.id}/edit",
-            data=json.dumps({"prompt": "edited"}),
-            content_type="application/json",
-        )
-        assert response.status_code == 409
-    finally:
-        task.cancel()
-        loop.close()
+    busy_run(service, session.id)
+    client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
+    response = client.post(
+        f"/api/v1/harness/sessions/{session.id}/messages/{user_msg.id}/edit",
+        data=json.dumps({"prompt": "edited"}),
+        content_type="application/json",
+    )
+    assert response.status_code == 409
 
 
 def test_edit_assistant_message_is_400(api_setup, fake_harness_service):

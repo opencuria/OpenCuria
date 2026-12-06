@@ -7,6 +7,7 @@ import json
 import pytest
 
 from apps.accounts.models import APIKeyPermission
+from apps.harness.contracts.steering import SteeringChannel
 from apps.harness.tests.helpers import api_client
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -16,36 +17,21 @@ RUN = [APIKeyPermission.HARNESS_RUN.value]
 
 
 @pytest.fixture
-def active_run(fake_harness_service):
+def active_run(fake_harness_service, busy_run):
     """Pretend a run is active for a session so steers can be queued."""
-    import asyncio as _asyncio
 
-    from apps.harness.contracts.steering import SteeringChannel
-
-    loop = _asyncio.new_event_loop()
-    tasks = []
+    async def _deliver(_entries):
+        return None
 
     def _start(session):
-        async def _never() -> None:
-            await _asyncio.Event().wait()
-
-        key = str(session.id)
-        task = loop.create_task(_never())
-        loop.run_until_complete(_asyncio.sleep(0))
-        tasks.append(task)
-
-        async def _deliver(_entries):
-            return None
-
         channel = SteeringChannel(deliver=_deliver)
-        fake_harness_service.run_registry.start_execution(key, task)
-        fake_harness_service.run_registry.attach_context(key, {"steering": channel})
+        busy_run(fake_harness_service, session.id)
+        fake_harness_service.run_registry.attach_context(
+            str(session.id), {"steering": channel}
+        )
         return channel
 
-    yield _start
-    for task in tasks:
-        task.cancel()
-    loop.close()
+    return _start
 
 
 def test_steer_queues_message_for_active_run(
