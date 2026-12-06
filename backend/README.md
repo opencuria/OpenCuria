@@ -16,13 +16,15 @@ and runner orchestration. Setup, processes and operation: [root README](../READM
 - `common/`: app-neutral helpers (errors, egress pinning, realtime transport).
 
 Each app keeps `api` (routing, validation) → services → repositories (ORM only);
-the import-linter contracts (`pyproject.toml`) and `tests/common/test_boundaries.py`
+the import-linter contracts (`pyproject.toml`) and `tests/project/test_boundaries.py`
 enforce the layering and security boundaries.
 
 ## Tests
 
-Tests live in `tests/`, mirroring the source tree (`tests/apps/<app>/`,
-`tests/common/`, `tests/config/`).
+Tests live in `tests/`, mirroring the source tree:
+`tests/<path>/test_<module>[_<aspect>].py` tests `<path>/<module>.py`
+(`tests/apps/<app>/...`, `tests/common/`, `tests/config/`). Tests of the whole
+backend (boundaries, contract drift and parity) live in `tests/project/`.
 
 ```bash
 .venv/bin/pytest -q -p no:cacheprovider

@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
+CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 REST: dict[str, Any] = json.loads((CONTRACTS / "openapi.json").read_text())[
     "components"
 ]["schemas"]

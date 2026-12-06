@@ -10,7 +10,7 @@ from cryptography.fernet import Fernet
 from django.core.exceptions import ImproperlyConfigured
 
 from config.settings.logging_setup import QUIET_LOGGERS, ROOT_LOGGER, logger_levels
-from tests.config.support import run_python
+from tests.config.interpreter_fixtures import run_python
 
 #: Held only by a local variable of the failing frame in the probe.
 LOCAL_SECRET = secrets.token_hex(16)

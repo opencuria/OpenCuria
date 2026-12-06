@@ -1109,12 +1109,14 @@ reportMatchNotExhaustive = "error"
 reportMissingTypeStubs = "error"
 # Tests: fixtures are injected by name and white-box assertions read internals,
 # matching the Ruff test ignores (ANN, SLF001); every other rule applies.
-# One environment per top-level tree of tests/: Pyright resolves imports from
-# an environment's root first, so a root of tests/ would resolve `apps`,
-# `common` and `config` to the mirrored test packages.
+# Pyright resolves imports from an environment's root first, and tests/ holds
+# the mirrored packages apps, common and config: the trees that import those
+# names get their own root, the rest of tests/ the last one.
 executionEnvironments = [
   { root = "tests/apps", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
   { root = "tests/common", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
   { root = "tests/config", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "tests/project", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
   { root = "." },
 ]

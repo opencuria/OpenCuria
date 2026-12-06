@@ -8,7 +8,7 @@ from pathlib import Path
 
 from common.generated import realtime_runner
 
-REPO = Path(__file__).resolve().parents[4]
+REPO = Path(__file__).resolve().parents[3]
 GENERATOR = REPO / "scripts" / "contracts" / "realtime.py"
 
 

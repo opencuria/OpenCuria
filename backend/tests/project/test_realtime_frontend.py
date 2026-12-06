@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from common.generated import realtime_frontend
-from tests.common.generated.test_realtime_runner import check_generated
+from tests.project.test_realtime_runner import check_generated
 
 
 def test_module_matches_the_schema() -> None:

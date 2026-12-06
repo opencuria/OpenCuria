@@ -12,7 +12,7 @@ from cryptography.fernet import Fernet
 from django.core.exceptions import ImproperlyConfigured
 
 import config.settings as settings_package
-from tests.config.support import run_python
+from tests.config.interpreter_fixtures import run_python
 
 STRONG_SECRET = secrets.token_urlsafe(48)
 
