@@ -289,10 +289,9 @@ describe("schedule section", () => {
       onTimezone: () => undefined,
       now: NOW,
     });
-    expect(preview.rows.at(-1)).toMatchObject({
-      value: expect.stringMatching(/^Today at /),
-      tone: "accent",
-    });
+    const next = preview.rows.at(-1);
+    expect(next).toMatchObject({ tone: "accent" });
+    expect(next).toHaveProperty("value", expect.stringMatching(/^Today at /));
     expect(preview.footer).toMatch(/^Then .+ and .+\./);
     const frequent = scheduleFormSection({
       schedule: { ...base, mode: "interval", interval: "5m" },

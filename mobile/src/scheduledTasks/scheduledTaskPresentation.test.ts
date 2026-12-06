@@ -12,6 +12,7 @@ import {
   scheduleAgenda,
   taskState,
   taskStatusLine,
+  type AgendaGroup,
 } from "./scheduledTaskPresentation";
 import {
   buildScheduledTask,
@@ -46,6 +47,11 @@ function run(overrides: Partial<ScheduledTaskRun>): ScheduledTaskRun {
   });
 }
 
+/** A group's title and the ids of its tasks. */
+function groupSummary(group: AgendaGroup): [string, string[]] {
+  return [group.title, group.tasks.map((item) => item.id)];
+}
+
 describe("scheduled task agenda", () => {
   it("orders running tasks, each day's runs by time, then paused and ended tasks", () => {
     const tasks = [
@@ -64,9 +70,7 @@ describe("scheduled task agenda", () => {
       }),
     ];
     const groups = scheduleAgenda(tasks, { now: NOW });
-    expect(
-      groups.map((group) => [group.title, group.tasks.map((item) => item.id)]),
-    ).toEqual([
+    expect(groups.map(groupSummary)).toEqual([
       ["Running now", ["running"]],
       ["Today", ["overdue", "evening"]],
       ["Tomorrow", ["tomorrow"]],

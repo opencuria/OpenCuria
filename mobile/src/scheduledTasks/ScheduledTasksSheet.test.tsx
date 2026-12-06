@@ -1,7 +1,6 @@
 import React from "react";
 import { Alert, type AlertButton } from "react-native";
 import {
-  act,
   fireEvent,
   render,
   screen,
@@ -25,6 +24,7 @@ import {
   buildScheduledTaskRun,
 } from "@opencuria/chat-core/scheduledTasks.fixtures";
 import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
+import { present } from "../platform/expectations.fixtures";
 import { actAsync } from "../ui/testing.fixtures";
 
 jest.mock(
@@ -151,7 +151,7 @@ function mockClient(tasks = [deps, nightly, flaky]) {
       ),
       update: jest.fn((id: string, patch: Record<string, unknown>) =>
         Promise.resolve({
-          ...tasks.find((item) => item.id === id)!,
+          ...present(tasks.find((item) => item.id === id)),
           ...patch,
         }),
       ),
@@ -212,9 +212,12 @@ function renderSheet(client = mockClient()) {
 }
 
 /** Press the button of the alert currently shown. */
-function alertButton(alert: jest.SpyInstance, text: string): AlertButton {
-  const buttons = alert.mock.calls.at(-1)?.[2] as AlertButton[];
-  return buttons.find((button) => button.text === text)!;
+function alertButton(
+  alert: jest.SpyInstance<void, Parameters<typeof Alert.alert>>,
+  text: string,
+): AlertButton {
+  const buttons = alert.mock.calls.at(-1)?.[2];
+  return present(buttons?.find((button) => button.text === text));
 }
 
 beforeEach(() => {
@@ -264,7 +267,7 @@ it("creates a task from native schedule controls", async () => {
   fireEvent.press(screen.getByTestId("new-scheduled-task"));
   expect(screen.getByTestId("scheduled-task-sheet")).toBeTruthy();
   const save = screen.getByTestId("scheduled-task-save");
-  expect(save.props.accessibilityState.disabled).toBe(true);
+  expect(save).toBeDisabled();
 
   fireEvent.changeText(screen.getByLabelText("Name"), "Morning brief");
   fireEvent.changeText(
@@ -341,7 +344,9 @@ it("runs, pauses and deletes a task from its row menu", async () => {
   fireEvent.press(screen.getByRole("button", { name: "Delete" }));
   expect(alert.mock.calls.at(-1)?.[0]).toBe("Delete “Flaky test triage”?");
   expect(client.scheduledTasks.delete).not.toHaveBeenCalled();
-  await act(async () => alertButton(alert, "Delete").onPress?.());
+  await actAsync(() => {
+    alertButton(alert, "Delete").onPress?.();
+  });
   expect(client.scheduledTasks.delete).toHaveBeenCalledWith(flaky.id);
   await waitFor(() => {
     expect(screen.queryByText("Flaky test triage")).toBeNull();
@@ -360,14 +365,14 @@ it("saves only changed fields and asks before discarding edits", async () => {
     expect(screen.getByText("Scheduled task")).toBeTruthy();
   });
   const save = () => screen.getByTestId("scheduled-task-save");
-  expect(save().props.accessibilityState.disabled).toBe(true);
+  expect(save()).toBeDisabled();
 
   fireEvent.changeText(screen.getByLabelText("Name"), "Deps");
   // Run now uses the saved settings, so it waits for the edit to be saved.
-  expect(
-    screen.getByTestId("task-header-run").props.accessibilityState.disabled,
-  ).toBe(true);
-  const close = screen.getAllByRole("button", { name: "Close" }).at(-1)!;
+  expect(screen.getByTestId("task-header-run")).toBeDisabled();
+  const close = present(
+    screen.getAllByRole("button", { name: "Close" }).at(-1),
+  );
   fireEvent.press(close);
   expect(alert.mock.calls.at(-1)?.[0]).toBe("Discard changes?");
 
