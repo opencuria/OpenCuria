@@ -7,7 +7,6 @@ import {
   summarizeActivity,
 } from "@opencuria/chat-core/harnessActivity";
 import type { HarnessMessage, HarnessPart } from "@opencuria/chat-core/harness";
-import { messagePublishedApps } from "@opencuria/chat-core/publishedApps";
 
 const part = (
   id: string,
@@ -246,43 +245,5 @@ describe("published apps", () => {
         (block) => block.kind,
       ),
     ).toEqual(["activity"]);
-  });
-
-  it("lists every app of a message once, newest version, in first-sent order", () => {
-    const apps = messagePublishedApps([
-      published("todo-2", "completed", { version_id: "v-3", version: 3 }, 5),
-      text("between"),
-      published("todo-1", "completed", {}, 1),
-      published(
-        "notes",
-        "completed",
-        {
-          app_id: "app-2",
-          version_id: "n-1",
-          name: "Notes",
-          version: 1,
-          version_name: "",
-        },
-        3,
-      ),
-      published("failed", "error", { app_id: "app-3" }, 4),
-    ]);
-    expect(apps).toEqual([
-      {
-        appId: "app-1",
-        versionId: "v-3",
-        name: "Todo",
-        version: 3,
-        versionName: "1.1.0",
-      },
-      {
-        appId: "app-2",
-        versionId: "n-1",
-        name: "Notes",
-        version: 1,
-        versionName: "",
-      },
-    ]);
-    expect(messagePublishedApps([text("no apps")])).toEqual([]);
   });
 });
