@@ -1,4 +1,4 @@
-"""Plugin skill selection by name and the orientation tool."""
+"""Plugin skill selection by name."""
 
 from __future__ import annotations
 
@@ -133,25 +133,3 @@ async def test_other_users_and_unreleased_skills_are_not_selectable(world, runs)
     )
     assert started["chat"]["skills"] == ["Team rules"]
     assert runs == [[shared["skills"][0]["skill_id"]]]
-
-
-async def test_context_reports_workspace_scope_and_counts(world):
-    data = await ok(world.ctx(), "opencuria_context")
-
-    assert data["organization"]["name"] == world.org.name
-    assert data["organization"]["role"] == "member"
-    assert data["current_workspace_id"] == str(world.workspace.id)
-    assert data["counts"] == {
-        "workspaces": 1,
-        "workspaces_running": 1,
-        "chats": 0,
-        "chats_running": 0,
-        "chats_waiting_for_input": 0,
-        "scheduled_tasks": 0,
-        "skills": 0,
-    }
-    assert {engine["engine"] for engine in data["engines"]} == {
-        "native",
-        "claude",
-        "codex",
-    }

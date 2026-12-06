@@ -17,8 +17,7 @@ from apps.mcp_app.tools import chat_transcripts, chats
 from apps.organizations.models import Membership, MembershipRole
 from common.workspace_lifecycle import WorkspaceStatus
 from tests.apps.accounts.factories import create_user
-
-from .conftest import fails, ok
+from tests.apps.mcp_app.conftest import fails, ok
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

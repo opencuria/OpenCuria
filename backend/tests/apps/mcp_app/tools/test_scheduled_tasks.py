@@ -12,8 +12,7 @@ from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.services import HarnessService
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
-
-from .conftest import fails, ok
+from tests.apps.mcp_app.conftest import fails, ok
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

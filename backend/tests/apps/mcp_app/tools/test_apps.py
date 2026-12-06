@@ -8,9 +8,8 @@ from apps.mobile_apps.services import published_apps as services
 from apps.mobile_apps.services.export import ExportError
 from apps.runners.exceptions import RunnerOfflineError
 from tests.apps.accounts.factories import create_user
+from tests.apps.mcp_app.conftest import fails, ok
 from tests.apps.mobile_apps.conftest import FakeReader, build_files
-
-from .conftest import fails, ok
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
