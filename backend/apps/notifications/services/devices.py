@@ -6,32 +6,20 @@ import uuid
 from typing import Any
 
 from apps.accounts.models import User
-from apps.harness.sessions.activity import ConversationActivityService
 from apps.notifications.configuration import PushSettings, get_push_settings
 from apps.notifications.models import MobileDevice
 from apps.notifications.policy import MAX_DEVICES_PER_MEMBER, registration_auth_hash
-from apps.notifications.repositories import DeviceRegistration, NotificationRepository
+from apps.notifications.repositories import DeviceRegistration
 from apps.notifications.schemas import ActivityRegistrationIn, DeviceRegistrationIn
 from apps.notifications.services.messages import current_snapshot
 from apps.notifications.services.outbox import activity_refresh
-from apps.organizations.services import OrganizationService
+from apps.notifications.services.stores import NotificationStores
 from common.exceptions import NotFoundError
 from common.utils import encrypt_value, hash_token
 
 
-class NotificationService:
+class NotificationService(NotificationStores):
     """Members register their own installations; nothing here sends."""
-
-    def __init__(
-        self,
-        *,
-        repository: type[NotificationRepository] | None = None,
-        activity: ConversationActivityService | None = None,
-        organizations: OrganizationService | None = None,
-    ) -> None:
-        self.repo = repository or NotificationRepository
-        self.activity = activity or ConversationActivityService()
-        self.organizations = organizations or OrganizationService()
 
     @property
     def push_settings(self) -> PushSettings:

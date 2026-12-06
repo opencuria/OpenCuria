@@ -21,7 +21,6 @@ from django.utils import timezone
 from apps.harness.sessions.activity import (
     AssistantActivity,
     ConversationActivity,
-    ConversationActivityService,
 )
 from apps.notifications.configuration import get_push_settings
 from apps.notifications.models import MobileDevice
@@ -31,9 +30,8 @@ from apps.notifications.policy import (
     activity_cutoff,
     registration_cutoff,
 )
-from apps.notifications.repositories import NotificationRepository
 from apps.notifications.services.messages import ALERT_LABELS, JsonObject, activity_row
-from apps.organizations.services import OrganizationService
+from apps.notifications.services.stores import NotificationStores
 from common.generated import realtime_frontend as frontend_events
 
 
@@ -88,19 +86,8 @@ class ConversationEvent:
         )
 
 
-class NotificationOutbox:
+class NotificationOutbox(NotificationStores):
     """Record completions, running state, gates, reads and deleted chats."""
-
-    def __init__(
-        self,
-        *,
-        repository: type[NotificationRepository] | None = None,
-        activity: ConversationActivityService | None = None,
-        organizations: OrganizationService | None = None,
-    ) -> None:
-        self.repo = repository or NotificationRepository
-        self.activity = activity or ConversationActivityService()
-        self.organizations = organizations or OrganizationService()
 
     def _active(self) -> bool:
         """Keep unused mobile delivery off the harness's database hot path."""

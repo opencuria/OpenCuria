@@ -42,6 +42,7 @@ from apps.notifications.repositories import NotificationRepository
 from apps.notifications.services import messages
 from apps.notifications.services.messages import JsonObject
 from apps.notifications.services.outbox import activity_refresh
+from apps.notifications.services.stores import NotificationStores
 from apps.organizations.services import OrganizationService
 from common.utils import decrypt_value
 
@@ -57,7 +58,7 @@ class _Target:
     session: ConversationActivity | None
 
 
-class NotificationDelivery:
+class NotificationDelivery(NotificationStores):
     """Attempt one leased delivery at a time with bounded retries and age."""
 
     def __init__(
@@ -68,10 +69,10 @@ class NotificationDelivery:
         activity: ConversationActivityService | None = None,
         organizations: OrganizationService | None = None,
     ) -> None:
+        super().__init__(
+            repository=repository, activity=activity, organizations=organizations
+        )
         self.proxy = proxy
-        self.repo = repository or NotificationRepository
-        self.activity = activity or ConversationActivityService()
-        self.organizations = organizations or OrganizationService()
 
     async def process_one(self) -> bool:
         """Claim, attempt and settle one due delivery; False when none is due."""
