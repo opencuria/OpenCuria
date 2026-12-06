@@ -14,6 +14,7 @@ from apps.harness.models.sessions import HarnessSession
 from apps.harness.providers.base import Delta, LLMMessage, ToolSchema
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.tests.fakes import FakeAccessor, FakeProvider, text_step, tool_step
+from apps.harness.tests.helpers import finish_run
 from apps.harness.tests.subagents.support import recording_service, subagent_session
 from apps.harness.todos.models import Todo
 from apps.harness.tools.base import ToolContext, ToolError
@@ -58,7 +59,7 @@ async def test_persistent_tree_enforces_configured_depth(harness_workspace, over
     service, runs, events = recording_service(provider)
     root = await subagent_session(harness_workspace)
     assistant = await service.start_run(root, "spawn")
-    await service.run_registry.get_task(str(root.id))
+    await finish_run(service, root.id)
     await sync_to_async(assistant.refresh_from_db)()
 
     assert assistant.finish == "stop"
@@ -89,13 +90,13 @@ async def test_active_tree_keeps_root_limit_when_setting_changes(harness_workspa
     service, runs, _ = recording_service(UpdatingProvider())
     root = await subagent_session(harness_workspace)
     await service.start_run(root, "spawn")
-    await service.run_registry.get_task(str(root.id))
+    await finish_run(service, root.id)
     assert [run.depth for run in runs] == [0, 1, 2]
     assert [run.max_depth for run in runs] == [2, 2, 2]
 
     other = await subagent_session(harness_workspace)
     await service.start_run(other, "spawn")
-    await service.run_registry.get_task(str(other.id))
+    await finish_run(service, other.id)
     assert [run.depth for run in runs[3:]] == [0, 1]
     assert [run.max_depth for run in runs[3:]] == [1, 1]
 
@@ -158,7 +159,7 @@ async def test_direct_child_start_hides_and_denies_todowrite(harness_workspace):
     root = await subagent_session(harness_workspace)
     child = await subagent_session(harness_workspace, parent_id=root.id)
     await service.start_run(child, "todo")
-    await service.run_registry.get_task(str(child.id))
+    await finish_run(service, child.id)
     assert runs[0].depth == 1
     assert any("todowrite is not available" in e.get("error", "") for e in events)
     assert await sync_to_async(Todo.objects.count)() == 0

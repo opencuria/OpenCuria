@@ -109,6 +109,20 @@ async def acreate_session(workspace: Any, **fields: Any) -> HarnessSession:
     return create_session(workspace, **fields)
 
 
+def stored_session(session_id: uuid.UUID | str) -> HarnessSession:
+    """Read a session the test expects to exist."""
+    session = HarnessSessionRepository.get_by_id(session_id)
+    assert session is not None
+    return session
+
+
+async def finish_run(service: HarnessService, session_id: uuid.UUID | str) -> None:
+    """Wait for the session's registered run task to finish."""
+    task = service.run_registry.get_task(str(session_id))
+    assert task is not None
+    await task
+
+
 def make_service(
     *,
     provider: FakeProvider | None = None,

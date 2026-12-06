@@ -95,7 +95,7 @@ async def test_skill_update_cannot_redirect_real_run_to_a_concurrently_saved_mod
     from apps.harness.repositories.sessions import HarnessSessionRepository
     from apps.harness.services import HarnessService
     from apps.harness.tests.fakes import FakeProvider
-    from apps.harness.tests.helpers import create_session
+    from apps.harness.tests.helpers import create_session, finish_run
 
     current = await sync_to_async(create_session)(harness_workspace)
     service = HarnessService(
@@ -117,7 +117,7 @@ async def test_skill_update_cannot_redirect_real_run_to_a_concurrently_saved_mod
             user_id=harness_workspace.created_by_id,
             skill_ids=[],
         )
-        await service.run_registry.get_task(str(current.id))
+        await finish_run(service, current.id)
         assert assistant.model == "fake-model"
         stored = await sync_to_async(HarnessSessionRepository.get_by_id)(current.id)
         assert stored.model == "concurrently-saved-model"

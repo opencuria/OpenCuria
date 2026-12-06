@@ -25,6 +25,7 @@ from apps.harness.tests.helpers import (
     acreate_session,
     attach_run_context,
     create_session,
+    finish_run,
     make_service,
     parts_for_message,
     parts_for_session,
@@ -58,14 +59,14 @@ async def test_history_built_from_db_not_params(harness_workspace) -> None:
         organization_id=org_id,
         workspace_id=str(harness_workspace.id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
     await service.start_run(
         session,
         "second",
         organization_id=org_id,
         workspace_id=str(harness_workspace.id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
     assert len(seen) == 2
     # History contains the first turn exactly once; the active prompt is
     # appended by the runner, not replayed from persisted messages as well.

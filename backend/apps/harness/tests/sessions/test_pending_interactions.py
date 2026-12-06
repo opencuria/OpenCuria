@@ -8,7 +8,9 @@ from typing import Any
 import pytest
 
 from apps.harness.interactions.service import InteractionService
+from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.sessions import HarnessSession
+from apps.harness.permissions.models import PermissionRequest
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.repositories.interactions import QuestionRequestRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
@@ -27,16 +29,36 @@ def interactions() -> InteractionService:
     return InteractionService(emit=emit, is_running=lambda _session: False)
 
 
-def _gates(session: HarnessSession) -> tuple[Any, Any]:
-    values = {
-        "organization_id": session.organization_id,
-        "workspace_id": session.workspace_id,
-        "session_id": session.id,
-        "call_id": "call-1",
-    }
-    return (
-        PermissionRequestRepository.create(**values, tool="bash", pattern="pwd"),
-        QuestionRequestRepository.create(**values, questions=[{"question": "Go?"}]),
+def _gates(session: HarnessSession) -> tuple[PermissionRequest, QuestionRequest]:
+    permission = PermissionRequestRepository.create(
+        organization_id=session.organization_id,
+        workspace_id=session.workspace_id,
+        session_id=session.id,
+        call_id="call-1",
+        tool="bash",
+        pattern="pwd",
+    )
+    question = QuestionRequestRepository.create(
+        organization_id=session.organization_id,
+        workspace_id=session.workspace_id,
+        session_id=session.id,
+        call_id="call-1",
+        questions=[{"question": "Go?"}],
+    )
+    return permission, question
+
+
+def _session_in(
+    root: HarnessSession,
+    *,
+    parent_id: uuid.UUID | None = None,
+    agent_name: str = "build",
+) -> HarnessSession:
+    return HarnessSessionRepository.create(
+        workspace_id=root.workspace_id,
+        organization_id=root.organization_id,
+        parent_id=parent_id,
+        agent_name=agent_name,
     )
 
 
@@ -48,19 +70,10 @@ def test_pending_read_preserves_scope_order_and_payloads(
 ) -> None:
     """Root/child gates retain attribution; resolved and sibling gates stay out."""
     root = harness_session
-    child = HarnessSessionRepository.create(
-        workspace_id=root.workspace_id,
-        organization_id=root.organization_id,
-        parent_id=root.id,
-        agent_name="explore",
-    )
-    sibling = HarnessSessionRepository.create(
-        workspace_id=root.workspace_id,
-        organization_id=root.organization_id,
-    )
+    child = _session_in(root, parent_id=root.id, agent_name="explore")
     root_permission, root_question = _gates(root)
     child_permission, child_question = _gates(child)
-    _gates(sibling)
+    _gates(_session_in(root))
     resolved_permission, resolved_question = _gates(child)
     PermissionRequestRepository.mark_resolved(
         resolved_permission, approved=True, remember="once"
@@ -113,13 +126,7 @@ def test_pending_read_preserves_scope_order_and_payloads(
     # agents must be reflected on the very next request.
     QuestionRequestRepository.resolve(root_question, answers=["yes"], status="answered")
     HarnessSession.objects.filter(pk=root.id).update(agent_name="renamed")
-    new_child = HarnessSessionRepository.create(
-        workspace_id=root.workspace_id,
-        organization_id=root.organization_id,
-        parent_id=child.id,
-        agent_name="review",
-    )
-    _, new_question = _gates(new_child)
+    new_question = _gates(_session_in(root, parent_id=child.id, agent_name="review"))[1]
     refreshed = interactions.list_pending_interactions(
         root.id, include_descendants=include_descendants
     )

@@ -123,9 +123,8 @@ def test_history_excludes_messages_before_checkpoint_selection(
     latest = _message(session, 3, role="assistant", content="excluded")
     _part(latest, 0, type="compaction", state="completed", output="excluded summary")
     excluded = [latest.id] if exclude_keyword == "exclude_message_ids" else latest.id
-    history = async_to_sync(ProviderHistoryService().build)(
-        session, **{exclude_keyword: excluded}
-    )
+    exclusion: dict[str, Any] = {exclude_keyword: excluded}
+    history = async_to_sync(ProviderHistoryService().build)(session, **exclusion)
     assert [row.content for row in history] == [
         f"{CHECKPOINT_PREFIX}\nold summary",
         "first retained",

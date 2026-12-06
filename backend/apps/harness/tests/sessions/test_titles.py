@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -20,7 +21,7 @@ from apps.harness.sessions.metadata import (
     SessionMetadataService,
     title_from_prompt,
 )
-from apps.harness.tests.helpers import poll_until
+from apps.harness.tests.helpers import poll_until, stored_session
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -69,6 +70,12 @@ def _configure(workspace) -> None:
     )
 
 
+def _stored_turn(service: HarnessService, turn_id: uuid.UUID | str) -> ProviderTurn:
+    turn = service.provider_turn_service.get(turn_id)
+    assert turn is not None
+    return turn
+
+
 @pytest.mark.parametrize("harness_id", ["native", "claude", "codex"])
 async def test_title_uses_small_model_and_notifies_for_every_engine(
     harness_workspace, harness_id
@@ -82,7 +89,7 @@ async def test_title_uses_small_model_and_notifies_for_every_engine(
         session_id=session.id, prompt=PROMPT, organization_id=session.organization_id
     )
 
-    stored = await sync_to_async(HarnessSessionRepository.get_by_id)(session.id)
+    stored = await sync_to_async(stored_session)(session.id)
     assert stored.title == TITLE
     changed.assert_awaited_once_with(session.workspace_id)
     assert len(provider.calls) == 1
@@ -105,7 +112,7 @@ async def test_unconfigured_small_model_keeps_prompt_fallback(
         session_id=session.id, prompt=PROMPT, organization_id=session.organization_id
     )
 
-    stored = await sync_to_async(HarnessSessionRepository.get_by_id)(session.id)
+    stored = await sync_to_async(stored_session)(session.id)
     assert stored.title == title_from_prompt(PROMPT)
     assert provider.calls == []
     changed.assert_not_awaited()
@@ -131,7 +138,7 @@ async def test_title_compare_and_swap_preserves_last_instant_rename(
         session_id=session.id, prompt=PROMPT, organization_id=session.organization_id
     )
 
-    stored = await sync_to_async(HarnessSessionRepository.get_by_id)(session.id)
+    stored = await sync_to_async(stored_session)(session.id)
     assert stored.title == "My manually chosen title"
     changed.assert_not_awaited()
 
@@ -162,7 +169,7 @@ async def test_title_timeout_cancels_request_and_preserves_fallback(
     )
 
     assert cancelled.is_set()
-    stored = await sync_to_async(HarnessSessionRepository.get_by_id)(session.id)
+    stored = await sync_to_async(stored_session)(session.id)
     assert stored.title == title_from_prompt(PROMPT)
     changed.assert_not_awaited()
 
@@ -192,9 +199,7 @@ async def test_fast_answer_cannot_release_title_snapshot_before_reservation(
     async def immediate_answer(**kwargs):
         context = service.run_registry.get_context(str(session.id))
         service.run_registry.ensure(str(session.id)).execution_started = True
-        turn = await sync_to_async(service.provider_turn_service.get)(
-            context["provider_turn_id"]
-        )
+        turn = await sync_to_async(_stored_turn)(service, context["provider_turn_id"])
         turn_ids.append(turn.id)
         assert len(turn.holder_tokens) == 2
         assert any(holder.startswith("title:") for holder in turn.holder_tokens)
@@ -209,14 +214,14 @@ async def test_fast_answer_cannot_release_title_snapshot_before_reservation(
     if task is not None:
         await task
     await asyncio.wait_for(title_entered.wait(), 5)
-    turn = await sync_to_async(service.provider_turn_service.get)(turn_ids[0])
+    turn = await sync_to_async(_stored_turn)(service, turn_ids[0])
     assert turn.active
     assert len(turn.holder_tokens) == 1
     allow_title.set()
     await poll_until(lambda: not service.provider_turn_roots, within=5, interval=0.01)
-    stored = await sync_to_async(HarnessSessionRepository.get_by_id)(session.id)
+    stored = await sync_to_async(stored_session)(session.id)
     assert stored.title == TITLE
-    turn = await sync_to_async(service.provider_turn_service.get)(turn.id)
+    turn = await sync_to_async(_stored_turn)(service, turn.id)
     assert not turn.active
     assert turn.holder_tokens == []
 

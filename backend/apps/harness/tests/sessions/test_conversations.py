@@ -18,6 +18,7 @@ from apps.harness.sessions.events import (
     conversation_deleted,
     conversation_read,
 )
+from apps.harness.tests.helpers import stored_session
 from common import realtime
 from common.exceptions import NotFoundError
 
@@ -46,7 +47,7 @@ def test_read_mutations_notify_after_persistence(
     emitted = []
 
     async def emit(event: str, data: dict[str, Any], workspace_id: str) -> None:
-        stored = await sync_to_async(HarnessSessionRepository.get_by_id)(session.id)
+        stored = await sync_to_async(stored_session)(session.id)
         if action == "mark_session_read":
             assert stored.last_read_at is not None
             assert stored.manual_unread_at is None
@@ -92,7 +93,7 @@ def test_reading_a_root_tells_the_apps_built_on_the_harness(
     received = []
 
     def receiver(sender: object, session_id: uuid.UUID, **kwargs: object) -> None:
-        assert HarnessSessionRepository.get_by_id(session_id).last_read_at
+        assert stored_session(session_id).last_read_at
         received.append(session_id)
 
     conversation_read.connect(receiver, dispatch_uid="test-read-receiver")
@@ -124,7 +125,7 @@ def test_a_failing_read_receiver_keeps_the_read(harness_workspace) -> None:
     finally:
         conversation_read.disconnect(dispatch_uid="test-failing-read-receiver")
 
-    assert HarnessSessionRepository.get_by_id(session.id).last_read_at is not None
+    assert stored_session(session.id).last_read_at is not None
     assert [log["event"] for log in logs] == ["conversation_read_receiver_failed"]
 
 
@@ -199,7 +200,7 @@ def test_notification_transport_failure_keeps_read_mutation(
     monkeypatch.setattr(realtime, "emit_to_frontend", fail)
     ConversationService().mark_session_read(session.id)
 
-    stored = HarnessSessionRepository.get_by_id(session.id)
+    stored = stored_session(session.id)
     assert stored.last_read_at is not None
     assert attempted == [
         (

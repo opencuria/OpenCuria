@@ -25,7 +25,7 @@ from apps.harness.services import HarnessService
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.events import FRONTEND_EVENT_CONVERSATIONS_CHANGED
 from apps.harness.tests.fakes import FakeProvider, text_step
-from apps.harness.tests.helpers import parts_for_session
+from apps.harness.tests.helpers import finish_run, parts_for_session
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -58,7 +58,7 @@ async def test_socket_event_payloads(harness_workspace) -> None:
         organization_id=harness_workspace.runner.organization_id,
         workspace_id=str(harness_workspace.id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
 
     by_event: dict[str, list[dict[str, Any]]] = {}
     for item in emitted:

@@ -34,7 +34,7 @@ from apps.harness.runs.steering import FRONTEND_EVENT_STEER_QUEUE
 from apps.harness.runs.timeline import FRONTEND_EVENT_PART
 from apps.harness.services import HarnessService
 from apps.harness.tests.fakes import FakeAccessor
-from apps.harness.tests.helpers import parts_for_session
+from apps.harness.tests.helpers import finish_run, parts_for_session
 from apps.harness.tools import default_tool_registry
 from common.exceptions import ConflictError, NotFoundError
 
@@ -267,7 +267,7 @@ class _HeldRun:
 
     async def finish(self) -> None:
         self.gate.set()
-        await self.service.run_registry.get_task(str(self.session.id))
+        await finish_run(self.service, self.session.id)
 
 
 async def _start_held_run(workspace) -> _HeldRun:
@@ -407,7 +407,7 @@ async def test_steer_that_arrives_too_late_starts_a_follow_up_run(
     )
     service, events = _service(provider)
     await _start(service, session, harness_workspace)
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
 
     async def settled() -> bool:
         refreshed = HarnessSessionRepository.get_by_id(session.id)

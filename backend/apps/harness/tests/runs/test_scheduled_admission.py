@@ -17,6 +17,7 @@ from apps.harness.services import HarnessService
 from apps.harness.tests.fakes import FakeProvider
 from apps.harness.tests.helpers import (
     acreate_session,
+    finish_run,
     make_service,
 )
 from common.exceptions import ConflictError
@@ -155,7 +156,7 @@ async def test_scheduled_run_rejected_after_manual_root_reservation(
     assert HarnessMessageRepository.list_for_session(scheduled_session.id) == []
 
     gate.set()
-    await service.run_registry.get_task(str(manual_session.id))
+    await finish_run(service, manual_session.id)
 
 
 async def test_scheduled_admission_error_returns_session_to_idle(

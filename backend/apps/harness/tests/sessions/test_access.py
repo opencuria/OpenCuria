@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import uuid
-from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, create_autospec
 
 import pytest
 
+from apps.harness.models.sessions import HarnessSession
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.services import HarnessService
 from apps.harness.sessions.access import SessionAccessService
 from common.exceptions import AuthenticationError
@@ -20,15 +22,16 @@ async def test_external_session_rejects_nonowner_before_writing(
     engine: str, owner_id: int | None, user_id: int | None, action: str
 ) -> None:
     """Direct service callers must obey the same rule as REST and MCP callers."""
-    session = SimpleNamespace(
+    session = HarnessSession(
         id=uuid.uuid4(),
         workspace_id=uuid.uuid4(),
         parent_id=None,
         harness_id=engine,
         created_by_id=owner_id,
     )
-    sessions = Mock(get_by_id=Mock(return_value=session))
-    messages = Mock()
+    sessions = create_autospec(HarnessSessionRepository)
+    sessions.get_by_id.return_value = session
+    messages = create_autospec(HarnessMessageRepository)
     service = HarnessService(
         sessions=sessions, messages=messages, workspace_admission=Mock()
     )

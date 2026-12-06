@@ -10,9 +10,15 @@ from typing import Any
 
 import pytest
 from django.utils import timezone
+from typing_extensions import override
 
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
-from apps.harness.sessions.activity import ConversationActivityService
+from apps.harness.repositories.activity import ConversationActivityRepository
+from apps.harness.sessions.activity import (
+    AssistantActivity,
+    ConversationActivity,
+    ConversationActivityService,
+)
 from apps.runners.models.workspaces import Workspace
 
 pytestmark = pytest.mark.django_db
@@ -67,6 +73,14 @@ def test_activity_uses_latest_assistant_position_and_preserves_root_order(
     assert len(activity.active_rows(org_id, harness_workspace.created_by_id)) == 2
 
 
+def _assistant(
+    source: tuple[ConversationActivity, AssistantActivity | None] | None,
+) -> AssistantActivity:
+    assert source is not None
+    assert source[1] is not None
+    return source[1]
+
+
 def test_batch_ancestry_rejects_cycles_and_missing_links() -> None:
     """Converging paths are read once and invalid graphs never gain a root."""
     root, child, grandchild, cycle_a, cycle_b, orphan, missing = [
@@ -81,14 +95,15 @@ def test_batch_ancestry_rejects_cycles_and_missing_links() -> None:
         orphan: missing,
     }
 
-    class Repository:
-        calls: list[set[uuid.UUID]] = []
+    calls: list[set[uuid.UUID]] = []
 
-        @classmethod
+    class Repository(ConversationActivityRepository):
+        @staticmethod
+        @override
         def session_parents(
-            cls, session_ids: set[uuid.UUID]
+            session_ids: set[uuid.UUID],
         ) -> dict[uuid.UUID, uuid.UUID | None]:
-            cls.calls.append(session_ids)
+            calls.append(session_ids)
             return {key: parents[key] for key in session_ids if key in parents}
 
     activity = ConversationActivityService(repository=Repository)
@@ -98,8 +113,8 @@ def test_batch_ancestry_rejects_cycles_and_missing_links() -> None:
         cycle_a: None,
         orphan: None,
     }
-    assert len(Repository.calls) == 2
-    assert sum(map(len, Repository.calls)) == len(set().union(*Repository.calls))
+    assert len(calls) == 2
+    assert sum(map(len, calls)) == len(set().union(*calls))
     assert activity.root_id(grandchild) == root
     assert activity.root_id(cycle_b) is None
     assert activity.root_id(missing) is None
@@ -121,14 +136,14 @@ def test_activity_metadata_revalidates_ownership_and_outcome(
     )
     message = HarnessMessage.objects.create(session=session, role="assistant")
     activity = ConversationActivityService()
-    assert activity.source(session.id)[1].completed_at is None
+    assert _assistant(activity.source(session.id)).completed_at is None
     completed = timezone.now()
     HarnessMessage.objects.filter(pk=message.id).update(
         completed_at=completed, finish="error", error="Provider failed"
     )
     for result in (activity.source(session.id), activity.message_source(message.id)):
-        assert result[1].completed_at == completed
-        assert result[1].phase == "error"
+        assert _assistant(result).completed_at == completed
+        assert _assistant(result).phase == "error"
     assert activity.active_rows(org_id, harness_workspace.created_by_id) == []
     since = completed - timedelta(minutes=30)
     with django_assert_num_queries(1):

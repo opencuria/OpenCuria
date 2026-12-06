@@ -27,6 +27,7 @@ from apps.harness.services import HarnessService
 from apps.harness.tests.fakes import FakeAccessor, FakeProvider, text_step, tool_step
 from apps.harness.tests.helpers import (
     acreate_session,
+    finish_run,
     make_service,
     parts_for_session,
 )
@@ -68,7 +69,7 @@ async def test_native_run_reuses_persisted_always_allowlist(
         organization_id=session.organization_id,
         workspace_id=str(session.workspace_id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
 
     messages = await sync_to_async(HarnessMessageRepository.list_for_session)(
         session.id
@@ -96,7 +97,7 @@ async def test_start_run_persists_messages_parts_and_history(
         organization_id=harness_workspace.runner.organization_id,
         workspace_id=str(harness_workspace.id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
 
     stored = HarnessMessageRepository.list_for_session(session.id)
     assert [m.role for m in stored] == ["user", "assistant"]
@@ -196,7 +197,7 @@ async def test_double_run_rejected_with_conflict(harness_workspace) -> None:
             workspace_id=str(harness_workspace.id),
         )
     gate.set()
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
     assert assistant_first.id is not None
 
 
@@ -221,7 +222,7 @@ async def test_start_run_settles_open_text_and_reasoning_parts(
         organization_id=harness_workspace.runner.organization_id,
         workspace_id=str(harness_workspace.id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
 
     parts = parts_for_session(session.id)
     reasoning = [p for p in parts if p.type == "reasoning"]
@@ -253,7 +254,7 @@ async def test_run_error_preserves_stream_content_and_fails_tools(
         organization_id=harness_workspace.runner.organization_id,
         workspace_id=str(harness_workspace.id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
 
     stored = HarnessMessageRepository.list_for_session(session.id)
     assistant = next(m for m in stored if m.role == "assistant")
@@ -293,7 +294,7 @@ async def test_provider_failures_log_without_a_traceback(
             organization_id=harness_workspace.runner.organization_id,
             workspace_id=str(harness_workspace.id),
         )
-        await service.run_registry.get_task(str(session.id))
+        await finish_run(service, session.id)
 
     failures = [entry for entry in logs if entry["log_level"] in {"warning", "error"}]
     assert [entry["log_level"] for entry in failures] == [level], failures
@@ -390,7 +391,7 @@ async def test_execute_run_loads_selected_provider_without_sync_orm(
             workspace_id=str(harness_workspace.id),
             user_id=harness_workspace.created_by_id,
         )
-        await service.run_registry.get_task(str(session.id))
+        await finish_run(service, session.id)
     except SynchronousOnlyOperation:
         pytest.fail("execute_run called Django ORM from an async context")
     finally:
@@ -447,7 +448,7 @@ async def test_status_busy_and_idle_carry_current_assistant_message_id(
         organization_id=org_id,
         workspace_id=str(harness_workspace.id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
     busy_first = [
         e
         for e in events
@@ -470,7 +471,7 @@ async def test_status_busy_and_idle_carry_current_assistant_message_id(
         organization_id=org_id,
         workspace_id=str(harness_workspace.id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
     assert str(second.id) != str(first.id)
     busy_second = [
         e

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Unpack
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -13,6 +13,7 @@ from asgiref.sync import sync_to_async
 
 from apps.harness.agent_settings.service import ProviderConfigService
 from apps.harness.models.sessions import (
+    HarnessMessage,
     HarnessMessageRole,
     HarnessSession,
     HarnessSessionStatus,
@@ -28,8 +29,10 @@ from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.services import HarnessService
 from apps.harness.sessions.metadata import (
     SessionMetadataService,
+    TurnAuthority,
     _normalize_generated_summary,
 )
+from apps.harness.tests.helpers import finish_run, stored_session
 from apps.harness.todos.domain import TodoItem
 from apps.harness.todos.repositories import TodoRepository
 
@@ -68,6 +71,31 @@ def _service(provider: ProviderAdapter, emit=_drop_emit) -> HarnessService:
         emit=emit,
         provider_factory=lambda _org: provider,
     )
+
+
+async def _generate(
+    service: SessionMetadataService,
+    follower: str,
+    session: HarnessSession,
+    assistant: HarnessMessage,
+    **authority: Unpack[TurnAuthority],
+) -> None:
+    """Generate the title (for the prompt "Fix login") or the summary."""
+    if follower == "title":
+        await service.generate_title(
+            session_id=session.id,
+            prompt="Fix login",
+            organization_id=session.organization_id,
+            **authority,
+        )
+    else:
+        await service.generate_summary(
+            session_id=session.id,
+            assistant_id=assistant.id,
+            workspace_id=session.workspace_id,
+            organization_id=session.organization_id,
+            **authority,
+        )
 
 
 def _metadata_service(
@@ -356,19 +384,11 @@ async def test_metadata_failure_or_revocation_never_writes_or_emits(
     )
     monkeypatch.setattr(ProviderTurnService, "cancellation_reason", reason)
     service = _metadata_service(RoleProvider(), emit)
-    kwargs = {
-        "session_id": session.id,
-        "organization_id": session.organization_id,
-        "provider_turn_id": uuid.uuid4(),
-    }
-    if follower == "title":
-        await service.generate_title(prompt="Fix login", **kwargs)
-    else:
-        await service.generate_summary(
-            assistant_id=assistant.id, workspace_id=session.workspace_id, **kwargs
-        )
+    await _generate(
+        service, follower, session, assistant, provider_turn_id=uuid.uuid4()
+    )
 
-    stored = await sync_to_async(HarnessSessionRepository.get_by_id)(session.id)
+    stored = await sync_to_async(stored_session)(session.id)
     assert stored.title == "Fix login"
     assert stored.summary == ""
     assert events == []
@@ -405,15 +425,9 @@ async def test_metadata_rechecks_session_after_generation(
         AsyncMock(return_value=(runner, "small-model")),
     )
     service = _metadata_service(RoleProvider(), emit)
-    kwargs = {"session_id": session.id, "organization_id": session.organization_id}
-    if follower == "title":
-        await service.generate_title(prompt="Fix login", **kwargs)
-    else:
-        await service.generate_summary(
-            assistant_id=assistant.id, workspace_id=session.workspace_id, **kwargs
-        )
+    await _generate(service, follower, session, assistant)
 
-    stored = await sync_to_async(HarnessSessionRepository.get_by_id)(session.id)
+    stored = await sync_to_async(stored_session)(session.id)
     assert stored.title == ("My title" if follower == "title" else "Fix login")
     assert stored.summary == ""
     assert events == []
@@ -441,6 +455,7 @@ async def test_metadata_registers_frozen_account_before_provider_request(
 
     async def stream(self, model, messages, tools, opts=None):
         stored_turn = await sync_to_async(turns.get)(turn.id)
+        assert stored_turn is not None
         assert stored_turn.used_account_ids == [str(account.id)]
         async for delta in provider.chat_stream(model, messages, tools, opts):
             yield delta
@@ -448,21 +463,17 @@ async def test_metadata_registers_frozen_account_before_provider_request(
     monkeypatch.setattr(OpenRouterAdapter, "chat_stream", stream)
     monkeypatch.delenv("DJANGO_ALLOW_ASYNC_UNSAFE", raising=False)
     service = _metadata_service(None)
-    authority = {
-        "session_id": session.id,
-        "organization_id": session.organization_id,
-        "provider_turn_id": turn.id,
-        "account_ids": account_ids,
-        "initiated_by_id": harness_workspace.created_by_id,
-    }
-    if follower == "title":
-        await service.generate_title(prompt="Fix login", **authority)
-    else:
-        await service.generate_summary(
-            assistant_id=assistant.id, workspace_id=session.workspace_id, **authority
-        )
+    await _generate(
+        service,
+        follower,
+        session,
+        assistant,
+        provider_turn_id=turn.id,
+        account_ids=account_ids,
+        initiated_by_id=harness_workspace.created_by_id,
+    )
 
-    stored = await sync_to_async(HarnessSessionRepository.get_by_id)(session.id)
+    stored = await sync_to_async(stored_session)(session.id)
     if follower == "title":
         assert stored.title == "Login fix"
     else:
@@ -493,7 +504,7 @@ async def test_run_writes_summary_and_next_run_clears_it(harness_workspace) -> N
             workspace_id=str(harness_workspace.id),
             user_id=harness_workspace.created_by_id,
         )
-        await service.run_registry.get_task(str(session.id))
+        await finish_run(service, session.id)
 
     async def stored_summary() -> str:
         for _ in range(40):

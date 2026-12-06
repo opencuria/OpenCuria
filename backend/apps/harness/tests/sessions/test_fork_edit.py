@@ -26,7 +26,12 @@ from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.services import HarnessService
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.tests.fakes import FakeProvider, text_step
-from apps.harness.tests.helpers import acreate_session, make_service, parts_for_session
+from apps.harness.tests.helpers import (
+    acreate_session,
+    finish_run,
+    make_service,
+    parts_for_session,
+)
 from apps.harness.todos.models import Todo
 from apps.harness.todos.repositories import TodoRepository
 
@@ -41,14 +46,14 @@ async def _run_two_turns(service, session, org_id, ws_id) -> None:
         organization_id=org_id,
         workspace_id=str(ws_id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
     await service.start_run(
         session,
         "second",
         organization_id=org_id,
         workspace_id=str(ws_id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
 
 
 # -- fork title helper -----------------------------------------------------
@@ -70,7 +75,7 @@ async def test_fork_copies_parts_and_clears_child_session_id(
         organization_id=org_id,
         workspace_id=str(harness_workspace.id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
 
     stored = HarnessMessageRepository.list_for_session(session.id)
     assistant = next(m for m in stored if m.role == "assistant")
@@ -106,7 +111,7 @@ async def test_fork_title_increment_and_fresh_usage(harness_workspace) -> None:
         organization_id=org_id,
         workspace_id=str(harness_workspace.id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
     await sync_to_async(HarnessSessionRepository.add_usage)(
         session,
         cost=1.25,
@@ -181,7 +186,7 @@ async def test_fork_drops_compaction_tail_start_id_outside_prefix(
         organization_id=org_id,
         workspace_id=str(harness_workspace.id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
     stored = HarnessMessageRepository.list_for_session(session.id)
     assistant = stored[1]
     # Point the checkpoint at a message that will NOT be copied.
@@ -229,7 +234,7 @@ async def test_edit_truncates_suffix_and_reruns(harness_workspace) -> None:
         organization_id=org_id,
         workspace_id=str(harness_workspace.id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
 
     current = HarnessMessageRepository.list_for_session(session.id)
     assert [m.content for m in current if m.role == "user"] == ["first edited"]
@@ -359,7 +364,7 @@ async def test_edit_rejects_suffix_permission_and_question(harness_workspace) ->
         organization_id=org_id,
         workspace_id=str(harness_workspace.id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
 
     # The edit target is part of the suffix: both prefix + unscoped gates
     # linked to it (or unscoped) are rejected.
@@ -398,7 +403,7 @@ async def test_edit_aborts_and_deletes_suffix_child_session(
         organization_id=org_id,
         workspace_id=str(harness_workspace.id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
     stored = HarnessMessageRepository.list_for_session(session.id)
     first_user = next(m for m in stored if m.role == "user")
     assistant = next(m for m in stored if m.role == "assistant")
@@ -428,7 +433,7 @@ async def test_edit_aborts_and_deletes_suffix_child_session(
         organization_id=org_id,
         workspace_id=str(harness_workspace.id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
 
     assert await sync_to_async(HarnessSessionRepository.get_by_id)(child.id) is None
     remaining = parts_for_session(session.id)
@@ -471,7 +476,7 @@ async def test_edit_keeps_prefix_child_session(harness_workspace) -> None:
         organization_id=org_id,
         workspace_id=str(harness_workspace.id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
     assert await sync_to_async(HarnessSessionRepository.get_by_id)(child.id) is not None
 
 
@@ -486,7 +491,7 @@ async def test_edit_restores_original_title(harness_workspace) -> None:
         organization_id=org_id,
         workspace_id=str(harness_workspace.id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
     session.refresh_from_db()
     renamed = await sync_to_async(HarnessSessionRepository.set_title)(
         session, "My custom title"
@@ -503,7 +508,7 @@ async def test_edit_restores_original_title(harness_workspace) -> None:
         organization_id=org_id,
         workspace_id=str(harness_workspace.id),
     )
-    await service.run_registry.get_task(str(renamed.id))
+    await finish_run(service, renamed.id)
     renamed.refresh_from_db()
     assert renamed.title == "My custom title"
 
@@ -531,7 +536,7 @@ async def test_edit_empty_overrides_are_noop(harness_workspace) -> None:
         organization_id=org_id,
         workspace_id=str(harness_workspace.id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
     session.refresh_from_db()
     assert session.mode == "build"
     assert session.agent_name == "build"
@@ -600,7 +605,7 @@ async def test_edit_applies_mode_model_effort(harness_workspace) -> None:
         organization_id=org_id,
         workspace_id=str(harness_workspace.id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
     session.refresh_from_db()
     assert session.mode == "plan"
     assert session.agent_name == "plan"
@@ -635,7 +640,7 @@ async def test_edit_history_contains_edited_prompt(harness_workspace) -> None:
         organization_id=org_id,
         workspace_id=str(harness_workspace.id),
     )
-    await service.run_registry.get_task(str(session.id))
+    await finish_run(service, session.id)
     assert len(seen) == 3
     assert "second" not in " ".join(seen[2])
     assert "first edited" in " ".join(seen[2])
