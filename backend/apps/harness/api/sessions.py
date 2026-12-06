@@ -175,12 +175,10 @@ def _apply_run_settings(
 
 
 async def _send_message(
-    service: HarnessFacade,
-    session: HarnessSession,
-    payload: HarnessMessageIn,
-    caller: common.Member,
+    call: common.SessionRequest, payload: HarnessMessageIn
 ) -> HarnessSessionOut:
     """Start a follow-up run (settings switch only while idle)."""
+    service, session, caller = call.service, call.session, call.caller
     SessionAccessService.require_user_promptable(session.parent_id)
     if not await sync_to_async(service.is_running)(session.id):
         session = await sync_to_async(_apply_run_settings)(session, payload)
@@ -213,28 +211,23 @@ async def send_harness_message(
     """Start a follow-up run on an idle session (409 when busy)."""
     if denied := common.scope_denied(request, _RUN):
         return denied
-    caller = await sync_to_async(common.member)(request)
+    caller = await common.async_member(request)
     try:
-        service = common.resolve_harness_service()
-        session = await sync_to_async(common.owned_session)(
-            request, caller.org_id, session_id
-        )
-        if denied := common.owner_denied(session, caller.user):
+        call = await common.session_request(request, caller, session_id)
+        if denied := common.owner_denied(call.session, caller.user):
             return denied
-        return Status(202, await _send_message(service, session, payload, caller))
+        return Status(202, await _send_message(call, payload))
     except _RUN_ERRORS as exc:
         return common.error_answer(exc)
 
 
-async def _owned_engine_session(
+async def _engine_request(
     request: HttpRequest, caller: common.Member, session_id: uuid.UUID
-) -> HarnessSession:
+) -> common.SessionRequest:
     """Return an owned session whose engine the caller may drive."""
-    session = await sync_to_async(common.owned_session)(
-        request, caller.org_id, session_id
-    )
-    common.require_session_owner(session, caller.user)
-    return session
+    call = await common.session_request(request, caller, session_id)
+    common.require_session_owner(call.session, caller.user)
+    return call
 
 
 @session_router.post(
@@ -253,11 +246,12 @@ async def steer_harness_session(
     """
     if denied := common.scope_denied(request, _RUN):
         return denied
-    caller = await sync_to_async(common.member)(request)
+    caller = await common.async_member(request)
     try:
-        service = common.resolve_harness_service()
-        session = await _owned_engine_session(request, caller, session_id)
-        entry = await service.steer_run(session, payload.prompt, user_id=caller.user.id)
+        call = await _engine_request(request, caller, session_id)
+        entry = await call.service.steer_run(
+            call.session, payload.prompt, user_id=caller.user.id
+        )
     except _RUN_ERRORS as exc:
         return common.error_answer(exc)
     return Status(202, _steer_to_out(entry))
@@ -274,11 +268,10 @@ async def withdraw_harness_steer(
     """Remove a queued message; 404 ``not_found`` once the run consumed it."""
     if denied := common.scope_denied(request, _RUN):
         return denied
-    caller = await sync_to_async(common.member)(request)
+    caller = await common.async_member(request)
     try:
-        service = common.resolve_harness_service()
-        session = await _owned_engine_session(request, caller, session_id)
-        entry = await service.withdraw_steer(session, str(steer_id))
+        call = await _engine_request(request, caller, session_id)
+        entry = await call.service.withdraw_steer(call.session, str(steer_id))
     except (AuthenticationError, NotFoundError) as exc:
         return common.error_answer(exc)
     return Status(200, _steer_to_out(entry))
@@ -295,7 +288,7 @@ async def fork_harness_session(
     """Fork a session through the selected assistant answer."""
     if denied := common.scope_denied(request, _RUN):
         return denied
-    caller = await sync_to_async(common.member)(request)
+    caller = await common.async_member(request)
     try:
         session = await sync_to_async(common.owned_session)(
             request, caller.org_id, session_id
@@ -309,14 +302,11 @@ async def fork_harness_session(
 
 
 async def _edit_message(
-    service: HarnessFacade,
-    session: HarnessSession,
-    message_id: uuid.UUID,
-    payload: HarnessMessageEditIn,
-    caller: common.Member,
+    call: common.SessionRequest, message_id: uuid.UUID, payload: HarnessMessageEditIn
 ) -> HarnessSessionOut:
     """Edit a user message and rerun the session from there."""
-    await service.edit_user_message(
+    session, caller = call.session, call.caller
+    await call.service.edit_user_message(
         session.id,
         message_id=message_id,
         prompt=payload.prompt,
@@ -352,17 +342,12 @@ async def edit_harness_message(
     """Edit a user message, drop the suffix, and start a rerun (409 busy)."""
     if denied := common.scope_denied(request, _RUN):
         return denied
-    caller = await sync_to_async(common.member)(request)
+    caller = await common.async_member(request)
     try:
-        service = common.resolve_harness_service()
-        session = await sync_to_async(common.owned_session)(
-            request, caller.org_id, session_id
-        )
-        if denied := common.owner_denied(session, caller.user):
+        call = await common.session_request(request, caller, session_id)
+        if denied := common.owner_denied(call.session, caller.user):
             return denied
-        return Status(
-            202, await _edit_message(service, session, message_id, payload, caller)
-        )
+        return Status(202, await _edit_message(call, message_id, payload))
     except _RUN_ERRORS as exc:
         return common.error_answer(exc)
 
@@ -388,7 +373,7 @@ async def patch_harness_session(
     """Rename a harness session (owner-scoped)."""
     if denied := common.scope_denied(request, _RUN):
         return denied
-    caller = await sync_to_async(common.member)(request)
+    caller = await common.async_member(request)
     try:
         out = await sync_to_async(_rename)(request, caller, session_id, payload.title)
     except (NotFoundError, ValueError, KeyError) as exc:
@@ -407,13 +392,10 @@ async def delete_harness_session(
     """Delete a session, aborting any active run first (owner-scoped)."""
     if denied := common.scope_denied(request, _RUN):
         return denied
-    caller = await sync_to_async(common.member)(request)
+    caller = await common.async_member(request)
     try:
-        service = common.resolve_harness_service()
-        session = await sync_to_async(common.owned_session)(
-            request, caller.org_id, session_id
-        )
-        await service.delete_session(session.id)
+        call = await common.session_request(request, caller, session_id)
+        await call.service.delete_session(call.session.id)
     except (NotFoundError, ConflictError) as exc:
         return common.error_answer(exc)
     return Status(204, None)
@@ -439,13 +421,12 @@ async def set_harness_session_mode(
     """Switch mode on an idle session (409 when a run is active)."""
     if denied := common.scope_denied(request, _RUN):
         return denied
-    caller = await sync_to_async(common.member)(request)
+    caller = await common.async_member(request)
     try:
-        service = common.resolve_harness_service()
-        session = await sync_to_async(common.owned_session)(
-            request, caller.org_id, session_id
+        call = await common.session_request(request, caller, session_id)
+        out = await sync_to_async(_switch_mode)(
+            call.service, call.session, payload.mode
         )
-        out = await sync_to_async(_switch_mode)(service, session, payload.mode)
     except (NotFoundError, ConflictError, ValueError, KeyError) as exc:
         return common.error_answer(exc)
     return Status(200, out)
@@ -462,13 +443,10 @@ async def abort_harness_session(
     """Cancel the active run task and mark message/parts aborted."""
     if denied := common.scope_denied(request, _RUN):
         return denied
-    caller = await sync_to_async(common.member)(request)
+    caller = await common.async_member(request)
     try:
-        service = common.resolve_harness_service()
-        session = await sync_to_async(common.owned_session)(
-            request, caller.org_id, session_id
-        )
-        aborted = await service.abort_run(session.id)
+        call = await common.session_request(request, caller, session_id)
+        aborted = await call.service.abort_run(call.session.id)
         return Status(200, await sync_to_async(common.session_out)(aborted))
     except (NotFoundError, ConflictError) as exc:
         return common.error_answer(exc)

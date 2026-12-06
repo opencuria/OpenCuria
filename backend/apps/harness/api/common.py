@@ -10,6 +10,7 @@ import uuid
 from dataclasses import dataclass
 from typing import TypeVar
 
+from asgiref.sync import sync_to_async
 from django.http import HttpRequest
 from ninja import Status
 
@@ -53,6 +54,15 @@ class Member:
 
     org_id: uuid.UUID
     user: User
+
+
+@dataclass(frozen=True)
+class SessionRequest:
+    """An owned session, its caller and the harness service driving it."""
+
+    caller: Member
+    session: HarnessSession
+    service: HarnessFacade
 
 
 def runner_service() -> RunnerService:
@@ -131,6 +141,20 @@ def owned_session(
     session = ConversationService().get_session(session_id)
     owned_workspace_id(request, org_id, session.workspace_id)
     return session
+
+
+async def async_member(request: HttpRequest) -> Member:
+    """Require an active membership (from async endpoints)."""
+    return await sync_to_async(member)(request)
+
+
+async def session_request(
+    request: HttpRequest, caller: Member, session_id: uuid.UUID
+) -> SessionRequest:
+    """Resolve the harness service and the caller's owned session."""
+    service = resolve_harness_service()
+    session = await sync_to_async(owned_session)(request, caller.org_id, session_id)
+    return SessionRequest(caller=caller, session=session, service=service)
 
 
 def require_session_owner(session: HarnessSession, user: User) -> None:

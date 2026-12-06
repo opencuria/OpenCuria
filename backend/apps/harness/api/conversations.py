@@ -7,7 +7,6 @@ from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any
 
-from asgiref.sync import sync_to_async
 from django.http import HttpRequest
 from ninja import Query, Router, Status
 from pydantic import JsonValue
@@ -265,16 +264,13 @@ async def resolve_harness_permission(
     """Resolve a pending permission request (once|always|reject)."""
     if denied := common.scope_denied(request, _GATES):
         return denied
-    caller = await sync_to_async(common.member)(request)
+    caller = await common.async_member(request)
     try:
-        service = common.resolve_harness_service()
-        session = await sync_to_async(common.owned_session)(
-            request, caller.org_id, session_id
-        )
-        if denied := common.owner_denied(session, caller.user):
+        call = await common.session_request(request, caller, session_id)
+        if denied := common.owner_denied(call.session, caller.user):
             return denied
-        outcome = await service.interactions.resolve_permission(
-            session=session, request_id=request_id, response=payload.response
+        outcome = await call.service.interactions.resolve_permission(
+            session=call.session, request_id=request_id, response=payload.response
         )
     except _GATE_ERRORS as exc:
         return common.error_answer(exc)
@@ -314,16 +310,13 @@ async def resolve_harness_question(
     """Submit answers for a pending question request (resumes the tool)."""
     if denied := common.scope_denied(request, _GATES):
         return denied
-    caller = await sync_to_async(common.member)(request)
+    caller = await common.async_member(request)
     try:
-        service = common.resolve_harness_service()
-        session = await sync_to_async(common.owned_session)(
-            request, caller.org_id, session_id
-        )
-        if denied := common.owner_denied(session, caller.user):
+        call = await common.session_request(request, caller, session_id)
+        if denied := common.owner_denied(call.session, caller.user):
             return denied
-        outcome = await service.interactions.resolve_question(
-            session=session,
+        outcome = await call.service.interactions.resolve_question(
+            session=call.session,
             question_id=question_id,
             answers=_json_answers(payload.answers),
             reject=payload.reject,

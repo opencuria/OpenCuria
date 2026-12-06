@@ -12,11 +12,8 @@ import anyio
 import structlog
 from asgiref.sync import sync_to_async
 
-from apps.harness import tools as harness_tools
 from apps.harness.access.base import WorkspaceAccessor
-from apps.harness.access.guest import guest_of
 from apps.harness.agent_settings.service import (
-    ComputerUseConfigService,
     ComputerUseSettings,
     ProviderConfigService,
 )
@@ -34,6 +31,14 @@ from apps.harness.providers.base import ChatOptions, ProviderError
 from apps.harness.providers.models_catalog import normalize_reasoning_effort
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
+from apps.harness.runs.turn_setup import (
+    TurnSetup,
+    base_tools,
+    close_mcp,
+    connect_mcp,
+    plugin_reloader,
+    turn_scope,
+)
 from apps.harness.tools.base import ToolRegistry
 from apps.harness.tools.skill import SkillCatalog, SkillTool
 from apps.plugins.services.runtime_snapshot import PreparedPluginRuntime
@@ -246,11 +251,7 @@ class _NativeRun:
         accessor = None
         if self.ports.accessor_factory is not None:
             accessor = await self.ports.accessor_factory(str(self.session.workspace_id))
-        # Resolved at call time: tests extend the module's default registry.
-        tools = harness_tools.default_tool_registry(guest_of(accessor))
-        computer_options = await sync_to_async(
-            ComputerUseConfigService().get_or_default
-        )(self.organization_id)
+        tools, computer_options = await base_tools(accessor, self.organization_id)
         if accessor is None or mcp_snapshot is None:
             # Hidden agents (no plugin snapshot) and runs without workspace
             # access get no MCP tools.
@@ -258,47 +259,16 @@ class _NativeRun:
         # MCP plugin runtime: snapshot + connections are prepared BEFORE the
         # runner is constructed so any injected runner_factory sees the same
         # fully-registered ToolRegistry (an injected factory may snapshot/copy
-        # instead of holding the live reference). Prepare ran in the sync ORM
-        # context exactly once (no second ORM/decrypt round in setup).
+        # instead of holding the live reference).
         # Resolved at call time: tests replace the module's runtime class.
         mcp_runtime = mcp_runtime_module.McpRuntime()
         self.mcp_runtime = mcp_runtime
-        await mcp_runtime.setup(
-            accessor=accessor,
-            core_tool_names=tools.names(),
-            prepared=mcp_snapshot,
-            owner_id=str(self.assistant.id),
-            session_id=self.key,
-            turn_id=str(self.assistant.id),
-            runtime_options=dict(computer_options),
-            mode=self.session.mode,
+        setup = TurnSetup(
+            self.turn, self.agent_key, computer_options, self.ports.plugin_runtime
         )
-        mcp_runtime.register_tools(tools)
-        accessor = await mcp_runtime.execution_accessor(accessor)
-        if self.agent_key == "computeruse":
-            mcp_runtime.require_computer_use()
-        if mcp_runtime.skipped:
-            log.warning(
-                "mcp_discovery_health", session_id=self.key, skipped=mcp_runtime.skipped
-            )
+        accessor = await connect_mcp(mcp_runtime, setup, accessor, tools, mcp_snapshot)
         skill_catalog = SkillCatalog(mcp_snapshot.snapshot.skill_entries)
-        reloader = PluginReloader(
-            fingerprint=partial(
-                self.ports.plugin_runtime.fingerprint, self.session.workspace_id
-            ),
-            prepare=partial(
-                self.ports.plugin_runtime.prepare,
-                self.session.workspace_id,
-                self.organization_id,
-            ),
-            runtime=mcp_runtime,
-            registry=tools,
-            accessor=accessor,
-            catalog=skill_catalog,
-            session_id=self.key,
-            turn_id=str(self.assistant.id),
-            runtime_options=dict(computer_options),
-        )
+        reloader = plugin_reloader(setup, mcp_runtime, tools, accessor, skill_catalog)
         self.plugin_reloader = reloader
         await reloader.prime()
         if skill_catalog and "skill" not in tools:
@@ -351,15 +321,7 @@ class _NativeRun:
         reloader = self.plugin_reloader
         agent_configs = dict(models.agent_configs)
         return RunOptions(
-            max_steps=bench.computer_options["max_steps"]
-            if self.agent_key == "computeruse"
-            else None,
-            depth=self.turn["depth"],
-            max_depth=self.turn["max_depth"],
-            history=self.turn["history"],
-            session_id=self.key,
-            workspace_id=str(session.workspace_id),
-            organization_id=str(self.organization_id),
+            **turn_scope(self.turn, self.agent_key, bench.computer_options),
             small_model=models.small_model,
             current_user_message_id=str(context.get("user_message_id", "")),
             # Selected skills apply in full; plugin skills are listed and
@@ -479,22 +441,17 @@ class _NativeRun:
     async def _close_mcp(self) -> None:
         if self.mcp_runtime is None:
             return
-        try:
-            try:
-                await self.ports.finish_mcp_recordings(
-                    self.mcp_runtime, self.session, self.assistant
-                )
-            finally:
-                if self.plugin_reloader is not None:
-                    await self.plugin_reloader.aclose()
-                await self.mcp_runtime.aclose()
-        except asyncio.CancelledError:
-            current = asyncio.current_task()
-            if current is not None and current.cancelling():
-                raise
-            log.warning("mcp_runtime_close_interrupted", session_id=self.key)
-        except Exception:  # pragma: no cover -- best effort
-            log.exception("mcp_runtime_close_failed", session_id=self.key)
+        await close_mcp(
+            self.mcp_runtime,
+            self.plugin_reloader,
+            partial(
+                self.ports.finish_mcp_recordings,
+                self.mcp_runtime,
+                self.session,
+                self.assistant,
+            ),
+            self.key,
+        )
 
 
 class RunExecution:

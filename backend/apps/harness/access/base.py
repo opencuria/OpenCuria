@@ -434,117 +434,85 @@ class WorkspaceAccessor(abc.ABC):
 
 
 class MissingAccessor(WorkspaceAccessor):
-    """Fallback accessor that fails loudly when no accessor is wired."""
+    """Fallback accessor that fails loudly when no accessor is wired.
+
+    Every operation accepts any arguments and raises.
+    """
 
     @staticmethod
     def _missing() -> RuntimeError:
         return RuntimeError("No workspace accessor configured")
 
     @override
-    async def exec_wait(
-        self,
-        command: list[str] | str,
-        workdir: str = HARNESS_WORKSPACE_ROOT,
-        env: dict[str, str] | None = None,
-        timeout: float | None = None,
-    ) -> ExecResult:
+    async def exec_wait(self, *args: object, **kwargs: object) -> ExecResult:
         """Raise (no workspace connected)."""
         raise self._missing()
 
     @override
     async def read_file(
-        self, path: str, max_size: int | None = None
+        self, *args: object, **kwargs: object
     ) -> file_types.FileContent:
         """Raise (no workspace connected)."""
         raise self._missing()
 
     @override
-    async def write_file(self, path: str, content: bytes, mode: int = 0o644) -> None:
+    async def write_file(self, *args: object, **kwargs: object) -> None:
         """Raise (no workspace connected)."""
         raise self._missing()
 
     @override
-    async def list_dir(self, path: str) -> list[file_types.DirEntry]:
+    async def list_dir(
+        self, *args: object, **kwargs: object
+    ) -> list[file_types.DirEntry]:
         """Raise (no workspace connected)."""
         raise self._missing()
 
     @override
-    async def desktop_action(
-        self,
-        action: str,
-        args: dict[str, Any] | None = None,
-        timeout: float | None = None,
-    ) -> dict[str, Any]:
+    async def desktop_action(self, *args: object, **kwargs: object) -> dict[str, Any]:
         """Raise (no workspace connected)."""
         raise self._missing()
 
     @override
-    async def process_start(
-        self,
-        command: str,
-        workdir: str = HARNESS_WORKSPACE_ROOT,
-        env: dict[str, str] | None = None,
-        name: str = "",
-        **scope: Unpack[ProcessScope],
-    ) -> dict[str, Any]:
+    async def process_start(self, *args: object, **kwargs: object) -> dict[str, Any]:
         """Raise (no workspace connected)."""
         raise self._missing()
 
     @override
     async def process_list(
-        self, *, session_id: str | None = None
+        self, *args: object, **kwargs: object
     ) -> list[dict[str, Any]]:
         """Raise (no workspace connected)."""
         raise self._missing()
 
     @override
-    async def process_get(
-        self, process_id: str, *, session_id: str | None = None
-    ) -> dict[str, Any]:
+    async def process_get(self, *args: object, **kwargs: object) -> dict[str, Any]:
         """Raise (no workspace connected)."""
         raise self._missing()
 
     @override
-    async def process_stop(
-        self, process_id: str, *, session_id: str | None = None
-    ) -> dict[str, Any]:
+    async def process_stop(self, *args: object, **kwargs: object) -> dict[str, Any]:
         """Raise (no workspace connected)."""
         raise self._missing()
 
     @override
-    async def process_restart(
-        self, process_id: str, *, session_id: str | None = None
-    ) -> dict[str, Any]:
+    async def process_restart(self, *args: object, **kwargs: object) -> dict[str, Any]:
         """Raise (no workspace connected)."""
         raise self._missing()
 
     @override
-    async def process_delete(self, process_id: str) -> dict[str, Any]:
+    async def process_delete(self, *args: object, **kwargs: object) -> dict[str, Any]:
         """Raise (no workspace connected)."""
         raise self._missing()
 
     @override
     async def open_process(
-        self,
-        command: list[str],
-        workdir: str = HARNESS_WORKSPACE_ROOT,
-        env: dict[str, str] | None = None,
-        timeout: float | None = None,
-        **options: Unpack[OpenProcessOptions],
+        self, *args: object, **kwargs: object
     ) -> WorkspaceByteStream:
         """Raise (no workspace connected)."""
         raise self._missing()
 
     @override
-    async def open_tcp(
-        self,
-        host: str,
-        port: int,
-        *,
-        tls: bool = False,
-        server_hostname: str | None = None,
-        timeout: float | None = None,
-    ) -> WorkspaceByteStream:
+    async def open_tcp(self, *args: object, **kwargs: object) -> WorkspaceByteStream:
         """Raise (no workspace connected)."""
         raise self._missing()
 

@@ -347,6 +347,7 @@ layers = [
   "composition",
   "admission | child_projection | execution | external_execution | finalization | steering",
   "cancellation | preparation | provider_turns | subagent_coordinator | timeline",
+  "turn_setup",
   "background_tasks | events | recovery | settings | settings_snapshot | state | tool_call_parts",
 ]
 

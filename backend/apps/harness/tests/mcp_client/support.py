@@ -72,6 +72,7 @@ class ScriptedProcess:
 
 class ScriptedAccessor:
     def __init__(self, stalls: dict[str, str | None]) -> None:
+        self.workspace_id = "workspace"
         self.closed: list[str] = []
         self.processes = {
             name: ScriptedProcess(name, stall, self.closed)

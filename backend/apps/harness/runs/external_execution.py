@@ -12,11 +12,8 @@ from typing import Any, Unpack
 import structlog
 from asgiref.sync import sync_to_async
 
-from apps.harness import tools as harness_tools
 from apps.harness.access.base import WorkspaceAccessor
-from apps.harness.access.guest import guest_of
 from apps.harness.agent_settings.service import (
-    ComputerUseConfigService,
     ComputerUseSettings,
 )
 from apps.harness.computer_use.recordings import append_video_to_output
@@ -44,6 +41,14 @@ from apps.harness.repositories.engine_transcripts import (
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.runs.state import AdmittedTurn
 from apps.harness.runs.timeline import tail_remainder
+from apps.harness.runs.turn_setup import (
+    TurnSetup,
+    base_tools,
+    close_mcp,
+    connect_mcp,
+    plugin_reloader,
+    turn_scope,
+)
 from apps.harness.tools.base import ToolRegistry
 from apps.plugins.services.runtime_snapshot import PreparedPluginRuntime
 from apps.plugins.services.skills import PluginSkillService
@@ -218,11 +223,7 @@ class _ExternalRun:
         mcp_snapshot = await sync_to_async(self.ports.plugin_runtime.prepare)(
             self.session.workspace_id, self.organization_id
         )
-        # Resolved at call time: tests extend the module's default registry.
-        tools = harness_tools.default_tool_registry(guest_of(accessor))
-        computer_options = await sync_to_async(
-            ComputerUseConfigService().get_or_default
-        )(self.organization_id)
+        tools, computer_options = await base_tools(accessor, self.organization_id)
         if (self.session.agent_name or "").lower() not in _HIDDEN_AGENTS:
             accessor = await self._setup_mcp(
                 accessor, tools, mcp_snapshot, computer_options
@@ -259,42 +260,16 @@ class _ExternalRun:
         # Resolved at call time: tests replace the module's runtime class.
         mcp_runtime = mcp_runtime_module.McpRuntime()
         self.mcp_runtime = mcp_runtime
-        await mcp_runtime.setup(
-            accessor=accessor,
-            core_tool_names=tools.names(),
-            prepared=mcp_snapshot,
-            owner_id=str(self.assistant.id),
-            session_id=self.key,
-            turn_id=str(self.assistant.id),
-            runtime_options=dict(computer_options),
-            mode=self.session.mode,
+        setup = TurnSetup(
+            self.turn,
+            self.session.agent_name,
+            computer_options,
+            self.ports.plugin_runtime,
         )
-        mcp_runtime.register_tools(tools)
-        accessor = await mcp_runtime.execution_accessor(accessor)
-        if self.session.agent_name == "computeruse":
-            mcp_runtime.require_computer_use()
-        if mcp_runtime.skipped:
-            log.warning(
-                "mcp_discovery_health", session_id=self.key, skipped=mcp_runtime.skipped
-            )
+        accessor = await connect_mcp(mcp_runtime, setup, accessor, tools, mcp_snapshot)
         if self.engine_id == "claude":
             # Codex threads keep the dynamic tools they started with.
-            self.plugin_reloader = PluginReloader(
-                fingerprint=partial(
-                    self.ports.plugin_runtime.fingerprint, self.session.workspace_id
-                ),
-                prepare=partial(
-                    self.ports.plugin_runtime.prepare,
-                    self.session.workspace_id,
-                    self.organization_id,
-                ),
-                runtime=mcp_runtime,
-                registry=tools,
-                accessor=accessor,
-                session_id=self.key,
-                turn_id=str(self.assistant.id),
-                runtime_options=dict(computer_options),
-            )
+            self.plugin_reloader = plugin_reloader(setup, mcp_runtime, tools, accessor)
             await self.plugin_reloader.prime()
         return accessor
 
@@ -311,15 +286,7 @@ class _ExternalRun:
         session, assistant, ports = self.session, self.assistant, self.ports
         reloader = self.plugin_reloader
         options = RunOptions(
-            max_steps=computer_options["max_steps"]
-            if session.agent_name == "computeruse"
-            else None,
-            depth=self.turn["depth"],
-            max_depth=self.turn["max_depth"],
-            history=self.turn["history"],
-            session_id=self.key,
-            workspace_id=str(session.workspace_id),
-            organization_id=str(self.organization_id),
+            **turn_scope(self.turn, session.agent_name, computer_options),
             current_user_message_id=str(self.context.get("user_message_id", "")),
             skills=PluginSkillService.merge_bodies(
                 self.context.get("skill_bodies", []),
@@ -572,23 +539,18 @@ class _ExternalRun:
     async def _close_mcp(self) -> None:
         if self.mcp_runtime is None:
             return
-        try:
-            try:
-                await self.ports.finish_mcp_recordings(
-                    self.mcp_runtime, self.session, self.assistant
-                )
-            finally:
-                if self.plugin_reloader is not None:
-                    await self.plugin_reloader.aclose()
-                await self.mcp_runtime.aclose()
-        except asyncio.CancelledError:
-            current = asyncio.current_task()
-            if current is not None and current.cancelling():
-                raise
-            log.warning("mcp_runtime_close_interrupted", session_id=self.key)
-            self.cleanup_confirmed = False
-        except Exception:
-            log.warning("mcp_runtime_close_failed", session_id=self.key, exc_info=True)
+        closed = await close_mcp(
+            self.mcp_runtime,
+            self.plugin_reloader,
+            partial(
+                self.ports.finish_mcp_recordings,
+                self.mcp_runtime,
+                self.session,
+                self.assistant,
+            ),
+            self.key,
+        )
+        if not closed:
             self.cleanup_confirmed = False
 
     async def _settle_ownership(self, ownership: RunOwnership) -> None:

@@ -1,0 +1,189 @@
+"""Tools, plugin MCP servers and shared options of one admitted turn.
+
+Native and external runs open the same workbench around their engines.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from functools import partial
+from typing import TypedDict
+
+import structlog
+from asgiref.sync import sync_to_async
+
+from apps.harness import tools as harness_tools
+from apps.harness.access.base import WorkspaceAccessor
+from apps.harness.access.guest import guest_of
+from apps.harness.agent_settings.service import (
+    ComputerUseConfigService,
+    ComputerUseSettings,
+)
+from apps.harness.mcp_client.reload import PluginReloader
+from apps.harness.mcp_client.runtime import McpRuntime
+from apps.harness.providers.base import LLMMessage
+from apps.harness.runs.state import AdmittedTurn
+from apps.harness.tools.base import ToolRegistry
+from apps.harness.tools.skill import SkillCatalog
+from apps.plugins.services.runtime_snapshot import PreparedPluginRuntime
+from apps.runners.services.workspace_plugin_runtime import WorkspacePluginRuntimeService
+
+log = structlog.get_logger(__name__)
+
+
+class TurnScope(TypedDict):
+    """The run options every engine gets from its admitted turn."""
+
+    max_steps: int | None
+    depth: int
+    max_depth: int
+    history: list[LLMMessage]
+    session_id: str
+    workspace_id: str
+    organization_id: str
+
+
+@dataclass(frozen=True)
+class TurnSetup:
+    """An admitted turn with the settings its tools and plugin servers use."""
+
+    turn: AdmittedTurn
+    agent_name: str
+    computer_options: ComputerUseSettings
+    plugin_runtime: WorkspacePluginRuntimeService
+
+    @property
+    def session_id(self) -> str:
+        """Session UUID string (the run key)."""
+        return str(self.turn["session"].id)
+
+    @property
+    def turn_id(self) -> str:
+        """Assistant message UUID string (owner of the turn's resources)."""
+        return str(self.turn["assistant"].id)
+
+    @property
+    def workspace_id(self) -> uuid.UUID:
+        """Workspace of the session."""
+        return self.turn["session"].workspace_id
+
+
+def turn_scope(
+    turn: AdmittedTurn, agent_name: str, computer_options: ComputerUseSettings
+) -> TurnScope:
+    """Return the shared run options; only Computer Use bounds its steps."""
+    session = turn["session"]
+    return {
+        "max_steps": computer_options["max_steps"]
+        if agent_name == "computeruse"
+        else None,
+        "depth": turn["depth"],
+        "max_depth": turn["max_depth"],
+        "history": turn["history"],
+        "session_id": str(session.id),
+        "workspace_id": str(session.workspace_id),
+        "organization_id": str(turn["organization_id"]),
+    }
+
+
+async def base_tools(
+    accessor: WorkspaceAccessor | None, organization_id: uuid.UUID
+) -> tuple[ToolRegistry, ComputerUseSettings]:
+    """Return the built-in tools for the guest and the computer-use settings."""
+    # Resolved at call time: tests extend the module's default registry.
+    tools = harness_tools.default_tool_registry(guest_of(accessor))
+    computer_options = await sync_to_async(ComputerUseConfigService().get_or_default)(
+        organization_id
+    )
+    return tools, computer_options
+
+
+async def connect_mcp(
+    runtime: McpRuntime,
+    setup: TurnSetup,
+    accessor: WorkspaceAccessor,
+    tools: ToolRegistry,
+    prepared: PreparedPluginRuntime,
+) -> WorkspaceAccessor:
+    """Connect the prepared servers, register their tools, return run access.
+
+    The snapshot was prepared in the sync ORM context exactly once, so setup
+    runs no second ORM/decrypt round.
+    """
+    await runtime.setup(
+        accessor=accessor,
+        core_tool_names=tools.names(),
+        prepared=prepared,
+        owner_id=setup.turn_id,
+        session_id=setup.session_id,
+        turn_id=setup.turn_id,
+        runtime_options=dict(setup.computer_options),
+        mode=setup.turn["session"].mode,
+    )
+    runtime.register_tools(tools)
+    accessor = await runtime.execution_accessor(accessor)
+    if setup.agent_name == "computeruse":
+        runtime.require_computer_use()
+    if runtime.skipped:
+        log.warning(
+            "mcp_discovery_health", session_id=setup.session_id, skipped=runtime.skipped
+        )
+    return accessor
+
+
+def plugin_reloader(
+    setup: TurnSetup,
+    runtime: McpRuntime,
+    tools: ToolRegistry,
+    accessor: WorkspaceAccessor,
+    catalog: SkillCatalog | None = None,
+) -> PluginReloader:
+    """Return the reloader that adds and retires plugin servers mid-run."""
+    plugins = setup.plugin_runtime
+    return PluginReloader(
+        fingerprint=partial(plugins.fingerprint, setup.workspace_id),
+        prepare=partial(
+            plugins.prepare, setup.workspace_id, setup.turn["organization_id"]
+        ),
+        runtime=runtime,
+        registry=tools,
+        accessor=accessor,
+        catalog=catalog,
+        session_id=setup.session_id,
+        turn_id=setup.turn_id,
+        runtime_options=dict(setup.computer_options),
+    )
+
+
+async def close_mcp(
+    runtime: McpRuntime,
+    reloader: PluginReloader | None,
+    finish_recordings: Callable[[], Awaitable[object]],
+    session_id: str,
+) -> bool:
+    """Finish recordings and close the servers; return whether it was clean.
+
+    A cancellation of the closing task itself propagates; an interrupted or
+    failed close is logged and reported as unclean.
+    """
+    try:
+        try:
+            await finish_recordings()
+        finally:
+            if reloader is not None:
+                await reloader.aclose()
+            await runtime.aclose()
+    except asyncio.CancelledError:
+        current = asyncio.current_task()
+        if current is not None and current.cancelling():
+            raise
+        log.warning("mcp_runtime_close_interrupted", session_id=session_id)
+        return False
+    except Exception:
+        # Cleanup boundary: the run still settles when a server will not close.
+        log.warning("mcp_runtime_close_failed", session_id=session_id, exc_info=True)
+        return False
+    return True
