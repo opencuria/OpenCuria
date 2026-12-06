@@ -78,7 +78,7 @@ function byLabelThenKey(a: RunnerTopologyNode, b: RunnerTopologyNode): number {
 }
 
 /** Every key reachable from `seeds` through `next`, seeds included. */
-function walk(seeds: Iterable<string>, next: (key: string) => Iterable<string>): Set<string> {
+export function walk(seeds: Iterable<string>, next: (key: string) => Iterable<string>): Set<string> {
   const visited = new Set(seeds)
   const pending = [...visited]
   for (let key = pending.pop(); key !== undefined; key = pending.pop()) {
@@ -287,7 +287,7 @@ function workspaceConsumers(
   return [node]
 }
 
-function physicalTargets(edges: RunnerTopologyEdge[], from: string): string[] {
+export function physicalTargets(edges: RunnerTopologyEdge[], from: string): string[] {
   return edges
     .filter((edge) => edge.kind === 'physical' && edge.from === from)
     .map((edge) => edge.to)
