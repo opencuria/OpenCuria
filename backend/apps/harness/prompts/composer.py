@@ -27,10 +27,9 @@ from typing import TYPE_CHECKING
 
 import structlog
 
-from apps.harness.access.base import HARNESS_WORKSPACE_ROOT
+from apps.harness.access.base import ACCESSOR_FAILURES, HARNESS_WORKSPACE_ROOT
 from apps.harness.access.guest import guest_of
 from apps.harness.agents.definitions import AgentDefinition
-from common.exceptions import ServiceError
 
 from .opencuria import opencuria_context
 
@@ -143,7 +142,7 @@ class _ContextWalk:
             stored = await accessor.read_file(
                 candidate, max_size=MAX_CONTEXT_FILE_BYTES
             )
-        except (OSError, RuntimeError, ValueError, ServiceError) as exc:
+        except ACCESSOR_FAILURES as exc:
             log.debug("context_file_unreadable", path=candidate, error=str(exc))
             return _NEXT
         if stored.truncated:

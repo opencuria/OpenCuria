@@ -7,6 +7,11 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from apps.harness.computer_use.recordings import (
+    extract_recording_path,
+    truncate_task_output,
+)
+
 from .base import Tool, ToolContext, ToolError, ToolResult
 from .spill import preserve_full_output
 
@@ -73,11 +78,6 @@ async def build_task_result(
 ) -> ToolResult:
     """Build a bounded child result, preserving the full answer when clipped."""
     if agent == "computeruse":
-        from apps.harness.computer_use.recordings import (
-            extract_recording_path,
-            truncate_task_output,
-        )
-
         preview, truncated = truncate_task_output(
             output, extract_recording_path(output), TASK_OUTPUT_MAX_CHARS
         )

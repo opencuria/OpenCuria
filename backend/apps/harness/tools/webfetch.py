@@ -21,10 +21,10 @@ from markdownify import ATX, markdownify
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import override
 
+from apps.harness.providers.egress import pinned_client
 from common.public_egress import (
     NonPublicAddressError,
     UnresolvableHostError,
-    async_pinned_transport,
     resolve_public_addresses,
 )
 
@@ -263,6 +263,7 @@ class WebfetchTool(Tool[WebfetchArgs]):
         """Return a short title for a webfetch invocation."""
         return f"Fetch {args.url[:80]}"
 
+    @override
     async def execute(
         self, args: BaseModel | dict[str, object], ctx: ToolContext
     ) -> ToolResult:
@@ -296,19 +297,19 @@ class WebfetchTool(Tool[WebfetchArgs]):
         )
 
     async def _fetch_body(
-        self, url: httpx.URL, fmt: WebfetchFormat, timeout: float
+        self, url: httpx.URL, fmt: WebfetchFormat, http_timeout: float
     ) -> tuple[bytes, str]:
         """GET *url*, retrying once on a Cloudflare challenge."""
-        body = await self._get(url, _headers(fmt, BROWSER_USER_AGENT), timeout)
+        body = await self._get(url, _headers(fmt, BROWSER_USER_AGENT), http_timeout)
         if body is not None:
             return body
-        retried = await self._get(url, _headers(fmt, HONEST_USER_AGENT), timeout)
+        retried = await self._get(url, _headers(fmt, HONEST_USER_AGENT), http_timeout)
         if retried is None:
             raise ToolError(f"Unable to fetch {url}", tool=self.name)
         return retried
 
     async def _get(
-        self, url: httpx.URL, headers: dict[str, str], timeout: float
+        self, url: httpx.URL, headers: dict[str, str], http_timeout: float
     ) -> tuple[bytes, str] | None:
         """GET *url* hop by hop. Return None to signal a Cloudflare retry.
 
@@ -318,13 +319,12 @@ class WebfetchTool(Tool[WebfetchArgs]):
         target = url
         for _ in range(WEBFETCH_MAX_REDIRECTS + 1):
             host, addresses = await _public_addresses(target)
-            transport = self._transport or async_pinned_transport(host, addresses)
             async with (
-                httpx.AsyncClient(
-                    transport=transport,
-                    timeout=timeout,
-                    follow_redirects=False,
-                    trust_env=False,
+                pinned_client(
+                    host,
+                    addresses,
+                    http_timeout=http_timeout,
+                    transport=self._transport,
                 ) as client,
                 client.stream("GET", target, headers=headers) as response,
             ):

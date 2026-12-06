@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from pydantic import BaseModel, Field
+from typing_extensions import override
 
 from apps.plugins.services.runtime_snapshot import SkillEntry
 
@@ -78,6 +79,7 @@ class SkillTool(Tool[SkillArgs]):
         """Return a short title for a skill invocation."""
         return f"Skill {args.name}"[:120]
 
+    @override
     async def execute(
         self, args: BaseModel | dict[str, Any], ctx: ToolContext
     ) -> ToolResult:

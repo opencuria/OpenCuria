@@ -192,8 +192,28 @@ async def provider_client(
     endpoint = await aresolve_endpoint(
         base_url, provider=provider, private_hosts=private_hosts
     )
+    async with pinned_client(
+        endpoint.host, endpoint.addresses, http_timeout=http_timeout
+    ) as pinned:
+        yield pinned
+
+
+@asynccontextmanager
+async def pinned_client(
+    host: str,
+    addresses: tuple[str, ...],
+    *,
+    http_timeout: httpx.Timeout | float,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> AsyncGenerator[httpx.AsyncClient, None]:
+    """Yield an async client that connects only to *host*'s checked *addresses*.
+
+    Redirects are never followed (callers check every hop) and proxies from
+    the environment are ignored. *transport* replaces the pinned socket
+    layer (tests use ``MockTransport``).
+    """
     async with httpx.AsyncClient(
-        transport=async_pinned_transport(endpoint.host, endpoint.addresses),
+        transport=transport or async_pinned_transport(host, addresses),
         timeout=http_timeout,
         follow_redirects=False,
         trust_env=False,

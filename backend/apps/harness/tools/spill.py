@@ -14,7 +14,11 @@ from typing import Any, Protocol
 
 import structlog
 
-from apps.harness.access.base import MissingAccessor, WorkspaceAccessor
+from apps.harness.access.base import (
+    ACCESSOR_FAILURES,
+    MissingAccessor,
+    WorkspaceAccessor,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -46,14 +50,10 @@ SPILL_DIR = "/workspace/.opencuria/tool-output"
 
 def task_available(ctx: SpillContext) -> bool:
     """Return True when a subagent task tool could process spilled output."""
-    registry = getattr(ctx, "registry", None)
+    registry = ctx.registry
     if registry is None:
         return False
-    try:
-        has_task = "task" in registry
-    except Exception:
-        return False
-    return bool(has_task) and ctx.depth < ctx.max_depth
+    return "task" in registry and ctx.depth < ctx.max_depth
 
 
 def build_spill_hint(path: str, *, task_hint: bool = False) -> str:
@@ -103,7 +103,7 @@ async def spill_full_output(ctx: SpillContext, full_output: str) -> str | None:
     path = f"{SPILL_DIR}/{uuid.uuid4().hex}.log"
     try:
         await accessor.write_file(path, full_output.encode("utf-8"))
-    except Exception as exc:
+    except ACCESSOR_FAILURES as exc:
         log.warning("tool_output_spill_failed", path=path, error=str(exc))
         return None
     return path

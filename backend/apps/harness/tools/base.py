@@ -17,7 +17,12 @@ import structlog
 from pydantic import BaseModel
 from typing_extensions import TypeVar
 
-from apps.harness.access.base import WorkspaceAccessor
+from apps.harness.access.base import (
+    WorkspaceAccessor,
+    sanitize_exec_workdir,
+    validate_harness_env,
+)
+from apps.harness.access.guest import guest_of
 from apps.harness.constants import DEFAULT_MAX_DEPTH
 from apps.harness.providers.base import ToolSchema
 
@@ -98,6 +103,27 @@ class ToolResult:
     attachments: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     # Checked provider content preserves MCP block boundaries and ordering.
     content: list[dict[str, Any]] | None = None
+
+
+def command_target(
+    tool: str, workdir: str, env: dict[str, str] | None, ctx: ToolContext
+) -> tuple[str, dict[str, str]]:
+    """Return a command's checked working directory and environment.
+
+    An empty *workdir* runs in the context's directory.
+
+    Raises:
+        ToolError: The directory is invalid or the environment sets a
+            blocked variable.
+    """
+    try:
+        safe_workdir = sanitize_exec_workdir(
+            workdir or ctx.directory, guest_of(ctx.accessor)
+        )
+        safe_env = validate_harness_env(env or {})
+    except ValueError as exc:
+        raise ToolError(str(exc), tool=tool) from exc
+    return safe_workdir, safe_env
 
 
 class Tool(abc.ABC, Generic[ArgsT]):

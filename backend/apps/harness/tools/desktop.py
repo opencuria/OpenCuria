@@ -6,6 +6,7 @@ import json
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+from typing_extensions import override
 
 from apps.harness.access.guest import guest_of
 from apps.harness.computer_use.desktop import AgentDesktop
@@ -70,6 +71,7 @@ class DesktopTool(Tool[DesktopArgs]):
         """Describe the concrete action for approvals and the timeline."""
         return f"Desktop: {getattr(args, 'action', 'status')}"
 
+    @override
     async def execute(
         self, args: BaseModel | dict[str, object], ctx: ToolContext
     ) -> ToolResult:

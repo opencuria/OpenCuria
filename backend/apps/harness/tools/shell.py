@@ -15,11 +15,11 @@ from apps.harness.access.base import (
     RunnerAccessorError,
     sanitize_exec_workdir,
     sanitize_harness_path,
-    validate_harness_env,
 )
 from apps.harness.access.guest import LINUX_GUEST, GuestPlatform, guest_of
+from apps.harness.json_types import is_object
 
-from .base import Tool, ToolContext, ToolError, ToolResult
+from .base import Tool, ToolContext, ToolError, ToolResult, command_target
 from .truncate import MAX_BYTES, MAX_LINES
 
 __all__ = [
@@ -116,41 +116,50 @@ def _is_external_path(path: str, guest: GuestPlatform = LINUX_GUEST) -> bool:
     return True
 
 
+def _native_spans(command: str, guest: GuestPlatform) -> list[tuple[int, int]] | None:
+    """Return the spans of guest-native workspace paths, or None if one escapes.
+
+    Linux guests return every spelling unchanged: no native spans there.
+    """
+    spans: list[tuple[int, int]] = []
+    for match in _WINDOWS_PATH_RE.finditer(command):
+        mapped = guest.to_workspace_path(match.group(0))
+        if mapped is None:
+            return None
+        if mapped != match.group(0):
+            spans.append(match.span())
+    return spans
+
+
 def detect_external_directory(command: str, guest: GuestPlatform = LINUX_GUEST) -> bool:
-    """Return True when *command* references paths outside /workspace.
+    r"""Return True when *command* references paths outside /workspace.
 
     Conservative: any absolute path outside ``/workspace`` counts,
     including quoted strings and ``/workspace/../..`` escapes (resolved
     via ``normpath``). Safe device aliases (``/dev/null`` et al.) and
     ``/workspace`` paths are ignored. Empty commands return False. On
-    Windows guests drive and UNC paths outside ``C:\\workspace`` count
+    Windows guests drive and UNC paths outside ``C:\workspace`` count
     too, while MSYS2 spellings of the workspace (``/c/workspace``) do not.
     """
     if not command or not command.strip():
         return False
-    # Linux guests return every spelling unchanged: no native spans there.
-    native_spans: list[tuple[int, int]] = []
-    for match in _WINDOWS_PATH_RE.finditer(command):
-        mapped = guest.to_workspace_path(match.group(0))
-        if mapped is None:
-            return True
-        if mapped != match.group(0):
-            native_spans.append(match.span())
+    native_spans = _native_spans(command, guest)
+    if native_spans is None:
+        return True
     posix_tokens = [
         match.group(0)
         for match in _EXTERNAL_PATH_RE.finditer(command)
         if not any(start <= match.start() < end for start, end in native_spans)
     ]
-    for token in posix_tokens:
-        if _is_external_path(token, guest):
-            return True
+    if any(_is_external_path(token, guest) for token in posix_tokens):
+        return True
     if ".." not in command:
         return False
-    for candidate in posix_tokens:
-        if candidate.startswith(HARNESS_WORKSPACE_ROOT + "/"):
-            if _is_external_path(candidate, guest):
-                return True
-    return False
+    return any(
+        candidate.startswith(HARNESS_WORKSPACE_ROOT + "/")
+        and _is_external_path(candidate, guest)
+        for candidate in posix_tokens
+    )
 
 
 def shell_permission_action(
@@ -179,7 +188,7 @@ def shell_permission_action(
         if target != session:
             prefix.append(f"cd {shlex.quote(workdir)} &&")
     env = args.get("env")
-    if isinstance(env, dict) and env:
+    if is_object(env) and env:
         assignments = " ".join(
             f"{key}={shlex.quote(str(value))}" for key, value in env.items()
         )
@@ -254,16 +263,7 @@ class BashTool(Tool[BashArgs]):
         args = validated
         if not args.command.strip():
             raise ToolError("command must not be empty", tool=self.name)
-        try:
-            workdir = sanitize_exec_workdir(
-                args.workdir or ctx.directory, guest_of(ctx.accessor)
-            )
-        except ValueError as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
-        try:
-            env = validate_harness_env(args.env or {})
-        except ValueError as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
+        workdir, env = command_target(self.name, args.workdir, args.env, ctx)
         try:
             result = await ctx.accessor.exec_wait(
                 args.command,
@@ -299,6 +299,32 @@ class BashTool(Tool[BashArgs]):
         return ToolResult(output=output, truncated=truncated, metadata=metadata)
 
 
+async def _search(tool: str, ctx: ToolContext, command: str) -> list[str]:
+    """Run a search command in the workspace; return its non-empty lines.
+
+    Exit code 1 means no match; anything else above 0 is a failure.
+    """
+    try:
+        result = await ctx.accessor.exec_wait(
+            command, workdir=HARNESS_WORKSPACE_ROOT, timeout=30.0
+        )
+    except (RunnerAccessorError, TimeoutError) as exc:
+        raise ToolError(str(exc), tool=tool) from exc
+    if result.exit_code not in (0, 1):
+        raise ToolError(
+            f"{tool} failed with exit {result.exit_code}: {result.stderr.strip()}",
+            tool=tool,
+        )
+    return [line for line in result.stdout.splitlines() if line.strip()]
+
+
+def _capped(line: str) -> str:
+    """Clip one grep output line to the line-length cap."""
+    if len(line) <= GREP_MAX_LINE_LENGTH:
+        return line
+    return f"{line[:GREP_MAX_LINE_LENGTH]}{_GREP_LINE_SUFFIX}"
+
+
 class GlobTool(Tool[GlobArgs]):
     """Find files by glob pattern (rg --files, find fallback)."""
 
@@ -329,18 +355,7 @@ class GlobTool(Tool[GlobArgs]):
             f"{shlex.quote(args.pattern.rsplit('/', 1)[-1])} 2>/dev/null) "
             f"| head -n {GLOB_MAX_RESULTS + 1}"
         )
-        try:
-            result = await ctx.accessor.exec_wait(
-                command, workdir=HARNESS_WORKSPACE_ROOT, timeout=30.0
-            )
-        except (RunnerAccessorError, TimeoutError) as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
-        if result.exit_code not in (0, 1):
-            raise ToolError(
-                f"glob failed with exit {result.exit_code}: {result.stderr.strip()}",
-                tool=self.name,
-            )
-        paths = [line for line in result.stdout.splitlines() if line.strip()]
+        paths = await _search(self.name, ctx, command)
         truncated = len(paths) > GLOB_MAX_RESULTS
         paths = paths[:GLOB_MAX_RESULTS]
         return ToolResult(
@@ -382,26 +397,9 @@ class GrepTool(Tool[GrepArgs]):
             "2>/dev/null) "
             f"| head -n {GREP_MAX_RESULTS + 1}"
         )
-        try:
-            result = await ctx.accessor.exec_wait(
-                command, workdir=HARNESS_WORKSPACE_ROOT, timeout=30.0
-            )
-        except (RunnerAccessorError, TimeoutError) as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
-        if result.exit_code not in (0, 1):
-            raise ToolError(
-                f"grep failed with exit {result.exit_code}: {result.stderr.strip()}",
-                tool=self.name,
-            )
-        lines = [line for line in result.stdout.splitlines() if line.strip()]
+        lines = await _search(self.name, ctx, command)
         truncated = len(lines) > GREP_MAX_RESULTS
-        lines = lines[:GREP_MAX_RESULTS]
-        capped: list[str] = []
-        for line in lines:
-            if len(line) > GREP_MAX_LINE_LENGTH:
-                line = f"{line[:GREP_MAX_LINE_LENGTH]}{_GREP_LINE_SUFFIX}"
-            capped.append(line)
-        lines = capped
+        lines = [_capped(line) for line in lines[:GREP_MAX_RESULTS]]
         return ToolResult(
             output="\n".join(lines),
             truncated=truncated,

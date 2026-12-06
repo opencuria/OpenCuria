@@ -17,6 +17,8 @@ from typing import Any
 
 from typing_extensions import override
 
+from common.exceptions import ServiceError
+
 from . import file_types
 from .guest import HARNESS_WORKSPACE_ROOT, LINUX_GUEST, GuestPlatform
 from .process_launch import BackgroundProcessLaunch, CommandEnv, ProcessStreamLaunch
@@ -183,6 +185,17 @@ class StreamClosedError(RuntimeError):
 
 class RunnerAccessorError(RuntimeError):
     """Raised when the runner reports a harness operation failure."""
+
+
+#: What a failed workspace call raises: OS and timeout errors, runner-reported
+#: failures (:class:`RunnerAccessorError`), rejected paths or arguments, and
+#: service errors such as an offline runner or a missing workspace.
+ACCESSOR_FAILURES: tuple[type[Exception], ...] = (
+    OSError,
+    RuntimeError,
+    ValueError,
+    ServiceError,
+)
 
 
 class WorkspaceByteStream(abc.ABC):

@@ -7,11 +7,14 @@ import json
 from dataclasses import replace
 from typing import Any
 
-from apps.harness.access.base import RunnerAccessorError, WorkspaceAccessor
+from apps.harness.access.base import (
+    ACCESSOR_FAILURES,
+    RunnerAccessorError,
+    WorkspaceAccessor,
+)
 from apps.harness.json_types import is_object
 from apps.harness.providers.base import LLMMessage
 from apps.harness.redaction import redact_arguments, redact_text, redact_value
-from common.exceptions import ServiceError
 
 from .budget import (
     AuthorizeRead,
@@ -33,10 +36,6 @@ from .limits import (
     MAX_USER_IMAGE_BLOCKS,
 )
 from .references import MediaReference, media_references
-
-#: Failures that leave a referenced image as a path: unreadable or denied
-#: files, runner errors, budgets and images that cannot be previewed.
-_IMAGE_LOAD_FAILURES = (OSError, RuntimeError, ValueError, ServiceError)
 
 
 def mcp_content_blocks(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -270,7 +269,9 @@ async def _image_reference_blocks(
         return [*blocks, *content_blocks(notice)]
     try:
         return [*blocks, await loader.load(reference.path, reference.kind)]
-    except _IMAGE_LOAD_FAILURES:
+    except ACCESSOR_FAILURES:
+        # Unreadable or denied files, runner errors, budgets (MediaLimitError)
+        # and undecodable images (ImagePreviewError) keep the path.
         loader.skip(reference.path, reference.kind)
         notice = image_path_notice(
             reference.path, "preview unavailable; inspect the file if needed"

@@ -24,7 +24,7 @@ class QuestionItem(BaseModel):
     header: str = Field(default="", description="Optional section header.")
     question: str = Field(description="The question text.")
     options: list[QuestionOption] = Field(
-        default_factory=list,
+        default_factory=list[QuestionOption],
         description=(
             "Selectable options. The user can always also type a custom "
             "free-text answer, so never add an 'Other' or catch-all option."
@@ -95,8 +95,6 @@ class QuestionTool(Tool[QuestionArgs]):
                 f"Question timed out after {timeout:.0f}s",
                 tool=self.name,
             ) from exc
-        if not isinstance(answers, list):
-            raise ToolError("Question answers must be a list", tool=self.name)
         return ToolResult(
             output=json.dumps({"answers": answers}, ensure_ascii=False),
             metadata={"answers": answers, "questions": payload},

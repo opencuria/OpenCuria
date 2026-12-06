@@ -18,12 +18,12 @@ from typing import Any
 import structlog
 
 from apps.harness.access.base import (
+    ACCESSOR_FAILURES,
     HARNESS_WORKSPACE_ROOT,
     AccessorFactory,
     WorkspaceAccessor,
 )
 from apps.harness.json_types import is_object
-from common.exceptions import ServiceError
 
 from .formats import DATA_URL_RE
 from .image_preview import image_path_notice
@@ -117,7 +117,7 @@ class ToolMediaStore:
                 if accessor is None:
                     accessor = await self._accessor(workspace_id)
                 await accessor.write_file(path, payload)
-            except (OSError, RuntimeError, ValueError, ServiceError) as exc:
+            except ACCESSOR_FAILURES as exc:
                 # The tool part keeps its text; only the media is dropped.
                 log.warning(
                     "tool_media_not_persisted",

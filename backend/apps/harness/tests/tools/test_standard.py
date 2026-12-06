@@ -164,6 +164,32 @@ async def test_read_miss_suggests_siblings() -> None:
         await tool.execute({"path": "note.txt"}, _ctx(accessor))
 
 
+class _UnlistableAccessor(FakeAccessor):
+    """Reads miss and listing the directory fails with *error*."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__()
+        self.list_error = error
+
+    async def list_dir(self, path: str):
+        raise self.list_error
+
+
+async def test_read_miss_without_listing_has_no_suggestions() -> None:
+    """A directory the runner cannot list just reports the miss."""
+    accessor = _UnlistableAccessor(RunnerAccessorError("list failed"))
+    with pytest.raises(ToolError) as caught:
+        await ReadTool().execute({"path": "note.txt"}, _ctx(accessor))
+    assert "Did you mean" not in str(caught.value)
+
+
+async def test_read_miss_does_not_hide_programming_errors() -> None:
+    """Only workspace failures skip the suggestions; a bug surfaces."""
+    accessor = _UnlistableAccessor(TypeError("bug"))
+    with pytest.raises(TypeError, match="bug"):
+        await ReadTool().execute({"path": "note.txt"}, _ctx(accessor))
+
+
 async def test_write_happy_path(fake_accessor) -> None:
     """Write stores content through the accessor."""
     result = await WriteTool().execute(

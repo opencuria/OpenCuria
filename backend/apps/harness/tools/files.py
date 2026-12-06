@@ -6,7 +6,11 @@ import base64
 
 from pydantic import BaseModel, Field
 
-from apps.harness.access.base import RunnerAccessorError, sanitize_harness_path
+from apps.harness.access.base import (
+    ACCESSOR_FAILURES,
+    RunnerAccessorError,
+    sanitize_harness_path,
+)
 from apps.harness.access.guest import guest_of
 from apps.harness.media.formats import (
     SUPPORTED_IMAGE_MIMES,
@@ -118,22 +122,13 @@ async def _miss_message(safe_path: str, exc: Exception, ctx: ToolContext) -> str
 
 async def _sibling_suggestions_async(safe_path: str, ctx: ToolContext) -> list[str]:
     """Awaitable sibling lookup (best effort, swallows errors)."""
-    accessor = getattr(ctx, "accessor", None)
-    list_dir = getattr(accessor, "list_dir", None)
-    if list_dir is None:
-        return []
     dirname = safe_path.rsplit("/", 1)[0] or "/workspace"
     wanted = safe_path.rsplit("/", 1)[-1].lower()
     try:
-        entries = await list_dir(dirname)
-    except Exception:
+        entries = await ctx.accessor.list_dir(dirname)
+    except ACCESSOR_FAILURES:
         return []
-    names: list[str] = []
-    for entry in entries or []:
-        name = getattr(entry, "name", "") or ""
-        if not name:
-            continue
-        names.append(name)
+    names = [entry.name for entry in entries if entry.name]
     if not names:
         return []
     ranked = sorted(

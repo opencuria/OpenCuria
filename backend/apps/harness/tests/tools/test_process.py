@@ -214,6 +214,27 @@ async def test_process_tools_translate_runner_errors() -> None:
         await ProcessDeleteTool().execute({"process_id": "proc-1"}, _ctx(failing))
 
 
+@pytest.mark.parametrize(
+    "error", [ValueError("unknown process"), TimeoutError("runner timed out")]
+)
+async def test_process_delete_reports_rejected_and_timed_out_calls(
+    error: Exception,
+) -> None:
+    """process_delete turns rejected and timed-out calls into tool errors too."""
+    with pytest.raises(ToolError, match=str(error)):
+        await ProcessDeleteTool().execute(
+            {"process_id": "proc-1"}, _ctx(FakeAccessor(error=error))
+        )
+
+
+async def test_process_tools_do_not_hide_programming_errors() -> None:
+    """Only workspace failures become tool errors; a bug surfaces."""
+    with pytest.raises(TypeError, match="bug"):
+        await ProcessGetTool().execute(
+            {"process_id": "proc-1"}, _ctx(FakeAccessor(error=TypeError("bug")))
+        )
+
+
 async def test_process_start_maps_windows_workdirs(fake_accessor) -> None:
     """Background processes accept the native workspace spelling as workdir."""
     from apps.harness.access.guest import WINDOWS_GUEST
