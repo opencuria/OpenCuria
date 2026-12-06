@@ -20,6 +20,14 @@ import {
 import type { ChatTimelineController } from '@opencuria/chat-core/chatTimelineController'
 import type { HarnessTimeline } from '@opencuria/client/types/harness'
 
+/** Generations of the session list and the selection; responses of older ones are dropped. */
+interface SelectionCounters {
+  activeSelection: number
+  sessions: number
+  /** Workspace the session list belongs to. */
+  sessionsWorkspace: string | null
+}
+
 export function createHarnessState() {
   const sessions = ref<HarnessSession[]>([])
   /** Messages keyed by session id. */
@@ -72,10 +80,10 @@ export function createHarnessState() {
   /** Sessions with a user-initiated turn request in flight (they fetch themselves). */
   const userTurnRequests = new Map<string, number>()
   /** Generations that fence stale session-list and selection responses. */
-  const counters = {
+  const counters: SelectionCounters = {
     activeSelection: 0,
     sessions: 0,
-    sessionsWorkspace: null as string | null,
+    sessionsWorkspace: null,
   }
 
   return {
