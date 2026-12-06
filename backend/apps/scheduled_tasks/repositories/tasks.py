@@ -165,18 +165,8 @@ class ScheduledTaskRepository:
             "name": task.name,
             "workspace_id": str(task.workspace_id),
             "organization_id": str(task.organization_id),
-            "prompt": task.prompt,
-            "mode": task.mode,
-            "model": task.model,
-            "reasoning_effort": task.reasoning_effort,
-            "harness_id": task.harness_id,
-            "skill_ids": list(task.skill_ids or []),
-            "recurrence": task.recurrence,
-            "weekdays": list(task.weekdays or []),
-            "cron_expression": task.cron_expression,
+            **task.run_settings(),
             "run_date": task.run_date.isoformat() if task.run_date else None,
-            "local_time": task.local_time.strftime("%H:%M"),
-            "timezone_name": task.timezone_name,
         }
 
     @staticmethod

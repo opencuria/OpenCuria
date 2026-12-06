@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import TypeVar
 
 from asgiref.sync import sync_to_async
@@ -90,6 +91,28 @@ def _organization(request: HttpRequest, *, member: bool = True) -> uuid.UUID | _
     return org_id
 
 
+@dataclass(frozen=True)
+class _Caller:
+    """The organization and user an async route acts for (scope checked)."""
+
+    organization_id: uuid.UUID
+    user_id: int
+
+    async def task(self, task_id: uuid.UUID) -> ScheduledTask:
+        """Return one of the caller's scheduled tasks."""
+        return await sync_to_async(_service().get)(
+            task_id, organization_id=self.organization_id, owner_id=self.user_id
+        )
+
+
+async def _caller(request: HttpRequest) -> _Caller | _Error:
+    """Return who an async route acts for, after its API key scope check."""
+    scope = await sync_to_async(_organization)(request)
+    if isinstance(scope, Status):
+        return scope
+    return _Caller(organization_id=scope, user_id=authenticated_user(request).id)
+
+
 def _guarded(call: Callable[[], Status[_Body]]) -> Answer[_Body]:
     """Run a service call; answer its not-found and validation errors."""
     try:
@@ -116,18 +139,8 @@ def _task_out(task: ScheduledTask) -> ScheduledTaskOut:
             "id": task.id,
             "name": task.name,
             "workspace_id": task.workspace_id,
-            "prompt": task.prompt,
-            "mode": task.mode,
-            "model": task.model,
-            "reasoning_effort": task.reasoning_effort,
-            "harness_id": task.harness_id,
-            "skill_ids": list(task.skill_ids or []),
-            "recurrence": task.recurrence,
-            "weekdays": list(task.weekdays or []),
-            "cron_expression": task.cron_expression,
+            **task.run_settings(),
             "run_date": task.run_date,
-            "local_time": task.local_time.strftime("%H:%M"),
-            "timezone_name": task.timezone_name,
             "enabled": task.enabled,
             "is_running": getattr(task, "is_running", False),
             "next_run_at": task.next_run_at,
@@ -238,22 +251,20 @@ async def patch_scheduled_task(
     """Change one of the caller's scheduled tasks."""
     if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
         return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
-    scope = await sync_to_async(_organization)(request)
-    if isinstance(scope, Status):
-        return scope
-    owner_id = authenticated_user(request).id
+    caller = await _caller(request)
+    if isinstance(caller, Status):
+        return caller
 
     async def update() -> Status[ScheduledTaskOut]:
-        service = _service()
-        task = await sync_to_async(service.get)(
-            task_id, organization_id=scope, owner_id=owner_id
-        )
+        task = await caller.task(task_id)
         workspace_id = (
-            await _owned_workspace_id(request, scope, payload.workspace_id)
+            await _owned_workspace_id(
+                request, caller.organization_id, payload.workspace_id
+            )
             if payload.workspace_id is not None
             else None
         )
-        updated = await sync_to_async(service.update)(
+        updated = await sync_to_async(_service().update)(
             task,
             payload.model_dump(
                 exclude_unset=True, exclude_none=True, exclude={"workspace_id"}
@@ -292,15 +303,12 @@ async def run_scheduled_task(
     """Run one of the caller's scheduled tasks now."""
     if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
         return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
-    scope = await sync_to_async(_organization)(request)
-    if isinstance(scope, Status):
-        return scope
-    owner_id = authenticated_user(request).id
+    caller = await _caller(request)
+    if isinstance(caller, Status):
+        return caller
 
     async def run() -> Status[ScheduledTaskRunOut]:
-        task = await sync_to_async(_service().get)(
-            task_id, organization_id=scope, owner_id=owner_id
-        )
+        task = await caller.task(task_id)
         return Status(202, _run_out(await ScheduledRunLauncher().run_now(task)))
 
     return await _guarded_async(run)

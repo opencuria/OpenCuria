@@ -111,6 +111,25 @@ class ScheduledTask(models.Model):
     def __str__(self) -> str:
         return self.name
 
+    def run_settings(self) -> dict[str, object]:
+        """Return how each run is configured and scheduled (JSON values).
+
+        The API shows them and every run keeps a snapshot of them.
+        """
+        return {
+            "prompt": self.prompt,
+            "mode": self.mode,
+            "model": self.model,
+            "reasoning_effort": self.reasoning_effort,
+            "harness_id": self.harness_id,
+            "skill_ids": list(self.skill_ids or []),
+            "recurrence": self.recurrence,
+            "weekdays": list(self.weekdays or []),
+            "cron_expression": self.cron_expression,
+            "local_time": self.local_time.strftime("%H:%M"),
+            "timezone_name": self.timezone_name,
+        }
+
 
 class ScheduledTaskSchedulerLease(models.Model):
     """Singleton database lease guarding the scheduler process."""
