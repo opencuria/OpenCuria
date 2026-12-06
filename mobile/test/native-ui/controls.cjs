@@ -6,6 +6,13 @@ const { Pressable, Text, TextInput, View } = require("react-native");
 
 const h = React.createElement;
 
+/** `props` without the native-only `names`, which host views do not take. */
+function without(props, names) {
+  return Object.fromEntries(
+    Object.entries(props).filter(([name]) => !names.includes(name)),
+  );
+}
+
 exports.Button = ({ title, icon, busy, disabled, ...props }) =>
   h(
     Pressable,
@@ -22,8 +29,9 @@ exports.Button = ({ title, icon, busy, disabled, ...props }) =>
     icon,
     h(Text, null, busy ? `${title}…` : title),
   );
-exports.IconButton = ({ icon, symbol, label, disabled, ...props }) =>
-  h(
+exports.IconButton = ({ icon, label, disabled, ...rest }) => {
+  const props = without(rest, ["symbol"]);
+  return h(
     Pressable,
     {
       ...props,
@@ -37,9 +45,11 @@ exports.IconButton = ({ icon, symbol, label, disabled, ...props }) =>
     },
     icon,
   );
+};
 exports.NativeAction = (props) => h(Pressable, props);
 exports.NativeTextField = React.forwardRef(
-  ({ label, grouped, trailingAction, ...props }, ref) => {
+  ({ label, trailingAction, ...rest }, ref) => {
+    const props = without(rest, ["grouped"]);
     const input = h(TextInput, {
       ...props,
       accessibilityLabel: props.accessibilityLabel ?? label,
