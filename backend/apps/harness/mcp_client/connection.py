@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import math
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -145,7 +145,7 @@ class McpServerConnection:
     organization_id: uuid.UUID | None = None
     startup_timeout_seconds: float = 30.0
     request_timeout_seconds: float = 60.0
-    tool_policy: dict[str, object] = field(default_factory=dict[str, object])
+    tool_policy: Mapping[str, object] = field(default_factory=dict[str, object])
     run_context: dict[str, object] = field(
         default_factory=dict[str, object], repr=False
     )

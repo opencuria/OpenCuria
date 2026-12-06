@@ -81,11 +81,11 @@ class FakeMcpConnection:
         self.closed = False
         self.healthy = not fail
 
-    async def approval_reason(self, name: str, args: dict[str, Any]) -> str | None:
+    async def approval_reason(self, tool: str, arguments: dict[str, Any]) -> str | None:
         return None
 
-    async def call_tool(self, name: str, args: dict[str, Any]) -> ToolResult:
-        self.calls.append((name, dict(args)))
+    async def call_tool(self, original_name: str, args: dict[str, Any]) -> ToolResult:
+        self.calls.append((original_name, dict(args)))
         if self._fail:
             raise ToolError(self._fail)
         return ToolResult(output=f"echo:{args.get('text')}")
@@ -133,7 +133,7 @@ async def test_runner_run_with_fake_mcp_tool_round_trip():
 
     runner = HarnessRunner(
         models=ModelBinding(
-            lambda ref: ResolvedModel(
+            lambda model_ref: ResolvedModel(
                 adapter=provider,
                 model_id="m",
                 provider="fake",
@@ -180,7 +180,7 @@ async def test_harness_service_mcp_wiring_success_and_cleanup(harness_workspace)
 
     from apps.harness.permissions.evaluator import PermissionEvaluator
 
-    async def _emit(event: str, data: dict) -> None:
+    async def _emit(event: str, data: dict[str, Any]) -> None:
         return None
 
     service = HarnessService(
@@ -201,7 +201,7 @@ async def test_harness_service_mcp_wiring_success_and_cleanup(harness_workspace)
             return accessor
 
         def __init__(self) -> None:
-            self.skipped: list[dict] = []
+            self.skipped: list[dict[str, Any]] = []
 
         async def setup(self, prepared, accessor, scope, *, core_tool_names):
             seen["skills"] = prepared.snapshot.plugin_skills
@@ -226,7 +226,9 @@ async def test_harness_service_mcp_wiring_success_and_cleanup(harness_workspace)
             organization_id=harness_workspace.runner.organization_id,
             workspace_id=str(harness_workspace.id),
         )
-        await service.run_registry.get_task(str(session.id))
+        task = service.run_registry.get_task(str(session.id))
+        assert task is not None
+        await task
     finally:
         mcp_runtime_module.McpRuntime = real_mcp_runtime
 
@@ -257,7 +259,7 @@ async def test_harness_service_mcp_missing_credentials_fail_run(harness_workspac
 
     provider = FakeProvider()
 
-    async def _emit(event: str, data: dict) -> None:
+    async def _emit(event: str, data: dict[str, Any]) -> None:
         return None
 
     service = HarnessService(
@@ -273,7 +275,7 @@ async def test_harness_service_mcp_missing_credentials_fail_run(harness_workspac
     real_mcp_runtime = mcp_runtime_module.McpRuntime
 
     class FailingRuntime:
-        skipped: list[dict] = []
+        skipped: list[dict[str, Any]] = []
 
         async def setup(self, *args, **kwargs):
             from apps.plugins.services.runtime import PluginCredentialConfigError
@@ -297,7 +299,9 @@ async def test_harness_service_mcp_missing_credentials_fail_run(harness_workspac
             organization_id=harness_workspace.runner.organization_id,
             workspace_id=str(harness_workspace.id),
         )
-        await service.run_registry.get_task(str(session.id))
+        task = service.run_registry.get_task(str(session.id))
+        assert task is not None
+        await task
     finally:
         mcp_runtime_module.McpRuntime = real_mcp_runtime
     assistant.refresh_from_db()
@@ -328,7 +332,7 @@ async def test_harness_run_survives_failing_http_mcp_startup(harness_workspace):
             self.calls += 1
             yield Delta(text="done", usage=Usage(1, 1, 2))
 
-    async def _emit(event: str, data: dict) -> None:
+    async def _emit(event: str, data: dict[str, Any]) -> None:
         return None
 
     provider = TextProvider()
@@ -347,7 +351,9 @@ async def test_harness_run_survives_failing_http_mcp_startup(harness_workspace):
             organization_id=harness_workspace.runner.organization_id,
             workspace_id=str(harness_workspace.id),
         )
-        await service.run_registry.get_task(str(session.id))
+        task = service.run_registry.get_task(str(session.id))
+        assert task is not None
+        await task
     finally:
         mcp_runtime_module.McpRuntime = real_mcp_runtime
     assistant.refresh_from_db()

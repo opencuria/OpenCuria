@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import ssl
 import uuid
 from contextlib import AsyncExitStack
 
@@ -20,23 +21,26 @@ import mcp.types as types
 import pytest
 import structlog
 from mcp.shared.message import SessionMessage
+from typing_extensions import override
 
-from apps.harness.access.base import MissingAccessor
+from apps.harness.access.base import MissingAccessor, WorkspaceByteStream
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.mcp_client import connection as conn_module
 from apps.harness.mcp_client.discovery import McpServerHealthError
-from apps.harness.mcp_client.transports import open_transport
 from apps.harness.mcp_client.stdio import (
     MAX_STDIO_LINE_BYTES,
     workspace_stdio_client,
 )
+from apps.harness.mcp_client.transports import open_transport
 from apps.harness.mcp_client.workspace_http import (
     TlsRelay,
     WorkspaceNetworkStream,
     parse_mcp_http_url,
     validate_header_items,
 )
+from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.tests.mcp_client.hardening_support import server_connection
+from apps.harness.tests.mcp_client.support import ByteStreamDouble
 
 _LAUNCH = ProcessStreamLaunch(["x"])
 
@@ -50,11 +54,11 @@ _LAUNCH = ProcessStreamLaunch(["x"])
 
 
 def test_parse_mcp_http_url_rejects_userinfo_fragment_bad_host():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="userinfo"):
         parse_mcp_http_url("http://user:pass@localhost:8123/mcp")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="fragment"):
         parse_mcp_http_url("http://localhost:8123/mcp#frag")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="no valid host"):
         parse_mcp_http_url("http://bad host!!:8123/mcp")
     scheme, host, port, target = parse_mcp_http_url("http://localhost:8123/mcp?x=1")
     assert (scheme, host, port, target) == ("http", "localhost", 8123, "/mcp?x=1")
@@ -65,18 +69,19 @@ def test_parse_mcp_http_url_rejects_userinfo_fragment_bad_host():
 
 
 def test_header_validation_rejects_crlf():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="header value is invalid"):
         validate_header_items({"X-Ok": "bad\r\ninjected: 1"})
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="header name is invalid"):
         validate_header_items({"Bad\nName": "x"})
     assert validate_header_items({"X-Ok": "fine"}) == {"X-Ok": "fine"}
 
 
 async def test_tls_upgrade_writes_no_plaintext_before_relay():
-    events: list[tuple] = []
+    events: list[tuple[str, int, bool, str | None]] = []
 
-    class RelayStream:
+    class RelayStream(ByteStreamDouble):
         def __init__(self, tls: bool):
+            super().__init__()
             self.tls = tls
             self.sent = bytearray()
             self.eof = False
@@ -98,10 +103,17 @@ async def test_tls_upgrade_writes_no_plaintext_before_relay():
     plain = RelayStream(tls=False)
     upgraded = RelayStream(tls=True)
 
-    class Accessor:
+    class Accessor(FakeAccessor):
+        @override
         async def open_tcp(
-            self, host, port, tls=False, server_hostname=None, timeout=None
-        ):
+            self,
+            host: str,
+            port: int,
+            *,
+            tls: bool = False,
+            server_hostname: str | None = None,
+            timeout: float | None = None,
+        ) -> WorkspaceByteStream:
             events.append((host, port, tls, server_hostname))
             return upgraded if tls else plain
 
@@ -110,7 +122,9 @@ async def test_tls_upgrade_writes_no_plaintext_before_relay():
     stream = WorkspaceNetworkStream(
         raw, relay=TlsRelay(accessor, "example.internal", 443)
     )
-    await stream.start_tls(None, server_hostname="example.internal")
+    await stream.start_tls(
+        ssl.create_default_context(), server_hostname="example.internal"
+    )
     # The plain probe never saw HTTP bytes; only the TLS relay was opened.
     assert bytes(plain.sent) == b""
     assert plain.eof is True
@@ -122,7 +136,9 @@ async def test_tls_upgrade_writes_no_plaintext_before_relay():
         raw2, relay=TlsRelay(accessor, "example.internal", 443)
     )
     with pytest.raises(RuntimeError):
-        await stream2.start_tls(None, server_hostname="evil.example")
+        await stream2.start_tls(
+            ssl.create_default_context(), server_hostname="evil.example"
+        )
 
 
 # -- SSE protocol over workspace streams --------------------------------------
@@ -131,8 +147,9 @@ async def test_tls_upgrade_writes_no_plaintext_before_relay():
 # -- stdio: multibyte splits, oversize/invalid close --------------------------
 
 
-class _ProcStream:
+class _ProcStream(ByteStreamDouble):
     def __init__(self, chunks: list[bytes]) -> None:
+        super().__init__()
         self._chunks = list(chunks)
         self.sent: list[bytes] = []
         self.eof_sent = False
@@ -155,11 +172,13 @@ class _ProcStream:
         self.closed = True
 
 
-class _ProcAccessor:
+class _ProcAccessor(FakeAccessor):
     def __init__(self, stream: _ProcStream) -> None:
+        super().__init__()
         self.stream = stream
 
-    async def open_process(self, launch: ProcessStreamLaunch):
+    @override
+    async def open_process(self, launch: ProcessStreamLaunch) -> WorkspaceByteStream:
         return self.stream
 
 
@@ -188,6 +207,7 @@ async def test_stdio_split_multibyte_reassembled():
     async with workspace_stdio_client(_ProcAccessor(stream), _LAUNCH) as (read, _):
         message = await read.receive()
         assert isinstance(message, SessionMessage)
+        assert isinstance(message.message.root, types.JSONRPCResponse)
         assert message.message.root.id == 3
 
 
@@ -251,12 +271,11 @@ async def test_oauth_server_without_its_service_fails_closed(monkeypatch, fake_d
 # -- open() failure diagnosis: real error, no cancel-scope masking --------
 
 
-class _DeadStream:
+class _DeadStream(ByteStreamDouble):
     """Byte stream double whose server died before any JSON-RPC reply."""
 
-    connection_id = "dead-beef"
-
     def __init__(self, stderr: bytes = b"") -> None:
+        super().__init__("dead-beef")
         self._stderr = stderr
         self.eof_sent = False
         self.closed = False
@@ -276,14 +295,16 @@ class _DeadStream:
         self.closed = True
 
 
-class _DeadAccessor:
+class _DeadAccessor(FakeAccessor):
     """Accessor double: dead process + bounded stderr sink + diagnostics."""
 
     def __init__(self, stderr: bytes = b"") -> None:
+        super().__init__()
         self.stream = _DeadStream(stderr)
         self._stderr = bytes(stderr)
 
-    async def open_process(self, launch: ProcessStreamLaunch):
+    @override
+    async def open_process(self, launch: ProcessStreamLaunch) -> WorkspaceByteStream:
         return self.stream
 
     def get_stream_stderr_excerpt(self, connection_id: str = "") -> str:
@@ -291,7 +312,7 @@ class _DeadAccessor:
 
         return sanitize_stderr_excerpt(self._stderr)
 
-    def get_stream_diagnostics(self, connection_id: str = "") -> dict:
+    def get_stream_diagnostics(self, connection_id: str = "") -> dict[str, object]:
         return {
             "connection_id": self.stream.connection_id,
             "closed": True,
@@ -326,8 +347,8 @@ class _ScriptedSession:
         read=None,
         write=None,
         *,
-        init_result: dict | None = None,
-        tools: list | None = None,
+        init_result: dict[str, object] | None = None,
+        tools: list[types.Tool] | None = None,
     ) -> None:
         self._read = read
         self._write = write

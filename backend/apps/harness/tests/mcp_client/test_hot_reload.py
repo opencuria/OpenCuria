@@ -6,15 +6,16 @@ import json
 from contextlib import AsyncExitStack
 from dataclasses import replace
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import anyio
 import pytest
 
+from apps.harness.access.base import MissingAccessor
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.mcp_client.discovery import DiscoveredMcpTool
-from apps.harness.access.base import MissingAccessor
 from apps.harness.mcp_client.reload import PluginChange, PluginReloader, PluginSource
 from apps.harness.mcp_client.runtime import McpRuntime, RuntimeChange
 from apps.harness.native.provider_steps import ModelBinding
@@ -182,17 +183,18 @@ async def test_reloader_checks_fingerprint_and_reports_skills(fake_open) -> None
         position=0,
         description="Ship a release.",
     )
-    states = {"fingerprint": "a", "prepared": _prepared()}
-    prepare_calls = []
+    fingerprints = {"current": "a"}
+    states = {"prepared": _prepared()}
+    prepare_calls: list[int] = []
 
-    def prepare():
+    def prepare() -> PreparedPluginRuntime:
         prepare_calls.append(1)
         return states["prepared"]
 
     catalog = SkillCatalog()
     registry = ToolRegistry()
     reloader = PluginReloader(
-        PluginSource(fingerprint=lambda: states["fingerprint"], prepare=prepare),
+        PluginSource(fingerprint=lambda: fingerprints["current"], prepare=prepare),
         McpRuntime(scope_enabled=False),
         registry,
         MissingAccessor("ws"),
@@ -203,7 +205,7 @@ async def test_reloader_checks_fingerprint_and_reports_skills(fake_open) -> None
         assert await reloader.check() is None
         assert prepare_calls == []
 
-        states["fingerprint"] = "b"
+        fingerprints["current"] = "b"
         states["prepared"] = _prepared(_plugin("ops", _server("cli"), skills=(skill,)))
         change = await reloader.check()
         assert change is not None
@@ -212,7 +214,9 @@ async def test_reloader_checks_fingerprint_and_reports_skills(fake_open) -> None
         message = change.message()
         assert "mcp_ops_cli_search" in message
         assert "release" in message
-        assert catalog.get("release").description == "Ship a release."
+        entry = catalog.get("release")
+        assert entry is not None
+        assert entry.description == "Ship a release."
         assert await reloader.check() is None
     finally:
         await reloader.runtime.aclose()
@@ -247,7 +251,7 @@ async def test_skill_tool_loads_catalog_entries() -> None:
         ]
     )
     tool = SkillTool(catalog)
-    ctx = ToolContext(session_id="s", workspace_id="w", accessor=None)
+    ctx = ToolContext(session_id="s", workspace_id="w", accessor=MissingAccessor("w"))
     result = await tool.execute({"name": "Release checklist"}, ctx)
     assert result.output.startswith('<skill name="release-checklist" plugin="Ops">')
     assert "1. Tag" in result.output
@@ -386,6 +390,7 @@ async def test_native_runner_offers_new_tools_in_the_same_turn() -> None:
     assert "mcp_ops_cli_echo" in provider.tools[1]
     note = provider.messages[1][-1]
     assert note.role == "user"
+    assert isinstance(note.content, str)
     assert "mcp_ops_cli_echo" in note.content
     assert provider.messages[2][-1].role == "tool"
 
@@ -447,7 +452,7 @@ async def test_real_claude_cli_sees_tools_of_a_plugin_enabled_mid_turn(
         return None
 
     seen: list[set[str]] = []
-    payloads: list[dict] = []
+    payloads: list[dict[str, Any]] = []
 
     def responder(payload, index):
         names = {str(item.get("name") or "") for item in payload.get("tools") or []}

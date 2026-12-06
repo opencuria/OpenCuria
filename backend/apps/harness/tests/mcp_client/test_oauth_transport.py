@@ -13,7 +13,9 @@ from contextlib import AsyncExitStack
 
 import httpx
 import pytest
+from typing_extensions import override
 
+from apps.harness.access.base import WorkspaceByteStream
 from apps.harness.mcp_client import public_http, transports, workspace_http
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.mcp_client.discovery import McpServerHealthError
@@ -21,18 +23,29 @@ from apps.harness.mcp_client.public_http import (
     PublicOrigin,
     build_public_http_client,
 )
+from apps.harness.tests.fakes import FakeAccessor
 
 TOKEN = "server-side-oauth-token"
 PUBLIC = "93.184.216.34"
 
 
-class WorkspaceAccessor:
+class RelayRecordingAccessor(FakeAccessor):
     """Accessor double that records every attempt to use the workspace relay."""
 
     def __init__(self) -> None:
-        self.tcp_calls: list[tuple] = []
+        super().__init__()
+        self.tcp_calls: list[tuple[str, int, bool, str | None]] = []
 
-    async def open_tcp(self, host, port, tls=False, server_hostname=None, timeout=None):
+    @override
+    async def open_tcp(
+        self,
+        host: str,
+        port: int,
+        *,
+        tls: bool = False,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> WorkspaceByteStream:
         self.tcp_calls.append((host, port, tls, server_hostname))
         raise AssertionError("OAuth MCP traffic must not use the workspace relay")
 
@@ -90,7 +103,7 @@ def _mcp_server(requests: list[httpx.Request]):
 @pytest.fixture
 def pinned(monkeypatch):
     """Replace the pinned socket transport with an in-memory MCP server."""
-    calls: list[dict] = []
+    calls: list[dict[str, object]] = []
     requests: list[httpx.Request] = []
 
     def transport(host, addresses, *, max_connections=1, ssl_context=None):
@@ -118,7 +131,7 @@ async def test_streamable_oauth_server_is_reached_from_the_backend_only(
 ):
     calls, requests = pinned
     fake_dns["mcp.example"] = [PUBLIC]
-    accessor = WorkspaceAccessor()
+    accessor = RelayRecordingAccessor()
     connection = _oauth_connection("streamable_http", "https://mcp.example/mcp")
     try:
         tools = await connection.open(accessor)
@@ -158,7 +171,7 @@ async def test_sse_oauth_clients_are_backend_clients(
         raise RuntimeError("stop after the client is built")
 
     monkeypatch.setattr(sse, "sse_client", sse_client)
-    accessor = WorkspaceAccessor()
+    accessor = RelayRecordingAccessor()
     connection = _oauth_connection("sse", "https://mcp.example/sse")
     with pytest.raises(RuntimeError, match="stop after"):
         await transports.open_transport(
@@ -187,7 +200,7 @@ async def test_oauth_server_must_be_public_https_before_any_connection(
     calls, requests = pinned
     if answers is not None:
         fake_dns[httpx.URL(url).host] = answers
-    accessor = WorkspaceAccessor()
+    accessor = RelayRecordingAccessor()
     connection = _oauth_connection("streamable_http", url)
     with pytest.raises(McpServerHealthError, match="not a public HTTPS endpoint"):
         await transports.open_transport(
@@ -208,7 +221,7 @@ async def test_servers_without_oauth_still_use_the_workspace(monkeypatch):
     connection.oauth_credential_id = None
     with pytest.raises(RuntimeError, match="workspace transport selected"):
         await transports.open_transport(
-            AsyncExitStack(), WorkspaceAccessor(), connection.transport_target()
+            AsyncExitStack(), RelayRecordingAccessor(), connection.transport_target()
         )
     assert seen == ["http://localhost:8123/mcp"]
 

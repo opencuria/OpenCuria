@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pytest
 
+from apps.accounts.tests.factories import create_user
 from apps.credentials.domain import ServiceDefinition
 from apps.credentials.enums import CredentialType
 from apps.plugins.services.plugins import PluginComponents, PluginDraft, PluginEditor
@@ -20,17 +21,12 @@ from apps.runners.tests.factories import create_workspace
 def test_workspace_org_mismatch_fails_closed(db):
     import uuid as _uuid
 
-    from django.contrib.auth import get_user_model
-
     from apps.organizations.models import Organization
     from apps.plugins.services import runtime as plugin_runtime
     from apps.runners.models.runners import Runner
     from common.utils import hash_token
 
-    user_model = get_user_model()
-    user = user_model.objects.create_user(
-        email=f"mm-{_uuid.uuid4().hex[:8]}@example.com", password="s"
-    )
+    user = create_user(f"mm-{_uuid.uuid4().hex[:8]}@example.com", "s")
     org_a = Organization.objects.create(name="A", slug=f"a-{_uuid.uuid4().hex[:8]}")
     org_b = Organization.objects.create(name="B", slug=f"b-{_uuid.uuid4().hex[:8]}")
     runner = Runner.objects.create(
@@ -47,21 +43,16 @@ def test_workspace_org_mismatch_fails_closed(db):
 def test_foreign_credential_attach_ignored(db, caplog):
     import uuid as _uuid
 
-    from django.contrib.auth import get_user_model
-
     from apps.credentials.services.credentials import CredentialSvc
     from apps.credentials.services.service_definitions import CredentialServiceSvc
     from apps.organizations.models import Membership, MembershipRole, Organization
-    from apps.plugins.models import Plugin
+    from apps.plugins.models import Plugin, WorkspacePluginActivation
     from apps.plugins.services import runtime as plugin_runtime
     from apps.plugins.services.plugins import PluginService
     from apps.runners.models.runners import Runner
     from common.utils import hash_token
 
-    user_model = get_user_model()
-    user = user_model.objects.create_user(
-        email=f"fc-{_uuid.uuid4().hex[:8]}@example.com", password="s"
-    )
+    user = create_user(f"fc-{_uuid.uuid4().hex[:8]}@example.com", "s")
     org = Organization.objects.create(name="O", slug=f"o-{_uuid.uuid4().hex[:8]}")
     Membership.objects.create(user=user, organization=org, role=MembershipRole.ADMIN)
     other = Organization.objects.create(name="X", slug=f"x-{_uuid.uuid4().hex[:8]}")
@@ -106,7 +97,7 @@ def test_foreign_credential_attach_ignored(db, caplog):
     plugin_id = created["id"]
     PluginService().set_org_activation(plugin_id, org_id=org.id, user=user, active=True)
     plugin = Plugin.objects.get(id=plugin_id)
-    workspace.plugin_activations.create(plugin=plugin)
+    WorkspacePluginActivation.objects.create(workspace=workspace, plugin=plugin)
     # Attach a credential owned by the OTHER org directly (simulated
     # corruption bypassing attach-time guards).
     from apps.credentials.services.service_definitions import CredentialServiceSvc
@@ -137,7 +128,9 @@ def test_foreign_credential_attach_ignored(db, caplog):
         workspace=workspace, org_id=org.id
     )
     assert len(snapshot.plugins) == 1
-    with caplog.at_level("INFO"):
-        with pytest.raises(plugin_runtime.PluginCredentialConfigError, match="api_key"):
-            plugin_runtime.resolve_runtime_credentials(snapshot, workspace=workspace)
+    with (
+        caplog.at_level("INFO"),
+        pytest.raises(plugin_runtime.PluginCredentialConfigError, match="api_key"),
+    ):
+        plugin_runtime.resolve_runtime_credentials(snapshot, workspace=workspace)
     assert "foreign-secret" not in caplog.text

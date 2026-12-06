@@ -10,16 +10,17 @@ from mcp.types import CallToolResult, ErrorData, TextContent
 
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.mcp_client.discovery import DiscoveredMcpTool, McpServerHealthError
+from apps.harness.tests.computer_use.desktop_support import PLUGIN_ID, SERVER_ID
 from apps.harness.tools.base import ToolError
 from apps.plugins.bundled.computer_use import TOOL_POLICY
 
 
 def connection():
     return McpServerConnection(
-        plugin_id="p",
+        plugin_id=PLUGIN_ID,
         plugin_slug="computer-use",
         plugin_name="Computer Use",
-        server_id="s",
+        server_id=SERVER_ID,
         server_slug="cua_repl",
         server_name="CUA",
         transport="stdio",

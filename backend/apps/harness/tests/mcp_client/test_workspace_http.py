@@ -9,26 +9,41 @@ full ``streamable_http_client`` + ``ClientSession`` round-trip.
 from __future__ import annotations
 
 import json
+import ssl
+from collections.abc import Callable
 
+import httpx
 import pytest
+from typing_extensions import override
 
 from apps.harness.access.base import WorkspaceByteStream
 from apps.harness.mcp_client.workspace_http import (
     WorkspaceNetworkStream,
     build_workspace_http_client,
 )
+from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.tests.mcp_client.support import FakeByteStream
 
 
-class FakeAccessor:
+class HttpAccessor(FakeAccessor):
     """Accessor double serving scripted HTTP responses."""
 
-    def __init__(self, responder) -> None:
+    def __init__(self, responder: Callable[[str, int, bool], list[bytes]]) -> None:
+        super().__init__()
         self.responder = responder
-        self.calls: list[tuple] = []
+        self.calls: list[tuple[str, int, bool, str | None]] = []
         self.streams: list[FakeByteStream] = []
 
-    async def open_tcp(self, host, port, tls=False, server_hostname=None, timeout=None):
+    @override
+    async def open_tcp(
+        self,
+        host: str,
+        port: int,
+        *,
+        tls: bool = False,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> WorkspaceByteStream:
         self.calls.append((host, int(port), bool(tls), server_hostname))
         stream = FakeByteStream(self.responder(host, int(port), bool(tls)))
         self.streams.append(stream)
@@ -85,7 +100,7 @@ async def test_http_post_over_workspace_tcp_with_chunked_body():
         assert (host, port, tls) == ("localhost", 8123, False)
         return _http_response(body, chunked=True)
 
-    accessor = FakeAccessor(responder)
+    accessor = HttpAccessor(responder)
     client, _transport = build_workspace_http_client(
         accessor, "http://localhost:8123/mcp"
     )
@@ -112,15 +127,17 @@ async def test_http_sse_stream_over_workspace_tcp():
     def responder(host, port, tls):
         return _http_response(sse_body, content_type="text/event-stream", chunked=True)
 
-    accessor = FakeAccessor(responder)
+    accessor = HttpAccessor(responder)
     client, _transport = build_workspace_http_client(
         accessor, "http://localhost:9000/sse"
     )
-    async with client:
-        async with client.stream("GET", "http://localhost:9000/sse") as response:
-            assert response.status_code == 200
-            text = await response.aread()
-            assert '"x":1' in text.decode().replace(" ", "")
+    async with (
+        client,
+        client.stream("GET", "http://localhost:9000/sse") as response,
+    ):
+        assert response.status_code == 200
+        text = await response.aread()
+        assert '"x":1' in text.decode().replace(" ", "")
     assert accessor.calls[0][:2] == ("localhost", 9000)
 
 
@@ -136,12 +153,12 @@ async def test_http_cross_origin_redirect_fails_closed():
             return [head, b""]
         return _http_response(target)
 
-    accessor = FakeAccessor(responder)
+    accessor = HttpAccessor(responder)
     client, _transport = build_workspace_http_client(
         accessor, "http://localhost:8123/mcp"
     )
     async with client:
-        with pytest.raises(Exception):
+        with pytest.raises(httpx.ConnectError, match="escapes pinned origin"):
             await client.post("http://localhost:8123/mcp", content=b"{}")
     # Only the pinned origin was ever dialed through the workspace.
     assert all(call[0] == "localhost" for call in accessor.calls)
@@ -153,7 +170,7 @@ async def test_http_tls_goes_through_workspace_relay_with_sni():
     def responder(host, port, tls):
         return _http_response(body)
 
-    accessor = FakeAccessor(responder)
+    accessor = HttpAccessor(responder)
     client, _transport = build_workspace_http_client(
         accessor, "https://example.internal:443/mcp"
     )
@@ -172,7 +189,7 @@ async def test_http_session_headers_and_cookies_round_trip():
             body, extra="Mcp-Session-Id: sess-123\r\nSet-Cookie: a=b; Path=/\r\n"
         )
 
-    accessor = FakeAccessor(responder)
+    accessor = HttpAccessor(responder)
     client, _transport = build_workspace_http_client(
         accessor,
         "http://localhost:8123/mcp",
@@ -198,23 +215,6 @@ async def test_streamable_http_client_round_trip_over_workspace():
     from mcp.client.session import ClientSession
     from mcp.client.streamable_http import streamable_http_client
 
-    def sse_envelope(obj) -> bytes:
-        return (f"event: message\ndata: {json.dumps(obj)}\n\n").encode()
-
-    def init_response() -> bytes:
-        # Integer id 0: the SDK client sends integer request ids.
-        return sse_envelope(
-            {
-                "jsonrpc": "2.0",
-                "id": 0,
-                "result": {
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": {},
-                    "serverInfo": {"name": "ws-http", "version": "1"},
-                },
-            }
-        )
-
     call_index = {"n": 0}
 
     def responder(host, port, tls):
@@ -239,7 +239,7 @@ async def test_streamable_http_client_round_trip_over_workspace():
             )
         return _http_response(b"", content_type="application/json")
 
-    accessor = FakeAccessor(responder)
+    accessor = HttpAccessor(responder)
     client, _transport = build_workspace_http_client(
         accessor, "http://localhost:8123/mcp"
     )
@@ -264,10 +264,10 @@ async def test_workspace_network_stream_start_tls_contract():
     stream = WorkspaceNetworkStream(raw, already_tls=False)
     # Plain stream: start_tls without relay info is a consistent error.
     with pytest.raises(RuntimeError):
-        await stream.start_tls(None)
+        await stream.start_tls(ssl.create_default_context())
     tls_stream = WorkspaceNetworkStream(raw, already_tls=True)
     with pytest.raises(RuntimeError, match="already terminated"):
-        await tls_stream.start_tls(None)
+        await tls_stream.start_tls(ssl.create_default_context())
     assert stream.get_extra_info("ssl_object") is None
     await stream.aclose()
     assert await stream.read(10) == b""

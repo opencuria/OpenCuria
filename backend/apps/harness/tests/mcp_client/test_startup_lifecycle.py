@@ -12,9 +12,11 @@ import asyncio
 import anyio.lowlevel
 import pytest
 from mcp.client.session import ClientSession
+from typing_extensions import override
 
 from apps.harness.mcp_client.discovery import McpServerHealthError
 from apps.harness.mcp_client.runtime import McpRuntime
+from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.tests.mcp_client.support import (
     FailingRelayAccessor,
     ScriptedAccessor,
@@ -26,7 +28,7 @@ from apps.harness.tools.base import ToolRegistry
 
 
 async def setup(runtime: McpRuntime, accessor: ScriptedAccessor) -> None:
-    prepared = prepared_servers(*accessor.processes)
+    prepared = prepared_servers(*accessor.peers)
     await runtime.setup(
         accessor=accessor,
         prepared=prepared,
@@ -57,10 +59,10 @@ async def test_startup_deadline_is_health_error(phase: str) -> None:
     with pytest.raises(McpServerHealthError, match="startup timed out") as error:
         await conn.open(accessor)
     assert isinstance(error.value.__cause__, TimeoutError)
-    assert accessor.processes["bad"].reached.is_set()
+    assert accessor.peers["bad"].reached.is_set()
     assert conn._stack is None
     assert accessor.closed == ([] if phase == "transport" else ["bad"])
-    process = accessor.processes["bad"]
+    process = accessor.peers["bad"]
     assert process.close_count == (0 if phase == "transport" else 1)
     assert (process.eof_count > 0) == (phase != "transport")
     await conn.aclose()
@@ -88,6 +90,7 @@ async def test_runtime_skips_later_timeout_and_closes_healthy_lifo(phase: str) -
         await assert_no_residual_cancellation(live_pumps=2)
         # Earlier sessions must remain usable after the later deadline fires.
         for conn in runtime.connections:
+            assert conn._session is not None
             page = await conn._session.list_tools()
             assert [tool.name for tool in page.tools] == ["echo"]
     finally:
@@ -95,9 +98,7 @@ async def test_runtime_skips_later_timeout_and_closes_healthy_lifo(phase: str) -
     await runtime.aclose()
     prefix = [] if phase == "transport" else ["bad"]
     assert accessor.closed == [*prefix, "second", "first"]
-    assert all(
-        accessor.processes[name].close_count == 1 for name in ("first", "second")
-    )
+    assert all(accessor.peers[name].close_count == 1 for name in ("first", "second"))
     assert runtime.connections == []
     await assert_no_residual_cancellation()
 
@@ -114,16 +115,14 @@ async def test_cancelled_setup_closes_already_opened_connections(phase: str) -> 
             await runtime.aclose()
 
     task = asyncio.create_task(owner())
-    await asyncio.wait_for(accessor.processes["bad"].reached.wait(), timeout=2)
+    await asyncio.wait_for(accessor.peers["bad"].reached.wait(), timeout=2)
     assert [conn.server_slug for conn in runtime.connections] == ["first", "second"]
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
     prefix = [] if phase == "transport" else ["bad"]
     assert accessor.closed == [*prefix, "second", "first"]
-    assert all(
-        accessor.processes[name].close_count == 1 for name in ("first", "second")
-    )
+    assert all(accessor.peers[name].close_count == 1 for name in ("first", "second"))
     assert runtime.connections == []
     assert runtime.skipped == []
     assert task.cancelled()
@@ -147,13 +146,21 @@ async def test_http_startup_stall_closes_checkpointing_stream(
             await anyio.lowlevel.checkpoint()
             await super().aclose()
 
-    class Accessor:
+    class Accessor(FakeAccessor):
         def __init__(self) -> None:
+            super().__init__()
             self.streams: list[CheckpointStream] = []
             self.opened = asyncio.Event()
 
+        @override
         async def open_tcp(
-            self, host, port, tls=False, server_hostname=None, timeout=None
+            self,
+            host: str,
+            port: int,
+            *,
+            tls: bool = False,
+            server_hostname: str | None = None,
+            timeout: float | None = None,
         ) -> CheckpointStream:
             stream = CheckpointStream([])
             self.streams.append(stream)

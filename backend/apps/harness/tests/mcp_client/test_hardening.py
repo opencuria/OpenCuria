@@ -14,6 +14,7 @@ import uuid
 
 import mcp.types as types
 import pytest
+from pydantic import AnyUrl
 
 from apps.harness.access.base import MissingAccessor, RunnerAccessorError
 from apps.harness.mcp_client.connection import McpServerConnection
@@ -29,6 +30,7 @@ from apps.harness.mcp_client.runtime import McpRuntime
 from apps.harness.tests.mcp_client.hardening_support import server_connection
 from apps.harness.tests.mcp_client.support import prepared_servers
 from apps.harness.tool_names import mcp_tool_name
+from apps.harness.tools.base import ToolRegistry
 from apps.harness.tools.invocation import (
     _action_for_registered_tool,
     _action_for_tool,
@@ -92,7 +94,7 @@ def _discovered(name: str, namespaced: str) -> object:
     )
 
 
-async def test_runtime_collision_first_wins_collider_closed():
+async def test_runtime_collision_first_wins_collider_closed(monkeypatch):
     from apps.plugins.services.runtime_snapshot import (
         EffectivePluginSnapshot,
         PluginMcpServerSnapshot,
@@ -137,7 +139,6 @@ async def test_runtime_collision_first_wins_collider_closed():
     runtime = McpRuntime()
     opened: list[str] = []
     closed: list[str] = []
-    real_open = McpServerConnection.open
     real_close = McpServerConnection.aclose
 
     async def _fake_open(self, accessor):
@@ -156,33 +157,24 @@ async def test_runtime_collision_first_wins_collider_closed():
         closed.append(self.server_slug)
         await real_close(self)
 
-    async def _noop_discover(self):
-        return None
-
-    McpServerConnection.open = _fake_open
-    McpServerConnection.aclose = _fake_close
-    try:
-        prepared = PreparedPluginRuntime(snapshot=snapshot, plaintexts={plugin_id: {}})
-        await runtime.setup(prepared, MissingAccessor("ws"), core_tool_names=[])
-        assert opened == ["a", "b"]
-        # First server kept, colliding server skipped + closed.
-        assert [c.server_slug for c in runtime.connections] == ["a"]
-        assert "b" in closed
-        assert any(s["server"] == "b" for s in runtime.skipped)
-        from apps.harness.tools.base import ToolRegistry
-
-        registry = ToolRegistry()
-        registered = runtime.register_tools(registry)
-        assert sorted(registered) == sorted(
-            [_namespaced("plug", "a", "echo"), _namespaced("plug", "a", "solo")]
-        )
-        await runtime.aclose()
-        assert closed == ["b", "a"]
-        await runtime.aclose()
-        assert closed == ["b", "a"]
-    finally:
-        McpServerConnection.open = real_open
-        McpServerConnection.aclose = real_close
+    monkeypatch.setattr(McpServerConnection, "open", _fake_open)
+    monkeypatch.setattr(McpServerConnection, "aclose", _fake_close)
+    prepared = PreparedPluginRuntime(snapshot=snapshot, plaintexts={plugin_id: {}})
+    await runtime.setup(prepared, MissingAccessor("ws"), core_tool_names=[])
+    assert opened == ["a", "b"]
+    # First server kept, colliding server skipped + closed.
+    assert [c.server_slug for c in runtime.connections] == ["a"]
+    assert "b" in closed
+    assert any(s["server"] == "b" for s in runtime.skipped)
+    registry = ToolRegistry()
+    registered = runtime.register_tools(registry)
+    assert sorted(registered) == sorted(
+        [_namespaced("plug", "a", "echo"), _namespaced("plug", "a", "solo")]
+    )
+    await runtime.aclose()
+    assert closed == ["b", "a"]
+    await runtime.aclose()
+    assert closed == ["b", "a"]
 
 
 async def test_runtime_same_server_normalized_name_collision_skips_server(monkeypatch):
@@ -297,7 +289,7 @@ def test_embedded_blob_size_never_str_payload():
             types.EmbeddedResource(
                 type="resource",
                 resource=types.BlobResourceContents(
-                    uri="file:///x.bin",
+                    uri=AnyUrl("file:///x.bin"),
                     mimeType="application/octet-stream",
                     blob=blob,
                 ),

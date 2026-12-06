@@ -7,6 +7,7 @@ import json
 
 import mcp.types as types
 import pytest
+from pydantic import AnyUrl
 
 from apps.harness.mcp_client.discovery import (
     McpServerHealthError,
@@ -110,22 +111,19 @@ def test_normalize_text_and_structured():
 
 
 def test_normalize_resource_link_and_embedded():
-    result = types.CallToolResult(
-        content=[
-            types.ResourceLink(
-                type="resource_link",
-                uri="file:///workspace/a.txt",
-                name="a.txt",
-            )
-        ],
-    )
+    link: list[types.ContentBlock] = [
+        types.ResourceLink(
+            type="resource_link", uri=AnyUrl("file:///workspace/a.txt"), name="a.txt"
+        )
+    ]
+    result = types.CallToolResult(content=link)
     assert "a.txt" in normalize_call_result(result).output
     embedded = types.CallToolResult(
         content=[
             types.EmbeddedResource(
                 type="resource",
                 resource=types.TextResourceContents(
-                    uri="file:///workspace/b.txt",
+                    uri=AnyUrl("file:///workspace/b.txt"),
                     mimeType="text/plain",
                     text="file body here",
                 ),

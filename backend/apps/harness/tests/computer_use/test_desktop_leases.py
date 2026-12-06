@@ -7,25 +7,35 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from typing_extensions import override
 
 from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.mcp_client.connection import McpServerConnection
+from apps.harness.tests.computer_use.desktop_support import PLUGIN_ID, SERVER_ID
+from apps.harness.tests.fakes import FakeAccessor
 
 Reply = dict[str, Any]
 Handler = Callable[[str, dict[str, Any]], Awaitable[Reply]]
 
 
-class Accessor:
+class Accessor(FakeAccessor):
     """Records lease RPCs; a test may route them through its own ``handler``."""
 
     def __init__(self) -> None:
+        super().__init__()
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.handler: Handler | None = None
 
-    async def desktop_action(self, action: str, args: dict[str, Any]) -> Reply:
+    @override
+    async def desktop_action(
+        self,
+        action: str,
+        args: dict[str, Any] | None = None,
+        timeout: float | None = None,
+    ) -> Reply:
         if self.handler is not None:
-            return await self.handler(action, args)
-        return await self.answer(action, args)
+            return await self.handler(action, args or {})
+        return await self.answer(action, args or {})
 
     async def answer(self, action: str, args: dict[str, Any]) -> Reply:
         self.calls.append((action, args))
@@ -113,10 +123,10 @@ async def test_first_tool_holds_after_lock_and_rechecks_closed():
     lease = DesktopLease(accessor, kind="mcp")
     await lease.reserve()
     conn = McpServerConnection(
-        plugin_id="p",
+        plugin_id=PLUGIN_ID,
         plugin_slug="p",
         plugin_name="P",
-        server_id="s",
+        server_id=SERVER_ID,
         server_slug="s",
         server_name="S",
         transport="stdio",
@@ -148,10 +158,10 @@ async def test_managed_spawn_reserved_and_bound(activation, monkeypatch):
     accessor = Accessor()
     lease = DesktopLease(accessor, kind="mcp")
     conn = McpServerConnection(
-        plugin_id="p",
+        plugin_id=PLUGIN_ID,
         plugin_slug="p",
         plugin_name="P",
-        server_id="s",
+        server_id=SERVER_ID,
         server_slug="s",
         server_name="S",
         transport="stdio",
@@ -299,10 +309,10 @@ async def test_hold_rejection_signals_owner_without_sdk_teardown():
     )
     await lease.reserve()
     conn = McpServerConnection(
-        plugin_id="p",
+        plugin_id=PLUGIN_ID,
         plugin_slug="p",
         plugin_name="P",
-        server_id="s",
+        server_id=SERVER_ID,
         server_slug="s",
         server_name="S",
         transport="stdio",

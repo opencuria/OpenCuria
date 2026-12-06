@@ -10,7 +10,9 @@ from typing import Any
 
 import anyio
 import anyio.lowlevel
+from typing_extensions import override
 
+from apps.harness.access.base import WorkspaceByteStream
 from apps.harness.access.file_types import FileContent
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.mcp_client.connection import McpServerConnection
@@ -19,6 +21,7 @@ from apps.harness.mcp_client.discovery import (
     McpTool,
     McpToolConnection,
 )
+from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.tools.base import ToolError, ToolResult
 from apps.plugins.services.runtime_snapshot import (
     EffectivePluginSnapshot,
@@ -28,10 +31,21 @@ from apps.plugins.services.runtime_snapshot import (
 )
 
 
-class ScriptedProcess:
+class ByteStreamDouble(WorkspaceByteStream):
+    """Base of test byte streams: a WorkspaceByteStream without a runner."""
+
+    def __init__(self, connection_id: str = "conn") -> None:
+        super().__init__("workspace", connection_id)
+
+    async def wait_closed(self) -> int | None:
+        return None
+
+
+class ScriptedProcess(ByteStreamDouble):
     """JSON-RPC peer that can stop replying at an exact startup phase."""
 
     def __init__(self, name: str, stall: str | None, closed: list[str]) -> None:
+        super().__init__(f"conn-{name}")
         self.name = name
         self.stall = stall
         self.closed = closed
@@ -80,26 +94,34 @@ class ScriptedProcess:
         self.closed.append(self.name)
 
 
-class ScriptedAccessor:
+class ScriptedAccessor(FakeAccessor):
     def __init__(self, stalls: dict[str, str | None]) -> None:
-        self.workspace_id = "workspace"
+        super().__init__("workspace")
         self.closed: list[str] = []
-        self.processes = {
+        self.peers = {
             name: ScriptedProcess(name, stall, self.closed)
             for name, stall in stalls.items()
         }
 
-    async def desktop_action(self, action: str, args: dict) -> dict:
+    @override
+    async def desktop_action(
+        self,
+        action: str,
+        args: dict[str, Any] | None = None,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
         """Supply the workspace binding required by an engine execution accessor."""
         assert action == "binding"
-        return {"ok": True, "display": ":99", "xauthority": "/tmp/test.xauth"}
+        return {"ok": True, "display": ":99", "xauthority": "/run/test.xauth"}
 
+    @override
     async def read_file(self, path: str, max_size: int | None = None) -> FileContent:
         """Serve no workspace files (prompt context walks find none)."""
         raise FileNotFoundError(path)
 
+    @override
     async def open_process(self, launch: ProcessStreamLaunch) -> ScriptedProcess:
-        process = self.processes[launch.command[0]]
+        process = self.peers[launch.command[0]]
         if process.stall == "transport":
             process.reached.set()
             await anyio.sleep_forever()
@@ -121,7 +143,7 @@ def prepared_servers(*names: str) -> PreparedPluginRuntime:
                 slug=name,
                 transport="stdio",
                 command=name,
-                startup_timeout_seconds=0.05 if name == "bad" else 5,
+                startup_timeout_seconds=1 if name == "bad" else 5,
                 request_timeout_seconds=10,
             )
             for name in names
@@ -148,7 +170,16 @@ class FailingRelayAccessor(ScriptedAccessor):
         self.tcp_reached = asyncio.Event()
         self.release = asyncio.Event()
 
-    async def open_tcp(self, host, port, tls=False, server_hostname=None, timeout=None):
+    @override
+    async def open_tcp(
+        self,
+        host: str,
+        port: int,
+        *,
+        tls: bool = False,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> WorkspaceByteStream:
         self.tcp_reached.set()
         if self.hold:
             await self.release.wait()
@@ -194,10 +225,11 @@ def prepared_with_http(*stdio: str, http: str = "web") -> PreparedPluginRuntime:
     )
 
 
-class FakeByteStream:
+class FakeByteStream(ByteStreamDouble):
     """In-memory TCP byte stream double."""
 
     def __init__(self, script: list[bytes]) -> None:
+        super().__init__()
         self._script = list(script)
         self.sent = bytearray()
         self.eof_sent = False
@@ -218,9 +250,6 @@ class FakeByteStream:
 
     async def aclose(self) -> None:
         self.closed = True
-
-    async def wait_closed(self):  # pragma: no cover -- unused
-        return None
 
 
 def stdio_connection(name: str, timeout: float) -> McpServerConnection:

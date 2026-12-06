@@ -334,7 +334,7 @@ async def test_child_mcp_startup_deadline_does_not_cancel_healthy_parent(
     monkeypatch.setattr(service.plugin_runtime, "prepare", snapshot)
     with structlog.testing.capture_logs() as logs:
         assistant, task = await start(service, parent)
-        await checkpoint(child_accessor.processes["bad"].reached)
+        await checkpoint(child_accessor.peers["bad"].reached)
         await finish(task)
     child = children(parent)[0]
     assert assistant_for(child).finish == "stop"
@@ -345,7 +345,7 @@ async def test_child_mcp_startup_deadline_does_not_cancel_healthy_parent(
         m.content for m in provider.histories[-1] if m.role == "tool"
     )
     assert child_accessor.closed == ["bad", "first"]
-    assert all(p.close_count == 1 for p in child_accessor.processes.values())
+    assert all(p.close_count == 1 for p in child_accessor.peers.values())
     skipped = [log for log in logs if log["event"] == "mcp_server_setup_skipped"]
     assert [log["server"] for log in skipped] == ["bad"]
     assert skipped[0]["error"].startswith("McpServerHealthError: ")
@@ -625,7 +625,7 @@ async def test_real_client_session_scope_cancel_persists_before_async_teardown(
     accessor = ScriptedAccessor({"first": None})
     runtimes = []
     original_setup = McpRuntime.setup
-    original_close = accessor.processes["first"].aclose
+    original_close = accessor.peers["first"].aclose
     teardown = asyncio.Event()
     provider_entered = asyncio.Event()
     cleanup = asyncio.Event()
@@ -669,7 +669,7 @@ async def test_real_client_session_scope_cancel_persists_before_async_teardown(
         return None
 
     monkeypatch.setattr(McpRuntime, "setup", setup)
-    monkeypatch.setattr(accessor.processes["first"], "aclose", close_stream)
+    monkeypatch.setattr(accessor.peers["first"], "aclose", close_stream)
     monkeypatch.setattr(service.metadata, "generate_title", no_title)
     monkeypatch.setattr(
         service.plugin_runtime,
@@ -690,7 +690,7 @@ async def test_real_client_session_scope_cancel_persists_before_async_teardown(
     assert cleanup.is_set()
     assert teardown.is_set()
     assert accessor.closed == ["first"]
-    assert accessor.processes["first"].close_count == 1
+    assert accessor.peers["first"].close_count == 1
     assert runtimes[0].connections == []
     assert_settled(service, [session])
     assert service.run_registry.get_admission(str(session.id)) is None

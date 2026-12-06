@@ -7,6 +7,7 @@ from apps.harness.access.guest import WINDOWS_GUEST
 from apps.harness.computer_use.desktop import AgentDesktop
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.mcp_client.runtime import McpRuntime
+from apps.harness.tests.computer_use.desktop_support import PLUGIN_ID, SERVER_ID
 from apps.harness.tests.computer_use.lease_support import DesktopWorld, LedgerAccessor
 from apps.harness.tools.base import ToolRegistry
 from apps.harness.tools.desktop import DesktopTool
@@ -124,10 +125,10 @@ async def test_windows_desktop_server_connection_gets_no_x11_env(
     desktop = AgentDesktop(accessor, str(uuid4()), kind="mcp")
     await desktop.prepare()
     conn = McpServerConnection(
-        plugin_id="p",
+        plugin_id=PLUGIN_ID,
         plugin_slug="playwright",
         plugin_name="playwright",
-        server_id="s",
+        server_id=SERVER_ID,
         server_slug="playwright",
         server_name="s",
         transport="stdio",
