@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from typing import Any
 
 import pytest
 
@@ -441,7 +442,7 @@ def test_external_session_actions_preserve_owner_denial_contract(
     missing_owner: bool,
     method: str,
     suffix: str,
-    payload: dict | None,
+    payload: dict[str, Any] | None,
     code: str,
 ) -> None:
     """Workspace access must not grant access to a session's personal account."""

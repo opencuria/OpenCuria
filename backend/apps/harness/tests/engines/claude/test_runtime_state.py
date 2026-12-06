@@ -5,12 +5,15 @@ from __future__ import annotations
 import asyncio
 import stat
 from pathlib import Path
-from typing import Any
+from typing import Any, Unpack
 
 import pytest
 from typing_extensions import override
 
-from apps.harness.access.base import ProcessProfile, WorkspaceByteStream
+from apps.harness.access.base import (
+    OpenProcessOptions,
+    WorkspaceByteStream,
+)
 from apps.harness.engines.claude.runtime_state import (
     _SAFE_WRITE_SCRIPT,
     MAX_MANAGED_FILE_BYTES,
@@ -38,9 +41,7 @@ class _LocalAccessor(FakeAccessor):
         workdir: str = "/workspace",
         env: dict[str, str] | None = None,
         timeout: float | None = None,
-        *,
-        owner: dict[str, str] | None = None,
-        process_profile: ProcessProfile | None = None,
+        **options: Unpack[OpenProcessOptions],
     ) -> WorkspaceByteStream:
         self.commands.append(list(command))
         self.environments.append(env)
@@ -131,9 +132,7 @@ class _DirectoryFchmodDeniedAccessor(_LocalAccessor):
         workdir: str = "/workspace",
         env: dict[str, str] | None = None,
         timeout: float | None = None,
-        *,
-        owner: dict[str, str] | None = None,
-        process_profile: ProcessProfile | None = None,
+        **options: Unpack[OpenProcessOptions],
     ) -> WorkspaceByteStream:
         python, flag, script, *args = command
         assert (python, flag) == ("python3", "-c")

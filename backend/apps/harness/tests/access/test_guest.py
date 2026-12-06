@@ -13,6 +13,7 @@ from apps.harness.access.guest import (
     WINDOWS_GUEST,
 )
 from apps.harness.access.runner_accessor import create_harness_accessor
+from apps.harness.tests.fakes import RecordingRunnerService
 from apps.runners.tests.factories import capture_version_fields
 
 
@@ -92,13 +93,6 @@ def test_path_sanitizers_reject_windows_paths_outside_the_workspace(raw: str) ->
         sanitize_exec_workdir(raw, WINDOWS_GUEST)
 
 
-class _Service:
-    """Runner service stub; these tests never emit."""
-
-    runner_transport = None
-    stream_transport = None
-
-
 @pytest.mark.django_db(transaction=True)
 async def test_create_harness_accessor_serves_the_image_guest(
     harness_workspace,
@@ -107,7 +101,9 @@ async def test_create_harness_accessor_serves_the_image_guest(
 
     from apps.runners.models.images import ImageInstance
 
-    accessor = await create_harness_accessor(_Service(), str(harness_workspace.id))
+    accessor = await create_harness_accessor(
+        RecordingRunnerService(), str(harness_workspace.id)
+    )
     assert accessor.guest is LINUX_GUEST
 
     def attach_windows_image() -> None:
@@ -124,5 +120,7 @@ async def test_create_harness_accessor_serves_the_image_guest(
         harness_workspace.save(update_fields=["base_image_instance"])
 
     await sync_to_async(attach_windows_image)()
-    accessor = await create_harness_accessor(_Service(), str(harness_workspace.id))
+    accessor = await create_harness_accessor(
+        RecordingRunnerService(), str(harness_workspace.id)
+    )
     assert accessor.guest is WINDOWS_GUEST

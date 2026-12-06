@@ -6,6 +6,7 @@ import uuid
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from datetime import timedelta
+from typing import Any
 
 import pytest
 from django.utils import timezone
@@ -19,7 +20,7 @@ pytestmark = pytest.mark.django_db
 
 def test_activity_uses_latest_assistant_position_and_preserves_root_order(
     harness_workspace: Workspace,
-    django_assert_num_queries: Callable[[int], AbstractContextManager],
+    django_assert_num_queries: Callable[[int], AbstractContextManager[Any]],
 ) -> None:
     """Missing assistants stay active; newer users cannot hide completed turns."""
     org_id = harness_workspace.runner.organization_id
@@ -108,7 +109,7 @@ def test_batch_ancestry_rejects_cycles_and_missing_links() -> None:
 
 def test_activity_metadata_revalidates_ownership_and_outcome(
     harness_workspace: Workspace,
-    django_assert_num_queries: Callable[[int], AbstractContextManager],
+    django_assert_num_queries: Callable[[int], AbstractContextManager[Any]],
 ) -> None:
     """Narrow projections still observe completion and workspace reassignment."""
     from apps.organizations.models import Organization

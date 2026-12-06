@@ -5,13 +5,22 @@ from __future__ import annotations
 import io
 import json
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, Unpack
 
 from PIL import Image
 from typing_extensions import override
 
-from apps.harness.access.base import ExecResult, RunnerAccessorError, WorkspaceAccessor
+from apps.harness.access.base import (
+    CommandEnv,
+    ExecResult,
+    OpenProcessOptions,
+    ProcessScope,
+    RunnerAccessorError,
+    WorkspaceAccessor,
+    WorkspaceByteStream,
+)
 from apps.harness.access.file_types import DirEntry, FileContent
+from apps.harness.access.guest import HARNESS_WORKSPACE_ROOT
 from apps.harness.access.runner_accessor import (
     route_harness_result,
 )
@@ -23,6 +32,10 @@ from apps.harness.providers.base import (
     ToolSchema,
     Usage,
 )
+from apps.runners.models.runners import Runner
+from apps.runners.services.composition import RunnerService
+from apps.runners.services.domains.stream_transport import StreamTransportService
+from apps.runners.services.infra.runner_transport import RunnerTransportService
 
 
 def make_image(size: tuple[int, int] = (1, 1), *, format: str = "PNG") -> bytes:
@@ -130,8 +143,8 @@ class FakeAccessor(WorkspaceAccessor):
         self.exec_result = exec_result
         self.desktop_result = desktop_result
         self.written: dict[str, bytes] = {}
-        self.exec_calls: list[tuple] = []
-        self.desktop_calls: list[tuple] = []
+        self.exec_calls: list[tuple[Any, ...]] = []
+        self.desktop_calls: list[tuple[Any, ...]] = []
         self.processes: dict[str, dict[str, Any]] = {}
 
     def _maybe_fail(self) -> None:
@@ -192,15 +205,16 @@ class FakeAccessor(WorkspaceAccessor):
             return ExecResult(exit_code=0, stdout="")
         return ExecResult(exit_code=0, stdout="ok")
 
-    async def read_file(self, path: str, max_size=None) -> FileContent:
+    async def read_file(self, path: str, max_size: int | None = None) -> FileContent:
         """Read from the in-memory file map."""
         self._maybe_fail()
         if path not in self.files:
             raise RunnerAccessorError(f"read_file failed: not found {path}")
         content = self.files[path]
-        truncated = max_size is not None and len(content) > int(max_size)
-        shown = content[: int(max_size)] if truncated else content
-        return FileContent(content=shown, size=len(content), truncated=truncated)
+        limit = len(content) if max_size is None else max_size
+        return FileContent(
+            content=content[:limit], size=len(content), truncated=len(content) > limit
+        )
 
     async def read_file_no_follow(self, path: str, max_size=None) -> FileContent:
         """Media-read counterpart for the in-memory fake (no symlinks exist)."""
@@ -256,12 +270,12 @@ class FakeAccessor(WorkspaceAccessor):
         workdir: str = "/workspace",
         env: dict[str, str] | None = None,
         name: str = "",
-        *,
-        session_id: str | None = None,
-        kind: str = "persistent",
+        **scope: Unpack[ProcessScope],
     ) -> dict[str, Any]:
         """Return a canned started-process record (upsert by name and kind)."""
         self._maybe_fail()
+        session_id = scope.get("session_id")
+        kind = scope.get("kind", "persistent")
         name = (name or "").strip()
         kind = (kind or "persistent").strip().lower() or "persistent"
         if kind == "temp" and not (session_id or "").strip():
@@ -366,11 +380,28 @@ class FakeAccessor(WorkspaceAccessor):
         self.processes.pop(record["process_id"])
         return {"process_id": record["process_id"], "deleted": True}
 
-    async def open_process(self, command, workdir="/workspace", env=None, timeout=None):
+    @override
+    async def open_process(
+        self,
+        command: list[str],
+        workdir: str = HARNESS_WORKSPACE_ROOT,
+        env: CommandEnv = None,
+        timeout: float | None = None,
+        **options: Unpack[OpenProcessOptions],
+    ) -> WorkspaceByteStream:
         """Not supported by the in-memory fake (no runner transport)."""
         raise NotImplementedError("FakeAccessor does not support open_process")
 
-    async def open_tcp(self, host, port, tls=False, server_hostname=None, timeout=None):
+    @override
+    async def open_tcp(
+        self,
+        host: str,
+        port: int,
+        *,
+        tls: bool = False,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> WorkspaceByteStream:
         """Not supported by the in-memory fake (no runner transport)."""
         raise NotImplementedError("FakeAccessor does not support open_tcp")
 
@@ -409,21 +440,17 @@ class MediaAccessor(FakeAccessor):
         )
 
 
-class RecordingRunnerService:
-    """Minimal runner service for create_harness_accessor tests."""
+class _RecordingRunnerTransport(RunnerTransportService):
+    """Harness emits of a recording runner service; replies like a runner."""
 
-    def __init__(self) -> None:
-        self.runner_transport = self
-        self.stream_transport = self
-        self.emitted: list[tuple[str, str, dict]] = []
-        self.called: list[tuple[str, str, dict]] = []
+    def __init__(self, recorder: RecordingRunnerService) -> None:
+        self.recorder = recorder
 
-    async def call_stream_event(self, runner, event, payload, ack_timeout=None) -> dict:
-        self.called.append((str(runner.sid), event, payload))
-        return {"ok": True}
-
-    async def emit_harness_event(self, runner, event, payload) -> None:
-        self.emitted.append((str(runner.sid), event, payload))
+    @override
+    async def emit_harness_event(
+        self, runner: Runner, event: Any, payload: Any
+    ) -> None:
+        self.recorder.emitted.append((str(runner.sid), event, payload))
         route_harness_result(
             {
                 "request_id": payload["request_id"],
@@ -438,6 +465,31 @@ class RecordingRunnerService:
                 ],
             }
         )
+
+
+class _RecordingStreamTransport(StreamTransportService):
+    """Stream control calls of a recording runner service (always acked)."""
+
+    def __init__(self, recorder: RecordingRunnerService) -> None:
+        self.recorder = recorder
+
+    @override
+    async def call_stream_event(
+        self, runner: Runner, event: Any, payload: Any, ack_timeout: float | None = None
+    ) -> dict[str, Any]:
+        self.recorder.called.append((str(runner.sid), event, payload))
+        return {"ok": True}
+
+
+class RecordingRunnerService(RunnerService):
+    """Runner service for create_harness_accessor tests that records its calls."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.emitted: list[tuple[str, str, dict[str, Any]]] = []
+        self.called: list[tuple[str, str, dict[str, Any]]] = []
+        self.runner_transport = _RecordingRunnerTransport(self)
+        self.stream_transport = _RecordingStreamTransport(self)
 
 
 def parallel_tool_step(

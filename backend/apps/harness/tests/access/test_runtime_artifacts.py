@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 import re
+from typing import Any
 
 import pytest
 
@@ -19,11 +21,11 @@ class _ArtifactTransport:
     """Record accessor emits and optionally deliver a fake runner result."""
 
     def __init__(self) -> None:
-        self.emitted: list[tuple[str, dict]] = []
-        self.on_emit = None
+        self.emitted: list[tuple[str, dict[str, Any]]] = []
+        self.on_emit: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None
         self.emitted_event = asyncio.Event()
 
-    async def __call__(self, event: str, payload: dict) -> None:
+    async def __call__(self, event: str, payload: dict[str, Any]) -> None:
         self.emitted.append((event, payload))
         self.emitted_event.set()
         if self.on_emit is not None:
@@ -44,7 +46,7 @@ async def test_ensure_runtime_artifact_emits_correlated_runner_request(
 
     monkeypatch.setattr(accessor, "_await_result", record_wait)
 
-    async def reply(event: str, payload: dict) -> None:
+    async def reply(event: str, payload: dict[str, Any]) -> None:
         assert event == "workspace:artifact_ensure"
         assert route_harness_result(
             {
@@ -86,12 +88,12 @@ async def test_ensure_runtime_artifact_emits_correlated_runner_request(
     ],
 )
 async def test_ensure_runtime_artifact_rejects_unconfirmed_reply(
-    reply: dict, message: str
+    reply: dict[str, Any], message: str
 ) -> None:
     transport = _ArtifactTransport()
     accessor = RunnerWorkspaceAccessor("workspace-owned", emit=transport)
 
-    async def answer(_event: str, payload: dict) -> None:
+    async def answer(_event: str, payload: dict[str, Any]) -> None:
         assert route_harness_result({**payload, **reply})
 
     transport.on_emit = answer
@@ -110,11 +112,10 @@ async def test_ensure_runtime_artifact_rejects_unconfirmed_reply(
         ("claude-agent", ""),
         ("a" * 65, "2.1.321"),
         ("claude-agent", "v" * 65),
-        (None, "2.1.321"),
     ],
 )
 async def test_ensure_runtime_artifact_rejects_invalid_identity(
-    artifact_id: str | None, version: str
+    artifact_id: str, version: str
 ) -> None:
     transport = _ArtifactTransport()
     accessor = RunnerWorkspaceAccessor("workspace-owned", emit=transport)

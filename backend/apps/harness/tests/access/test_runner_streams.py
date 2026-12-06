@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import threading
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -28,15 +29,15 @@ class FakeCallTransport:
     """ACK transport: records stream control calls, auto-ACKs ok."""
 
     def __init__(self) -> None:
-        self.calls: list[tuple[str, dict]] = []
+        self.calls: list[tuple[str, dict[str, Any]]] = []
         self.auto_ack = True
 
-    async def emit(self, event: str, payload: dict) -> None:
+    async def emit(self, event: str, payload: dict[str, Any]) -> None:
         raise AssertionError("emit should not be used for stream control")
 
     async def call(
-        self, event: str, payload: dict, timeout: float | None = None
-    ) -> dict:
+        self, event: str, payload: dict[str, Any], timeout: float | None = None
+    ) -> dict[str, Any]:
         self.calls.append((event, payload))
         if self.auto_ack:
             return {"ok": True, **payload}
@@ -72,8 +73,8 @@ async def test_cancelled_open_cleans_up_remote_and_routing() -> None:
 
     class HangingCall(FakeCallTransport):
         async def call(
-            self, event: str, payload: dict, timeout: float | None = None
-        ) -> dict:
+            self, event: str, payload: dict[str, Any], timeout: float | None = None
+        ) -> dict[str, Any]:
             self.calls.append((event, payload))
             if event == "workspace:stream_start":
                 started.set()
@@ -320,12 +321,14 @@ async def test_receive_has_no_idle_timeout() -> None:
 
 async def test_queue_overflow_marks_error_and_requests_remote_close() -> None:
     """Overflow keeps the error for the consumer AND closes remote."""
-    emitted: list[tuple[str, dict]] = []
+    emitted: list[tuple[str, dict[str, Any]]] = []
 
-    async def emit_spy(event: str, payload: dict) -> None:
+    async def emit_spy(event: str, payload: dict[str, Any]) -> None:
         emitted.append((event, payload))
 
-    async def call_ok(event: str, payload: dict, timeout: float | None = None) -> dict:
+    async def call_ok(
+        event: str, payload: dict[str, Any], timeout: float | None = None
+    ) -> dict[str, Any]:
         return {"ok": True, **payload}
 
     accessor = RunnerWorkspaceAccessor(

@@ -3,26 +3,30 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 import pytest
 
 from apps.harness.access.base import StreamClosedError
 from apps.harness.access.runner_accessor import RunnerWorkspaceAccessor
+from apps.harness.access.stream_state import RunnerByteStream
 
 
 class ManagedTransport:
     """Controllable runner replies, including retryable close uncertainty."""
 
     def __init__(self) -> None:
-        self.calls: list[tuple[str, dict]] = []
-        self.close_result: dict = {"ok": True, "closed": True}
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.close_result: dict[str, Any] = {"ok": True, "closed": True}
         self.close_started = asyncio.Event()
         self.close_gate: asyncio.Event | None = None
 
-    async def emit(self, event: str, payload: dict) -> None:
+    async def emit(self, event: str, payload: dict[str, Any]) -> None:
         self.calls.append((event, payload))
 
-    async def call(self, event: str, payload: dict, timeout=None) -> dict:
+    async def call(
+        self, event: str, payload: dict[str, Any], timeout=None
+    ) -> dict[str, Any]:
         self.calls.append((event, payload))
         if event == "workspace:stream_close":
             self.close_started.set()
@@ -90,7 +94,9 @@ async def test_invalid_process_profile_rejected_before_rpc(kwargs, match) -> Non
 @pytest.mark.parametrize(
     "result", [{"ok": True, "closed": False}, {"closed": True}, {"ok": False}]
 )
-async def test_uncertain_managed_close_preserves_retry_identity(result: dict) -> None:
+async def test_uncertain_managed_close_preserves_retry_identity(
+    result: dict[str, Any],
+) -> None:
     transport = ManagedTransport()
     client = accessor(transport)
     stream = await client.open_process(
@@ -100,6 +106,7 @@ async def test_uncertain_managed_close_preserves_retry_identity(result: dict) ->
     with pytest.raises(StreamClosedError, match="not confirmed"):
         await stream.aclose()
     assert stream.connection_id in client._streams._byte_streams
+    assert isinstance(stream, RunnerByteStream)
     assert not stream._closed_locally
     transport.close_result = {"ok": True, "closed": True}
     await stream.aclose()

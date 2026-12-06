@@ -21,7 +21,7 @@ from typing_extensions import override
 
 from apps.harness.access.base import (
     ExecResult,
-    ProcessProfile,
+    OpenProcessOptions,
     RunnerAccessorError,
     WorkspaceAccessor,
     WorkspaceByteStream,
@@ -275,10 +275,9 @@ class LocalAccessor(FakeAccessor):
         workdir: str = "/workspace",
         env: dict[str, str] | None = None,
         timeout: float | None = None,
-        *,
-        owner: dict[str, str] | None = None,
-        process_profile: ProcessProfile | None = None,
+        **options: Unpack[OpenProcessOptions],
     ) -> ByteStream:
+        owner = options.get("owner")
         env = env or {}
         assert set(env) <= {
             "CODEX_HOME",

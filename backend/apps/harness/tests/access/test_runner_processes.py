@@ -5,11 +5,14 @@ from __future__ import annotations
 import os
 import uuid
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
+from typing_extensions import override
 
 from apps.harness.access.base import RunnerAccessorError
 from apps.harness.access.runner_accessor import RunnerWorkspaceAccessor
+from apps.harness.access.runner_processes import ProcessHost
 from apps.runners.services.domains.process_manager import ProcessLaunch
 
 os.environ.setdefault("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
@@ -39,7 +42,7 @@ class _FakeService:
     """Minimal RunnerService double recording process-manager calls."""
 
     def __init__(self, **methods):
-        self.calls: list[tuple] = []
+        self.calls: list[tuple[Any, ...]] = []
         self._methods = methods
         self.process_manager = self
 
@@ -81,14 +84,24 @@ def _service(**overrides) -> _FakeService:
     return _FakeService(**defaults)
 
 
-async def _emit(event: str, payload: dict) -> None:
+async def _emit(event: str, payload: dict[str, Any]) -> None:
     raise AssertionError("process_* must not use the socket transport")
 
 
+class _ServiceAccessor(RunnerWorkspaceAccessor):
+    """Accessor whose process calls go to a fake runner service."""
+
+    def __init__(self, service: _FakeService) -> None:
+        super().__init__(WORKSPACE_ID, emit=_emit)
+        self.fake_service = service
+
+    @override
+    def _runner_service(self) -> ProcessHost:
+        return self.fake_service
+
+
 def _accessor(service: _FakeService) -> RunnerWorkspaceAccessor:
-    accessor = RunnerWorkspaceAccessor(WORKSPACE_ID, emit=_emit)
-    accessor._runner_service = lambda: service
-    return accessor
+    return _ServiceAccessor(service)
 
 
 async def test_process_start_calls_service_and_serializes() -> None:

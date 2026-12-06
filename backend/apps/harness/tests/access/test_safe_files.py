@@ -8,35 +8,51 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Unpack
 
 import pytest
+from typing_extensions import override
 
-from apps.harness.access.base import WorkspaceAccessor
+from apps.harness.access.base import (
+    CommandEnv,
+    OpenProcessOptions,
+    WorkspaceAccessor,
+    WorkspaceByteStream,
+)
 from apps.harness.access.file_types import FileContent
+from apps.harness.access.guest import HARNESS_WORKSPACE_ROOT
 from apps.harness.access.safe_files import (
     SafeFileReadError,
     read_file_no_follow,
 )
+from apps.harness.tests.fakes import FakeAccessor
 
 
-class SubprocessByteStream:
+class SubprocessByteStream(WorkspaceByteStream):
     """Binary stdout stream backed by a local subprocess for filesystem tests."""
 
     def __init__(self, process: asyncio.subprocess.Process) -> None:
+        super().__init__("workspace", f"local-{process.pid}")
         self.process = process
         self.closed = False
 
+    @override
+    async def send(self, data: bytes) -> None:
+        raise NotImplementedError("the safe reader only half-closes stdin")
+
+    @override
     async def receive(self) -> bytes:
         assert self.process.stdout is not None
         return await self.process.stdout.read(64 * 1024)
 
+    @override
     async def send_eof(self) -> None:
         if self.process.stdin is not None:
             self.process.stdin.close()
             with contextlib.suppress(BrokenPipeError):
                 await self.process.stdin.wait_closed()
 
+    @override
     async def aclose(self) -> None:
         self.closed = True
         if self.process.returncode is None:
@@ -47,25 +63,28 @@ class SubprocessByteStream:
                 self.process.kill()
                 await self.process.wait()
 
+    @override
     async def wait_closed(self) -> int | None:
         return await self.process.wait()
 
 
-class LocalProcessAccessor:
+class LocalProcessAccessor(FakeAccessor):
     """Minimal production-like accessor: open_process runs argv in the workspace."""
 
-    def __init__(self, *, on_open=None) -> None:
+    def __init__(self, *, on_open: asyncio.Event | None = None) -> None:
+        super().__init__()
         self.on_open = on_open
         self.streams: list[SubprocessByteStream] = []
         self.calls: list[tuple[list[str], str, dict[str, str], float | None]] = []
 
+    @override
     async def open_process(
         self,
         command: list[str],
-        workdir: str,
-        env: dict[str, str] | None,
+        workdir: str = HARNESS_WORKSPACE_ROOT,
+        env: CommandEnv = None,
         timeout: float | None = None,
-        **kwargs: Any,
+        **options: Unpack[OpenProcessOptions],
     ) -> SubprocessByteStream:
         # The test uses the current interpreter in place of the workspace's
         # python3 while preserving the safe-reader script and byte-stream API.
@@ -270,6 +289,7 @@ async def test_racing_directory_swap_never_reads_symlink_target(
     # Start swapping only after the process exists, then keep racing the
     # component walk and open. The dir_fd walk can either pin the real local
     # directory or fail closed while a symlink/missing entry is present.
+    assert accessor.on_open is not None
     await asyncio.wait_for(accessor.on_open.wait(), 2)
 
     def swap_for_a_bit() -> None:

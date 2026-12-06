@@ -7,12 +7,15 @@ import base64
 import json
 import uuid
 from functools import partial
-from typing import Any
+from typing import Any, Unpack
 
 import pytest
 from typing_extensions import override
 
-from apps.harness.access.base import ProcessProfile, WorkspaceByteStream
+from apps.harness.access.base import (
+    OpenProcessOptions,
+    WorkspaceByteStream,
+)
 from apps.harness.access.guest import LINUX_GUEST, WINDOWS_GUEST, GuestPlatform
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex import app_server, session_store
@@ -90,9 +93,7 @@ class _LaunchAccessor(_GuestAccessor):
         workdir: str = "/workspace",
         env: dict[str, str] | None = None,
         timeout: float | None = None,
-        *,
-        owner: dict[str, str] | None = None,
-        process_profile: ProcessProfile | None = None,
+        **options: Unpack[OpenProcessOptions],
     ) -> WorkspaceByteStream:
         self.opened.append({"argv": command, "workdir": workdir, "env": env})
         return _NullStream()
@@ -277,9 +278,7 @@ class _RelayAccessor(_GuestAccessor):
         workdir: str = "/workspace",
         env: dict[str, str] | None = None,
         timeout: float | None = None,
-        *,
-        owner: dict[str, str] | None = None,
-        process_profile: ProcessProfile | None = None,
+        **options: Unpack[OpenProcessOptions],
     ) -> WorkspaceByteStream:
         self.opened.append(command)
         return _RelayStream()

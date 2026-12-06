@@ -6,9 +6,12 @@ import asyncio
 import base64
 import threading
 import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any
 
 import pytest
 import structlog.testing
+from typing_extensions import override
 
 from apps.harness.access.base import RunnerAccessorError
 from apps.harness.access.runner_accessor import (
@@ -18,6 +21,7 @@ from apps.harness.access.runner_accessor import (
     route_harness_result,
 )
 from apps.harness.provider_accounts.resolver import StaticModelResolver
+from apps.harness.providers.base import Delta, ProviderAdapter, ProviderTimeoutError
 from apps.harness.tests.fakes import RecordingRunnerService
 from common.generated.realtime_runner import FILE_CHUNK_B64_SIZE
 
@@ -26,11 +30,11 @@ class FakeTransport:
     """Records emits and lets tests inject runner replies."""
 
     def __init__(self) -> None:
-        self.emitted: list[tuple[str, dict]] = []
-        self.auto_reply = None
+        self.emitted: list[tuple[str, dict[str, Any]]] = []
+        self.auto_reply: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None
         self.event = asyncio.Event()
 
-    async def __call__(self, event: str, payload: dict) -> None:
+    async def __call__(self, event: str, payload: dict[str, Any]) -> None:
         self.emitted.append((event, payload))
         self.event.set()
         if self.auto_reply is not None:
@@ -41,7 +45,7 @@ def _accessor(transport: FakeTransport, **kwargs) -> RunnerWorkspaceAccessor:
     return RunnerWorkspaceAccessor("ws-1", emit=transport, **kwargs)
 
 
-def _request_id(transport: FakeTransport, event: str) -> dict:
+def _request_id(transport: FakeTransport, event: str) -> dict[str, Any]:
     for emitted_event, payload in transport.emitted:
         if emitted_event == event:
             return payload
@@ -52,7 +56,7 @@ async def test_exec_wait_result_and_request_id_correlation() -> None:
     """exec_wait emits harness:exec_wait and resolves the correlated reply."""
     transport = FakeTransport()
 
-    async def auto_reply(event: str, payload: dict) -> None:
+    async def auto_reply(event: str, payload: dict[str, Any]) -> None:
         route_harness_result(
             {
                 "request_id": payload["request_id"],
@@ -79,7 +83,7 @@ async def test_runner_error_raises() -> None:
     """Runner-reported errors surface as RunnerAccessorError."""
     transport = FakeTransport()
 
-    async def auto_reply(event: str, payload: dict) -> None:
+    async def auto_reply(event: str, payload: dict[str, Any]) -> None:
         route_harness_result(
             {
                 "request_id": payload["request_id"],
@@ -110,7 +114,7 @@ async def test_read_write_list_roundtrip() -> None:
     transport = FakeTransport()
     accessor = _accessor(transport)
 
-    async def auto_reply(event: str, payload: dict) -> None:
+    async def auto_reply(event: str, payload: dict[str, Any]) -> None:
         rid = payload["request_id"]
         if event == "harness:read_file":
             route_harness_result(
@@ -169,7 +173,7 @@ async def test_result_delivered_from_worker_thread() -> None:
     transport = FakeTransport()
     finished = threading.Event()
 
-    async def auto_reply(event: str, payload: dict) -> None:
+    async def auto_reply(event: str, payload: dict[str, Any]) -> None:
         def from_thread() -> None:
             route_harness_result(
                 {
@@ -321,7 +325,7 @@ async def test_cancelled_wait_still_emits_cancel() -> None:
     transport = FakeTransport()
     accessor = _accessor(transport)
 
-    async def _never_reply(event: str, payload: dict) -> None:
+    async def _never_reply(event: str, payload: dict[str, Any]) -> None:
         return None
 
     transport.auto_reply = _never_reply
@@ -342,15 +346,16 @@ async def test_cancel_during_retry_sleep_propagates() -> None:
 
     calls = {"n": 0}
 
-    class _SlowProvider:
+    class _SlowProvider(ProviderAdapter):
         name = "fake"
 
-        async def chat_stream(self, model, messages, schemas, opts=None):
+        @override
+        async def chat_stream(
+            self, model, messages, tools, opts=None
+        ) -> AsyncIterator[Delta]:
             calls["n"] += 1
-            from apps.harness.providers.base import ProviderTimeoutError
-
             raise ProviderTimeoutError("slow", provider="fake")
-            yield  # pragma: no cover -- makes this an async generator
+            yield Delta()  # pragma: no cover -- makes this an async generator
 
     from apps.harness.tools import default_tool_registry
 
@@ -374,7 +379,7 @@ async def test_cancel_during_retry_sleep_propagates() -> None:
 # --- Chunked file transfer -------------------------------------------------
 
 
-def _chunk_payloads(raw: bytes, total: int, request_id: str) -> list[dict]:
+def _chunk_payloads(raw: bytes, total: int, request_id: str) -> list[dict[str, Any]]:
     """Split base64(raw) into *total* slices for read_chunk routing."""
     encoded = base64.b64encode(raw).decode("ascii")
     size = (len(encoded) + total - 1) // total
@@ -398,9 +403,9 @@ async def test_chunked_read_reassembles_out_of_order() -> None:
     """Three out-of-order read chunks plus a chunked final join in order."""
     transport = FakeTransport()
     raw = b"0123456789abcdef" * 64
-    seen: dict[str, dict] = {}
+    seen: dict[str, dict[str, Any]] = {}
 
-    async def auto_reply(event: str, payload: dict) -> None:
+    async def auto_reply(event: str, payload: dict[str, Any]) -> None:
         seen["payload"] = payload
         rid = payload["request_id"]
         chunks = _chunk_payloads(raw, 3, rid)
@@ -432,7 +437,7 @@ async def test_chunked_read_final_total_mismatch_raises() -> None:
     transport = FakeTransport()
     raw = b"0123456789abcdef" * 64
 
-    async def auto_reply(event: str, payload: dict) -> None:
+    async def auto_reply(event: str, payload: dict[str, Any]) -> None:
         rid = payload["request_id"]
         for chunk in _chunk_payloads(raw, 3, rid):
             route_harness_file_chunk(chunk)
@@ -457,7 +462,7 @@ async def test_chunked_read_incomplete_transfer_raises() -> None:
     transport = FakeTransport()
     raw = b"0123456789abcdef" * 64
 
-    async def auto_reply(event: str, payload: dict) -> None:
+    async def auto_reply(event: str, payload: dict[str, Any]) -> None:
         if event != "harness:read_file":
             return
         rid = payload["request_id"]
@@ -485,7 +490,7 @@ async def test_chunked_read_incomplete_transfer_raises() -> None:
     assert accessor._file_chunks == {}
 
 
-def _chunked_final(rid: str, raw: bytes, total: int, **overrides) -> dict:
+def _chunked_final(rid: str, raw: bytes, total: int, **overrides) -> dict[str, Any]:
     return {
         "request_id": rid,
         "workspace_id": "ws-1",
@@ -503,7 +508,7 @@ async def test_chunked_read_final_before_last_chunk_completes() -> None:
     transport = FakeTransport()
     raw = bytes(range(256)) * 40
 
-    async def auto_reply(event: str, payload: dict) -> None:
+    async def auto_reply(event: str, payload: dict[str, Any]) -> None:
         rid = payload["request_id"]
         chunks = _chunk_payloads(raw, 10, rid)
         for chunk in chunks[:9]:
@@ -526,7 +531,7 @@ async def test_chunked_read_duplicate_final_raises() -> None:
     transport = FakeTransport()
     raw = b"0123456789abcdef" * 64
 
-    async def auto_reply(event: str, payload: dict) -> None:
+    async def auto_reply(event: str, payload: dict[str, Any]) -> None:
         if event != "harness:read_file":
             return
         rid = payload["request_id"]
@@ -543,7 +548,7 @@ async def test_chunked_read_bad_index_raises() -> None:
     """A chunk with an out-of-range index fails the pending read."""
     transport = FakeTransport()
 
-    async def auto_reply(event: str, payload: dict) -> None:
+    async def auto_reply(event: str, payload: dict[str, Any]) -> None:
         rid = payload["request_id"]
         assert (
             route_harness_file_chunk(
@@ -578,7 +583,7 @@ async def test_chunked_read_chunk_workspace_mismatch_raises() -> None:
     """A chunk for another workspace fails the pending read."""
     transport = FakeTransport()
 
-    async def auto_reply(event: str, payload: dict) -> None:
+    async def auto_reply(event: str, payload: dict[str, Any]) -> None:
         rid = payload["request_id"]
         assert (
             route_harness_file_chunk(
@@ -613,7 +618,7 @@ async def test_read_file_small_inline_payload_needs_no_chunks() -> None:
     """Small inline finals (no chunked flag) still decode without chunks."""
     transport = FakeTransport()
 
-    async def auto_reply(event: str, payload: dict) -> None:
+    async def auto_reply(event: str, payload: dict[str, Any]) -> None:
         route_harness_result(
             {
                 "request_id": payload["request_id"],
@@ -646,7 +651,7 @@ async def test_write_event_sequence(size: int, total: int) -> None:
     transport = FakeTransport()
     content = bytes(i % 251 for i in range(size))
 
-    async def auto_reply(event: str, payload: dict) -> None:
+    async def auto_reply(event: str, payload: dict[str, Any]) -> None:
         if event == "harness:write_file_finish":
             route_harness_result(
                 {
@@ -695,7 +700,7 @@ async def test_write_file_exact_cap_allowed_plus_one_rejected() -> None:
     transport = FakeTransport()
     accessor = _accessor(transport)
 
-    async def auto_reply_ok(event: str, payload: dict) -> None:
+    async def auto_reply_ok(event: str, payload: dict[str, Any]) -> None:
         if event == "harness:write_file_finish":
             route_harness_result(
                 {
@@ -738,11 +743,13 @@ async def test_read_file_rejects_invalid_path_before_emit() -> None:
     assert transport.emitted == []
 
 
-async def _read_with_final(final: dict, *, max_size: int | None = None) -> object:
+async def _read_with_final(
+    final: dict[str, Any], *, max_size: int | None = None
+) -> object:
     """Run read_file against a canned inline final; return FileContent."""
     transport = FakeTransport()
 
-    async def auto_reply(event: str, payload: dict) -> None:
+    async def auto_reply(event: str, payload: dict[str, Any]) -> None:
         route_harness_result({"request_id": payload["request_id"], **final})
 
     transport.auto_reply = auto_reply

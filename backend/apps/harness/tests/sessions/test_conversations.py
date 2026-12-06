@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -44,7 +45,7 @@ def test_read_mutations_notify_after_persistence(
     )
     emitted = []
 
-    async def emit(event: str, data: dict, workspace_id: str) -> None:
+    async def emit(event: str, data: dict[str, Any], workspace_id: str) -> None:
         stored = await sync_to_async(HarnessSessionRepository.get_by_id)(session.id)
         if action == "mark_session_read":
             assert stored.last_read_at is not None
@@ -148,7 +149,7 @@ async def test_deleting_a_root_tells_the_apps_built_on_the_harness(
         assert HarnessSessionRepository.get_by_id(session_id) is None
         received.append((session_id, kwargs["organization_id"], kwargs["owner_id"]))
 
-    async def emit(event: str, data: dict) -> None:
+    async def emit(event: str, data: dict[str, Any]) -> None:
         return None
 
     monkeypatch.setattr(session_hosts, "close_sessions", AsyncMock())
@@ -191,7 +192,7 @@ def test_notification_transport_failure_keeps_read_mutation(
     )
     attempted = []
 
-    async def fail(event: str, data: dict, workspace_id: str) -> None:
+    async def fail(event: str, data: dict[str, Any], workspace_id: str) -> None:
         attempted.append((event, data, workspace_id))
         raise RuntimeError("transport unavailable")
 

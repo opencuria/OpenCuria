@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, Unpack
 
 import pytest
 from typing_extensions import override
 
-from apps.harness.access.base import ProcessProfile, WorkspaceByteStream
+from apps.harness.access.base import (
+    OpenProcessOptions,
+    WorkspaceByteStream,
+)
 from apps.harness.access.guest import LINUX_GUEST, GuestPlatform
 from apps.harness.engines.claude.transport import ClaudeWorkspaceTransport
 from apps.harness.tests.fakes import FakeAccessor as WorkspaceFake
@@ -63,10 +66,10 @@ class FakeAccessor(WorkspaceFake):
         workdir: str = "/workspace",
         env: dict[str, str] | None = None,
         timeout: float | None = None,
-        *,
-        owner: dict[str, str] | None = None,
-        process_profile: ProcessProfile | None = None,
+        **options: Unpack[OpenProcessOptions],
     ) -> WorkspaceByteStream:
+        owner = options.get("owner")
+        process_profile = options.get("process_profile")
         self.opened = {
             "command": command,
             "workdir": workdir,

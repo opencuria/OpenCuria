@@ -87,7 +87,7 @@ async def checkpoint(event: asyncio.Event) -> None:
     await asyncio.wait_for(event.wait(), TIMEOUT)
 
 
-async def finish(task: asyncio.Task) -> None:
+async def finish(task: asyncio.Task[Any]) -> None:
     await asyncio.wait_for(asyncio.shield(task), TIMEOUT)
 
 

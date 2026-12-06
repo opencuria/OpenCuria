@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -55,7 +56,7 @@ class RoleProvider(ProviderAdapter):
             yield Delta(text="I fixed the login bug.", usage=Usage(1, 1, 2))
 
 
-async def _drop_emit(event: str, data: dict) -> None:
+async def _drop_emit(event: str, data: dict[str, Any]) -> None:
     return None
 
 
@@ -74,7 +75,9 @@ def _metadata_service(
 ) -> SessionMetadataService:
     """Exercise metadata without constructing session run orchestration."""
 
-    async def emit_metadata(event: str, data: dict, workspace_id: str) -> None:
+    async def emit_metadata(
+        event: str, data: dict[str, Any], workspace_id: str
+    ) -> None:
         await emit(event, data)
 
     async def conversations_changed(workspace_id: uuid.UUID) -> None:
@@ -291,9 +294,9 @@ async def test_generate_summary_stores_sentence_for_every_engine(
     """The org's small model summarizes native and external-engine sessions."""
     _configure_small_model(harness_workspace)
     session, assistant = _session_with_answer(harness_workspace, harness_id=harness_id)
-    events: list[tuple[str, dict]] = []
+    events: list[tuple[str, dict[str, Any]]] = []
 
-    async def emit(event: str, data: dict) -> None:
+    async def emit(event: str, data: dict[str, Any]) -> None:
         events.append((event, data))
 
     await _metadata_service(RoleProvider(), emit).generate_summary(
@@ -326,9 +329,9 @@ async def test_metadata_failure_or_revocation_never_writes_or_emits(
 ) -> None:
     """Best-effort metadata cannot mutate a session after failure or revocation."""
     session, assistant = _session_with_answer(harness_workspace)
-    events: list[tuple[str, dict]] = []
+    events: list[tuple[str, dict[str, Any]]] = []
 
-    async def emit(event: str, data: dict) -> None:
+    async def emit(event: str, data: dict[str, Any]) -> None:
         events.append((event, data))
 
     runner = SimpleNamespace(
@@ -382,9 +385,9 @@ async def test_metadata_rechecks_session_after_generation(
 ) -> None:
     """A rename or newer answer during generation wins over its stale result."""
     session, assistant = _session_with_answer(harness_workspace)
-    events: list[tuple[str, dict]] = []
+    events: list[tuple[str, dict[str, Any]]] = []
 
-    async def emit(event: str, data: dict) -> None:
+    async def emit(event: str, data: dict[str, Any]) -> None:
         events.append((event, data))
 
     async def generate(*args):

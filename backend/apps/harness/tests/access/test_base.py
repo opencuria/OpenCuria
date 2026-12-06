@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from apps.harness.access.base import (
@@ -96,6 +98,6 @@ def test_harness_env_accepts_identifiers_and_git_identity() -> None:
         {"LD_PRELOAD": "/tmp/x.so"},
     ],
 )
-def test_harness_env_rejects_injection_and_program_hooks(env: dict) -> None:
+def test_harness_env_rejects_injection_and_program_hooks(env: dict[str, Any]) -> None:
     with pytest.raises(ValueError):
         validate_harness_env(env)

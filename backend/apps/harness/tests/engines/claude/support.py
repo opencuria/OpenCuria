@@ -7,7 +7,7 @@ import json
 import sys
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Unpack
 
 import claude_agent_sdk
 from claude_agent_sdk import project_key_for_directory
@@ -19,7 +19,11 @@ from claude_agent_sdk.types import (
 )
 from typing_extensions import override
 
-from apps.harness.access.base import ExecResult, ProcessProfile, WorkspaceByteStream
+from apps.harness.access.base import (
+    ExecResult,
+    OpenProcessOptions,
+    WorkspaceByteStream,
+)
 from apps.harness.access.file_types import FileContent
 from apps.harness.engines.catalog import (
     CLAUDE_AGENT_SDK_VERSION,
@@ -316,10 +320,9 @@ class LocalSseWorkspaceAccessor(FakeAccessor):
         workdir: str = "/workspace",
         env: dict[str, str] | None = None,
         timeout: float | None = None,
-        *,
-        owner: dict[str, str] | None = None,
-        process_profile: ProcessProfile | None = None,
+        **options: Unpack[OpenProcessOptions],
     ) -> FakeProcessStream:
+        owner = options.get("owner")
         argv = list(command)
         if argv[:2] == ["python3", "-c"] or argv[:3] == ["python3", "-u", "-c"]:
             return await self._open_helper(argv, workdir, env)

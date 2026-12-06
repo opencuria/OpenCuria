@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any, Unpack
+from collections.abc import Sequence
+from typing import Any, Protocol, Unpack
 
 from typing_extensions import override
 
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
-from apps.runners.services.composition import RunnerService, get_runner_service
+from apps.runners.services.composition import get_runner_service
 from apps.runners.services.domains.process_manager import ProcessLaunch
 from common.exceptions import ConflictError
 
@@ -26,6 +27,70 @@ _PROCESS_ERRORS = (
     WorkspaceNotFoundError,
     ValueError,
 )
+
+
+class ProcessControl(Protocol):
+    """The process-manager operations the accessor forwards to."""
+
+    async def start_process(
+        self, workspace_id: uuid.UUID, launch: ProcessLaunch, /
+    ) -> object:
+        """Start (or restart by name) a background process."""
+        ...
+
+    async def list_processes(
+        self, workspace_id: uuid.UUID, /, *, session_id: str | None = None
+    ) -> Sequence[object]:
+        """List background processes (live-merged)."""
+        ...
+
+    async def get_process(
+        self,
+        workspace_id: uuid.UUID,
+        id_or_name: str,
+        /,
+        *,
+        session_id: str | None = None,
+    ) -> object:
+        """Return one background process."""
+        ...
+
+    async def stop_process(
+        self,
+        workspace_id: uuid.UUID,
+        id_or_name: str,
+        /,
+        *,
+        session_id: str | None = None,
+    ) -> object:
+        """Stop a background process."""
+        ...
+
+    async def restart_process(
+        self,
+        workspace_id: uuid.UUID,
+        id_or_name: str,
+        /,
+        *,
+        session_id: str | None = None,
+    ) -> object:
+        """Restart a background process on the same row."""
+        ...
+
+    async def delete_process(
+        self, workspace_id: uuid.UUID, id_or_name: str, /
+    ) -> uuid.UUID:
+        """Delete a background process (stops it first)."""
+        ...
+
+
+class ProcessHost(Protocol):
+    """Owner of the process manager (the runners ``RunnerService``)."""
+
+    @property
+    def process_manager(self) -> ProcessControl:
+        """The workspace process manager."""
+        ...
 
 
 def _process_key(process_id: str) -> str:
@@ -65,7 +130,7 @@ def _serialize_process(process: object) -> dict[str, Any]:
 class RunnerProcessControl(WorkspaceAccessor):
     """Named workspace processes managed by the runners process manager."""
 
-    def _runner_service(self) -> RunnerService:
+    def _runner_service(self) -> ProcessHost:
         """Return the process-wide RunnerService."""
         return get_runner_service()
 

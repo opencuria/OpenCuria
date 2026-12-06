@@ -10,12 +10,15 @@ import asyncio
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Unpack
 from unittest.mock import AsyncMock
 
 from typing_extensions import override
 
-from apps.harness.access.base import ProcessProfile, WorkspaceByteStream
+from apps.harness.access.base import (
+    OpenProcessOptions,
+    WorkspaceByteStream,
+)
 from apps.harness.access.guest import HARNESS_WORKSPACE_ROOT, LINUX_GUEST
 from apps.harness.engines.codex.mcp_bridge import ManagedMcpBridge
 from apps.harness.tests.fakes import FakeAccessor
@@ -69,10 +72,10 @@ class _LocalAccessor(FakeAccessor):
         workdir: str = HARNESS_WORKSPACE_ROOT,
         env: dict[str, str] | None = None,
         timeout: float | None = None,
-        *,
-        owner: dict[str, str] | None = None,
-        process_profile: ProcessProfile | None = None,
+        **options: Unpack[OpenProcessOptions],
     ) -> WorkspaceByteStream:
+        owner = options.get("owner")
+        process_profile = options.get("process_profile")
         self.opened.append(
             {"argv": command, "env": env, "owner": owner, "profile": process_profile}
         )
