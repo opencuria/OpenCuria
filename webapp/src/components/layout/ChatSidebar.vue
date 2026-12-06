@@ -51,7 +51,6 @@ import {
   onReconnect,
   subscribeToWorkspace,
 } from '@/services/socket'
-import type { WorkspaceOperation, WorkspaceStatus } from '@opencuria/client/types/workspaces'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
 
 // Mounted on first use: the dialog loads runners and images when it mounts.
@@ -293,19 +292,10 @@ function workspaceListeners(): (() => void)[] {
         void workspaceStore.fetchWorkspaces()
         return
       }
-      workspaceStore.updateWorkspaceStatus(
-        data.workspace_id,
-        data.status as WorkspaceStatus,
-        data.credentials_present,
-      )
+      workspaceStore.handleStatusChanged(data)
     }),
     onEvent('workspace:operation_changed', (data) => {
-      workspaceStore.updateWorkspaceOperation(
-        data.workspace_id,
-        data.active_operation as WorkspaceOperation | null,
-        data.intervention_required,
-        data.lifecycle_diagnostic,
-      )
+      workspaceStore.handleOperationChanged(data)
     }),
     onEvent('workspace:error', (data) => {
       workspaceStore.handleWorkspaceError(data.workspace_id, data.error)

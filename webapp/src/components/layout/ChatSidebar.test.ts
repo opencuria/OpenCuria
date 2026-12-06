@@ -48,8 +48,8 @@ const workspaceStore = {
     },
   ],
   fetchWorkspaces: vi.fn(),
-  updateWorkspaceStatus: vi.fn(),
-  updateWorkspaceOperation: vi.fn(),
+  handleStatusChanged: vi.fn(),
+  handleOperationChanged: vi.fn(),
   updateWorkspaceRunnerOnline: vi.fn(),
   handleWorkspaceError: vi.fn(),
 }
@@ -224,6 +224,21 @@ describe('ChatSidebar', () => {
     expect(wrapper.get('[data-testid="inbox-count"]').text()).toBe('1')
     expect(wrapper.findAll('[data-testid="inbox-result-icon"]')).toHaveLength(1)
     expect(wrapper.findAll('[data-testid="unread-dot"]')).toHaveLength(1)
+  })
+
+  it('passes workspace lifecycle events to the typed store handlers', () => {
+    mountSidebar()
+    workspaceStore.fetchWorkspaces.mockClear()
+    const status = { workspace_id: 'ws-1', status: 'stopped', credentials_present: false }
+    const operation = { workspace_id: 'ws-1', active_operation: 'stopping' }
+
+    socketHandlers.get('workspace:status_changed')?.(status)
+    socketHandlers.get('workspace:operation_changed')?.(operation)
+    socketHandlers.get('workspace:status_changed')?.({ workspace_id: 'ws-new', status: 'creating' })
+
+    expect(workspaceStore.handleStatusChanged).toHaveBeenCalledExactlyOnceWith(status)
+    expect(workspaceStore.handleOperationChanged).toHaveBeenCalledExactlyOnceWith(operation)
+    expect(workspaceStore.fetchWorkspaces).toHaveBeenCalledOnce()
   })
 
   it('shows action-required chats at the top and in their workspace', () => {

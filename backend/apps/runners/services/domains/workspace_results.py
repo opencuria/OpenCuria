@@ -324,7 +324,7 @@ class WorkspaceResultService:
                 frontend_events.WORKSPACE_STATUS_CHANGED,
                 {
                     "workspace_id": workspace_id,
-                    "status": WorkspaceStatus.DELETE_FAILED,
+                    "status": "delete_failed",
                     "task_id": task_id,
                 },
                 workspace_id,
@@ -391,7 +391,7 @@ class WorkspaceResultService:
                 frontend_events.WORKSPACE_STATUS_CHANGED,
                 {
                     "workspace_id": workspace_id,
-                    "status": WorkspaceStatus.CREATING,
+                    "status": "creating",
                     "task_id": task_id,
                 },
                 workspace_id,

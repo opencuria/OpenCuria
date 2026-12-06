@@ -672,9 +672,7 @@ class WorkspaceLifecycleService:
             frontend_events.WORKSPACE_STATUS_CHANGED,
             {
                 "workspace_id": str(workspace_id),
-                "status": WorkspaceStatus.DELETING
-                if runner.is_online
-                else WorkspaceStatus.PENDING_DELETION,
+                "status": "deleting" if runner.is_online else "pending_deletion",
                 "task_id": str(task_id),
             },
             str(workspace_id),

@@ -561,15 +561,11 @@ describe('workspace socket events', () => {
     setActivePinia(createPinia())
   })
 
-  it('applies contract statuses and operations and ignores unknown ones', () => {
+  it('applies the statuses and operations of socket events', () => {
     const store = useWorkspaceStore()
     store.workspaces = [makeWorkspace({ id: 'ws-1', status: 'running', active_operation: null })]
     store.handleStatusChanged({ workspace_id: 'ws-1', status: 'stopped' })
     store.handleOperationChanged({ workspace_id: 'ws-1', active_operation: 'starting' })
-    expect(store.workspaces[0]).toMatchObject({ status: 'stopped', active_operation: 'starting' })
-
-    store.handleStatusChanged({ workspace_id: 'ws-1', status: 'paused' })
-    store.handleOperationChanged({ workspace_id: 'ws-1', active_operation: 'rebooting' })
     expect(store.workspaces[0]).toMatchObject({ status: 'stopped', active_operation: 'starting' })
 
     store.handleOperationChanged({ workspace_id: 'ws-1', active_operation: null })

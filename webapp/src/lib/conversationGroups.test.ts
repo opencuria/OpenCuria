@@ -11,7 +11,7 @@ import {
 } from '@opencuria/chat-core/conversationGroups'
 import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
 import { present } from '@/components/queries.fixtures'
-import { WORKSPACE_OPERATIONS, WORKSPACE_STATUSES } from '@/lib/workspaceStates'
+import { WORKSPACE_OPERATIONS, WORKSPACE_STATUSES } from '@/lib/workspaceStates.fixtures'
 
 const NOW = new Date('2026-03-15T15:00:00').getTime()
 

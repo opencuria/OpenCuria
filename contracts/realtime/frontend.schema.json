@@ -1573,7 +1573,7 @@
         "active_operation": {
           "anyOf": [
             {
-              "type": "string"
+              "$ref": "#/$defs/WorkspaceOperation"
             },
             {
               "type": "null"
@@ -1600,7 +1600,7 @@
           "type": "string"
         },
         "status": {
-          "type": "string"
+          "$ref": "#/$defs/WorkspaceStatus"
         },
         "credentials_present": {
           "type": "boolean"
@@ -1624,6 +1624,35 @@
       },
       "required": [
         "workspace_id"
+      ]
+    },
+    "WorkspaceStatus": {
+      "type": "string",
+      "description": "Control-plane lifecycle status of a workspace (REST WorkspaceStatus).",
+      "enum": [
+        "creating",
+        "running",
+        "stopped",
+        "failed",
+        "pending_deletion",
+        "deleting",
+        "deleted",
+        "delete_failed"
+      ]
+    },
+    "WorkspaceOperation": {
+      "type": "string",
+      "description": "Blocking lifecycle operation running against a workspace (REST WorkspaceOperation).",
+      "enum": [
+        "creating",
+        "starting",
+        "stopping",
+        "restarting",
+        "removing",
+        "capturing_image",
+        "resetting",
+        "updating",
+        "synchronizing_credentials"
       ]
     }
   }

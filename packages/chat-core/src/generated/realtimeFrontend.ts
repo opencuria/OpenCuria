@@ -3,6 +3,37 @@
 // run `python scripts/contracts/realtime.py`.
 
 /**
+ * Control-plane lifecycle status of a workspace (REST WorkspaceStatus).
+ *
+ * This interface was referenced by `FrontendProtocol`'s JSON-Schema
+ * via the `definition` "WorkspaceStatus".
+ */
+export type WorkspaceStatus =
+  | "creating"
+  | "running"
+  | "stopped"
+  | "failed"
+  | "pending_deletion"
+  | "deleting"
+  | "deleted"
+  | "delete_failed";
+/**
+ * Blocking lifecycle operation running against a workspace (REST WorkspaceOperation).
+ *
+ * This interface was referenced by `FrontendProtocol`'s JSON-Schema
+ * via the `definition` "WorkspaceOperation".
+ */
+export type WorkspaceOperation =
+  | "creating"
+  | "starting"
+  | "stopping"
+  | "restarting"
+  | "removing"
+  | "capturing_image"
+  | "resetting"
+  | "updating"
+  | "synchronizing_credentials";
+/**
  * Lifecycle status of a workspace background process (REST ProcessStatus).
  *
  * This interface was referenced by `FrontendProtocol`'s JSON-Schema
@@ -79,7 +110,7 @@ export interface ServerEvents {
  */
 export interface WorkspaceStatusChanged {
   workspace_id: string;
-  status: string;
+  status: WorkspaceStatus;
   credentials_present?: boolean;
   task_id?: string;
 }
@@ -91,7 +122,7 @@ export interface WorkspaceStatusChanged {
  */
 export interface WorkspaceOperationChanged {
   workspace_id: string;
-  active_operation: string | null;
+  active_operation: WorkspaceOperation | null;
   intervention_required?: boolean;
   lifecycle_diagnostic?: string;
 }

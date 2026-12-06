@@ -10,6 +10,7 @@ from asgiref.sync import sync_to_async
 
 from apps.credentials.services.credentials import CredentialSvc
 from apps.licensing.services.admission import WindowsLicenseAdmission
+from apps.runners.domain.lifecycle_values import realtime_status
 from apps.runners.models.inventory import InventoryRefresh
 from apps.runners.models.workspaces import LifecycleCommand
 from apps.runners.repositories.deletion_progress import DeletionProgressRepository
@@ -90,7 +91,7 @@ async def _notify_finished(finished: list[ChildFenceNotice], stages: _Stages) ->
             if status:
                 await sync_to_async(frontend.forward_to_frontend)(
                     frontend_events.WORKSPACE_STATUS_CHANGED,
-                    {"workspace_id": workspace_id, "status": status},
+                    {"workspace_id": workspace_id, "status": realtime_status(status)},
                     workspace_id,
                 )
             await sync_to_async(frontend.forward_workspace_operation)(

@@ -38,6 +38,11 @@ RESULTS = [
 ENUMS = [
     ("ProcessStatusChanged", "status", "ProcessStatus"),
     ("HarnessTodo", "status", "TodoStatus"),
+    ("WorkspaceStatusChanged", "status", "WorkspaceStatus"),
+]
+#: Nullable realtime fields whose non-null value is a REST enum.
+NULLABLE_ENUMS = [
+    ("WorkspaceOperationChanged", "active_operation", "WorkspaceOperation"),
 ]
 #: REST annotations that do not change what a client receives.
 ANNOTATIONS = {"title", "description", "format", "default"}
@@ -105,3 +110,14 @@ def test_realtime_fields_use_the_rest_enums(
     realtime_shape = _shape(REALTIME[realtime]["properties"][field], REALTIME)
 
     assert realtime_shape == _shape(REST[rest], REST)
+
+
+@pytest.mark.parametrize(("realtime", "field", "rest"), NULLABLE_ENUMS)
+def test_nullable_realtime_fields_use_the_rest_enums(
+    realtime: str, field: str, rest: str
+) -> None:
+    alternatives = REALTIME[realtime]["properties"][field]["anyOf"]
+    values = [item for item in alternatives if item != {"type": "null"}]
+
+    assert len(values) == 1
+    assert _shape(values[0], REALTIME) == _shape(REST[rest], REST)

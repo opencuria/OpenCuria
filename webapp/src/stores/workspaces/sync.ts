@@ -13,7 +13,6 @@ import type {
   WorkspaceStatusChanged,
 } from '@opencuria/chat-core/generated/realtimeFrontend'
 import { errorMessage } from '@/lib/utils'
-import { isWorkspaceOperation, isWorkspaceStatus } from '@/lib/workspaceStates'
 import { useNotificationStore } from '../notifications'
 import { requestContext, type WorkspaceState } from './state'
 import type { WorkspaceTransitions } from './transitions'
@@ -330,21 +329,18 @@ function createEventSync(state: WorkspaceState, transitions: WorkspaceTransition
 
 type EventSync = ReturnType<typeof createEventSync>
 
-/** Socket events whose values the realtime contract names as free text. */
+/** Socket events with workspace lifecycle values (the REST enums). */
 function createContractEvents(events: EventSync) {
-  /** A `workspace:status_changed` event; a status outside the contract is ignored. */
+  /** A `workspace:status_changed` event. */
   function handleStatusChanged(event: WorkspaceStatusChanged): void {
-    if (!isWorkspaceStatus(event.status)) return
     events.updateWorkspaceStatus(event.workspace_id, event.status, event.credentials_present)
   }
 
-  /** A `workspace:operation_changed` event; an operation outside the contract is ignored. */
+  /** A `workspace:operation_changed` event. */
   function handleOperationChanged(event: WorkspaceOperationChanged): void {
-    const operation = event.active_operation
-    if (operation !== null && !isWorkspaceOperation(operation)) return
     events.updateWorkspaceOperation(
       event.workspace_id,
-      operation,
+      event.active_operation,
       event.intervention_required,
       event.lifecycle_diagnostic,
     )

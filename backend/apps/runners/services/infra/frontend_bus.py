@@ -13,6 +13,7 @@ import structlog
 from asgiref.sync import async_to_sync, sync_to_async
 from django.db import transaction
 
+from apps.runners.domain.lifecycle_values import realtime_operation, realtime_status
 from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository
 from common import realtime
 from common.generated import realtime_frontend as events
@@ -177,7 +178,7 @@ class FrontendBusService:
         operation = WorkspaceOperationRepository.project(workspace_id, active_operation)
         payload: events.WorkspaceOperationChanged = {
             "workspace_id": workspace_id,
-            "active_operation": operation,
+            "active_operation": realtime_operation(operation),
         }
         if workspace is not None:
             payload["intervention_required"] = workspace.intervention_required
@@ -214,7 +215,7 @@ class FrontendBusService:
         """
         payload: events.WorkspaceStatusChanged = {
             "workspace_id": str(workspace.id),
-            "status": status or workspace.status,
+            "status": realtime_status(status or workspace.status),
             "credentials_present": bool(workspace.credentials_present),
         }
         if task_id:

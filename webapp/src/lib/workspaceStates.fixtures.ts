@@ -1,7 +1,6 @@
 /**
- * Workspace status and operation values of the REST contract. The realtime
- * contract names them as free text, so socket events are checked against
- * these before they reach typed state.
+ * Every workspace status and lifecycle operation of the REST contract, for
+ * exhaustive tests of status- and operation-dependent rules.
  */
 import type { WorkspaceOperation, WorkspaceStatus } from '@opencuria/client/types/workspaces'
 
@@ -30,21 +29,18 @@ const OPERATION_TABLE = {
   synchronizing_credentials: true,
 } satisfies Record<WorkspaceOperation, true>
 
-const STATUS_NAMES = new Set<string>(Object.keys(STATUS_TABLE))
-const OPERATION_NAMES = new Set<string>(Object.keys(OPERATION_TABLE))
-
-export function isWorkspaceStatus(value: string): value is WorkspaceStatus {
-  return STATUS_NAMES.has(value)
+function isStatus(value: string): value is WorkspaceStatus {
+  return value in STATUS_TABLE
 }
 
-export function isWorkspaceOperation(value: string): value is WorkspaceOperation {
-  return OPERATION_NAMES.has(value)
+function isOperation(value: string): value is WorkspaceOperation {
+  return value in OPERATION_TABLE
 }
 
-/** @internal Every status, for exhaustive tests of status-dependent rules. */
+/** @internal Every status, each once. */
 export const WORKSPACE_STATUSES: readonly WorkspaceStatus[] =
-  Object.keys(STATUS_TABLE).filter(isWorkspaceStatus)
+  Object.keys(STATUS_TABLE).filter(isStatus)
 
-/** @internal Every operation, for exhaustive tests of operation-dependent rules. */
+/** @internal Every operation, each once. */
 export const WORKSPACE_OPERATIONS: readonly WorkspaceOperation[] =
-  Object.keys(OPERATION_TABLE).filter(isWorkspaceOperation)
+  Object.keys(OPERATION_TABLE).filter(isOperation)

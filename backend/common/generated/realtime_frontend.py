@@ -478,34 +478,43 @@ class WorkspaceError(TypedDict):
     error: str
 
 
-class WorkspaceOperationChanged(TypedDict):
-    """
-    The running lifecycle operation of a workspace changed.
-    """
-
-    workspace_id: str
-    active_operation: str | None
-    intervention_required: NotRequired[bool]
-    lifecycle_diagnostic: NotRequired[str]
-
-
-class WorkspaceStatusChanged(TypedDict):
-    """
-    A workspace changed its lifecycle status.
-    """
-
-    workspace_id: str
-    status: str
-    credentials_present: NotRequired[bool]
-    task_id: NotRequired[str]
-
-
 class WorkspaceSubscription(TypedDict):
     """
     Join or leave the event room of a workspace.
     """
 
     workspace_id: str
+
+
+WorkspaceStatus: TypeAlias = Literal[
+    'creating',
+    'running',
+    'stopped',
+    'failed',
+    'pending_deletion',
+    'deleting',
+    'deleted',
+    'delete_failed',
+]
+"""
+Control-plane lifecycle status of a workspace (REST WorkspaceStatus).
+"""
+
+
+WorkspaceOperation: TypeAlias = Literal[
+    'creating',
+    'starting',
+    'stopping',
+    'restarting',
+    'removing',
+    'capturing_image',
+    'resetting',
+    'updating',
+    'synchronizing_credentials',
+]
+"""
+Blocking lifecycle operation running against a workspace (REST WorkspaceOperation).
+"""
 
 
 class FilesFindResult(TypedDict):
@@ -566,6 +575,28 @@ class ProcessStatusChanged(TypedDict):
     pid: int | None
     log_path: NotRequired[str]
     run_count: NotRequired[int]
+
+
+class WorkspaceOperationChanged(TypedDict):
+    """
+    The running lifecycle operation of a workspace changed.
+    """
+
+    workspace_id: str
+    active_operation: WorkspaceOperation | None
+    intervention_required: NotRequired[bool]
+    lifecycle_diagnostic: NotRequired[str]
+
+
+class WorkspaceStatusChanged(TypedDict):
+    """
+    A workspace changed its lifecycle status.
+    """
+
+    workspace_id: str
+    status: WorkspaceStatus
+    credentials_present: NotRequired[bool]
+    task_id: NotRequired[str]
 
 
 class HarnessPartDelta(TypedDict):
