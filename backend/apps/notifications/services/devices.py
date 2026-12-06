@@ -10,7 +10,7 @@ from apps.harness.sessions.activity import ConversationActivityService
 from apps.notifications.configuration import PushSettings, get_push_settings
 from apps.notifications.models import MobileDevice
 from apps.notifications.policy import MAX_DEVICES_PER_MEMBER, registration_auth_hash
-from apps.notifications.repositories import NotificationRepository
+from apps.notifications.repositories import DeviceRegistration, NotificationRepository
 from apps.notifications.schemas import ActivityRegistrationIn, DeviceRegistrationIn
 from apps.notifications.services.messages import current_snapshot
 from apps.notifications.services.outbox import activity_refresh
@@ -67,11 +67,10 @@ class NotificationService:
         if enabled and not (data.encryption_key and data.auth_secret):
             raise ValueError("An encryption key is required to enable notifications")
         handle = data.push_handle if data.notifications_enabled else ""
-        return self.repo.register(
-            device_id,
-            user.id,
-            org_id,
-            max_devices=MAX_DEVICES_PER_MEMBER,
+        registration = DeviceRegistration(
+            device_id=device_id,
+            user_id=user.id,
+            org_id=org_id,
             platform=data.platform,
             notifications_enabled=data.notifications_enabled,
             live_activities_enabled=data.live_activities_enabled,
@@ -81,6 +80,7 @@ class NotificationService:
             encrypted_auth_secret=encrypt_value(data.auth_secret) if enabled else "",
             auth_hash=registration_auth_hash(user),
         )
+        return self.repo.register(registration, max_devices=MAX_DEVICES_PER_MEMBER)
 
     def register_activity(
         self,

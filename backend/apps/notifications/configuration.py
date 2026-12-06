@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
@@ -37,7 +37,7 @@ class PushSettings:
         return self.proxy_url or ""
 
     def capabilities(self) -> dict[str, str | None]:
-        """What the app needs to register with the same proxy for this server."""
+        """Return what the app needs to register with this server's proxy."""
         return {
             "proxy_url": self.proxy_url,
             "server_key": self.identity.public_key if self.enabled else None,
@@ -71,16 +71,7 @@ def normalize_proxy_url(value: str) -> str | None:
         port = parts.port
     except ValueError:
         port = -1
-    if (
-        parts.scheme not in _DEFAULT_PORTS
-        or (parts.scheme == "http" and parts.hostname not in _LOOPBACK)
-        or not parts.hostname
-        or port == -1
-        or parts.path
-        or parts.query
-        or parts.fragment
-        or "@" in parts.netloc
-    ):
+    if port == -1 or not parts.hostname or not _is_origin(parts):
         raise ImproperlyConfigured(
             "PUSH_PROXY_URL must be the push proxy's https:// origin, "
             "e.g. https://push.opencuria.dev, or empty to turn mobile push off"
@@ -89,3 +80,12 @@ def normalize_proxy_url(value: str) -> str | None:
     if port is not None and port != _DEFAULT_PORTS[parts.scheme]:
         host += f":{port}"
     return f"{parts.scheme}://{host}"
+
+
+def _is_origin(parts: SplitResult) -> bool:
+    """Whether a URL is a bare https origin (plain http on loopback only)."""
+    if parts.scheme not in _DEFAULT_PORTS:
+        return False
+    if parts.scheme == "http" and parts.hostname not in _LOOPBACK:
+        return False
+    return not (parts.path or parts.query or parts.fragment or "@" in parts.netloc)

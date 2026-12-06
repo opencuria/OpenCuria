@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
 
 from django.http import HttpRequest
 from ninja import Router, Status
 
-from apps.accounts.api_auth import JWTAuth
+from apps.accounts.api_auth import JWTAuth, authenticated_user
 from apps.notifications.services.devices import NotificationService
 from common.api_errors import error_status
 from common.exceptions import AuthenticationError, NotFoundError
@@ -24,6 +23,7 @@ from .schemas import (
 )
 
 notification_router = Router(tags=["mobile notifications"], auth=JWTAuth())
+_SERVICE_ERRORS = (NotFoundError, AuthenticationError, ValueError)
 
 
 def _error(exc: Exception) -> Status[ErrorOut]:
@@ -42,39 +42,46 @@ ERRORS = {400: ErrorOut, 403: ErrorOut, 404: ErrorOut}
 @notification_router.get(
     "/capabilities/", response={200: PushCapabilitiesOut, **ERRORS}
 )
-def capabilities(request: HttpRequest) -> Any:
+def capabilities(request: HttpRequest) -> PushCapabilitiesOut | Status[ErrorOut]:
     """Tell the app which push proxy and server key to register with."""
     try:
-        return NotificationService().capabilities(
-            request.user, get_organization_id(request)
+        settings = NotificationService().capabilities(
+            authenticated_user(request), get_organization_id(request)
         )
-    except (NotFoundError, AuthenticationError, ValueError) as exc:
+    except _SERVICE_ERRORS as exc:
         return _error(exc)
+    return PushCapabilitiesOut.model_validate(settings)
 
 
 @notification_router.put("/devices/{device_id}/", response={200: DeviceOut, **ERRORS})
 def register_device(
     request: HttpRequest, device_id: uuid.UUID, payload: DeviceRegistrationIn
-) -> Any:
+) -> DeviceOut | Status[ErrorOut]:
     """Save this installation's opt-in, proxy handle and encryption key."""
     try:
-        return NotificationService().register(
-            request.user, get_organization_id(request), device_id, payload
+        device = NotificationService().register(
+            authenticated_user(request),
+            get_organization_id(request),
+            device_id,
+            payload,
         )
-    except (NotFoundError, AuthenticationError, ValueError) as exc:
+    except _SERVICE_ERRORS as exc:
         return _error(exc)
+    return DeviceOut.model_validate(device)
 
 
 @notification_router.delete("/devices/{device_id}/", response={204: None, **ERRORS})
-def unregister_device(request: HttpRequest, device_id: uuid.UUID) -> Any:
+def unregister_device(
+    request: HttpRequest, device_id: uuid.UUID
+) -> Status[None] | Status[ErrorOut]:
     """Revoke a device and its pending deliveries; repeated deletion is safe."""
     try:
         NotificationService().unregister(
-            request.user, get_organization_id(request), device_id
+            authenticated_user(request), get_organization_id(request), device_id
         )
-        return Status(204, None)
-    except (NotFoundError, AuthenticationError, ValueError) as exc:
+    except _SERVICE_ERRORS as exc:
         return _error(exc)
+    return Status(204, None)
 
 
 @notification_router.put(
@@ -82,25 +89,31 @@ def unregister_device(request: HttpRequest, device_id: uuid.UUID) -> Any:
 )
 def register_activity(
     request: HttpRequest, device_id: uuid.UUID, payload: ActivityRegistrationIn
-) -> Any:
+) -> Status[None] | Status[ErrorOut]:
     """Register a Live Activity handle and immediately reconcile its state."""
     try:
         NotificationService().register_activity(
-            request.user, get_organization_id(request), device_id, payload
+            authenticated_user(request),
+            get_organization_id(request),
+            device_id,
+            payload,
         )
-        return Status(204, None)
-    except (NotFoundError, AuthenticationError, ValueError) as exc:
+    except _SERVICE_ERRORS as exc:
         return _error(exc)
+    return Status(204, None)
 
 
 @notification_router.get(
     "/devices/{device_id}/activity/", response={200: ActivitySnapshotOut, **ERRORS}
 )
-def activity_snapshot(request: HttpRequest, device_id: uuid.UUID) -> Any:
+def activity_snapshot(
+    request: HttpRequest, device_id: uuid.UUID
+) -> ActivitySnapshotOut | Status[ErrorOut]:
     """Hydrate the lock-screen state after reconnect and foreground activation."""
     try:
-        return NotificationService().snapshot(
-            request.user, get_organization_id(request), device_id
+        snapshot = NotificationService().snapshot(
+            authenticated_user(request), get_organization_id(request), device_id
         )
-    except (NotFoundError, AuthenticationError, ValueError) as exc:
+    except _SERVICE_ERRORS as exc:
         return _error(exc)
+    return ActivitySnapshotOut.model_validate(snapshot)

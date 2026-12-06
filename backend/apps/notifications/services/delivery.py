@@ -7,6 +7,7 @@ ownership and preferences first, so queued work never outlives a revoked grant.
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 
 import structlog
@@ -39,12 +40,21 @@ from apps.notifications.policy import (
 from apps.notifications.proxy import DeliveryResult, ProxyMessage, PushProxyClient
 from apps.notifications.repositories import NotificationRepository
 from apps.notifications.services import messages
+from apps.notifications.services.messages import JsonObject
 from apps.notifications.services.outbox import activity_refresh
 from apps.organizations.services import OrganizationService
 from common.utils import decrypt_value
 
 log = structlog.get_logger(__name__)
 DELIVERY_SECONDS = int(DELIVERY_LIFETIME.total_seconds())
+
+
+@dataclass(frozen=True)
+class _Target:
+    """A revalidated device and the conversation its job is about, if any."""
+
+    device: MobileDevice
+    session: ConversationActivity | None
 
 
 class NotificationDelivery:
@@ -79,9 +89,10 @@ class NotificationDelivery:
         except (ValueError, InvalidToken):
             # Malformed stored keys or a message larger than its padded size.
             result = DeliveryResult("failed", "invalid_destination")
-        except Exception as exc:
-            # Never log handles, keys or plaintext; the delivery ID is enough.
-            log.error(
+        except Exception as exc:  # noqa: BLE001 -- job boundary: any failure retries the job
+            # Never log handles, keys or plaintext (an exception text may hold
+            # them); the delivery ID and the exception type are enough.
+            log.error(  # noqa: TRY400 -- no traceback: its text may carry plaintext
                 "mobile_push_delivery_failed",
                 delivery_id=str(job.id),
                 error_type=type(exc).__name__,
@@ -116,9 +127,36 @@ class NotificationDelivery:
 
         *ttl* is how long the provider may hold the message for the device.
         """
+        target = await self._target(job)
+        if isinstance(target, DeliveryResult):
+            return target
+        if job.kind == "activity":
+            return await self._deliver_activity(job, target.device, ttl)
+        return await self._deliver_alert(job, target.device, target.session, ttl)
+
+    async def _target(self, job: PushDelivery) -> _Target | DeliveryResult:
+        """Return the job's device and conversation, or why nothing is sent."""
         device = await sync_to_async(self.repo.current_device)(job.device_id)
         if device is None:
             return DeliveryResult("failed", "registration_revoked")
+        refusal = await self._refusal(job, device)
+        if refusal is not None:
+            return refusal
+        session = None
+        if job.payload.get("session_id"):
+            session = await self._owned_conversation(job, device)
+            if session is None:
+                return DeliveryResult("failed", "conversation_unavailable")
+        if not get_push_settings().enabled:
+            return DeliveryResult("failed", "proxy_disabled")
+        if not device.encryption_key or not device.encrypted_auth_secret:
+            return DeliveryResult("failed", "encryption_key_missing")
+        return _Target(device, session)
+
+    async def _refusal(
+        self, job: PushDelivery, device: MobileDevice
+    ) -> DeliveryResult | None:
+        """Return why the registration may no longer receive *job*, if it may not."""
         if not constant_time_compare(
             device.auth_hash, registration_auth_hash(device.user)
         ):
@@ -130,26 +168,22 @@ class NotificationDelivery:
             return DeliveryResult("failed", "registration_expired")
         if str(device.organization_id) != job.payload.get("organization_id"):
             return DeliveryResult("failed", "organization_changed")
-        source = None
-        if job.payload.get("session_id"):
-            source = await sync_to_async(self.activity.source)(
-                uuid.UUID(job.payload["session_id"])
-            )
-            if (
-                source is None
-                or source[0].workspace_owner_id != device.user_id
-                or source[0].organization_id != device.organization_id
-            ):
-                return DeliveryResult("failed", "conversation_unavailable")
-        if not get_push_settings().enabled:
-            return DeliveryResult("failed", "proxy_disabled")
-        if not device.encryption_key or not device.encrypted_auth_secret:
-            return DeliveryResult("failed", "encryption_key_missing")
-        if job.kind == "activity":
-            return await self._deliver_activity(job, device, ttl)
-        return await self._deliver_alert(
-            job, device, source[0] if source else None, ttl
+        return None
+
+    async def _owned_conversation(
+        self, job: PushDelivery, device: MobileDevice
+    ) -> ConversationActivity | None:
+        """Return the job's conversation while the device's user owns it."""
+        source = await sync_to_async(self.activity.source)(
+            uuid.UUID(str(job.payload["session_id"]))
         )
+        if (
+            source is None
+            or source[0].workspace_owner_id != device.user_id
+            or source[0].organization_id != device.organization_id
+        ):
+            return None
+        return source[0]
 
     def _is_authorized(self, device: MobileDevice) -> bool:
         """Require a live registration and current active organization membership."""
@@ -171,16 +205,16 @@ class NotificationDelivery:
     ) -> DeliveryResult:
         if not device.notifications_enabled or not device.encrypted_push_handle:
             return DeliveryResult("failed", "notifications_disabled")
-        phase = job.payload["phase"]
+        phase = str(job.payload["phase"])
         # Suppress a gate that was answered on another device before delivery.
         if phase in messages.ATTENTION_PHASES and (
             session is None
             or session.status != "busy"
             or not await sync_to_async(self.activity.pending_gate)(
-                job.payload["request_id"],
+                str(job.payload["request_id"]),
                 phase,
                 device.organization_id,
-                job.payload["workspace_id"],
+                str(job.payload["workspace_id"]),
             )
         ):
             return DeliveryResult("failed", "attention_resolved")
@@ -258,7 +292,7 @@ class NotificationDelivery:
         return result
 
     @staticmethod
-    def _seal(device: MobileDevice, plaintext: dict, padded_size: int) -> str:
+    def _seal(device: MobileDevice, plaintext: JsonObject, padded_size: int) -> str:
         """Encrypt for this installation only; the proxy relays ciphertext."""
         return encrypt(
             messages.encode(plaintext),

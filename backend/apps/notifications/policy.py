@@ -36,7 +36,7 @@ def registration_cutoff(now: datetime | None = None) -> datetime:
 
 
 def activity_cutoff(now: datetime | None = None) -> datetime:
-    """Runs that finished at or before this time are off the Live Activity."""
+    """Return the time at or before which finished runs leave the activity."""
     return (now if now is not None else timezone.now()) - ACTIVITY_RETENTION
 
 

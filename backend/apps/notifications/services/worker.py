@@ -28,7 +28,7 @@ class NotificationWorker:
     ) -> None:
         self.outbox = outbox
         self.delivery = delivery
-        self._task: asyncio.Task | None = None
+        self._task: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
         """Start exactly once alongside the existing execution scheduler."""
@@ -66,8 +66,8 @@ class NotificationWorker:
                 await asyncio.sleep(0 if worked else 1)
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:
-                log.error(
+            except Exception as exc:  # noqa: BLE001 -- loop boundary: the worker runs on
+                log.error(  # noqa: TRY400 -- no traceback: its text may carry plaintext
                     "mobile_notification_worker_iteration_failed",
                     error_type=type(exc).__name__,
                 )

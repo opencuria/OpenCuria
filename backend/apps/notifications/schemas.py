@@ -60,6 +60,8 @@ class PushCapabilitiesOut(Schema):
 
 
 class DeviceOut(Schema):
+    """A registered installation and what it opted into."""
+
     id: uuid.UUID
     notifications_enabled: bool
     live_activities_enabled: bool
@@ -84,6 +86,8 @@ class ActivityRowOut(Schema):
 
 
 class ActivitySnapshotOut(Schema):
+    """The Live Activity of one installation, as the native widget renders it."""
+
     organizationId: str  # noqa: N815 -- native widget wire format
     deviceId: str  # noqa: N815 -- native widget wire format
     activeCount: int  # noqa: N815 -- native widget wire format

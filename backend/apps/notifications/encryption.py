@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import os
 import re
+from dataclasses import dataclass
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -55,17 +56,31 @@ def decode_auth_secret(value: str) -> bytes:
     return raw
 
 
+@dataclass(frozen=True)
+class Recipient:
+    """A device's decoded receiver key (P-256 point) and auth secret."""
+
+    receiver_key: bytes
+    auth_secret: bytes
+
+
+@dataclass(frozen=True)
+class Ephemeral:
+    """The randomness of one message: a fresh sender key pair and a salt."""
+
+    sender_key: ec.EllipticCurvePrivateKey
+    salt: bytes
+
+
 def encrypt(
     plaintext: bytes, *, receiver_key: str, auth_secret: str, padded_size: int
 ) -> str:
     """Encrypt for a device and return the base64url aes128gcm body."""
     body = encrypt_with(
         plaintext,
-        receiver_key=decode_receiver_key(receiver_key),
-        auth_secret=decode_auth_secret(auth_secret),
+        Recipient(decode_receiver_key(receiver_key), decode_auth_secret(auth_secret)),
+        Ephemeral(ec.generate_private_key(ec.SECP256R1()), os.urandom(16)),
         padded_size=padded_size,
-        sender_key=ec.generate_private_key(ec.SECP256R1()),
-        salt=os.urandom(16),
     )
     return b64url_encode(body)
 
@@ -77,15 +92,11 @@ def _hkdf(salt: bytes, ikm: bytes, info: bytes, length: int) -> bytes:
 
 
 def encrypt_with(
-    plaintext: bytes,
-    *,
-    receiver_key: bytes,
-    auth_secret: bytes,
-    padded_size: int,
-    sender_key: ec.EllipticCurvePrivateKey,
-    salt: bytes,
+    plaintext: bytes, recipient: Recipient, ephemeral: Ephemeral, *, padded_size: int
 ) -> bytes:
-    """RFC 8291 section 3.4 with explicit randomness (tests use RFC vectors)."""
+    """Encrypt per RFC 8291 section 3.4 with explicit randomness (RFC vectors)."""
+    receiver_key, auth_secret = recipient.receiver_key, recipient.auth_secret
+    sender_key, salt = ephemeral.sender_key, ephemeral.salt
     if len(auth_secret) != 16 or len(salt) != 16:
         raise ValueError("auth_secret and salt are 16 bytes")
     if len(plaintext) > padded_size or padded_size + RECORD_OVERHEAD > RECORD_SIZE:
