@@ -52,6 +52,19 @@ DATABASES = {
 
 # CORS — allow all origins in development
 CORS_ALLOW_ALL_ORIGINS = True
+SIO_CORS_ALLOWED_ORIGINS = "*"
+
+# The development server is plain HTTP.
+DESKTOP_COOKIE_SECURE = False
+
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
+    },
+}
 
 # Readable key-value lines instead of the production JSON lines.
 LOGGING = logging_settings(LOG_LEVEL, "console")
