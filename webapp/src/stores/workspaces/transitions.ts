@@ -13,34 +13,139 @@ import {
   isWorkspaceLifecycleBusy,
   workspaceOperationLabel,
 } from '@opencuria/chat-core/workspaceLifecycle'
+import { nonEmpty } from '@opencuria/chat-core/text'
+import { omitKeys } from '@/lib/records'
 import { useNotificationStore } from '../notifications'
-import { requestContext, type PendingWorkspaceOperationType, type WorkspaceState } from './state'
+import {
+  requestContext,
+  type OperationEvent,
+  type PendingWorkspaceOperationType,
+  type WorkspaceState,
+} from './state'
 
-export function createTransitions(state: WorkspaceState) {
-  const {
-    pendingCaptures,
-    pendingWorkspaceOperations,
-    operationEvents,
-    counters,
-    findWorkspace,
-    patchWorkspace,
-  } = state
+/** Labels of operations the user started, shown until the server reports its own. */
+const PENDING_LABELS: Record<PendingWorkspaceOperationType, string> = {
+  create: 'Creating…',
+  start: 'Starting…',
+  stop: 'Stopping…',
+  remove: 'Removing…',
+}
+
+interface Notice {
+  title: string
+  detail: (workspaceName: string) => string
+}
+
+/** Notices when a started operation reaches its expected status, or fails. */
+const OPERATION_NOTICES: Record<
+  PendingWorkspaceOperationType,
+  { succeeded: Notice; failed: Notice }
+> = {
+  create: {
+    succeeded: { title: 'Workspace ready', detail: (name) => `${name} is now running.` },
+    failed: { title: 'Creation failed', detail: (name) => `${name} failed to start.` },
+  },
+  start: {
+    succeeded: { title: 'Workspace started', detail: (name) => `${name} is now running.` },
+    failed: { title: 'Start failed', detail: (name) => `${name} could not be started.` },
+  },
+  stop: {
+    succeeded: { title: 'Workspace stopped', detail: (name) => `${name} is now stopped.` },
+    failed: { title: 'Stop failed', detail: (name) => `${name} could not be stopped.` },
+  },
+  remove: {
+    succeeded: { title: 'Workspace removed', detail: (name) => `${name} was removed.` },
+    failed: { title: 'Removal failed', detail: (name) => `${name} could not be removed.` },
+  },
+}
+
+/** The lifecycle fields a socket event carries (absent fields keep the snapshot's). */
+function eventLifecycleFields(event: OperationEvent): Partial<Workspace> {
+  return {
+    active_operation: event.operation,
+    ...(event.intervention_required !== undefined
+      ? { intervention_required: event.intervention_required }
+      : {}),
+    ...(event.lifecycle_diagnostic !== undefined
+      ? { lifecycle_diagnostic: event.lifecycle_diagnostic }
+      : {}),
+  }
+}
+
+/** Operations the user started, until the workspace reaches the expected status. */
+function createOperationFences(state: WorkspaceState) {
+  const { pendingWorkspaceOperations, findWorkspace } = state
+
+  function setPendingWorkspaceOperation(
+    workspaceId: string,
+    operation: PendingWorkspaceOperationType,
+    expectedStatus: WorkspaceStatus,
+  ): void {
+    pendingWorkspaceOperations.value[workspaceId] = { operation, expectedStatus }
+  }
+
+  function clearPendingWorkspaceOperation(workspaceId: string): void {
+    if (pendingWorkspaceOperations.value[workspaceId]) {
+      pendingWorkspaceOperations.value = omitKeys(pendingWorkspaceOperations.value, workspaceId)
+    }
+  }
+
+  function getWorkspaceName(workspaceId: string): string {
+    return nonEmpty(findWorkspace(workspaceId)?.name) ?? `Workspace ${workspaceId.slice(0, 8)}`
+  }
+
+  function reconcilePendingWorkspaceOperation(
+    workspaceId: string,
+    status: WorkspaceStatus,
+    previousStatus?: WorkspaceStatus,
+  ): void {
+    const notifications = useNotificationStore()
+    const pending = pendingWorkspaceOperations.value[workspaceId]
+    if (!pending) return
+    if (previousStatus && previousStatus === status) return
+    const notices = OPERATION_NOTICES[pending.operation]
+    if (status === pending.expectedStatus) {
+      const { title, detail } = notices.succeeded
+      notifications.success(title, detail(getWorkspaceName(workspaceId)))
+    } else if (status === 'failed' || status === 'delete_failed') {
+      const { title, detail } = notices.failed
+      notifications.error(title, detail(getWorkspaceName(workspaceId)))
+    } else {
+      return
+    }
+    clearPendingWorkspaceOperation(workspaceId)
+  }
+
+  return {
+    setPendingWorkspaceOperation,
+    clearPendingWorkspaceOperation,
+    getWorkspaceName,
+    reconcilePendingWorkspaceOperation,
+  }
+}
+
+/** The image capture fence: held from the request until the capture is observed to end. */
+function createCaptureFence(
+  state: WorkspaceState,
+  isWorkspaceTransitioning: (id: string) => boolean,
+) {
+  const { pendingCaptures, operationEvents, counters, patchWorkspace } = state
 
   /** A REST snapshot with the lifecycle fields of a newer socket event. */
   function reconcileRestOperation<T extends Workspace>(workspace: T, revision: number): T {
     const event = operationEvents.get(`${requestContext()}:${workspace.id}`)
     return event && event.revision > revision
-      ? {
-          ...workspace,
-          active_operation: event.operation,
-          ...(event.intervention_required !== undefined
-            ? { intervention_required: event.intervention_required }
-            : {}),
-          ...(event.lifecycle_diagnostic !== undefined
-            ? { lifecycle_diagnostic: event.lifecycle_diagnostic }
-            : {}),
-        }
+      ? { ...workspace, ...eventLifecycleFields(event) }
       : workspace
+  }
+
+  /** The fence as it is now: an await may have released it meanwhile. */
+  function heldCapture(workspaceId: string) {
+    return pendingCaptures.value[workspaceId]
+  }
+
+  function releaseCapture(workspaceId: string): void {
+    pendingCaptures.value = omitKeys(pendingCaptures.value, workspaceId)
   }
 
   async function refreshCapture(workspaceId: string): Promise<void> {
@@ -67,50 +172,24 @@ export function createTransitions(state: WorkspaceState) {
     }
   }
 
-  function setPendingWorkspaceOperation(
-    workspaceId: string,
-    operation: PendingWorkspaceOperationType,
-    expectedStatus: WorkspaceStatus,
-  ): void {
-    pendingWorkspaceOperations.value[workspaceId] = { operation, expectedStatus }
-  }
-
-  function clearPendingWorkspaceOperation(workspaceId: string): void {
-    if (pendingWorkspaceOperations.value[workspaceId]) {
-      delete pendingWorkspaceOperations.value[workspaceId]
-    }
-  }
-
-  function getWorkspaceName(workspaceId: string): string {
-    return findWorkspace(workspaceId)?.name || `Workspace ${workspaceId.slice(0, 8)}`
-  }
-
-  function canUseWorkspace(workspaceId: string): boolean {
-    const workspace = findWorkspace(workspaceId)
-    return Boolean(
-      workspace && isWorkspaceReadyForChat(workspace, isWorkspaceTransitioning(workspaceId)),
-    )
-  }
-
   /** Shared optimistic capture fence; status changes never release it. */
   async function captureImage(
     workspaceId: string,
     request: () => Promise<unknown>,
   ): Promise<boolean> {
     if (isWorkspaceTransitioning(workspaceId)) return false
-    const pending = { requesting: true, observed: false, completed: false }
-    pendingCaptures.value[workspaceId] = pending
+    pendingCaptures.value[workspaceId] = { requesting: true, observed: false, completed: false }
     try {
       await request()
-      const current = pendingCaptures.value[workspaceId]
+      const current = heldCapture(workspaceId)
       if (current) {
         current.requesting = false
-        if (current.completed) delete pendingCaptures.value[workspaceId]
+        if (current.completed) releaseCapture(workspaceId)
       }
       await refreshCapture(workspaceId)
       return true
     } catch (e) {
-      delete pendingCaptures.value[workspaceId]
+      releaseCapture(workspaceId)
       throw e
     }
   }
@@ -127,16 +206,28 @@ export function createTransitions(state: WorkspaceState) {
       pending.completed = false
     } else if (operation === null && (pending.observed || authoritativeNull)) {
       pending.completed = true
-      if (!pending.requesting) delete pendingCaptures.value[workspaceId]
+      if (!pending.requesting) releaseCapture(workspaceId)
     }
   }
 
+  return { reconcileRestOperation, captureImage, reconcileCapture }
+}
+
+export function createTransitions(state: WorkspaceState) {
+  const { pendingCaptures, pendingWorkspaceOperations, findWorkspace } = state
+  const fences = createOperationFences(state)
+
   function isWorkspaceTransitioning(workspaceId: string): boolean {
     if (pendingCaptures.value[workspaceId]) return true
+    if (pendingWorkspaceOperations.value[workspaceId]) return true
     const workspace = findWorkspace(workspaceId)
-    if (!workspace) return Boolean(pendingWorkspaceOperations.value[workspaceId])
-    return (
-      isWorkspaceLifecycleBusy(workspace) || Boolean(pendingWorkspaceOperations.value[workspaceId])
+    return Boolean(workspace && isWorkspaceLifecycleBusy(workspace))
+  }
+
+  function canUseWorkspace(workspaceId: string): boolean {
+    const workspace = findWorkspace(workspaceId)
+    return Boolean(
+      workspace && isWorkspaceReadyForChat(workspace, isWorkspaceTransitioning(workspaceId)),
     )
   }
 
@@ -146,84 +237,16 @@ export function createTransitions(state: WorkspaceState) {
     if (pendingCaptures.value[workspaceId]) return 'Capturing'
     const persisted = workspace ? workspaceOperationLabel(workspace) : null
     if (persisted) return persisted
-
     const pending = pendingWorkspaceOperations.value[workspaceId]
-    if (!pending) return null
-    switch (pending.operation) {
-      case 'create':
-        return 'Creating…'
-      case 'start':
-        return 'Starting…'
-      case 'stop':
-        return 'Stopping…'
-      case 'remove':
-        return 'Removing…'
-      default:
-        return null
-    }
-  }
-
-  function reconcilePendingWorkspaceOperation(
-    workspaceId: string,
-    status: WorkspaceStatus,
-    previousStatus?: WorkspaceStatus,
-  ): void {
-    const notifications = useNotificationStore()
-    const pending = pendingWorkspaceOperations.value[workspaceId]
-    if (!pending) return
-    if (previousStatus && previousStatus === status) return
-
-    if (status === pending.expectedStatus) {
-      const workspaceName = getWorkspaceName(workspaceId)
-      switch (pending.operation) {
-        case 'create':
-          notifications.success('Workspace ready', `${workspaceName} is now running.`)
-          break
-        case 'start':
-          notifications.success('Workspace started', `${workspaceName} is now running.`)
-          break
-        case 'stop':
-          notifications.success('Workspace stopped', `${workspaceName} is now stopped.`)
-          break
-        case 'remove':
-          notifications.success('Workspace removed', `${workspaceName} was removed.`)
-          break
-      }
-      clearPendingWorkspaceOperation(workspaceId)
-      return
-    }
-
-    if (status === 'failed' || status === 'delete_failed') {
-      const workspaceName = getWorkspaceName(workspaceId)
-      switch (pending.operation) {
-        case 'create':
-          notifications.error('Creation failed', `${workspaceName} failed to start.`)
-          break
-        case 'start':
-          notifications.error('Start failed', `${workspaceName} could not be started.`)
-          break
-        case 'stop':
-          notifications.error('Stop failed', `${workspaceName} could not be stopped.`)
-          break
-        case 'remove':
-          notifications.error('Removal failed', `${workspaceName} could not be removed.`)
-          break
-      }
-      clearPendingWorkspaceOperation(workspaceId)
-    }
+    return pending ? PENDING_LABELS[pending.operation] : null
   }
 
   return {
-    reconcileRestOperation,
-    setPendingWorkspaceOperation,
-    clearPendingWorkspaceOperation,
-    getWorkspaceName,
+    ...fences,
+    ...createCaptureFence(state, isWorkspaceTransitioning),
     canUseWorkspace,
-    captureImage,
-    reconcileCapture,
     isWorkspaceTransitioning,
     getWorkspaceTransitionLabel,
-    reconcilePendingWorkspaceOperation,
   }
 }
 

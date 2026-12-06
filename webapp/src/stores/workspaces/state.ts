@@ -17,7 +17,7 @@ export interface PendingWorkspaceOperation {
 }
 
 /** Lifecycle fields of the last socket event per organization and workspace. */
-interface OperationEvent {
+export interface OperationEvent {
   revision: number
   operation: WorkspaceOperation | null
   intervention_required?: boolean | undefined
