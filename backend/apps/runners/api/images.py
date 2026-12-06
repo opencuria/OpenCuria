@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from typing import TypeVar
 
 from asgiref.sync import sync_to_async
 from django.http import HttpRequest
@@ -38,6 +37,8 @@ from common.schemas import ErrorOut
 
 from .common import (
     Answer,
+    Body,
+    RawAnswer,
     get_owned_workspace_async,
     require_org_membership_async,
     service_error,
@@ -49,16 +50,11 @@ workspace_image_instance_router = Router(tags=["image-instances"])
 
 image_instance_router = Router(tags=["image-instances"])
 
-_Result = TypeVar("_Result")
-#: A deletion answer: the service's result (serialized by the route's
-#: schema), a service error or the missing API key scope.
-DeletionAnswer = _Result | Status[ErrorOut] | Status[dict[str, str]]
-
 
 def _deletion_response(
     request: HttpRequest,
-    call: Callable[[DeletionService, User, uuid.UUID], _Result],
-) -> DeletionAnswer[_Result]:
+    call: Callable[[DeletionService, User, uuid.UUID], Body],
+) -> RawAnswer[Body]:
     """Run a deletion command for the caller once the key may delete images."""
     if not check_api_key_permission(request, APIKeyPermission.IMAGES_DELETE):
         return api_key_permission_denied(APIKeyPermission.IMAGES_DELETE.value)
@@ -76,7 +72,7 @@ def _deletion_response(
 )
 def preview_image_deletion(
     request: HttpRequest, payload: ImageDeletionIn
-) -> DeletionAnswer[DeletionGraph]:
+) -> RawAnswer[DeletionGraph]:
     """Read-only structural cascade preview; no retirement or tasks."""
     return _deletion_response(
         request,
@@ -92,7 +88,7 @@ def preview_image_deletion(
 )
 def request_image_deletion(
     request: HttpRequest, payload: ImageDeletionIn
-) -> DeletionAnswer[DeletionRequestView]:
+) -> RawAnswer[DeletionRequestView]:
     """Retire now and persist deferred or exact fingerprint-approved force intent."""
     return _deletion_response(
         request,
@@ -116,7 +112,7 @@ def request_image_deletion(
 )
 def list_image_deletions(
     request: HttpRequest,
-) -> DeletionAnswer[list[DeletionRequestView]]:
+) -> RawAnswer[list[DeletionRequestView]]:
     """List the organization's image deletion requests visible to the caller."""
     return _deletion_response(
         request, lambda service, user, org_id: service.list(user, org_id)
@@ -129,7 +125,7 @@ def list_image_deletions(
 )
 def cancel_image_deletion(
     request: HttpRequest, request_id: uuid.UUID
-) -> DeletionAnswer[DeletionRequestView]:
+) -> RawAnswer[DeletionRequestView]:
     """Cancel a deletion request that has not started removing resources."""
     return _deletion_response(
         request,

@@ -22,9 +22,12 @@ from common.exceptions import (
 )
 from common.schemas import ErrorOut
 
-_Body = TypeVar("_Body")
+Body = TypeVar("Body")
 #: A runners answer: the body, a service error or the missing API key scope.
-Answer = Status[_Body] | Status[ErrorOut] | Status[dict[str, str]]
+Answer = Status[Body] | Status[ErrorOut] | Status[dict[str, str]]
+#: Like ``Answer``, with a 200 body returned as is (the route's response
+#: schema serializes it).
+RawAnswer = Body | Status[ErrorOut] | Status[dict[str, str]]
 
 
 #: The service errors routers answer with a status; each route catches its own.

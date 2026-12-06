@@ -39,7 +39,7 @@ from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
 
-from .common import Answer, service_error, validation_error
+from .common import Answer, RawAnswer, service_error, validation_error
 
 runner_router = Router(tags=["runners"])
 logger = structlog.get_logger(__name__)
@@ -102,6 +102,15 @@ def _require_admin_runner(user: User, org_id: uuid.UUID, runner_id: uuid.UUID) -
     runner = get_runner_service().runner_lifecycle.get_runner(runner_id)
     if runner.organization_id != org_id:
         raise NotFoundError("Runner", str(runner_id))
+
+
+async def _require_admin_runner_async(
+    request: HttpRequest, runner_id: uuid.UUID
+) -> None:
+    """Raise unless the caller administers the runner's organization."""
+    await sync_to_async(_require_admin_runner)(
+        authenticated_user(request), get_organization_id(request), runner_id
+    )
 
 
 def _created(runner: Runner, token: str) -> RunnerCreateOut:
@@ -219,12 +228,9 @@ async def rotate_runner_token(
     """
     if not check_api_key_permission(request, APIKeyPermission.RUNNERS_WRITE):
         return api_key_permission_denied(APIKeyPermission.RUNNERS_WRITE.value)
-    org_id = get_organization_id(request)
     service = get_runner_service()
     try:
-        await sync_to_async(_require_admin_runner)(
-            authenticated_user(request), org_id, runner_id
-        )
+        await _require_admin_runner_async(request, runner_id)
         runner, token, previous_sid = await sync_to_async(
             service.runner_lifecycle.rotate_runner_token
         )(runner_id)
@@ -247,12 +253,9 @@ async def delete_runner(request: HttpRequest, runner_id: uuid.UUID) -> Answer[No
     """
     if not check_api_key_permission(request, APIKeyPermission.RUNNERS_WRITE):
         return api_key_permission_denied(APIKeyPermission.RUNNERS_WRITE.value)
-    org_id = get_organization_id(request)
     service = get_runner_service()
     try:
-        await sync_to_async(_require_admin_runner)(
-            authenticated_user(request), org_id, runner_id
-        )
+        await _require_admin_runner_async(request, runner_id)
         previous_sid = await sync_to_async(service.runner_lifecycle.delete_runner)(
             runner_id
         )
@@ -310,7 +313,7 @@ def get_runner_metrics_history(
 )
 def runner_storage(
     request: HttpRequest, runner_id: uuid.UUID
-) -> RunnerStorageOut | Status[ErrorOut] | Status[dict[str, str]]:
+) -> RawAnswer[RunnerStorageOut]:
     """Actual cached runner storage graph, including freshness and unknown sizes."""
     if not check_api_key_permission(request, APIKeyPermission.RUNNERS_READ):
         return api_key_permission_denied(APIKeyPermission.RUNNERS_READ.value)
@@ -349,7 +352,7 @@ async def refresh_runner_storage(
 )
 async def inspect_lifecycle_operation(
     request: HttpRequest, operation_id: uuid.UUID
-) -> OperationInspection | Status[ErrorOut] | Status[dict[str, str]]:
+) -> RawAnswer[OperationInspection]:
     """Read fresh journal evidence, or explicit unknown when offline."""
     if not check_api_key_permission(request, APIKeyPermission.RUNNERS_READ):
         return api_key_permission_denied(APIKeyPermission.RUNNERS_READ.value)
@@ -392,7 +395,7 @@ async def _retry_scope_missing(
 )
 async def dispose_lifecycle_operation(
     request: HttpRequest, operation_id: uuid.UUID, action: str
-) -> Disposition | Status[ErrorOut] | Status[dict[str, str]]:
+) -> RawAnswer[Disposition]:
     """Reconcile, retry safe known failure, or admin acknowledge interruption."""
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_UPDATE):
         return api_key_permission_denied(APIKeyPermission.WORKSPACES_UPDATE.value)
