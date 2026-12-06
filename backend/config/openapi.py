@@ -112,21 +112,15 @@ class ContractNinjaAPI(NinjaAPI):
         return ContractOpenAPISchema(self, path_prefix)
 
 
-def _sorted(value: Any) -> Any:  # noqa: ANN401 -- any JSON value
-    """Return a JSON value with the keys of every object sorted."""
-    if isinstance(value, dict):
-        return {key: _sorted(value[key]) for key in sorted(value)}
-    if isinstance(value, list):
-        return [_sorted(item) for item in value]
-    return value
-
-
 def render_contract(api: NinjaAPI) -> str:
     """Render the API's OpenAPI document deterministically.
 
     Keys are sorted at every level, after an ``x-generated`` marker that names
     the regenerate command; two-space indentation, UTF-8, final newline.
     """
-    document = _sorted(json.loads(json.dumps(api.get_openapi_schema())))
+    # Decoding keeps the sorted key order of the encoded document.
+    document: dict[str, object] = json.loads(
+        json.dumps(api.get_openapi_schema(), sort_keys=True)
+    )
     marked = {"x-generated": GENERATED_MARKER, **document}
     return json.dumps(marked, indent=2, ensure_ascii=False) + "\n"

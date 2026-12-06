@@ -18,7 +18,7 @@ from common.generated import realtime_frontend, realtime_runner
 def transport(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """Isolate the process singleton and both subscription indexes."""
     server = SimpleNamespace(emit=AsyncMock())
-    monkeypatch.setattr(realtime, "_sio", server)
+    monkeypatch.setattr(realtime._server, "server", server)
     monkeypatch.setattr(realtime, "_frontend_subscriptions", defaultdict(set))
     monkeypatch.setattr(realtime, "_frontend_sid_workspaces", defaultdict(set))
     return server
@@ -31,7 +31,7 @@ def test_server_is_lazy_shared_and_preserves_transport_settings(
     monkeypatch: pytest.MonkeyPatch, redis_url: str
 ) -> None:
     """Retain one handler-free server, Redis channel and connection limits."""
-    monkeypatch.setattr(realtime, "_sio", None)
+    monkeypatch.setattr(realtime._server, "server", None)
     manager = Mock()
     server = Mock()
     monkeypatch.setattr(realtime.socketio, "AsyncRedisManager", manager)
@@ -141,18 +141,18 @@ def test_frame_limit_is_the_contract_limit_uvicorn_enforces() -> None:
 
 
 def test_real_server_uses_the_bounded_packet_and_limit(monkeypatch) -> None:
-    monkeypatch.setattr(realtime, "_sio", None)
+    monkeypatch.setattr(realtime._server, "server", None)
     server = realtime.get_sio_server()
     try:
         assert server.packet_class is realtime.BoundedPacket
         assert server.eio.max_http_buffer_size == realtime.SOCKETIO_MAX_FRAME_BYTES
     finally:
-        monkeypatch.setattr(realtime, "_sio", None)
+        monkeypatch.setattr(realtime._server, "server", None)
 
 
 def test_without_a_redis_url_events_stay_in_the_process(monkeypatch) -> None:
     """The test suite runs without Redis: no Redis manager, no connection."""
-    monkeypatch.setattr(realtime, "_sio", None)
+    monkeypatch.setattr(realtime._server, "server", None)
     redis_manager = Mock(side_effect=AssertionError("no Redis without a URL"))
     monkeypatch.setattr(realtime.socketio, "AsyncRedisManager", redis_manager)
 

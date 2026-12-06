@@ -28,5 +28,5 @@ def test_migrate_refuses_a_database_with_unknown_opencuria_migrations() -> None:
     recorder.record_applied("auth", "0099_third_party")  # Not an OpenCuria app.
 
     assert unknown_migrations(connection) == ["runners.0039_pre_release"]
-    with pytest.raises(CommandError, match="created before OpenCuria 1.0"):
+    with pytest.raises(CommandError, match=r"created before OpenCuria 1\.0"):
         call_command("migrate", verbosity=0, interactive=False)

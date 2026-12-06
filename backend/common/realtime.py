@@ -12,6 +12,7 @@ handlers when it builds the app; this module owns no application policy.
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import dataclass
 from typing import TypeVar
 
 import socketio
@@ -61,8 +62,14 @@ class BoundedPacket(socketio.packet.Packet):
         return encoded
 
 
-# The Socket.IO server — created once, shared across the app
-_sio: socketio.AsyncServer | None = None
+@dataclass
+class _ServerHolder:
+    """The process-wide Socket.IO server, created on first use."""
+
+    server: socketio.AsyncServer | None = None
+
+
+_server = _ServerHolder()
 
 # Frontend subscription tracking: workspace_id -> set of frontend sids
 _frontend_subscriptions: dict[str, set[str]] = defaultdict(set)
@@ -87,10 +94,9 @@ def _client_manager() -> socketio.AsyncManager:
 
 def get_sio_server() -> socketio.AsyncServer:
     """Get or create the Socket.IO server singleton (without handlers)."""
-    global _sio
-    if _sio is None:
+    if _server.server is None:
         cors_origins = getattr(django_settings, "SIO_CORS_ALLOWED_ORIGINS", "*")
-        _sio = socketio.AsyncServer(
+        _server.server = socketio.AsyncServer(
             async_mode="asgi",
             client_manager=_client_manager(),
             cors_allowed_origins=cors_origins,
@@ -107,7 +113,7 @@ def get_sio_server() -> socketio.AsyncServer:
             ping_interval=25,
             ping_timeout=20,
         )
-    return _sio
+    return _server.server
 
 
 def user_room(user_id: str) -> str:
@@ -184,6 +190,10 @@ async def emit_to_frontend(
             namespace="/frontend",
         )
     except Exception:
+        # Best effort: a failed fan-out must never fail the publishing service.
         logger.warning(
-            "frontend_emit_failed", event_name=str(event), workspace_id=workspace_id
+            "frontend_emit_failed",
+            event_name=str(event),
+            workspace_id=workspace_id,
+            exc_info=True,
         )

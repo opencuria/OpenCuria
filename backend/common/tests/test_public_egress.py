@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import httpcore
 import httpx
 import pytest
+from typing_extensions import override
 
 from common.public_egress import (
     NonPublicAddressError,
@@ -38,7 +39,7 @@ def test_global_unicast_addresses_are_public(address: str) -> None:
         "192.168.1.1",
         "169.254.169.254",
         "100.100.100.200",  # carrier-grade NAT, e.g. Alibaba Cloud metadata
-        "0.0.0.0",
+        "0.0.0.0",  # noqa: S104 -- an address the check must refuse, not a bind
         "255.255.255.255",
         "224.0.0.1",
         "239.1.1.1",
@@ -109,7 +110,8 @@ def host_echo_server() -> Iterator[int]:
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, *_args: object) -> None:
+        @override
+        def log_message(self, format: str, *args: object) -> None:
             return
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -144,9 +146,11 @@ async def test_async_transport_serves_concurrent_requests_when_allowed(
     url = f"http://pinned.test:{port}/"
     transport = async_pinned_transport("pinned.test", ("127.0.0.1",), max_connections=2)
     timeout = httpx.Timeout(5.0, pool=1.0)
-    async with httpx.AsyncClient(transport=transport, timeout=timeout) as client:
-        async with client.stream("GET", url):
-            assert (await client.get(url)).text == f"pinned.test:{port}"
+    async with (
+        httpx.AsyncClient(transport=transport, timeout=timeout) as client,
+        client.stream("GET", url),
+    ):
+        assert (await client.get(url)).text == f"pinned.test:{port}"
 
 
 def test_sync_backend_rejects_other_hosts_and_local_sockets() -> None:
@@ -158,5 +162,5 @@ def test_sync_backend_rejects_other_hosts_and_local_sockets() -> None:
 
 
 def test_pin_requires_checked_addresses() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="checked addresses"):
         PinnedBackend("pinned.test", ())

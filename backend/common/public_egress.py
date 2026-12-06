@@ -228,7 +228,7 @@ class AsyncPinnedBackend(httpcore.AsyncNetworkBackend):
 
     def __init__(self, host: str, addresses: Iterable[str]) -> None:
         self.host, self.addresses = _pinned(host, addresses)
-        self._inner = httpcore.AnyIOBackend()
+        self._inner = _anyio_backend()
 
     @override
     async def connect_tcp(
@@ -272,6 +272,29 @@ class AsyncPinnedBackend(httpcore.AsyncNetworkBackend):
         await self._inner.sleep(seconds)
 
 
+# httpx has no public hook for a custom network backend: these transports
+# replace their core pool, so the hostname is never resolved again after the
+# address check. Proxies from the environment are ignored (trust_env=False).
+class _PinnedHTTPTransport(httpx.HTTPTransport):
+    def __init__(self, pool: httpcore.ConnectionPool) -> None:
+        super().__init__(trust_env=False)
+        self._pool = pool
+
+
+class _AsyncPinnedHTTPTransport(httpx.AsyncHTTPTransport):
+    def __init__(self, pool: httpcore.AsyncConnectionPool) -> None:
+        super().__init__(trust_env=False)
+        self._pool = pool
+
+
+def _anyio_backend() -> httpcore.AsyncNetworkBackend:
+    """Return httpcore's default async backend (anyio is a dependency of httpx)."""
+    backend = httpcore.AnyIOBackend()
+    if not isinstance(backend, httpcore.AsyncNetworkBackend):
+        raise TypeError("httpcore.AnyIOBackend is not a network backend")
+    return backend
+
+
 def pinned_transport(
     host: str,
     addresses: Iterable[str],
@@ -284,16 +307,14 @@ def pinned_transport(
     Same guarantees as :func:`async_pinned_transport`; a monotonic *deadline*
     bounds the whole request (see :class:`PinnedBackend`).
     """
-    transport = httpx.HTTPTransport(trust_env=False)
-    # httpx has no public hook for a custom network backend; replace its core
-    # pool so the hostname is never resolved again after the address check.
-    transport._pool = httpcore.ConnectionPool(
-        network_backend=PinnedBackend(host, addresses, deadline=deadline),
-        ssl_context=ssl_context or httpx.create_ssl_context(),
-        max_connections=1,
-        max_keepalive_connections=0,
+    return _PinnedHTTPTransport(
+        httpcore.ConnectionPool(
+            network_backend=PinnedBackend(host, addresses, deadline=deadline),
+            ssl_context=ssl_context or httpx.create_ssl_context(),
+            max_connections=1,
+            max_keepalive_connections=0,
+        )
     )
-    return transport
 
 
 def async_pinned_transport(
@@ -310,13 +331,11 @@ def async_pinned_transport(
     Connections are never reused; *max_connections* bounds concurrent requests
     (streaming protocols keep one response open while sending others).
     """
-    transport = httpx.AsyncHTTPTransport(trust_env=False)
-    # httpx has no public hook for a custom network backend; replace its core
-    # pool so the hostname is never resolved again after the address check.
-    transport._pool = httpcore.AsyncConnectionPool(
-        network_backend=AsyncPinnedBackend(host, addresses),
-        ssl_context=ssl_context or httpx.create_ssl_context(),
-        max_connections=max_connections,
-        max_keepalive_connections=0,
+    return _AsyncPinnedHTTPTransport(
+        httpcore.AsyncConnectionPool(
+            network_backend=AsyncPinnedBackend(host, addresses),
+            ssl_context=ssl_context or httpx.create_ssl_context(),
+            max_connections=max_connections,
+            max_keepalive_connections=0,
+        )
     )
-    return transport
