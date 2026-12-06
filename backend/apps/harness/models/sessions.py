@@ -11,15 +11,37 @@ identifying the owning harness session.
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Protocol
 
 from django.db import models
 from django.utils import timezone
+
+from common.models import creation_timestamp, update_timestamp, uuid_primary_key
 
 if TYPE_CHECKING:
     from datetime import datetime
 
     from django.db.models.fields.related_descriptors import RelatedManager
+
+    from apps.accounts.models import User
+
+
+class HarnessWorkspace(Protocol):
+    """The columns of the owning ``runners.Workspace`` the harness reads.
+
+    The harness never imports the runners models, so its sessions type the
+    workspace relation by what they use.
+    """
+
+    @property
+    def name(self) -> str:
+        """Owner-private workspace name."""
+        ...
+
+    @property
+    def created_by_id(self) -> int | None:
+        """Id of the workspace owner."""
+        ...
 
 
 class HarnessSessionStatus(models.TextChoices):
@@ -54,14 +76,14 @@ class HarnessSession(models.Model):
     latest_assistant_completed_at: datetime | None
     latest_assistant_finish: str | None
     latest_assistant_error: str | None
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    workspace = models.ForeignKey(
+    id = uuid_primary_key()
+    workspace: models.ForeignKey[HarnessWorkspace] = models.ForeignKey(
         "runners.Workspace",
         on_delete=models.CASCADE,
         related_name="harness_sessions",
         help_text="Workspace this session runs in.",
     )
-    parent = models.ForeignKey(
+    parent: models.ForeignKey[HarnessSession | None] = models.ForeignKey(
         "self",
         on_delete=models.CASCADE,
         null=True,
@@ -69,45 +91,51 @@ class HarnessSession(models.Model):
         related_name="children",
         help_text="Parent session for subagent runs (null for top-level).",
     )
-    organization_id = models.UUIDField(
+    organization_id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
         help_text="Owning organization for scoping (mirrors workspace org).",
     )
-    title = models.CharField(max_length=255, blank=True, default="")
-    mode = models.CharField(
+    title: models.CharField[str, str] = models.CharField(
+        max_length=255, blank=True, default=""
+    )
+    mode: models.CharField[str, str] = models.CharField(
         max_length=16,
         choices=HarnessSessionMode.choices,
         default=HarnessSessionMode.BUILD,
     )
-    agent_name = models.CharField(max_length=64, default="build")
-    model = models.CharField(max_length=255, blank=True, default="")
-    reasoning_effort = models.CharField(
+    agent_name: models.CharField[str, str] = models.CharField(
+        max_length=64, default="build"
+    )
+    model: models.CharField[str, str] = models.CharField(
+        max_length=255, blank=True, default=""
+    )
+    reasoning_effort: models.CharField[str, str] = models.CharField(
         max_length=16,
         blank=True,
         default="",
         help_text="OpenRouter reasoning effort (low|medium|high|xhigh|max).",
     )
-    status = models.CharField(
+    status: models.CharField[str, str] = models.CharField(
         max_length=16,
         choices=HarnessSessionStatus.choices,
         default=HarnessSessionStatus.IDLE,
     )
-    cost = models.FloatField(default=0.0)
-    tokens = models.JSONField(
+    cost: models.FloatField[float, float] = models.FloatField(default=0.0)
+    tokens: models.JSONField[dict[str, int], dict[str, int]] = models.JSONField(
         default=dict,
         blank=True,
         help_text="Aggregated token usage {prompt, completion, total}.",
     )
-    skill_ids = models.JSONField(
+    skill_ids: models.JSONField[list[str], list[str]] = models.JSONField(
         default=list,
         blank=True,
         help_text="Selected skill UUIDs persisted for subsequent runs.",
     )
-    harness_id = models.CharField(
+    harness_id: models.CharField[str, str] = models.CharField(
         max_length=16,
         default="native",
         help_text="Execution engine that owns this session.",
     )
-    created_by = models.ForeignKey(
+    created_by: models.ForeignKey[User | None] = models.ForeignKey(
         "accounts.User",
         on_delete=models.SET_NULL,
         null=True,
@@ -115,30 +143,36 @@ class HarnessSession(models.Model):
         related_name="harness_sessions",
         help_text="User who owns this session and its engine authorization.",
     )
-    external_session_id = models.CharField(max_length=64, blank=True, default="")
-    engine_state = models.JSONField(
+    external_session_id: models.CharField[str, str] = models.CharField(
+        max_length=64, blank=True, default=""
+    )
+    engine_state: models.JSONField[dict[str, Any], dict[str, Any]] = models.JSONField(
         default=dict,
         blank=True,
         help_text="Engine-specific resumable session state (no credentials).",
     )
-    last_read_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text="When the user last opened this session (null = never read).",
+    last_read_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(
+            null=True,
+            blank=True,
+            help_text="When the user last opened this session (null = never read).",
+        )
     )
-    manual_unread_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text="When the user explicitly marked this session unread.",
+    manual_unread_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(
+            null=True,
+            blank=True,
+            help_text="When the user explicitly marked this session unread.",
+        )
     )
-    last_message_at = models.DateTimeField(
+    last_message_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
         default=timezone.now,
         db_index=True,
         help_text=(
             "Last completed user or assistant message (not tools, not last open)."
         ),
     )
-    summary = models.CharField(
+    summary: models.CharField[str, str] = models.CharField(
         max_length=200,
         blank=True,
         default="",
@@ -147,8 +181,8 @@ class HarnessSession(models.Model):
             "Cleared when a new run starts."
         ),
     )
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "harness_session"
@@ -181,57 +215,69 @@ class HarnessMessage(models.Model):
     summary_content: str
     timeline_content: str
     summary_parts: list[HarnessPart]
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    session = models.ForeignKey(
+    id = uuid_primary_key()
+    session: models.ForeignKey[HarnessSession] = models.ForeignKey(
         HarnessSession,
         on_delete=models.CASCADE,
         related_name="messages",
     )
-    role = models.CharField(max_length=16, choices=HarnessMessageRole.choices)
-    content = models.TextField(blank=True, default="")
-    model = models.CharField(max_length=255, blank=True, default="")
-    reasoning_effort = models.CharField(
+    role: models.CharField[str, str] = models.CharField(
+        max_length=16, choices=HarnessMessageRole.choices
+    )
+    content: models.TextField[str, str] = models.TextField(blank=True, default="")
+    model: models.CharField[str, str] = models.CharField(
+        max_length=255, blank=True, default=""
+    )
+    reasoning_effort: models.CharField[str, str] = models.CharField(
         max_length=16,
         blank=True,
         default="",
         help_text="OpenRouter reasoning effort snapshotted for this turn.",
     )
-    provider = models.CharField(max_length=64, blank=True, default="")
-    cost = models.FloatField(default=0.0)
-    tokens = models.JSONField(
+    provider: models.CharField[str, str] = models.CharField(
+        max_length=64, blank=True, default=""
+    )
+    cost: models.FloatField[float, float] = models.FloatField(default=0.0)
+    tokens: models.JSONField[dict[str, int], dict[str, int]] = models.JSONField(
         default=dict,
         blank=True,
         help_text="Usage for this message {prompt, completion, total}.",
     )
-    finish = models.CharField(max_length=32, blank=True, default="")
-    error = models.TextField(blank=True, default="")
-    skill_ids = models.JSONField(
+    finish: models.CharField[str, str] = models.CharField(
+        max_length=32, blank=True, default=""
+    )
+    error: models.TextField[str, str] = models.TextField(blank=True, default="")
+    skill_ids: models.JSONField[list[str], list[str]] = models.JSONField(
         default=list,
         blank=True,
         help_text="Skill UUIDs active for this user turn.",
     )
-    harness_id = models.CharField(
+    harness_id: models.CharField[str, str] = models.CharField(
         max_length=16,
         default="native",
         help_text="Execution engine that produced this message.",
     )
-    engine_meta = models.JSONField(
+    engine_meta: models.JSONField[dict[str, Any], dict[str, Any]] = models.JSONField(
         default=dict,
         blank=True,
         help_text="Secret-free engine-specific message metadata.",
     )
-    notice_dismissed_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text="When the user dismissed the stopped/failed notice for this message.",
+    notice_dismissed_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(
+            null=True,
+            blank=True,
+            help_text="When the user dismissed the stopped/failed notice for this message.",
+        )
     )
-    position = models.PositiveIntegerField(
+    position: models.PositiveIntegerField[int, int] = models.PositiveIntegerField(
         default=0,
         db_index=True,
         help_text="Per-session chronological order (0-based, gap-tolerant).",
     )
-    created_at = models.DateTimeField(auto_now_add=True)
-    completed_at = models.DateTimeField(null=True, blank=True)
+    created_at = creation_timestamp()
+    completed_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(null=True, blank=True)
+    )
 
     class Meta:
         db_table = "harness_message"
@@ -278,28 +324,36 @@ class HarnessPart(models.Model):
     # Set only by the repository reads that annotate them.
     message_position: int
     summary_text: str
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    message = models.ForeignKey(
+    id = uuid_primary_key()
+    message: models.ForeignKey[HarnessMessage] = models.ForeignKey(
         HarnessMessage,
         on_delete=models.CASCADE,
         related_name="parts",
     )
-    type = models.CharField(max_length=16, choices=HarnessPartType.choices)
-    state = models.CharField(
+    type: models.CharField[str, str] = models.CharField(
+        max_length=16, choices=HarnessPartType.choices
+    )
+    state: models.CharField[str, str] = models.CharField(
         max_length=16,
         choices=HarnessPartState.choices,
         default=HarnessPartState.PENDING,
     )
-    call_id = models.CharField(max_length=255, blank=True, default="")
-    input = models.JSONField(default=dict, blank=True)
-    output = models.TextField(blank=True, default="")
-    title = models.CharField(max_length=512, blank=True, default="")
-    meta = models.JSONField(
+    call_id: models.CharField[str, str] = models.CharField(
+        max_length=255, blank=True, default=""
+    )
+    input: models.JSONField[dict[str, Any], dict[str, Any]] = models.JSONField(
+        default=dict, blank=True
+    )
+    output: models.TextField[str, str] = models.TextField(blank=True, default="")
+    title: models.CharField[str, str] = models.CharField(
+        max_length=512, blank=True, default=""
+    )
+    meta: models.JSONField[dict[str, Any], dict[str, Any]] = models.JSONField(
         default=dict,
         blank=True,
         help_text="Extra payload (step number, cost, tokens, subtask id).",
     )
-    display = models.JSONField(
+    display: models.JSONField[dict[str, Any], dict[str, Any]] = models.JSONField(
         default=dict,
         blank=True,
         help_text=(
@@ -307,13 +361,13 @@ class HarnessPart(models.Model):
             "input/output/meta."
         ),
     )
-    position = models.PositiveIntegerField(
+    position: models.PositiveIntegerField[int, int] = models.PositiveIntegerField(
         default=0,
         db_index=True,
         help_text="Per-message chronological order (0-based, gap-tolerant).",
     )
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "harness_part"

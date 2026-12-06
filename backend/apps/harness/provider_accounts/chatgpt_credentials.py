@@ -75,13 +75,16 @@ class ChatGPTCredentialService:
             # belong to the caller's own personal account.
             self.accounts.require_workspace_account(account, self.user_id)
         credentials = self.accounts.get_credentials(account)
+        credential = account.credential
+        if credential is None:
+            raise ProviderAuthError(RECONNECT_MESSAGE, provider="chatgpt")
         # Compare encrypted bytes, not token hashes persisted in a side channel.
         # This also detects reconnects that restore the very same plaintext.
         binding = (
             account.organization_id,
             account.user_id,
             account.credential_id,
-            account.credential.encrypted_value,
+            credential.encrypted_value,
             account.updated_at,
         )
         return credentials, binding

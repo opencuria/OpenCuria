@@ -168,6 +168,7 @@ def test_failed_oauth_completion_rolls_back_flow_account_secret_and_selection(
         raise RuntimeError("completion failed")
 
     monkeypatch.setattr(ProviderOAuthRepository, "mark_completed", fail_completion)
+    assert claimed.poll_token is not None
     with pytest.raises(RuntimeError, match="completion failed"):
         ProviderOAuthService()._complete(
             flow.id,

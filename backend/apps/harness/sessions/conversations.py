@@ -367,7 +367,7 @@ class ConversationService:
         """Return True when the session is manually unread or has new work."""
         if session.manual_unread_at is not None:
             return True
-        if session.status != HarnessSessionStatus.IDLE:
+        if session.status != HarnessSessionStatus.IDLE.value:
             return False
         if latest_assistant_completed_at is None:
             return False

@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 import uuid
+from typing import TYPE_CHECKING
 
 from django.db import models
 from django.utils import timezone
+
+from common.models import creation_timestamp, uuid_primary_key
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from apps.accounts.models import User
+    from apps.harness.models.sessions import HarnessMessage, HarnessSession
 
 
 class HarnessRunStatus(models.TextChoices):
@@ -30,42 +39,56 @@ class HarnessRun(models.Model):
     session_id: uuid.UUID
     assistant_message_id: uuid.UUID
     initiated_by_id: int | None
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    session = models.ForeignKey(
+    id = uuid_primary_key()
+    session: models.ForeignKey[HarnessSession] = models.ForeignKey(
         "harness.HarnessSession",
         on_delete=models.CASCADE,
         related_name="runs",
     )
-    assistant_message = models.OneToOneField(
+    assistant_message: models.OneToOneField[HarnessMessage] = models.OneToOneField(
         "harness.HarnessMessage",
         on_delete=models.CASCADE,
         related_name="run_attempt",
     )
-    organization_id = models.UUIDField(
+    organization_id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
         help_text="Organization snapshot for durable attempt scoping."
     )
-    initiated_by = models.ForeignKey(
+    initiated_by: models.ForeignKey[User | None] = models.ForeignKey(
         "accounts.User",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="harness_runs",
     )
-    harness_id = models.CharField(max_length=16, default="claude")
-    status = models.CharField(
+    harness_id: models.CharField[str, str] = models.CharField(
+        max_length=16, default="claude"
+    )
+    status: models.CharField[str, str] = models.CharField(
         max_length=16,
         choices=HarnessRunStatus.choices,
         default=HarnessRunStatus.STARTING,
         db_index=True,
     )
-    owner_token = models.UUIDField(default=uuid.uuid4, editable=False)
-    heartbeat_at = models.DateTimeField(default=timezone.now, db_index=True)
-    lease_id = models.UUIDField(null=True, blank=True)
-    lease_epoch = models.CharField(max_length=128, blank=True, default="")
-    external_session_id = models.CharField(max_length=64, blank=True, default="")
-    error = models.TextField(blank=True, default="")
-    created_at = models.DateTimeField(auto_now_add=True)
-    completed_at = models.DateTimeField(null=True, blank=True)
+    owner_token: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
+        default=uuid.uuid4, editable=False
+    )
+    heartbeat_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
+        default=timezone.now, db_index=True
+    )
+    lease_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = models.UUIDField(
+        null=True, blank=True
+    )
+    lease_epoch: models.CharField[str, str] = models.CharField(
+        max_length=128, blank=True, default=""
+    )
+    external_session_id: models.CharField[str, str] = models.CharField(
+        max_length=64, blank=True, default=""
+    )
+    error: models.TextField[str, str] = models.TextField(blank=True, default="")
+    created_at = creation_timestamp()
+    completed_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(null=True, blank=True)
+    )
 
     class Meta:
         db_table = "harness_run"
@@ -97,19 +120,21 @@ class HarnessRun(models.Model):
 class HarnessTranscriptBatch(models.Model):
     """One encrypted, deduplicated engine transcript entry."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    id = uuid_primary_key()
     session_id: uuid.UUID
-    session = models.ForeignKey(
+    session: models.ForeignKey[HarnessSession] = models.ForeignKey(
         "harness.HarnessSession",
         on_delete=models.CASCADE,
         related_name="transcript_batches",
     )
-    external_session_id = models.CharField(max_length=64)
-    subpath = models.CharField(max_length=255, blank=True, default="")
-    digest = models.CharField(max_length=64)
-    payload_encrypted = models.TextField()
-    position = models.PositiveIntegerField()
-    created_at = models.DateTimeField(auto_now_add=True)
+    external_session_id: models.CharField[str, str] = models.CharField(max_length=64)
+    subpath: models.CharField[str, str] = models.CharField(
+        max_length=255, blank=True, default=""
+    )
+    digest: models.CharField[str, str] = models.CharField(max_length=64)
+    payload_encrypted: models.TextField[str, str] = models.TextField()
+    position: models.PositiveIntegerField[int, int] = models.PositiveIntegerField()
+    created_at = creation_timestamp()
 
     class Meta:
         db_table = "harness_transcript_batch"

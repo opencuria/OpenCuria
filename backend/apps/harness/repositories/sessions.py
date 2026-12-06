@@ -115,7 +115,7 @@ class HarnessSessionRepository:
         never blocks a user's later chat.
         """
         session = HarnessSession.objects.get(id=session_id)
-        if session.status == HarnessSessionStatus.BUSY:
+        if session.status == HarnessSessionStatus.BUSY.value:
             return False
         if (
             scheduled
@@ -461,7 +461,7 @@ class HarnessSessionRepository:
             HarnessMessage.objects.filter(
                 session_id=session.id, id__in=suffix_ids
             ).delete()
-            updates = {
+            updates: dict[str, object] = {
                 "mode": session.mode,
                 "agent_name": session.agent_name,
                 "model": options.model,

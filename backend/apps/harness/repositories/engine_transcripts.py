@@ -388,7 +388,7 @@ class HarnessEngineRepository:
                 return False
             session = HarnessSession.objects.select_for_update().get(id=session_id)
             if session.harness_id != "codex" and (
-                not external_id or run.status == HarnessRunStatus.CLOSING
+                not external_id or run.status == HarnessRunStatus.CLOSING.value
             ):
                 if not external_id:
                     raise ValueError("external_session_id must be 1..64 characters")

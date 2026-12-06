@@ -37,11 +37,12 @@ class ProviderRefreshRepository:
         now = timezone.now()
         if lease.owner is not None and lease.expires_at and lease.expires_at > now:
             return None
-        lease.owner = uuid.uuid4()
+        owner = uuid.uuid4()
+        lease.owner = owner
         lease.generation += 1
         lease.expires_at = now + timedelta(seconds=seconds)
         lease.save(update_fields=["owner", "generation", "expires_at"])
-        return lease.owner, lease.generation
+        return owner, lease.generation
 
     @staticmethod
     def owns(account_id: uuid.UUID, owner: uuid.UUID, generation: int) -> bool:

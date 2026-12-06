@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 import uuid
+from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.db import models
+
+from common.models import creation_timestamp, update_timestamp, uuid_primary_key
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from apps.accounts.models import User
+    from apps.harness.models.sessions import HarnessSession
 
 
 class HarnessScheduledMessage(models.Model):
@@ -24,32 +33,42 @@ class HarnessScheduledMessage(models.Model):
 
     session_id: uuid.UUID
     created_by_id: int
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    session = models.ForeignKey(
+    id = uuid_primary_key()
+    session: models.ForeignKey[HarnessSession] = models.ForeignKey(
         "harness.HarnessSession",
         on_delete=models.CASCADE,
         related_name="scheduled_messages",
     )
-    created_by = models.ForeignKey(
+    created_by: models.ForeignKey[User] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="harness_scheduled_messages",
     )
-    prompt = models.TextField()
+    prompt: models.TextField[str, str] = models.TextField()
     # Run options applied when the message starts a new turn; empty keeps the
     # session's current choice. A steer of a running turn ignores them.
-    mode = models.CharField(max_length=16, blank=True, default="")
-    model = models.CharField(max_length=255, blank=True, default="")
-    reasoning_effort = models.CharField(max_length=50, blank=True, default="")
-    skill_ids = models.JSONField(default=list, blank=True)
-    send_at = models.DateTimeField()
-    status = models.CharField(
+    mode: models.CharField[str, str] = models.CharField(
+        max_length=16, blank=True, default=""
+    )
+    model: models.CharField[str, str] = models.CharField(
+        max_length=255, blank=True, default=""
+    )
+    reasoning_effort: models.CharField[str, str] = models.CharField(
+        max_length=50, blank=True, default=""
+    )
+    skill_ids: models.JSONField[list[str], list[str]] = models.JSONField(
+        default=list, blank=True
+    )
+    send_at: models.DateTimeField[datetime, datetime] = models.DateTimeField()
+    status: models.CharField[str, str] = models.CharField(
         max_length=16, choices=Status.choices, default=Status.PENDING
     )
-    error = models.TextField(blank=True, default="")
-    claimed_at = models.DateTimeField(null=True, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    error: models.TextField[str, str] = models.TextField(blank=True, default="")
+    claimed_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(null=True, blank=True)
+    )
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "harness_scheduled_message"

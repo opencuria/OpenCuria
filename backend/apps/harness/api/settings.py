@@ -103,12 +103,14 @@ def _agent_config_to_out(row: AgentConfigRow) -> AgentConfigOut:
 
 def _recent_model_to_out(row: RecentModel) -> RecentModelOut:
     """Map a RecentModel ORM row to its response schema."""
-    return RecentModelOut(
-        model=row.model or "",
-        effort=row.effort or "",
-        harness_id=row.harness_id,
-        mode=row.mode,
-        last_used_at=row.last_used_at,
+    return RecentModelOut.model_validate(
+        {
+            "model": row.model or "",
+            "effort": row.effort or "",
+            "harness_id": row.harness_id,
+            "mode": row.mode,
+            "last_used_at": row.last_used_at,
+        }
     )
 
 

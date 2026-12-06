@@ -300,19 +300,21 @@ class ExecutionWorker:
         owner = asyncio.current_task()
         return owner is not None and bool(owner.cancelling())
 
-    async def _settle_earlier_admissions(self, control: HarnessCommand) -> None:
-        """Close the claim-to-entry gap before a same-session stop or deletion."""
+    async def _settle_earlier_admissions(
+        self, control: HarnessCommand, session_id: uuid.UUID
+    ) -> None:
+        """Close the claim-to-entry gap before a stop or deletion of *session_id*."""
         earlier = tuple(
             (task, row)
             for task, row in self._commands.items()
-            if row.session_id == control.session_id
+            if row.session_id == session_id
             and row.kind in ADMISSION_COMMAND_KINDS
             and (row.created_at, row.id.int) < (control.created_at, control.id.int)
         )
         if earlier:
             # Preserve explicit stop provenance even when the admission has
             # already created its assistant shell but has not returned its reply.
-            await self.service.request_stop(control.session_id)
+            await self.service.request_stop(session_id)
             if await self._cancel_commands(earlier):
                 raise asyncio.CancelledError
 
@@ -320,7 +322,7 @@ class ExecutionWorker:
         result: CommandResult
         try:
             if row.kind in {"abort", "delete"} and row.session_id is not None:
-                await self._settle_earlier_admissions(row)
+                await self._settle_earlier_admissions(row, row.session_id)
             payload = self.repository.decode_payload(row)
             result = {
                 "ok": True,

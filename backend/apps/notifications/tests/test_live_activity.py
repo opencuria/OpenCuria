@@ -364,6 +364,7 @@ def test_the_next_expiry_follows_the_rows_including_hidden_ones(
     oldest = HarnessMessage.objects.filter(
         session__title="Run 0", role="assistant"
     ).get()
+    assert oldest.completed_at is not None
     assert expiry.due_at == policy.activity_expiry(oldest.completed_at)
 
 

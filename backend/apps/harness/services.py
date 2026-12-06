@@ -277,7 +277,7 @@ class HarnessService:
                 raise ConflictError("Previous engine process cleanup is pending")
             opened = self.accessor_factory(str(session.workspace_id))
             accessor = await opened if inspect.isawaitable(opened) else opened
-        if force or attempt.status == HarnessRunStatus.CLOSING:
+        if force or attempt.status == HarnessRunStatus.CLOSING.value:
             await run_service.prepare_session(session.id, accessor)
             self.reconcile_recovered_run(session.id, attempt.assistant_message_id)
             return True

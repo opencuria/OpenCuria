@@ -207,11 +207,13 @@ class HarnessRunService:
     async def _fence_stale(self, row: HarnessRun) -> HarnessRun:
         """Move a stale attempt to closing and return it with its recovery token."""
         cutoff = timezone.now() - self.heartbeat_grace
-        stale = row.status == HarnessRunStatus.CLOSING or row.heartbeat_at <= cutoff
+        stale = (
+            row.status == HarnessRunStatus.CLOSING.value or row.heartbeat_at <= cutoff
+        )
         if not stale:
             raise ConflictError("Harness session already has an active run")
 
-        if row.status != HarnessRunStatus.CLOSING:
+        if row.status != HarnessRunStatus.CLOSING.value:
             fenced = await sync_to_async(
                 self.repository.begin_close_if_stale, thread_sensitive=True
             )(row.id, cutoff=cutoff, owner_token=row.owner_token)
@@ -226,7 +228,7 @@ class HarnessRunService:
         current = await sync_to_async(self.repository.get_by_id, thread_sensitive=True)(
             row.id
         )
-        if current is None or current.status != HarnessRunStatus.CLOSING:
+        if current is None or current.status != HarnessRunStatus.CLOSING.value:
             raise ConflictError("Harness session run ownership changed")
         return current
 

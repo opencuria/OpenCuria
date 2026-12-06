@@ -61,6 +61,7 @@ def test_filtered_list_initializes_other_providers_without_reading_their_secrets
     visible = _account(org, user)
     other = _account(org, user, provider="chatgpt")
     # Listing one provider never decoded the other provider's broken secret.
+    assert other.credential is not None
     other.credential.encrypted_value = "invalid-ciphertext"
     other.credential.save(update_fields=["encrypted_value"])
     rows = service.list_accounts(org.id, user.id, provider="openrouter")
@@ -156,6 +157,7 @@ def test_single_and_batch_secrets_reject_malformed_bindings(
         account.save(update_fields=["organization"])
     else:
         field = "credential_type" if invalid == "type" else "slug"
+        assert account.credential is not None
         CredentialService.objects.filter(pk=account.credential.service_id).update(
             **{field: "invalid"}
         )

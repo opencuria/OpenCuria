@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 import uuid
+from typing import TYPE_CHECKING
 
 from django.db import models
 
 from apps.harness.constants import DEFAULT_MAX_DEPTH
+from common.models import creation_timestamp, update_timestamp, uuid_primary_key
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from apps.accounts.models import User
+    from apps.organizations.models import Organization
 
 
 class AgentEffortStrategy(models.TextChoices):
@@ -23,24 +31,30 @@ class AgentConfig(models.Model):
     """Per-agent model/effort config (one row per org+agent)."""
 
     organization_id: uuid.UUID
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(
+    id = uuid_primary_key()
+    organization: models.ForeignKey[Organization] = models.ForeignKey(
         "organizations.Organization",
         on_delete=models.CASCADE,
         related_name="harness_agent_configs",
         help_text="Owning organization.",
     )
-    agent = models.CharField(max_length=64, help_text="Agent name (build, plan, ...).")
-    model = models.CharField(max_length=255, default="", blank=True)
-    effort = models.CharField(max_length=50, default="", blank=True)
-    inherit_model = models.BooleanField(default=False)
-    effort_strategy = models.CharField(
+    agent: models.CharField[str, str] = models.CharField(
+        max_length=64, help_text="Agent name (build, plan, ...)."
+    )
+    model: models.CharField[str, str] = models.CharField(
+        max_length=255, default="", blank=True
+    )
+    effort: models.CharField[str, str] = models.CharField(
+        max_length=50, default="", blank=True
+    )
+    inherit_model: models.BooleanField[bool, bool] = models.BooleanField(default=False)
+    effort_strategy: models.CharField[str, str] = models.CharField(
         max_length=16,
         choices=AgentEffortStrategy.choices,
         default=AgentEffortStrategy.FIXED,
     )
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "harness_agent_config"
@@ -60,18 +74,24 @@ class AgentConfig(models.Model):
 class ComputerUseConfig(models.Model):
     """Org-wide desktop runtime settings; model selection stays in AgentConfig."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    id = uuid_primary_key()
     organization_id: uuid.UUID
-    organization = models.OneToOneField(
+    organization: models.OneToOneField[Organization] = models.OneToOneField(
         "organizations.Organization",
         on_delete=models.CASCADE,
         related_name="harness_computer_use_config",
     )
-    max_steps = models.PositiveIntegerField(default=15)
-    enable_recording = models.BooleanField(default=False)
-    screenshot_max_dimension = models.PositiveIntegerField(default=2400)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    max_steps: models.PositiveIntegerField[int, int] = models.PositiveIntegerField(
+        default=15
+    )
+    enable_recording: models.BooleanField[bool, bool] = models.BooleanField(
+        default=False
+    )
+    screenshot_max_dimension: models.PositiveIntegerField[int, int] = (
+        models.PositiveIntegerField(default=2400)
+    )
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "harness_computer_use_config"
@@ -84,16 +104,18 @@ class ComputerUseConfig(models.Model):
 class SubagentConfig(models.Model):
     """Org-wide maximum subagent nesting depth (no secrets)."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    id = uuid_primary_key()
     organization_id: uuid.UUID
-    organization = models.OneToOneField(
+    organization: models.OneToOneField[Organization] = models.OneToOneField(
         "organizations.Organization",
         on_delete=models.CASCADE,
         related_name="harness_subagent_config",
     )
-    max_depth = models.PositiveIntegerField(default=DEFAULT_MAX_DEPTH)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    max_depth: models.PositiveIntegerField[int, int] = models.PositiveIntegerField(
+        default=DEFAULT_MAX_DEPTH
+    )
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "harness_subagent_config"
@@ -121,39 +143,41 @@ class RecentModel(models.Model):
     row also supplies the engine and mode for new chats.
     """
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    id = uuid_primary_key()
     organization_id: uuid.UUID
     user_id: int
-    organization = models.ForeignKey(
+    organization: models.ForeignKey[Organization] = models.ForeignKey(
         "organizations.Organization",
         on_delete=models.CASCADE,
         related_name="recent_models",
         help_text="Owning organization (scoping).",
     )
-    user = models.ForeignKey(
+    user: models.ForeignKey[User] = models.ForeignKey(
         "accounts.User",
         on_delete=models.CASCADE,
         related_name="recent_models",
         help_text="User who used the model.",
     )
-    model = models.CharField(
+    model: models.CharField[str, str] = models.CharField(
         max_length=255,
         help_text="Catalog model id (e.g. openrouter/provider/name).",
     )
-    effort = models.CharField(
+    effort: models.CharField[str, str] = models.CharField(
         max_length=50,
         default="",
         blank=True,
         help_text="Last-used reasoning effort for this model.",
     )
-    harness_id = models.CharField(max_length=20, default="native")
-    mode = models.CharField(max_length=10, default="build")
-    last_used_at = models.DateTimeField(
+    harness_id: models.CharField[str, str] = models.CharField(
+        max_length=20, default="native"
+    )
+    mode: models.CharField[str, str] = models.CharField(max_length=10, default="build")
+    last_used_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
         auto_now=True,
         db_index=True,
         help_text="When the model was last used (drives Recent ordering).",
     )
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = creation_timestamp()
 
     class Meta:
         db_table = "harness_recent_model"

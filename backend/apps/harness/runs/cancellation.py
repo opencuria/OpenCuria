@@ -276,7 +276,7 @@ class RunCancellation:
             task = self.owned_run_task(key)
             if key in unresolved_ids or (task is not None and not task.done()):
                 continue
-            if row.status != HarnessSessionStatus.IDLE:
+            if row.status != HarnessSessionStatus.IDLE.value:
                 await sync_to_async(self.ports.sessions.mark_status)(
                     row, HarnessSessionStatus.IDLE
                 )

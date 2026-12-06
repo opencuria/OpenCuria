@@ -138,21 +138,26 @@ def test_skill_selection_validates_visibility_and_keeps_order(
         PluginComponents(skills=[{"name": "Team", "body": "Team body"}]),
     )["skills"][0]["id"]
     service = SessionSettingsService()
-    kwargs = {"user_id": owner.id, "organization_id": session.organization_id}
 
-    updated = service.update_skill_ids(
-        session.id, [f" {second} ", str(first), str(second), ""], **kwargs
-    )
+    def update(skill_ids: list[str]) -> HarnessSession:
+        return service.update_skill_ids(
+            session.id,
+            skill_ids,
+            user_id=owner.id,
+            organization_id=session.organization_id,
+        )
+
+    updated = update([f" {second} ", str(first), str(second), ""])
     assert updated.skill_ids == [str(second), str(first)]
     for missing in (uuid.uuid4(), unreleased):
         with pytest.raises(ValueError, match="not found or not accessible"):
-            service.update_skill_ids(session.id, [str(missing)], **kwargs)
+            update([str(missing)])
     with pytest.raises(ValueError, match="Invalid skill_id"):
-        service.update_skill_ids(session.id, ["invalid"], **kwargs)
+        update(["invalid"])
     session.refresh_from_db()
     assert session.skill_ids == [str(second), str(first)]
 
-    assert service.update_skill_ids(session.id, [], **kwargs).skill_ids == []
+    assert update([]).skill_ids == []
     session.refresh_from_db()
     assert session.skill_ids == []
 

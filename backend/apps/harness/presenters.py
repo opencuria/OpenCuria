@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
 from apps.harness.engines.schemas import EngineModelOut
+from apps.harness.models.sessions import HarnessSessionMode, HarnessSessionStatus
 from apps.harness.part_display import (
     TIMELINE_TEXT_PART_TYPES,
     TimelineMessageRow,
@@ -102,11 +103,11 @@ def session_to_out(
         harness_id=getattr(session, "harness_id", "native"),
         title=session.title or "",
         summary=session.summary or "",
-        mode=session.mode,
+        mode=HarnessSessionMode(session.mode),
         agent_name=session.agent_name,
         model=session.model or "",
         reasoning_effort=session.reasoning_effort or "",
-        status=session.status,
+        status=HarnessSessionStatus(session.status),
         cost=float(session.cost or 0.0),
         tokens=dict(session.tokens or {}),
         skill_ids=[str(skill_id) for skill_id in (session.skill_ids or [])],

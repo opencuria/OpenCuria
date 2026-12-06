@@ -41,9 +41,9 @@ class _ClaimedPoll:
 
 def _settled_status(flow: ProviderOAuthFlow) -> dict[str, str] | None:
     """Return the status of a flow that needs no provider poll."""
-    if flow.status == ProviderOAuthFlow.Status.CONSUMED:
+    if flow.status == ProviderOAuthFlow.Status.CONSUMED.value:
         return {"status": "connected", "account_id": flow.connected_account_id}
-    if flow.status == ProviderOAuthFlow.Status.CANCELLED:
+    if flow.status == ProviderOAuthFlow.Status.CANCELLED.value:
         return {"status": "cancelled"}
     if flow.status in (
         ProviderOAuthFlow.Status.EXPIRED,

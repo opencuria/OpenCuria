@@ -184,7 +184,9 @@ async def test_patch_event_persists_full_diff_before_emitting_preview(
         assert part.output == output
         assert part.state == "completed"
         assert data["delta"]["display"] == part.display
-        assert timeline.timeline_part_payload(part)["display"] == part.display
+        rows = await sync_to_async(HarnessPartRepository.timeline_rows)(session.id)
+        row = next(row for row in rows if row.id == part.id)
+        assert timeline.timeline_part_payload(row)["display"] == part.display
         emitted.append((event, data, workspace_id))
 
     run = RunTimeline(
@@ -266,7 +268,12 @@ def test_patch_updates_and_forks_rebuild_the_same_projection(
     assert copied.id != part.id
     assert copied.output == updated
     assert copied.display == expected
-    payload = timeline.timeline_part_payload(copied)
+    row = next(
+        row
+        for row in HarnessPartRepository.timeline_rows(messages[1].session_id)
+        if row.id == copied.id
+    )
+    payload = timeline.timeline_part_payload(row)
     assert payload["display"] == expected
     assert payload["output"] == ""
     assert payload["detail_loaded"] is False

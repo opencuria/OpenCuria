@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 import uuid
+from typing import TYPE_CHECKING, Any
 
 from django.db import models
+
+from common.models import creation_timestamp, uuid_primary_key
+
+if TYPE_CHECKING:
+    from datetime import datetime
 
 
 class QuestionRequestStatus(models.TextChoices):
@@ -19,30 +25,42 @@ class QuestionRequestStatus(models.TextChoices):
 class QuestionRequest(models.Model):
     """A structured question waiting for (or resolved by) user answers."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization_id = models.UUIDField(
+    id = uuid_primary_key()
+    organization_id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
         help_text="Owning organization (scoping, no FK to avoid cycles).",
     )
-    workspace_id = models.UUIDField(null=True, blank=True)
-    session_id = models.UUIDField(help_text="Harness session UUID.")
-    message_id = models.UUIDField(null=True, blank=True)
-    call_id = models.CharField(max_length=255, blank=True, default="")
-    questions = models.JSONField(
-        default=list,
-        help_text="Structured question schema shown to the user.",
+    workspace_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = (
+        models.UUIDField(null=True, blank=True)
     )
-    answers = models.JSONField(
+    session_id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
+        help_text="Harness session UUID."
+    )
+    message_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = models.UUIDField(
+        null=True, blank=True
+    )
+    call_id: models.CharField[str, str] = models.CharField(
+        max_length=255, blank=True, default=""
+    )
+    questions: models.JSONField[list[dict[str, Any]], list[dict[str, Any]]] = (
+        models.JSONField(
+            default=list,
+            help_text="Structured question schema shown to the user.",
+        )
+    )
+    answers: models.JSONField[list[Any], list[Any]] = models.JSONField(
         default=list,
         blank=True,
         help_text="User-provided answers (list aligned with questions).",
     )
-    status = models.CharField(
+    status: models.CharField[str, str] = models.CharField(
         max_length=16,
         choices=QuestionRequestStatus.choices,
         default=QuestionRequestStatus.PENDING,
     )
-    created_at = models.DateTimeField(auto_now_add=True)
-    resolved_at = models.DateTimeField(null=True, blank=True)
+    created_at = creation_timestamp()
+    resolved_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(null=True, blank=True)
+    )
 
     class Meta:
         db_table = "harness_question_request"
