@@ -120,14 +120,14 @@ export function GitCommitBox({
     {
       id: "push",
       title: hasUpstream
-        ? `Push${ahead ? ` (${ahead})` : ""}`
+        ? `Push${ahead ? ` (${String(ahead)})` : ""}`
         : "Publish Branch",
       symbol: hasUpstream ? "arrow.up" : "icloud.and.arrow.up",
       disabled: !canPush,
     },
     {
       id: "pull",
-      title: `Pull${behind ? ` (${behind})` : ""}`,
+      title: `Pull${behind ? ` (${String(behind)})` : ""}`,
       symbol: "arrow.down",
       disabled: !canTrack,
     },
@@ -232,7 +232,7 @@ export function GitCommitBox({
 
 function conflictCount(changes: GitFileChange[]): string {
   const count = changes.filter((change) => change.conflict !== null).length;
-  return count === 1 ? "1 conflict" : `${count} conflicts`;
+  return count === 1 ? "1 conflict" : `${String(count)} conflicts`;
 }
 
 const styles = StyleSheet.create({

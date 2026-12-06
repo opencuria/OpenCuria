@@ -4,6 +4,7 @@ import { createClient } from "@opencuria/client/client";
 import type { CreateClientOptions } from "@opencuria/client/client";
 import * as SecureStore from "expo-secure-store";
 import { SessionProvider, SessionScope, useSession } from "./SessionContext";
+import { actAsync } from "../../ui/testing.fixtures";
 
 jest.mock("@opencuria/client/client", () => ({ createClient: jest.fn() }));
 jest.mock("expo-secure-store", () => ({
@@ -366,7 +367,7 @@ describe("SessionProvider", () => {
       .mockResolvedValueOnce(undefined);
     current.mock.lastCall![0].registerSignOutCleanup(revoke);
     let signingOut: Promise<void>;
-    await act(async () => {
+    await actAsync(() => {
       signingOut = current.mock.lastCall![0].signOut();
     });
     expect(current.mock.lastCall?.[0].session).not.toBeNull();
@@ -429,7 +430,7 @@ describe("SessionProvider", () => {
     expect(client.realtime.connect).not.toHaveBeenCalled();
 
     // The network returns: the server answers again and takes over.
-    await act(async () => {
+    await actAsync(() => {
       mockNetwork.forEach((listener) => {
         listener(true);
       });
@@ -465,7 +466,7 @@ describe("SessionProvider", () => {
     );
     expect(mockSaved.saveProfile).toHaveBeenCalledWith(profile, [orgA, orgB]);
 
-    await act(async () => {
+    await actAsync(() => {
       mockNetwork.forEach((listener) => {
         listener(false);
       });

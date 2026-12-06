@@ -36,7 +36,7 @@ function lerp(a: Point, b: Point): Point {
 
 function cubic(points: [Point, Point, Point, Point], shiftY: number): string {
   const [p0, p1, p2, p3] = points.map((p) => ({ x: p.x, y: p.y - shiftY }));
-  return `M${fmt(p0!.x)},${fmt(p0!.y)}C${fmt(p1!.x)},${fmt(p1!.y)} ${fmt(p2!.x)},${fmt(p2!.y)} ${fmt(p3!.x)},${fmt(p3!.y)}`;
+  return `M${String(fmt(p0!.x))},${String(fmt(p0!.y))}C${String(fmt(p1!.x))},${String(fmt(p1!.y))} ${String(fmt(p2!.x))},${String(fmt(p2!.y))} ${String(fmt(p3!.x))},${String(fmt(p3!.y))}`;
 }
 
 /** Lanes the graph needs (widest row) — sizes the graph column. */
@@ -86,11 +86,11 @@ export function buildGraphRows(
       const boundary = (top + 1) * h;
       if (a.x === b.x) {
         rows[top]?.paths.push({
-          d: `M${fmt(a.x)},${fmt(h / 2)}L${fmt(a.x)},${fmt(h)}`,
+          d: `M${String(fmt(a.x))},${String(fmt(h / 2))}L${String(fmt(a.x))},${String(fmt(h))}`,
           colour,
         });
         rows[top + 1]?.paths.push({
-          d: `M${fmt(b.x)},0L${fmt(b.x)},${fmt(h / 2)}`,
+          d: `M${String(fmt(b.x))},0L${String(fmt(b.x))},${String(fmt(h / 2))}`,
           colour,
         });
         continue;

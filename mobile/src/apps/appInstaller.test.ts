@@ -86,7 +86,7 @@ function manifest(
     number: version.number,
     name: "Todo",
     slug: "todo",
-    version_name: `1.${version.number}.0`,
+    version_name: `1.${String(version.number)}.0`,
     sdk_version: "57.0.0",
     platform: "android",
     expo_config: { name: "Todo", orientation: "portrait" },

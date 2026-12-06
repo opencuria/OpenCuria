@@ -537,7 +537,7 @@ export abstract class ChatStore {
   ): Promise<void> {
     try {
       await this.timeline.fetch(sessionId, {
-        context: `${context.workspaceGeneration}:${context.selectionGeneration}`,
+        context: `${String(context.workspaceGeneration)}:${String(context.selectionGeneration)}`,
         refreshAfterExisting,
         isCurrent: () =>
           this.selectionIsCurrent(context, sessionId) &&

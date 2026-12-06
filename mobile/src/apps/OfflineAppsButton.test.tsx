@@ -58,11 +58,11 @@ function apps(installed: InstalledApp[]): AppsState {
     supported: true,
     offline: false,
     platform: "android",
-    refresh: jest.fn(async () => undefined),
-    install: jest.fn(async () => false),
-    open: jest.fn(async () => undefined),
-    uninstall: jest.fn(async () => undefined),
-    remove: jest.fn(async () => undefined),
+    refresh: jest.fn(() => Promise.resolve()),
+    install: jest.fn(() => Promise.resolve(false)),
+    open: jest.fn(() => Promise.resolve()),
+    uninstall: jest.fn(() => Promise.resolve()),
+    remove: jest.fn(() => Promise.resolve()),
     icons: {},
   };
 }

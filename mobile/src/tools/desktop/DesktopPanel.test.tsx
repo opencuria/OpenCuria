@@ -12,6 +12,7 @@ import {
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ThemeProvider } from "../../ui/theme";
 import { DesktopPanel } from "./DesktopPanel";
+import { actAsync } from "../../ui/testing.fixtures";
 
 jest.mock(
   "lucide-react-native",
@@ -21,11 +22,11 @@ jest.mock("expo-crypto", () => ({
   randomUUID: () => "11111111-2222-4333-8444-555555555555",
 }));
 jest.mock("expo-clipboard", () => ({
-  getStringAsync: jest.fn(async () => "from phone"),
-  setStringAsync: jest.fn(async () => true),
+  getStringAsync: jest.fn(() => Promise.resolve("from phone")),
+  setStringAsync: jest.fn(() => Promise.resolve(true)),
 }));
 
-const mockClearSharedCookies = jest.fn(async () => undefined);
+const mockClearSharedCookies = jest.fn(() => Promise.resolve());
 jest.mock("../../apps/appRuntime", () => ({
   clearSharedCookies: () => mockClearSharedCookies(),
 }));
@@ -87,27 +88,35 @@ function fakeClient() {
       revision = intent.intent_revision;
       return { task_id: "start" };
     }),
-    stop: jest.fn(async () => ({ task_id: "stop" })),
-    renew: jest.fn(async () => heldStatus(revision)),
-    status: jest.fn(async () =>
-      revision ? heldStatus(revision) : { ...heldStatus(0), active: false },
+    stop: jest.fn(() => Promise.resolve({ task_id: "stop" })),
+    renew: jest.fn(() => Promise.resolve(heldStatus(revision))),
+    status: jest.fn(() =>
+      Promise.resolve(
+        revision ? heldStatus(revision) : { ...heldStatus(0), active: false },
+      ),
     ),
-    takeControl: jest.fn(async () => ({ aborted_session_ids: [] })),
-    readClipboard: jest.fn(async () => ({ text: "from desktop" })),
-    writeClipboard: jest.fn(async (_id: string, text: string) => ({ text })),
+    takeControl: jest.fn(() => Promise.resolve({ aborted_session_ids: [] })),
+    readClipboard: jest.fn(() => Promise.resolve({ text: "from desktop" })),
+    writeClipboard: jest.fn((_id: string, text: string) =>
+      Promise.resolve({ text }),
+    ),
     viewerUrl: jest.fn(
-      async (
+      (
         _workspaceId: string,
         proxy: string,
         intent: { intent_revision: number },
       ) =>
-        `https://curia.test${proxy}?intent_revision=${intent.intent_revision}`,
+        Promise.resolve(
+          `https://curia.test${proxy}?intent_revision=${String(intent.intent_revision)}`,
+        ),
     ),
   };
   const client = {
     desktop,
     workspaces: {
-      get: jest.fn(async () => ({ desktop_width: 1280, desktop_height: 720 })),
+      get: jest.fn(() =>
+        Promise.resolve({ desktop_width: 1280, desktop_height: 720 }),
+      ),
     },
     realtime: {
       subscribeWorkspace: jest.fn(() => () => undefined),
@@ -286,7 +295,7 @@ it("leaves the screen uncovered and read-only while Computer Use drives it, with
   expect(remote.queryByTestId("desktop-take-control")).toBeNull();
   expect(screen.queryByTestId("desktop-show-keyboard")).toBeNull();
 
-  await act(async () => {
+  await actAsync(() => {
     fireEvent.press(screen.getByTestId("desktop-take-control"));
   });
   expect(fake.desktop.takeControl).toHaveBeenCalledWith("ws");
@@ -299,7 +308,7 @@ it("pastes the phone clipboard and stops the desktop from the menu", async () =>
   const fake = await renderConnected();
   fireEvent.press(screen.getByTestId("desktop-menu"));
   mockInjected.length = 0;
-  await act(async () => {
+  await actAsync(() => {
     fireEvent.press(screen.getByLabelText("Paste from clipboard"));
   });
   expect(fake.desktop.writeClipboard).toHaveBeenCalledWith("ws", "from phone");
@@ -310,7 +319,7 @@ it("pastes the phone clipboard and stops the desktop from the menu", async () =>
   ]);
 
   fireEvent.press(screen.getByTestId("desktop-menu"));
-  await act(async () => {
+  await actAsync(() => {
     fireEvent.press(screen.getByLabelText("Stop desktop"));
   });
   await flush();

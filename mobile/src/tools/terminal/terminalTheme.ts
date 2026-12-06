@@ -72,7 +72,7 @@ export function buildGhosttyThemeConfig(theme: TerminalTheme): string {
     `cursor-text = ${theme.cursorBackground}`,
   ];
   for (const [index, color] of theme.palette.entries()) {
-    lines.push(`palette = ${index}=${color}`);
+    lines.push(`palette = ${String(index)}=${color}`);
   }
   return `${lines.join("\n")}\n`;
 }

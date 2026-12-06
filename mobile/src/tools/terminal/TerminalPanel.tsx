@@ -330,7 +330,7 @@ export function TerminalPanel({
           <TerminalSurface
             ref={surfaceRef}
             session={session}
-            terminalKey={`${workspaceId}:${state.generation}`}
+            terminalKey={`${workspaceId}:${String(state.generation)}`}
             fontSize={fontSize}
             theme={terminalTheme}
             scheme={theme.scheme}

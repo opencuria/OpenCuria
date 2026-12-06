@@ -318,7 +318,7 @@ export class MediaCache {
     kind: "image" | "document",
   ): Promise<CacheEntry> {
     const generation = this.assertUsable();
-    const version = `${link.size}:${link.modifiedAt}`;
+    const version = `${String(link.size)}:${String(link.modifiedAt)}`;
     const cachedCopy = () => {
       const cached = this.cache.get(key);
       if (cached?.version !== version || !new File(cached.uri).exists)
@@ -330,7 +330,7 @@ export class MediaCache {
     const cached = cachedCopy();
     if (cached) return Promise.resolve(cached);
 
-    const requestKey = `${generation}\0${key}\0${version}`;
+    const requestKey = `${String(generation)}\0${key}\0${version}`;
     const pending = this.pendingFiles.get(requestKey);
     if (pending) return pending;
 

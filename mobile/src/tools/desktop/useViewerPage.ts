@@ -57,7 +57,7 @@ export function useViewerPage({
   mountedRoute.current = proxyUrl;
   const proxyUrlRef = useRef(proxyUrl);
   proxyUrlRef.current = proxyUrl;
-  const viewerKey = `${proxyUrl}:${snapshot.revision}:${generation}`;
+  const viewerKey = `${proxyUrl}:${String(snapshot.revision)}:${String(generation)}`;
   // Each viewer page opens with its own single-use ticket (never a token).
   const [url, setUrl] = useState("");
 

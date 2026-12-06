@@ -5,8 +5,10 @@ import { nativeNotifications, setViewedNotificationSession } from "./native";
 
 jest.mock("expo", () => {
   const pushKeys = {
-    getKeys: jest.fn(async () => ({ publicKey: "public", authSecret: "auth" })),
-    deleteKeys: jest.fn(async () => undefined),
+    getKeys: jest.fn(() =>
+      Promise.resolve({ publicKey: "public", authSecret: "auth" }),
+    ),
+    deleteKeys: jest.fn(() => Promise.resolve()),
   };
   return {
     pushKeys,

@@ -131,13 +131,14 @@ export function appSections(rows: AppRow[]): {
 }
 
 function formatBytes(bytes: number): string {
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  if (bytes < 1024 * 1024)
+    return `${String(Math.max(1, Math.round(bytes / 1024)))} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 /** Download progress (0–1) of an install, e.g. "Downloading… 42%". */
 export function downloadLabel(progress: number): string {
-  return `Downloading… ${Math.round(progress * 100)}%`;
+  return `Downloading… ${String(Math.round(progress * 100))}%`;
 }
 
 /**

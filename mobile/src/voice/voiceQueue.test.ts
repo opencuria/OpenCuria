@@ -105,10 +105,12 @@ describe("sharedVoiceQueue", () => {
   });
 
   it("references an app recording's timeline in the draft of its chat", async () => {
-    attach.mockImplementation(async (_client, _files, _clip, transcript) => ({
-      ...transcript,
-      recording_path: "/workspace/.opencuria/recordings/r/timeline.md",
-    }));
+    attach.mockImplementation((_client, _files, _clip, transcript) =>
+      Promise.resolve({
+        ...transcript,
+        recording_path: "/workspace/.opencuria/recordings/r/timeline.md",
+      }),
+    );
     const shared = sharedVoiceQueue(ACCOUNT);
     // No composer shows the chat: the text goes into its saved draft.
     const main = port(OTHER, client("Tap here."));

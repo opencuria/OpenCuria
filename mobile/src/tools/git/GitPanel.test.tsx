@@ -101,51 +101,59 @@ function snapshot(patch: Partial<RawGitRepoSnapshot> = {}): RawGitRepoSnapshot {
 
 function fakeClient(repo: RawGitRepoSnapshot = snapshot()) {
   const git = {
-    repos: jest.fn(async () => ({
-      ok: true,
-      repos: [
-        {
-          id: repo.id,
-          name: repo.name,
-          path: repo.path,
-          current_branch: repo.current_branch,
-          head_hash: repo.head_hash,
-        },
-      ],
-    })),
-    repo: jest.fn(async () => ({ ok: true, snapshot: repo })),
-    history: jest.fn(),
-    commitDetails: jest.fn(async () => ({
-      ok: true,
-      details: {
-        hash: "aaaaaaaa11",
-        message: "Add the commit sheet",
-        body: "",
-        author: "Ada",
-        author_email: "ada@example.com",
-        author_date: "2026-10-31T10:00:00Z",
-        committer: "Ada",
-        committer_email: "ada@example.com",
-        committer_date: "2026-10-31T10:00:00Z",
-        parents: [],
-        file_changes: [
+    repos: jest.fn(() =>
+      Promise.resolve({
+        ok: true,
+        repos: [
           {
-            old_path: "src/a.ts",
-            new_path: "src/a.ts",
-            status: "M",
-            additions: 3,
-            deletions: 1,
+            id: repo.id,
+            name: repo.name,
+            path: repo.path,
+            current_branch: repo.current_branch,
+            head_hash: repo.head_hash,
           },
         ],
-      },
-    })),
-    operation: jest.fn(async () => ({ ok: true, snapshot: repo })),
-    commitMessage: jest.fn(async () => ({ message: "Subject" })),
-    fileContent: jest.fn(async () => ({ content: "export const a = 1;\n" })),
-    fileLink: jest.fn(async () => ({
-      path: "/workspace/app/assets/logo.png",
-      objectId: "b".repeat(40),
-    })),
+      }),
+    ),
+    repo: jest.fn(() => Promise.resolve({ ok: true, snapshot: repo })),
+    history: jest.fn(),
+    commitDetails: jest.fn(() =>
+      Promise.resolve({
+        ok: true,
+        details: {
+          hash: "aaaaaaaa11",
+          message: "Add the commit sheet",
+          body: "",
+          author: "Ada",
+          author_email: "ada@example.com",
+          author_date: "2026-10-31T10:00:00Z",
+          committer: "Ada",
+          committer_email: "ada@example.com",
+          committer_date: "2026-10-31T10:00:00Z",
+          parents: [],
+          file_changes: [
+            {
+              old_path: "src/a.ts",
+              new_path: "src/a.ts",
+              status: "M",
+              additions: 3,
+              deletions: 1,
+            },
+          ],
+        },
+      }),
+    ),
+    operation: jest.fn(() => Promise.resolve({ ok: true, snapshot: repo })),
+    commitMessage: jest.fn(() => Promise.resolve({ message: "Subject" })),
+    fileContent: jest.fn(() =>
+      Promise.resolve({ content: "export const a = 1;\n" }),
+    ),
+    fileLink: jest.fn(() =>
+      Promise.resolve({
+        path: "/workspace/app/assets/logo.png",
+        objectId: "b".repeat(40),
+      }),
+    ),
   };
   const api = {
     getContext: () => ({
@@ -316,10 +324,12 @@ it("streams the staged version of a changed image into the media cache", async (
   const image: RawGitChange = { ...staged, path: "assets/logo.png" };
   const { client, git } = fakeClient(snapshot({ changes: [image] }));
   const media = {
-    pinLink: jest.fn(async () => ({
-      uri: "file:///cache/logo.png",
-      release: jest.fn(),
-    })),
+    pinLink: jest.fn(() =>
+      Promise.resolve({
+        uri: "file:///cache/logo.png",
+        release: jest.fn(),
+      }),
+    ),
   };
   renderPanel(client, media as unknown as MediaCache);
   fireEvent.press(await screen.findByTestId("git-staged-file"));

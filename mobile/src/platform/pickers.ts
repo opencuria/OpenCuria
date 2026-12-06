@@ -176,7 +176,7 @@ function uploadedPath(response: { status: number; body: string }): string {
   throw new NativePickerError(
     typeof payload.detail === "string" && payload.detail
       ? payload.detail
-      : `The upload failed (${response.status}).`,
+      : `The upload failed (${String(response.status)}).`,
     typeof payload.code === "string" && payload.code
       ? payload.code
       : "upload_failed",

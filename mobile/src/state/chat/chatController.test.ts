@@ -254,8 +254,8 @@ describe("ChatController", () => {
     const root = session("notified-session");
     const other = session("other", { workspace_id: "workspace-b" });
     const { client } = makeClient([root, other]);
-    vi.mocked(client.harness.listSessions).mockImplementation(async (id) =>
-      id === "workspace-a" ? pending.promise : [other],
+    vi.mocked(client.harness.listSessions).mockImplementation((id) =>
+      Promise.resolve(id === "workspace-a" ? pending.promise : [other]),
     );
     const controller = new ChatController(client);
 
@@ -333,8 +333,10 @@ describe("ChatController", () => {
       title: "List files",
       status: "pending",
     };
-    vi.mocked(client.harness.timeline).mockImplementation(async (id) =>
-      timeline(rows.get(id)!, [], id === "child" ? [permission] : []),
+    vi.mocked(client.harness.timeline).mockImplementation((id) =>
+      Promise.resolve(
+        timeline(rows.get(id)!, [], id === "child" ? [permission] : []),
+      ),
     );
     const controller = new ChatController(client);
     await controller.openWorkspace("workspace-a");
@@ -378,12 +380,14 @@ describe("ChatController", () => {
       status: "pending",
     };
     const { client } = makeClient([root, child]);
-    vi.mocked(client.harness.timeline).mockImplementation(async (id) =>
-      timeline(
-        id === "root" ? root : child,
-        [],
-        id === "child" ? [permission] : [],
-        id === "child" ? [question] : [],
+    vi.mocked(client.harness.timeline).mockImplementation((id) =>
+      Promise.resolve(
+        timeline(
+          id === "root" ? root : child,
+          [],
+          id === "child" ? [permission] : [],
+          id === "child" ? [question] : [],
+        ),
       ),
     );
     const controller = new ChatController(client);
@@ -423,8 +427,10 @@ describe("ChatController", () => {
     };
     const { client } = makeClient([root, child]);
     const release = deferred<TimelineFixture>();
-    vi.mocked(client.harness.timeline).mockImplementation(async (id) =>
-      id === "root" ? timeline(root, [], [permission]) : release.promise,
+    vi.mocked(client.harness.timeline).mockImplementation((id) =>
+      Promise.resolve(
+        id === "root" ? timeline(root, [], [permission]) : release.promise,
+      ),
     );
     const controller = new ChatController(client);
     await openRoot(controller);
@@ -535,9 +541,9 @@ describe("ChatController", () => {
     const root = session("root");
     const rows = Array.from({ length: 75 }, (_, position) => ({
       ...message(
-        `m${position}`,
+        `m${String(position)}`,
         position % 2 ? "assistant" : "user",
-        `#${position}`,
+        `#${String(position)}`,
       ),
       position,
     }));

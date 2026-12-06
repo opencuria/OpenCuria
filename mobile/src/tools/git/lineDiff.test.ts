@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 import { buildLineDiff, exceedsDiffLimit } from "./lineDiff";
 
 const lines = (count: number, prefix = "line") =>
-  Array.from({ length: count }, (_, index) => `${prefix} ${index + 1}`).join(
-    "\n",
-  ) + "\n";
+  Array.from(
+    { length: count },
+    (_, index) => `${prefix} ${String(index + 1)}`,
+  ).join("\n") + "\n";
 
 describe("buildLineDiff", () => {
   it("reports identical files without rows", () => {

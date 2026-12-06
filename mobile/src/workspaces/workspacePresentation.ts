@@ -214,7 +214,7 @@ function storageWarning(workspace: Workspace): string | null {
   const usage = workspace.disk_usage;
   if (!usage || workspace.status === "deleted") return null;
   const view = describeDiskUsage(usage);
-  return view.level === "ok" ? null : `Storage ${view.percent}% full`;
+  return view.level === "ok" ? null : `Storage ${String(view.percent)}% full`;
 }
 
 /** One line under the name: status, image and any storage warning. */
@@ -264,23 +264,23 @@ export function autoStopLabel(
   if (!workspace.auto_stop_at || workspace.status !== "running") return null;
   const remaining = new Date(workspace.auto_stop_at).getTime() - now;
   if (remaining <= 0 || remaining > 10 * 60 * 1000) return null;
-  return `Stops in ${Math.max(1, Math.round(remaining / 60000))} min`;
+  return `Stops in ${String(Math.max(1, Math.round(remaining / 60000)))} min`;
 }
 
 export function formatMemory(megabytes: number): string {
   return megabytes >= 1024 && megabytes % 1024 === 0
-    ? `${megabytes / 1024} GiB`
+    ? `${String(megabytes / 1024)} GiB`
     : megabytes >= 1024
       ? `${(megabytes / 1024).toFixed(1)} GiB`
-      : `${megabytes} MiB`;
+      : `${String(megabytes)} MiB`;
 }
 
 export function formatDisk(gigabytes: number): string {
-  return `${gigabytes} GiB`;
+  return `${String(gigabytes)} GiB`;
 }
 
 export function formatVcpus(count: number): string {
-  return `${count} vCPU${count === 1 ? "" : "s"}`;
+  return `${String(count)} vCPU${count === 1 ? "" : "s"}`;
 }
 
 /** Memory steps: 512 MiB below 4 GiB, whole GiB above. */

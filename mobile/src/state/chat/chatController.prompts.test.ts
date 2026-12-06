@@ -60,10 +60,12 @@ describe("ChatController", () => {
     vi.mocked(client.harness.createSession).mockImplementationOnce(
       () => created.promise,
     );
-    vi.mocked(client.harness.timeline).mockImplementation(async (id) =>
-      timeline(rows.get(id)!, [
-        { ...message("u1", "user", "build it"), session_id: id, position: 0 },
-      ]),
+    vi.mocked(client.harness.timeline).mockImplementation((id) =>
+      Promise.resolve(
+        timeline(rows.get(id)!, [
+          { ...message("u1", "user", "build it"), session_id: id, position: 0 },
+        ]),
+      ),
     );
 
     const sending = controller.send("build it");

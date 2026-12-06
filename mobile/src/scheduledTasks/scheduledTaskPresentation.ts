@@ -153,7 +153,7 @@ export function scheduleAgenda(
     ...[...days]
       .sort(([a], [b]) => a - b)
       .map(([key, day]) => ({
-        id: `day-${key}`,
+        id: `day-${String(key)}`,
         title: agendaDayTitle(day.date, now),
         tasks: day.tasks.sort(byNextRun),
       })),

@@ -59,7 +59,7 @@ function layout(
     interrupted: "Agent stopped",
   };
   const agents = (count: number) =>
-    count === 1 ? "1 agent" : `${count} agents`;
+    count === 1 ? "1 agent" : `${String(count)} agents`;
   const working = attention
     ? "Needs your attention"
     : `${agents(active)} working`;
@@ -67,7 +67,7 @@ function layout(
     ? "Status out of date"
     : active > 0
       ? done > 0
-        ? `${working} · ${done} done`
+        ? `${working} · ${String(done)} done`
         : working
       : done > 1
         ? `${agents(done)} finished`
@@ -174,7 +174,7 @@ function layout(
           opens,
         ]}
       >
-        {stale ? "–" : `${active > 0 ? active : done}`}
+        {stale ? "–" : `${String(active > 0 ? active : done)}`}
       </Text>
     ),
     minimal: (

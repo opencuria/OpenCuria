@@ -12,6 +12,7 @@ import type { Workspace } from "@opencuria/client/types/workspaces";
 import { ThemeProvider } from "../ui/theme";
 import { WorkspacesSheet } from "./WorkspacesSheet";
 import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
+import { actAsync } from "../ui/testing.fixtures";
 
 jest.mock(
   "lucide-react-native",
@@ -233,7 +234,7 @@ it("offers a retry when workspaces could not load", async () => {
   expect(screen.queryByText("No workspaces yet")).toBeNull();
   // Retry is not the same action, so creating stays available.
   expect(screen.getByTestId("new-workspace")).toBeTruthy();
-  await act(async () => {
+  await actAsync(() => {
     fireEvent.press(screen.getByRole("button", { name: "Retry" }));
   });
   expect(onRefresh).toHaveBeenCalledTimes(1);

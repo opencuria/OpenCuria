@@ -11,23 +11,26 @@ import {
   useActiveRecording,
   usePointMode,
 } from "./voiceRecording";
+import { actAsync } from "../ui/testing.fixtures";
 
 const RECORDING = "6a1d0f6e-6f8a-4c5e-9a0b-3d2f1e4c5b6a";
 const SCOPE = { workspaceId: "ws-1", sessionId: "chat-1", harnessId: "native" };
 
 const mockCapture = {
   sample: jest.fn(() => ({ durationMs: 1200, decibels: -30, recording: true })),
-  stop: jest.fn(async () => ({
-    uri: "file:///cache/rec.m4a",
-    durationMs: 4200,
-  })),
-  cancel: jest.fn(async () => undefined),
+  stop: jest.fn(() =>
+    Promise.resolve({
+      uri: "file:///cache/rec.m4a",
+      durationMs: 4200,
+    }),
+  ),
+  cancel: jest.fn(() => Promise.resolve()),
   onInterrupted: jest.fn(() => () => undefined),
 };
 jest.mock("./voiceRecorder", () => ({
   VOICE_MIME_TYPE: "audio/mp4",
-  requestMicrophone: jest.fn(async () => "granted"),
-  startVoiceCapture: jest.fn(async () => mockCapture),
+  requestMicrophone: jest.fn(() => Promise.resolve("granted")),
+  startVoiceCapture: jest.fn(() => Promise.resolve(mockCapture)),
 }));
 jest.mock("../platform/haptics", () => ({ lightTapHaptic: jest.fn() }));
 const mockIds: string[] = [];
@@ -43,26 +46,28 @@ jest.mock("expo-file-system", () => ({
 function shared() {
   return {
     files: {
-      adopt: jest.fn(async () => 3000),
-      adoptVisual: jest.fn(async () => undefined),
-      remove: jest.fn(async () => undefined),
+      adopt: jest.fn(() => Promise.resolve(3000)),
+      adoptVisual: jest.fn(() => Promise.resolve()),
+      remove: jest.fn(() => Promise.resolve()),
     },
-    queue: { add: jest.fn(async () => undefined) },
+    queue: { add: jest.fn(() => Promise.resolve()) },
   };
 }
 
 function client(available = true) {
   return {
     voice: {
-      config: jest.fn(async () => ({
-        available,
-        reason: available ? "" : "Connect a speech provider",
-        models: [],
-        default_model: "",
-        cleanup_model: "",
-        max_duration_ms: 600_000,
-        max_audio_bytes: 8_000_000,
-      })),
+      config: jest.fn(() =>
+        Promise.resolve({
+          available,
+          reason: available ? "" : "Connect a speech provider",
+          models: [],
+          default_model: "",
+          cleanup_model: "",
+          max_duration_ms: 600_000,
+          max_audio_bytes: 8_000_000,
+        }),
+      ),
     },
   } as unknown as OpenCuriaClient;
 }
@@ -160,7 +165,7 @@ describe("voice recordings", () => {
     });
     picture.unmount();
     expect(state.result.current.recording?.surface?.kind).toBe("file");
-    await act(async () => {
+    await actAsync(() => {
       finishRecording();
     });
 
@@ -239,7 +244,7 @@ describe("voice recordings", () => {
       durationMs: 600_087.4,
     });
     const { files } = await record();
-    await act(async () => {
+    await actAsync(() => {
       finishRecording();
     });
     expect(files.queue.add).toHaveBeenCalledWith(
@@ -253,7 +258,7 @@ describe("voice recordings", () => {
       durationMs: 150,
     });
     const { files, notify } = await record();
-    await act(async () => {
+    await actAsync(() => {
       finishRecording();
     });
     expect(files.files.remove).toHaveBeenCalledWith({ id: "clip-1" });

@@ -15,9 +15,10 @@ import { appRows } from "./appPresentation";
 import { appScope } from "../state/session/accountScope";
 import { AppsSheet } from "./AppsSheet";
 import { useApps, type AppsState } from "./useApps";
+import { actAsync } from "../ui/testing.fixtures";
 
-const mockOpenInstalledApp = jest.fn(async () => undefined);
-const mockClearData = jest.fn(async () => undefined);
+const mockOpenInstalledApp = jest.fn(() => Promise.resolve());
+const mockClearData = jest.fn(() => Promise.resolve());
 jest.mock("./appRuntime", () => ({
   isAppRuntimeAvailable: () => true,
   openInstalledApp: (request: unknown) => mockOpenInstalledApp(request),
@@ -41,9 +42,9 @@ function published(id: string, name: string, number = 1): PublishedApp {
     created_at: "2026-11-01T00:00:00Z",
     updated_at: "2026-11-01T00:00:00Z",
     latest_version: {
-      id: `${id}-v${number}`,
+      id: `${id}-v${String(number)}`,
       number,
-      version_name: `1.${number}.0`,
+      version_name: `1.${String(number)}.0`,
       sdk_version: "57.0.0",
       notes: "",
       created_at: "2026-11-01T00:00:00Z",
@@ -59,9 +60,9 @@ function installed(appId: string, name: string, number = 1): InstalledApp {
     scope: SCOPE,
     name,
     slug: name.toLowerCase(),
-    versionId: `${appId}-v${number}`,
+    versionId: `${appId}-v${String(number)}`,
     versionNumber: number,
-    versionName: `1.${number}.0`,
+    versionName: `1.${String(number)}.0`,
     sdkVersion: "57.0.0",
     publishedAt: "2026-10-01T00:00:00Z",
     installedAt: "2026-10-02T00:00:00Z",
@@ -91,11 +92,11 @@ function state(
     supported: true,
     offline: false,
     platform: "android",
-    refresh: jest.fn(async () => undefined),
-    install: jest.fn(async () => true),
-    open: jest.fn(async () => undefined),
-    uninstall: jest.fn(async () => undefined),
-    remove: jest.fn(async () => undefined),
+    refresh: jest.fn(() => Promise.resolve()),
+    install: jest.fn(() => Promise.resolve(true)),
+    open: jest.fn(() => Promise.resolve()),
+    uninstall: jest.fn(() => Promise.resolve()),
+    remove: jest.fn(() => Promise.resolve()),
     icons: {},
     ...overrides,
   };
@@ -123,14 +124,14 @@ describe("AppsSheet", () => {
     expect(screen.getByRole("button", { name: "Install Game" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Open Todo" })).toBeTruthy();
 
-    await act(async () => {
+    await actAsync(() => {
       fireEvent.press(
         screen.getByRole("button", { name: "Todo, Version 1.1.0" }),
       );
     });
     expect(apps.open).toHaveBeenCalledWith("todo");
 
-    await act(async () => {
+    await actAsync(() => {
       fireEvent.press(
         screen.getByRole("button", { name: "Game, Version 1.1.0 · 1.9 MB" }),
       );
@@ -142,7 +143,7 @@ describe("AppsSheet", () => {
   it("updates an outdated app before opening it", async () => {
     const apps = state();
     renderSheet(apps);
-    await act(async () => {
+    await actAsync(() => {
       fireEvent.press(
         screen.getByRole("button", { name: "Tip, Version 1.1.0 → 1.2.0" }),
       );
@@ -221,7 +222,7 @@ describe("AppsSheet", () => {
     ).toBeTruthy();
     expect(screen.getByText("other.example")).toBeTruthy();
 
-    await act(async () => {
+    await actAsync(() => {
       fireEvent.press(screen.getByRole("button", { name: "Open Chess" }));
     });
     expect(apps.open).toHaveBeenCalledWith("chess");
@@ -262,7 +263,7 @@ describe("AppsSheet", () => {
     expect(screen.getByText("Couldn’t load apps")).toBeTruthy();
     expect(screen.getByText("Network request failed")).toBeTruthy();
     expect(apps.refresh).toHaveBeenCalledTimes(1);
-    await act(async () => {
+    await actAsync(() => {
       fireEvent.press(screen.getByRole("button", { name: "Retry" }));
     });
     expect(apps.refresh).toHaveBeenCalledTimes(2);
@@ -276,19 +277,21 @@ describe("useApps", () => {
     return {
       api: { baseUrl: "https://curia.test" },
       apps: {
-        list: jest.fn(async () => apps),
-        manifest: jest.fn(async () => manifest),
+        list: jest.fn(() => Promise.resolve(apps)),
+        manifest: jest.fn(() => Promise.resolve(manifest)),
         fileRequest: jest.fn((app: string, version: string, sha: string) => ({
           url: `https://curia.test/apps/${app}/${version}/${sha}`,
           headers: {},
         })),
-        delete: jest.fn(async () => undefined),
-        gatewaySession: jest.fn(async (app: string) => ({
-          url: `https://curia.test/ws/app-backends/${app}`,
-          token: "app-session",
-          expires_at: "2026-11-07T12:00:00Z",
-          domain: "opencuria.local",
-        })),
+        delete: jest.fn(() => Promise.resolve()),
+        gatewaySession: jest.fn((app: string) =>
+          Promise.resolve({
+            url: `https://curia.test/ws/app-backends/${app}`,
+            token: "app-session",
+            expires_at: "2026-11-07T12:00:00Z",
+            domain: "opencuria.local",
+          }),
+        ),
       },
       realtime: {
         on: jest.fn(() => () => undefined),
@@ -300,7 +303,7 @@ describe("useApps", () => {
   function installer(copies: InstalledApp[] = []) {
     const local = [...copies];
     return {
-      installed: jest.fn(async () => [...local]),
+      installed: jest.fn(() => Promise.resolve([...local])),
       install: jest.fn(async (_manifest: AppManifest, options) => {
         options.fileRequest("sha-1");
         options.onProgress?.({ done: 1, total: 2 });
@@ -314,9 +317,11 @@ describe("useApps", () => {
           1,
         );
       }),
-      launchRequest: jest.fn(async (copy: InstalledApp) => ({
-        appId: copy.appId,
-      })),
+      launchRequest: jest.fn((copy: InstalledApp) =>
+        Promise.resolve({
+          appId: copy.appId,
+        }),
+      ),
       iconUri: () => null,
     };
   }

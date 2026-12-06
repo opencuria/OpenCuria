@@ -47,7 +47,7 @@ function installed(appId: string, number: number, scope = SCOPE): InstalledApp {
     slug: appId,
     versionId: `${appId}-old`,
     versionNumber: number,
-    versionName: `1.${number - 1}.0`,
+    versionName: `1.${String(number - 1)}.0`,
     sdkVersion: "57.0.0",
     publishedAt: "2026-10-01T00:00:00Z",
     installedAt: "2026-10-02T00:00:00Z",

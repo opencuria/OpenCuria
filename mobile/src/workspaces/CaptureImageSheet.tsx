@@ -108,7 +108,7 @@ function CaptureSheet({
                     title: "New version of",
                     options: candidates.map((image) => ({
                       value: image.id,
-                      label: `${image.name} · v${nextImageVersion(image)}`,
+                      label: `${image.name} · v${String(nextImageVersion(image))}`,
                     })),
                   },
                 ]

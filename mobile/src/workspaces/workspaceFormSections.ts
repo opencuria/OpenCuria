@@ -454,12 +454,12 @@ export function desktopSizeRow({
     kind: "picker",
     id: "desktop",
     label: "Desktop size",
-    value: `${width}x${height}`,
+    value: `${String(width)}x${String(height)}`,
     groups: [
       {
         options: presets.map(([w, h]) => ({
-          value: `${w}x${h}`,
-          label: `${w} × ${h}`,
+          value: `${String(w)}x${String(h)}`,
+          label: `${String(w)} × ${String(h)}`,
         })),
       },
     ],

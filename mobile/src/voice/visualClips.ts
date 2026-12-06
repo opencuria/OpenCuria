@@ -44,7 +44,7 @@ function uploadError(status: number, body: string): Error {
   return Object.assign(
     new Error(
       detail ||
-        `A frame of the app recording could not be uploaded (${status}).`,
+        `A frame of the app recording could not be uploaded (${String(status)}).`,
     ),
     { status },
   );

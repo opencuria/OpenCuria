@@ -95,9 +95,9 @@ export function useGitActions({
     const detail =
       paths.length === 1
         ? `Are you sure you want to discard changes in ${paths[0]}?`
-        : `Are you sure you want to discard changes in ${paths.length} files?${
+        : `Are you sure you want to discard changes in ${String(paths.length)} files?${
             untracked
-              ? ` ${untracked === 1 ? "1 untracked file" : `${untracked} untracked files`} will be deleted.`
+              ? ` ${untracked === 1 ? "1 untracked file" : `${String(untracked)} untracked files`} will be deleted.`
               : ""
           }`;
     Alert.alert(

@@ -117,7 +117,7 @@ export function makeClient(initialSessions: HarnessSession[] = []) {
       [...rows.values()].filter((row) => row.workspace_id === workspaceId),
     ),
     createSession: vi.fn(async (workspaceId: string, input: any) => {
-      const result = session(`created-${rows.size + 1}`, {
+      const result = session(`created-${String(rows.size + 1)}`, {
         workspace_id: workspaceId,
         status: "busy",
         model: input.model,

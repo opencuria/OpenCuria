@@ -8,7 +8,7 @@ export const ImageManipulator = {
     resize: () => undefined,
     renderAsync: async () => ({
       saveAsync: async () => {
-        const uri = `file:///cache/resized-${Math.random()}.jpg`;
+        const uri = `file:///cache/resized-${String(Math.random())}.jpg`;
         const { File } = await import("./expo-file-system");
         const file = new File(uri);
         file.create();

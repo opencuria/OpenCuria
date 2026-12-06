@@ -76,7 +76,7 @@ describe("ChatDraftStore", () => {
 
   it("deletes drafts not edited for a month and beyond the limit", async () => {
     const saved = Array.from({ length: MAX_SAVED_DRAFTS + 1 }, (_, index) =>
-      draft(`k${index}`, "text", index * 1000),
+      draft(`k${String(index)}`, "text", index * 1000),
     );
     saved.push(draft("old", "text", SAVED_DRAFT_MAX_AGE_MS));
     const device = account(saved);

@@ -7,6 +7,7 @@ import {
 } from "../../voice/voiceRecording";
 import type { AppEventRecord, AppTouchEvent } from "./companionNative";
 import { useAppSurface } from "./useAppSurface";
+import { actAsync } from "../../ui/testing.fixtures";
 
 const RECORDING = "6a1d0f6e-6f8a-4c5e-9a0b-3d2f1e4c5b6a";
 const SCOPE = { workspaceId: "ws-1", sessionId: "chat-1", harnessId: "native" };
@@ -18,17 +19,19 @@ const APP = {
 
 const mockCapture = {
   sample: jest.fn(() => ({ durationMs: 1200, decibels: -30, recording: true })),
-  stop: jest.fn(async () => ({
-    uri: "file:///cache/rec.m4a",
-    durationMs: 4200,
-  })),
-  cancel: jest.fn(async () => undefined),
+  stop: jest.fn(() =>
+    Promise.resolve({
+      uri: "file:///cache/rec.m4a",
+      durationMs: 4200,
+    }),
+  ),
+  cancel: jest.fn(() => Promise.resolve()),
   onInterrupted: jest.fn(() => () => undefined),
 };
 jest.mock("../../voice/voiceRecorder", () => ({
   VOICE_MIME_TYPE: "audio/mp4",
-  requestMicrophone: jest.fn(async () => "granted"),
-  startVoiceCapture: jest.fn(async () => mockCapture),
+  requestMicrophone: jest.fn(() => Promise.resolve("granted")),
+  startVoiceCapture: jest.fn(() => Promise.resolve(mockCapture)),
 }));
 jest.mock("../../platform/haptics", () => ({ lightTapHaptic: jest.fn() }));
 jest.mock("expo-crypto", () => ({ randomUUID: () => mockIds.next() }));
@@ -56,13 +59,15 @@ const mockNative = {
   event: null as ((event: AppEventRecord) => void) | null,
   frames: 0,
   screen: "list",
-  start: jest.fn(async () => ({
-    width: 1080,
-    height: 2400,
-    platform: "android",
-  })),
-  stop: jest.fn(async () => undefined),
-  recent: jest.fn(async () => [] as AppEventRecord[]),
+  start: jest.fn(() =>
+    Promise.resolve({
+      width: 1080,
+      height: 2400,
+      platform: "android",
+    }),
+  ),
+  stop: jest.fn(() => Promise.resolve()),
+  recent: jest.fn(() => Promise.resolve([] as AppEventRecord[])),
 };
 jest.mock("./companionNative", () => ({
   startAppObservation: () => mockNative.start(),
@@ -74,7 +79,7 @@ jest.mock("./companionNative", () => ({
         return { unchanged: true, capturedAt: Date.now() };
       mockNative.frames += 1;
       return {
-        uri: `file:///cache/opencuria-app-recordings/${index}.jpg`,
+        uri: `file:///cache/opencuria-app-recordings/${String(index)}.jpg`,
         width: 540,
         height: 1200,
         frameId: mockNative.screen,
@@ -96,26 +101,28 @@ jest.mock("./companionNative", () => ({
 function shared() {
   return {
     files: {
-      adopt: jest.fn(async () => 3000),
-      adoptVisual: jest.fn(async () => undefined),
-      remove: jest.fn(async () => undefined),
+      adopt: jest.fn(() => Promise.resolve(3000)),
+      adoptVisual: jest.fn(() => Promise.resolve()),
+      remove: jest.fn(() => Promise.resolve()),
     },
-    queue: { add: jest.fn(async () => undefined) },
+    queue: { add: jest.fn(() => Promise.resolve()) },
   };
 }
 
 function client(available = true) {
   return {
     voice: {
-      config: jest.fn(async () => ({
-        available,
-        reason: available ? "" : "Connect a speech provider",
-        models: [],
-        default_model: "",
-        cleanup_model: "",
-        max_duration_ms: 600_000,
-        max_audio_bytes: 8_000_000,
-      })),
+      config: jest.fn(() =>
+        Promise.resolve({
+          available,
+          reason: available ? "" : "Connect a speech provider",
+          models: [],
+          default_model: "",
+          cleanup_model: "",
+          max_duration_ms: 600_000,
+          max_audio_bytes: 8_000_000,
+        }),
+      ),
     },
   } as unknown as OpenCuriaClient;
 }
@@ -167,7 +174,7 @@ describe("useAppSurface", () => {
     await waitFor(() => {
       expect(mockNative.frames).toBe(1);
     });
-    await act(async () => {
+    await actAsync(() => {
       mockNative.touch?.({
         t: Date.now(),
         phase: "down",
@@ -191,7 +198,7 @@ describe("useAppSurface", () => {
         durationMs: 120,
       });
     });
-    await act(async () => {
+    await actAsync(() => {
       mockNative.touch?.({
         t: Date.now(),
         phase: "up",
@@ -202,7 +209,7 @@ describe("useAppSurface", () => {
     });
     // The sheet covers the app: its touches are not the recording's.
     view.rerender({ shown: false });
-    await act(async () => {
+    await actAsync(() => {
       mockNative.touch?.({
         t: Date.now(),
         phase: "down",
@@ -285,7 +292,7 @@ describe("useAppSurface", () => {
     await waitFor(() => {
       expect(mockNative.frames).toBe(1);
     });
-    await act(async () => {
+    await actAsync(() => {
       recording!.cancel();
     });
     expect(mockCapture.cancel).toHaveBeenCalled();

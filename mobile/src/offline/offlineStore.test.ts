@@ -235,7 +235,7 @@ describe("OfflineStore", () => {
     const account = offline.account(SCOPE);
     for (let index = 0; index <= MAX_SAVED_CHATS; index += 1) {
       clock += 1000;
-      await account.saveChat(transcript(`s${index}`), null);
+      await account.saveChat(transcript(`s${String(index)}`), null);
     }
     await offline.cleanUp(SCOPE);
     const chats = await account.chats();

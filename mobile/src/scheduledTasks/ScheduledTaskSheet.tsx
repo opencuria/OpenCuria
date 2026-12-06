@@ -197,7 +197,7 @@ function TaskSheet({
 
   // A new task follows the agent defaults once the catalogs arrive.
   const models = catalogModels(catalog, form.harnessId);
-  const defaultsKey = `${models.length}:${catalog.agentConfigs.length}:${catalog.engines.length}`;
+  const defaultsKey = `${String(models.length)}:${String(catalog.agentConfigs.length)}:${String(catalog.engines.length)}`;
   useEffect(() => {
     if (task || modelChosen) return;
     setForm((current) =>
@@ -573,7 +573,7 @@ function TaskSheet({
                       {
                         kind: "button" as const,
                         id: "runs-all",
-                        title: `Show all ${runs.runs.length} runs`,
+                        title: `Show all ${String(runs.runs.length)} runs`,
                         onPress: () => {
                           setAllRuns(true);
                         },

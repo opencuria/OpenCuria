@@ -11,14 +11,14 @@ let nextLineId = 0;
 /** Identifies a surface: the same picture or file text keeps its surface. */
 function surfaceKey(spec: VisualSurfaceSpec): string {
   if (spec.kind === "image")
-    return `image|${spec.path}|${spec.width}|${spec.height}`;
+    return `image|${spec.path}|${String(spec.width)}|${String(spec.height)}`;
   if (spec.kind === "file") {
     let id = lineIds.get(spec.lines);
     if (id === undefined) {
       id = nextLineId += 1;
       lineIds.set(spec.lines, id);
     }
-    return `file|${spec.path}|${spec.approximate ? 1 : 0}|${id}`;
+    return `file|${spec.path}|${spec.approximate ? 1 : 0}|${String(id)}`;
   }
   return "app";
 }

@@ -122,7 +122,7 @@ export function GitDiffSheet({
   if (!target) return null;
   const counts =
     state.phase === "ready" && !state.diff.identical
-      ? ` · +${state.diff.additions} −${state.diff.deletions}`
+      ? ` · +${String(state.diff.additions)} −${String(state.diff.deletions)}`
       : "";
   const folder = dirName(target.path);
   const svg = isSvgPath(target.path);

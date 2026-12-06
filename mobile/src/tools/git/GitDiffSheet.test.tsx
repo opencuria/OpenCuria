@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen } from "@testing-library/react-native";
 import { ThemeProvider } from "../../ui/theme";
 import type { ToolDetailSheetProps } from "../ToolDetailSheet";
 import { GitDiffSheet, type GitDiffTarget } from "./GitDiffSheet";
+import { actAsync } from "../../ui/testing.fixtures";
 
 jest.mock("react-native-svg", () => {
   const { View } = require("react-native") as typeof import("react-native");
@@ -46,8 +47,8 @@ function open(patch: Partial<GitDiffTarget>) {
   const target: GitDiffTarget = {
     path: "src/a.ts",
     label: "Working tree",
-    load: jest.fn(async () => ({ original: "a\n", modified: "b\n" })),
-    loadImage: jest.fn(async () => cached),
+    load: jest.fn(() => Promise.resolve({ original: "a\n", modified: "b\n" })),
+    loadImage: jest.fn(() => Promise.resolve(cached)),
     ...patch,
   };
   const view = render(
@@ -80,7 +81,7 @@ it("releases an image that arrives after the sheet closed", async () => {
     loadImage: () => new Promise((done) => (resolve = done)),
   });
   unmount();
-  await act(async () => {
+  await actAsync(() => {
     resolve(cached);
   });
   expect(release).toHaveBeenCalledTimes(1);
@@ -103,10 +104,12 @@ it("reports image load failures with a retry", async () => {
 it("previews an SVG and switches to the textual diff as Source", async () => {
   open({
     path: "icon.svg",
-    load: jest.fn(async () => ({
-      original: '<svg><circle r="1"/></svg>\n',
-      modified: '<svg><circle r="2"/></svg>\n',
-    })),
+    load: jest.fn(() =>
+      Promise.resolve({
+        original: '<svg><circle r="1"/></svg>\n',
+        modified: '<svg><circle r="2"/></svg>\n',
+      }),
+    ),
   });
   expect(
     (await screen.findByTestId("svg-preview")).props.accessibilityLabel,

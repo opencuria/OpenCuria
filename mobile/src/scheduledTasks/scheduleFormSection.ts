@@ -40,7 +40,7 @@ const hourLabel = (hour: number): string =>
   `${String(hour).padStart(2, "0")}:00`;
 
 function localDay(date: Date): string {
-  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+  return `${String(date.getFullYear())}-${String(date.getMonth())}-${String(date.getDate())}`;
 }
 
 /** "Then 14:30, Wed 09:00 and Wed 14:30" for the runs after the next one. */
@@ -136,8 +136,11 @@ export function scheduleFormSection({
             ...schedule.times.map(
               (time, index): NativeFormRow => ({
                 kind: "date",
-                id: `schedule-time-${index}`,
-                label: schedule.times.length > 1 ? `Time ${index + 1}` : "Time",
+                id: `schedule-time-${String(index)}`,
+                label:
+                  schedule.times.length > 1
+                    ? `Time ${String(index + 1)}`
+                    : "Time",
                 mode: "time",
                 value: time,
                 onChange: (value) => {
@@ -310,7 +313,7 @@ export function scheduleFormSection({
     ? { text: error, tone: "danger" as const }
     : perDay > FREQUENT_RUNS_PER_DAY
       ? {
-          text: `Up to ${perDay} runs a day. Each run starts a new chat.`,
+          text: `Up to ${String(perDay)} runs a day. Each run starts a new chat.`,
           tone: "warning" as const,
         }
       : {

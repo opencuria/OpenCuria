@@ -25,6 +25,7 @@ import {
   buildScheduledTaskRun,
 } from "@opencuria/chat-core/scheduledTasks.fixtures";
 import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
+import { actAsync } from "../ui/testing.fixtures";
 
 jest.mock(
   "lucide-react-native",
@@ -143,13 +144,17 @@ function mockClient(tasks = [deps, nightly, flaky]) {
   return {
     scheduledTasks: {
       list: jest.fn().mockResolvedValue(tasks),
-      create: jest.fn(async (input: Record<string, unknown>) =>
-        task({ ...input, id: "task-new", next_run_at: at(4, 8, 15) }),
+      create: jest.fn((input: Record<string, unknown>) =>
+        Promise.resolve(
+          task({ ...input, id: "task-new", next_run_at: at(4, 8, 15) }),
+        ),
       ),
-      update: jest.fn(async (id: string, patch: Record<string, unknown>) => ({
-        ...tasks.find((item) => item.id === id)!,
-        ...patch,
-      })),
+      update: jest.fn((id: string, patch: Record<string, unknown>) =>
+        Promise.resolve({
+          ...tasks.find((item) => item.id === id)!,
+          ...patch,
+        }),
+      ),
       delete: jest.fn().mockResolvedValue(undefined),
       run: jest.fn().mockResolvedValue(run({ status: "running" })),
       runs: jest.fn().mockResolvedValue([
@@ -275,7 +280,7 @@ it("creates a task from native schedule controls", async () => {
   );
   expect(screen.getByText("Weekdays")).toBeTruthy();
 
-  await act(async () => {
+  await actAsync(() => {
     fireEvent.press(screen.getByTestId("scheduled-task-save"));
   });
   expect(client.scheduledTasks.create).toHaveBeenCalledWith(
@@ -366,7 +371,7 @@ it("saves only changed fields and asks before discarding edits", async () => {
   fireEvent.press(close);
   expect(alert.mock.calls.at(-1)?.[0]).toBe("Discard changes?");
 
-  await act(async () => {
+  await actAsync(() => {
     fireEvent.press(save());
   });
   expect(client.scheduledTasks.update).toHaveBeenCalledWith(deps.id, {
@@ -389,7 +394,7 @@ it("explains a failed load and retries", async () => {
     expect(screen.getByText("Couldn’t load scheduled tasks")).toBeTruthy();
   });
   expect(screen.getByText("Server unavailable")).toBeTruthy();
-  await act(async () => {
+  await actAsync(() => {
     fireEvent.press(screen.getByRole("button", { name: "Retry" }));
   });
   await waitFor(() => {

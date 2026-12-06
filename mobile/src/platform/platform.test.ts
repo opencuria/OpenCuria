@@ -237,8 +237,8 @@ describe("MediaCache", () => {
 
   it("downloads opened documents once and keeps only the last one", async () => {
     const { client, link } = filesClient(3, "pdf");
-    link.mockImplementation(async (_workspace: string, path: string) =>
-      fileLink(path, 3, { mimeType: "application/pdf" }),
+    link.mockImplementation((_workspace: string, path: string) =>
+      Promise.resolve(fileLink(path, 3, { mimeType: "application/pdf" })),
     );
     const media = new MediaCache(client, "workspace", "scope", {
       lruBytes: 2,

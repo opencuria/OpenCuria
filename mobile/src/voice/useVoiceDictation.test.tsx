@@ -5,19 +5,22 @@ import {
   useVoiceDictation,
   type VoiceDictationOptions,
 } from "./useVoiceDictation";
+import { actAsync } from "../ui/testing.fixtures";
 
 const mockCapture = {
   sample: jest.fn(() => ({ durationMs: 0, decibels: -30, recording: true })),
-  stop: jest.fn(async () => ({
-    uri: "file:///cache/rec.m4a",
-    durationMs: 4200,
-  })),
-  cancel: jest.fn(async () => undefined),
+  stop: jest.fn(() =>
+    Promise.resolve({
+      uri: "file:///cache/rec.m4a",
+      durationMs: 4200,
+    }),
+  ),
+  cancel: jest.fn(() => Promise.resolve()),
   onInterrupted: jest.fn(() => () => undefined),
 };
 const mockRecorder = {
-  requestMicrophone: jest.fn(async () => "granted"),
-  startVoiceCapture: jest.fn(async () => mockCapture),
+  requestMicrophone: jest.fn(() => Promise.resolve("granted")),
+  startVoiceCapture: jest.fn(() => Promise.resolve(mockCapture)),
 };
 jest.mock("./voiceRecorder", () => ({
   VOICE_MIME_TYPE: "audio/mp4",
@@ -59,7 +62,9 @@ jest.mock("expo-file-system", () => ({
 }));
 let mockIds = 0;
 // Each recording takes an id first, then its saved clip one.
-jest.mock("expo-crypto", () => ({ randomUUID: () => `id-${++mockIds}` }));
+jest.mock("expo-crypto", () => ({
+  randomUUID: () => `id-${String(++mockIds)}`,
+}));
 jest.mock("../platform/haptics", () => ({ lightTapHaptic: jest.fn() }));
 
 const mockNetwork = {
@@ -90,27 +95,31 @@ const chatB: ChatInputScope = { workspaceId: "ws-1", sessionId: "b" };
 function client() {
   return {
     voice: {
-      config: jest.fn(async () => ({
-        available: true,
-        models: [],
-        default_model: "openrouter/scribe",
-        cleanup_model: "openrouter/small",
-        max_duration_ms: 600_000,
-        max_audio_bytes: 8_388_608,
-      })),
-      transcribe: jest.fn(async () => ({
-        text: "Fix the login.",
-        segments: [],
-        timing: "approximate",
-      })),
+      config: jest.fn(() =>
+        Promise.resolve({
+          available: true,
+          models: [],
+          default_model: "openrouter/scribe",
+          cleanup_model: "openrouter/small",
+          max_duration_ms: 600_000,
+          max_audio_bytes: 8_388_608,
+        }),
+      ),
+      transcribe: jest.fn(() =>
+        Promise.resolve({
+          text: "Fix the login.",
+          segments: [],
+          timing: "approximate",
+        }),
+      ),
     },
   };
 }
 
 function setup(overrides: Partial<VoiceDictationOptions> = {}) {
   const api = client();
-  const editDraft = jest.fn(async () => undefined);
-  const flushDrafts = jest.fn(async () => undefined);
+  const editDraft = jest.fn(() => Promise.resolve());
+  const flushDrafts = jest.fn(() => Promise.resolve());
   const onOpenSettings = jest.fn();
   const view = renderHook(
     (props: Partial<VoiceDictationOptions>) =>
@@ -135,7 +144,7 @@ function setup(overrides: Partial<VoiceDictationOptions> = {}) {
 }
 
 async function record(view: ReturnType<typeof setup>["view"]) {
-  await act(async () => {
+  await actAsync(() => {
     view.result.current!.start();
   });
   await waitFor(() => {
@@ -165,7 +174,7 @@ it("records, saves the file and puts the text into the draft on screen", async (
     decibels: -20,
     recording: true,
   });
-  await act(async () => {
+  await actAsync(() => {
     jest.advanceTimersByTime(300);
   });
   // The bar reads time and levels from the meter, not the chat's render.
@@ -173,7 +182,7 @@ it("records, saves the file and puts the text into the draft on screen", async (
   expect(meter.elapsedMs).toBe(1500);
   expect(meter.levels.length).toBe(3);
 
-  await act(async () => {
+  await actAsync(() => {
     view.result.current!.finish(false);
   });
   await waitFor(() => {
@@ -201,7 +210,7 @@ it("keeps an offline recording and transcribes it once the connection is back", 
   mockNetwork.online = false;
   const { view, api, received } = setup({ offline: true });
   await record(view);
-  await act(async () => {
+  await actAsync(() => {
     view.result.current!.finish(true);
   });
   await waitFor(() => {

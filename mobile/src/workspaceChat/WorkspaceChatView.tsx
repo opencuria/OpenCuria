@@ -218,7 +218,7 @@ export function WorkspaceChatView({
         }
       >
         <ChatMessages
-          key={`${scopeKey}:${chat.navigation?.revision ?? 0}`}
+          key={`${scopeKey}:${String(chat.navigation?.revision ?? 0)}`}
           loading={
             chat.loading ||
             (chat.workspaceId !== null &&

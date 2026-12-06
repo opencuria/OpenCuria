@@ -24,16 +24,19 @@ import {
   setRecordingMode,
   startRecording,
 } from "../../voice/voiceRecording";
+import { actAsync } from "../../ui/testing.fixtures";
 
 jest.mock("../../voice/voiceRecorder", () => ({
   VOICE_MIME_TYPE: "audio/mp4",
-  requestMicrophone: jest.fn(async () => "granted"),
-  startVoiceCapture: jest.fn(async () => ({
-    sample: () => ({ durationMs: 1200, decibels: -30, recording: true }),
-    stop: async () => ({ uri: "file:///cache/rec.m4a", durationMs: 4200 }),
-    cancel: async () => undefined,
-    onInterrupted: () => () => undefined,
-  })),
+  requestMicrophone: jest.fn(() => Promise.resolve("granted")),
+  startVoiceCapture: jest.fn(() =>
+    Promise.resolve({
+      sample: () => ({ durationMs: 1200, decibels: -30, recording: true }),
+      stop: async () => ({ uri: "file:///cache/rec.m4a", durationMs: 4200 }),
+      cancel: async () => undefined,
+      onInterrupted: () => () => undefined,
+    }),
+  ),
 }));
 jest.mock("../../platform/haptics", () => ({ lightTapHaptic: jest.fn() }));
 jest.mock("expo-crypto", () => ({
@@ -245,7 +248,7 @@ it("releases a media request that finishes after closing", async () => {
   );
   rerender(element("/workspace/late.png"));
   rerender(element(null));
-  await act(async () => {
+  await actAsync(() => {
     resolve({ uri: "file:///late", release });
   });
   expect(release).toHaveBeenCalledTimes(1);
@@ -320,11 +323,11 @@ describe("while a recording runs", () => {
   async function recording() {
     const files = {
       files: {
-        adopt: jest.fn(async () => 3000),
-        adoptVisual: jest.fn(async () => undefined),
-        remove: jest.fn(async () => undefined),
+        adopt: jest.fn(() => Promise.resolve(3000)),
+        adoptVisual: jest.fn(() => Promise.resolve()),
+        remove: jest.fn(() => Promise.resolve()),
       },
-      queue: { add: jest.fn(async () => undefined) },
+      queue: { add: jest.fn(() => Promise.resolve()) },
     };
     await act(async () => {
       await startRecording({
@@ -372,7 +375,7 @@ describe("while a recording runs", () => {
       }),
     );
     // Use: a tap marks the line under it (rows are 19 points, 8 above).
-    await act(async () => {
+    await actAsync(() => {
       fireGestureHandler(getByGestureTestId("file-source-tap"), [
         { state: State.BEGAN, x: 40, y: 50 },
         { state: State.ACTIVE, x: 40, y: 50 },
@@ -384,7 +387,7 @@ describe("while a recording runs", () => {
       setRecordingMode("point");
     });
     await screen.findByTestId("file-source-pointer");
-    await act(async () => {
+    await actAsync(() => {
       fireGestureHandler(getByGestureTestId("file-source-pointer"), [
         { state: State.BEGAN, x: 40, y: 65 },
         { state: State.ACTIVE, x: 40, y: 70 },

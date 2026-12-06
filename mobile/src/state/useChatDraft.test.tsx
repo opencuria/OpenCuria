@@ -3,6 +3,7 @@ import { AppState } from "react-native";
 import type { ChatInputScope } from "@opencuria/chat-core/chatInputCache";
 import type { SavedDraft } from "../offline/offlineStore";
 import { useChatDraft } from "./useChatDraft";
+import { actAsync } from "../ui/testing.fixtures";
 
 function account(saved: SavedDraft[] = []) {
   let release: () => void = () => undefined;
@@ -15,7 +16,7 @@ function account(saved: SavedDraft[] = []) {
       await loaded;
       return saved;
     }),
-    saveDrafts: jest.fn(async (_drafts: SavedDraft[]) => undefined),
+    saveDrafts: jest.fn((_drafts: SavedDraft[]) => Promise.resolve()),
   };
 }
 
@@ -101,7 +102,7 @@ it("shows saved drafts once loaded, unless something was typed", async () => {
   const quiet = account(saved);
   const view = renderDraft(quiet, newChat);
   expect(view.result.current.draft).toBe("");
-  await act(async () => {
+  await actAsync(() => {
     quiet.release();
   });
   expect(view.result.current.draft).toBe("saved idea");
@@ -111,7 +112,7 @@ it("shows saved drafts once loaded, unless something was typed", async () => {
   act(() => {
     typing.result.current.setDraft("typed first");
   });
-  await act(async () => {
+  await actAsync(() => {
     busy.release();
   });
   expect(typing.result.current.draft).toBe("typed first");

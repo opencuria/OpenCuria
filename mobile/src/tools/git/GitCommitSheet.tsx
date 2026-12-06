@@ -132,7 +132,7 @@ export function GitCommitSheet({
               ? "FILES CHANGED"
               : files.length === 1
                 ? "1 FILE CHANGED"
-                : `${files.length} FILES CHANGED`}
+                : `${String(files.length)} FILES CHANGED`}
           </Text>
           {files.length ? (
             <Text style={styles.stats}>

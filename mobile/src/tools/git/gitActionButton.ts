@@ -77,6 +77,6 @@ export function gitActionButton(
   const ahead = branch.ahead ?? 0;
   const behind = branch.behind ?? 0;
   if (!ahead && !behind) return commit;
-  const counts = `${behind ? ` ${behind}↓` : ""}${ahead ? ` ${ahead}↑` : ""}`;
+  const counts = `${behind ? ` ${String(behind)}↓` : ""}${ahead ? ` ${String(ahead)}↑` : ""}`;
   return button("sync", `Sync Changes${counts}`, "arrow.up.arrow.down", true);
 }

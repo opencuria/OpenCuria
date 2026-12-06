@@ -412,7 +412,7 @@ export abstract class ChatSync extends ChatStore {
       throw new Error("Part is outside the active conversation");
     try {
       const part = await this.timeline.requestDetail(sessionId, partId, {
-        context: `${context.workspaceGeneration}:${context.selectionGeneration}`,
+        context: `${String(context.workspaceGeneration)}:${String(context.selectionGeneration)}`,
         isCurrent: () => this.selectionIsCurrent(context, sessionId),
       });
       this.publish();

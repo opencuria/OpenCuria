@@ -54,7 +54,7 @@ export function ChangesGroupRow({
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
-        accessibilityLabel={`${isStaged ? "Staged Changes" : "Changes"}, ${count}`}
+        accessibilityLabel={`${isStaged ? "Staged Changes" : "Changes"}, ${String(count)}`}
         onPress={onToggle}
         style={styles.groupToggle}
         testID={isStaged ? "git-staged-trigger" : "git-changes-trigger"}
@@ -219,7 +219,7 @@ export function RepositoryRow({
         <View
           style={styles.counter}
           accessible
-          accessibilityLabel={`${ahead} ${ahead === 1 ? "commit" : "commits"} to push`}
+          accessibilityLabel={`${String(ahead)} ${ahead === 1 ? "commit" : "commits"} to push`}
           testID="git-ahead"
         >
           <Text style={[styles.counterText, { color: theme.mutedText }]}>
@@ -232,7 +232,7 @@ export function RepositoryRow({
         <View
           style={styles.counter}
           accessible
-          accessibilityLabel={`${behind} ${behind === 1 ? "commit" : "commits"} to pull`}
+          accessibilityLabel={`${String(behind)} ${behind === 1 ? "commit" : "commits"} to pull`}
           testID="git-behind"
         >
           <Text style={[styles.counterText, { color: theme.mutedText }]}>
