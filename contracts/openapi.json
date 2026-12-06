@@ -2716,6 +2716,34 @@
         "title": "GitCommitMessageOut",
         "type": "object"
       },
+      "GitHistoryPage": {
+        "description": "Raw paging query params of the commit history; GitHistoryQuery checks them.",
+        "properties": {
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch"
+          },
+          "history_limit": {
+            "default": 50,
+            "title": "History Limit",
+            "type": "integer"
+          },
+          "history_skip": {
+            "default": 0,
+            "title": "History Skip",
+            "type": "integer"
+          }
+        },
+        "title": "GitHistoryPage",
+        "type": "object"
+      },
       "GitOperationIn": {
         "additionalProperties": false,
         "description": "Typed Git mutation request for POST /git/operation/.\n\n``operation`` is a strict whitelist literal; all other fields are\nexplicit and individually length-capped. Unknown keys are rejected\n(``extra='forbid'``). In particular there is no ``args`` dict and no\n``env`` field. Commit identity (``author_*``) is never accepted from\nthe client; the service injects it from ``request.user``. The webapp\nsends a plain ``message`` (no ``message_b64`` public API).",
@@ -7226,6 +7254,7 @@
         "type": "string"
       },
       "RunnerStorageOut": {
+        "description": "A runner's storage graph: runtimes, image generations and freshness.",
         "properties": {
           "activities": {
             "default": [],
@@ -8707,6 +8736,7 @@
         "type": "object"
       },
       "StorageResourceOut": {
+        "description": "One physical storage resource a runner scan observed.",
         "properties": {
           "aliases": {
             "items": {
@@ -8863,6 +8893,7 @@
         "type": "object"
       },
       "StorageRuntimeOut": {
+        "description": "The latest scan of one runner runtime with its resources.",
         "properties": {
           "collected_at": {
             "anyOf": [
@@ -8965,6 +8996,7 @@
         "type": "object"
       },
       "StorageWorkspaceOut": {
+        "description": "A workspace a storage resource belongs to, as its owner may see it.",
         "properties": {
           "allocated_bytes": {
             "anyOf": [
@@ -12399,6 +12431,7 @@
     },
     "/api/v1/captured-images/": {
       "get": {
+        "description": "List the caller's captured images with their versions.",
         "operationId": "apps_runners_api_images_list_captured_images",
         "parameters": [],
         "responses": {
@@ -12446,6 +12479,7 @@
     },
     "/api/v1/captured-images/{captured_image_id}/": {
       "patch": {
+        "description": "Rename one of the caller's captured images.",
         "operationId": "apps_runners_api_images_rename_captured_image",
         "parameters": [
           {
@@ -12530,6 +12564,7 @@
     },
     "/api/v1/captured-images/{captured_image_id}/workspaces/": {
       "post": {
+        "description": "Create a workspace from the latest version of a captured image.",
         "operationId": "apps_runners_api_images_create_workspace_from_captured_image",
         "parameters": [
           {
@@ -15626,6 +15661,7 @@
     },
     "/api/v1/image-definitions/": {
       "get": {
+        "description": "List the image recipes visible in the active organization.",
         "operationId": "apps_runners_api_image_definitions_list_image_definitions",
         "parameters": [],
         "responses": {
@@ -15671,6 +15707,7 @@
         ]
       },
       "post": {
+        "description": "Create an image recipe in the active organization.",
         "operationId": "apps_runners_api_image_definitions_create_image_definition",
         "parameters": [],
         "requestBody": {
@@ -15744,6 +15781,7 @@
     },
     "/api/v1/image-definitions/{definition_id}/": {
       "patch": {
+        "description": "Change an image recipe of the active organization.",
         "operationId": "apps_runners_api_image_definitions_update_image_definition",
         "parameters": [
           {
@@ -15913,6 +15951,7 @@
     },
     "/api/v1/image-definitions/{definition_id}/duplicate/": {
       "post": {
+        "description": "Copy a visible image recipe into the active organization.",
         "operationId": "apps_runners_api_image_definitions_duplicate_image_definition",
         "parameters": [
           {
@@ -15997,6 +16036,7 @@
     },
     "/api/v1/image-definitions/{definition_id}/runner-builds/": {
       "get": {
+        "description": "List a recipe's builds, one per runner, without their logs.",
         "operationId": "apps_runners_api_image_definitions_list_image_definition_runner_builds",
         "parameters": [
           {
@@ -16063,6 +16103,7 @@
         ]
       },
       "post": {
+        "description": "Assign a runner to a recipe and start its first build.",
         "operationId": "apps_runners_api_image_definitions_create_image_definition_runner_build",
         "parameters": [
           {
@@ -16147,6 +16188,7 @@
     },
     "/api/v1/image-definitions/{definition_id}/runner-builds/{runner_id}/": {
       "patch": {
+        "description": "Rebuild, activate or deactivate a recipe's build on one runner.",
         "operationId": "apps_runners_api_image_definitions_update_image_definition_runner_build",
         "parameters": [
           {
@@ -16241,6 +16283,7 @@
     },
     "/api/v1/image-definitions/{definition_id}/runner-builds/{runner_id}/log/": {
       "get": {
+        "description": "Return the log of a recipe's build on one runner.",
         "operationId": "apps_runners_api_image_definitions_get_image_definition_runner_build_log",
         "parameters": [
           {
@@ -16315,6 +16358,7 @@
     },
     "/api/v1/image-instances/deletions/": {
       "get": {
+        "description": "List the organization's image deletion requests visible to the caller.",
         "operationId": "apps_runners_api_images_list_image_deletions",
         "parameters": [],
         "responses": {
@@ -16528,6 +16572,7 @@
     },
     "/api/v1/image-instances/deletions/{request_id}/cancel/": {
       "post": {
+        "description": "Cancel a deletion request that has not started removing resources.",
         "operationId": "apps_runners_api_images_cancel_image_deletion",
         "parameters": [
           {

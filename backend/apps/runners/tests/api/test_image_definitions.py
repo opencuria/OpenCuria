@@ -209,6 +209,28 @@ def test_update_and_activate_own_recipes_only(as_admin, recipe):
     assert (global_recipe.name, global_recipe.status) == ("Global", "deactivated")
 
 
+def test_activating_a_recipe_deleted_meanwhile_answers_not_found(
+    as_admin, recipe, monkeypatch
+):
+    """The recipe vanished between activation and the re-read: 404, not 500."""
+    from asgiref.sync import sync_to_async
+
+    from apps.runners.services.composition import get_runner_service
+
+    async def delete_instead(definition_id: object) -> None:
+        await sync_to_async(ImageDefinition.objects.filter(pk=definition_id).delete)()
+
+    ImageDefinition.objects.filter(pk=recipe.id).update(status="deactivated")
+    monkeypatch.setattr(
+        get_runner_service().image_lifecycle,
+        "activate_image_definition",
+        delete_instead,
+    )
+    response = as_admin.post(f"{RECIPES}{recipe.id}/activate/")
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Image definition not found"
+
+
 @pytest.mark.parametrize("target_type", ["definition", "assignment"])
 def test_recipe_deletion_uses_the_shared_deletion_api(
     as_admin, as_member, recipe, runner, target_type

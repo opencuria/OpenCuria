@@ -316,7 +316,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the current user's captured images with versions */
+        /**
+         * List the current user's captured images with versions
+         * @description List the caller's captured images with their versions.
+         */
         get: operations["apps_runners_api_images_list_captured_images"];
         put?: never;
         post?: never;
@@ -339,7 +342,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Rename a captured image */
+        /**
+         * Rename a captured image
+         * @description Rename one of the caller's captured images.
+         */
         patch: operations["apps_runners_api_images_rename_captured_image"];
         trace?: never;
     };
@@ -352,7 +358,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create a workspace from the latest version of a captured image */
+        /**
+         * Create a workspace from the latest version of a captured image
+         * @description Create a workspace from the latest version of a captured image.
+         */
         post: operations["apps_runners_api_images_create_workspace_from_captured_image"];
         delete?: never;
         options?: never;
@@ -1034,10 +1043,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List image definitions */
+        /**
+         * List image definitions
+         * @description List the image recipes visible in the active organization.
+         */
         get: operations["apps_runners_api_image_definitions_list_image_definitions"];
         put?: never;
-        /** Create image definition */
+        /**
+         * Create image definition
+         * @description Create an image recipe in the active organization.
+         */
         post: operations["apps_runners_api_image_definitions_create_image_definition"];
         delete?: never;
         options?: never;
@@ -1058,7 +1073,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Update image definition */
+        /**
+         * Update image definition
+         * @description Change an image recipe of the active organization.
+         */
         patch: operations["apps_runners_api_image_definitions_update_image_definition"];
         trace?: never;
     };
@@ -1091,7 +1109,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Duplicate an image definition into this organization */
+        /**
+         * Duplicate an image definition into this organization
+         * @description Copy a visible image recipe into the active organization.
+         */
         post: operations["apps_runners_api_image_definitions_duplicate_image_definition"];
         delete?: never;
         options?: never;
@@ -1106,10 +1127,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List runner builds for image definition */
+        /**
+         * List runner builds for image definition
+         * @description List a recipe's builds, one per runner, without their logs.
+         */
         get: operations["apps_runners_api_image_definitions_list_image_definition_runner_builds"];
         put?: never;
-        /** Assign runner and activate image definition */
+        /**
+         * Assign runner and activate image definition
+         * @description Assign a runner to a recipe and start its first build.
+         */
         post: operations["apps_runners_api_image_definitions_create_image_definition_runner_build"];
         delete?: never;
         options?: never;
@@ -1130,7 +1157,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Update runner build status */
+        /**
+         * Update runner build status
+         * @description Rebuild, activate or deactivate a recipe's build on one runner.
+         */
         patch: operations["apps_runners_api_image_definitions_update_image_definition_runner_build"];
         trace?: never;
     };
@@ -1141,7 +1171,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get runner build log */
+        /**
+         * Get runner build log
+         * @description Return the log of a recipe's build on one runner.
+         */
         get: operations["apps_runners_api_image_definitions_get_image_definition_runner_build_log"];
         put?: never;
         post?: never;
@@ -1158,7 +1191,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Image Deletions */
+        /**
+         * List Image Deletions
+         * @description List the organization's image deletion requests visible to the caller.
+         */
         get: operations["apps_runners_api_images_list_image_deletions"];
         put?: never;
         /**
@@ -1201,7 +1237,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Cancel Image Deletion */
+        /**
+         * Cancel Image Deletion
+         * @description Cancel a deletion request that has not started removing resources.
+         */
         post: operations["apps_runners_api_images_cancel_image_deletion"];
         delete?: never;
         options?: never;
@@ -4242,6 +4281,24 @@ export interface components {
             message: string;
         };
         /**
+         * GitHistoryPage
+         * @description Raw paging query params of the commit history; GitHistoryQuery checks them.
+         */
+        GitHistoryPage: {
+            /** Branch */
+            branch?: string | null;
+            /**
+             * History Limit
+             * @default 50
+             */
+            history_limit?: number;
+            /**
+             * History Skip
+             * @default 0
+             */
+            history_skip?: number;
+        };
+        /**
          * GitOperationIn
          * @description Typed Git mutation request for POST /git/operation/.
          *
@@ -6538,7 +6595,10 @@ export interface components {
          * @enum {string}
          */
         RunnerStatus: "online" | "offline";
-        /** RunnerStorageOut */
+        /**
+         * RunnerStorageOut
+         * @description A runner's storage graph: runtimes, image generations and freshness.
+         */
         RunnerStorageOut: {
             /**
              * Activities
@@ -7116,7 +7176,10 @@ export interface components {
             /** Runner Id */
             runner_id: string;
         };
-        /** StorageResourceOut */
+        /**
+         * StorageResourceOut
+         * @description One physical storage resource a runner scan observed.
+         */
         StorageResourceOut: {
             /** Aliases */
             aliases: string[];
@@ -7150,7 +7213,10 @@ export interface components {
             virtual_bytes: number | null;
             workspace: components["schemas"]["StorageWorkspaceOut"] | null;
         };
-        /** StorageRuntimeOut */
+        /**
+         * StorageRuntimeOut
+         * @description The latest scan of one runner runtime with its resources.
+         */
         StorageRuntimeOut: {
             /** Collected At */
             collected_at: string | null;
@@ -7170,7 +7236,10 @@ export interface components {
             /** Snapshot Id */
             snapshot_id: number | null;
         };
-        /** StorageWorkspaceOut */
+        /**
+         * StorageWorkspaceOut
+         * @description A workspace a storage resource belongs to, as its owner may see it.
+         */
         StorageWorkspaceOut: {
             /** Allocated Bytes */
             allocated_bytes: number | null;

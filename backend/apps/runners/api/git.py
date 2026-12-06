@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Awaitable, Callable, Mapping
 
 from django.http import HttpRequest
-from ninja import Router, Status
+from ninja import Query, Router, Status
 
 from apps.accounts.api_auth import authenticated_user, check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.runners.domain.git_validation import validate_commit_hash
-from apps.runners.schemas.errors import git_error_to_response
+from apps.runners.schemas.errors import RUNNER_CALL_ERRORS, git_error_to_response
 from apps.runners.schemas.git import (
     EditorFileWriteIn,
+    GitHistoryPage,
     GitHistoryQuery,
     GitOperationIn,
     GitRepoQuery,
@@ -22,10 +24,15 @@ from common.api_errors import api_key_permission_denied
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
 
-from .common import get_owned_workspace_async
+from .common import get_owned_workspace_async, validation_error
+
+#: A runner answer relayed intact, or a service error.
+RunnerResult = Mapping[str, object]
+#: A git answer: the runner payload, a service error or the missing scope.
+GitAnswer = Status[RunnerResult] | Status[ErrorOut] | Status[dict[str, str]]
 
 
-def _git_result_to_response(result: dict):
+def _git_result_to_response(result: RunnerResult) -> Status[RunnerResult]:
     """Map a runner git result dict to (status, payload) for Ninja.
 
     All runner payloads pass through intact as plain ``dict`` (the
@@ -37,13 +44,6 @@ def _git_result_to_response(result: dict):
     ``workspace_unreachable`` (guest transport refused or lost) → 503;
     everything else → 400 intact.
     """
-    if not isinstance(result, dict):
-        return Status(
-            502,
-            ErrorOut(
-                detail="Git operation returned no result", code="runner_call_failed"
-            ),
-        )
     if result.get("ok"):
         return Status(200, result)
     code = str(result.get("code") or "")
@@ -56,6 +56,20 @@ def _git_result_to_response(result: dict):
     return Status(400, result)
 
 
+async def _relay(
+    request: HttpRequest,
+    workspace_id: uuid.UUID,
+    call: Callable[[], Awaitable[RunnerResult]],
+) -> GitAnswer:
+    """Relay the runner answer of *call* once the caller owns the workspace."""
+    org_id = get_organization_id(request)
+    try:
+        await get_owned_workspace_async(request, org_id, workspace_id)
+        return _git_result_to_response(await call())
+    except RUNNER_CALL_ERRORS as exc:
+        return git_error_to_response(exc)
+
+
 #: Shared response map for the git endpoints. Runner payloads (success
 #: and domain failures) pass through intact as plain ``dict`` so runner
 #: keys (``snapshot``/``stderr``/``code``/``message``) are never stripped
@@ -63,15 +77,15 @@ def _git_result_to_response(result: dict):
 #: dict *or* a service-shaped ``ErrorOut`` (400/409/504) use a union so
 #: both shapes validate: runner ``ok:false`` payloads stay intact while
 #: service errors (timeout/offline/busy/validation) keep ``detail``/``code``.
-_GIT_RESPONSES: dict = {
-    200: dict,
-    400: dict | ErrorOut,
+_GIT_RESPONSES: dict[int, object] = {
+    200: dict[str, object],
+    400: dict[str, object] | ErrorOut,
     403: ErrorOut,
     404: ErrorOut,
-    409: dict | ErrorOut,
+    409: dict[str, object] | ErrorOut,
     502: ErrorOut,
-    503: dict,
-    504: dict | ErrorOut,
+    503: dict[str, object],
+    504: dict[str, object] | ErrorOut,
 }
 
 
@@ -87,19 +101,16 @@ async def editor_file_content(
     request: HttpRequest,
     workspace_id: uuid.UUID,
     path: str,
-):
+) -> GitAnswer:
     """Read text through owner-scoped workspace access."""
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_READ):
         return api_key_permission_denied(APIKeyPermission.WORKSPACES_READ.value)
-    org_id = get_organization_id(request)
-    try:
-        await get_owned_workspace_async(request, org_id, workspace_id)
-        result = await get_runner_service().file_transfer.editor_file_operation(
-            workspace_id, "read", {"path": path}
-        )
-        return _git_result_to_response(result)
-    except Exception as exc:
-        return git_error_to_response(exc)
+    files = get_runner_service().file_transfer
+    return await _relay(
+        request,
+        workspace_id,
+        lambda: files.editor_file_operation(workspace_id, "read", {"path": path}),
+    )
 
 
 @git_router.put(
@@ -111,19 +122,18 @@ async def save_editor_file_content(
     request: HttpRequest,
     workspace_id: uuid.UUID,
     payload: EditorFileWriteIn,
-):
+) -> GitAnswer:
     """Save complete text through owner-scoped workspace access."""
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_UPDATE):
         return api_key_permission_denied(APIKeyPermission.WORKSPACES_UPDATE.value)
-    org_id = get_organization_id(request)
-    try:
-        await get_owned_workspace_async(request, org_id, workspace_id)
-        result = await get_runner_service().file_transfer.editor_file_operation(
+    files = get_runner_service().file_transfer
+    return await _relay(
+        request,
+        workspace_id,
+        lambda: files.editor_file_operation(
             workspace_id, "write", payload.model_dump()
-        )
-        return _git_result_to_response(result)
-    except Exception as exc:
-        return git_error_to_response(exc)
+        ),
+    )
 
 
 @git_router.get(
@@ -137,23 +147,17 @@ async def git_file_content(
     repo_path: str,
     path: str,
     revision: str = "index",
-):
+) -> GitAnswer:
     """Read an editor diff side with a token for stale-operation protection."""
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_GIT_READ):
         return api_key_permission_denied(APIKeyPermission.WORKSPACES_GIT_READ.value)
-    org_id = get_organization_id(request)
-    try:
-        await get_owned_workspace_async(request, org_id, workspace_id)
-        query = GitRepoQuery(repo_path=repo_path)
-        result = await get_runner_service().git_operations.run_git_operation(
-            workspace_id,
-            "file_content",
-            repo_path=query.repo_path,
-            args={"path": path, "revision": revision},
-        )
-        return _git_result_to_response(result)
-    except Exception as exc:
-        return git_error_to_response(exc)
+    return await _read(
+        request,
+        workspace_id,
+        "file_content",
+        repo_path,
+        {"path": path, "revision": revision},
+    )
 
 
 @git_router.get(
@@ -164,22 +168,16 @@ async def git_file_content(
 async def git_repos(
     request: HttpRequest,
     workspace_id: uuid.UUID,
-):
+) -> GitAnswer:
     """Return the discovered repos (id/name/path/branch/head) for a workspace."""
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_GIT_READ):
         return api_key_permission_denied(APIKeyPermission.WORKSPACES_GIT_READ.value)
-    org_id = get_organization_id(request)
-    service = get_runner_service()
-    try:
-        await get_owned_workspace_async(request, org_id, workspace_id)
-        result = await service.git_operations.run_git_operation(
-            workspace_id,
-            "list_repos",
-            args={},
-        )
-        return _git_result_to_response(result)
-    except Exception as exc:
-        return git_error_to_response(exc)
+    git = get_runner_service().git_operations
+    return await _relay(
+        request,
+        workspace_id,
+        lambda: git.run_git_operation(workspace_id, "list_repos", args={}),
+    )
 
 
 @git_router.get(
@@ -191,27 +189,33 @@ async def git_repo(
     request: HttpRequest,
     workspace_id: uuid.UUID,
     repo_path: str,
-):
+) -> GitAnswer:
     """Return the full status, branches, remotes and recent history of one repo."""
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_GIT_READ):
         return api_key_permission_denied(APIKeyPermission.WORKSPACES_GIT_READ.value)
+    return await _read(request, workspace_id, "repo_snapshot", repo_path, {})
+
+
+async def _read(
+    request: HttpRequest,
+    workspace_id: uuid.UUID,
+    operation: str,
+    repo_path: str,
+    args: dict[str, object],
+) -> GitAnswer:
+    """Run a read of one repository after validating its path."""
     try:
         query = GitRepoQuery(repo_path=repo_path)
-    except Exception as exc:
-        return Status(400, ErrorOut(detail=str(exc), code="validation_error"))
-    org_id = get_organization_id(request)
-    service = get_runner_service()
-    try:
-        await get_owned_workspace_async(request, org_id, workspace_id)
-        result = await service.git_operations.run_git_operation(
-            workspace_id,
-            "repo_snapshot",
-            repo_path=query.repo_path,
-            args={},
-        )
-        return _git_result_to_response(result)
-    except Exception as exc:
-        return git_error_to_response(exc)
+    except ValueError as exc:
+        return validation_error(exc)
+    git = get_runner_service().git_operations
+    return await _relay(
+        request,
+        workspace_id,
+        lambda: git.run_git_operation(
+            workspace_id, operation, repo_path=query.repo_path, args=args
+        ),
+    )
 
 
 @git_router.get(
@@ -223,10 +227,8 @@ async def git_history(
     request: HttpRequest,
     workspace_id: uuid.UUID,
     repo_path: str,
-    history_limit: int = 50,
-    history_skip: int = 0,
-    branch: str | None = None,
-):
+    page: Query[GitHistoryPage],
+) -> GitAnswer:
     """Return paged commits (plus has_more cursors) for one repository.
 
     Query params page the history (1..500 / skip>=0); ``branch``
@@ -237,31 +239,19 @@ async def git_history(
     try:
         query = GitHistoryQuery(
             repo_path=repo_path,
-            history_limit=history_limit,
-            history_skip=history_skip,
-            branch=branch,
+            history_limit=page.history_limit,
+            history_skip=page.history_skip,
+            branch=page.branch,
         )
-    except Exception as exc:
-        return Status(400, ErrorOut(detail=str(exc), code="validation_error"))
-    org_id = get_organization_id(request)
-    service = get_runner_service()
-    try:
-        await get_owned_workspace_async(request, org_id, workspace_id)
-        args: dict = {
-            "history_limit": query.history_limit,
-            "history_skip": query.history_skip,
-        }
-        if query.branch is not None:
-            args["branch"] = query.branch
-        result = await service.git_operations.run_git_operation(
-            workspace_id,
-            "repo_history",
-            repo_path=query.repo_path,
-            args=args,
-        )
-        return _git_result_to_response(result)
-    except Exception as exc:
-        return git_error_to_response(exc)
+    except ValueError as exc:
+        return validation_error(exc)
+    args: dict[str, object] = {
+        "history_limit": query.history_limit,
+        "history_skip": query.history_skip,
+    }
+    if query.branch is not None:
+        args["branch"] = query.branch
+    return await _read(request, workspace_id, "repo_history", query.repo_path, args)
 
 
 @git_router.get(
@@ -274,31 +264,18 @@ async def git_commit_details(
     workspace_id: uuid.UUID,
     commit_hash: str,
     repo_path: str,
-):
+) -> GitAnswer:
     """Return full details (message, authors, file changes) for one commit."""
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_GIT_READ):
         return api_key_permission_denied(APIKeyPermission.WORKSPACES_GIT_READ.value)
     try:
-        query = GitRepoQuery(repo_path=repo_path)
-    except Exception as exc:
-        return Status(400, ErrorOut(detail=str(exc), code="validation_error"))
-    try:
+        GitRepoQuery(repo_path=repo_path)
         commit = validate_commit_hash(commit_hash)
     except ValueError as exc:
-        return Status(400, ErrorOut(detail=str(exc), code="validation_error"))
-    org_id = get_organization_id(request)
-    service = get_runner_service()
-    try:
-        await get_owned_workspace_async(request, org_id, workspace_id)
-        result = await service.git_operations.run_git_operation(
-            workspace_id,
-            "commit_details",
-            repo_path=query.repo_path,
-            args={"commit": commit},
-        )
-        return _git_result_to_response(result)
-    except Exception as exc:
-        return git_error_to_response(exc)
+        return validation_error(exc)
+    return await _read(
+        request, workspace_id, "commit_details", repo_path, {"commit": commit}
+    )
 
 
 @git_router.post(
@@ -310,7 +287,7 @@ async def git_operation(
     request: HttpRequest,
     workspace_id: uuid.UUID,
     payload: GitOperationIn,
-):
+) -> GitAnswer:
     """Run one Git mutation with ``workspaces:git_write`` permission.
 
     Commit identity comes from the authenticated account; the schema
@@ -318,11 +295,12 @@ async def git_operation(
     """
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_GIT_WRITE):
         return api_key_permission_denied(APIKeyPermission.WORKSPACES_GIT_WRITE.value)
-    org_id = get_organization_id(request)
-    service = get_runner_service()
-    try:
-        await get_owned_workspace_async(request, org_id, workspace_id)
-        result = await service.git_operations.run_git_operation(
+    git = get_runner_service().git_operations
+    user = authenticated_user(request)
+    return await _relay(
+        request,
+        workspace_id,
+        lambda: git.run_git_operation(
             workspace_id,
             str(payload.operation),
             repo_path=payload.repo_path,
@@ -331,8 +309,6 @@ async def git_operation(
                 exclude_unset=True,
                 exclude_none=True,
             ),
-            user=authenticated_user(request),
-        )
-        return _git_result_to_response(result)
-    except Exception as exc:
-        return git_error_to_response(exc)
+            user=user,
+        ),
+    )

@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, replace
 
-from common.guest_os import LINUX, WINDOWS, normalize_guest_os
+from common.guest_os import LINUX, WINDOWS, GuestOs, normalize_guest_os
 
 _UBUNTU = re.compile(r"ubuntu:(?P<version>\d{2}\.\d{2})")
 #: Supported Windows 11 recipe values and the edition the runner installs.
@@ -35,7 +35,7 @@ class GuestMinimums:
 
 
 #: Windows 11 system requirements (2 cores, 4 GB RAM, 64 GB storage).
-GUEST_MINIMUMS: dict[str, GuestMinimums] = {
+GUEST_MINIMUMS: dict[GuestOs, GuestMinimums] = {
     LINUX: GuestMinimums(vcpus=1, memory_mb=1, disk_size_gb=1),
     WINDOWS: GuestMinimums(vcpus=2, memory_mb=4096, disk_size_gb=64),
 }
@@ -46,7 +46,7 @@ def normalize_base_distro(value: str | None) -> str:
     return (value or "").strip().lower()
 
 
-def guest_os_for_distro(base_distro: str | None) -> str:
+def guest_os_for_distro(base_distro: str | None) -> GuestOs:
     """Return the guest OS a recipe builds; raise ``ValueError`` if unsupported."""
     distro = normalize_base_distro(base_distro)
     if _UBUNTU.fullmatch(distro):
@@ -56,7 +56,7 @@ def guest_os_for_distro(base_distro: str | None) -> str:
     raise ValueError(f"Unsupported base distro: {base_distro!r}")
 
 
-def distro_guest_os(base_distro: str | None) -> str:
+def distro_guest_os(base_distro: str | None) -> GuestOs:
     """Guest OS of a stored recipe; values that cannot be built count as Linux."""
     return WINDOWS if normalize_base_distro(base_distro) in WINDOWS_EDITIONS else LINUX
 

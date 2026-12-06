@@ -9,7 +9,7 @@ from typing import Literal
 from ninja import Schema
 from pydantic import ConfigDict, Field
 
-from .workspaces import GuestOs
+from common.guest_os import GuestOs
 
 #: How long an image version is kept (``services.image_retention``).
 ImageVersionRetention = Literal["latest", "kept", "expires_when_unused"]

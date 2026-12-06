@@ -84,6 +84,14 @@ class EditorFileWriteIn(Schema):
         return value
 
 
+class GitHistoryPage(Schema):
+    """Raw paging query params of the commit history; GitHistoryQuery checks them."""
+
+    history_limit: int = 50
+    history_skip: int = 0
+    branch: str | None = None
+
+
 class GitHistoryQuery(GitRepoQuery):
     """Query params for GET /git/history (paged per-repo commit history)."""
 

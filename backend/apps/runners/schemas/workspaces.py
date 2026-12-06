@@ -17,10 +17,8 @@ from apps.runners.domain.desktop import (
 )
 from apps.runners.domain.provisioning import validate_repository_urls
 from apps.runners.enums import ProcessKind, ProcessStatus, TaskStatus, TaskType
+from common.guest_os import GuestOs
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
-
-#: Operating system of an image and the workspaces started from it.
-GuestOs = Literal["linux", "windows"]
 
 
 class ImageVersionRefOut(Schema):

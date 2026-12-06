@@ -253,6 +253,20 @@ def test_runner_results_and_service_errors_map_to_statuses(
         }
 
 
+def test_programming_errors_fail_the_request_instead_of_relaying_their_text(
+    workspace, owner, organization, git
+):
+    """Only runner call errors become 4xx/5xx answers; a bug is not relayed."""
+    git.side_effect = KeyError("internal detail")
+
+    with pytest.raises(KeyError, match="internal detail"):
+        _post(
+            api_client(owner, organization, GIT),
+            _url(workspace, "git/operation/"),
+            STAGE,
+        )
+
+
 def test_git_file_content_and_partial_staging_scopes(
     workspace, owner, organization, git
 ):

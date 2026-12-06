@@ -100,6 +100,8 @@ class RunnerUpdateIn(Schema):
 
 
 class StorageWorkspaceOut(Schema):
+    """A workspace a storage resource belongs to, as its owner may see it."""
+
     id: str
     name: str
     owner_id: str
@@ -113,6 +115,8 @@ class StorageWorkspaceOut(Schema):
 
 
 class StorageResourceOut(Schema):
+    """One physical storage resource a runner scan observed."""
+
     physical_id: str
     kind: str
     managed: bool
@@ -151,6 +155,8 @@ class StorageDiagnosticsOut(Schema):
 
 
 class StorageRuntimeOut(Schema):
+    """The latest scan of one runner runtime with its resources."""
+
     fresh: bool
     snapshot_id: int | None
     epoch: str | None
@@ -243,6 +249,8 @@ class StorageCaptureRequestOut(Schema):
 
 
 class RunnerStorageOut(Schema):
+    """A runner's storage graph: runtimes, image generations and freshness."""
+
     runner_id: str
     runner_online: bool
     latest_snapshot_id: int | None

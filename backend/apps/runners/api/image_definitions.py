@@ -33,6 +33,7 @@ from common.exceptions import ConflictError, ServiceError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
 
+from .common import Answer
 from .image_presenters import (
     build_job_to_list_out,
     build_job_to_out,
@@ -42,29 +43,25 @@ from .image_presenters import (
 image_definition_router = Router(tags=["image-definitions"])
 
 
-#: Service errors an image recipe endpoint maps to an HTTP status.
-_IMAGE_RECIPE_ERRORS = (
-    AdminRoleRequiredError,
-    ImageRecipeNotFoundError,
-    ImageRecipeValidationError,
-    ConflictError,
+#: HTTP status of each service error an image recipe endpoint answers.
+_RECIPE_ERROR_STATUS: tuple[tuple[type[ServiceError], int], ...] = (
+    (AdminRoleRequiredError, 403),
+    (ImageRecipeNotFoundError, 404),
+    (ImageRecipeValidationError, 400),
+    (ConflictError, 409),
 )
+#: Service errors an image recipe endpoint maps to an HTTP status.
+_IMAGE_RECIPE_ERRORS = tuple(kind for kind, _status in _RECIPE_ERROR_STATUS)
 
 
 def _image_definitions() -> ImageDefinitionService:
+    """Return the recipe service over the runner image lifecycle."""
     return ImageDefinitionService(get_runner_service().image_lifecycle)
 
 
 def _image_recipe_error(exc: ServiceError) -> Status[ErrorOut]:
     """Map an ``_IMAGE_RECIPE_ERRORS`` exception to its REST error response."""
-    if isinstance(exc, AdminRoleRequiredError):
-        status = 403
-    elif isinstance(exc, ImageRecipeNotFoundError):
-        status = 404
-    elif isinstance(exc, ImageRecipeValidationError):
-        status = 400
-    else:
-        status = 409
+    status = next(code for kind, code in _RECIPE_ERROR_STATUS if isinstance(exc, kind))
     return error_status(status, exc)
 
 
@@ -73,7 +70,8 @@ def _image_recipe_error(exc: ServiceError) -> Status[ErrorOut]:
     response={200: list[ImageDefinitionOut], 403: ErrorOut},
     summary="List image definitions",
 )
-def list_image_definitions(request: HttpRequest):
+def list_image_definitions(request: HttpRequest) -> Answer[list[ImageDefinitionOut]]:
+    """List the image recipes visible in the active organization."""
     if not check_api_key_permission(request, APIKeyPermission.IMAGE_DEFINITIONS_READ):
         return api_key_permission_denied(APIKeyPermission.IMAGE_DEFINITIONS_READ.value)
     definitions = _image_definitions().list_visible(
@@ -87,7 +85,10 @@ def list_image_definitions(request: HttpRequest):
     response={201: ImageDefinitionOut, 400: ErrorOut, 403: ErrorOut, 409: ErrorOut},
     summary="Create image definition",
 )
-def create_image_definition(request: HttpRequest, payload: ImageDefinitionCreateIn):
+def create_image_definition(
+    request: HttpRequest, payload: ImageDefinitionCreateIn
+) -> Answer[ImageDefinitionOut]:
+    """Create an image recipe in the active organization."""
     if not check_api_key_permission(request, APIKeyPermission.IMAGE_DEFINITIONS_WRITE):
         return api_key_permission_denied(APIKeyPermission.IMAGE_DEFINITIONS_WRITE.value)
     try:
@@ -108,7 +109,8 @@ def duplicate_image_definition(
     request: HttpRequest,
     definition_id: uuid.UUID,
     payload: ImageDefinitionDuplicateIn,
-):
+) -> Answer[ImageDefinitionOut]:
+    """Copy a visible image recipe into the active organization."""
     if not check_api_key_permission(request, APIKeyPermission.IMAGE_DEFINITIONS_WRITE):
         return api_key_permission_denied(APIKeyPermission.IMAGE_DEFINITIONS_WRITE.value)
     try:
@@ -136,7 +138,8 @@ def duplicate_image_definition(
 )
 def update_image_definition(
     request: HttpRequest, definition_id: uuid.UUID, payload: ImageDefinitionUpdateIn
-):
+) -> Answer[ImageDefinitionOut]:
+    """Change an image recipe of the active organization."""
     if not check_api_key_permission(request, APIKeyPermission.IMAGE_DEFINITIONS_WRITE):
         return api_key_permission_denied(APIKeyPermission.IMAGE_DEFINITIONS_WRITE.value)
     try:
@@ -156,7 +159,9 @@ def update_image_definition(
     response={200: ImageDefinitionOut, 404: ErrorOut, 403: ErrorOut, 409: ErrorOut},
     summary="Activate image definition",
 )
-async def activate_image_definition(request: HttpRequest, definition_id: uuid.UUID):
+async def activate_image_definition(
+    request: HttpRequest, definition_id: uuid.UUID
+) -> Answer[ImageDefinitionOut]:
     """Re-activate a deactivated definition."""
     if not check_api_key_permission(request, APIKeyPermission.IMAGE_DEFINITIONS_WRITE):
         return api_key_permission_denied(APIKeyPermission.IMAGE_DEFINITIONS_WRITE.value)
@@ -174,7 +179,10 @@ async def activate_image_definition(request: HttpRequest, definition_id: uuid.UU
     response={200: list[ImageBuildJobListOut], 403: ErrorOut, 404: ErrorOut},
     summary="List runner builds for image definition",
 )
-def list_image_definition_runner_builds(request: HttpRequest, definition_id: uuid.UUID):
+def list_image_definition_runner_builds(
+    request: HttpRequest, definition_id: uuid.UUID
+) -> Answer[list[ImageBuildJobListOut]]:
+    """List a recipe's builds, one per runner, without their logs."""
     if not check_api_key_permission(request, APIKeyPermission.IMAGE_DEFINITIONS_READ):
         return api_key_permission_denied(APIKeyPermission.IMAGE_DEFINITIONS_READ.value)
     try:
@@ -193,7 +201,8 @@ def list_image_definition_runner_builds(request: HttpRequest, definition_id: uui
 )
 async def create_image_definition_runner_build(
     request: HttpRequest, definition_id: uuid.UUID, payload: ImageBuildJobCreateIn
-):
+) -> Answer[ImageBuildJobOut]:
+    """Assign a runner to a recipe and start its first build."""
     if not check_api_key_permission(
         request, APIKeyPermission.IMAGE_DEFINITIONS_MANAGE_RUNNERS
     ):
@@ -223,7 +232,8 @@ async def update_image_definition_runner_build(
     definition_id: uuid.UUID,
     runner_id: uuid.UUID,
     payload: ImageBuildJobUpdateIn,
-):
+) -> Answer[ImageBuildJobOut]:
+    """Rebuild, activate or deactivate a recipe's build on one runner."""
     if not check_api_key_permission(
         request, APIKeyPermission.IMAGE_DEFINITIONS_MANAGE_RUNNERS
     ):
@@ -250,7 +260,8 @@ async def update_image_definition_runner_build(
 )
 def get_image_definition_runner_build_log(
     request: HttpRequest, definition_id: uuid.UUID, runner_id: uuid.UUID
-):
+) -> Answer[RunnerBuildLogOut]:
+    """Return the log of a recipe's build on one runner."""
     if not check_api_key_permission(request, APIKeyPermission.IMAGE_DEFINITIONS_READ):
         return api_key_permission_denied(APIKeyPermission.IMAGE_DEFINITIONS_READ.value)
     try:

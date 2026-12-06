@@ -160,13 +160,21 @@ class ImageDefinitionService:
 
     async def activate(
         self, user: User, organization_id: uuid.UUID, definition_id: uuid.UUID
-    ) -> ImageDefinition | None:
-        """Make a deactivated recipe selectable again and return its state."""
+    ) -> ImageDefinition:
+        """Make a deactivated recipe selectable again and return its state.
+
+        A recipe deleted meanwhile is reported as not found.
+        """
         definition = await sync_to_async(self._owned_definition_for_admin)(
             user, organization_id, definition_id
         )
         await self._builds.activate_image_definition(definition.id)
-        return await sync_to_async(ImageDefinitionRepository.get_by_id)(definition.id)
+        activated = await sync_to_async(ImageDefinitionRepository.get_by_id)(
+            definition.id
+        )
+        if activated is None:
+            raise ImageRecipeNotFoundError("Image definition")
+        return activated
 
     # -- Runner builds ---------------------------------------------------
 
