@@ -11,6 +11,7 @@ from django.db.models.signals import pre_delete
 
 from apps.accounts.models import APIKeyPermission
 from apps.harness.api import common as harness_api
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.repositories.interactions import QuestionRequestRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
@@ -27,7 +28,9 @@ RUN = [APIKeyPermission.HARNESS_RUN.value]
 READ = [APIKeyPermission.HARNESS_READ.value]
 
 
-def _seed_two_turns(service, setup) -> object:
+def _seed_two_turns(
+    service, setup
+) -> tuple[HarnessSession, HarnessMessage, HarnessMessage]:
     """Create one session with two persisted user/assistant turns (sync)."""
     session = service.create_session(
         workspace_id=setup["owned"].id,
@@ -46,12 +49,10 @@ def _seed_two_turns(service, setup) -> object:
     HarnessMessageRepository.create(
         session_id=session.id, role="assistant", content="answer two"
     )
-    session.first_user = first_user
-    session.second_user = second_user
-    return session
+    return session, first_user, second_user
 
 
-def _seed_one_turn(service, setup) -> object:
+def _seed_one_turn(service, setup) -> tuple[HarnessSession, HarnessMessage]:
     """Create one session with a single persisted user turn (sync)."""
     session = service.create_session(
         workspace_id=setup["owned"].id,
@@ -61,8 +62,7 @@ def _seed_one_turn(service, setup) -> object:
     user_msg = HarnessMessageRepository.create(
         session_id=session.id, role="user", content="first"
     )
-    session.only_user = user_msg
-    return session
+    return session, user_msg
 
 
 # -- fork ------------------------------------------------------------------
@@ -70,11 +70,11 @@ def _seed_one_turn(service, setup) -> object:
 
 def test_fork_user_message_is_400(api_setup, fake_harness_service):
     """REST forks reject user-message cutoffs."""
-    session = _seed_one_turn(fake_harness_service, api_setup)
+    session, only_user = _seed_one_turn(fake_harness_service, api_setup)
     client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
     response = client.post(
         f"/api/v1/harness/sessions/{session.id}/fork",
-        data=json.dumps({"message_id": str(session.only_user.id)}),
+        data=json.dumps({"message_id": str(only_user.id)}),
         content_type="application/json",
     )
     assert response.status_code == 400
@@ -83,7 +83,7 @@ def test_fork_user_message_is_400(api_setup, fake_harness_service):
 
 def test_fork_full_copy_without_message_id(api_setup, fake_harness_service):
     """Omitting message_id copies the full history."""
-    session = _seed_two_turns(fake_harness_service, api_setup)
+    session, _, _ = _seed_two_turns(fake_harness_service, api_setup)
     client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
     response = client.post(
         f"/api/v1/harness/sessions/{session.id}/fork",
@@ -103,7 +103,7 @@ def test_fork_full_copy_without_message_id(api_setup, fake_harness_service):
 
 def test_fork_child_session_is_400(api_setup, fake_harness_service):
     """Forking a subagent child session is a validation error."""
-    parent = _seed_one_turn(fake_harness_service, api_setup)
+    parent, _ = _seed_one_turn(fake_harness_service, api_setup)
     child = fake_harness_service.create_session(
         workspace_id=api_setup["owned"].id,
         organization_id=api_setup["org"].id,
@@ -122,8 +122,8 @@ def test_fork_child_session_is_400(api_setup, fake_harness_service):
 
 def test_fork_unknown_message_id_is_400(api_setup, fake_harness_service):
     """A cutoff message from another session is a validation error."""
-    session = _seed_one_turn(fake_harness_service, api_setup)
-    other = _seed_one_turn(fake_harness_service, api_setup)
+    session, _ = _seed_one_turn(fake_harness_service, api_setup)
+    other, _ = _seed_one_turn(fake_harness_service, api_setup)
     orphan = HarnessMessageRepository.create(
         session_id=other.id, role="user", content="elsewhere"
     )
@@ -154,7 +154,7 @@ def test_fork_foreign_workspace_is_404(api_setup, fake_harness_service):
 
 def test_fork_needs_run_permission(api_setup, fake_harness_service):
     """A read-only key cannot fork (403)."""
-    session = _seed_one_turn(fake_harness_service, api_setup)
+    session, _ = _seed_one_turn(fake_harness_service, api_setup)
     client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=READ)
     response = client.post(
         f"/api/v1/harness/sessions/{session.id}/fork",
@@ -170,10 +170,10 @@ def test_fork_needs_run_permission(api_setup, fake_harness_service):
 
 def test_edit_returns_202_and_reruns(api_setup, fake_harness_service):
     """POST edit truncates the suffix and returns the busy session (202)."""
-    session = _seed_two_turns(fake_harness_service, api_setup)
+    session, first_user, _ = _seed_two_turns(fake_harness_service, api_setup)
     client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
     response = client.post(
-        f"/api/v1/harness/sessions/{session.id}/messages/{session.first_user.id}/edit",
+        f"/api/v1/harness/sessions/{session.id}/messages/{first_user.id}/edit",
         data=json.dumps({"prompt": "first edited"}),
         content_type="application/json",
     )
@@ -196,7 +196,7 @@ def test_edit_admission_failure_preserves_existing_state(
 ):
     """Later admission failures preserve messages, parts, children and gates too."""
     service = fake_harness_service
-    session = _seed_two_turns(service, api_setup)
+    session, _, _ = _seed_two_turns(service, api_setup)
     child = service.create_session(
         workspace_id=session.workspace_id,
         organization_id=session.organization_id,
@@ -345,7 +345,7 @@ def test_edit_while_busy_is_409(api_setup, monkeypatch):
 
 def test_edit_assistant_message_is_400(api_setup, fake_harness_service):
     """Assistant message ids cannot be edited (400)."""
-    session = _seed_two_turns(fake_harness_service, api_setup)
+    session, _, _ = _seed_two_turns(fake_harness_service, api_setup)
     assistant = next(
         m
         for m in HarnessMessageRepository.list_for_session(session.id)
@@ -362,10 +362,10 @@ def test_edit_assistant_message_is_400(api_setup, fake_harness_service):
 
 def test_edit_empty_prompt_is_400(api_setup, fake_harness_service):
     """Blank edit prompts are a validation error (nothing truncated)."""
-    session = _seed_one_turn(fake_harness_service, api_setup)
+    session, only_user = _seed_one_turn(fake_harness_service, api_setup)
     client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
     response = client.post(
-        f"/api/v1/harness/sessions/{session.id}/messages/{session.only_user.id}/edit",
+        f"/api/v1/harness/sessions/{session.id}/messages/{only_user.id}/edit",
         data=json.dumps({"prompt": "   "}),
         content_type="application/json",
     )
@@ -375,7 +375,7 @@ def test_edit_empty_prompt_is_400(api_setup, fake_harness_service):
 
 def test_edit_unknown_message_is_404(api_setup, fake_harness_service):
     """A message id outside the session reads as not found."""
-    session = _seed_one_turn(fake_harness_service, api_setup)
+    session, _ = _seed_one_turn(fake_harness_service, api_setup)
     client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
     response = client.post(
         f"/api/v1/harness/sessions/{session.id}/messages/{uuid.uuid4()}/edit",
@@ -387,7 +387,7 @@ def test_edit_unknown_message_is_404(api_setup, fake_harness_service):
 
 def test_edit_child_session_is_400(api_setup, fake_harness_service):
     """Users cannot edit messages inside a subagent child session."""
-    parent = _seed_one_turn(fake_harness_service, api_setup)
+    parent, _ = _seed_one_turn(fake_harness_service, api_setup)
     child = fake_harness_service.create_session(
         workspace_id=api_setup["owned"].id,
         organization_id=api_setup["org"].id,
@@ -428,10 +428,10 @@ def test_edit_foreign_workspace_is_404(api_setup, fake_harness_service):
 
 def test_edit_needs_run_permission(api_setup, fake_harness_service):
     """A read-only key cannot edit messages (403)."""
-    session = _seed_one_turn(fake_harness_service, api_setup)
+    session, only_user = _seed_one_turn(fake_harness_service, api_setup)
     client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=READ)
     response = client.post(
-        f"/api/v1/harness/sessions/{session.id}/messages/{session.only_user.id}/edit",
+        f"/api/v1/harness/sessions/{session.id}/messages/{only_user.id}/edit",
         data=json.dumps({"prompt": "edited"}),
         content_type="application/json",
     )
