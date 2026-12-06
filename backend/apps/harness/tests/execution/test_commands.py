@@ -10,17 +10,28 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from asgiref.sync import sync_to_async
 from django.db import IntegrityError, transaction
+from typing_extensions import override
 
+from apps.harness.contracts.commands import CommandResult
 from apps.harness.execution import service as application
 from apps.harness.execution.commands import (
     HarnessCommandClient,
     HarnessCommandDispatcher,
     RemoteHarnessService,
 )
+from apps.harness.execution.worker import SupervisedJobs, WorkerSettings
 from apps.harness.models.commands import HarnessCommand
 from apps.harness.repositories.commands import HarnessCommandRepository as Commands
 from apps.harness.services import HarnessService
-from apps.harness.tests.execution.commands_support import HeldProvider, worker_for
+from apps.harness.tests.execution.commands_support import (
+    HeldProvider,
+    claim,
+    failure_code,
+    job_double,
+    scheduler_double,
+    service_double,
+    worker_for,
+)
 from apps.harness.tests.helpers import create_session, poll_until
 from common.exceptions import NotFoundError
 
@@ -31,11 +42,11 @@ def test_command_identity_ownership_and_encryption_are_persistent():
     assert "sensitive prompt" not in row.payload_encrypted
     assert Commands.decode_payload(row)["prompt"] == "sensitive prompt"
     first_owner, other_owner = uuid.uuid4(), uuid.uuid4()
-    claimed = Commands.claim(first_owner)
+    claimed = claim(first_owner)
     assert claimed.id == row.id
     assert claimed.state == HarnessCommand.State.CLAIMED
     assert Commands.claim(other_owner) is None
-    assert not Commands.complete(row.id, other_owner, {"ok": True})
+    assert not Commands.complete(row.id, other_owner, {"ok": True, "value": None})
     assert Commands.complete(
         row.id, first_owner, {"ok": True, "value": "private result"}
     )
@@ -43,7 +54,11 @@ def test_command_identity_ownership_and_encryption_are_persistent():
     assert result.payload_encrypted == ""
     assert "private result" not in result.result_encrypted
     assert Commands.decode_result(result) == {"ok": True, "value": "private result"}
-    assert not Commands.complete(row.id, first_owner, {"ok": False})
+    late: CommandResult = {
+        "ok": False,
+        "error": {"type": "ConflictError", "code": "late", "message": "late"},
+    }
+    assert not Commands.complete(row.id, first_owner, late)
     with transaction.atomic(), pytest.raises(IntegrityError):
         HarnessCommand.objects.create(
             kind="start", state="claimed", payload_encrypted=""
@@ -58,11 +73,8 @@ def test_crashed_claims_are_settled_without_replaying_effects():
     queued = Commands.enqueue("abort", {"session_id": str(uuid.uuid4())})
     assert Commands.interrupt_claimed() == 1
     assert Commands.interrupt_claimed() == 0
-    assert (
-        Commands.decode_result(Commands.get(claimed.id))["error"]["code"]
-        == "execution_interrupted"
-    )
-    assert Commands.claim(uuid.uuid4()).id == queued.id
+    assert failure_code(Commands.get(claimed.id)) == "execution_interrupted"
+    assert claim(uuid.uuid4()).id == queued.id
 
 
 @pytest.mark.django_db(transaction=True)
@@ -115,7 +127,7 @@ async def test_worker_handles_control_while_admission_waits_and_shutdown_settles
         await gate.wait()
         return SimpleNamespace(id=uuid.uuid4())
 
-    service = SimpleNamespace(
+    service = service_double(
         conversations=SimpleNamespace(
             get_session=Mock(return_value=SimpleNamespace(id=session_id))
         ),
@@ -137,10 +149,7 @@ async def test_worker_handles_control_while_admission_waits_and_shutdown_settles
         await asyncio.wait_for(worker.stop(), 3)
         completed = await sync_to_async(Commands.get)(start.id)
         assert completed.state == HarnessCommand.State.COMPLETED
-        assert (
-            Commands.decode_result(completed)["error"]["code"]
-            == "execution_interrupted"
-        )
+        assert failure_code(completed) == "execution_interrupted"
     finally:
         gate.set()
         await worker.stop()
@@ -148,15 +157,14 @@ async def test_worker_handles_control_while_admission_waits_and_shutdown_settles
 
 async def test_dispatcher_allowlist_and_session_gate_identity():
     session_id, foreign = uuid.uuid4(), uuid.uuid4()
-    service = SimpleNamespace(
+    resolve_permission = AsyncMock(
+        side_effect=NotFoundError("PermissionRequest", str(foreign))
+    )
+    service = service_double(
         conversations=SimpleNamespace(
             get_session=Mock(return_value=SimpleNamespace(id=session_id))
         ),
-        interactions=SimpleNamespace(
-            resolve_permission=AsyncMock(
-                side_effect=NotFoundError("PermissionRequest", str(foreign))
-            )
-        ),
+        interactions=SimpleNamespace(resolve_permission=resolve_permission),
     )
     dispatcher = HarnessCommandDispatcher(service)
     with pytest.raises(ValueError, match="Unknown"):
@@ -170,32 +178,40 @@ async def test_dispatcher_allowlist_and_session_gate_identity():
                 "response": "once",
             },
         )
-    assert (
-        service.interactions.resolve_permission.await_args.kwargs["request_id"]
-        == foreign
-    )
+    assert resolve_permission.await_args is not None
+    assert resolve_permission.await_args.kwargs["request_id"] == foreign
 
 
 async def test_worker_cannot_recover_while_another_execution_owner_lives(
     execution_guards,
 ):
     execution_guards().acquire()
-    worker = worker_for(SimpleNamespace(), execution_guards)
+    scheduler, recovery, start_transport = scheduler_double(), job_double(), AsyncMock()
+    worker = worker_for(
+        service_double(),
+        execution_guards,
+        jobs=SupervisedJobs(
+            scheduler=scheduler, notifications=job_double(), recovery=recovery
+        ),
+        settings=WorkerSettings(
+            start_transport=start_transport, stop_transport=AsyncMock()
+        ),
+    )
     with pytest.raises(RuntimeError, match="one execution worker"):
         await worker.start()
-    worker.recovery.start.assert_not_awaited()
-    worker.scheduler.start.assert_not_awaited()
-    worker.start_transport.assert_not_awaited()
+    recovery.start.assert_not_awaited()
+    scheduler.start.assert_not_awaited()
+    start_transport.assert_not_awaited()
 
 
 @pytest.mark.django_db(transaction=True)
 async def test_preentry_command_cancellation_is_completed_by_supervisor(
     execution_guards,
 ):
-    service = SimpleNamespace(run_registry=SimpleNamespace(records={}))
+    service = service_double(run_registry=SimpleNamespace(records={}))
     worker = worker_for(service, execution_guards)
     queued = await sync_to_async(Commands.enqueue)("start", {"prompt": "hello"})
-    claimed = await sync_to_async(Commands.claim)(worker.owner_id)
+    claimed = await sync_to_async(claim)(worker.owner_id)
     entered = False
 
     async def never_entered():
@@ -208,7 +224,7 @@ async def test_preentry_command_cancellation_is_completed_by_supervisor(
     result = await sync_to_async(Commands.get)(queued.id)
     assert not entered
     assert result.state == HarnessCommand.State.COMPLETED
-    assert Commands.decode_result(result)["error"]["code"] == "execution_interrupted"
+    assert failure_code(result) == "execution_interrupted"
 
 
 @pytest.mark.django_db(transaction=True)
@@ -221,21 +237,25 @@ async def test_result_storage_failure_retries_reply_without_repeating_effect(
 
     class Storage(Commands):
         @staticmethod
-        def complete(*args):
+        @override
+        def complete(
+            command_id: uuid.UUID, owner_id: uuid.UUID, result: CommandResult
+        ) -> bool:
             nonlocal calls
             calls += 1
             if calls == 1:
                 raise OperationalError("temporary storage outage")
-            return Commands.complete(*args)
+            return Commands.complete(command_id, owner_id, result)
 
-    service = SimpleNamespace(run_registry=SimpleNamespace(records={}))
+    service = service_double(run_registry=SimpleNamespace(records={}))
     worker = worker_for(service, execution_guards)
     worker.repository = Storage
-    worker.dispatcher.execute = AsyncMock(return_value="already performed")
+    execute = AsyncMock(return_value="already performed")
+    worker.dispatcher.execute = execute
     queued = await sync_to_async(Commands.enqueue)("start", {"prompt": "hello"})
-    claimed = await sync_to_async(Commands.claim)(worker.owner_id)
+    claimed = await sync_to_async(claim)(worker.owner_id)
     await worker._execute(claimed)
-    worker.dispatcher.execute.assert_awaited_once()
+    execute.assert_awaited_once()
     result = await sync_to_async(Commands.get)(queued.id)
     assert Commands.decode_result(result) == {"ok": True, "value": "already performed"}
     assert calls == 2

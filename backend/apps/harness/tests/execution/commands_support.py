@@ -1,17 +1,24 @@
-"""Workers and providers shared by the durable command tests."""
+"""Workers, service doubles and command readers shared by the durable command tests."""
 
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
+import uuid
+from collections.abc import Awaitable, Callable, Collection
+from unittest.mock import AsyncMock, NonCallableMock
 
 from apps.harness.execution.worker import (
+    BackgroundWorker,
+    ExecutionScheduler,
     ExecutionWorker,
     SupervisedJobs,
     WorkerSettings,
 )
+from apps.harness.models.commands import HarnessCommand
+from apps.harness.repositories.commands import HarnessCommandRepository as Commands
+from apps.harness.services import HarnessService
 from apps.harness.tests.fakes import FakeProvider
+from common.process_ownership import ExecutionProcessGuard
 
 
 class HeldProvider(FakeProvider):
@@ -27,25 +34,69 @@ class HeldProvider(FakeProvider):
             yield delta
 
 
-def worker_for(service, execution_guards):
-    if isinstance(service, SimpleNamespace):
-        service.shutdown_runs = AsyncMock()
-        service.request_stop = AsyncMock()
+def service_double(**attributes: object) -> HarnessService:
+    """A harness service exposing only *attributes* plus the worker's stop hooks.
 
-    async def scheduler_start(*, before_dispatch):
+    Like a namespace, every other attribute is missing (AttributeError).
+    """
+    attributes.setdefault("shutdown_runs", AsyncMock())
+    attributes.setdefault("request_stop", AsyncMock())
+    double = NonCallableMock(spec_set=list(attributes))
+    double.configure_mock(**attributes)
+    return double
+
+
+def job_double() -> AsyncMock:
+    """A supervised background job recording its start and stop awaits."""
+    return AsyncMock(spec_set=BackgroundWorker)
+
+
+def scheduler_double() -> AsyncMock:
+    """A scheduler that runs the recovery hook before it would dispatch."""
+
+    async def start(*, before_dispatch: Callable[[], Awaitable[None]]) -> None:
         await before_dispatch()
 
+    scheduler = AsyncMock(spec_set=ExecutionScheduler)
+    scheduler.start.side_effect = start
+    return scheduler
+
+
+def worker_for(
+    service: HarnessService,
+    execution_guards: Callable[[], ExecutionProcessGuard],
+    *,
+    jobs: SupervisedJobs | None = None,
+    settings: WorkerSettings | None = None,
+) -> ExecutionWorker:
+    """An execution worker with idle background jobs and no runner transport."""
     return ExecutionWorker(
         service,
-        SupervisedJobs(
-            scheduler=SimpleNamespace(
-                start=AsyncMock(side_effect=scheduler_start), stop=AsyncMock()
-            ),
-            notifications=SimpleNamespace(start=AsyncMock(), stop=AsyncMock()),
-            recovery=SimpleNamespace(start=AsyncMock(), stop=AsyncMock()),
+        jobs
+        or SupervisedJobs(
+            scheduler=scheduler_double(),
+            notifications=job_double(),
+            recovery=job_double(),
         ),
         guard=execution_guards(),
-        settings=WorkerSettings(
+        settings=settings
+        or WorkerSettings(
             start_transport=AsyncMock(), stop_transport=AsyncMock(), interval=0.001
         ),
     )
+
+
+def claim(
+    owner_id: uuid.UUID, *, allowed_kinds: Collection[str] | None = None
+) -> HarnessCommand:
+    """Claim the next command, which the test expects to exist."""
+    row = Commands.claim(owner_id, allowed_kinds=allowed_kinds)
+    assert row is not None
+    return row
+
+
+def failure_code(command: HarnessCommand) -> str:
+    """Return the error code of a command that completed with a failure."""
+    result = Commands.decode_result(command)
+    assert result["ok"] is False
+    return result["error"]["code"]

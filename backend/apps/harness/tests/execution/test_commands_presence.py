@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import timedelta
-from types import SimpleNamespace
 
 import pytest
 from asgiref.sync import sync_to_async
 from django.utils import timezone
+from typing_extensions import override
 
 from apps.harness.execution.commands import HarnessCommandClient
+from apps.harness.json_types import JsonObject
 from apps.harness.models.commands import (
     EXECUTION_HEARTBEAT_TTL_SECONDS,
     HarnessCommand,
@@ -21,7 +22,11 @@ from apps.harness.repositories.commands import (
     ExecutionHeartbeatRepository as Heartbeats,
 )
 from apps.harness.repositories.commands import HarnessCommandRepository as Commands
-from apps.harness.tests.execution.commands_support import worker_for
+from apps.harness.tests.execution.commands_support import (
+    claim,
+    service_double,
+    worker_for,
+)
 from apps.harness.tests.helpers import poll_until
 from common.exceptions import ServiceUnavailableError
 
@@ -64,7 +69,7 @@ def test_presence_is_fresh_per_owner_until_it_expires_or_is_removed():
 def test_only_unclaimed_requests_can_be_withdrawn():
     claimed = Commands.enqueue("abort_computeruse", {"workspace_id": "a"})
     owner = uuid.uuid4()
-    assert Commands.claim(owner).id == claimed.id
+    assert claim(owner).id == claimed.id
     queued = Commands.enqueue("abort_computeruse", {"workspace_id": "b"})
     assert not Commands.withdraw(claimed.id)
     assert Commands.get(claimed.id).state == HarnessCommand.State.CLAIMED
@@ -134,12 +139,16 @@ async def test_reply_published_just_before_owner_stopped_is_returned():
 
     class Storage(Commands):
         @staticmethod
-        def enqueue(*args):
-            Commands.enqueue(*args)
-            return Commands.claim(owner)
+        @override
+        def enqueue(
+            kind: str, payload: JsonObject, session_id: uuid.UUID | None = None
+        ) -> HarnessCommand:
+            Commands.enqueue(kind, payload, session_id)
+            return claim(owner)
 
         @staticmethod
-        def get(command_id):
+        @override
+        def get(command_id: uuid.UUID) -> HarnessCommand:
             nonlocal reads
             reads += 1
             row = Commands.get(command_id)
@@ -161,7 +170,7 @@ async def test_worker_renews_presence_until_its_commands_are_settled(execution_g
     crashed = uuid.uuid4()
     await sync_to_async(Heartbeats.beat)(crashed)
     await sync_to_async(_expire)(crashed)
-    worker = worker_for(SimpleNamespace(), execution_guards)
+    worker = worker_for(service_double(), execution_guards)
     worker.heartbeat_interval = 0.01
     try:
         await worker.start()
