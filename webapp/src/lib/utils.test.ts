@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { reactive } from 'vue'
-import { definedProps } from './utils'
+import { definedProps, errorMessage } from './utils'
 
 describe('definedProps', () => {
   it('drops undefined values and keeps every other value', () => {
@@ -17,5 +17,13 @@ describe('definedProps', () => {
     const defined = definedProps(props)
     expect(defined).toEqual({ side: 'left' })
     expect(Object.keys(defined)).toEqual(['side'])
+  })
+})
+
+describe('errorMessage', () => {
+  it('reads the message of an Error and falls back for other values', () => {
+    expect(errorMessage(new Error('boom'))).toBe('boom')
+    expect(errorMessage('boom')).toBe('Unknown error')
+    expect(errorMessage(undefined, 'Failed')).toBe('Failed')
   })
 })

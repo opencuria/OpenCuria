@@ -13,86 +13,116 @@ import {
 } from '@opencuria/chat-core/harnessSubtaskActivity'
 import { getHarnessPart, listHarnessParts, listHarnessTodos } from '@/services/harness.api'
 import { pruneQuestionInputCaches } from '@/lib/questionInputCache'
+import { filterRecord, omitKeys } from '@/lib/records'
+import { errorMessage } from '@/lib/utils'
+import type { HarnessTimeline } from '@opencuria/client/types/harness'
 import { useAuthStore } from '../auth'
 import { useNotificationStore } from '../notifications'
 import type { HarnessActions, HarnessState } from './state'
 
-export function createTranscripts(state: HarnessState, harness: HarnessActions) {
-  const {
-    sessions,
-    messagesBySession,
-    todosBySession,
-    pendingPermissions,
-    pendingQuestions,
-    queuedSteers,
-    scheduledMessages,
-    pendingPrompts,
-    activeSessionId,
-    viewingSessionId,
-    dismissedNoticeIds,
-    todoFetches,
-    detailErrors,
-    todoGenerations,
-    readFlights,
-    steerRevisions,
-    scheduledRevisions,
-    counters,
-  } = state
+type Timeline = ChatTimelineController<HarnessTimeline>
+
+/** Keep Vue row references reactive while the shared controller replaces snapshots. */
+function publishTranscript(
+  state: HarnessState,
+  sessionId: string,
+  messages: HarnessMessage[],
+): void {
+  const { messagesBySession } = state
+  const current = new Map(
+    (messagesBySession.value[sessionId] ?? []).map((message) => [message.id, message]),
+  )
+  messagesBySession.value[sessionId] = messages.map((message) => {
+    const existing = current.get(message.id)
+    if (!existing || existing === message) return message
+    const parts = new Map(existing.parts.map((part) => [part.id, part]))
+    const publishedParts = message.parts.map((part) => {
+      const previous = parts.get(part.id)
+      return previous ? Object.assign(previous, part) : part
+    })
+    return Object.assign(existing, message, { parts: publishedParts })
+  })
+}
+
+/** Selected, viewed, gated and todo-loading sessions; the timeline owns the policy. */
+function retainedSessionIds(state: HarnessState): (string | null)[] {
+  return [
+    state.activeSessionId.value,
+    state.viewingSessionId.value,
+    ...Object.values(state.pendingPermissions.value).map((request) => request.session_id),
+    ...Object.values(state.pendingQuestions.value).map((request) => request.session_id),
+    ...state.todoFetches.keys(),
+  ]
+}
+
+/** Drop everything cached for one session besides its timeline entry. */
+function dropSessionCaches(state: HarnessState, sessionId: string): void {
+  const { messagesBySession, todoGenerations, steerRevisions, scheduledRevisions } = state
+  todoGenerations.set(sessionId, (todoGenerations.get(sessionId) ?? 0) + 1)
+  state.todoFetches.delete(sessionId)
+  state.detailErrors.value = filterRecord(
+    state.detailErrors.value,
+    (_error, key) => !key.startsWith(`${sessionId}:`),
+  )
+  const messageIds = (messagesBySession.value[sessionId] ?? []).map((message) => message.id)
+  state.dismissedNoticeIds.value = omitKeys(state.dismissedNoticeIds.value, ...messageIds)
+  messagesBySession.value = omitKeys(messagesBySession.value, sessionId)
+  state.todosBySession.value = omitKeys(state.todosBySession.value, sessionId)
+  state.queuedSteers.value = omitKeys(state.queuedSteers.value, sessionId)
+  steerRevisions.delete(sessionId)
+  state.scheduledMessages.value = omitKeys(state.scheduledMessages.value, sessionId)
+  scheduledRevisions.delete(sessionId)
+}
+
+/** Invalidate outstanding todo loads, then empty every per-session cache. */
+function clearSessionCaches(state: HarnessState, clearTimeline: () => void): void {
+  const { todoGenerations, todoFetches } = state
+  for (const sessionId of new Set([...todoGenerations.keys(), ...todoFetches.keys()])) {
+    todoGenerations.set(sessionId, (todoGenerations.get(sessionId) ?? 0) + 1)
+  }
+  clearTimeline()
+  todoFetches.clear()
+  state.detailErrors.value = {}
+  state.messagesBySession.value = {}
+  state.todosBySession.value = {}
+  state.pendingPermissions.value = {}
+  state.pendingQuestions.value = {}
+  state.queuedSteers.value = {}
+  state.steerRevisions.clear()
+  state.scheduledMessages.value = {}
+  state.scheduledRevisions.clear()
+  state.pendingPrompts.value = {}
+  state.dismissedNoticeIds.value = {}
+  state.readFlights.clear()
+}
+
+/** The cached transcripts with their timeline controller, retention and eviction. */
+function createTranscriptCache(state: HarnessState) {
+  const { sessions, messagesBySession } = state
 
   function messagesFor(sessionId: string): HarnessMessage[] {
-    if (!messagesBySession.value[sessionId]) {
-      messagesBySession.value[sessionId] = []
-    }
+    messagesBySession.value[sessionId] ??= []
     return messagesBySession.value[sessionId]
   }
 
-  /** Keep Vue row references reactive while the shared controller replaces snapshots. */
-  function publishTranscript(sessionId: string, messages: HarnessMessage[]): void {
-    const current = new Map(
-      (messagesBySession.value[sessionId] ?? []).map((message) => [message.id, message]),
-    )
-    messagesBySession.value[sessionId] = messages.map((message) => {
-      const existing = current.get(message.id)
-      if (!existing || existing === message) return message
-      const parts = new Map(existing.parts.map((part) => [part.id, part]))
-      const publishedParts = message.parts.map((part) => {
-        const previous = parts.get(part.id)
-        return previous ? Object.assign(previous, part) : part
-      })
-      return Object.assign(existing, message, { parts: publishedParts })
-    })
-  }
-
-  const timeline = new ChatTimelineController({
+  const timeline: Timeline = new ChatTimelineController({
     load: (sessionId) => listHarnessParts(sessionId),
     loadDetail: getHarnessPart,
     read: (sessionId) => messagesBySession.value[sessionId],
-    write: publishTranscript,
+    write: (sessionId, messages) => {
+      publishTranscript(state, sessionId, messages)
+    },
     sessions: () => sessions.value,
-    retainedSessionIds: retainedTranscriptSessionIds,
+    retainedSessionIds: () => retainedSessionIds(state),
     forget: forgetTranscript,
     unwrap: toRaw,
     onError: (cause) => {
-      useNotificationStore().error(
-        'Failed to load messages',
-        cause instanceof Error ? cause.message : 'Unknown error',
-      )
+      useNotificationStore().error('Failed to load messages', errorMessage(cause))
     },
   })
 
   function touchTranscript(sessionId: string, recalculateBytes = false): void {
     timeline.touch(sessionId, recalculateBytes)
-  }
-
-  /** Selected, viewed, gated and todo-loading sessions; the timeline owns the policy. */
-  function retainedTranscriptSessionIds(): (string | null)[] {
-    return [
-      activeSessionId.value,
-      viewingSessionId.value,
-      ...Object.values(pendingPermissions.value).map((request) => request.session_id),
-      ...Object.values(pendingQuestions.value).map((request) => request.session_id),
-      ...todoFetches.keys(),
-    ]
   }
 
   function invalidatePartFetches(sessionId: string): void {
@@ -102,24 +132,7 @@ export function createTranscripts(state: HarnessState, harness: HarnessActions) 
   function forgetTranscript(sessionId: string): void {
     timeline.forget(sessionId)
     invalidatePartFetches(sessionId)
-    todoGenerations.set(sessionId, (todoGenerations.get(sessionId) ?? 0) + 1)
-    todoFetches.delete(sessionId)
-    const errors = { ...detailErrors.value }
-    for (const key of Object.keys(errors)) {
-      if (key.startsWith(`${sessionId}:`)) delete errors[key]
-    }
-    detailErrors.value = errors
-    const dismissed = { ...dismissedNoticeIds.value }
-    for (const message of messagesBySession.value[sessionId] ?? []) {
-      delete dismissed[message.id]
-    }
-    dismissedNoticeIds.value = dismissed
-    delete messagesBySession.value[sessionId]
-    delete todosBySession.value[sessionId]
-    delete queuedSteers.value[sessionId]
-    steerRevisions.delete(sessionId)
-    delete scheduledMessages.value[sessionId]
-    scheduledRevisions.delete(sessionId)
+    dropSessionCaches(state, sessionId)
   }
 
   function trimInactiveTranscripts(): void {
@@ -128,25 +141,32 @@ export function createTranscripts(state: HarnessState, harness: HarnessActions) 
 
   /** Clear transcript caches and invalidate all outstanding session fetches. */
   function clearTranscriptCaches(): void {
-    const todoSessionIds = new Set([...todoGenerations.keys(), ...todoFetches.keys()])
-    for (const sessionId of todoSessionIds) {
-      todoGenerations.set(sessionId, (todoGenerations.get(sessionId) ?? 0) + 1)
-    }
-    timeline.clear()
-    todoFetches.clear()
-    detailErrors.value = {}
-    messagesBySession.value = {}
-    todosBySession.value = {}
-    pendingPermissions.value = {}
-    pendingQuestions.value = {}
-    queuedSteers.value = {}
-    steerRevisions.clear()
-    scheduledMessages.value = {}
-    scheduledRevisions.clear()
-    pendingPrompts.value = {}
-    dismissedNoticeIds.value = {}
-    readFlights.clear()
+    clearSessionCaches(state, () => {
+      timeline.clear()
+    })
   }
+
+  /** A turn an edit replaced; its late events must not bring it back. */
+  function isDiscardedMessage(sessionId: string, messageId?: string): boolean {
+    return timeline.isDiscarded(sessionId, messageId)
+  }
+
+  return {
+    timeline,
+    messagesFor,
+    touchTranscript,
+    retainedTranscriptSessionIds: () => retainedSessionIds(state),
+    invalidatePartFetches,
+    forgetTranscript,
+    trimInactiveTranscripts,
+    clearTranscriptCaches,
+    isDiscardedMessage,
+  }
+}
+
+/** Full part details, loaded on demand for the selected chat. */
+function createPartDetails(state: HarnessState, timeline: Timeline) {
+  const { sessions, messagesBySession, activeSessionId, detailErrors, counters } = state
 
   function pinPartDetail(sessionId: string, partId: string, pinned: boolean): void {
     timeline.pinDetail(sessionId, partId, pinned)
@@ -156,12 +176,8 @@ export function createTranscripts(state: HarnessState, harness: HarnessActions) 
     timeline.invalidateDetails(sessionId, clear, clear)
   }
 
-  async function fetchPartDetail(sessionId: string, partId: string): Promise<boolean> {
-    const part = messagesBySession.value[sessionId]
-      ?.flatMap((message) => message.parts)
-      .find((item) => item.id === partId)
-    if (!part || part.detail_loaded) return Boolean(part?.detail_loaded)
-    if (part.state === 'pending' || part.state === 'running') return false
+  /** A detail request that counts only while the same chat stays selected and loaded. */
+  function currentDetailRequest(sessionId: string) {
     const selection = counters.activeSelection
     const generation = timeline.generation(sessionId)
     const isCurrent = () =>
@@ -169,20 +185,108 @@ export function createTranscripts(state: HarnessState, harness: HarnessActions) 
       selection === counters.activeSelection &&
       generation === timeline.generation(sessionId) &&
       sessions.value.some((session) => session.id === sessionId)
+    return { context: String(selection), isCurrent }
+  }
+
+  async function fetchPartDetail(sessionId: string, partId: string): Promise<boolean> {
+    const part = messagesBySession.value[sessionId]
+      ?.flatMap((message) => message.parts)
+      .find((item) => item.id === partId)
+    if (!part || part.detail_loaded) return Boolean(part?.detail_loaded)
+    if (part.state === 'pending' || part.state === 'running') return false
+    const request = currentDetailRequest(sessionId)
     const key = `${sessionId}:${partId}`
     try {
-      await timeline.requestDetail(sessionId, partId, { context: String(selection), isCurrent })
-      const errors = { ...detailErrors.value }
-      delete errors[key]
-      detailErrors.value = errors
+      await timeline.requestDetail(sessionId, partId, request)
+      detailErrors.value = omitKeys(detailErrors.value, key)
       return true
     } catch (cause) {
-      if (!isCurrent() || cause instanceof StaleChatRequestError) return false
+      if (!request.isCurrent() || cause instanceof StaleChatRequestError) return false
       detailErrors.value = {
         ...detailErrors.value,
-        [key]: cause instanceof Error ? cause.message : 'Failed to load part details',
+        [key]: errorMessage(cause, 'Failed to load part details'),
       }
       throw cause
+    }
+  }
+
+  return { pinPartDetail, invalidatePartDetails, fetchPartDetail }
+}
+
+/** What a part load saw before its request, to apply the response only where it is newer. */
+interface PartLoadSnapshot {
+  identity: { userId: number | undefined; organizationId: string | null }
+  steerRevision: number
+  scheduledRevision: number
+  knownGateIds: Set<string>
+}
+
+function snapshotBeforeLoad(state: HarnessState, sessionId: string): PartLoadSnapshot {
+  const auth = useAuthStore()
+  return {
+    identity: { userId: auth.user?.id, organizationId: auth.activeOrganizationId },
+    steerRevision: state.steerRevisions.get(sessionId) ?? 0,
+    scheduledRevision: state.scheduledRevisions.get(sessionId) ?? 0,
+    knownGateIds: new Set([
+      ...Object.keys(state.pendingPermissions.value),
+      ...Object.keys(state.pendingQuestions.value),
+    ]),
+  }
+}
+
+/** Transcript loads and the gate and queue snapshots their responses carry. */
+function createPartLoads(state: HarnessState, harness: HarnessActions, timeline: Timeline) {
+  const {
+    sessions,
+    messagesBySession,
+    pendingPermissions,
+    pendingQuestions,
+    steerRevisions,
+    scheduledRevisions,
+  } = state
+
+  /**
+   * Pending gates are listed for this session and all descendants, so the
+   * response also settles subagent gates resolved while offline.
+   */
+  function applyListedGates(
+    sessionId: string,
+    response: HarnessTimeline,
+    snapshot: PartLoadSnapshot,
+  ): void {
+    const scope = new Set(collectDescendantSessionIds(sessionId, sessions.value))
+    const open = (request: { session_id: string }, id: string) =>
+      !snapshot.knownGateIds.has(id) || !scope.has(request.session_id)
+    const nextPermissions = filterRecord(pendingPermissions.value, open)
+    for (const request of response.permissions) {
+      nextPermissions[request.request_id] = { ...request, status: 'pending' }
+    }
+    pendingPermissions.value = nextPermissions
+    const nextQuestions = filterRecord(pendingQuestions.value, open)
+    for (const request of response.questions) {
+      nextQuestions[request.request_id] = { ...request, status: 'pending' }
+    }
+    pendingQuestions.value = nextQuestions
+    for (const scopedSessionId of scope) {
+      pruneQuestionInputCaches(
+        snapshot.identity,
+        { workspace_id: response.session.workspace_id, session_id: scopedSessionId },
+        Object.keys(nextQuestions),
+      )
+    }
+  }
+
+  /** A socket snapshot that landed while the request was in flight is newer than the response. */
+  function applyListedQueues(
+    sessionId: string,
+    response: HarnessTimeline,
+    snapshot: PartLoadSnapshot,
+  ): void {
+    if ((steerRevisions.get(sessionId) ?? 0) === snapshot.steerRevision) {
+      harness.setQueuedSteers(sessionId, response.steers)
+    }
+    if ((scheduledRevisions.get(sessionId) ?? 0) === snapshot.scheduledRevision) {
+      harness.setScheduledMessages(sessionId, response.scheduled_messages)
     }
   }
 
@@ -195,55 +299,13 @@ export function createTranscripts(state: HarnessState, harness: HarnessActions) 
       variant: String(hydrateChildren),
       refreshAfterExisting,
       prepare: () => {
-        const auth = useAuthStore()
-        const identity = { userId: auth.user?.id, organizationId: auth.activeOrganizationId }
-        const steerRevision = steerRevisions.get(sessionId) ?? 0
-        const scheduledRevision = scheduledRevisions.get(sessionId) ?? 0
-        const knownGateIds = new Set([
-          ...Object.keys(pendingPermissions.value),
-          ...Object.keys(pendingQuestions.value),
-        ])
+        const snapshot = snapshotBeforeLoad(state, sessionId)
         return async (response) => {
-          // Pending gates are listed for this session and all descendants, so
-          // the response also settles subagent gates resolved while offline.
-          const scope = new Set(collectDescendantSessionIds(sessionId, sessions.value))
-          const settled = (id: string, request: { session_id: string } | undefined) =>
-            knownGateIds.has(id) && !!request && scope.has(request.session_id)
-          const nextPermissions = { ...pendingPermissions.value }
-          for (const id of Object.keys(nextPermissions)) {
-            if (settled(id, nextPermissions[id])) delete nextPermissions[id]
-          }
-          for (const request of response.permissions) {
-            nextPermissions[request.request_id] = { ...request, status: 'pending' }
-          }
-          pendingPermissions.value = nextPermissions
-          const nextQuestions = { ...pendingQuestions.value }
-          for (const id of Object.keys(nextQuestions)) {
-            if (settled(id, nextQuestions[id])) delete nextQuestions[id]
-          }
-          for (const request of response.questions) {
-            nextQuestions[request.request_id] = { ...request, status: 'pending' }
-          }
-          pendingQuestions.value = nextQuestions
-          for (const scopedSessionId of scope) {
-            pruneQuestionInputCaches(
-              identity,
-              { workspace_id: response.session.workspace_id, session_id: scopedSessionId },
-              Object.keys(nextQuestions),
-            )
-          }
-          // A socket snapshot that landed while this request was in flight is
-          // newer than the response.
-          if ((steerRevisions.get(sessionId) ?? 0) === steerRevision) {
-            harness.setQueuedSteers(sessionId, response.steers)
-          }
-          if ((scheduledRevisions.get(sessionId) ?? 0) === scheduledRevision) {
-            harness.setScheduledMessages(sessionId, response.scheduled_messages)
-          }
-          if (hydrateChildren) {
-            const childIds = collectRunningChildSessionIds(messagesBySession.value[sessionId] ?? [])
-            await Promise.all(childIds.map((childId) => fetchParts(childId, false)))
-          }
+          applyListedGates(sessionId, response, snapshot)
+          applyListedQueues(sessionId, response, snapshot)
+          if (!hydrateChildren) return
+          const childIds = collectRunningChildSessionIds(messagesBySession.value[sessionId] ?? [])
+          await Promise.all(childIds.map((childId) => fetchParts(childId, false)))
         }
       },
     })
@@ -252,6 +314,13 @@ export function createTranscripts(state: HarnessState, harness: HarnessActions) 
   async function refreshPartsAfterIdle(sessionId: string): Promise<void> {
     await fetchParts(sessionId, true, true)
   }
+
+  return { fetchParts, refreshPartsAfterIdle }
+}
+
+/** Todo lists, one request per session in flight; newer requests win. */
+function createTodoLoads(state: HarnessState, trimInactiveTranscripts: () => void) {
+  const { todosBySession, todoFetches, todoGenerations } = state
 
   async function fetchTodos(sessionId: string): Promise<void> {
     let flight = todoFetches.get(sessionId)
@@ -276,26 +345,15 @@ export function createTranscripts(state: HarnessState, harness: HarnessActions) 
     await flight
   }
 
-  /** A turn an edit replaced; its late events must not bring it back. */
-  function isDiscardedMessage(sessionId: string, messageId?: string): boolean {
-    return timeline.isDiscarded(sessionId, messageId)
-  }
+  return { fetchTodos }
+}
 
+export function createTranscripts(state: HarnessState, harness: HarnessActions) {
+  const cache = createTranscriptCache(state)
   return {
-    messagesFor,
-    touchTranscript,
-    retainedTranscriptSessionIds,
-    invalidatePartFetches,
-    forgetTranscript,
-    trimInactiveTranscripts,
-    clearTranscriptCaches,
-    pinPartDetail,
-    invalidatePartDetails,
-    fetchPartDetail,
-    fetchParts,
-    refreshPartsAfterIdle,
-    fetchTodos,
-    isDiscardedMessage,
-    timeline,
+    ...cache,
+    ...createPartDetails(state, cache.timeline),
+    ...createPartLoads(state, harness, cache.timeline),
+    ...createTodoLoads(state, cache.trimInactiveTranscripts),
   }
 }

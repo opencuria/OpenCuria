@@ -29,6 +29,11 @@ export function definedProps(props: object): object {
   return Object.fromEntries(Object.entries(props).filter(([, value]) => value !== undefined))
 }
 
+/** The message of a thrown `Error`, else `fallback` (rejections may carry any value). */
+export function errorMessage(error: unknown, fallback = 'Unknown error'): string {
+  return error instanceof Error ? error.message : fallback
+}
+
 /**
  * Format an ISO date string for display.
  */
