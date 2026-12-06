@@ -57,7 +57,7 @@ async def test_read_image_detected_from_content_not_extension() -> None:
 
     from apps.harness.media.limits import MAX_MEDIA_INGEST_BYTES
 
-    jpeg = make_image(format="JPEG")
+    jpeg = make_image(image_format="JPEG")
     accessor = FakeAccessor(files={"/workspace/image.bin": jpeg})
     result = await ReadTool().execute({"path": "/workspace/image.bin"}, _ctx(accessor))
     assert result.output == "Image read successfully"

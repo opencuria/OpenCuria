@@ -164,14 +164,14 @@ def make_runner(
 
 
 async def wait_for_part(
-    session_id: uuid.UUID, *, part_type: str, timeout: float = 2.0
+    session_id: uuid.UUID, *, part_type: str, within: float = 2.0
 ) -> HarnessPart:
     """Poll until a part of ``part_type`` exists for ``session_id``."""
-    deadline = asyncio.get_event_loop().time() + timeout
-    while asyncio.get_event_loop().time() < deadline:
+    deadline = asyncio.get_running_loop().time() + within
+    while asyncio.get_running_loop().time() < deadline:
         parts = await sync_to_async(parts_for_session)(session_id)
         match = [part for part in parts if part.type == part_type]
         if match:
             return match[0]
         await asyncio.sleep(0.02)
-    raise AssertionError(f"no {part_type} part within {timeout}s")
+    raise AssertionError(f"no {part_type} part within {within}s")

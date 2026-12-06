@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
 import re
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
@@ -40,9 +40,9 @@ async def test_ensure_runtime_artifact_emits_correlated_runner_request(
     original_await_result = accessor._await_result
     waits: list[tuple[str, float | None]] = []
 
-    async def record_wait(request_id, event, payload, timeout):
-        waits.append((event, timeout))
-        return await original_await_result(request_id, event, payload, timeout)
+    async def record_wait(request_id, event, payload, deadline):
+        waits.append((event, deadline))
+        return await original_await_result(request_id, event, payload, deadline)
 
     monkeypatch.setattr(accessor, "_await_result", record_wait)
 

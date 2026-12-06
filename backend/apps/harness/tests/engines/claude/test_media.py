@@ -170,7 +170,7 @@ async def test_history_image_parts_are_preserved_but_resume_omits_duplicate_hist
     tmp_path: Path,
 ) -> None:
     accessor = MediaAccessor(tmp_path)
-    payload = make_image(format="JPEG")
+    payload = make_image(image_format="JPEG")
     encoded = base64.b64encode(payload).decode()
     history = [
         LLMMessage(

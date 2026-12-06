@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import io
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from typing import Any
 
 from PIL import Image
@@ -36,10 +36,10 @@ from apps.runners.services.domains.stream_transport import StreamTransportServic
 from apps.runners.services.infra.runner_transport import RunnerTransportService
 
 
-def make_image(size: tuple[int, int] = (1, 1), *, format: str = "PNG") -> bytes:
+def make_image(size: tuple[int, int] = (1, 1), *, image_format: str = "PNG") -> bytes:
     """Return a complete decodable image instead of a magic-byte stub."""
     output = io.BytesIO()
-    Image.new("RGB", size, "white").save(output, format=format)
+    Image.new("RGB", size, "white").save(output, format=image_format)
     return output.getvalue()
 
 
@@ -184,14 +184,17 @@ class FakeAccessor(WorkspaceAccessor):
             self.files[recording] = b"fake-mp4"
         return payloads.get(action, {"ok": True})
 
-    async def exec_wait(
+    def exec_wait(
         self,
         command,
         workdir="/workspace",
         env=None,
         timeout=None,
-    ) -> ExecResult:
+    ) -> Awaitable[ExecResult]:
         """Return the canned result or run a tiny fake shell."""
+        return self._exec(command, workdir)
+
+    async def _exec(self, command: list[str] | str, workdir: str) -> ExecResult:
         self._maybe_fail()
         self.exec_calls.append((command, workdir))
         if self.exec_result is not None:
@@ -234,15 +237,20 @@ class FakeAccessor(WorkspaceAccessor):
             if full.startswith(prefix) and "/" not in full[len(prefix) :]
         ]
 
-    async def desktop_action(
+    def desktop_action(
         self,
         action: str,
         args: dict[str, Any] | None = None,
         timeout: float | None = None,
-    ) -> dict[str, Any]:
+    ) -> Awaitable[dict[str, Any]]:
         """Return the canned desktop action result."""
+        return self._desktop_action(action, args, timeout)
+
+    async def _desktop_action(
+        self, action: str, args: dict[str, Any] | None, deadline: float | None
+    ) -> dict[str, Any]:
         self._maybe_fail()
-        self.desktop_calls.append((action, args, timeout))
+        self.desktop_calls.append((action, args, deadline))
         return self._desktop_payload(action, args or {})
 
     def _restarted(self, record: dict[str, Any], **changes: Any) -> dict[str, Any]:

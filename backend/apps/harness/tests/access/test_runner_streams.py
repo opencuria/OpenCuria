@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import base64
 import threading
+from collections.abc import Awaitable
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from typing_extensions import override
 
 from apps.harness.access.base import (
     RunnerAccessorError,
@@ -36,9 +38,13 @@ class FakeCallTransport:
     async def emit(self, event: str, payload: dict[str, Any]) -> None:
         raise AssertionError("emit should not be used for stream control")
 
-    async def call(
+    def call(
         self, event: str, payload: dict[str, Any], timeout: float | None = None
-    ) -> dict[str, Any]:
+    ) -> Awaitable[dict[str, Any]]:
+        """Acknowledge like the runner; *timeout* is the remote deadline."""
+        return self.reply(event, payload)
+
+    async def reply(self, event: str, payload: dict[str, Any]) -> dict[str, Any]:
         self.calls.append((event, payload))
         if self.auto_ack:
             return {"ok": True, **payload}
@@ -75,9 +81,8 @@ async def test_cancelled_open_cleans_up_remote_and_routing() -> None:
     started = asyncio.Event()
 
     class HangingCall(FakeCallTransport):
-        async def call(
-            self, event: str, payload: dict[str, Any], timeout: float | None = None
-        ) -> dict[str, Any]:
+        @override
+        async def reply(self, event: str, payload: dict[str, Any]) -> dict[str, Any]:
             self.calls.append((event, payload))
             if event == "workspace:stream_start":
                 started.set()
@@ -120,9 +125,9 @@ async def test_open_tcp_validates_host_port() -> None:
     assert payload["port"] == 8080
     assert payload["tls"] is False
     await stream.aclose()
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Invalid host"):
         await accessor.open_tcp("not a host!!", 8080)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Invalid port"):
         await accessor.open_tcp("localhost", 0)
 
 
@@ -280,7 +285,7 @@ async def test_send_rejects_oversize() -> None:
     transport = FakeCallTransport()
     accessor = _accessor(transport)
     stream = await accessor.open_process(ProcessStreamLaunch(["cat"]))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="chunk limit"):
         await stream.send(b"x" * (WorkspaceByteStream.MAX_CHUNK_SIZE + 1))
     await stream.aclose()
 
@@ -324,6 +329,13 @@ async def test_receive_has_no_idle_timeout() -> None:
     assert events[-1] == "workspace:stream_close"
 
 
+async def _receive_until_error(stream: WorkspaceByteStream) -> None:
+    """Receive until the stream raises; a clean EOF fails the test."""
+    for _ in range(80):
+        if await asyncio.wait_for(stream.receive(), timeout=2) == b"":
+            raise AssertionError("expected an overflow error, got EOF")
+
+
 async def test_queue_overflow_marks_error_and_requests_remote_close() -> None:
     """Overflow keeps the error for the consumer AND closes remote."""
     emitted: list[tuple[str, dict[str, Any]]] = []
@@ -331,10 +343,13 @@ async def test_queue_overflow_marks_error_and_requests_remote_close() -> None:
     async def emit_spy(event: str, payload: dict[str, Any]) -> None:
         emitted.append((event, payload))
 
-    async def call_ok(
-        event: str, payload: dict[str, Any], timeout: float | None = None
-    ) -> dict[str, Any]:
+    async def ack(payload: dict[str, Any]) -> dict[str, Any]:
         return {"ok": True, **payload}
+
+    def call_ok(
+        event: str, payload: dict[str, Any], timeout: float | None = None
+    ) -> Awaitable[dict[str, Any]]:
+        return ack(payload)
 
     accessor = RunnerWorkspaceAccessor(
         "ws-1", emit=emit_spy, call=call_ok, default_timeout=30.0
@@ -353,17 +368,10 @@ async def test_queue_overflow_marks_error_and_requests_remote_close() -> None:
     await asyncio.sleep(0.2)
     # The waiting consumer still sees the overflow error (not silent EOF).
     with pytest.raises(StreamClosedError, match="overflow"):
-        for _ in range(80):
-            chunk = await asyncio.wait_for(stream.receive(), timeout=2)
-            if chunk == b"":
-                raise StreamClosedError("expected overflow error, got EOF")
+        await _receive_until_error(stream)
     # Best-effort remote close was requested so no process lingers.
     await asyncio.sleep(0.2)
-    assert (
-        ("workspace:stream_close",)
-        if any(e == "workspace:stream_close" for e, _ in emitted)
-        else ("missing",)
-    ) == ("workspace:stream_close",)
+    assert any(event == "workspace:stream_close" for event, _ in emitted)
     await stream.aclose()
 
 

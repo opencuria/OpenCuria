@@ -524,7 +524,7 @@ async def test_inflight_steering_is_reserved_and_unknown_delivery_never_replays(
     assert not HarnessPart.objects.filter(message=assistant, type="steer").exists()
     release.set()
     if not unknown:
-        await wait_for_part(assistant.session_id, part_type="steer", timeout=5)
+        await wait_for_part(assistant.session_id, part_type="steer", within=5)
     data.provider.release.set()
     await asyncio.wait_for(task, 35)
     assert_settled(data, session, assistant, "error" if unknown else "completed")

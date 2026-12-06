@@ -65,7 +65,7 @@ def test_windows_guest_native_paths_and_values() -> None:
     assert WINDOWS_GUEST.to_native_path("/workspace") == "C:\\workspace"
     assert WINDOWS_GUEST.to_native_path("/workspace/a/b/") == "C:\\workspace\\a\\b"
     with pytest.raises(ValueError, match="outside"):
-        WINDOWS_GUEST.to_native_path("/tmp/x")
+        WINDOWS_GUEST.to_native_path("/srv/x")
     assert WINDOWS_GUEST.display_name == "Windows 11"
     assert WINDOWS_GUEST.native_python == "C:\\msys64\\usr\\bin\\python3.exe"
     assert WINDOWS_GUEST.native_shell == "C:\\msys64\\usr\\bin\\sh.exe"

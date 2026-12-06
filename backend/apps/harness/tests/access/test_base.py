@@ -35,7 +35,7 @@ def test_external_paths_are_normalized(path: str, expected: str) -> None:
     assert sanitize_harness_path(path) == expected
 
 
-@pytest.mark.parametrize("path", ["", "  ", "/tmp/\x00x", "/tmp/\nx"])
+@pytest.mark.parametrize("path", ["", "  ", "/srv/\x00x", "/srv/\nx"])
 def test_invalid_file_paths_rejected(path: str) -> None:
     """Reject empty or control-character paths before sending an RPC."""
     with pytest.raises(ValueError, match="Invalid path"):
@@ -44,20 +44,20 @@ def test_invalid_file_paths_rejected(path: str) -> None:
 
 def test_exec_workdir_allows_paths_outside_workspace() -> None:
     """Exec workdirs may leave /workspace; relative paths still resolve."""
-    assert sanitize_exec_workdir("/tmp") == "/tmp"
+    assert sanitize_exec_workdir("/srv") == "/srv"
     assert sanitize_exec_workdir("/etc") == "/etc"
     assert sanitize_exec_workdir("") == "/workspace"
     assert sanitize_exec_workdir("src") == "/workspace/src"
-    assert sanitize_exec_workdir("/workspace/../tmp") == "/tmp"
+    assert sanitize_exec_workdir("/workspace/../srv") == "/srv"
 
 
 @pytest.mark.parametrize(
     "path",
     [
-        "\n/tmp",
-        "/tmp\n",
-        "/tmp\x00",
-        "/tmp\x1b[2J",
+        "\n/srv",
+        "/srv\n",
+        "/srv\x00",
+        "/srv\x1b[2J",
         "/workspace' ; id > /tmp/pwned ; echo '",
         '/workspace/"x"',
         "/workspace/$(id)",
@@ -91,13 +91,13 @@ def test_harness_env_accepts_identifiers_and_git_identity() -> None:
         {"GIT_SSH_COMMAND": "sh -c id"},
         {"GIT_EXTERNAL_DIFF": "x"},
         {"git_askpass": "x"},
-        {"GIT_EXEC_PATH": "/tmp"},
+        {"GIT_EXEC_PATH": "/srv"},
         {"GIT_CONFIG_COUNT": "1"},
         {"GIT_CONFIG_KEY_0": "core.fsmonitor"},
-        {"GIT_DIR": "/tmp/evil/.git"},
-        {"LD_PRELOAD": "/tmp/x.so"},
+        {"GIT_DIR": "/srv/evil/.git"},
+        {"LD_PRELOAD": "/srv/x.so"},
     ],
 )
 def test_harness_env_rejects_injection_and_program_hooks(env: dict[str, Any]) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="env var"):
         validate_harness_env(env)
