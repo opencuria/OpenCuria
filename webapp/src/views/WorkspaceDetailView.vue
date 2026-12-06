@@ -6,7 +6,6 @@ import { useHarnessStore } from '@/stores/harness'
 import { useHarnessConversationStore } from '@/stores/harnessConversations'
 import { useProcessesStore } from '@/stores/processes'
 import { subscribeToWorkspace, onEvent, onReconnect } from '@/services/socket'
-import type { WorkspaceOperation, WorkspaceStatus } from '@opencuria/client/types/workspaces'
 import { formatRelativeTime } from '@/lib/utils'
 import { isComposerTransitionPending } from '@/lib/composerTransition'
 import { resolveActiveChatTitle } from '@/lib/activeChatTitle'
@@ -142,26 +141,13 @@ function setupSocketListeners(): void {
 
   cleanupFns.push(
     onEvent('workspace:status_changed', (data) => {
-      if (data.workspace_id === workspaceId.value) {
-        workspaceStore.updateWorkspaceStatus(
-          data.workspace_id,
-          data.status as WorkspaceStatus,
-          data.credentials_present,
-        )
-      }
+      if (data.workspace_id === workspaceId.value) workspaceStore.handleStatusChanged(data)
     }),
   )
 
   cleanupFns.push(
     onEvent('workspace:operation_changed', (data) => {
-      if (data.workspace_id === workspaceId.value) {
-        workspaceStore.updateWorkspaceOperation(
-          data.workspace_id,
-          data.active_operation as WorkspaceOperation | null,
-          data.intervention_required,
-          data.lifecycle_diagnostic,
-        )
-      }
+      if (data.workspace_id === workspaceId.value) workspaceStore.handleOperationChanged(data)
     }),
   )
 

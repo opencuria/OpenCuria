@@ -8,7 +8,12 @@ import type { Workspace } from '@opencuria/client/types/workspaces'
 import type { WorkspaceDiskUsage } from '@opencuria/client/types/workspaces'
 import type { WorkspaceOperation, WorkspaceStatus } from '@opencuria/client/types/workspaces'
 import * as workspacesApi from '@/services/workspaces.api'
+import type {
+  WorkspaceOperationChanged,
+  WorkspaceStatusChanged,
+} from '@opencuria/chat-core/generated/realtimeFrontend'
 import { errorMessage } from '@/lib/utils'
+import { isWorkspaceOperation, isWorkspaceStatus } from '@/lib/workspaceStates'
 import { useNotificationStore } from '../notifications'
 import { requestContext, type WorkspaceState } from './state'
 import type { WorkspaceTransitions } from './transitions'
@@ -323,10 +328,37 @@ function createEventSync(state: WorkspaceState, transitions: WorkspaceTransition
   }
 }
 
+type EventSync = ReturnType<typeof createEventSync>
+
+/** Socket events whose values the realtime contract names as free text. */
+function createContractEvents(events: EventSync) {
+  /** A `workspace:status_changed` event; a status outside the contract is ignored. */
+  function handleStatusChanged(event: WorkspaceStatusChanged): void {
+    if (!isWorkspaceStatus(event.status)) return
+    events.updateWorkspaceStatus(event.workspace_id, event.status, event.credentials_present)
+  }
+
+  /** A `workspace:operation_changed` event; an operation outside the contract is ignored. */
+  function handleOperationChanged(event: WorkspaceOperationChanged): void {
+    const operation = event.active_operation
+    if (operation !== null && !isWorkspaceOperation(operation)) return
+    events.updateWorkspaceOperation(
+      event.workspace_id,
+      operation,
+      event.intervention_required,
+      event.lifecycle_diagnostic,
+    )
+  }
+
+  return { handleStatusChanged, handleOperationChanged }
+}
+
 export function createSync(state: WorkspaceState, transitions: WorkspaceTransitions) {
+  const events = createEventSync(state, transitions)
   return {
     ...createListSync(state, transitions),
     ...createDetailSync(state, transitions),
-    ...createEventSync(state, transitions),
+    ...events,
+    ...createContractEvents(events),
   }
 }

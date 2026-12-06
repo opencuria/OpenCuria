@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type {
-  Workspace,
-  WorkspaceOperation,
-  WorkspaceStatus,
-} from '@opencuria/client/types/workspaces'
+import type { Workspace, WorkspaceStatus } from '@opencuria/client/types/workspaces'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
 import {
   extractActiveConversations,
@@ -15,30 +11,7 @@ import {
 } from '@opencuria/chat-core/conversationGroups'
 import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
 import { present } from '@/components/queries.fixtures'
-
-/** Every value of a contract enum; `satisfies` fails when the contract adds one. */
-const WORKSPACE_STATUSES = Object.keys({
-  creating: true,
-  running: true,
-  stopped: true,
-  failed: true,
-  pending_deletion: true,
-  deleting: true,
-  deleted: true,
-  delete_failed: true,
-} satisfies Record<WorkspaceStatus, true>) as WorkspaceStatus[]
-
-const WORKSPACE_OPERATIONS = Object.keys({
-  creating: true,
-  starting: true,
-  stopping: true,
-  restarting: true,
-  removing: true,
-  capturing_image: true,
-  resetting: true,
-  updating: true,
-  synchronizing_credentials: true,
-} satisfies Record<WorkspaceOperation, true>) as WorkspaceOperation[]
+import { WORKSPACE_OPERATIONS, WORKSPACE_STATUSES } from '@/lib/workspaceStates'
 
 const NOW = new Date('2026-03-15T15:00:00').getTime()
 
