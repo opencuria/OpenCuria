@@ -13,21 +13,21 @@ import * as credentialsApi from '@/services/credentials.api'
 import { useAuthStore } from './auth'
 import { useNotificationStore } from './notifications'
 
-export const useCredentialStore = defineStore('credentials', () => {
+/** Credentials and the service catalog of the active organization. */
+function createCredentialCatalog() {
   const credentials = ref<Credential[]>([])
   const services = ref<CredentialService[]>([])
   const servicesLoaded = ref(false)
   const loading = ref(false)
   const error = ref<string | null>(null)
   const servicesError = ref<string | null>(null)
-  let credentialRequestId = 0
-  let serviceRequestId = 0
+  const requests = { credentials: 0, services: 0 }
 
   watch(
     () => useAuthStore().activeOrganizationId,
     () => {
-      credentialRequestId += 1
-      serviceRequestId += 1
+      requests.credentials += 1
+      requests.services += 1
       credentials.value = []
       services.value = []
       servicesLoaded.value = false
@@ -40,46 +40,61 @@ export const useCredentialStore = defineStore('credentials', () => {
   async function fetchCredentials(): Promise<void> {
     const authStore = useAuthStore()
     const organizationId = authStore.activeOrganizationId
-    const requestId = ++credentialRequestId
+    const requestId = ++requests.credentials
+    const current = () =>
+      authStore.activeOrganizationId === organizationId && requestId === requests.credentials
     loading.value = true
     error.value = null
     try {
       const result = await credentialsApi.listCredentials()
-      if (authStore.activeOrganizationId === organizationId && requestId === credentialRequestId)
-        credentials.value = result
+      if (current()) credentials.value = result
     } catch (e: unknown) {
-      if (authStore.activeOrganizationId === organizationId && requestId === credentialRequestId) {
-        error.value = e instanceof Error ? e.message : 'Failed to load credentials'
-      }
+      if (current()) error.value = e instanceof Error ? e.message : 'Failed to load credentials'
     } finally {
-      if (requestId === credentialRequestId) loading.value = false
+      if (requestId === requests.credentials) loading.value = false
     }
   }
 
   async function fetchServices(): Promise<void> {
     const authStore = useAuthStore()
     const organizationId = authStore.activeOrganizationId
-    const requestId = ++serviceRequestId
+    const requestId = ++requests.services
+    const current = () =>
+      authStore.activeOrganizationId === organizationId && requestId === requests.services
     try {
       const result = await credentialsApi.listCredentialServices()
-      if (authStore.activeOrganizationId !== organizationId || requestId !== serviceRequestId)
-        return
+      if (!current()) return
       services.value = result
       servicesLoaded.value = true
       servicesError.value = null
     } catch (e: unknown) {
-      if (authStore.activeOrganizationId !== organizationId || requestId !== serviceRequestId)
-        return
+      if (!current()) return
       servicesLoaded.value = true
       servicesError.value = e instanceof Error ? e.message : 'Failed to load credential services'
     }
   }
 
+  return {
+    credentials,
+    services,
+    loading,
+    error,
+    servicesError,
+    servicesLoaded,
+    fetchCredentials,
+    fetchServices,
+  }
+}
+
+type CredentialCatalog = ReturnType<typeof createCredentialCatalog>
+
+/** Create, update and delete credentials; each reports its outcome as a toast and reloads the list. */
+function createCredentialEdits(catalog: CredentialCatalog) {
   async function createCredential(data: CredentialCreateInput): Promise<boolean> {
     try {
       await credentialsApi.createCredential(data)
       useNotificationStore().success('Credential created', 'The credential has been saved.')
-      await fetchCredentials()
+      await catalog.fetchCredentials()
       return true
     } catch (e: unknown) {
       useNotificationStore().error(
@@ -90,13 +105,66 @@ export const useCredentialStore = defineStore('credentials', () => {
     }
   }
 
+  async function updateCredential(
+    id: string,
+    data: CredentialUpdateInput,
+    options: { silent?: boolean } = {},
+  ): Promise<boolean> {
+    try {
+      await credentialsApi.updateCredential(id, data)
+      if (!options.silent)
+        useNotificationStore().success('Credential updated', 'The credential has been updated.')
+      await catalog.fetchCredentials()
+      return true
+    } catch (e: unknown) {
+      if (!options.silent)
+        useNotificationStore().error(
+          'Update failed',
+          e instanceof Error ? e.message : 'Failed to update credential',
+        )
+      return false
+    }
+  }
+
+  async function deleteCredential(id: string): Promise<boolean> {
+    try {
+      await credentialsApi.deleteCredential(id)
+      useNotificationStore().success('Credential deleted', 'The credential has been removed.')
+      await catalog.fetchCredentials()
+      return true
+    } catch (e: unknown) {
+      useNotificationStore().error(
+        'Deletion failed',
+        e instanceof Error ? e.message : 'Failed to delete credential',
+      )
+      return false
+    }
+  }
+
+  async function getPublicKey(credentialId: string): Promise<string | null> {
+    try {
+      return (await credentialsApi.getPublicKey(credentialId)).public_key
+    } catch (e: unknown) {
+      useNotificationStore().error(
+        'Error',
+        e instanceof Error ? e.message : 'Failed to load public key',
+      )
+      return null
+    }
+  }
+
+  return { createCredential, updateCredential, deleteCredential, getPublicKey }
+}
+
+/** OAuth grants: connecting and reconnecting leave the app for the provider's authorization page. */
+function createOAuthActions(catalog: CredentialCatalog) {
   async function connectOAuthService(
     serviceId: string,
     name: string | undefined,
     organizationCredential: boolean,
   ): Promise<boolean> {
     try {
-      const service = services.value.find((entry) => entry.id === serviceId)
+      const service = catalog.services.value.find((entry) => entry.id === serviceId)
       if (!service || !service.is_active || service.credential_type !== 'mcp_oauth') {
         throw new Error(
           service
@@ -136,7 +204,7 @@ export const useCredentialStore = defineStore('credentials', () => {
   async function disconnectOAuthCredential(credentialId: string): Promise<boolean> {
     try {
       await credentialsApi.disconnectOAuthCredential(credentialId)
-      await fetchCredentials()
+      await catalog.fetchCredentials()
       useNotificationStore().success(
         'OAuth disconnected',
         'The grant was disconnected. Workspace attachments are preserved.',
@@ -151,71 +219,12 @@ export const useCredentialStore = defineStore('credentials', () => {
     }
   }
 
-  async function getPublicKey(credentialId: string): Promise<string | null> {
-    try {
-      return (await credentialsApi.getPublicKey(credentialId)).public_key
-    } catch (e: unknown) {
-      useNotificationStore().error(
-        'Error',
-        e instanceof Error ? e.message : 'Failed to load public key',
-      )
-      return null
-    }
-  }
+  return { connectOAuthService, reconnectOAuthCredential, disconnectOAuthCredential }
+}
 
-  async function updateCredential(
-    id: string,
-    data: CredentialUpdateInput,
-    options: { silent?: boolean } = {},
-  ): Promise<boolean> {
-    try {
-      await credentialsApi.updateCredential(id, data)
-      if (!options.silent)
-        useNotificationStore().success('Credential updated', 'The credential has been updated.')
-      await fetchCredentials()
-      return true
-    } catch (e: unknown) {
-      if (!options.silent)
-        useNotificationStore().error(
-          'Update failed',
-          e instanceof Error ? e.message : 'Failed to update credential',
-        )
-      return false
-    }
-  }
-
-  async function deleteCredential(id: string): Promise<boolean> {
-    try {
-      await credentialsApi.deleteCredential(id)
-      useNotificationStore().success('Credential deleted', 'The credential has been removed.')
-      await fetchCredentials()
-      return true
-    } catch (e: unknown) {
-      useNotificationStore().error(
-        'Deletion failed',
-        e instanceof Error ? e.message : 'Failed to delete credential',
-      )
-      return false
-    }
-  }
-
-  return {
-    credentials,
-    services,
-    loading,
-    error,
-    servicesError,
-    servicesLoaded,
-    fetchCredentials,
-    fetchServices,
-    createCredential,
-    connectOAuthService,
-    reconnectOAuthCredential,
-    disconnectOAuthCredential,
-    getPublicKey,
-    updateCredential,
-    deleteCredential,
-  }
+export const useCredentialStore = defineStore('credentials', () => {
+  const catalog = createCredentialCatalog()
+  return { ...catalog, ...createCredentialEdits(catalog), ...createOAuthActions(catalog) }
 })
 
 /**

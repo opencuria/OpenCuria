@@ -13,15 +13,14 @@ import type { RunnerStatus } from '@opencuria/client/types/runners'
 import * as runnersApi from '@/services/runners.api'
 import { useNotificationStore } from './notifications'
 
-export const useRunnerStore = defineStore('runners', () => {
-  // --- State ---
+/** The runner list with its load state and live status updates. */
+function createRunnerList() {
   const runners = ref<Runner[]>([])
   const loading = ref(false)
   /** True once a list request settled; later refreshes keep the current list on screen. */
   const loaded = ref(false)
   const error = ref<string | null>(null)
 
-  // --- Getters ---
   const onlineRunners = computed(() => runners.value.filter((r) => r.status === 'online'))
 
   const offlineRunners = computed(() => runners.value.filter((r) => r.status === 'offline'))
@@ -29,8 +28,6 @@ export const useRunnerStore = defineStore('runners', () => {
   function runnerById(id: string): Runner | undefined {
     return runners.value.find((r) => r.id === id)
   }
-
-  // --- Actions ---
 
   async function fetchRunners(): Promise<void> {
     loading.value = true
@@ -46,12 +43,39 @@ export const useRunnerStore = defineStore('runners', () => {
     }
   }
 
+  /** Socket.IO: a runner connected or disconnected. */
+  function updateRunnerStatus(runnerId: string, status: RunnerStatus): void {
+    const runner = runners.value.find((r) => r.id === runnerId)
+    if (runner) {
+      runner.status = status
+    }
+  }
+
+  return {
+    runners,
+    loading,
+    loaded,
+    error,
+    onlineRunners,
+    offlineRunners,
+    runnerById,
+    fetchRunners,
+    updateRunnerStatus,
+  }
+}
+
+type RunnerList = ReturnType<typeof createRunnerList>
+
+/** Register, configure, rotate and delete runners; each reports its outcome as a toast. */
+function createRunnerActions(list: RunnerList) {
+  const { runners } = list
+
   async function createRunner(name: string): Promise<RunnerCreateResult | null> {
     const notifications = useNotificationStore()
     try {
       const result = await runnersApi.createRunner({ name })
       // Refresh runners list
-      await fetchRunners()
+      await list.fetchRunners()
       notifications.success(
         'Runner registered',
         `Runner "${result.name || result.id}" created successfully.`,
@@ -89,7 +113,7 @@ export const useRunnerStore = defineStore('runners', () => {
     const notifications = useNotificationStore()
     try {
       const result = await runnersApi.rotateRunnerToken(id)
-      updateRunnerStatus(id, 'offline')
+      list.updateRunnerStatus(id, 'offline')
       return result
     } catch (e: unknown) {
       notifications.error('Token not rotated', e instanceof Error ? e.message : 'Please try again.')
@@ -114,31 +138,10 @@ export const useRunnerStore = defineStore('runners', () => {
     }
   }
 
-  // --- Socket.IO integration ---
+  return { createRunner, updateRunner, rotateRunnerToken, deleteRunner }
+}
 
-  function updateRunnerStatus(runnerId: string, status: RunnerStatus): void {
-    const runner = runners.value.find((r) => r.id === runnerId)
-    if (runner) {
-      runner.status = status
-    }
-  }
-
-  return {
-    // State
-    runners,
-    loading,
-    loaded,
-    error,
-    // Getters
-    onlineRunners,
-    offlineRunners,
-    runnerById,
-    // Actions
-    fetchRunners,
-    createRunner,
-    updateRunner,
-    rotateRunnerToken,
-    deleteRunner,
-    updateRunnerStatus,
-  }
+export const useRunnerStore = defineStore('runners', () => {
+  const list = createRunnerList()
+  return { ...list, ...createRunnerActions(list) }
 })

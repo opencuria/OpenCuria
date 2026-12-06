@@ -9,31 +9,32 @@
  */
 
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, type Ref } from 'vue'
 
 import type { Plugin, PluginCreateIn, PluginUpdateIn } from '@opencuria/chat-core/plugins'
 import { useAuthStore } from './auth'
 import { useNotificationStore } from './notifications'
 import * as pluginsApi from '@/services/plugins.api'
 
-export const usePluginStore = defineStore('plugins', () => {
-  // --- State ---
+/** Put the server's copy of plugin `id` in place of the listed one. */
+function replacePlugin(plugins: Ref<Plugin[]>, id: string, updated: Plugin): void {
+  const idx = plugins.value.findIndex((p) => p.id === id)
+  if (idx !== -1) plugins.value[idx] = updated
+}
+
+/** The plugin catalog of the active organization; responses for another organization are dropped. */
+function createPluginCatalog() {
   const plugins = ref<Plugin[]>([])
   const loading = ref(false)
   const error = ref<string | null>(null)
   const togglingIds = ref<string[]>([])
-  /** Message of the last failed create/update, for the editor to show. */
-  const lastError = ref<string | null>(null)
   /** Last org id the catalog was loaded for (org-switch safety). */
   const loadedOrgId = ref<string | null>(null)
   /** Monotonic request generation; stale org fetches are discarded. */
   let catalogRequestId = 0
 
-  // --- Getters ---
   /** Plugins that can be enabled in the user's workspaces. */
   const availablePlugins = computed(() => plugins.value.filter((p) => p.available))
-
-  // --- Actions ---
 
   function clear(): void {
     catalogRequestId += 1
@@ -61,25 +62,43 @@ export const usePluginStore = defineStore('plugins', () => {
     const authStore = useAuthStore()
     const orgId = authStore.activeOrganizationId
     const requestId = (catalogRequestId += 1)
+    const current = () => requestId === catalogRequestId && authStore.activeOrganizationId === orgId
     loading.value = true
     error.value = null
     try {
       const list = await pluginsApi.listPlugins()
       // Discard stale responses after an org switch / clear.
-      if (requestId !== catalogRequestId) return
-      if (authStore.activeOrganizationId !== orgId) return
+      if (!current()) return
       plugins.value = list
       loadedOrgId.value = orgId
     } catch (e: unknown) {
-      if (requestId !== catalogRequestId) return
-      if (authStore.activeOrganizationId !== orgId) return
+      if (!current()) return
       error.value = e instanceof Error ? e.message : 'Failed to load plugins'
     } finally {
-      if (requestId === catalogRequestId && authStore.activeOrganizationId === orgId) {
-        loading.value = false
-      }
+      if (current()) loading.value = false
     }
   }
+
+  return {
+    plugins,
+    loading,
+    error,
+    togglingIds,
+    loadedOrgId,
+    availablePlugins,
+    clear,
+    reload,
+    fetchPlugins,
+  }
+}
+
+type PluginCatalog = ReturnType<typeof createPluginCatalog>
+
+/** Create, update and delete plugins; each reports its outcome as a toast. */
+function createPluginEdits(catalog: PluginCatalog) {
+  const { plugins } = catalog
+  /** Message of the last failed create/update, for the editor to show. */
+  const lastError = ref<string | null>(null)
 
   async function createPlugin(data: PluginCreateIn): Promise<Plugin | null> {
     const notifications = useNotificationStore()
@@ -106,8 +125,7 @@ export const usePluginStore = defineStore('plugins', () => {
     lastError.value = null
     try {
       const updated = await pluginsApi.updatePlugin(id, data)
-      const idx = plugins.value.findIndex((p) => p.id === id)
-      if (idx !== -1) plugins.value[idx] = updated
+      replacePlugin(plugins, id, updated)
       if (!options.silent) notifications.success('Plugin updated', `"${updated.name}" was saved.`)
       return updated
     } catch (e: unknown) {
@@ -132,13 +150,19 @@ export const usePluginStore = defineStore('plugins', () => {
     }
   }
 
+  return { lastError, createPlugin, updatePlugin, deletePlugin }
+}
+
+export const usePluginStore = defineStore('plugins', () => {
+  const catalog = createPluginCatalog()
+  const { plugins, togglingIds } = catalog
+
   async function toggleActivation(id: string, active: boolean): Promise<boolean> {
     const notifications = useNotificationStore()
     if (!togglingIds.value.includes(id)) togglingIds.value = [...togglingIds.value, id]
     try {
       const updated = await pluginsApi.togglePluginActivation(id, active)
-      const idx = plugins.value.findIndex((p) => p.id === id)
-      if (idx !== -1) plugins.value[idx] = updated
+      replacePlugin(plugins, id, updated)
       notifications.success(
         active ? 'Plugin enabled' : 'Plugin disabled',
         `"${updated.name}" is now ${active ? 'enabled' : 'disabled'} for this organization.`,
@@ -153,23 +177,5 @@ export const usePluginStore = defineStore('plugins', () => {
     }
   }
 
-  return {
-    // State
-    plugins,
-    loading,
-    error,
-    togglingIds,
-    loadedOrgId,
-    lastError,
-    // Getters
-    availablePlugins,
-    // Actions
-    clear,
-    reload,
-    fetchPlugins,
-    createPlugin,
-    updatePlugin,
-    deletePlugin,
-    toggleActivation,
-  }
+  return { ...catalog, ...createPluginEdits(catalog), toggleActivation }
 })
