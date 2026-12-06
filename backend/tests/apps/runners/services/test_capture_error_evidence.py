@@ -15,7 +15,7 @@ from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.operation_results import apply_result
 from common.workspace_lifecycle import WorkspaceStatus
-from tests.apps.runners.support import has_busy_agent, required
+from tests.apps.runners.support.workflows import has_busy_agent, required
 
 pytestmark = pytest.mark.django_db
 

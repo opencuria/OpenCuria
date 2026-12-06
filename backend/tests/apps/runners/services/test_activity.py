@@ -29,7 +29,7 @@ from tests.apps.runners.factories import (
     create_user,
     create_workspace,
 )
-from tests.apps.runners.support import storage_detail
+from tests.apps.runners.support.workflows import storage_detail
 
 pytestmark = pytest.mark.django_db
 

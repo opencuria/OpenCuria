@@ -18,7 +18,7 @@ from apps.runners.repositories.deletion_progress import (
 from apps.runners.services.composition import RunnerService
 from common.exceptions import ConflictError
 from tests.apps.runners.factories import create_workspace
-from tests.apps.runners.support import (
+from tests.apps.runners.support.workflows import (
     dispatched,
     finish_deletion,
     observe,

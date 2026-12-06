@@ -13,7 +13,7 @@ from apps.runners.models.inventory import (
 from apps.runners.repositories.inventory import InventoryRepository
 from apps.runners.services.inventory_inspection import InventoryInspectionService
 from tests.apps.runners.factories import build_version_fields, capture_version_fields
-from tests.apps.runners.support import scan
+from tests.apps.runners.support.workflows import scan
 
 pytestmark = pytest.mark.django_db
 
@@ -189,7 +189,7 @@ def test_enriched_generation_db_pin_without_physical_observation(runner, workspa
 def test_recursive_physical_consumers_and_logical_pins_ignore_provenance(
     runner, workspace
 ):
-    from tests.apps.runners.support import published_image, resource
+    from tests.apps.runners.support.workflows import published_image, resource
 
     root = published_image(runner, None, "root")
     child = published_image(runner, None, "child")
@@ -214,7 +214,7 @@ def test_recursive_physical_consumers_and_logical_pins_ignore_provenance(
 @pytest.mark.parametrize("state", ["running", "stopped", "unknown"])
 def test_workspace_state_authority_not_disk_order(runner, workspace, reverse, state):
     from apps.runners.models.images import ImageInstance
-    from tests.apps.runners.support import observe
+    from tests.apps.runners.support.workflows import observe
 
     image = ImageInstance.objects.create(
         runner=runner,

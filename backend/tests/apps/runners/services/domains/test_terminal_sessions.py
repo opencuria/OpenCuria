@@ -17,7 +17,7 @@ from apps.runners.services.composition import RunnerService
 from apps.runners.services.ports import RunnerRepositories
 from common import realtime
 from common.workspace_lifecycle import WorkspaceStatus
-from tests.apps.runners.support import mocked_repository
+from tests.apps.runners.support.workflows import mocked_repository
 
 USER = "user-1"
 OTHER_USER = "user-2"

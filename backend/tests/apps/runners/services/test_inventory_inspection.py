@@ -27,7 +27,7 @@ from apps.runners.services.inventory_inspection import (
     StorageInspection,
 )
 from tests.apps.runners.factories import build_version_fields, capture_version_fields
-from tests.apps.runners.support import scan
+from tests.apps.runners.support.workflows import scan
 
 pytestmark = pytest.mark.django_db
 

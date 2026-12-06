@@ -30,7 +30,7 @@ from tests.apps.runners.factories import (
     make_line,
     qemu_workspace,
 )
-from tests.apps.runners.support import drive, has_busy_agent, required
+from tests.apps.runners.support.workflows import drive, has_busy_agent, required
 
 pytestmark = pytest.mark.django_db
 
@@ -330,7 +330,7 @@ def test_retention_keeps_latest_and_newest_and_waits_for_pins(runner, user):
 
 def test_definition_generations_follow_the_same_retention(runner, user):
     from apps.runners.models.images import ImageDefinition
-    from tests.apps.runners.support import finish_build, request_build
+    from tests.apps.runners.support.workflows import finish_build, request_build
 
     definition = ImageDefinition.objects.create(
         name="Retained recipe",

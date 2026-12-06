@@ -8,7 +8,7 @@ import shutil
 import pytest
 
 from apps.runners.realtime.desktop_proxy import inject_kasm_idle_guard
-from tests.apps.runners.support import run_program
+from tests.apps.runners.support.workflows import run_program
 
 
 def test_voice_frame_bridge_accepts_only_embedding_parent_and_its_origin():

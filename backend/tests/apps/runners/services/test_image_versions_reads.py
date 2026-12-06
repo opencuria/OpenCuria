@@ -27,7 +27,7 @@ from tests.apps.runners.factories import (
     make_line,
     qemu_workspace,
 )
-from tests.apps.runners.support import finish_build, request_build
+from tests.apps.runners.support.workflows import finish_build, request_build
 
 pytestmark = pytest.mark.django_db
 

@@ -24,7 +24,7 @@ from apps.runners.repositories.lifecycle import (
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.operation_results import apply_result
 from common.exceptions import ConflictError
-from tests.apps.runners.support import has_busy_agent, result
+from tests.apps.runners.support.workflows import has_busy_agent, result
 
 pytestmark = pytest.mark.django_db
 

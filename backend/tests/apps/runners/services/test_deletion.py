@@ -28,7 +28,7 @@ from apps.runners.services.composition import RunnerService
 from apps.runners.services.operation_results import apply_result
 from common.exceptions import ConflictError, NotFoundError
 from tests.apps.runners.factories import create_workspace
-from tests.apps.runners.support import (
+from tests.apps.runners.support.workflows import (
     dispatched,
     finish_deletion,
     has_busy_agent,

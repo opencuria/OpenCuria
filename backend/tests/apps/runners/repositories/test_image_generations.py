@@ -19,7 +19,7 @@ from apps.runners.repositories.image_generations import (
 )
 from apps.runners.repositories.workspaces import NewWorkspace
 from tests.apps.runners.factories import capture_version_fields, create_workspace
-from tests.apps.runners.support import finish_build, request_build, required
+from tests.apps.runners.support.workflows import finish_build, request_build, required
 
 
 @pytest.mark.django_db

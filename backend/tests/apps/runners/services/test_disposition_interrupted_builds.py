@@ -9,7 +9,7 @@ from apps.runners.schemas.runners import OperationReleasedOut
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.disposition import DispositionService, dispose
 from apps.runners.services.operation_results import apply_result
-from tests.apps.runners.support import (
+from tests.apps.runners.support.workflows import (
     disposition_state,
     finish_build,
     request_build,

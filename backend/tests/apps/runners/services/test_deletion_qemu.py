@@ -21,7 +21,7 @@ from apps.runners.services.storage import StorageService
 from common.generated.realtime_runner import RUNNER_INVENTORY
 from common.realtime_contract import parse_payload
 from tests.apps.runners.factories import create_workspace
-from tests.apps.runners.support import (
+from tests.apps.runners.support.workflows import (
     dispatched,
     finish_deletion,
     observe,

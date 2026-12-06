@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 import apps.runners as runners_app
-from tests.apps.runners.support import run_program
+from tests.apps.runners.support.workflows import run_program
 
 RECIPE = Path(runners_app.__file__).parent / "scripts" / "qemu_desktop_session.sh"
 

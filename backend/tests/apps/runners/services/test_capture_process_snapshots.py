@@ -20,7 +20,7 @@ from apps.runners.services.domains.workspace_provisioning import (
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceStatus
 from tests.apps.runners.factories import create_workspace
-from tests.apps.runners.support import has_busy_agent
+from tests.apps.runners.support.workflows import has_busy_agent
 
 API = {"name": "api", "command": "python -m server", "workdir": "/srv/api"}
 WORKER = {"name": "worker", "command": "rq worker", "workdir": "/srv/worker"}

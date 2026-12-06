@@ -19,7 +19,7 @@ from apps.runners.services.desktop_tickets import issue_desktop_cookie
 from apps.runners.services.domains.process_manager import ProcessLaunch
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceStatus
-from tests.apps.runners.support import mocked_repository
+from tests.apps.runners.support.workflows import mocked_repository
 
 
 @pytest.fixture

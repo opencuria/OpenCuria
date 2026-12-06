@@ -23,7 +23,7 @@ from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.recreate import RecreateService
-from tests.apps.runners.support import has_busy_agent, result
+from tests.apps.runners.support.workflows import has_busy_agent, result
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

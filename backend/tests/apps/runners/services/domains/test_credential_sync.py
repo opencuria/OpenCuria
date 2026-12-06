@@ -35,7 +35,7 @@ from apps.runners.services.domains.workspace_lifecycle import (
 from apps.runners.services.recovery import RecoveryService
 from common.exceptions import ConflictError
 from tests.apps.runners.factories import create_env_credential, create_workspace
-from tests.apps.runners.support import evidence, has_busy_agent
+from tests.apps.runners.support.workflows import evidence, has_busy_agent
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

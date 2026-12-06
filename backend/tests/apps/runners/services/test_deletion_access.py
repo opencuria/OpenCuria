@@ -8,7 +8,7 @@ from apps.runners.repositories.deletion import DeletionRepository as Repo
 from apps.runners.services.deletion import DeletionService
 from common.exceptions import AuthenticationError, NotFoundError
 from tests.apps.runners.factories import create_workspace
-from tests.apps.runners.support import (
+from tests.apps.runners.support.workflows import (
     observe,
     resource,
     superseded,

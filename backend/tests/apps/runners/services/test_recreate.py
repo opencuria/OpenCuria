@@ -23,7 +23,7 @@ from apps.runners.services.composition import RunnerService
 from apps.runners.services.recreate import RecreateResources, RecreateService
 from common.exceptions import ConflictError
 from tests.apps.runners.factories import make_line, qemu_workspace
-from tests.apps.runners.support import drive, has_busy_agent, required, result
+from tests.apps.runners.support.workflows import drive, has_busy_agent, required, result
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

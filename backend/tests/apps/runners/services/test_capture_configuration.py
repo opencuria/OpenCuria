@@ -22,7 +22,7 @@ from apps.runners.services.workspace_configuration import (
 from common.exceptions import ConflictError, NotFoundError
 from common.workspace_lifecycle import WorkspaceStatus
 from tests.apps.runners.factories import create_user
-from tests.apps.runners.support import mocked_repository
+from tests.apps.runners.support.workflows import mocked_repository
 
 
 @pytest.mark.django_db

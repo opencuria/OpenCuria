@@ -21,7 +21,7 @@ from apps.runners.realtime.frontend_socket import NAMESPACE, register_frontend_h
 from apps.runners.repositories.lifecycle import LIFECYCLE_TYPES
 from common.generated import realtime_frontend, realtime_runner
 
-BACKEND = Path(__file__).resolve().parents[4]
+BACKEND = Path(__file__).resolve().parents[2]
 #: Socket.IO's own connection events, not part of the contracts.
 TRANSPORT_EVENTS = {"connect", "disconnect"}
 #: Durable lifecycle commands persisted under another name than their event.

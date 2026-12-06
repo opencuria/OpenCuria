@@ -15,7 +15,7 @@ from apps.runners.services.infra.frontend_bus import FrontendBusService
 from apps.runners.services.runner_diagnostics import FAILED
 from common.exceptions import ConflictError
 from tests.apps.runners.factories import capture_version_fields
-from tests.apps.runners.support import has_busy_agent, required, result
+from tests.apps.runners.support.workflows import has_busy_agent, required, result
 
 pytestmark = pytest.mark.django_db
 

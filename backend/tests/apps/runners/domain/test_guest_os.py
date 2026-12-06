@@ -31,7 +31,7 @@ from tests.apps.runners.factories import (
     make_line,
     qemu_workspace,
 )
-from tests.apps.runners.support import has_busy_agent
+from tests.apps.runners.support.workflows import has_busy_agent
 
 
 def built_image(runner, user, base_distro: str = "windows:11") -> ImageInstance:

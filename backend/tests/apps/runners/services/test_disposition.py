@@ -25,7 +25,7 @@ from apps.runners.schemas.runners import (
 )
 from apps.runners.services.disposition import DispositionService, dispose
 from common.exceptions import AuthenticationError, ConflictError
-from tests.apps.runners.support import disposition_state
+from tests.apps.runners.support.workflows import disposition_state
 
 pytestmark = pytest.mark.django_db
 
@@ -250,7 +250,7 @@ def test_postgres_duplicate_retries_allocate_only_one_successor(
     """Two dispositions must serialize before releasing the same reservation."""
     from django.db import connection
 
-    from tests.apps.runners.support import race
+    from tests.apps.runners.support.workflows import race
 
     if connection.vendor != "postgresql":
         pytest.skip("requires real PostgreSQL row locks")

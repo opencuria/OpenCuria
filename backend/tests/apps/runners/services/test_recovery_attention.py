@@ -22,7 +22,7 @@ from apps.runners.repositories.workspace_operations import WorkspaceOperationRep
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.disposition import DispositionService
 from apps.runners.services.operation_results import apply_result
-from tests.apps.runners.support import storage_detail as detail
+from tests.apps.runners.support.workflows import storage_detail as detail
 
 pytestmark = pytest.mark.django_db
 

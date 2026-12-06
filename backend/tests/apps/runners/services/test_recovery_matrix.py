@@ -32,7 +32,7 @@ from tests.apps.runners.factories import (
     make_line,
     qemu_workspace,
 )
-from tests.apps.runners.support import (
+from tests.apps.runners.support.workflows import (
     evidence,
     has_busy_agent,
     interrupted_capture,
@@ -321,7 +321,7 @@ def test_parent_interruption_matrix(service, runner, workspace, user, mode):
             workspace.id, image.id, has_busy_agent=has_busy_agent
         )
         if mode in {"recreate-create", "recreate-stop"}:
-            from tests.apps.runners.support import result
+            from tests.apps.runners.support.workflows import result
 
             assert result(service, runner, task, "workspace:removed", result="deleted")
             RecreateService.tick()
@@ -473,7 +473,7 @@ def test_sealed_deletion_retry(runner, user):
     from apps.runners.repositories.deletion_progress import (
         DeletionProgressRepository as Progress,
     )
-    from tests.apps.runners.support import (
+    from tests.apps.runners.support.workflows import (
         observe,
         published_image,
         request_deletion,
@@ -509,7 +509,7 @@ def test_exhausted_deletion_retry(runner, user):
     from apps.runners.repositories.deletion_progress import (
         DeletionProgressRepository as Progress,
     )
-    from tests.apps.runners.support import (
+    from tests.apps.runners.support.workflows import (
         dispatched,
         observe,
         published_image,

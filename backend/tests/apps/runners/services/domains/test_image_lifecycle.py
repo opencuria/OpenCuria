@@ -18,7 +18,7 @@ from tests.apps.runners.factories import (
     create_runner,
     create_workspace,
 )
-from tests.apps.runners.support import required
+from tests.apps.runners.support.workflows import required
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

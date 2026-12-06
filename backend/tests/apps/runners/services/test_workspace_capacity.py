@@ -35,7 +35,7 @@ from apps.runners.services.workspace_configuration import (
 )
 from common.exceptions import ConflictError
 from tests.apps.runners.factories import create_image, create_workspace
-from tests.apps.runners.support import has_busy_agent
+from tests.apps.runners.support.workflows import has_busy_agent
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -167,7 +167,7 @@ def test_unknown_create_outcome_keeps_capacity_until_resolved(runner, user):
 
     from apps.runners.services.composition import RunnerService
     from apps.runners.services.disposition import DispositionService
-    from tests.apps.runners.support import evidence
+    from tests.apps.runners.support.workflows import evidence
 
     assert DispositionService.recover_inspection(
         RunnerService(),
@@ -304,7 +304,7 @@ def test_failed_guest_resource_reservation(runner, user, observed, dimension):
     """Workflow failure does not imply that its preserved VM bytes disappeared."""
     from apps.runners.services.composition import RunnerService
     from apps.runners.services.disposition import DispositionService
-    from tests.apps.runners.support import evidence
+    from tests.apps.runners.support.workflows import evidence
 
     workspace, task = create(runner, user)
     command = LifecycleCommand.objects.get(task=task)

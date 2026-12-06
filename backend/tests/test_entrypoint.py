@@ -60,7 +60,7 @@ async def test_uvicorn_websockets_backend_accepts_message_over_one_mib():
 
 def test_entrypoint_runs_one_uvicorn_worker_on_the_sansio_backend() -> None:
     """ASGI scheduler and harness share the single Uvicorn event loop."""
-    entrypoint = Path(__file__).resolve().parents[4] / "entrypoint.sh"
+    entrypoint = Path(__file__).resolve().parents[1] / "entrypoint.sh"
     text = entrypoint.read_text(encoding="utf-8")
     assert "exec uvicorn config.asgi:application" in text
     assert "--ws websockets-sansio" in text

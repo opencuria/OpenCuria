@@ -16,7 +16,7 @@ from apps.runners.services.composition import RunnerRepositories, RunnerService
 from common import realtime
 from common.generated import realtime_frontend as frontend_events
 from common.workspace_lifecycle import WorkspaceStatus
-from tests.apps.runners.support import mocked_repository
+from tests.apps.runners.support.workflows import mocked_repository
 
 # The completion events the clients wait for when a relay is refused.
 RELAYS = [

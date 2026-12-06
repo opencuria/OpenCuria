@@ -14,7 +14,7 @@ from apps.runners.repositories.lifecycle import (
 from apps.runners.schemas.runners import OperationReleasedOut, OperationRetriedOut
 from apps.runners.services.disposition import DispositionService, dispose
 from common.exceptions import ConflictError
-from tests.apps.runners.support import disposition_state
+from tests.apps.runners.support.workflows import disposition_state
 
 pytestmark = pytest.mark.django_db
 

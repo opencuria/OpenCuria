@@ -18,7 +18,7 @@ from apps.runners.services.infra.harness_gateway import get_harness_gateway
 from apps.runners.services.ports import RunnerRepositories
 from common.exceptions import ConflictError
 from tests.apps.runners.factories import make_line, qemu_workspace
-from tests.apps.runners.support import mocked_repository
+from tests.apps.runners.support.workflows import mocked_repository
 
 
 class _FakeHarnessGateway:

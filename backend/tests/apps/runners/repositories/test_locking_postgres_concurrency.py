@@ -48,7 +48,7 @@ from apps.runners.services.workspace_configuration import (
     WorkspaceSelection,
 )
 from common.exceptions import ConflictError
-from tests.apps.runners.support import (
+from tests.apps.runners.support.workflows import (
     has_busy_agent,
     published_image,
     race,
@@ -303,7 +303,7 @@ def test_stale_configuration_vs_inter_child_capture(
 
     from apps.runners.models.workspaces import CaptureRequest
     from apps.runners.services.capture import CaptureService as Capture
-    from tests.apps.runners.support import result
+    from tests.apps.runners.support.workflows import result
 
     if connection.vendor != "postgresql":
         pytest.skip("requires real PostgreSQL row locks")
@@ -372,7 +372,7 @@ def test_duplicate_capture_completion_finishes_parent_once(
         WorkspaceRecreateRequest,
     )
     from apps.runners.services.capture import CaptureService as Capture
-    from tests.apps.runners.support import result
+    from tests.apps.runners.support.workflows import result
 
     if connection.vendor != "postgresql":
         pytest.skip("requires real PostgreSQL row locks")

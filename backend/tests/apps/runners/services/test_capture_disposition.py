@@ -8,7 +8,7 @@ from apps.runners.models.workspaces import (
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.disposition import dispose
 from common.exceptions import ConflictError
-from tests.apps.runners.support import (
+from tests.apps.runners.support.workflows import (
     disposition_state,
     has_busy_agent,
     interrupted_capture,

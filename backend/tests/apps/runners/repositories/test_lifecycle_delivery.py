@@ -22,7 +22,7 @@ from apps.runners.repositories.lifecycle import (
     TaskRepository,
 )
 from apps.runners.services.recovery import RecoveryService
-from tests.apps.runners.support import required
+from tests.apps.runners.support.workflows import required
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

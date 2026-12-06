@@ -32,7 +32,7 @@ from apps.runners.services.workspace_configuration import (
     WorkspaceSelection,
 )
 from common.exceptions import ConflictError
-from tests.apps.runners.support import has_busy_agent, required, scan
+from tests.apps.runners.support.workflows import has_busy_agent, required, scan
 
 pytestmark = pytest.mark.django_db(transaction=True)
 GIB = 1 << 30
