@@ -19,8 +19,7 @@ from apps.runners.models.workspaces import Workspace
 from apps.runners.services.composition import RunnerService
 from apps.scheduled_tasks.models import ScheduledTaskRun
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
-
-from .launch_support import HarnessStub
+from tests.apps.scheduled_tasks.launch_fixtures import HarnessStub
 
 
 class UnexpectedHarness(HarnessStub):

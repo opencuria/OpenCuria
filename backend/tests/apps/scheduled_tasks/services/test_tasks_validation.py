@@ -15,8 +15,7 @@ from apps.scheduled_tasks.services.tasks import (
     validate_schedule,
 )
 from common.exceptions import AuthenticationError, NotFoundError
-
-from .launch_support import StoreStub, make_task
+from tests.apps.scheduled_tasks.launch_fixtures import StoreStub, make_task
 
 CLAUDE_RESOLVE = "apps.harness.engines.connections.EngineConnectionService.resolve"
 CODEX_VALIDATE = (

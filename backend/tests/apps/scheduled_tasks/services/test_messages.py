@@ -29,8 +29,12 @@ from common.utils import hash_token
 from common.workspace_lifecycle import WorkspaceStatus
 from tests.apps.accounts.factories import create_user
 from tests.apps.runners.factories import create_workspace
-
-from .launch_support import HarnessStub, Launch, RunnerStub, make_message
+from tests.apps.scheduled_tasks.launch_fixtures import (
+    HarnessStub,
+    Launch,
+    RunnerStub,
+    make_message,
+)
 
 
 class FakeRunner(RunnerStub):

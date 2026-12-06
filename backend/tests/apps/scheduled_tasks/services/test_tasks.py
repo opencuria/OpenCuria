@@ -13,8 +13,7 @@ from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceOperation
-
-from .launch_support import (
+from tests.apps.scheduled_tasks.launch_fixtures import (
     ChatsStub,
     HarnessStub,
     Launch,

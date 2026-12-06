@@ -8,8 +8,7 @@ from typing_extensions import override
 from apps.scheduled_tasks.models import ScheduledTaskRun
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.services.scheduler import ScheduledTaskScheduler
-
-from .launch_support import StoreStub, make_task
+from tests.apps.scheduled_tasks.launch_fixtures import StoreStub, make_task
 
 
 class FakeRepository(StoreStub):

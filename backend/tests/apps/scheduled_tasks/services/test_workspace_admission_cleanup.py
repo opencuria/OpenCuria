@@ -20,8 +20,7 @@ from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
 from tests.apps.accounts.factories import create_user
 from tests.apps.runners.factories import create_workspace
-
-from .launch_support import HarnessStub
+from tests.apps.scheduled_tasks.launch_fixtures import HarnessStub
 
 
 @pytest.fixture

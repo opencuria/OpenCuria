@@ -16,8 +16,11 @@ from apps.scheduled_tasks.services.launcher import (
     ScheduledRunLauncher,
 )
 from apps.scheduled_tasks.services.tasks import ScheduledTaskService
-
-from .launch_support import RunnerStub, StartingHarness, StoreStub
+from tests.apps.scheduled_tasks.launch_fixtures import (
+    RunnerStub,
+    StartingHarness,
+    StoreStub,
+)
 
 
 class Repository(StoreStub):

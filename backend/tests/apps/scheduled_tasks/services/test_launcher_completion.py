@@ -17,8 +17,7 @@ from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.repositories.tasks import ScheduledTaskRepository
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.services.tasks import ScheduledTaskService
-
-from .launch_support import HarnessStub
+from tests.apps.scheduled_tasks.launch_fixtures import HarnessStub
 
 
 @pytest.fixture
