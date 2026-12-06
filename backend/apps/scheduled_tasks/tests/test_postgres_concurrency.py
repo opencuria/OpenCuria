@@ -104,10 +104,10 @@ def _run_concurrently(
 ) -> tuple[tuple[int, Any], tuple[int, Any]]:
     barrier = threading.Barrier(2)
     with ThreadPoolExecutor(max_workers=2) as executor:
-        futures = [
+        first, second = (
             executor.submit(_postgres_call, barrier, callback) for callback in callbacks
-        ]
-        return tuple(future.result(timeout=20) for future in futures)
+        )
+        return first.result(timeout=20), second.result(timeout=20)
 
 
 def _run_in_thread(callback: Callable[[], Any]) -> tuple[int, Any]:

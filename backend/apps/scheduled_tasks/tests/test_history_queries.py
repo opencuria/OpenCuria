@@ -122,7 +122,8 @@ def test_active_outcomes_are_scoped_by_task_and_message(
         active = ScheduledTaskRepository.active_runs(
             task_id=history_task.id, message_id=runs[0].assistant_message_id
         )
-        assert [(row.id, row.assistant_message.error) for row in active] == [
-            (runs[0].id, "Provider failed")
-        ]
+        assert [
+            (row.id, row.assistant_message and row.assistant_message.error)
+            for row in active
+        ] == [(runs[0].id, "Provider failed")]
     _assert_metadata_reads(queries, 1)

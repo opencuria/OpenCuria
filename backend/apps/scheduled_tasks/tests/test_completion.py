@@ -7,7 +7,9 @@ from unittest.mock import AsyncMock
 import pytest
 from asgiref.sync import sync_to_async
 from django.utils import timezone
+from typing_extensions import Unpack, override
 
+from apps.harness.contracts.runs import NewSessionRequest, StartRunOptions
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.services import HarnessService
 from apps.runners.services.composition import RunnerService
@@ -15,6 +17,8 @@ from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.repositories.tasks import ScheduledTaskRepository
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.services.tasks import ScheduledTaskService
+
+from .launch_support import HarnessStub
 
 
 @pytest.fixture
@@ -56,6 +60,7 @@ def test_completion_maps_persisted_assistant_outcome(
     run.refresh_from_db()
     assert run.status == expected
     assert run.error == error
+    assert run.assistant_message is not None
     assert run.finished_at == run.assistant_message.completed_at
     assert run.completion_check_pending
 
@@ -172,11 +177,20 @@ def test_completion_before_link_rechecks_database_not_stale_returned_assistant(
     )
     service = ScheduledTaskService()
 
-    class CompletedBeforeLinkHarness:
-        def create_session(self, **kwargs):
+    class CompletedBeforeLinkHarness(HarnessStub):
+        @override
+        def create_session(
+            self, **request: Unpack[NewSessionRequest]
+        ) -> HarnessSession:
             return session
 
-        async def start_run(self, *args, **kwargs):
+        @override
+        async def start_run(
+            self,
+            session: HarnessSession,
+            prompt: str,
+            **options: Unpack[StartRunOptions],
+        ) -> HarnessMessage:
             await sync_to_async(HarnessMessage.objects.filter(id=assistant.id).update)(
                 completed_at=timezone.now(), finish="stop"
             )
@@ -192,6 +206,7 @@ def test_completion_before_link_rechecks_database_not_stale_returned_assistant(
     run.refresh_from_db()
     assert run.assistant_message_id == assistant.id
     assert run.status == "succeeded"
+    assert run.assistant_message is not None
     assert run.finished_at == run.assistant_message.completed_at
     assert run.completion_check_pending
 

@@ -1,28 +1,45 @@
 import asyncio
-from datetime import UTC, datetime, time
-from types import SimpleNamespace
+from collections.abc import Callable
+from datetime import UTC, datetime
 
 import pytest
+from typing_extensions import override
 
 from apps.scheduled_tasks.models import ScheduledTaskRun
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.services.scheduler import ScheduledTaskScheduler
 
+from .launch_support import StoreStub, make_task
 
-class FakeRepository:
+
+class FakeRepository(StoreStub):
+    @override
     def due(self, now):
         return []
 
+    @override
     def create_manual_run(self, task, scheduled_for):
-        return SimpleNamespace(
-            id="run",
+        return ScheduledTaskRun(
             scheduled_task=task,
             scheduled_for=scheduled_for,
             status=ScheduledTaskRun.Status.CLAIMED,
         )
 
+    @override
     def update_run(self, run, **fields):
         return run
+
+
+class StartupSkipping(ScheduledRunLauncher):
+    """A launcher whose startup skip only reports itself."""
+
+    def __init__(self, on_skip: Callable[[], None]) -> None:
+        super().__init__(repository=FakeRepository())
+        self.on_skip = on_skip
+
+    @override
+    async def skip_due_on_startup(self, *, now: datetime | None = None) -> None:
+        self.on_skip()
 
 
 @pytest.mark.asyncio
@@ -71,14 +88,10 @@ async def test_scheduler_recovers_under_lease_before_dispatch(
                 raise RuntimeError("recovery failed")
             return 0
 
-    async def skip_due():
-        events.append("skip_due")
-
     monkeypatch.setattr(
         "apps.scheduled_tasks.services.scheduler.ScheduledTaskLease", FakeLease
     )
-    service = ScheduledRunLauncher(repository=FakeRepository())
-    service.skip_due_on_startup = skip_due
+    service = StartupSkipping(lambda: events.append("skip_due"))
     scheduler = ScheduledTaskScheduler(launcher=service, recovery=FakeRecovery())
     if recovery_fails:
         with pytest.raises(RuntimeError, match="recovery failed"):
@@ -111,9 +124,7 @@ async def test_scheduler_does_not_dispatch_until_harness_repair_finishes(monkeyp
     class FakeRecovery:
         def recover_backend_restart(self):
             events.append("schedule_recovery")
-
-    async def skip_due():
-        pass
+            return 0
 
     async def repair():
         events.append("harness_recovery")
@@ -128,8 +139,7 @@ async def test_scheduler_does_not_dispatch_until_harness_repair_finishes(monkeyp
     monkeypatch.setattr(
         "apps.scheduled_tasks.services.scheduler.ScheduledTaskLease", FakeLease
     )
-    service = ScheduledRunLauncher(repository=FakeRepository())
-    service.skip_due_on_startup = skip_due
+    service = StartupSkipping(lambda: None)
     scheduler = ScheduledTaskScheduler(launcher=service, recovery=FakeRecovery())
     scheduler._run = dispatch
     await scheduler.start(before_dispatch=repair)
@@ -148,28 +158,26 @@ async def test_scheduler_does_not_dispatch_until_harness_repair_finishes(monkeyp
 @pytest.mark.asyncio
 async def test_scheduler_launches_due_work_supervised_without_waiting(monkeypatch):
     due = datetime(2025, 1, 1, 9, tzinfo=UTC)
-    task = SimpleNamespace(
-        id="task",
-        next_run_at=due,
-        local_time=time(9),
-        timezone_name="UTC",
-        harness_id="native",
-        run_date=None,
-        recurrence="daily",
-        weekdays=[],
-        cron_expression="",
-        enabled=True,
-    )
-    repo = FakeRepository()
-    repo.due = lambda now: [task]
-    repo.advance = lambda task_id, *, expected, next_run_at: True
-    repo.claim = lambda task, *, scheduled_for, next_run_at: SimpleNamespace(
-        id="claim",
-        status=ScheduledTaskRun.Status.CLAIMED,
-        scheduled_for=scheduled_for,
-        scheduled_task=task,
-    )
-    repo.runs_for_occurrence = lambda task_id, scheduled_for: None
+    task = make_task(next_run_at=due)
+
+    class DueTask(FakeRepository):
+        @override
+        def due(self, now):
+            return [task]
+
+        @override
+        def claim(self, task, *, scheduled_for, next_run_at):
+            return ScheduledTaskRun(
+                status=ScheduledTaskRun.Status.CLAIMED,
+                scheduled_for=scheduled_for,
+                scheduled_task=task,
+            )
+
+        @override
+        def runs_for_occurrence(self, task_id, scheduled_for):
+            return None
+
+    repo = DueTask()
     service = ScheduledRunLauncher(repository=repo)
     started = asyncio.Event()
     gate = asyncio.Event()

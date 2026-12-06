@@ -1,7 +1,6 @@
 """Internal scheduled admission rollback works under lifecycle fences."""
 
 import uuid
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -21,6 +20,8 @@ from apps.runners.models.workspaces import (
 from apps.runners.tests.factories import create_workspace
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
+
+from .launch_support import HarnessStub
 
 
 @pytest.fixture
@@ -94,27 +95,27 @@ def _claimed_chat(schedule):
     return session, run
 
 
-def _cleanup(schedule, session, run):
-    notify = AsyncMock()
-    harness = SimpleNamespace(conversation_events=SimpleNamespace(emit=notify))
+def _cleanup(schedule, session, run) -> list[uuid.UUID]:
+    """Clean up an unstarted chat; return the workspaces announced."""
+    harness = HarnessStub()
     async_to_sync(ScheduledRunLauncher()._cleanup_unstarted_session)(
         harness, session, run, schedule
     )
-    return notify
+    return harness.events.emitted
 
 
 @pytest.mark.django_db
 def test_cleanup_discards_unstarted_chat_and_detaches_claim(schedule):
     session, run = _claimed_chat(schedule)
 
-    notify = _cleanup(schedule, session, run)
+    emitted = _cleanup(schedule, session, run)
 
     assert not HarnessSession.objects.filter(pk=session.pk).exists()
     assert run.session is None
     run.refresh_from_db()
     assert run.session_id is None
     assert run.status == ScheduledTaskRun.Status.CLAIMED
-    notify.assert_awaited_once_with(schedule.workspace_id)
+    assert emitted == [schedule.workspace_id]
 
 
 @pytest.mark.django_db
@@ -154,7 +155,9 @@ def test_cleanup_preserves_real_or_unowned_sessions(schedule, preserve):
             scheduled_task=schedule, scheduled_for=timezone.now(), session=session
         )
     elif preserve == "wrong_claim":
-        claim = SimpleNamespace(id=uuid.uuid4(), session=session)
+        claim = ScheduledTaskRun(
+            id=uuid.uuid4(), scheduled_task=schedule, session=session
+        )
     elif preserve == "child":
         HarnessSession.objects.create(
             workspace=schedule.workspace,
@@ -165,9 +168,9 @@ def test_cleanup_preserves_real_or_unowned_sessions(schedule, preserve):
         other = Organization.objects.create(name="Other", slug=uuid.uuid4().hex)
         HarnessSession.objects.filter(pk=session.pk).update(organization_id=other.id)
 
-    notify = _cleanup(schedule, session, claim)
+    emitted = _cleanup(schedule, session, claim)
 
     assert HarnessSession.objects.filter(pk=session.pk).exists()
     run.refresh_from_db()
     assert run.session_id == session.id
-    notify.assert_not_awaited()
+    assert emitted == []

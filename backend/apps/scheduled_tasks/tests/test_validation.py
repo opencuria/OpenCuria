@@ -1,12 +1,13 @@
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
-from types import SimpleNamespace
 
 import pytest
 from django.utils import timezone
+from typing_extensions import override
 
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.provider_accounts.service import WorkspaceAccountRequiredError
+from apps.scheduled_tasks.models import ScheduledTask
 from apps.scheduled_tasks.services.tasks import (
     InvalidTaskError,
     ScheduledTaskService,
@@ -14,6 +15,8 @@ from apps.scheduled_tasks.services.tasks import (
     validate_schedule,
 )
 from common.exceptions import AuthenticationError, NotFoundError
+
+from .launch_support import StoreStub, make_task
 
 CLAUDE_RESOLVE = "apps.harness.engines.connections.EngineConnectionService.resolve"
 CODEX_VALIDATE = (
@@ -45,42 +48,28 @@ def test_skill_ids_must_be_uuid_strings(skills):
 
 @pytest.mark.asyncio
 async def test_update_model_and_skill_changes_are_validated_without_chat_creation():
-    class Repository:
+    class Repository(StoreStub):
+        def __init__(self) -> None:
+            self.updates: list[dict[str, object]] = []
+
+        @override
         def update(self, task, **fields):
-            task.updated = fields
+            self.updates.append(fields)
             return task
 
     class Harness:
         def validate_provider_for_run(self, organization_id, session):
             return "openrouter/test"
 
-    task = SimpleNamespace(
-        name="scheduled",
-        prompt="review",
-        mode="build",
-        model="",
-        reasoning_effort="",
-        skill_ids=[],
-        harness_id="native",
-        recurrence="daily",
-        weekdays=[],
-        cron_expression="",
-        run_date=None,
-        local_time="09:00",
-        timezone_name="UTC",
-        enabled=True,
-        next_run_at=datetime.now(UTC),
-        workspace_id="workspace",
-        organization_id="org",
-        owner_id=1,
-    )
-    service = ScheduledTaskService(repository=Repository(), harness=Harness())
+    task = make_task(name="scheduled", prompt="review", next_run_at=datetime.now(UTC))
+    repo = Repository()
+    service = ScheduledTaskService(repository=repo, harness=Harness())
     with pytest.raises(ValueError, match="model must be a string"):
         service.update(task, {"model": 3})
     with pytest.raises(ValueError, match="Invalid skill_id"):
         service.update(task, {"skill_ids": ["nope"]})
-    updated = service.update(task, {"model": "openrouter/new-model"})
-    assert updated.updated["model"] == "openrouter/new-model"
+    service.update(task, {"model": "openrouter/new-model"})
+    assert repo.updates[-1]["model"] == "openrouter/new-model"
 
 
 def test_cron_schedule_normalizes_expression_and_ignores_weekdays():
@@ -146,32 +135,21 @@ def test_once_schedule_rejects_missing_or_invalid_date(run_date):
 
 
 def test_once_update_requires_future_time_only_while_enabled():
-    class Repository:
+    class Repository(StoreStub):
+        @override
         def update(self, task, **fields):
             for key, value in fields.items():
                 setattr(task, key, value)
             return task
 
     past = datetime(2020, 1, 1, 9, tzinfo=UTC)
-    task = SimpleNamespace(
+    task = make_task(
         name="once",
         prompt="review",
-        mode="build",
-        model="",
-        reasoning_effort="",
-        skill_ids=[],
-        harness_id="native",
         recurrence="once",
-        weekdays=[],
-        cron_expression="",
         run_date=date(2020, 1, 1),
-        local_time=time(9),
-        timezone_name="UTC",
         enabled=False,
         next_run_at=past,
-        workspace_id="workspace",
-        organization_id="org",
-        owner_id=1,
     )
     service = ScheduledTaskService(repository=Repository())
     # A finished one-time task stays editable while it is disabled.
@@ -190,15 +168,16 @@ def test_cron_schedule_rejects_missing_or_invalid_expression(expression):
         validate_schedule({"recurrence": "cron", "cron_expression": expression})
 
 
-class CapturingRepository:
+class CapturingRepository(StoreStub):
     """Record created schedule values without touching the database."""
 
-    def __init__(self):
-        self.created = None
+    def __init__(self) -> None:
+        self.created: dict[str, object] = {}
 
-    def create(self, **values):
-        self.created = values
-        return SimpleNamespace(**values)
+    @override
+    def create(self, **fields):
+        self.created = fields
+        return ScheduledTask(**fields)
 
 
 def _create_schedule(service, **engine):
@@ -345,4 +324,4 @@ def test_external_engine_schedule_requires_owner_authorization(
         assert excinfo.value.__cause__ is error
     else:
         assert excinfo.value is error
-    assert repo.created is None
+    assert not repo.created

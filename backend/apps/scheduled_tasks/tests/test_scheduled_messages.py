@@ -10,10 +10,12 @@ from types import SimpleNamespace
 import pytest
 from asgiref.sync import sync_to_async
 from django.utils import timezone
+from typing_extensions import Unpack, override
 
 from apps.accounts.tests.factories import create_user
+from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.models.scheduled_messages import HarnessScheduledMessage
-from apps.harness.models.sessions import HarnessSession
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.scheduled_messages.service import ScheduledMessageService
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus
@@ -28,51 +30,64 @@ from apps.scheduled_tasks.services.scheduler import ScheduledTaskScheduler
 from common.utils import hash_token
 from common.workspace_lifecycle import WorkspaceStatus
 
+from .launch_support import HarnessStub, RunnerStub, make_message
 
-class FakeRunner:
+
+class FakeRunner(RunnerStub):
     """Workspace lifecycle double that resumes a stopped workspace."""
 
-    def __init__(self, status: str = WorkspaceStatus.RUNNING, owner: bool = True):
+    def __init__(
+        self, status: str = WorkspaceStatus.RUNNING.value, *, owner: bool = True
+    ) -> None:
         self.status = status
         self.owner = owner
         self.resumed: list[uuid.UUID] = []
         self.touched: list[uuid.UUID] = []
-        self.workspace_lifecycle = self.workspace_access = self
 
-    def get_workspace_launch_state(self, workspace_id):
+    @override
+    def get_workspace_launch_state(self, workspace_id, /):
         return self.status, None, "online", True, None
 
-    def is_active_workspace_owner(self, user_id, workspace_id, *, organization_id):
+    @override
+    def is_active_workspace_owner(self, user_id, workspace_id, /, *, organization_id):
         return self.owner
 
-    async def resume_workspace(self, workspace_id):
+    @override
+    async def resume_workspace(self, workspace_id, /):
         self.resumed.append(workspace_id)
-        self.status = WorkspaceStatus.RUNNING
+        self.status = WorkspaceStatus.RUNNING.value
 
-    async def touch_workspace_activity(self, workspace_id):
+    @override
+    async def touch_workspace_activity(self, workspace_id, /):
         self.touched.append(workspace_id)
 
 
-class FakeDelivery:
+class FakeDelivery(HarnessStub):
     """Harness facade double recording new turns."""
 
     def __init__(self, start_error: Exception | None = None) -> None:
+        super().__init__()
         self.start_error = start_error
         self.starts: list[str] = []
 
+    @override
     def is_running(self, session_id):
         return False
 
-    async def steer_run(self, session, prompt, *, user_id=None):
-        raise AssertionError("idle chats are not steered")
-
-    async def start_run(self, session, prompt, **kwargs):
+    @override
+    async def start_run(
+        self,
+        session: HarnessSession,
+        prompt: str,
+        **options: Unpack[StartRunOptions],
+    ) -> HarnessMessage:
         if self.start_error is not None:
             raise self.start_error
         self.starts.append(prompt)
+        return make_message(session=session, role="assistant")
 
 
-async def _drop(event: str, data: dict, workspace_id: str) -> None:
+async def _drop(event: str, data: dict[str, object], workspace_id: str) -> None:
     return None
 
 
@@ -132,7 +147,7 @@ async def test_due_message_resumes_a_stopped_workspace_and_is_sent(chat):
     now = timezone.now()
     await sync_to_async(chat.schedule)("Deploy", now - timedelta(seconds=5))
     await sync_to_async(chat.schedule)("Later", now + timedelta(hours=1))
-    runner = FakeRunner(status=WorkspaceStatus.STOPPED)
+    runner = FakeRunner(status=WorkspaceStatus.STOPPED.value)
     delivery = FakeDelivery()
 
     await _dispatcher(runner, delivery).dispatch_due(now=now)

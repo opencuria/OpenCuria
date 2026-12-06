@@ -5,44 +5,48 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from typing_extensions import Unpack, override
 
+from apps.harness.contracts.runs import NewSessionRequest
+from apps.harness.models.sessions import HarnessSession
 from apps.plugins.services.skills import PluginSkillService
-from apps.scheduled_tasks.models import ScheduledTaskRun
-from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
+from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
+from apps.scheduled_tasks.services.launcher import (
+    RunConfiguration,
+    ScheduledRunLauncher,
+)
 from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 
+from .launch_support import RunnerStub, StartingHarness, StoreStub
 
-class Repository:
+
+class Repository(StoreStub):
+    def __init__(self) -> None:
+        self.created: dict[str, object] = {}
+
+    @override
     def run_number(self, run):
         return 3
 
-    def __init__(self):
-        self.created = None
-        self.updated = None
+    @override
+    def create(self, **fields):
+        self.created = fields
+        return ScheduledTask(**fields)
 
-    def create(self, **values):
-        self.created = values
-        return SimpleNamespace(**values)
-
-    def update(self, task, **values):
-        self.updated = values
-        for key, value in values.items():
-            setattr(task, key, value)
-        return task
-
-    def update_run(self, run, **values):
-        for key, value in values.items():
+    @override
+    def update_run(self, run, **fields):
+        for key, value in fields.items():
             setattr(run, key, value)
         return run
 
 
-class Runner:
-    async def touch_workspace_activity(self, workspace_id):
+class Runner(RunnerStub):
+    @override
+    async def touch_workspace_activity(self, workspace_id, /):
         return None
 
 
-class Workspace:
-    id = uuid.uuid4()
+WORKSPACE_ID = uuid.uuid4()
 
 
 @pytest.fixture
@@ -68,7 +72,7 @@ def test_create_claude_schedule_normalizes_defaults_and_keeps_auth_out_of_config
     task = service.create(
         organization_id=org_id,
         owner_id=37,
-        workspace_id=Workspace.id,
+        workspace_id=WORKSPACE_ID,
         values={
             "name": "Claude review",
             "prompt": "Review this repo",
@@ -123,7 +127,7 @@ def test_create_claude_schedule_validates_skills_and_rejects_foreign_ids(
             service.create(
                 organization_id=uuid.uuid4(),
                 owner_id=37,
-                workspace_id=Workspace.id,
+                workspace_id=WORKSPACE_ID,
                 values={**base, field: value},
             )
 
@@ -131,7 +135,7 @@ def test_create_claude_schedule_validates_skills_and_rejects_foreign_ids(
     created = service.create(
         organization_id=org_id,
         owner_id=37,
-        workspace_id=Workspace.id,
+        workspace_id=WORKSPACE_ID,
         values={**base, "skill_ids": [owner_skill_id]},
     )
     assert created.skill_ids == [owner_skill_id]
@@ -140,24 +144,24 @@ def test_create_claude_schedule_validates_skills_and_rejects_foreign_ids(
 
 @pytest.mark.parametrize("name", ["Claude review", "x" * 255])
 def test_claude_run_dispatch_passes_harness_and_owner_without_secret(name):
-    captured = {}
+    captured: dict[str, object] = {}
 
-    class FakeHarness:
-        def create_session(self, **values):
-            captured.update(values)
-            return SimpleNamespace(id=uuid.uuid4(), **values)
-
-        async def start_run(self, session, prompt, **values):
-            return SimpleNamespace(id=uuid.uuid4())
+    class FakeHarness(StartingHarness):
+        @override
+        def create_session(
+            self, **request: Unpack[NewSessionRequest]
+        ) -> HarnessSession:
+            captured.update(request)
+            return super().create_session(**request)
 
     repo = Repository()
     service = ScheduledRunLauncher(
         repository=repo, harness=FakeHarness(), runner=Runner()
     )
-    task = SimpleNamespace(
+    task = RunConfiguration(
         id=uuid.uuid4(),
         name=name,
-        workspace_id=Workspace.id,
+        workspace_id=WORKSPACE_ID,
         organization_id=uuid.uuid4(),
         owner_id=37,
         prompt="Review this repo",
@@ -167,7 +171,7 @@ def test_claude_run_dispatch_passes_harness_and_owner_without_secret(name):
         harness_id="claude",
         skill_ids=[],
     )
-    run = SimpleNamespace(
+    run = ScheduledTaskRun(
         id=uuid.uuid4(),
         status=ScheduledTaskRun.Status.CLAIMED,
         configuration_snapshot={"harness_id": "claude"},
@@ -181,6 +185,6 @@ def test_claude_run_dispatch_passes_harness_and_owner_without_secret(name):
     assert captured["harness_id"] == "claude"
     assert captured["user_id"] == task.owner_id
     assert captured["title"] == f"{name[:252]} #3"
-    assert len(captured["title"]) <= 255
+    assert len(f"{name[:252]} #3") <= 255
     assert "connection_id" not in captured
     assert "token" not in captured

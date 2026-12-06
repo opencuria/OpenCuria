@@ -9,7 +9,9 @@ import pytest
 from asgiref.sync import sync_to_async
 from django.contrib.auth import get_user_model
 from django.utils import timezone
+from typing_extensions import Unpack, override
 
+from apps.harness.contracts.runs import NewSessionRequest, StartRunOptions
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.organizations.models import Membership, Organization
 from apps.runners.models.runners import Runner
@@ -18,9 +20,12 @@ from apps.runners.services.composition import RunnerService
 from apps.scheduled_tasks.models import ScheduledTaskRun
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
 
+from .launch_support import HarnessStub
 
-class UnexpectedHarness:
-    def create_session(self, **values):
+
+class UnexpectedHarness(HarnessStub):
+    @override
+    def create_session(self, **request: Unpack[NewSessionRequest]) -> HarnessSession:
         pytest.fail("an unavailable workspace must not start a chat")
 
 
@@ -55,14 +60,23 @@ def test_started_launch_marks_workspace_active(scheduled_run_setup):
     stale = timezone.now() - timedelta(hours=1)
     Workspace.objects.filter(pk=workspace.pk).update(last_activity_at=stale)
 
-    class Harness:
-        def create_session(self, **values):
+    class Harness(HarnessStub):
+        @override
+        def create_session(
+            self, **request: Unpack[NewSessionRequest]
+        ) -> HarnessSession:
             return HarnessSession.objects.create(
-                workspace_id=values["workspace_id"],
-                organization_id=values["organization_id"],
+                workspace_id=request["workspace_id"],
+                organization_id=request["organization_id"],
             )
 
-        async def start_run(self, session, prompt, **values):
+        @override
+        async def start_run(
+            self,
+            session: HarnessSession,
+            prompt: str,
+            **options: Unpack[StartRunOptions],
+        ) -> HarnessMessage:
             return await sync_to_async(HarnessMessage.objects.create)(
                 session=session, role="assistant"
             )

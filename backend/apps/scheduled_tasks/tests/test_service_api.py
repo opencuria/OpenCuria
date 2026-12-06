@@ -75,7 +75,9 @@ def test_run_now_links_provider_backed_chat_and_terminal_outcome(
     async def complete_run():
         result = await ScheduledRunLauncher(harness=service).run_now(task)
         gate.set()
-        await service.run_registry.get_task(str(result.session_id))
+        running = service.run_registry.get_task(str(result.session_id))
+        assert running is not None
+        await running
         return result
 
     run = asyncio.run(complete_run())
@@ -255,7 +257,9 @@ def test_real_harness_failure_and_abort_settle_before_idle(
 
     async def complete():
         run = await ScheduledRunLauncher(harness=harness).run_now(task)
+        assert run.session_id is not None
         running = harness.run_registry.get_task(str(run.session_id))
+        assert running is not None
         await asyncio.wait_for(entered.wait(), timeout=5)
         if outcome == "abort":
             await harness.abort_run(run.session_id)
