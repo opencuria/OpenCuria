@@ -306,7 +306,7 @@ function createVmClipboard(
     }
   }
 
-  function copySelectionDuringGesture(context: Window & typeof globalThis, shift = false): boolean {
+  function copySelectionDuringGesture(context: Window, shift = false): boolean {
     const guard = viewerGuard(workspaceId, state)
     if (!guard.usable() || clipboardBusy.value) return false
     clipboardBusy.value = true

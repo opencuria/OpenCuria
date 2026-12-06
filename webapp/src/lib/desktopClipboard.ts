@@ -4,7 +4,7 @@ interface DesktopClipboardActions {
   enabled: () => boolean
   blocked?: () => boolean
   copy: (context: Window) => void
-  copySelectionDuringGesture?: (context: Window & typeof globalThis, shift: boolean) => void
+  copySelectionDuringGesture?: (context: Window, shift: boolean) => void
   paste: (text: string) => Promise<boolean>
 }
 
@@ -52,7 +52,7 @@ class DesktopClipboardBinding {
 
   constructor(
     private readonly doc: Document,
-    private readonly win: Window & typeof globalThis,
+    private readonly win: Window,
     private readonly actions: DesktopClipboardActions,
   ) {
     this.input = doc.createElement('textarea')
@@ -246,7 +246,7 @@ export function bindDesktopClipboard(
   actions: DesktopClipboardActions,
 ): () => void {
   const doc = frame.contentDocument
-  const win = frame.contentWindow as (Window & typeof globalThis) | null
+  const win = frame.contentWindow
   // The DOM types claim a body; a frame that has not parsed one yet has none.
   const body: HTMLElement | null = doc?.body ?? null
   if (!doc || !win || !body) return () => undefined

@@ -13,13 +13,13 @@ function createFrame() {
   return {
     frame,
     doc,
-    win: frame.contentWindow as Window & typeof globalThis,
+    win: present(frame.contentWindow),
     canvas,
   }
 }
 
 function keyboard(
-  win: Window & typeof globalThis,
+  win: Window,
   target: EventTarget,
   type: 'keydown' | 'keyup',
   options: KeyboardEventInit,
@@ -30,7 +30,7 @@ function keyboard(
 }
 
 function pasteEvent(
-  win: Window & typeof globalThis,
+  win: Window,
   target: EventTarget,
   text: string,
   types: string[] = ['text/plain'],

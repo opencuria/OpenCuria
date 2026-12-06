@@ -104,7 +104,7 @@ interface CopyOptions {
 interface CopyRun {
   label: string
   signal: AbortSignal | undefined
-  context: Window & typeof globalThis
+  context: Window
   allowDialog: boolean
 }
 
@@ -206,7 +206,7 @@ export async function copyToClipboard(
   const run: CopyRun = {
     label,
     signal: options.signal,
-    context: (options.context ?? window) as Window & typeof globalThis,
+    context: options.context ?? window,
     allowDialog: options.fallback !== 'none',
   }
   let ok: boolean
