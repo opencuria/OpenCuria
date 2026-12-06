@@ -7,6 +7,7 @@ from django.utils import timezone
 from apps.harness.runs.recovery import RunRecoveryService
 from apps.scheduled_tasks.models import ScheduledTaskRun
 from apps.scheduled_tasks.repositories.tasks import ScheduledTaskRepository
+from apps.scheduled_tasks.services.ports import TaskStore
 
 
 class ScheduledTaskRecoveryService:
@@ -14,10 +15,10 @@ class ScheduledTaskRecoveryService:
 
     def __init__(
         self,
-        repository: type[ScheduledTaskRepository] | None = None,
+        repository: TaskStore | None = None,
         harness: RunRecoveryService | None = None,
     ) -> None:
-        self.repository = repository or ScheduledTaskRepository
+        self.repository: TaskStore = repository or ScheduledTaskRepository
         self.harness = harness or RunRecoveryService()
 
     def recover_backend_restart(self) -> int:

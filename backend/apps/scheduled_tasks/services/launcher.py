@@ -15,13 +15,19 @@ from pydantic import JsonValue, TypeAdapter
 from typing_extensions import TypedDict
 
 from apps.harness.contracts.runs import NewSessionRequest
-from apps.harness.execution.service import HarnessFacade, get_harness_service
+from apps.harness.execution.service import get_harness_service
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.sessions.conversations import ConversationService
-from apps.runners.services.composition import RunnerService, get_runner_service
+from apps.runners.services.composition import get_runner_service
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.recurrence import next_occurrence
 from apps.scheduled_tasks.repositories.tasks import ScheduledTaskRepository
+from apps.scheduled_tasks.services.ports import (
+    LaunchHarness,
+    LaunchRunners,
+    TaskStore,
+    UnstartedChats,
+)
 from apps.scheduled_tasks.services.tasks import ScheduledTaskService, task_schedule
 from apps.scheduled_tasks.services.workspace_admission import WorkspaceAdmission
 from common.exceptions import ConflictError
@@ -79,23 +85,23 @@ class ScheduledRunLauncher:
 
     def __init__(
         self,
-        repository: type[ScheduledTaskRepository] | None = None,
-        harness: HarnessFacade | None = None,
-        runner: RunnerService | None = None,
-        conversations: ConversationService | None = None,
+        repository: TaskStore | None = None,
+        harness: LaunchHarness | None = None,
+        runner: LaunchRunners | None = None,
+        conversations: UnstartedChats | None = None,
     ) -> None:
-        self.repository = repository or ScheduledTaskRepository
+        self.repository: TaskStore = repository or ScheduledTaskRepository
         self.harness = harness
         self.runner = runner
-        self.conversations = conversations or ConversationService()
+        self.conversations: UnstartedChats = conversations or ConversationService()
         self.tasks = ScheduledTaskService(repository=self.repository)
         self.admission = WorkspaceAdmission(runner=runner)
 
-    def harness_service(self) -> HarnessFacade:
+    def harness_service(self) -> LaunchHarness:
         """Return the injected harness or the process-wide one."""
         return self.harness or get_harness_service()
 
-    def runner_service(self) -> RunnerService:
+    def runner_service(self) -> LaunchRunners:
         """Return the injected runner service or the process-wide one."""
         return self.runner or get_runner_service()
 
@@ -191,7 +197,7 @@ class ScheduledRunLauncher:
 
     async def _cleanup_unstarted_session(
         self,
-        service: HarnessFacade,
+        service: LaunchHarness,
         session: HarnessSession,
         run: ScheduledTaskRun,
         task: RunConfiguration,
@@ -299,7 +305,7 @@ class ScheduledRunLauncher:
             raise
 
     async def _create_and_start_run(
-        self, task: RunConfiguration, run: ScheduledTaskRun, service: HarnessFacade
+        self, task: RunConfiguration, run: ScheduledTaskRun, service: LaunchHarness
     ) -> ScheduledTaskRun:
         """Create, persist, and admit a chat before exposing cancellation."""
         number = await sync_to_async(self.repository.run_number)(run)

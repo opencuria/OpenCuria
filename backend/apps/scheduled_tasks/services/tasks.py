@@ -12,8 +12,8 @@ import structlog
 from django.utils import timezone
 from typing_extensions import TypeIs
 
-from apps.harness.execution.service import HarnessFacade, get_harness_service
-from apps.harness.runs.settings import RunSettingsService
+from apps.harness.execution.service import get_harness_service
+from apps.harness.runs.settings import NativeRunReadiness, RunSettingsService
 from apps.harness.sessions.conversations import ConversationService
 from apps.plugins.services.skills import PluginSkillService
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
@@ -24,6 +24,7 @@ from apps.scheduled_tasks.recurrence import (
     valid_timezone,
 )
 from apps.scheduled_tasks.repositories.tasks import ScheduledTaskRepository
+from apps.scheduled_tasks.services.ports import TaskStore
 from common.exceptions import NotFoundError
 
 log = structlog.get_logger(__name__)
@@ -226,19 +227,19 @@ class ScheduledTaskService:
 
     def __init__(
         self,
-        repository: type[ScheduledTaskRepository] | None = None,
-        harness: HarnessFacade | None = None,
+        repository: TaskStore | None = None,
+        harness: NativeRunReadiness | None = None,
         skills: PluginSkillService | None = None,
         conversations: ConversationService | None = None,
         run_settings: RunSettingsService | None = None,
     ) -> None:
-        self.repository = repository or ScheduledTaskRepository
+        self.repository: TaskStore = repository or ScheduledTaskRepository
         self.harness = harness
         self.skills = skills or PluginSkillService()
         self.conversations = conversations or ConversationService()
         self.run_settings = run_settings or RunSettingsService(harness=self._harness)
 
-    def _harness(self) -> HarnessFacade:
+    def _harness(self) -> NativeRunReadiness:
         return self.harness or get_harness_service()
 
     def list(self, *, organization_id: uuid.UUID, owner_id: int) -> list[ScheduledTask]:

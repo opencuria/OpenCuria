@@ -9,7 +9,8 @@ from dataclasses import dataclass
 import structlog
 from asgiref.sync import sync_to_async
 
-from apps.runners.services.composition import RunnerService, get_runner_service
+from apps.runners.services.composition import get_runner_service
+from apps.scheduled_tasks.services.ports import LaunchRunners
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
 
@@ -93,10 +94,10 @@ def _clean_skip(state: _LaunchState) -> WorkspaceSkip | None:
 class WorkspaceAdmission:
     """Resume workspaces for scheduled work and explain refused launches."""
 
-    def __init__(self, runner: RunnerService | None = None) -> None:
+    def __init__(self, runner: LaunchRunners | None = None) -> None:
         self.runner = runner
 
-    def _runner(self) -> RunnerService:
+    def _runner(self) -> LaunchRunners:
         return self.runner or get_runner_service()
 
     async def prepare_workspace(

@@ -15,6 +15,7 @@ from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.repositories.lease import ScheduledTaskLease
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.services.messages import ScheduledMessageDispatcher
+from apps.scheduled_tasks.services.ports import RestartRecovery
 from apps.scheduled_tasks.services.recovery import ScheduledTaskRecoveryService
 
 log = structlog.get_logger(__name__)
@@ -28,7 +29,7 @@ class ScheduledTaskScheduler:
         launcher: ScheduledRunLauncher | None = None,
         *,
         interval: float = 5.0,
-        recovery: ScheduledTaskRecoveryService | None = None,
+        recovery: RestartRecovery | None = None,
         messages: ScheduledMessageDispatcher | None = None,
     ) -> None:
         self.launcher = launcher or ScheduledRunLauncher()
