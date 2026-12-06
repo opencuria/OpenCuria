@@ -49,7 +49,7 @@ def recording_service(provider: FakeProvider):
         ),
         emit=emit,
         provider_factory=lambda org: provider,
-        runner_factory=lambda **kwargs: RecordingRunner(**kwargs),
+        runner_factory=RecordingRunner,
         accessor_factory=accessor,
     )
     service.metadata.generate_title = no_title

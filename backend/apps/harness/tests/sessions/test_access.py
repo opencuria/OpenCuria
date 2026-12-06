@@ -38,13 +38,14 @@ async def test_external_session_rejects_nonowner_before_writing(
         else "Only the session owner may edit an external conversation"
     )
 
+    if action == "start":
+        attempt = service.start_run(session, "hello", user_id=user_id)
+    else:
+        attempt = service.edit_user_message(
+            session.id, message_id=uuid.uuid4(), prompt="edit", user_id=user_id
+        )
     with pytest.raises(AuthenticationError) as caught:
-        if action == "start":
-            await service.start_run(session, "hello", user_id=user_id)
-        else:
-            await service.edit_user_message(
-                session.id, message_id=uuid.uuid4(), prompt="edit", user_id=user_id
-            )
+        await attempt
 
     assert caught.value.message == expected
     assert caught.value.code == "authentication_error"
@@ -84,6 +85,6 @@ def test_user_promptability_depends_only_on_parentage() -> None:
     """Root conversations are user-addressable; subagents are internally driven."""
     SessionAccessService.require_user_promptable(None)
     with pytest.raises(
-        ValueError, match="^Cannot send messages to a subagent session$"
+        ValueError, match=r"^Cannot send messages to a subagent session$"
     ):
         SessionAccessService.require_user_promptable(uuid.uuid4())

@@ -256,7 +256,7 @@ async def test_run_error_preserves_stream_content_and_fails_tools(
     await service.run_registry.get_task(str(session.id))
 
     stored = HarnessMessageRepository.list_for_session(session.id)
-    assistant = [m for m in stored if m.role == "assistant"][0]
+    assistant = next(m for m in stored if m.role == "assistant")
     assert assistant.finish == "error"
     assert "provider exploded" in (assistant.error or "")
     parts = parts_for_session(session.id)
@@ -397,7 +397,7 @@ async def test_execute_run_loads_selected_provider_without_sync_orm(
         os.environ["DJANGO_ALLOW_ASYNC_UNSAFE"] = "true"
 
     stored = HarnessMessageRepository.list_for_session(session.id)
-    assistant = [m for m in stored if m.role == "assistant"][0]
+    assistant = next(m for m in stored if m.role == "assistant")
     assert assistant.finish == "stop"
     assert assistant.content == "hello"
 
@@ -419,7 +419,7 @@ async def test_missing_provider_config_raises(harness_workspace) -> None:
     session = await acreate_session(harness_workspace)
     session.model = ""
     await sync_to_async(HarnessSessionRepository.set_model)(session, "")
-    with pytest.raises(ValueError, match="^No model selected"):
+    with pytest.raises(ValueError, match=r"^No model selected"):
         await service.start_run(
             session,
             "needs config",

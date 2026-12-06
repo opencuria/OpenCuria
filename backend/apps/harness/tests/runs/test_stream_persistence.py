@@ -106,11 +106,13 @@ def test_text_stream_failure_rolls_back_both_writes(
         return result
 
     service._emit = emit
-    with connection.execute_wrapper(fail_write):
-        with pytest.raises(RuntimeError, match="synthetic write failure"):
-            async_to_sync(service.on_runner_event)(
-                session, message, {"type": "part_updated", "delta": {"text": "lost"}}
-            )
+    with (
+        connection.execute_wrapper(fail_write),
+        pytest.raises(RuntimeError, match="synthetic write failure"),
+    ):
+        async_to_sync(service.on_runner_event)(
+            session, message, {"type": "part_updated", "delta": {"text": "lost"}}
+        )
     assert message.content == "existing "
     message.refresh_from_db()
     part.refresh_from_db()

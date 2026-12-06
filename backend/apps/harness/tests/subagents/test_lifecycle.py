@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from typing import Any
 
@@ -655,10 +656,9 @@ async def test_real_client_session_scope_cancel_persists_before_async_teardown(
     service.process_cleanup = clean
     assistant, task = await start(service, session)
     await checkpoint(provider_entered)
-    try:
+    # Scope teardown may suppress its own CancelledError on SDK versions.
+    with contextlib.suppress(asyncio.CancelledError):
         await finish(task)
-    except asyncio.CancelledError:
-        pass  # Scope teardown may suppress its own CancelledError on SDK versions.
     assistant.refresh_from_db()
     assert assistant.finish == "error"
     assert assistant.error == "Run interrupted unexpectedly"

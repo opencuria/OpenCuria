@@ -66,7 +66,7 @@ async def test_abort_marks_message_and_parts(harness_workspace) -> None:
     assert not service.is_running(session.id)
 
     stored = HarnessMessageRepository.list_for_session(session.id)
-    assistant = [m for m in stored if m.role == "assistant"][0]
+    assistant = next(m for m in stored if m.role == "assistant")
     assert assistant.finish == "aborted"
     assert assistant.error == "aborted by user"
     parts = parts_for_session(session.id)

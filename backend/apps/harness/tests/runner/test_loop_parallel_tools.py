@@ -17,7 +17,7 @@ from apps.harness.tests.fakes import (
     text_step,
 )
 from apps.harness.tools import default_tool_registry
-from apps.harness.tools.base import Tool, ToolContext, ToolResult
+from apps.harness.tools.base import Tool, ToolContext, ToolError, ToolResult
 from apps.harness.tools.file_locks import get_lock
 
 
@@ -249,7 +249,7 @@ async def test_concurrent_edits_serialize_on_path_lock() -> None:
                         ctx,
                     )
                     break
-                except Exception:
+                except ToolError:
                     await asyncio.sleep(0.005)
 
     await asyncio.gather(bump("a"), bump("b"))

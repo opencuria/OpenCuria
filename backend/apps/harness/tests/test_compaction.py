@@ -433,9 +433,11 @@ async def test_compaction_never_adds_synthetic_continue_user_message() -> None:
 
     class CapturingProvider(FakeProvider):
         async def chat_stream(self, model, messages, tools, opts=None):
-            for message in messages:
-                if message.role == "user" and isinstance(message.content, str):
-                    seen_user_texts.append(message.content)
+            seen_user_texts.extend(
+                message.content
+                for message in messages
+                if message.role == "user" and isinstance(message.content, str)
+            )
             async for delta in super().chat_stream(model, messages, tools, opts):
                 yield delta
 

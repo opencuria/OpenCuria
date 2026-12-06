@@ -90,20 +90,24 @@ def test_rename_persists_before_notifying_only_roots(
 
 
 @pytest.mark.parametrize(
-    ("action", "value"),
-    [("set_reasoning_effort", "invalid"), ("update_title", "  ")],
+    ("action", "value", "error"),
+    [
+        ("set_reasoning_effort", "invalid", "Invalid reasoning_effort"),
+        ("update_title", "  ", "title must not be empty"),
+    ],
 )
 def test_invalid_setting_keeps_persistence_and_notifications(
     session: HarnessSession,
     monkeypatch: pytest.MonkeyPatch,
     action: str,
     value: str,
+    error: str,
 ) -> None:
     """Validation failures leave the saved session and feed untouched."""
     service = SessionSettingsService()
     notifications = []
     monkeypatch.setattr(service.events, "emit_sync", notifications.append)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=error):
         getattr(service, action)(session.id, value)
     session.refresh_from_db()
     assert session.title == "Original title"
@@ -190,20 +194,20 @@ def test_claude_settings_use_engine_normalization(
 
 
 @pytest.mark.parametrize(
-    ("action", "value"),
+    ("action", "value", "error"),
     [
-        ("set_model", ""),
-        ("set_model", "other/model"),
-        ("set_reasoning_effort", "ultra"),
+        ("set_model", "", "Claude model must not be empty"),
+        ("set_model", "other/model", "Invalid Claude model"),
+        ("set_reasoning_effort", "ultra", "Invalid Claude reasoning effort"),
     ],
 )
 def test_invalid_claude_settings_do_not_mutate_session(
-    session: HarnessSession, action: str, value: str
+    session: HarnessSession, action: str, value: str, error: str
 ) -> None:
     """Unsupported models/efforts cannot replace stored settings."""
     session.harness_id = "claude"
     session.save(update_fields=["harness_id"])
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=error):
         getattr(SessionSettingsService(), action)(session.id, value)
     session.refresh_from_db()
     assert session.model == "original-model"
