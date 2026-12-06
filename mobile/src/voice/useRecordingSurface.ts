@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   VisualSurface,
   VisualSurfaceSpec,
@@ -18,7 +18,7 @@ function surfaceKey(spec: VisualSurfaceSpec): string {
       id = nextLineId += 1;
       lineIds.set(spec.lines, id);
     }
-    return `file|${spec.path}|${spec.approximate ? 1 : 0}|${String(id)}`;
+    return `file|${spec.path}|${spec.approximate ? "1" : "0"}|${String(id)}`;
   }
   return "app";
 }
@@ -37,7 +37,10 @@ export function useRecordingSurface(
   const live = recording?.phase === "recording" ? recording.id : null;
   const key = spec ? surfaceKey(spec) : null;
   const specRef = useRef(spec);
-  specRef.current = spec;
+  // Before the effect below reads it; the key decides when it runs.
+  useLayoutEffect(() => {
+    specRef.current = spec;
+  });
   const [surface, setSurface] = useState<VisualSurface | null>(null);
   useEffect(() => {
     const current = activeRecording();

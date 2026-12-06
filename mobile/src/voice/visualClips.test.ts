@@ -7,9 +7,9 @@ import {
   __uploads,
 } from "../platform/test-mocks/expo-file-system";
 import { recordingFramePath } from "@opencuria/chat-core/visualRecording";
-import type { OpenCuriaClient } from "@opencuria/client/client";
 import { createLocalFiles } from "../platform/localFiles";
-import { attachVisualClip } from "./visualClips";
+import { nth } from "../platform/expectations.fixtures";
+import { attachVisualClip, type VisualClipClient } from "./visualClips";
 import { VoiceClipFiles, type ChatVoiceClip } from "./voiceClipStore";
 
 const RECORDING = "6a1d0f6e-6f8a-4c5e-9a0b-3d2f1e4c5b6a";
@@ -49,20 +49,21 @@ function frame(name: string): string {
 function client() {
   return {
     files: {
-      createUpload: vi.fn(() => Promise.resolve({
-        uploadUrl: "https://curia.test/upload/1",
-        expiresAt: 0,
-        maxBytes: 1_000_000,
-      })),
+      createUpload: vi.fn<VisualClipClient["files"]["createUpload"]>(() =>
+        Promise.resolve({
+          uploadUrl: "https://curia.test/upload/1",
+          expiresAt: 0,
+          maxBytes: 1_000_000,
+        }),
+      ),
     },
     voice: {
-      saveRecording: vi.fn(() => Promise.resolve({
-        path: `/workspace/.opencuria/recordings/${RECORDING}/timeline.md`,
-      })),
+      saveRecording: vi.fn<VisualClipClient["voice"]["saveRecording"]>(() =>
+        Promise.resolve({
+          path: `/workspace/.opencuria/recordings/${RECORDING}/timeline.md`,
+        }),
+      ),
     },
-  } as unknown as OpenCuriaClient & {
-    files: { createUpload: ReturnType<typeof vi.fn> };
-    voice: { saveRecording: ReturnType<typeof vi.fn> };
   };
 }
 
@@ -98,9 +99,7 @@ describe("attachVisualClip", () => {
     );
     const connection = client();
     const result = await attachVisualClip(
-      connection,
-      store,
-      clip(),
+      { client: connection, files: store, clip: clip() },
       TRANSCRIPT,
       new AbortController().signal,
     );
@@ -114,7 +113,7 @@ describe("attachVisualClip", () => {
       expect.anything(),
     );
     expect(__uploads).toHaveLength(1);
-    const manifest = connection.voice.saveRecording.mock.calls[0]![1];
+    const manifest = nth(connection.voice.saveRecording.mock.calls, 0)[1];
     expect(manifest).toMatchObject({
       recording_id: RECORDING,
       duration_ms: 2000,
@@ -143,9 +142,7 @@ describe("attachVisualClip", () => {
     }));
     await expect(
       attachVisualClip(
-        client(),
-        store,
-        clip(),
+        { client: client(), files: store, clip: clip() },
         TRANSCRIPT,
         new AbortController().signal,
       ),
@@ -155,9 +152,7 @@ describe("attachVisualClip", () => {
   it("keeps the text without a timeline once the frames are gone", async () => {
     const connection = client();
     const result = await attachVisualClip(
-      connection,
-      files(),
-      clip(),
+      { client: connection, files: files(), clip: clip() },
       TRANSCRIPT,
       new AbortController().signal,
     );

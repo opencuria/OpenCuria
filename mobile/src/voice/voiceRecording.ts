@@ -6,7 +6,10 @@ import {
   chatInputCacheKey,
   type ChatInputScope,
 } from "@opencuria/chat-core/chatInputCache";
-import type { PointerMode } from "@opencuria/chat-core/visualRecording";
+import type {
+  PointerMode,
+  PointingResult,
+} from "@opencuria/chat-core/visualRecording";
 import { VisualRecorder } from "@opencuria/chat-core/visualRecorder";
 import {
   VOICE_LEVEL_INTERVAL_MS,
@@ -22,12 +25,13 @@ import {
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { ComposerVoiceNotice } from "./composerVoice";
 import { lightTapHaptic } from "../platform/haptics";
-import type { ChatVoiceClip } from "./voiceClipStore";
+import type { ChatVoiceClip, VoiceClipFiles } from "./voiceClipStore";
 import type { SharedVoiceQueue } from "./voiceQueue";
 import {
   VOICE_MIME_TYPE,
   requestMicrophone,
   startVoiceCapture,
+  type MicrophoneAccess,
   type VoiceCapture,
 } from "./voiceRecorder";
 
@@ -82,18 +86,40 @@ class RecordingMeterStore {
   }
 }
 
+/** Where a finished recording goes: its files and the voice queue. */
+interface RecordingTarget {
+  files: Pick<VoiceClipFiles, "adopt" | "adoptVisual" | "remove">;
+  queue: Pick<SharedVoiceQueue["queue"], "add">;
+}
+
 export interface StartRecordingOptions {
   /** The React root that starts it; leaving its chat finishes it. */
   owner: symbol;
   scope: ChatInputScope;
-  shared: Pick<SharedVoiceQueue, "files" | "queue">;
-  client: OpenCuriaClient | null;
+  shared: RecordingTarget;
+  /** Reads the workspace's voice setup; offline, recording goes on. */
+  client: { voice: Pick<OpenCuriaClient["voice"], "config"> } | null;
   /** Shows a problem where the recording was started (the composer). */
   notify: (notice: ComposerVoiceNotice) => void;
   /** Opens the settings page that sets up voice input. */
   onOpenSettings?: (() => void) | undefined;
   /** Keep an open app's sounds playing (the app companion). */
   mixWithOthers?: boolean | undefined;
+}
+
+/** An error notice, with its action when there is one. */
+function errorNotice(
+  message: string,
+  action: ComposerVoiceNotice["action"] | null = null,
+): ComposerVoiceNotice {
+  return action
+    ? { tone: "error", message, action }
+    : { tone: "error", message };
+}
+
+/** Files a finished recording still owns; deleted when it ends. */
+interface Leftovers {
+  frames: readonly string[];
 }
 
 function deleteFiles(uris: readonly string[]): void {
@@ -103,6 +129,20 @@ function deleteFiles(uris: readonly string[]): void {
     } catch {
       // Already gone.
     }
+}
+
+/** Why the microphone did not open, with a way to settings when blocked. */
+function accessNotice(
+  access: Exclude<MicrophoneAccess, "granted">,
+): ComposerVoiceNotice {
+  if (access === "unavailable")
+    return errorNotice("Dictation needs an updated version of this app.");
+  return errorNotice(
+    voiceMicrophoneMessage(true),
+    access === "blocked"
+      ? { label: "Open Settings", onPress: () => void Linking.openSettings() }
+      : null,
+  );
 }
 
 /**
@@ -187,49 +227,29 @@ export class VoiceRecording {
 
   /** Open the microphone; true once it records. */
   async start(): Promise<boolean> {
-    const { notify } = this.options;
     lightTapHaptic();
     try {
       const access = await requestMicrophone();
-      if (this.ended) return false;
+      if (this.isEnded()) return false;
       if (access !== "granted") {
         this.end();
-        notify({
-          tone: "error",
-          message:
-            access === "unavailable"
-              ? "Dictation needs an updated version of this app."
-              : voiceMicrophoneMessage(true),
-          action:
-            access === "blocked"
-              ? {
-                  label: "Open Settings",
-                  onPress: () => void Linking.openSettings(),
-                }
-              : undefined,
-        });
+        this.options.notify(accessNotice(access));
         return false;
       }
       void this.checkSetup();
       const capture = await startVoiceCapture({
         mixWithOthers: this.options.mixWithOthers,
       });
-      if (this.ended) {
+      if (this.isEnded()) {
         await capture.cancel();
         return false;
       }
-      this.capture = capture;
-      this.origin = Date.now();
-      this.stopInterrupted = capture.onInterrupted(() => void this.finish());
-      this.timer = setInterval(() => {
-        this.tick();
-      }, VOICE_LEVEL_INTERVAL_MS);
-      this.update({ phase: "recording" });
+      this.record(capture);
       return true;
     } catch {
-      if (this.ended) return false;
+      if (this.isEnded()) return false;
       this.end();
-      notify({ tone: "error", message: voiceMicrophoneMessage(false) });
+      this.options.notify(errorNotice(voiceMicrophoneMessage(false)));
       return false;
     }
   }
@@ -243,65 +263,20 @@ export class VoiceRecording {
       this.cancel();
       return;
     }
-    if (this.phase !== "recording" || !this.capture || this.ended) return;
+    const capture = this.capture;
+    if (this.phase !== "recording" || !capture || this.ended) return;
     this.update({ phase: "finishing" });
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
+    this.stopTimer();
     lightTapHaptic();
-    const { files, queue } = this.options.shared;
-    let frames: string[] = [];
+    const leftovers: Leftovers = { frames: [] };
     try {
-      const visual = await this.visual.finish();
-      frames = visual.sources;
-      await this.runCleanups();
-      const result = await this.capture.stop();
-      const id = randomUUID();
-      const bytes = await files.adopt(id, result.uri);
-      const problem = voiceRecordingProblem({
-        durationMs: result.durationMs,
-        bytes,
-        // Android reports silence for some working microphones; a silent
-        // recording costs one request, a wrong rejection a dictation.
-        hasSignal: Platform.OS === "ios" ? this.hasSignal : null,
-      });
-      if (problem) {
-        await files.remove({ id } as ChatVoiceClip);
-        this.options.notify({ tone: "error", message: problem });
-        return;
-      }
-      if (visual.result) {
-        await files.adoptVisual(id, JSON.stringify(visual.result), frames);
-        frames = [];
-      }
-      await queue.add({
-        id,
-        workspaceId: this.scope.workspaceId,
-        target: this.scope,
-        mimeType: VOICE_MIME_TYPE,
-        // Stopped at the limit, the recorder reports a little more.
-        durationMs: voiceRecordingDuration(
-          result.durationMs,
-          this.maxDurationMs,
-        ),
-        bytes,
-        createdAt: new Date().toISOString(),
-        send,
-        ...(visual.result
-          ? {
-              visual: {
-                kind: visual.result.app ? "app" : "pointing",
-                recordingId: this.id,
-              },
-            }
-          : {}),
-      });
+      await this.save(capture, send, leftovers);
     } catch {
-      this.options.notify({
-        tone: "error",
-        message: "The recording could not be saved. Please try again.",
-      });
+      this.options.notify(
+        errorNotice("The recording could not be saved. Please try again."),
+      );
     } finally {
-      deleteFiles(frames);
+      deleteFiles(leftovers.frames);
       this.end();
     }
   }
@@ -314,6 +289,95 @@ export class VoiceRecording {
     void this.runCleanups();
     lightTapHaptic();
     this.end();
+  }
+
+  /** Whether the recording ended, read again after each wait. */
+  private isEnded(): boolean {
+    return this.ended;
+  }
+
+  /** The microphone records: time and levels start. */
+  private record(capture: VoiceCapture): void {
+    this.capture = capture;
+    this.origin = Date.now();
+    this.stopInterrupted = capture.onInterrupted(() => void this.finish());
+    this.timer = setInterval(() => {
+      this.tick();
+    }, VOICE_LEVEL_INTERVAL_MS);
+    this.update({ phase: "recording" });
+  }
+
+  private stopTimer(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  /** Moves the audio and what was shown into the queue as one clip. */
+  private async save(
+    capture: VoiceCapture,
+    send: boolean,
+    leftovers: Leftovers,
+  ): Promise<void> {
+    const { files, queue } = this.options.shared;
+    const visual = await this.visual.finish();
+    leftovers.frames = visual.sources;
+    await this.runCleanups();
+    const result = await capture.stop();
+    const id = randomUUID();
+    const bytes = await files.adopt(id, result.uri);
+    const problem = voiceRecordingProblem({
+      durationMs: result.durationMs,
+      bytes,
+      // Android reports silence for some working microphones; a silent
+      // recording costs one request, a wrong rejection a dictation.
+      hasSignal: Platform.OS === "ios" ? this.hasSignal : null,
+    });
+    if (problem) {
+      await files.remove({ id });
+      this.options.notify(errorNotice(problem));
+      return;
+    }
+    if (visual.result) {
+      await files.adoptVisual(
+        id,
+        JSON.stringify(visual.result),
+        leftovers.frames,
+      );
+      leftovers.frames = [];
+    }
+    await queue.add(
+      this.clip(
+        { id, durationMs: result.durationMs, bytes },
+        send,
+        visual.result,
+      ),
+    );
+  }
+
+  private clip(
+    audio: { id: string; durationMs: number; bytes: number },
+    send: boolean,
+    visual: PointingResult | null,
+  ): ChatVoiceClip {
+    return {
+      id: audio.id,
+      workspaceId: this.scope.workspaceId,
+      target: this.scope,
+      mimeType: VOICE_MIME_TYPE,
+      // Stopped at the limit, the recorder reports a little more.
+      durationMs: voiceRecordingDuration(audio.durationMs, this.maxDurationMs),
+      bytes: audio.bytes,
+      createdAt: new Date().toISOString(),
+      send,
+      ...(visual
+        ? {
+            visual: {
+              kind: visual.app ? "app" : "pointing",
+              recordingId: this.id,
+            },
+          }
+        : {}),
+    };
   }
 
   private tick(): void {
@@ -350,15 +414,14 @@ export class VoiceRecording {
     if (config.available) return;
     this.cancel();
     const settings = this.options.onOpenSettings;
-    this.options.notify({
-      tone: "error",
-      message: config.reason
-        ? `Voice input isn’t set up. ${config.reason}.`
-        : "Voice input isn’t set up. Choose a speech model in Settings.",
-      action: settings
-        ? { label: "Open Settings", onPress: settings }
-        : undefined,
-    });
+    this.options.notify(
+      errorNotice(
+        config.reason
+          ? `Voice input isn’t set up. ${config.reason}.`
+          : "Voice input isn’t set up. Choose a speech model in Settings.",
+        settings ? { label: "Open Settings", onPress: settings } : null,
+      ),
+    );
   }
 
   private async runCleanups(): Promise<void> {
@@ -376,8 +439,7 @@ export class VoiceRecording {
   private end(): void {
     if (this.ended) return;
     this.ended = true;
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
+    this.stopTimer();
     this.stopInterrupted?.();
     this.stopInterrupted = null;
     this.unsubscribeVisual();

@@ -1,10 +1,12 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
+  type RefObject,
 } from "react";
 import { AppState } from "react-native";
 import {
@@ -19,8 +21,11 @@ import type {
   ComposerVoiceReceiver,
 } from "./composerVoice";
 import {
+  heldVoiceQueue,
   sharedVoiceQueue,
+  subscribeVoiceQueues,
   type SharedVoiceQueue,
+  type VoiceQueueClient,
   type VoiceQueuePort,
 } from "./voiceQueue";
 import {
@@ -31,8 +36,16 @@ import {
 
 type DraftUpdate = (current: string) => string;
 
+/** The client calls dictation makes. */
+export interface DictationClient extends VoiceQueueClient {
+  voice: Pick<
+    OpenCuriaClient["voice"],
+    "config" | "transcribe" | "saveRecording"
+  >;
+}
+
 export interface VoiceDictationOptions {
-  client: OpenCuriaClient | null;
+  client: DictationClient | null;
   /** `appScope` of the signed-in account; null keeps dictation off. */
   account: string | null;
   /** The session cannot reach OpenCuria. */
@@ -60,6 +73,209 @@ const noSubscription = () => () => undefined;
 const noEntries = () => NO_ENTRIES;
 const NO_LEVELS: readonly number[] = [];
 
+/** What the latest render saw, for callbacks that run later. */
+interface LatestDictation {
+  options: VoiceDictationOptions;
+  scopeKey: string | null;
+  shared: SharedVoiceQueue | null;
+}
+
+type Latest = RefObject<LatestDictation>;
+type Notify = (notice: ComposerVoiceNotice | null) => void;
+type Receiver = RefObject<{ receive: ComposerVoiceReceiver } | null>;
+
+/** The notice of the chat on screen; another chat starts without one. */
+function useNotice(
+  scopeKey: string | null,
+): [ComposerVoiceNotice | null, Notify] {
+  const [shown, setShown] = useState<{
+    key: string | null;
+    notice: ComposerVoiceNotice | null;
+  }>({ key: scopeKey, notice: null });
+  if (shown.key !== scopeKey) setShown({ key: scopeKey, notice: null });
+  const notify = useCallback<Notify>((notice) => {
+    setShown((current) => ({ key: current.key, notice }));
+  }, []);
+  return [shown.key === scopeKey ? shown.notice : null, notify];
+}
+
+/** This root as the shared queue sees it. */
+function useQueuePort(
+  latest: Latest,
+  receiver: Receiver,
+  notify: Notify,
+): VoiceQueuePort {
+  return useMemo<VoiceQueuePort>(
+    () => ({
+      client: () => latest.current.options.client,
+      shownKey: () => latest.current.scopeKey,
+      receiver: () => receiver.current?.receive ?? null,
+      editDraft: (target, update) =>
+        latest.current.options.editDraft(target, update),
+      flushDrafts: () => latest.current.options.flushDrafts(),
+      notify,
+    }),
+    [latest, receiver, notify],
+  );
+}
+
+/**
+ * One queue per account for every React root, so each recording is
+ * transcribed and delivered once, to whichever root shows its chat.
+ */
+function useSharedQueue(
+  account: string | null,
+  port: VoiceQueuePort,
+  offline: boolean,
+): SharedVoiceQueue | null {
+  const held = useCallback(
+    () => (account ? heldVoiceQueue(account, port) : null),
+    [account, port],
+  );
+  const shared = useSyncExternalStore(subscribeVoiceQueues, held, held);
+  useEffect(
+    () => (account ? sharedVoiceQueue(account).acquire(port) : undefined),
+    [account, port],
+  );
+  useEffect(() => {
+    shared?.connectivity.setServerReachable(!offline);
+  }, [shared, offline]);
+  return shared;
+}
+
+/**
+ * Another chat or the background finishes a recording, so nothing is lost;
+ * a recording never outlives the root that started it.
+ */
+function useRecordingLifecycle(owner: symbol, scopeKey: string | null): void {
+  useEffect(() => {
+    const current = activeRecording();
+    if (current?.owner === owner && current.key !== scopeKey)
+      void current.finish(false);
+  }, [owner, scopeKey]);
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "background") void activeRecording()?.finish(false);
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, []);
+  useEffect(
+    () => () => {
+      const current = activeRecording();
+      if (current?.owner === owner) current.cancel();
+    },
+    [owner],
+  );
+}
+
+/** The composer on screen registers itself to take transcripts. */
+function useReceiver(): [Receiver, ComposerVoice["receive"]] {
+  const receiver = useRef<{ receive: ComposerVoiceReceiver } | null>(null);
+  const receive = useCallback((receive: ComposerVoiceReceiver) => {
+    const entry = { receive };
+    receiver.current = entry;
+    return () => {
+      if (receiver.current === entry) receiver.current = null;
+    };
+  }, []);
+  return [receiver, receive];
+}
+
+/** Recording and clip controls; they act on the chat on screen. */
+function useDictationActions(latest: Latest, owner: symbol, notify: Notify) {
+  const record = useCallback(async () => {
+    const { options, shared } = latest.current;
+    const target = options.scope;
+    if (!target || !shared) return false;
+    notify(null);
+    const started = await startRecording({
+      owner,
+      scope: target,
+      shared,
+      client: options.client,
+      notify,
+      onOpenSettings: options.onOpenSettings,
+      mixWithOthers: options.mixWithOthers,
+    });
+    return Boolean(started);
+  }, [latest, owner, notify]);
+  /** The running recording if it belongs to the chat on screen. */
+  const own = useCallback(() => {
+    const current = activeRecording();
+    return current?.key === latest.current.scopeKey ? current : null;
+  }, [latest]);
+  return useMemo(
+    () => ({
+      record,
+      start: () => void record(),
+      cancel: () => {
+        own()?.cancel();
+      },
+      // Only sent while its chat is still on screen.
+      finish: (send: boolean) => void own()?.finish(send),
+      retry: (id: string) => {
+        latest.current.shared?.queue.retry(id);
+      },
+      discard: (id: string) => void latest.current.shared?.queue.discard(id),
+      dismissNotice: () => {
+        notify(null);
+      },
+    }),
+    [latest, notify, own, record],
+  );
+}
+
+/** The waiting recordings of the chat on screen. */
+function useChatClips(
+  shared: SharedVoiceQueue | null,
+  scopeKey: string | null,
+): ComposerVoice["clips"] {
+  const queue = shared?.queue ?? null;
+  const entries = useSyncExternalStore(
+    queue?.subscribe ?? noSubscription,
+    queue?.getSnapshot ?? noEntries,
+    queue?.getSnapshot ?? noEntries,
+  );
+  return useMemo(
+    () =>
+      entries
+        .filter((entry) => chatInputCacheKey(entry.clip.target) === scopeKey)
+        .map((entry) => ({
+          id: entry.clip.id,
+          durationMs: entry.clip.durationMs,
+          status: entry.status,
+        })),
+    [entries, scopeKey],
+  );
+}
+
+/**
+ * The running recording if it records the chat on screen. The bar reads time
+ * and levels from the meter itself, so the chat around it does not render ten
+ * times a second.
+ */
+function useShownRecording(
+  scopeKey: string | null,
+): ComposerVoice["recording"] {
+  const recording = useActiveRecording();
+  const mine = recording?.key === scopeKey ? recording : null;
+  const current = mine ? activeRecording() : null;
+  return useMemo(
+    () =>
+      mine && current
+        ? {
+            phase: mine.phase,
+            elapsedMs: 0,
+            levels: NO_LEVELS,
+            meter: current.meter,
+          }
+        : null,
+    [current, mine],
+  );
+}
+
 /**
  * Dictation for the composer, as in the webapp. Recordings are saved on the
  * device before anything is sent and wait there through lost connections and
@@ -73,188 +289,25 @@ export function useVoiceDictation(
   options: VoiceDictationOptions,
 ): VoiceDictation | undefined {
   const { account, offline, scope } = options;
-  const optionsRef = useRef(options);
-  optionsRef.current = options;
   const scopeKey = scope ? chatInputCacheKey(scope) : null;
-  const scopeRef = useRef(scope);
-  scopeRef.current = scope;
-  const scopeKeyRef = useRef(scopeKey);
-  scopeKeyRef.current = scopeKey;
-  const receiver = useRef<{ receive: ComposerVoiceReceiver } | null>(null);
-  const [notice, setNotice] = useState<ComposerVoiceNotice | null>(null);
+  const latest = useRef<LatestDictation>({ options, scopeKey, shared: null });
+  const [notice, notify] = useNotice(scopeKey);
+  const [receiver, receive] = useReceiver();
+  const port = useQueuePort(latest, receiver, notify);
+  const shared = useSharedQueue(account, port, offline);
+  useLayoutEffect(() => {
+    latest.current = { options, scopeKey, shared };
+  });
   const [owner] = useState(() => Symbol("voice"));
-  const recording = useActiveRecording();
-
-  // One queue per account for every React root, so each recording is
-  // transcribed and delivered once, to whichever root shows its chat.
-  const port = useMemo<VoiceQueuePort>(
-    () => ({
-      client: () => optionsRef.current.client,
-      shownKey: () => scopeKeyRef.current,
-      receiver: () => receiver.current?.receive ?? null,
-      editDraft: (target, update) =>
-        optionsRef.current.editDraft(target, update),
-      flushDrafts: () => optionsRef.current.flushDrafts(),
-      notify: (next) => {
-        setNotice(next);
-      },
-    }),
-    [],
-  );
-  const [shared, setShared] = useState<SharedVoiceQueue | null>(null);
-  useEffect(() => {
-    if (!account) {
-      setShared(null);
-      return;
-    }
-    const next = sharedVoiceQueue(account);
-    const release = next.acquire(port);
-    setShared(next);
-    return release;
-  }, [account, port]);
-  useEffect(() => {
-    shared?.connectivity.setServerReachable(!offline);
-  }, [shared, offline]);
-  const queue = shared?.queue ?? null;
-  const entries = useSyncExternalStore(
-    queue?.subscribe ?? noSubscription,
-    queue?.getSnapshot ?? noEntries,
-    queue?.getSnapshot ?? noEntries,
-  );
-  const sharedRef = useRef(shared);
-  sharedRef.current = shared;
-
-  const record = useCallback(async () => {
-    const target = scopeRef.current;
-    const activeShared = sharedRef.current;
-    if (!target || !activeShared) return false;
-    setNotice(null);
-    const started = await startRecording({
-      owner,
-      scope: target,
-      shared: activeShared,
-      client: optionsRef.current.client,
-      notify: setNotice,
-      onOpenSettings: optionsRef.current.onOpenSettings,
-      mixWithOthers: optionsRef.current.mixWithOthers,
-    });
-    return Boolean(started);
-  }, [owner]);
-
-  /** The running recording if it belongs to the chat on screen. */
-  const own = useCallback(() => {
-    const current = activeRecording();
-    return current && current.key === scopeKeyRef.current ? current : null;
-  }, []);
-  const cancel = useCallback(() => own()?.cancel(), [own]);
-  const finish = useCallback(
-    (send: boolean) =>
-      // Only sent while its chat is still on screen.
-      void own()?.finish(send),
-    [own],
-  );
-
-  // Another chat or the background finishes a recording; nothing is lost.
-  useEffect(() => {
-    const current = activeRecording();
-    if (current && current.owner === owner && current.key !== scopeKey)
-      void current.finish(false);
-    setNotice(null);
-  }, [owner, scopeKey]);
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "background") void activeRecording()?.finish(false);
-    });
-    return () => {
-      subscription.remove();
-    };
-  }, []);
-  // A recording never outlives the root that started it.
-  useEffect(
-    () => () => {
-      const current = activeRecording();
-      if (current?.owner === owner) current.cancel();
-    },
-    [owner],
-  );
-
-  const receive = useCallback((receive: ComposerVoiceReceiver) => {
-    const entry = { receive };
-    receiver.current = entry;
-    return () => {
-      if (receiver.current === entry) receiver.current = null;
-    };
-  }, []);
-  const queueRef = useRef(queue);
-  queueRef.current = queue;
-  const retry = useCallback((id: string) => queueRef.current?.retry(id), []);
-  const discard = useCallback(
-    (id: string) => void queueRef.current?.discard(id),
-    [],
-  );
-  const dismissNotice = useCallback(() => {
-    setNotice(null);
-  }, []);
-  const startDictation = useCallback(() => void record(), [record]);
-
-  const clips = useMemo(
-    () =>
-      entries
-        .filter((entry) => chatInputCacheKey(entry.clip.target) === scopeKey)
-        .map((entry) => ({
-          id: entry.clip.id,
-          durationMs: entry.clip.durationMs,
-          status: entry.status,
-        })),
-    [entries, scopeKey],
-  );
-  const mine = recording && recording.key === scopeKey ? recording : null;
-  const current = mine ? activeRecording() : null;
-  // The bar reads time and levels from the meter itself, so the chat
-  // around it does not render ten times a second.
-  const shown = useMemo(
-    () =>
-      mine && current
-        ? {
-            phase: mine.phase,
-            elapsedMs: 0,
-            levels: NO_LEVELS,
-            meter: current.meter,
-          }
-        : null,
-    [current, mine],
-  );
+  useRecordingLifecycle(owner, scopeKey);
+  const actions = useDictationActions(latest, owner, notify);
+  const clips = useChatClips(shared, scopeKey);
+  const recording = useShownRecording(scopeKey);
   return useMemo(
     () =>
-      scopeKey && queue
-        ? {
-            recording: shown,
-            clips,
-            notice,
-            start: startDictation,
-            record,
-            finish,
-            cancel,
-            retry,
-            discard,
-            dismissNotice,
-            receive,
-          }
+      scopeKey && shared
+        ? { ...actions, recording, clips, notice, receive }
         : undefined,
-    [
-      queue,
-      shown,
-      scopeKey,
-      clips,
-      notice,
-      startDictation,
-      record,
-      finish,
-      cancel,
-      retry,
-      discard,
-      dismissNotice,
-      receive,
-    ],
+    [actions, clips, notice, receive, recording, scopeKey, shared],
   );
 }

@@ -1,40 +1,30 @@
 import { Platform } from "react-native";
+import { File } from "expo-file-system";
 import { VOICE_BITS_PER_SECOND } from "@opencuria/chat-core/voiceInput";
 
 type AudioModule = typeof import("expo-audio");
 type KeepAwakeModule = typeof import("expo-keep-awake");
 type Recorder = InstanceType<AudioModule["AudioModule"]["AudioRecorder"]>;
+type RecorderStatus = ReturnType<Recorder["getStatus"]>;
 
 /** AAC in an MPEG-4 container; the server reads it as `audio/mp4`. */
 export const VOICE_MIME_TYPE = "audio/mp4";
 const KEEP_AWAKE_TAG = "opencuria-dictation";
 
-let audio: AudioModule | null | undefined;
-let keepAwake: KeepAwakeModule | null | undefined;
+let audio: Promise<AudioModule | null> | undefined;
+let keepAwake: Promise<KeepAwakeModule | null> | undefined;
 
 /**
- * Required on first use, as with haptics: a development client without the
- * native module reports dictation as unavailable instead of crashing.
+ * Loaded on first use, as their native modules load on import: a development
+ * client without them reports dictation as unavailable instead of crashing.
  */
-function audioModule(): AudioModule | null {
-  if (audio === undefined) {
-    try {
-      audio = require("expo-audio") as AudioModule;
-    } catch {
-      audio = null;
-    }
-  }
+function audioModule(): Promise<AudioModule | null> {
+  audio ??= import("expo-audio").catch(() => null);
   return audio;
 }
 
-function keepAwakeModule(): KeepAwakeModule | null {
-  if (keepAwake === undefined) {
-    try {
-      keepAwake = require("expo-keep-awake") as KeepAwakeModule;
-    } catch {
-      keepAwake = null;
-    }
-  }
+function keepAwakeModule(): Promise<KeepAwakeModule | null> {
+  keepAwake ??= import("expo-keep-awake").catch(() => null);
   return keepAwake;
 }
 
@@ -42,7 +32,7 @@ export type MicrophoneAccess = "granted" | "denied" | "blocked" | "unavailable";
 
 /** Ask for the microphone; `blocked` means only Settings can allow it now. */
 export async function requestMicrophone(): Promise<MicrophoneAccess> {
-  const module = audioModule();
+  const module = await audioModule();
   if (!module) return "unavailable";
   const current = await module.getRecordingPermissionsAsync();
   if (current.granted) return "granted";
@@ -91,7 +81,9 @@ function recorderOptions(module: AudioModule): Record<string, unknown> {
 }
 
 async function releaseSession(module: AudioModule): Promise<void> {
-  keepAwakeModule()?.deactivateKeepAwake(KEEP_AWAKE_TAG);
+  void (await keepAwakeModule())
+    ?.deactivateKeepAwake(KEEP_AWAKE_TAG)
+    .catch(() => undefined);
   // Playback (videos, published apps) gets the session back.
   await module
     .setAudioModeAsync({
@@ -99,6 +91,85 @@ async function releaseSession(module: AudioModule): Promise<void> {
       interruptionMode: "mixWithOthers",
     })
     .catch(() => undefined);
+}
+
+/** The measured level in dBFS, or null when the platform did not measure. */
+function decibels(status: RecorderStatus): number | null {
+  return typeof status.metering === "number" && Number.isFinite(status.metering)
+    ? status.metering
+    : null;
+}
+
+/** A recorder that records into a file; it gives the session back once. */
+class RecorderCapture implements VoiceCapture {
+  private readonly started = Date.now();
+  private lastDuration = 0;
+  private finished = false;
+  private readonly listeners = new Set<() => void>();
+  private readonly subscription: { remove(): void };
+
+  constructor(
+    private readonly module: AudioModule,
+    private readonly recorder: Recorder,
+  ) {
+    this.subscription = recorder.addListener(
+      "recordingStatusUpdate",
+      (status) => {
+        if (!this.finished && (status.hasError || status.mediaServicesDidReset))
+          for (const listener of [...this.listeners]) listener();
+      },
+    );
+  }
+
+  sample(): VoiceSample {
+    const status = this.recorder.getStatus();
+    if (status.durationMillis > 0) this.lastDuration = status.durationMillis;
+    return {
+      durationMs: this.lastDuration,
+      decibels: decibels(status),
+      recording: status.isRecording,
+    };
+  }
+
+  async stop(): Promise<{ uri: string; durationMs: number }> {
+    const status = this.recorder.getStatus();
+    if (status.durationMillis > 0) this.lastDuration = status.durationMillis;
+    const uri = await this.finish();
+    // Paused time (a call) is not part of the recording.
+    return { uri, durationMs: this.lastDuration || Date.now() - this.started };
+  }
+
+  async cancel(): Promise<void> {
+    const uri = await this.finish().catch(() => null);
+    if (!uri) return;
+    try {
+      const file = new File(uri);
+      if (file.exists) file.delete();
+    } catch {
+      // The cache is cleared by the system eventually.
+    }
+  }
+
+  onInterrupted(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private async finish(): Promise<string> {
+    this.finished = true;
+    this.subscription.remove();
+    const recorder = this.recorder;
+    try {
+      if (recorder.isRecording || recorder.getStatus().canRecord)
+        await recorder.stop();
+    } finally {
+      await releaseSession(this.module);
+    }
+    const uri = recorder.uri ?? recorder.getStatus().url;
+    recorder.release();
+    if (!uri) throw new Error("The recording has no file.");
+    return uri;
+  }
 }
 
 /**
@@ -109,7 +180,7 @@ async function releaseSession(module: AudioModule): Promise<void> {
 export async function startVoiceCapture(
   options: { mixWithOthers?: boolean | undefined } = {},
 ): Promise<VoiceCapture> {
-  const module = audioModule();
+  const module = await audioModule();
   if (!module) throw new Error("Dictation needs an updated app.");
   await module.setAudioModeAsync({
     allowsRecording: true,
@@ -127,67 +198,7 @@ export async function startVoiceCapture(
     throw error;
   }
   void keepAwakeModule()
-    ?.activateKeepAwakeAsync(KEEP_AWAKE_TAG)
+    .then((keep) => keep?.activateKeepAwakeAsync(KEEP_AWAKE_TAG))
     .catch(() => undefined);
-  const active = recorder;
-  const started = Date.now();
-  let lastDuration = 0;
-  let finished = false;
-  const listeners = new Set<() => void>();
-  const subscription = active.addListener("recordingStatusUpdate", (status) => {
-    if (!finished && (status.hasError || status.mediaServicesDidReset))
-      for (const listener of [...listeners]) listener();
-  });
-  const finish = async (): Promise<string> => {
-    finished = true;
-    subscription.remove();
-    try {
-      if (active.isRecording || active.getStatus().canRecord)
-        await active.stop();
-    } finally {
-      await releaseSession(module);
-    }
-    const uri = active.uri ?? active.getStatus().url;
-    active.release();
-    if (!uri) throw new Error("The recording has no file.");
-    return uri;
-  };
-  return {
-    sample() {
-      const status = active.getStatus();
-      if (status.durationMillis > 0) lastDuration = status.durationMillis;
-      return {
-        durationMs: lastDuration,
-        decibels:
-          typeof status.metering === "number" &&
-          Number.isFinite(status.metering)
-            ? status.metering
-            : null,
-        recording: status.isRecording,
-      };
-    },
-    async stop() {
-      const status = active.getStatus();
-      if (status.durationMillis > 0) lastDuration = status.durationMillis;
-      const uri = await finish();
-      // Paused time (a call) is not part of the recording.
-      return { uri, durationMs: lastDuration || Date.now() - started };
-    },
-    async cancel() {
-      const uri = await finish().catch(() => null);
-      if (!uri) return;
-      try {
-        const { File } =
-          require("expo-file-system") as typeof import("expo-file-system");
-        const file = new File(uri);
-        if (file.exists) file.delete();
-      } catch {
-        // The cache is cleared by the system eventually.
-      }
-    },
-    onInterrupted(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-  };
+  return new RecorderCapture(module, recorder);
 }
