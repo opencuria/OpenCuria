@@ -31,7 +31,7 @@ from apps.credentials.services.credentials import CredentialSvc
 from common import public_egress
 from common.exceptions import ConflictError
 from common.utils import decrypt_value, encrypt_value
-from tests.apps.credentials.mcp_oauth_support import create_registration
+from tests.apps.credentials.oauth_fixtures import create_registration
 
 
 @pytest.mark.django_db(transaction=True)

@@ -21,7 +21,7 @@ from apps.credentials.oauth.service import CredentialOAuthSvc
 from apps.organizations.models import Membership, MembershipRole, Organization
 from common.exceptions import AuthenticationError, ConflictError
 from tests.apps.accounts.factories import create_user
-from tests.apps.credentials.mcp_oauth_support import fake_provider, use_local_callback
+from tests.apps.credentials.oauth_fixtures import fake_provider, use_local_callback
 
 
 @pytest.mark.django_db

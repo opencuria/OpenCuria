@@ -22,7 +22,7 @@ from apps.runners.services.domains.workspace_lifecycle import WorkspaceEdit
 from common.exceptions import AuthenticationError, NotFoundError
 from common.utils import encrypt_value
 from tests.apps.accounts.factories import create_user
-from tests.apps.credentials.mcp_oauth_support import (
+from tests.apps.credentials.oauth_fixtures import (
     create_registration,
     fake_provider,
     use_local_callback,

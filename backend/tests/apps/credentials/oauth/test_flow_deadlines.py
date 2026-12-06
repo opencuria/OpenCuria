@@ -26,7 +26,7 @@ from apps.credentials.oauth.service import CredentialOAuthSvc
 from apps.organizations.models import Membership
 from common.public_egress import pinned_transport
 from common.utils import decrypt_value, encrypt_value
-from tests.apps.credentials.mcp_oauth_support import create_registration
+from tests.apps.credentials.oauth_fixtures import create_registration
 
 
 @pytest.fixture

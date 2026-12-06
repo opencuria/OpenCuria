@@ -19,7 +19,7 @@ from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins.models import Plugin, PluginCredentialRequirement, PluginMcpServer
 from common.utils import decrypt_value
 from tests.apps.accounts.factories import create_user
-from tests.apps.credentials.mcp_oauth_support import use_local_callback
+from tests.apps.credentials.oauth_fixtures import use_local_callback
 
 
 def _oauth_plugin_service(organization: Organization) -> CredentialService:
