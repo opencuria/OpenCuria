@@ -43,17 +43,21 @@ describe('git store', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    getDetails.mockImplementation(async (_ws, repo, hash) => ({
-      ok: true,
-      repo_path: repo,
-      details: makeCommitDetails(hash),
-    }))
-    runOp.mockImplementation(async (_ws, payload) => ({
-      ok: true,
-      snapshot: makeRepoSnapshot(),
-      repo_path: '/workspace/repo-app',
-      operation: payload.operation,
-    }))
+    getDetails.mockImplementation((_ws, repo, hash) =>
+      Promise.resolve({
+        ok: true,
+        repo_path: repo,
+        details: makeCommitDetails(hash),
+      }),
+    )
+    runOp.mockImplementation((_ws, payload) =>
+      Promise.resolve({
+        ok: true,
+        snapshot: makeRepoSnapshot(),
+        repo_path: '/workspace/repo-app',
+        operation: payload.operation,
+      }),
+    )
   })
 
   it('mirrors the controller snapshot of the bound workspace', async () => {

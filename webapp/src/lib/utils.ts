@@ -54,12 +54,12 @@ export function formatRelativeTime(date: string | null | undefined): string {
   if (diffSec < 0) {
     const absDiffSec = Math.abs(diffSec)
     if (absDiffSec < 60) return 'in under a minute'
-    if (absDiffSec < 3600) return `in ${Math.floor(absDiffSec / 60)}m`
-    if (absDiffSec < 86400) return `in ${Math.floor(absDiffSec / 3600)}h`
-    return `in ${Math.floor(absDiffSec / 86400)}d`
+    if (absDiffSec < 3600) return `in ${String(Math.floor(absDiffSec / 60))}m`
+    if (absDiffSec < 86400) return `in ${String(Math.floor(absDiffSec / 3600))}h`
+    return `in ${String(Math.floor(absDiffSec / 86400))}d`
   }
   if (diffSec < 60) return 'just now'
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`
-  return `${Math.floor(diffSec / 86400)}d ago`
+  if (diffSec < 3600) return `${String(Math.floor(diffSec / 60))}m ago`
+  if (diffSec < 86400) return `${String(Math.floor(diffSec / 3600))}h ago`
+  return `${String(Math.floor(diffSec / 86400))}d ago`
 }

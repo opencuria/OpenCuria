@@ -173,9 +173,9 @@ describe('fileExplorer uploads', () => {
     )
 
     const controller = new AbortController()
-    files.upload.mockImplementationOnce(async () => {
+    files.upload.mockImplementationOnce(() => {
       controller.abort()
-      throw new DOMException('Aborted', 'AbortError')
+      return Promise.reject(new DOMException('Aborted', 'AbortError'))
     })
     await expect(
       store.uploadFile(WS_ID, {

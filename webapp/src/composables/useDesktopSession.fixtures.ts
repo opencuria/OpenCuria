@@ -89,9 +89,9 @@ export function setupDesktopSessionTest(): void {
   vi.useFakeTimers()
   vi.mocked(api.startDesktop).mockResolvedValue({ task_id: 'start' })
   vi.mocked(api.stopDesktop).mockResolvedValue({ task_id: 'stop' })
-  vi.mocked(api.getDesktopStatus).mockImplementation(async (id) => status(id))
-  vi.mocked(api.renewDesktop).mockImplementation(async (id) => status(id))
-  vi.mocked(copyToClipboard).mockImplementation(async () => true)
+  vi.mocked(api.getDesktopStatus).mockImplementation((id) => Promise.resolve(status(id)))
+  vi.mocked(api.renewDesktop).mockImplementation((id) => Promise.resolve(status(id)))
+  vi.mocked(copyToClipboard).mockImplementation(() => Promise.resolve(true))
 }
 
 export async function teardownDesktopSessionTest(): Promise<void> {

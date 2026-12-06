@@ -45,21 +45,24 @@ export function makeFileLink(
 
 function createFake(): Mocked<WorkspaceFilesApi> {
   return {
-    link: vi.fn(async (_workspaceId: string, path: string) => makeFileLink(path)),
+    link: vi.fn((_workspaceId: string, path: string) => Promise.resolve(makeFileLink(path))),
     peekLink: vi.fn(() => undefined),
     forget: vi.fn(),
     createUpload: vi.fn(),
     upload: vi.fn(
-      async (_workspaceId: string, input: { directory: string; filename: string; body: Blob }) => ({
-        path: `${input.directory}/${input.filename}`,
-        size: input.body.size,
+      (_workspaceId: string, input: { directory: string; filename: string; body: Blob }) =>
+        Promise.resolve({
+          path: `${input.directory}/${input.filename}`,
+          size: input.body.size,
+        }),
+    ),
+    readBytes: vi.fn((_workspaceId: string, path: string) =>
+      Promise.resolve({
+        link: makeFileLink(path),
+        bytes: new Uint8Array(),
+        truncated: false,
       }),
     ),
-    readBytes: vi.fn(async (_workspaceId: string, path: string) => ({
-      link: makeFileLink(path),
-      bytes: new Uint8Array(),
-      truncated: false,
-    })),
   } as unknown as Mocked<WorkspaceFilesApi>
 }
 

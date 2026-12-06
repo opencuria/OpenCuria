@@ -235,8 +235,8 @@ export function storageRingPath(
   if (!span) return ''
   if (span >= 359.9999) {
     const mid = start + 180
-    return `M ${point(outer, start)} A ${outer} ${outer} 0 1 1 ${point(outer, mid)} A ${outer} ${outer} 0 1 1 ${point(outer, start)} L ${point(inner, start)} A ${inner} ${inner} 0 1 0 ${point(inner, mid)} A ${inner} ${inner} 0 1 0 ${point(inner, start)} Z`
+    return `M ${point(outer, start)} A ${String(outer)} ${String(outer)} 0 1 1 ${point(outer, mid)} A ${String(outer)} ${String(outer)} 0 1 1 ${point(outer, start)} L ${point(inner, start)} A ${String(inner)} ${String(inner)} 0 1 0 ${point(inner, mid)} A ${String(inner)} ${String(inner)} 0 1 0 ${point(inner, start)} Z`
   }
   const large = span > 180 ? 1 : 0
-  return `M ${point(outer, start)} A ${outer} ${outer} 0 ${large} 1 ${point(outer, start + span)} L ${point(inner, start + span)} A ${inner} ${inner} 0 ${large} 0 ${point(inner, start)} Z`
+  return `M ${point(outer, start)} A ${String(outer)} ${String(outer)} 0 ${large} 1 ${point(outer, start + span)} L ${point(inner, start + span)} A ${String(inner)} ${String(inner)} 0 ${large} 0 ${point(inner, start)} Z`
 }

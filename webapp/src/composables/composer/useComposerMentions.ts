@@ -79,7 +79,9 @@ export function useComposerMentions(
   const activeListboxId = computed(() =>
     composerKind.value === 'skill' ? skillListboxId : mentionListboxId,
   )
-  const activeOptionId = computed(() => `${activeListboxId.value}-option-${mentionIndex.value}`)
+  const activeOptionId = computed(
+    () => `${activeListboxId.value}-option-${String(mentionIndex.value)}`,
+  )
   const suggestionOpen = computed(
     () => isScheduledTask.value && mentionOpen.value && mentionCandidates.value.length > 0,
   )
@@ -108,7 +110,7 @@ export function useComposerMentions(
     const maxTop = Math.max(viewportTop + 8, viewportBottom - 8 - rect.height)
     const nextOffset = Math.min(Math.max(baseTop, viewportTop + 8), maxTop) - baseTop
     suggestionVerticalOffset = nextOffset
-    content.style.translate = `0 ${nextOffset}px`
+    content.style.translate = `0 ${String(nextOffset)}px`
   }
 
   function updateSuggestionMaxHeight(): void {

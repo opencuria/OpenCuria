@@ -94,10 +94,13 @@ describe('WorkspacesView workspace storage', () => {
       }),
       makeWorkspace('unknown', { runner_id: 'runner-2', disk_usage: null }),
     ]
-    latest.mockReset().mockImplementation(async (runnerId) => {
-      if (runnerId === 'runner-2') throw new Error('No metrics available')
-      return metrics()
-    })
+    latest
+      .mockReset()
+      .mockImplementation((runnerId) =>
+        runnerId === 'runner-2'
+          ? Promise.reject(new Error('No metrics available'))
+          : Promise.resolve(metrics()),
+      )
     push.mockReset()
   })
 

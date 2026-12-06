@@ -214,7 +214,7 @@ export function useGitGraphWindow<Node extends { hash: string }>(
       const range = pathYRange(branch.d)
       // No parseable extent → keep (safe fallback, never drop lines).
       if (!range || (range.max >= top && range.min <= bottom)) {
-        out.push({ key: `branch-${branchIndex}`, d: branch.d, colour: branch.colour })
+        out.push({ key: `branch-${String(branchIndex)}`, d: branch.d, colour: branch.colour })
       }
     })
     return out

@@ -38,11 +38,11 @@ export function makeRawCommit(hash: string, overrides: Partial<RawGitCommit> = {
     body: '',
     author: 'Timo Kamphaus',
     author_email: 'timo@opencuria.local',
-    timestamp: `2026-09-0${(hash.charCodeAt(0) % 8) + 1}T10:00:00Z`,
-    author_date: `2026-09-0${(hash.charCodeAt(0) % 8) + 1}T10:00:00Z`,
+    timestamp: `2026-09-0${String((hash.charCodeAt(0) % 8) + 1)}T10:00:00Z`,
+    author_date: `2026-09-0${String((hash.charCodeAt(0) % 8) + 1)}T10:00:00Z`,
     committer: 'Timo Kamphaus',
     committer_email: 'timo@opencuria.local',
-    committer_date: `2026-09-0${(hash.charCodeAt(0) % 8) + 1}T10:00:00Z`,
+    committer_date: `2026-09-0${String((hash.charCodeAt(0) % 8) + 1)}T10:00:00Z`,
     parents: [],
     ...overrides,
   }
@@ -176,24 +176,24 @@ export function setupGitRepos(
       }),
     ),
   })
-  getRepo.mockImplementation(async (_ws: string, repoPath: string) => {
+  getRepo.mockImplementation((_ws: string, repoPath: string) => {
     const found = repos.find((r) => r.path === repoPath) ?? repos[0] ?? makeRepoSnapshot()
-    return { ok: true, snapshot: { ...found } }
+    return Promise.resolve({ ok: true, snapshot: { ...found } })
   })
   getHistory.mockImplementation(
-    async (_ws: string, repoPath: string, opts?: { skip?: number; limit?: number }) => {
+    (_ws: string, repoPath: string, opts?: { skip?: number; limit?: number }) => {
       const found = repos.find((r) => r.path === repoPath) ?? repos[0] ?? makeRepoSnapshot()
       const skip = opts?.skip ?? 0
       const limit = opts?.limit ?? 50
       const commits = (found.commits ?? []).slice(skip, skip + limit)
-      return {
+      return Promise.resolve({
         ok: true,
         repo_path: repoPath,
         commits,
         has_more: (found.commits ?? []).length > skip + commits.length || found.has_more,
         history_skip: skip,
         history_limit: limit,
-      }
+      })
     },
   )
 }

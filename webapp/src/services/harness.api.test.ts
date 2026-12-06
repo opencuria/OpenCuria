@@ -17,8 +17,8 @@ describe('web bindings for the shared harness API', () => {
     writeStored(STORED.activeOrganization, 'org-1')
     const fetch = vi
       .spyOn(globalThis, 'fetch')
-      .mockImplementation(
-        async () => new Response(JSON.stringify({ id: 'session-1' }), { status: 200 }),
+      .mockImplementation(() =>
+        Promise.resolve(new Response(JSON.stringify({ id: 'session-1' }), { status: 200 })),
       )
 
     await createHarnessSession('workspace/id', {

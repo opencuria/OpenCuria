@@ -146,7 +146,7 @@ function buildHunk(
   const oldCoordinate = operation === 'stage' ? oldStart : newStart - previousDelta
   const newCoordinate = operation === 'stage' ? oldStart + previousDelta : newStart
   const lines = [
-    `@@ -${removed.length ? oldCoordinate : oldCoordinate - 1},${removed.length} +${added.length ? newCoordinate : newCoordinate - 1},${added.length} @@`,
+    `@@ -${String(removed.length ? oldCoordinate : oldCoordinate - 1)},${String(removed.length)} +${String(added.length ? newCoordinate : newCoordinate - 1)},${String(added.length)} @@`,
   ]
   removed.forEach((line, index) => {
     lines.push(`-${line}`)

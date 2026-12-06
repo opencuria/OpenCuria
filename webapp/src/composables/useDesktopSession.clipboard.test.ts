@@ -42,7 +42,7 @@ afterEach(teardownDesktopSessionTest)
 
 describe('VM clipboard copying', () => {
   it('does not load or copy while busy or computer-use controls the desktop', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     const store = useDesktopStore()
     store.setConnected(id, `/ws/desktop/${id}/`)
     store.setComputerUseActive(true)
@@ -68,7 +68,7 @@ describe('VM clipboard copying', () => {
   })
 
   it('rejects in-flight VM data if the workspace changes or the session is disposed', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     const store = useDesktopStore()
     store.setConnected(id, `/ws/desktop/${id}/`)
     const first = surface(id)
@@ -109,7 +109,7 @@ describe('VM clipboard copying', () => {
   })
 
   it('keeps fetch failures generic and lets the shared clipboard helper handle them', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     useDesktopStore().setConnected(id, `/ws/desktop/${id}/`)
     const { session } = surface(id)
     vi.mocked(api.readDesktopClipboard).mockRejectedValue(new Error('secret network detail'))
@@ -124,7 +124,7 @@ describe('VM clipboard copying', () => {
 
 describe('synchronous desktop selection copying', () => {
   function connectedSurface() {
-    const id = `selection-${++count}`
+    const id = `selection-${String(++count)}`
     const store = useDesktopStore()
     store.setConnected(id, `/ws/desktop/${id}/`)
     return { id, store, ...surface(id) }
@@ -214,11 +214,11 @@ describe('VM clipboard pasting', () => {
   it.each(['héllo 世界\nsecond line', ''])(
     'writes supplied native paste text exactly without reading the browser clipboard or toasting (%s)',
     async (text) => {
-      const id = `viewer-${++count}`
+      const id = `viewer-${String(++count)}`
       const store = useDesktopStore()
       store.setConnected(id, `/ws/desktop/${id}/`)
       const { session } = surface(id)
-      const readText = vi.fn(async () => 'must not be read')
+      const readText = vi.fn(() => Promise.resolve('must not be read'))
       stubNavigatorClipboard({ readText })
       vi.mocked(api.writeDesktopClipboard).mockResolvedValue({ text: '' })
 
@@ -231,7 +231,7 @@ describe('VM clipboard pasting', () => {
   )
 
   it('reports a generic write failure without exposing backend error details', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     useDesktopStore().setConnected(id, `/ws/desktop/${id}/`)
     const { session } = surface(id)
     stubNavigatorClipboard({ readText: vi.fn().mockResolvedValue('local text') })
@@ -250,7 +250,7 @@ describe('VM clipboard pasting', () => {
   })
 
   it('does not write or report stale browser reads after a workspace switch or disposal', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     useDesktopStore().setConnected(id, `/ws/desktop/${id}/`)
     const switched = surface(id)
     let resolveRead!: (value: string) => void
@@ -278,7 +278,7 @@ describe('VM clipboard pasting', () => {
   })
 
   it('writes only to the captured workspace and suppresses completion feedback after switching mid-write', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     useDesktopStore().setConnected(id, `/ws/desktop/${id}/`)
     const { session, workspaceId } = surface(id)
     let resolveWrite!: () => void
@@ -300,11 +300,11 @@ describe('VM clipboard pasting', () => {
   })
 
   it('rejects read-only or concurrent operations without starting another browser read', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     const store = useDesktopStore()
     store.setConnected(id, `/ws/desktop/${id}/`)
     const { session } = surface(id)
-    const readText = vi.fn(async () => 'local text')
+    const readText = vi.fn(() => Promise.resolve('local text'))
     stubNavigatorClipboard({ readText })
     store.setComputerUseActive(true)
     expect(await session.pasteToVmClipboard()).toBe(false)

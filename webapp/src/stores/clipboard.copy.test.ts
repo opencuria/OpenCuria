@@ -153,7 +153,7 @@ describe('clipboard operations', () => {
     vi.stubGlobal('ClipboardItem', undefined)
     const { exec, setData } = stubExecCommand(true)
     const secret = 'exact async clipboard payload\nsecond line'
-    const loader = vi.fn(async () => secret)
+    const loader = vi.fn(() => Promise.resolve(secret))
     const notifications = useNotificationStore()
     const info = vi.spyOn(notifications, 'info')
     const error = vi.spyOn(notifications, 'error')

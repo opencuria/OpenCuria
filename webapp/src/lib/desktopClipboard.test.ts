@@ -57,7 +57,7 @@ describe('bindDesktopClipboard', () => {
   ] as const)('forwards %s+C as a balanced guest Control chord', (_name, modifier) => {
     const { frame, doc, win, canvas } = createFrame()
     const copy = vi.fn()
-    const paste = vi.fn(async () => true)
+    const paste = vi.fn(() => Promise.resolve(true))
     const cleanup = bindDesktopClipboard(frame, {
       enabled: () => true,
       copy,
@@ -101,7 +101,7 @@ describe('bindDesktopClipboard', () => {
       enabled: () => true,
       copy,
       copySelectionDuringGesture,
-      paste: async () => true,
+      paste: () => Promise.resolve(true),
     })
     const forwarded: [string, string, string, boolean][] = []
     canvas.addEventListener('keydown', (event) => {
@@ -136,7 +136,7 @@ describe('bindDesktopClipboard', () => {
   it('blocks Ctrl/Cmd clipboard traffic while disabled, including native paste', () => {
     const { frame, doc, win, canvas } = createFrame()
     const copy = vi.fn()
-    const paste = vi.fn(async () => true)
+    const paste = vi.fn(() => Promise.resolve(true))
     const cleanup = bindDesktopClipboard(frame, {
       enabled: () => false,
       blocked: () => true,
@@ -179,7 +179,7 @@ describe('bindDesktopClipboard', () => {
 
   it('forwards Shift+Ctrl+V to the terminal only after VM paste succeeds', async () => {
     const { frame, doc, win, canvas } = createFrame()
-    const paste = vi.fn(async () => true)
+    const paste = vi.fn(() => Promise.resolve(true))
     const cleanup = bindDesktopClipboard(frame, {
       enabled: () => true,
       copy: vi.fn(),
@@ -216,7 +216,7 @@ describe('bindDesktopClipboard', () => {
     const cleanup = bindDesktopClipboard(frame, {
       enabled: () => true,
       copy,
-      paste: async () => true,
+      paste: () => Promise.resolve(true),
     })
     const editors: HTMLElement[] = [
       doc.createElement('input'),
@@ -242,7 +242,7 @@ describe('bindDesktopClipboard', () => {
 
   it('never forwards a failed or disposed native paste and restores focus on cleanup', async () => {
     const { frame, doc, win, canvas } = createFrame()
-    const failedPaste = vi.fn(async () => false)
+    const failedPaste = vi.fn(() => Promise.resolve(false))
     const cleanup = bindDesktopClipboard(frame, {
       enabled: () => true,
       copy: vi.fn(),
@@ -276,7 +276,7 @@ describe('createDesktopClipboardReader', () => {
 
   it('resolves from the clipboard event before querying the fallback', async () => {
     vi.useFakeTimers()
-    const fallback = vi.fn(async () => 'REST fallback')
+    const fallback = vi.fn(() => Promise.resolve('REST fallback'))
     const reader = createDesktopClipboardReader(fallback)
     const result = reader.read()
 

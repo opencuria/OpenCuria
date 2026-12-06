@@ -8,7 +8,9 @@ afterEach(() => {
 })
 
 it('uses the current web auth context and forwards editor cancellation through the shared client', async () => {
-  const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => new Response('{}'))
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockImplementation(() => Promise.resolve(new Response('{}')))
   vi.stubGlobal('fetch', fetchMock)
   writeStored(STORED.accessToken, 'access-token')
   writeStored(STORED.activeOrganization, 'org-a')

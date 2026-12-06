@@ -44,7 +44,7 @@ export function playPromptTransition(el: HTMLElement, from: DOMRect): void {
     el.style.transformOrigin = 'right bottom'
     el.animate(
       [
-        { transform: `translateY(${dy}px) scale(0.97)`, opacity: 0 },
+        { transform: `translateY(${String(dy)}px) scale(0.97)`, opacity: 0 },
         { opacity: 1, offset: 0.3 },
         { transform: 'none', opacity: 1 },
       ],

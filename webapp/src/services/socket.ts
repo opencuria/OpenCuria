@@ -32,7 +32,7 @@ function getClient(): RealtimeClient {
       getAccessToken: accessToken,
       getContextKey: () => {
         const context = api.getContext()
-        return `${context.generation}:${context.baseUrl}:${context.organizationId ?? ''}`
+        return `${String(context.generation)}:${context.baseUrl}:${context.organizationId ?? ''}`
       },
       onContextChange: (callback) => api.onContextChange(callback),
       refreshAccessToken: () => api.refreshAccessToken(),

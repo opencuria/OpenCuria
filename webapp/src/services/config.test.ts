@@ -25,10 +25,11 @@ describe('runtime config loader', () => {
       'fetch',
       vi.fn().mockResolvedValue({
         ok: true,
-        json: async () => ({
-          apiBaseUrl: '/custom-api',
-          wsBaseUrl: 'ws://localhost:9999',
-        }),
+        json: () =>
+          Promise.resolve({
+            apiBaseUrl: '/custom-api',
+            wsBaseUrl: 'ws://localhost:9999',
+          }),
       }),
     )
 

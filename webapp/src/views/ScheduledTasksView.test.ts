@@ -89,10 +89,12 @@ beforeEach(() => {
   useWorkspaceStore().workspaces = [workspace('ws-1', 'Alpha'), workspace('ws-2', 'Beta')]
   api.list.mockResolvedValue([task('a'), task('b', { workspace_id: 'ws-2', enabled: false })])
   api.runs.mockResolvedValue([])
-  api.update.mockImplementation(async (id: string, patch: Partial<ScheduledTask>) => ({
-    ...task(id),
-    ...patch,
-  }))
+  api.update.mockImplementation((id: string, patch: Partial<ScheduledTask>) =>
+    Promise.resolve({
+      ...task(id),
+      ...patch,
+    }),
+  )
 })
 
 afterEach(() => {
@@ -124,15 +126,17 @@ describe('ScheduledTasksView', () => {
       task('monthly', { recurrence: 'cron', cron_expression: '0 9 24 * *' }),
       task('recorded', { recurrence: 'once', run_date: '2026-07-01' }),
     ])
-    api.runs.mockImplementation(async (id: string) =>
-      id === 'recorded'
-        ? [
-            buildScheduledTaskRun({
-              scheduled_for: '2026-06-16T09:00:00Z',
-              session_id: 'session-1',
-            }),
-          ]
-        : [],
+    api.runs.mockImplementation((id: string) =>
+      Promise.resolve(
+        id === 'recorded'
+          ? [
+              buildScheduledTaskRun({
+                scheduled_for: '2026-06-16T09:00:00Z',
+                session_id: 'session-1',
+              }),
+            ]
+          : [],
+      ),
     )
     await useScheduledTaskStore().refresh()
     const { wrapper } = await mountView()

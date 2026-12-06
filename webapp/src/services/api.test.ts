@@ -16,7 +16,9 @@ afterEach(() => {
 })
 
 it('includes cookies when starting OAuth without changing the policy of other requests', async () => {
-  const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => new Response('{}'))
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockImplementation(() => Promise.resolve(new Response('{}')))
   vi.stubGlobal('fetch', fetchMock)
 
   await connectOAuthService('service/id', { name: 'Notion', organization_credential: false })
@@ -93,7 +95,7 @@ describe('abortable requests', () => {
       ({
         ok: status >= 200 && status < 300,
         status,
-        json: async () => data,
+        json: () => Promise.resolve(data),
       }) as Response
     const fetchMock = vi
       .fn<typeof fetch>()

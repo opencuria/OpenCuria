@@ -41,7 +41,7 @@ describe('harnessMentions', () => {
       'src/utility/readme.md',
     ])
 
-    const many = Array.from({ length: 20 }, (_, index) => `/workspace/f${index}.ts`)
+    const many = Array.from({ length: 20 }, (_, index) => `/workspace/f${String(index)}.ts`)
     const capped = filterMentionCandidates('', many)
     const files = capped.filter((candidate) => candidate.kind === 'file')
     expect(files.length).toBeLessThanOrEqual(MENTION_FILE_LIMIT)

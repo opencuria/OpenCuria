@@ -53,11 +53,13 @@ describe('harness transcript memory policy', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    partsMock.mockImplementation(async (sessionId) => ({
-      ...emptyTimeline,
-      session: makeSession({ id: sessionId }),
-      messages: [makeMessage(sessionId, `transcript for ${sessionId}`)],
-    }))
+    partsMock.mockImplementation((sessionId) =>
+      Promise.resolve({
+        ...emptyTimeline,
+        session: makeSession({ id: sessionId }),
+        messages: [makeMessage(sessionId, `transcript for ${sessionId}`)],
+      }),
+    )
     partDetailMock.mockReset()
     todosMock.mockResolvedValue([])
     sessionsMock.mockResolvedValue([])
@@ -66,11 +68,11 @@ describe('harness transcript memory policy', () => {
   it('retains four recent inactive transcripts and refetches the least-recently-used eviction', async () => {
     const store = useHarnessStore()
     store.sessions = Array.from({ length: 6 }, (_, index) =>
-      makeSession({ id: `session-${index + 1}` }),
+      makeSession({ id: `session-${String(index + 1)}` }),
     )
 
     for (let index = 1; index <= 4; index += 1) {
-      await store.fetchParts(`session-${index}`, false)
+      await store.fetchParts(`session-${String(index)}`, false)
     }
 
     expect(partsMock).toHaveBeenCalledTimes(4)
@@ -98,7 +100,9 @@ describe('harness transcript memory policy', () => {
     store.sessions = [
       makeSession({ id: 'root' }),
       makeSession({ id: 'child', parent_id: 'root' }),
-      ...Array.from({ length: 5 }, (_, index) => makeSession({ id: `inactive-${index + 1}` })),
+      ...Array.from({ length: 5 }, (_, index) =>
+        makeSession({ id: `inactive-${String(index + 1)}` }),
+      ),
     ]
     store.setActiveSession('child')
 
@@ -142,7 +146,9 @@ describe('harness transcript memory policy', () => {
       makeSession({ id: 'viewed' }),
       makeSession({ id: 'busy', status: 'busy' }),
       makeSession({ id: 'pinned' }),
-      ...Array.from({ length: 5 }, (_, index) => makeSession({ id: `inactive-${index + 1}` })),
+      ...Array.from({ length: 5 }, (_, index) =>
+        makeSession({ id: `inactive-${String(index + 1)}` }),
+      ),
     ]
     store.setActiveSession('active')
     store.setViewingSession('viewed')
@@ -174,7 +180,9 @@ describe('harness transcript memory policy', () => {
     const store = useHarnessStore()
     store.sessions = [
       makeSession({ id: 'session-1' }),
-      ...Array.from({ length: 5 }, (_, index) => makeSession({ id: `session-${index + 2}` })),
+      ...Array.from({ length: 5 }, (_, index) =>
+        makeSession({ id: `session-${String(index + 2)}` }),
+      ),
     ]
     await store.fetchParts('session-1', false)
     store.messagesBySession['session-1'] = [

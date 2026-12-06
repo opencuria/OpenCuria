@@ -52,7 +52,7 @@ afterEach(teardownDesktopSessionTest)
 
 describe('per-tab desktop viewer intents', () => {
   it('uses one in-memory UUID and own status query, renews held intent', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     const { session } = surface(id)
     await session.startDesktop()
     expect(desktopViewerClientId).toMatch(/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/)
@@ -82,7 +82,7 @@ describe('per-tab desktop viewer intents', () => {
   })
 
   it('refcounts later surfaces and sends only final release', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     const first = surface(id)
     await first.session.startDesktop()
     const second = surface(id)
@@ -102,7 +102,7 @@ describe('per-tab desktop viewer intents', () => {
   })
 
   it('hands the intent to a surface remounted within the grace period', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     const first = surface(id)
     await first.session.startDesktop()
     first.scope.stop()
@@ -117,7 +117,7 @@ describe('per-tab desktop viewer intents', () => {
   })
 
   it('stops immediately on explicit stop even while a release is deferred', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     const first = surface(id)
     await first.session.startDesktop()
     first.scope.stop()
@@ -133,7 +133,7 @@ describe('per-tab desktop viewer intents', () => {
   })
 
   it('tombstones after the grace period before a delayed start finishes and ignores late completion', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     let finish!: (value: { task_id: string }) => void
     vi.mocked(api.startDesktop).mockReturnValueOnce(
       new Promise((resolve) => {
@@ -162,7 +162,7 @@ describe('per-tab desktop viewer intents', () => {
   })
 
   it('never inherits membership from global active broadcasts or observer state', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     vi.mocked(api.getDesktopStatus).mockResolvedValue({
       ...status(id),
       viewer_lease_state: 'unknown',
@@ -185,20 +185,24 @@ describe('per-tab desktop viewer intents', () => {
   })
 
   it('reacquires higher revision after expiry and epoch change rather than renewing ended lease', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     const { session } = surface(id)
     await session.startDesktop()
-    vi.mocked(api.getDesktopStatus).mockImplementationOnce(async () => status(id, 'expired'))
+    vi.mocked(api.getDesktopStatus).mockImplementationOnce(() =>
+      Promise.resolve(status(id, 'expired')),
+    )
     await refreshDesktopViewer(id)
     expect(desktopViewerSession(id).revision).toBe(2)
-    vi.mocked(api.getDesktopStatus).mockImplementation(async () => status(id, 'held', 'epoch-2'))
+    vi.mocked(api.getDesktopStatus).mockImplementation(() =>
+      Promise.resolve(status(id, 'held', 'epoch-2')),
+    )
     await refreshDesktopViewer(id)
     expect(desktopViewerSession(id).revision).toBe(3)
     expect(api.renewDesktop).not.toHaveBeenCalled()
   })
 
   it('withdraws the old viewer while a replacement intent is still starting', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     const { session } = surface(id)
     await session.startDesktop()
     let finishStart!: (value: { task_id: string }) => void
@@ -223,8 +227,10 @@ describe('per-tab desktop viewer intents', () => {
   })
 
   it('does not renew reserved or globally held leases, retries observation on outage', async () => {
-    const id = `viewer-${++count}`
-    vi.mocked(api.getDesktopStatus).mockImplementation(async () => status(id, 'reserved'))
+    const id = `viewer-${String(++count)}`
+    vi.mocked(api.getDesktopStatus).mockImplementation(() =>
+      Promise.resolve(status(id, 'reserved')),
+    )
     const { session } = surface(id)
     await session.startDesktop()
     await vi.advanceTimersByTimeAsync(1_000)
@@ -236,7 +242,7 @@ describe('per-tab desktop viewer intents', () => {
   })
 
   it('does not release an active desktop merely inherited from Pinia', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     useDesktopStore().setConnected(id, `/ws/desktop/${id}/`)
     const { scope } = surface(id)
     scope.stop()
@@ -245,7 +251,7 @@ describe('per-tab desktop viewer intents', () => {
   })
 
   it('ignores an old own-status response after a newer acquire', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     let resolveStatus!: (value: ReturnType<typeof status>) => void
     vi.mocked(api.getDesktopStatus).mockReturnValueOnce(
       new Promise((resolve) => {
@@ -265,7 +271,7 @@ describe('per-tab desktop viewer intents', () => {
   })
 
   it('retries a failed final tombstone with the same revision', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     const { session } = surface(id)
     await session.startDesktop()
     vi.mocked(api.stopDesktop).mockRejectedValueOnce(new Error('offline'))
@@ -280,7 +286,7 @@ describe('per-tab desktop viewer intents', () => {
   })
 
   it('sends release after failed start and reports stop failure without claiming ownership', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     vi.mocked(api.startDesktop).mockRejectedValueOnce(new Error('permission denied'))
     const { session } = surface(id)
     await session.startDesktop()
@@ -294,20 +300,24 @@ describe('per-tab desktop viewer intents', () => {
 
 describe('viewer observation fencing and bounded startup', () => {
   it('waits for route readiness after the own lease is held without renewing every poll', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     const store = useDesktopStore()
     store.setConnected(id, `/ws/desktop/${id}/`)
     vi.mocked(api.getDesktopStatus)
-      .mockImplementationOnce(async () => ({
-        ...status(id, 'held'),
-        active: false,
-        proxy_url: null,
-        revision: desktopViewerSession(id).revision,
-      }))
-      .mockImplementationOnce(async () => ({
-        ...status(id, 'held'),
-        revision: desktopViewerSession(id).revision,
-      }))
+      .mockImplementationOnce(() =>
+        Promise.resolve({
+          ...status(id, 'held'),
+          active: false,
+          proxy_url: null,
+          revision: desktopViewerSession(id).revision,
+        }),
+      )
+      .mockImplementationOnce(() =>
+        Promise.resolve({
+          ...status(id, 'held'),
+          revision: desktopViewerSession(id).revision,
+        }),
+      )
     const { session } = surface(id)
 
     await session.startDesktop()
@@ -328,14 +338,16 @@ describe('viewer observation fencing and bounded startup', () => {
   })
 
   it('fails permanent missing route at deadline and permits an explicit retry', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     const store = useDesktopStore()
     store.setConnected(id, `/ws/desktop/${id}/`)
-    vi.mocked(api.getDesktopStatus).mockImplementation(async () => ({
-      ...status(id, 'held'),
-      active: false,
-      proxy_url: null,
-    }))
+    vi.mocked(api.getDesktopStatus).mockImplementation(() =>
+      Promise.resolve({
+        ...status(id, 'held'),
+        active: false,
+        proxy_url: null,
+      }),
+    )
     const { session } = surface(id)
 
     await session.startDesktop()
@@ -349,7 +361,7 @@ describe('viewer observation fencing and bounded startup', () => {
     expect(store.isConnected).toBe(false)
     expect(desktopViewerSession(id).status?.active).toBe(false)
 
-    vi.mocked(api.getDesktopStatus).mockImplementation(async () => status(id, 'held'))
+    vi.mocked(api.getDesktopStatus).mockImplementation(() => Promise.resolve(status(id, 'held')))
     await session.startDesktop()
     expect(api.startDesktop).toHaveBeenCalledTimes(2)
     expect(desktopViewerSession(id).connecting).toBe(false)
@@ -358,7 +370,7 @@ describe('viewer observation fencing and bounded startup', () => {
   })
 
   it('aborts a start POST that never settles and permits retry after request timeout', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     let firstStartSignal: AbortSignal | undefined
     vi.mocked(api.startDesktop)
       .mockImplementationOnce((_workspaceId, _intent, signal) => {
@@ -366,12 +378,14 @@ describe('viewer observation fencing and bounded startup', () => {
         return new Promise(() => undefined)
       })
       .mockResolvedValueOnce({ task_id: 'retry' })
-    vi.mocked(api.getDesktopStatus).mockImplementation(async () => ({
-      ...status(id, 'unknown'),
-      active: false,
-      proxy_url: null,
-      revision: desktopViewerSession(id).revision,
-    }))
+    vi.mocked(api.getDesktopStatus).mockImplementation(() =>
+      Promise.resolve({
+        ...status(id, 'unknown'),
+        active: false,
+        proxy_url: null,
+        revision: desktopViewerSession(id).revision,
+      }),
+    )
     const { session } = surface(id)
 
     const firstStart = session.startDesktop()
@@ -386,7 +400,7 @@ describe('viewer observation fencing and bounded startup', () => {
 
     // Retry before the outer startup deadline: the timed-out POST no longer
     // holds the session's single-flight promise.
-    vi.mocked(api.getDesktopStatus).mockImplementation(async () => status(id))
+    vi.mocked(api.getDesktopStatus).mockImplementation(() => Promise.resolve(status(id)))
     await session.startDesktop()
     expect(api.startDesktop).toHaveBeenCalledTimes(2)
     expect(api.startDesktop).toHaveBeenLastCalledWith(
@@ -403,7 +417,7 @@ describe('viewer observation fencing and bounded startup', () => {
   })
 
   it('re-observes a route that disappears after a lease became ready', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     const { session } = surface(id)
     const store = useDesktopStore()
     await session.startDesktop()
@@ -419,7 +433,7 @@ describe('viewer observation fencing and bounded startup', () => {
     expect(store.isConnecting).toBe(true)
     expect(desktopViewerSession(id).startupDeadline).toBeGreaterThan(Date.now())
 
-    vi.mocked(api.getDesktopStatus).mockImplementation(async () => status(id))
+    vi.mocked(api.getDesktopStatus).mockImplementation(() => Promise.resolve(status(id)))
     await vi.advanceTimersByTimeAsync(1_000)
     expect(desktopViewerSession(id).connecting).toBe(false)
     expect(store.isConnected).toBe(true)
@@ -427,9 +441,9 @@ describe('viewer observation fencing and bounded startup', () => {
   })
 
   it('observes after a start transport failure without duplicating the start', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     vi.mocked(api.startDesktop).mockRejectedValueOnce(new Error('connection reset'))
-    vi.mocked(api.getDesktopStatus).mockImplementation(async () => status(id))
+    vi.mocked(api.getDesktopStatus).mockImplementation(() => Promise.resolve(status(id)))
     const { session } = surface(id)
 
     await session.startDesktop()
@@ -443,7 +457,7 @@ describe('viewer observation fencing and bounded startup', () => {
   })
 
   it('times out a hanging renew so manual reconnect settles and can retry', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     const { session } = surface(id)
     const store = useDesktopStore()
     await session.startDesktop()
@@ -452,7 +466,7 @@ describe('viewer observation fencing and bounded startup', () => {
       renewSignal = signal
       return new Promise(() => undefined)
     })
-    vi.mocked(api.getDesktopStatus).mockImplementation(async () => status(id))
+    vi.mocked(api.getDesktopStatus).mockImplementation(() => Promise.resolve(status(id)))
 
     const reconnect = session.handleReconnect()
     await flushPromises()
@@ -469,7 +483,7 @@ describe('viewer observation fencing and bounded startup', () => {
   })
 
   it('keeps a manual reconnect single-flight and ignores status after release', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     const { session } = surface(id)
     const store = useDesktopStore()
     await session.startDesktop()
@@ -496,7 +510,7 @@ describe('viewer observation fencing and bounded startup', () => {
   })
 
   it('reconnect reacquires only a still-wanted intent once its route is gone', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     const { session } = surface(id)
     const store = useDesktopStore()
     await session.startDesktop()
@@ -515,7 +529,7 @@ describe('viewer observation fencing and bounded startup', () => {
   })
 
   it('does not restart after unmount while startup observation is pending', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     let resolveStatus!: (value: ReturnType<typeof status>) => void
     vi.mocked(api.getDesktopStatus).mockReturnValueOnce(
       new Promise((resolve) => {
@@ -538,7 +552,7 @@ describe('viewer observation fencing and bounded startup', () => {
   })
 
   it('retries reopen only after older closing intent is conclusively ended', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     const { session } = surface(id)
     await session.startDesktop()
     await session.stopDesktop()
@@ -561,7 +575,7 @@ describe('viewer observation fencing and bounded startup', () => {
   })
 
   it('bounds asynchronous rejected start retries and unknown startup polling', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     const { session } = surface(id)
     vi.mocked(api.getDesktopStatus).mockResolvedValue({
       ...status(id, 'released'),
@@ -571,7 +585,7 @@ describe('viewer observation fencing and bounded startup', () => {
     expect(api.startDesktop).toHaveBeenCalledTimes(3)
     expect(desktopViewerSession(id).connecting).toBe(false)
     expect(desktopViewerSession(id).error).toContain('could not be confirmed')
-    const other = `viewer-${++count}`
+    const other = `viewer-${String(++count)}`
     vi.mocked(api.getDesktopStatus).mockResolvedValue({
       ...status(other, 'unknown'),
       revision: 0,
@@ -584,7 +598,7 @@ describe('viewer observation fencing and bounded startup', () => {
   })
 
   it('ignores earlier same-revision state and epoch observations', async () => {
-    const id = `viewer-${++count}`
+    const id = `viewer-${String(++count)}`
     await surface(id).session.startDesktop()
     let resolveOld!: (value: ReturnType<typeof status>) => void
     vi.mocked(api.getDesktopStatus).mockReturnValueOnce(

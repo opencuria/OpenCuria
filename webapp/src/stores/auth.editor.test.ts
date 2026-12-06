@@ -7,11 +7,13 @@ import type { Organization } from '@opencuria/client/types/account'
 import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/services/editor.api', () => ({
-  readEditorFile: vi.fn(async (_workspace: string, path: string) => ({
-    path,
-    content: 'private text',
-    revision: 'revision',
-  })),
+  readEditorFile: vi.fn((_workspace: string, path: string) =>
+    Promise.resolve({
+      path,
+      content: 'private text',
+      revision: 'revision',
+    }),
+  ),
 }))
 vi.mock('@/services/auth.api', async () => {
   const actual = await vi.importActual<typeof import('@/services/auth.api')>('@/services/auth.api')

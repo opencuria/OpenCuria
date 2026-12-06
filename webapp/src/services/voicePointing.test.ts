@@ -12,10 +12,10 @@ import { present } from '@/components/queries.fixtures'
 
 const transport = vi.hoisted(() => ({
   upload: vi.fn(
-    async (
+    (
       _workspaceId: string,
       _input: { directory: string; filename: string; body: Blob; signal?: AbortSignal },
-    ) => ({ path: '', size: 0 }),
+    ) => Promise.resolve({ path: '', size: 0 }),
   ),
 }))
 vi.mock('@/services/workspaceFiles', () => ({

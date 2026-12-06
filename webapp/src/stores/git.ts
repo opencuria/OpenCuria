@@ -106,11 +106,17 @@ export const useGitStore = defineStore('git', () => {
         notify: ({ tone, title, message }) => {
           notifications[tone](title, message)
         },
+        // A storage failure rejects (the executor catches it), as the controller expects.
         selection: {
-          load: async () => readStored(key),
-          save: async (path) => {
-            writeStored(key, path)
-          },
+          load: () =>
+            new Promise<string | null>((resolve) => {
+              resolve(readStored(key))
+            }),
+          save: (path) =>
+            new Promise<void>((resolve) => {
+              writeStored(key, path)
+              resolve()
+            }),
         },
       })
       unsubscribe = bound.subscribe(() => {

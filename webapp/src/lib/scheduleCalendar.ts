@@ -135,10 +135,10 @@ export function formatWeekLabel(start: CalendarDay, end: CalendarDay): string {
     new Intl.DateTimeFormat(undefined, { month: style, timeZone: 'UTC' }).format(day)
   const [startYear, endYear] = [start.getUTCFullYear(), end.getUTCFullYear()]
   if (startYear !== endYear)
-    return `${month(start, 'short')} ${startYear} – ${month(end, 'short')} ${endYear}`
+    return `${month(start, 'short')} ${String(startYear)} – ${month(end, 'short')} ${String(endYear)}`
   if (start.getUTCMonth() !== end.getUTCMonth())
-    return `${month(start, 'short')} – ${month(end, 'short')} ${endYear}`
-  return `${month(start, 'long')} ${startYear}`
+    return `${month(start, 'short')} – ${month(end, 'short')} ${String(endYear)}`
+  return `${month(start, 'long')} ${String(startYear)}`
 }
 
 /** Five-field cron equivalent of a recurring stored schedule. */
@@ -260,7 +260,7 @@ export function buildCalendarBlocks(
     const local = zonedTime(occurrence.at, zone)
     const day = Math.round((local.day.getTime() - firstDay.getTime()) / 86_400_000)
     if (day < 0 || day >= dayCount) continue
-    const key = `${occurrence.taskId}:${occurrence.kind}:${day}`
+    const key = `${occurrence.taskId}:${occurrence.kind}:${String(day)}`
     const bucket = buckets.get(key) ?? { day, items: [] }
     bucket.items.push({ minute: local.minute, item: occurrence })
     buckets.set(key, bucket)
@@ -282,7 +282,7 @@ export function buildCalendarBlocks(
         const first = part[0]!
         const gaps = part.slice(1).map((entry, index) => entry.minute - part[index]!.minute)
         days[day]!.push({
-          key: `${first.item.taskId}:${first.item.kind}:${first.item.at.getTime()}`,
+          key: `${first.item.taskId}:${first.item.kind}:${String(first.item.at.getTime())}`,
           taskId: first.item.taskId,
           kind: first.item.kind,
           day,
@@ -308,9 +308,9 @@ export function describeSeries(block: Pick<CalendarBlock, 'occurrences'>): strin
     times.slice(1).map((time, index) => Math.round((time - times[index]!) / 60_000)),
   )
   const [gap] = [...gaps]
-  if (gaps.size !== 1 || !gap) return `${times.length} runs`
-  if (gap < 60) return `Every ${gap} min`
-  return gap === 60 ? 'Every hour' : `Every ${gap / 60} h`
+  if (gaps.size !== 1 || !gap) return `${String(times.length)} runs`
+  if (gap < 60) return `Every ${String(gap)} min`
+  return gap === 60 ? 'Every hour' : `Every ${String(gap / 60)} h`
 }
 
 export function formatMinutes(minutes: number): string {
