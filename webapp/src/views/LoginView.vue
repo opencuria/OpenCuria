@@ -33,7 +33,7 @@ async function handleLogin() {
     return
   }
   connectSocket()
-  router.push(authStore.hasOrganizations ? '/' : '/create-organization')
+  void router.push(authStore.hasOrganizations ? '/' : '/create-organization')
 }
 
 async function loadProviders() {
@@ -45,8 +45,8 @@ function buildRandomState(length = 32): string {
   const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
   let value = ''
   const random = crypto.getRandomValues(new Uint8Array(length))
-  for (let i = 0; i < random.length; i += 1) {
-    value += alphabet[random[i]! % alphabet.length]
+  for (const byte of random) {
+    value += alphabet.charAt(byte % alphabet.length)
   }
   return value
 }

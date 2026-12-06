@@ -24,7 +24,7 @@ async function handleCreate() {
 
   const org = await authStore.createOrganization(name.value.trim())
   if (org) {
-    router.push('/')
+    void router.push('/')
   } else {
     error.value = 'Failed to create organization. Please try a different name.'
   }

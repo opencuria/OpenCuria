@@ -20,18 +20,16 @@ fenceWorkspaceTransitions((workspaceId) =>
   useWorkspaceStore(pinia).isWorkspaceTransitioning(workspaceId),
 )
 
-// Load runtime config first (fetches /config.json in production),
-// then initialize auth and mount the app.
-loadConfig().then(() => {
+/** Load runtime config first (fetches /config.json in production), then auth, then mount. */
+async function start(): Promise<void> {
+  await loadConfig()
   // Installing the router starts auth guards, which need the configured API URL.
   app.use(router)
   const authStore = useAuthStore(pinia)
-  authStore.initialize().then(() => {
-    app.mount('#app')
+  await authStore.initialize()
+  app.mount('#app')
+  // Connect Socket.IO only when authenticated
+  if (authStore.isAuthenticated) connectSocket()
+}
 
-    // Connect Socket.IO only when authenticated
-    if (authStore.isAuthenticated) {
-      connectSocket()
-    }
-  })
-})
+void start()
