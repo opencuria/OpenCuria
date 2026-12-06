@@ -32,12 +32,25 @@ export async function writeClipboardText(
   return !signal?.aborted && copyWithExecCommand(text, context.document)
 }
 
-/** Plain-HTTP execCommand path: no focus transfer outside a menu/dialog's focus scope. */
+/**
+ * Run the copy command on the current selection. Installations served over
+ * plain HTTP (`--insecure-http`) have no async Clipboard API, so this is their
+ * only clipboard write. Throws where a browser has no `execCommand`.
+ */
+function runCopyCommand(document: Document): boolean {
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- plain-HTTP clipboard fallback: the async Clipboard API exists only in secure contexts
+  return document.execCommand('copy')
+}
+
+/**
+ * Plain-HTTP execCommand path: no focus transfer outside a menu/dialog's focus
+ * scope. Returns false (selection restored) when the command is missing or fails.
+ */
 export function copyWithExecCommand(text: string, document: Document = window.document): boolean {
   const body = documentBody(document)
   if (!body) return false
   const selection = document.getSelection()
-  if (!selection || typeof document.execCommand !== 'function') return false
+  if (!selection) return false
 
   const ranges = Array.from({ length: selection.rangeCount }, (_, index) =>
     selection.getRangeAt(index).cloneRange(),
@@ -63,7 +76,7 @@ export function copyWithExecCommand(text: string, document: Document = window.do
     document.addEventListener('copy', onCopy, true)
     // Some browsers report true without copying the selected content. Require
     // the copy event and explicit payload delivery as well as command success.
-    return document.execCommand('copy') && payloadSet
+    return runCopyCommand(document) && payloadSet
   } catch {
     return false
   } finally {
