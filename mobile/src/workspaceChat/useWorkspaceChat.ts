@@ -167,12 +167,7 @@ export function useWorkspaceChat(options: WorkspaceChatOptions = {}) {
   const [offlineNoticeHidden, setOfflineNoticeHidden] = useState(false);
   const [noticeInset, setNoticeInset] = useState(0);
 
-  const catalogs = useChatCatalogs({
-    client,
-    mountedRef,
-    clientRef,
-    offlineRef,
-  });
+  const catalogs = useChatCatalogs(client, offline);
   const { loadCatalogs } = catalogs;
   const overview = useWorkspaceOverview({
     client,
@@ -214,7 +209,7 @@ export function useWorkspaceChat(options: WorkspaceChatOptions = {}) {
       ),
   });
   const {
-    keepSelection,
+    carrySelection,
     setMode,
     harness,
     model,
@@ -529,7 +524,7 @@ export function useWorkspaceChat(options: WorkspaceChatOptions = {}) {
   const moveNewChat = (id: string) => {
     const chosen = workspaces.find((item) => item.id === id);
     if (!chosen || chosen.id === workspaceId) return;
-    keepSelection.current = true;
+    carrySelection();
     openWorkspace(chosen);
     followDraft(
       (from, to) =>
