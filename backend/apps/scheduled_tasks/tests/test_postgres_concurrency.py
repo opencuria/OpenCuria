@@ -13,6 +13,7 @@ import pytest
 from django.db import connection, connections
 
 from apps.accounts.models import User
+from apps.accounts.tests.factories import create_user
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.services import HarnessService
@@ -38,9 +39,7 @@ def schedule_graph(db: Any) -> tuple[Organization, User, Workspace]:
     organization = Organization.objects.create(
         name="Concurrency Org", slug=f"concurrency-{uuid.uuid4().hex}"
     )
-    owner = User.objects.create_user(
-        email=f"{uuid.uuid4().hex}@example.com", password="test-only"
-    )
+    owner = create_user(f"{uuid.uuid4().hex}@example.com", password="test-only")
     runner = Runner.objects.create(
         organization=organization,
         api_token_hash=uuid.uuid4().hex,

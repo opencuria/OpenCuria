@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from apps.accounts.models import User
+from apps.accounts.tests.factories import create_user
 from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
@@ -21,7 +21,7 @@ def recovery_schedule(db):
     org = Organization.objects.create(
         name="Recovery", slug=f"recovery-{uuid.uuid4().hex}"
     )
-    owner = User.objects.create_user(email=f"recover-{uuid.uuid4().hex}@example.com")
+    owner = create_user(f"recover-{uuid.uuid4().hex}@example.com")
     runner = Runner.objects.create(
         organization=org, api_token_hash=uuid.uuid4().hex, status=RunnerStatus.ONLINE
     )

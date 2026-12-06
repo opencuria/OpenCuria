@@ -10,17 +10,14 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING, Protocol
 
-from django.conf import settings
 from django.db import models
 from pydantic import JsonValue
 
+from apps.organizations.models import owning_organization, owning_user
 from common.models import creation_timestamp, update_timestamp, uuid_primary_key
 
 if TYPE_CHECKING:
     from django.db.models.fields.related_descriptors import RelatedManager
-
-    from apps.accounts.models import User
-    from apps.organizations.models import Organization
 
 
 class PublishingWorkspace(Protocol):
@@ -68,13 +65,9 @@ class App(models.Model):
     """An Expo app published to one user, identified by its Expo slug."""
 
     id = uuid_primary_key()
-    organization: models.ForeignKey[Organization] = models.ForeignKey(
-        "organizations.Organization", on_delete=models.CASCADE
-    )
+    organization = owning_organization()
     organization_id: uuid.UUID
-    owner: models.ForeignKey[User] = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.CASCADE
-    )
+    owner = owning_user()
     owner_id: int
     # The workspace that last published the app; kept when it is deleted.
     workspace: models.ForeignKey[PublishingWorkspace | None] = models.ForeignKey(

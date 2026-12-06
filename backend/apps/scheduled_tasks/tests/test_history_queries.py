@@ -10,7 +10,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from apps.accounts.models import User
+from apps.accounts.tests.factories import create_user
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.mcp_app.tools.scheduled_tasks import _run as mcp_run
 from apps.organizations.models import Organization
@@ -26,7 +26,7 @@ from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 def history_task(db: None) -> ScheduledTask:
     """An owned task with no provider or runner connection."""
     organization = Organization.objects.create(name="History", slug="history")
-    owner = User.objects.create_user(email="history@example.com")
+    owner = create_user("history@example.com")
     runner = Runner.objects.create(
         organization=organization, api_token_hash=uuid.uuid4().hex
     )

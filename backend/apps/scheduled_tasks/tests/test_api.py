@@ -7,6 +7,7 @@ from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.accounts.tests.factories import create_user
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
@@ -22,11 +23,9 @@ def schedule_api_setup(db):
     org = Organization.objects.create(
         name="Scheduled API", slug=f"scheduled-api-{uuid.uuid4().hex}"
     )
-    owner = user_model.objects.create_user(
-        email=f"schedule-{uuid.uuid4().hex}@example.com", password="secret"
-    )
-    stranger = user_model.objects.create_user(
-        email=f"schedule-other-{uuid.uuid4().hex}@example.com", password="secret"
+    owner = create_user(f"schedule-{uuid.uuid4().hex}@example.com", password="secret")
+    stranger = create_user(
+        f"schedule-other-{uuid.uuid4().hex}@example.com", password="secret"
     )
     Membership.objects.create(user=owner, organization=org, role=MembershipRole.MEMBER)
     Membership.objects.create(

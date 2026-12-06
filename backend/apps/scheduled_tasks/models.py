@@ -6,16 +6,14 @@ import uuid
 from datetime import date, datetime, time
 from typing import TYPE_CHECKING, Protocol
 
-from django.conf import settings
 from django.db import models
 from pydantic import JsonValue
 
+from apps.organizations.models import owning_organization, owning_user
 from common.models import creation_timestamp, update_timestamp, uuid_primary_key
 
 if TYPE_CHECKING:
-    from apps.accounts.models import User
     from apps.harness.models.sessions import HarnessMessage, HarnessSession
-    from apps.organizations.models import Organization
 
 
 class ScheduledWorkspace(Protocol):
@@ -46,13 +44,9 @@ class ScheduledTask(models.Model):
         CRON = "cron", "Cron"
 
     id = uuid_primary_key()
-    organization: models.ForeignKey[Organization] = models.ForeignKey(
-        "organizations.Organization", on_delete=models.CASCADE
-    )
+    organization = owning_organization()
     organization_id: uuid.UUID
-    owner: models.ForeignKey[User] = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.CASCADE
-    )
+    owner = owning_user()
     owner_id: int
     workspace: models.ForeignKey[ScheduledWorkspace] = models.ForeignKey(
         "runners.Workspace", on_delete=models.CASCADE

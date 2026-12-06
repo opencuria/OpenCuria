@@ -6,16 +6,15 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from django.conf import settings
 from django.db import models
 from django.utils import timezone
 from pydantic import JsonValue
 
+from apps.organizations.models import owning_organization, owning_user
 from common.models import creation_timestamp, uuid_primary_key
 
 if TYPE_CHECKING:
-    from apps.accounts.models import User
-    from apps.organizations.models import Organization
+    pass
 
 
 class MobileDevice(models.Model):
@@ -30,13 +29,9 @@ class MobileDevice(models.Model):
     """
 
     id = uuid_primary_key()
-    user: models.ForeignKey[User] = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.CASCADE
-    )
+    user = owning_user()
     user_id: int
-    organization: models.ForeignKey[Organization] = models.ForeignKey(
-        "organizations.Organization", on_delete=models.CASCADE
-    )
+    organization = owning_organization()
     organization_id: uuid.UUID
     platform: models.CharField[str, str] = models.CharField(
         max_length=7, choices=[("ios", "iOS"), ("android", "Android")]

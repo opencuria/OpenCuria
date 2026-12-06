@@ -9,9 +9,9 @@ from types import SimpleNamespace
 
 import pytest
 from asgiref.sync import sync_to_async
-from django.contrib.auth import get_user_model
 from django.utils import timezone
 
+from apps.accounts.tests.factories import create_user
 from apps.harness.models.scheduled_messages import HarnessScheduledMessage
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.scheduled_messages.service import ScheduledMessageService
@@ -83,8 +83,8 @@ def chat(db):
         name=f"Dispatch {uuid.uuid4().hex[:6]}",
         slug=f"dispatch-{uuid.uuid4().hex[:10]}",
     )
-    owner = get_user_model().objects.create_user(
-        email=f"dispatch-{uuid.uuid4().hex[:6]}@example.com", password="secret"
+    owner = create_user(
+        f"dispatch-{uuid.uuid4().hex[:6]}@example.com", password="secret"
     )
     Membership.objects.create(user=owner, organization=org, role=MembershipRole.MEMBER)
     runner = Runner.objects.create(

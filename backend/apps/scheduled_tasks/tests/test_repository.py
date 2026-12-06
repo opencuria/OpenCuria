@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from apps.accounts.models import User
+from apps.accounts.tests.factories import create_user
 from apps.organizations.models import Organization
 from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
@@ -18,9 +18,7 @@ def test_claim_is_unique_and_advances_schedule_atomically():
     organization = Organization.objects.create(
         name="Org", slug=f"org-{uuid.uuid4().hex}"
     )
-    owner = User.objects.create_user(
-        email=f"{uuid.uuid4().hex}@example.com", password="secret"
-    )
+    owner = create_user(f"{uuid.uuid4().hex}@example.com", password="secret")
     runner = Runner.objects.create(
         organization=organization,
         api_token_hash=uuid.uuid4().hex,
@@ -74,12 +72,8 @@ def test_owner_queries_are_scoped_by_owner_and_organization():
     organization = Organization.objects.create(
         name="Org", slug=f"org-{uuid.uuid4().hex}"
     )
-    owner = User.objects.create_user(
-        email=f"{uuid.uuid4().hex}@example.com", password="secret"
-    )
-    other = User.objects.create_user(
-        email=f"{uuid.uuid4().hex}@example.com", password="secret"
-    )
+    owner = create_user(f"{uuid.uuid4().hex}@example.com", password="secret")
+    other = create_user(f"{uuid.uuid4().hex}@example.com", password="secret")
     runner = Runner.objects.create(
         organization=organization, api_token_hash=uuid.uuid4().hex
     )
@@ -131,9 +125,7 @@ def test_one_time_task_disables_itself_after_its_occurrence(outcome):
     organization = Organization.objects.create(
         name="Org", slug=f"org-{uuid.uuid4().hex}"
     )
-    owner = User.objects.create_user(
-        email=f"{uuid.uuid4().hex}@example.com", password="secret"
-    )
+    owner = create_user(f"{uuid.uuid4().hex}@example.com", password="secret")
     runner = Runner.objects.create(
         organization=organization, api_token_hash=uuid.uuid4().hex
     )

@@ -6,7 +6,7 @@ from datetime import time, timedelta
 import pytest
 from django.utils import timezone
 
-from apps.accounts.models import User
+from apps.accounts.tests.factories import create_user
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
@@ -20,7 +20,7 @@ def make_schedule():
     organization = Organization.objects.create(
         name="Scheduled test", slug=f"scheduled-{uuid.uuid4().hex}"
     )
-    owner = User.objects.create_user(email=f"{uuid.uuid4().hex}@example.com")
+    owner = create_user(f"{uuid.uuid4().hex}@example.com")
     Membership.objects.create(
         user=owner, organization=organization, role=MembershipRole.MEMBER
     )

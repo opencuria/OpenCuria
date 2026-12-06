@@ -71,6 +71,16 @@ def optional_organization(
     )
 
 
+def owning_organization() -> models.ForeignKey[Organization]:
+    """Return the key of a row an organization owns (deleted with it)."""
+    return models.ForeignKey("organizations.Organization", on_delete=models.CASCADE)
+
+
+def owning_user() -> models.ForeignKey[User]:
+    """Return the key of a row a user owns (deleted with the account)."""
+    return models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+
+
 class MembershipRole(models.TextChoices):
     """Roles a user can have within an organization."""
 
