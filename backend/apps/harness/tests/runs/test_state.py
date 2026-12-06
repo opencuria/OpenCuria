@@ -3,17 +3,57 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import fields
+from typing import Any
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from typing_extensions import override
 
-from apps.harness.runs.state import RunPhase, RunRegistry
+from apps.harness.models.sessions import HarnessSession
+from apps.harness.runs.admission import RunAdmission, RunAdmissionPorts
+from apps.harness.runs.preparation import RunPreparation
+from apps.harness.runs.state import ActiveRun, RunPhase, RunRegistry
+
+
+def _record(registry: RunRegistry, key: str) -> ActiveRun:
+    record = registry.get(key)
+    assert record is not None
+    return record
+
+
+def _ports(registry: RunRegistry, **overrides: Any) -> RunAdmissionPorts:
+    dependencies: dict[str, Any] = {
+        field.name: Mock() for field in fields(RunAdmissionPorts)
+    }
+    dependencies.update(run_registry=registry, **overrides)
+    return RunAdmissionPorts(**dependencies)
+
+
+class _Preparation(RunPreparation):
+    """Preparation double that delegates ``prepare`` to a test callable."""
+
+    def __init__(self, prepare: Callable[..., Awaitable[Any]]) -> None:
+        self.prepare_call = prepare
+
+    @override
+    async def prepare(self, *args: Any, **kwargs: Any) -> Any:
+        return await self.prepare_call(*args, **kwargs)
+
+
+def _session(**fields_: Any) -> HarnessSession:
+    """An unsaved session (admission only reads its fields)."""
+    return HarnessSession(id=uuid.uuid4(), **fields_)
 
 
 async def test_admission_transfers_single_owner_and_resets_next_turn() -> None:
     registry = RunRegistry()
     owner = asyncio.current_task()
+    assert owner is not None
     registry.begin_admission("session", owner)
-    record = registry.get("session")
+    record = _record(registry, "session")
     assert record.admission is owner
     assert record.phase == RunPhase.ADMITTING
     task = asyncio.create_task(asyncio.sleep(0))
@@ -27,8 +67,8 @@ async def test_admission_transfers_single_owner_and_resets_next_turn() -> None:
     await task
     registry.release_task("session")
     registry.begin_admission("session", owner)
-    assert registry.get("session").phase == RunPhase.ADMITTING
-    assert not registry.get("session").execution_started
+    assert _record(registry, "session").phase == RunPhase.ADMITTING
+    assert not _record(registry, "session").execution_started
 
 
 async def test_second_live_execution_owner_is_rejected() -> None:
@@ -39,7 +79,7 @@ async def test_second_live_execution_owner_is_rejected() -> None:
         registry.start_execution("session", first)
         with pytest.raises(RuntimeError, match="live execution owner"):
             registry.start_execution("session", second)
-        assert registry.get("session").task is first
+        assert _record(registry, "session").task is first
     finally:
         first.cancel()
         second.cancel()
@@ -49,11 +89,11 @@ async def test_second_live_execution_owner_is_rejected() -> None:
 def test_cleanup_waits_for_all_record_obligations() -> None:
     registry = RunRegistry()
     registry.link_parent("child", "parent")
-    context = {}
+    context: dict[str, Any] = {}
     registry.attach_context("child", context)
     registry.request_abort("child")
     assert len(registry.records) == 1
-    record = registry.get("child")
+    record = _record(registry, "child")
     assert record.context is context
     assert registry.get_context("child") is context
     assert record.parent_id == "parent"
@@ -66,16 +106,9 @@ def test_cleanup_waits_for_all_record_obligations() -> None:
 
 
 async def test_preparation_is_owned_before_first_await_and_rejects_duplicate() -> None:
-    from dataclasses import fields
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock, Mock
-
-    from apps.harness.runs.admission import RunAdmission, RunAdmissionPorts
     from common.exceptions import ConflictError
 
     registry = RunRegistry()
-    dependencies = {field.name: Mock() for field in fields(RunAdmissionPorts)}
-    dependencies["run_registry"] = registry
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def prepare(*args, **kwargs):
@@ -83,71 +116,58 @@ async def test_preparation_is_owned_before_first_await_and_rejects_duplicate() -
         await release.wait()
         return object()
 
-    admission = RunAdmission(
-        RunAdmissionPorts(**dependencies), SimpleNamespace(prepare=prepare)
-    )
+    admission = RunAdmission(_ports(registry), _Preparation(prepare))
     admission._admit = AsyncMock(return_value="assistant")
-    session = SimpleNamespace(id="session")
+    session = _session()
+    key = str(session.id)
     task = asyncio.create_task(admission.start(session, "first"))
     await entered.wait()
-    assert registry.get("session").admission is task
-    assert registry.get("session").phase == RunPhase.ADMITTING
+    assert _record(registry, key).admission is task
+    assert _record(registry, key).phase == RunPhase.ADMITTING
     with pytest.raises(ConflictError, match="active run"):
         await admission.start(session, "second")
     release.set()
     assert await task == "assistant"
-    assert registry.get("session") is None
+    assert registry.get(key) is None
 
 
 async def test_failed_preparation_releases_local_ownership() -> None:
-    from dataclasses import fields
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock, Mock
-
-    from apps.harness.runs.admission import RunAdmission, RunAdmissionPorts
-
     registry = RunRegistry()
-    dependencies = {field.name: Mock() for field in fields(RunAdmissionPorts)}
-    dependencies["run_registry"] = registry
     admission = RunAdmission(
-        RunAdmissionPorts(**dependencies),
-        SimpleNamespace(prepare=AsyncMock(side_effect=ValueError("invalid skills"))),
+        _ports(registry),
+        _Preparation(AsyncMock(side_effect=ValueError("invalid skills"))),
     )
+    session = _session()
     with pytest.raises(ValueError, match="invalid skills"):
-        await admission.start(SimpleNamespace(id="session"), "first")
-    assert registry.get("session") is None
+        await admission.start(session, "first")
+    assert registry.get(str(session.id)) is None
 
 
 async def test_done_execution_owner_fences_readmission_until_cleanup_releases() -> None:
     """A cancelled pre-entry task still owns its shell before its callback runs."""
-    from dataclasses import fields
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock, Mock
-
-    from apps.harness.runs.admission import RunAdmission, RunAdmissionPorts
     from common.exceptions import ConflictError
 
     registry = RunRegistry()
+    session = _session()
+    key = str(session.id)
     task = asyncio.create_task(asyncio.sleep(100))
-    registry.start_execution("session", task)
-    registry.attach_context("session", {"message_id": "old-shell"})
+    registry.start_execution(key, task)
+    registry.attach_context(key, {"message_id": "old-shell"})
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
-    record = registry.get("session")
+    record = _record(registry, key)
     assert task.done()
     assert record.is_running
-    dependencies = {field.name: Mock() for field in fields(RunAdmissionPorts)}
-    dependencies["run_registry"] = registry
-    preparation = SimpleNamespace(prepare=AsyncMock())
-    admission = RunAdmission(RunAdmissionPorts(**dependencies), preparation)
+    prepare = AsyncMock()
+    admission = RunAdmission(_ports(registry), _Preparation(prepare))
     with pytest.raises(ConflictError, match="active run"):
-        await admission.start(SimpleNamespace(id="session"), "replacement")
-    preparation.prepare.assert_not_awaited()
+        await admission.start(session, "replacement")
+    prepare.assert_not_awaited()
     record.begin_finalization()
-    registry.release_task("session")
+    registry.release_task(key)
     assert record.is_running  # Durable shell cleanup is still outstanding.
-    registry.release_context("session")
-    assert registry.get("session") is None
+    registry.release_context(key)
+    assert registry.get(key) is None
 
 
 async def test_cancelled_reservation_joins_commit_and_releases_persistent_busy() -> (
@@ -155,22 +175,12 @@ async def test_cancelled_reservation_joins_commit_and_releases_persistent_busy()
 ):
     """Cancelling the coroutine cannot cancel a reservation's database thread."""
     import threading
-    import uuid
-    from dataclasses import fields
     from types import SimpleNamespace
-    from unittest.mock import AsyncMock, Mock
 
-    from apps.harness.runs.admission import RunAdmission, RunAdmissionPorts
     from apps.harness.runs.preparation import PreparedRun
 
     registry = RunRegistry()
-    session = SimpleNamespace(
-        id=uuid.uuid4(),
-        workspace_id=uuid.uuid4(),
-        status="idle",
-        last_message_at=None,
-        updated_at=None,
-    )
+    session = _session(workspace_id=uuid.uuid4(), status="idle", last_message_at=None)
     durable_status = {"value": "idle"}
     committed, release = threading.Event(), threading.Event()
 
@@ -205,15 +215,13 @@ async def test_cancelled_reservation_joins_commit_and_releases_persistent_busy()
         resolved_model="model",
         resolved_provider="provider",
     )
-    dependencies = {field.name: Mock() for field in fields(RunAdmissionPorts)}
-    dependencies.update(
-        run_registry=registry,
-        reserve_run=reserve,
-        sessions=SimpleNamespace(mark_status=mark_status),
-    )
     admission = RunAdmission(
-        RunAdmissionPorts(**dependencies),
-        SimpleNamespace(prepare=AsyncMock(return_value=prepared)),
+        _ports(
+            registry,
+            reserve_run=reserve,
+            sessions=SimpleNamespace(mark_status=mark_status),
+        ),
+        _Preparation(AsyncMock(return_value=prepared)),
     )
     caller = asyncio.create_task(admission.start(session, "prompt"))
     try:
