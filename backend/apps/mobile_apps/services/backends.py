@@ -13,17 +13,17 @@ import asyncio
 import contextlib
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any
+from operator import attrgetter
 
 import structlog
 from asgiref.sync import sync_to_async
 from django.core import signing
 from django.utils import timezone
 
-from apps.harness.access.base import WorkspaceByteStream
+from apps.harness.access.base import WorkspaceAccessor, WorkspaceByteStream
 from apps.harness.access.runner_accessor import create_harness_accessor
 from apps.mobile_apps.gateway_protocol import BackendAddress, gateway_path
 from apps.mobile_apps.repositories import AppRepository
@@ -87,15 +87,42 @@ def _unavailable(message: str, retry_after: int = 5) -> BackendError:
     )
 
 
+@dataclass(frozen=True)
+class BackendProcess:
+    """A workspace process as the gateway sees it (its runner record's fields)."""
+
+    id: uuid.UUID
+    name: str
+    status: str
+    pid: int | None
+    exit_code: int | None
+    log_path: str
+
+    @property
+    def running_pid(self) -> int:
+        """Return the pid of the running process; 503 while it starts."""
+        if self.pid is None:
+            raise _unavailable(f"Process '{self.name}' is starting.", 2)
+        return self.pid
+
+
+_PROCESS_FIELDS = attrgetter("id", "name", "status", "pid", "exit_code", "log_path")
+
+
+def _process(record: object) -> BackendProcess:
+    """Copy the fields the gateway reads from a runner process record."""
+    return BackendProcess(*_PROCESS_FIELDS(record))
+
+
 class _ProcessExitedError(Exception):
     """The process ended while the gateway waited for it to listen."""
 
-    def __init__(self, process: Any) -> None:
+    def __init__(self, process: BackendProcess) -> None:
         super().__init__(process.name)
         self.process = process
 
 
-def _exited(process: Any) -> BackendError:
+def _exited(process: BackendProcess) -> BackendError:
     code = process.exit_code
     return BackendError(
         f"Process '{process.name}' exited"
@@ -138,10 +165,10 @@ class BackendTarget:
     address: BackendAddress
 
 
-AccessorFactory = Callable[[str], Awaitable[Any]]
+AccessorFactory = Callable[[str], Awaitable[WorkspaceAccessor]]
 
 
-async def _runner_accessor(workspace_id: str) -> Any:
+async def _runner_accessor(workspace_id: str) -> WorkspaceAccessor:
     return await create_harness_accessor(get_runner_service(), workspace_id)
 
 
@@ -248,9 +275,7 @@ class AppBackendService:
         if not token:
             raise denied
         try:
-            claims = signing.loads(
-                token, salt=SESSION_SALT, max_age=SESSION_TTL.total_seconds()
-            )
+            claims = signing.loads(token, salt=SESSION_SALT, max_age=SESSION_TTL)
             parsed = SessionClaims(
                 app_id=uuid.UUID(str(claims["a"])),
                 organization_id=uuid.UUID(str(claims["o"])),
@@ -290,7 +315,7 @@ class AppBackendService:
             workspace_id=workspace_id,
             process_id=process.id,
             process_name=process.name,
-            pid=process.pid,
+            pid=process.running_pid,
             port=port,
             address=address,
         )
@@ -302,7 +327,7 @@ class AppBackendService:
         )
 
     @contextlib.asynccontextmanager
-    async def keep_active(self, workspace_id: uuid.UUID) -> AsyncIterator[None]:
+    async def keep_active(self, workspace_id: uuid.UUID) -> AsyncGenerator[None]:
         """Count a long request or socket as workspace activity while it lasts."""
 
         async def touch() -> None:
@@ -394,29 +419,33 @@ class AppBackendService:
             available = await sync_to_async(runners.ownership.is_workspace_available)(
                 workspace_id
             )
-            if state.status in (Status.RUNNING, Status.STOPPED) and (
+            if state.status in (Status.RUNNING.value, Status.STOPPED.value) and (
                 state.runner_status != "online"
             ):
                 raise _unavailable("The workspace's runner is offline.", 30)
             if (
-                state.status == Status.RUNNING
+                state.status == Status.RUNNING.value
                 and not state.active_operation
                 and (available)
             ):
                 return
-            if state.status == Status.STOPPED and not state.active_operation:
+            if state.status == Status.STOPPED.value and not state.active_operation:
                 if not resumed:
                     resumed = True
                     await self._resume(workspace_id)
-            elif state.status not in (Status.RUNNING, Status.STOPPED, Status.CREATING):
+            elif state.status not in (
+                Status.RUNNING.value,
+                Status.STOPPED.value,
+                Status.CREATING.value,
+            ):
                 raise BackendError(
                     f"The workspace is {state.status or 'gone'}.",
-                    status=503 if state.status == Status.FAILED else 404,
+                    status=503 if state.status == Status.FAILED.value else 404,
                     code="backend_workspace_unavailable",
                 )
             if self._clock() >= deadline:
                 starting = resumed or (
-                    state.active_operation == WorkspaceOperation.STARTING
+                    state.active_operation == WorkspaceOperation.STARTING.value
                 )
                 raise _unavailable(
                     "The workspace is starting; try again in a few seconds."
@@ -430,7 +459,7 @@ class AppBackendService:
             state = await sync_to_async(
                 self._runners().workspace_lifecycle.get_workspace_launch_state
             )(workspace_id)
-            if state.status != Status.STOPPED or state.active_operation:
+            if state.status != Status.STOPPED.value or state.active_operation:
                 return  # Another request resumed it meanwhile.
             try:
                 await self._runners().workspace_lifecycle.resume_workspace(workspace_id)
@@ -440,13 +469,18 @@ class AppBackendService:
                     workspace_id=str(workspace_id),
                     error=exc.message,
                 )
-                raise _unavailable(f"The workspace cannot start: {exc.message}", 30)
+                raise _unavailable(
+                    f"The workspace cannot start: {exc.message}", 30
+                ) from exc
             log.info("app_backend_workspace_resumed", workspace_id=str(workspace_id))
 
-    async def _find_process(self, workspace_id: uuid.UUID, label: str) -> Any:
-        processes = await self._runners().process_manager.list_processes(
+    async def _find_process(
+        self, workspace_id: uuid.UUID, label: str
+    ) -> BackendProcess:
+        records = await self._runners().process_manager.list_processes(
             workspace_id, kinds=(ProcessKind.PERSISTENT,), live=False
         )
+        processes = [_process(record) for record in records]
         matches = [p for p in processes if (p.name or "").lower() == label]
         if len(matches) == 1:
             return matches[0]
@@ -467,32 +501,35 @@ class AppBackendService:
             code="backend_process_not_found",
         )
 
-    async def _ensure_process_running(self, workspace_id: uuid.UUID, process: Any):
-        if process.status == ProcessStatus.RUNNING and process.pid is not None:
+    async def _ensure_process_running(
+        self, workspace_id: uuid.UUID, process: BackendProcess
+    ) -> BackendProcess:
+        if process.status == ProcessStatus.RUNNING.value and process.pid is not None:
             return process
         async with self._lock("process", str(process.id)):
-            current = await self._runners().process_manager.get_process(
-                workspace_id, process.id
-            )
+            current = await self._get_process(workspace_id, process.id)
             # RUNNING without a pid is a start in flight (e.g. an agent's
             # restart); restarting would kill that run. Only a start that
             # never confirms is restarted.
             loop = asyncio.get_running_loop()
             deadline = loop.time() + PROCESS_START_WAIT_SECONDS
             while (
-                current.status == ProcessStatus.RUNNING
+                current.status == ProcessStatus.RUNNING.value
                 and current.pid is None
                 and loop.time() < deadline
             ):
                 await asyncio.sleep(0.5)
-                current = await self._runners().process_manager.get_process(
-                    workspace_id, process.id
-                )
-            if current.status == ProcessStatus.RUNNING and current.pid is not None:
+                current = await self._get_process(workspace_id, process.id)
+            if (
+                current.status == ProcessStatus.RUNNING.value
+                and current.pid is not None
+            ):
                 return current
             try:
-                started = await self._runners().process_manager.restart_process(
-                    workspace_id, process.id
+                started = _process(
+                    await self._runners().process_manager.restart_process(
+                        workspace_id, process.id
+                    )
                 )
             except ServiceError as exc:
                 raise BackendError(
@@ -510,16 +547,25 @@ class AppBackendService:
                 raise _unavailable(f"Process '{process.name}' is starting.", 2)
             return started
 
+    async def _get_process(
+        self, workspace_id: uuid.UUID, process_id: uuid.UUID
+    ) -> BackendProcess:
+        record = await self._runners().process_manager.get_process(
+            workspace_id, process_id
+        )
+        return _process(record)
+
     async def _snapshot(self, workspace_id: uuid.UUID, pid: int) -> ListeningSnapshot:
         accessor = await self._accessor_factory(str(workspace_id))
         result = await accessor.exec_wait(LISTENING_COMMAND, timeout=PROBE_TIMEOUT)
         return parse_listening(result.stdout, pid)
 
     async def _port(
-        self, workspace_id: uuid.UUID, process: Any, requested: int | None
+        self, workspace_id: uuid.UUID, process: BackendProcess, requested: int | None
     ) -> int:
-        """The port to forward to, waiting while the process starts listening."""
-        key = (workspace_id, process.pid, requested)
+        """Return the port to forward to, waiting while the process listens."""
+        pid = process.running_pid
+        key = (workspace_id, pid, requested)
         cached = self._ports.get(key)
         if cached and cached[1] > self._clock():
             return cached[0]
@@ -527,7 +573,7 @@ class AppBackendService:
         delay = 0.25
         while True:
             try:
-                snapshot = await self._snapshot(workspace_id, process.pid)
+                snapshot = await self._snapshot(workspace_id, pid)
             except (ServiceError, RuntimeError, TimeoutError) as exc:
                 raise _unavailable(f"The workspace did not answer: {exc}", 5) from exc
             port = snapshot.port_for(requested)
@@ -535,10 +581,8 @@ class AppBackendService:
                 self._ports[key] = (port, self._clock() + PORT_CACHE_SECONDS)
                 return port
             if snapshot.alive is False:
-                current = await self._runners().process_manager.get_process(
-                    workspace_id, process.id
-                )
-                if current.status != ProcessStatus.RUNNING:
+                current = await self._get_process(workspace_id, process.id)
+                if current.status != ProcessStatus.RUNNING.value:
                     raise _ProcessExitedError(current)
             if self._clock() >= deadline:
                 what = f"port {requested}" if requested else "any port"
@@ -567,12 +611,18 @@ class AppBackendService:
             log.warning("app_backend_touch_failed", workspace_id=str(workspace_id))
 
 
-_service: AppBackendService | None = None
+@dataclass
+class _ServiceHolder:
+    """The process-wide service, created on first use."""
+
+    service: AppBackendService | None = field(default=None)
+
+
+_holder = _ServiceHolder()
 
 
 def get_app_backend_service() -> AppBackendService:
-    """The process-wide service (its locks and caches span requests)."""
-    global _service
-    if _service is None:
-        _service = AppBackendService()
-    return _service
+    """Return the process-wide service (its locks and caches span requests)."""
+    if _holder.service is None:
+        _holder.service = AppBackendService()
+    return _holder.service

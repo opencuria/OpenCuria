@@ -6,10 +6,11 @@ import uuid
 
 import pytest
 
+from apps.harness.access.base import ExecResult
 from apps.mobile_apps.services.export import ExportError
 from apps.mobile_apps.services.sources import WorkspaceExportReader, unpack_archive
 
-from .conftest import FakeAccessor, build_files, tarball
+from .conftest import GUEST_TEMP_FILE, FakeAccessor, build_files, tarball
 
 WORKSPACE = uuid.uuid4()
 
@@ -32,16 +33,37 @@ async def test_reads_config_and_build_in_one_archive():
     assert export.config == files.config
     assert export.files["dist/metadata.json"] == files.files["dist/metadata.json"]
     assert raw_package == package
-    config_cmd, tar_cmd, stat_cmd, cleanup_cmd = accessor.commands
+    config_cmd, mktemp_cmd, tar_cmd, stat_cmd, cleanup_cmd = accessor.commands
     assert config_cmd[:3] == ["npx", "--no-install", "expo"]
-    archive_path = tar_cmd[2]
-    assert tar_cmd[:2] == ["tar", "-czhf"]
-    assert archive_path.startswith("/tmp/")
+    # The archive goes into a private file mktemp creates (mode 0600), never
+    # a world-readable file named by the backend.
+    assert mktemp_cmd == ["mktemp"]
+    assert tar_cmd[:3] == ["tar", "-czhf", GUEST_TEMP_FILE]
     assert tar_cmd[-3:] == ["dist", "package.json", "assets/icon.png"]
     assert "/workspace/todo-app" in tar_cmd
-    assert stat_cmd == ["stat", "-c", "%s", "--", archive_path]
-    assert accessor.read_paths == [archive_path]
-    assert cleanup_cmd == ["rm", "-f", archive_path]
+    assert stat_cmd == ["stat", "-c", "%s", "--", GUEST_TEMP_FILE]
+    assert accessor.read_paths == [GUEST_TEMP_FILE]
+    assert cleanup_cmd == ["rm", "-f", GUEST_TEMP_FILE]
+
+
+@pytest.mark.parametrize(
+    "created",
+    [
+        ExecResult(exit_code=1, stderr="mktemp: No space left on device"),
+        ExecResult(exit_code=0, stdout="\n"),
+    ],
+)
+async def test_no_temp_file_in_the_workspace_stops_before_packing(created):
+    files, package = build_files()
+    accessor = FakeAccessor(
+        config=files.config,
+        archive=tarball({**files.files, "package.json": package}),
+        mktemp=created,
+    )
+    with pytest.raises(ExportError, match="Could not create a temporary file"):
+        await reader_for(accessor).read(WORKSPACE, "todo-app")
+    assert [command[0] for command in accessor.commands] == ["npx", "mktemp"]
+    assert accessor.read_paths == []
 
 
 async def test_oversized_build_is_reported_before_the_transfer():

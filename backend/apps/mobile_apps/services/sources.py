@@ -16,12 +16,17 @@ import posixpath
 import tarfile
 import uuid
 from collections.abc import Awaitable, Callable
-from typing import Any, BinaryIO
+from typing import Any
 
 import structlog
-from typing_extensions import override
+from typing_extensions import Buffer, override
 
-from apps.harness.access.base import RunnerAccessorError, sanitize_harness_path
+from apps.harness.access.base import (
+    RunnerAccessorError,
+    WorkspaceAccessor,
+    sanitize_harness_path,
+)
+from apps.harness.access.file_types import FileContent
 from apps.harness.access.runner_accessor import create_harness_accessor
 from apps.harness.access.runner_files import HARNESS_READ_MAX_BYTES
 from apps.mobile_apps.services.export import (
@@ -45,10 +50,10 @@ MAX_DECOMPRESSED_BYTES = MAX_UNPACKED_BYTES + MAX_ARCHIVE_MEMBERS * 2048
 #: place until cleanup, so one more read usually succeeds.
 READ_ATTEMPTS = 2
 
-AccessorFactory = Callable[[str], Awaitable[Any]]
+AccessorFactory = Callable[[str], Awaitable[WorkspaceAccessor]]
 
 
-async def _runner_accessor(workspace_id: str) -> Any:
+async def _runner_accessor(workspace_id: str) -> WorkspaceAccessor:
     return await create_harness_accessor(get_runner_service(), workspace_id)
 
 
@@ -81,7 +86,7 @@ def _too_large() -> ExportError:
 class _BoundedStream(io.RawIOBase):
     """Reads *inner* up to *limit* bytes; more is a decompression bomb."""
 
-    def __init__(self, inner: BinaryIO, limit: int) -> None:
+    def __init__(self, inner: io.BufferedIOBase, limit: int) -> None:
         self._inner = inner
         self._left = limit
 
@@ -90,12 +95,13 @@ class _BoundedStream(io.RawIOBase):
         return True
 
     @override
-    def readinto(self, buffer: Any) -> int:
-        data = self._inner.read(len(buffer))
+    def readinto(self, buffer: Buffer) -> int:
+        view = memoryview(buffer)
+        data = self._inner.read(len(view))
         self._left -= len(data)
         if self._left < 0:
             raise _too_large()
-        buffer[: len(data)] = data
+        view[: len(data)] = data
         return len(data)
 
 
@@ -141,7 +147,7 @@ class WorkspaceExportReader:
         self._accessor_factory = accessor_factory or _runner_accessor
 
     @staticmethod
-    async def _read_archive(accessor: Any, path: str) -> Any:
+    async def _read_archive(accessor: WorkspaceAccessor, path: str) -> FileContent:
         """Transfer the archive, retrying once after an interrupted transfer."""
         for attempt in range(1, READ_ATTEMPTS + 1):
             try:
@@ -151,6 +157,22 @@ class WorkspaceExportReader:
                     raise
                 log.warning("app_archive_read_retry", attempt=attempt)
         raise AssertionError("unreachable")
+
+    @staticmethod
+    async def _guest_temp_file(accessor: WorkspaceAccessor) -> str:
+        """Return a new file in the guest's temp directory for the archive.
+
+        ``mktemp`` creates it with mode 0600, so the packed project is not
+        readable by other guest users while it waits for the transfer.
+        """
+        created = await accessor.exec_wait(["mktemp"], timeout=ARCHIVE_TIMEOUT_SECONDS)
+        path = created.stdout.strip()
+        if created.exit_code != 0 or not path.startswith("/"):
+            raise ExportError(
+                "Could not create a temporary file in the workspace. "
+                f"{_tail(created.stderr)}"
+            )
+        return path
 
     async def read(
         self, workspace_id: uuid.UUID, project_path: str, output_dir: str = "dist"
@@ -186,7 +208,7 @@ class WorkspaceExportReader:
         if isinstance(icon, str) and icon and "://" not in icon:
             with contextlib.suppress(ExportError):
                 members.append(relative_path(icon.removeprefix("./")))
-        archive_path = f"/tmp/opencuria-app-{uuid.uuid4().hex}.tar.gz"
+        archive_path = await self._guest_temp_file(accessor)
         try:
             packed = await accessor.exec_wait(
                 [
@@ -217,9 +239,12 @@ class WorkspaceExportReader:
                 timeout=ARCHIVE_TIMEOUT_SECONDS,
             )
             reported = size.stdout.strip()
-            if size.exit_code == 0 and reported.isdigit():
-                if int(reported) > HARNESS_READ_MAX_BYTES:
-                    raise too_large
+            if (
+                size.exit_code == 0
+                and reported.isdigit()
+                and int(reported) > HARNESS_READ_MAX_BYTES
+            ):
+                raise too_large
             archive = await self._read_archive(accessor, archive_path)
             if archive.truncated:
                 raise too_large

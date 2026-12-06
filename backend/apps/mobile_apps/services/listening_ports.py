@@ -35,7 +35,7 @@ class ListeningSnapshot:
     ports: frozenset[int]
 
     def port_for(self, requested: int | None) -> int | None:
-        """The port to forward to: *requested*, or the session's lowest one.
+        """Return the port to forward to: *requested*, or the lowest one.
 
         An explicit port only has to be listening (it may belong to a child
         such as a container proxy); without one the process's own lowest

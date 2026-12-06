@@ -103,7 +103,7 @@ class AppExport:
 
 def relative_path(path: str) -> str:
     """Normalize a build-relative path; reject absolute or escaping ones."""
-    if not isinstance(path, str) or not path or "\x00" in path or "\\" in path:
+    if not path or "\x00" in path or "\\" in path:
         raise ExportError(f"Invalid path in the build: {path!r}.")
     normalized = posixpath.normpath(path)
     if normalized.startswith(("/", "../")) or normalized in {".", ".."}:
@@ -131,7 +131,7 @@ def _metadata(files: ExportFiles) -> dict[str, Any]:
     return file_metadata
 
 
-def _platform(files: ExportFiles, platform: str, entry: Any) -> PlatformExport:
+def _platform(files: ExportFiles, platform: str, entry: object) -> PlatformExport:
     if not isinstance(entry, dict) or not isinstance(entry.get("bundle"), str):
         raise ExportError(f"metadata.json lists no {platform} bundle.")
     bundle_path = relative_path(posixpath.join(files.output_dir, entry["bundle"]))
@@ -190,7 +190,7 @@ def parse_export(
         ExportError: When the build cannot run in the OpenCuria app.
     """
     config = files.config
-    if not isinstance(config, dict) or not config:
+    if not config:
         raise ExportError("The Expo config is empty.")
     if len(json.dumps(config)) > MAX_CONFIG_BYTES:
         raise ExportError("The public Expo config is larger than 256 KiB.")

@@ -33,6 +33,8 @@ from common.utils import generate_api_token, hash_token
 from common.workspace_lifecycle import WorkspaceStatus
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"icon-pixels"
+#: The file ``mktemp`` creates in the fake workspace (``TMPDIR`` is honoured).
+GUEST_TEMP_FILE = "/run/user/1000/tmp.Xq3vT0aLc9"
 
 
 def build_files(
@@ -110,7 +112,9 @@ class FakeAccessor:
         config_exit: int = 0,
         read_failures: int = 0,
         archive_size: int | None = None,
+        mktemp: ExecResult | None = None,
     ) -> None:
+        self.mktemp = mktemp or ExecResult(exit_code=0, stdout=f"{GUEST_TEMP_FILE}\n")
         self.config = config or {}
         self.archive = archive
         self.archive_size = len(archive) if archive_size is None else archive_size
@@ -127,6 +131,8 @@ class FakeAccessor:
             return ExecResult(
                 exit_code=0, stdout=f"warning: noise\n{json.dumps(self.config)}\n"
             )
+        if command == ["mktemp"]:
+            return self.mktemp
         if command[0] == "stat":
             return ExecResult(exit_code=0, stdout=f"{self.archive_size}\n")
         return ExecResult(exit_code=0)
