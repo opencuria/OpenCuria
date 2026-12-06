@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.artifacts.codex_support import make_codex_setup
+from tests.runtime.artifacts.codex_fixtures import make_codex_setup
 
 
 @pytest.fixture

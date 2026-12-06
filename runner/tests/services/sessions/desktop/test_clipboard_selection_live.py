@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 
 _HELPER = (
-    Path(__file__).parents[2] / "src/services/sessions/desktop/clipboard_selection.py"
+    Path(__file__).parents[4] / "src/services/sessions/desktop/clipboard_selection.py"
 )
 # A valid 1x1 PNG, used to make xclip advertise an actual image-only clipboard.
 _PNG = base64.b64decode(

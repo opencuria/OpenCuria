@@ -17,7 +17,7 @@ import pytest
 
 from src.services.git import executor as git_executor
 from src.services.git.protocol import GitError
-from tests.git.conftest import GitWorkspace
+from tests.services.git.conftest import GitWorkspace
 from tests.support.git import git, git_service, guest_repo, make_repo
 
 COMBINED_PROBE = [

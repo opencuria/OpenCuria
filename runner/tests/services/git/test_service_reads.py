@@ -20,7 +20,7 @@ from src.services.git.commands import (
     snapshot_read_argv,
 )
 from src.services.git.protocol import FIELD_SEP, RECORD_SEP, GitError
-from tests.git.conftest import GitWorkspace
+from tests.services.git.conftest import GitWorkspace
 from tests.support.git import commit_file, git, git_service, guest_repo, make_repo
 from tests.support.local_runtime import run_guest_command_sync
 

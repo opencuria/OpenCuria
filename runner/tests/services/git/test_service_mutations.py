@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from tests.git.conftest import GitWorkspace
+from tests.services.git.conftest import GitWorkspace
 from tests.support.git import commit_file, git, make_repo
 
 

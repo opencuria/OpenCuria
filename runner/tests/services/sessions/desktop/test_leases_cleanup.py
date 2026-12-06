@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from tests.desktop.lease_support import DesktopLeaseTestCase
+from tests.services.sessions.desktop.lease_fixtures import DesktopLeaseTestCase
 from tests.support.mocks import mocked
 
 

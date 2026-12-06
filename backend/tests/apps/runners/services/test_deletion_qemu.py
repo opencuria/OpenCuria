@@ -33,7 +33,7 @@ from tests.apps.runners.support import (
 pytestmark = pytest.mark.django_db(transaction=True)
 
 #: The runner's recorded inventory of a real qcow2 overlay workspace
-#: (runner/tests/qemu/test_inventory_example.py holds the runner to it).
+#: (runner/tests/runtime/qemu/test_inventory_example.py holds the runner to it).
 EXAMPLE = (
     Path(settings.BASE_DIR).parent
     / "contracts/realtime/examples/runner_inventory_overlay_workspace.json"

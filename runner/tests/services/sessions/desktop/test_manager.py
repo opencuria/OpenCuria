@@ -644,7 +644,7 @@ async def test_desktop_cleanup_preserves_agent_wrappers_and_other_displays(
 def test_image_session_matches_runtime_asset() -> None:
     """A standalone VNC launch receives identical accessibility initialization."""
     recipe = (
-        Path(__file__).resolve().parents[3]
+        Path(__file__).resolve().parents[5]
         / "backend/apps/runners/scripts/qemu_desktop_session.sh"
     ).read_text()
     image_session = recipe.split("<<'DESKTOP_SESSION'\n", 1)[1].split(

@@ -19,7 +19,7 @@ import pytest
 from src.runtime.base import WorkspaceConfig
 from tests.support.qemu import make_runtime, qcow
 
-RUNNER_ROOT = Path(__file__).resolve().parents[2]
+RUNNER_ROOT = Path(__file__).resolve().parents[3]
 
 
 @pytest.mark.parametrize("failure", ["convert", "inspect"])

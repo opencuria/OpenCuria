@@ -1,5 +1,5 @@
 {
-  "description": "runner:inventory of a QEMU runner holding one published qcow2 image, a stopped workspace whose disk is a qcow2 overlay of that image, and the workspace's cloud-init seed. Recorded from the real runner (qemu-img creates and inspects the disks, libvirt is mocked): runner/tests/qemu/test_inventory_example.py holds the runner's payload to it, the backend's storage and deletion policy tests consume it. Matching: a string is a template whose {placeholder}s bind once per payload; an integer is a measured value whose type is fixed; every other value is exact.",
+  "description": "runner:inventory of a QEMU runner holding one published qcow2 image, a stopped workspace whose disk is a qcow2 overlay of that image, and the workspace's cloud-init seed. Recorded from the real runner (qemu-img creates and inspects the disks, libvirt is mocked): runner/tests/runtime/qemu/test_inventory_example.py holds the runner's payload to it, the backend's storage and deletion policy tests consume it. Matching: a string is a template whose {placeholder}s bind once per payload; an integer is a measured value whose type is fixed; every other value is exact.",
   "schema": "runner",
   "event": "runner:inventory",
   "placeholders": {

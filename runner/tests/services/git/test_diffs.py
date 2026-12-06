@@ -7,7 +7,7 @@ import pytest
 from src.services.git import patches as git_patches
 from src.services.git.patches import parse_diff_z
 from src.services.git.protocol import GIT_MAX_DIFF_BYTES, GIT_MAX_DIFF_FILES_WITH_PATCH
-from tests.git.conftest import GitWorkspace
+from tests.services.git.conftest import GitWorkspace
 from tests.support.git import commit_file, git, make_repo, run_git
 
 RAW_DIFF = ["diff", "--raw", "--numstat", "-z"]

@@ -2,8 +2,9 @@
 
 This module is intentionally self-contained: the runner ships its source to the
 workspace and executes it with the guest's system Python (3.8 or newer,
-``tests/test_guest_python.py``). It must not grow runtime package dependencies,
-and typing names newer than that Python are imported for type checking only.
+``tests/project/test_guest_python.py``). It must not grow runtime package
+dependencies, and typing names newer than that Python are imported for type
+checking only.
 """
 
 from __future__ import annotations

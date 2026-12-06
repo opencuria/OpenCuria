@@ -83,4 +83,7 @@ the runner host at the provider where possible.
 - `src/interfaces/`: Socket.IO transport (`websocket/`: connection plus one
   handler module per domain), desktop proxy and file transfers.
 
-The import graph must stay acyclic (`tests/test_architecture.py`).
+The layers and the acyclic import graph are import-linter contracts
+(`pyproject.toml`, `lint-imports`). Tests mirror `src/` under `tests/`
+(`tests/<path>/test_<module>[_<aspect>].py`); tests of the whole runner
+(contracts, guest Python, generated code) live in `tests/project/`.

@@ -18,7 +18,7 @@ import pytest
 from src.runtime.artifacts import codex_artifact as codex
 from src.runtime.artifacts import spec as artifacts
 from src.runtime.guest_paths import guest_temp_path
-from tests.artifacts.codex_support import (
+from tests.runtime.artifacts.codex_fixtures import (
     LINUX_FILES,
     TARGET,
     WINDOWS_TARGET,

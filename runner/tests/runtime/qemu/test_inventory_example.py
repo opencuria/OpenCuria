@@ -23,7 +23,7 @@ from tests.support.interface import make_interface
 from tests.support.qemu import cloud_init_domain, make_runtime, qcow
 
 EXAMPLE = (
-    Path(__file__).resolve().parents[3]
+    Path(__file__).resolve().parents[4]
     / "contracts/realtime/examples/runner_inventory_overlay_workspace.json"
 )
 PLACEHOLDER = re.compile(r"\{([a-z0-9_]+)\}")

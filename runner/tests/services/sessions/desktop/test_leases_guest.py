@@ -10,7 +10,7 @@ from src.models import DesktopSession
 from src.runtime.base import RuntimeStatus
 from src.services.sessions.desktop.lease_store import DesktopLeaseStore
 from src.services.sessions.desktop.process import DESKTOP_STOP_COMMAND
-from tests.desktop.lease_support import DesktopLeaseTestCase
+from tests.services.sessions.desktop.lease_fixtures import DesktopLeaseTestCase
 from tests.support.mocks import mocked
 from tests.support.runtime import runtime_with
 

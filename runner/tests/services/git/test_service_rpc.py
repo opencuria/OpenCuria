@@ -14,7 +14,7 @@ from src.runtime.guest_paths import guest_temp_path
 from src.service import WorkspaceService
 from src.services.git.commands import GIT_ASKPASS_SCRIPT_BODY
 from src.services.git.protocol import GitResult
-from tests.git.conftest import GitWorkspace
+from tests.services.git.conftest import GitWorkspace
 from tests.support.git import (
     FakeGitRuntime,
     git,

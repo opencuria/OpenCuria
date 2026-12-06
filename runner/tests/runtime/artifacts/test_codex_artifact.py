@@ -22,7 +22,7 @@ from src.runtime.artifacts.manager import RuntimeArtifactManager
 from src.runtime.artifacts.spec import ArtifactProvisionError
 from src.runtime.guest_paths import guest_temp_path
 from src.runtime.managed_process import ProcessLaunch, managed_argv, managed_close_argv
-from tests.artifacts.codex_support import (
+from tests.runtime.artifacts.codex_fixtures import (
     LINUX_FILES,
     TARGET,
     WINDOWS_TARGET,
@@ -36,7 +36,7 @@ from tests.support.streams import current_token
 REAL_PACKAGE = Path(
     os.environ.get(
         "OPENCURIA_TEST_CODEX_PACKAGE",
-        Path(__file__).resolve().parents[3]
+        Path(__file__).resolve().parents[4]
         / ".opencuria/codex-test-runtime/package.tar.gz",
     )
 )

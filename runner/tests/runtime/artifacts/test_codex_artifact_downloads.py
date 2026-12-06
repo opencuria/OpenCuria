@@ -10,7 +10,7 @@ from src.runtime.artifacts import codex_artifact as codex
 from src.runtime.artifacts import spec as artifacts
 from src.runtime.artifacts.manager import RuntimeArtifactManager
 from src.runtime.artifacts.spec import ArtifactProvisionError
-from tests.artifacts.codex_support import TARGET, WINDOWS_TARGET
+from tests.runtime.artifacts.codex_fixtures import TARGET, WINDOWS_TARGET
 from tests.support.runtime import no_runtime, no_workspace
 
 
