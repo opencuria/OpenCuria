@@ -1,10 +1,51 @@
 import { describe, expect, it, vi } from "vitest";
+import { ApiRequestError } from "../src/api";
+import {
+  createAgentSettingsApi,
+  createApiKeysApi,
+  createCredentialServicesApi,
+  createCredentialsApi,
+  createDeletionsApi,
+  createImagesApi,
+  createOrganizationsApi,
+  createPluginsApi,
+  createProviderAccountsApi,
+  createRunnersApi,
+  createScheduledTasksApi,
+  createSkillsApi,
+  createWindowsLicensingApi,
+} from "../src/settings";
 import {
   clientOptions,
   jsonResponse,
+  recordingFetch as recordCalls,
   requestJson,
   requestUrl,
 } from "./testUtils";
+
+/** Every settings API over one client transport; `options` steer its context. */
+function settingsApis(
+  fetch: typeof globalThis.fetch,
+  options = clientOptions(),
+) {
+  const { api } = options.create(fetch);
+  const at = () => api;
+  return {
+    agentSettings: createAgentSettingsApi(at),
+    apiKeys: createApiKeysApi(at),
+    credentialServices: createCredentialServicesApi(at),
+    credentials: createCredentialsApi(at),
+    deletions: createDeletionsApi(at),
+    images: createImagesApi(at),
+    organizations: createOrganizationsApi(at),
+    plugins: createPluginsApi(at),
+    providerAccounts: createProviderAccountsApi(at),
+    runners: createRunnersApi(at),
+    scheduledTasks: createScheduledTasksApi(at),
+    skills: createSkillsApi(at),
+    windowsLicensing: createWindowsLicensingApi(at),
+  };
+}
 
 describe("settings API", () => {
   function recordingFetch(
@@ -24,7 +65,7 @@ describe("settings API", () => {
 
   it("manages provider accounts with encoded ids and an explicit empty selection", async () => {
     const fetch = recordingFetch(() => jsonResponse({ id: "a/b" }));
-    const client = clientOptions().create(fetch);
+    const client = settingsApis(fetch);
     await client.providerAccounts.create("openrouter", {
       label: "Work",
       shared: true,
@@ -61,7 +102,7 @@ describe("settings API", () => {
 
   it("covers credentials, services, plugins, API keys and organization policy", async () => {
     const fetch = recordingFetch(() => jsonResponse({}));
-    const client = clientOptions().create(fetch);
+    const client = settingsApis(fetch);
     await client.credentials.create({
       service_id: "svc",
       value: "secret",
@@ -122,7 +163,7 @@ describe("settings API", () => {
         ? new Response(null, { status: 204 })
         : jsonResponse({ mode: "per_user" }),
     );
-    const client = clientOptions().create(fetch);
+    const client = settingsApis(fetch);
     await expect(client.windowsLicensing.get("org a")).resolves.toEqual({
       mode: "per_user",
     });
@@ -165,7 +206,7 @@ describe("settings API", () => {
     const fetch = recordingFetch((url) =>
       url.endsWith("/metrics/latest/") ? jsonResponse(null) : jsonResponse({}),
     );
-    const client = clientOptions().create(fetch);
+    const client = settingsApis(fetch);
     await expect(client.runners.latestMetrics("r1")).resolves.toBeNull();
     await client.runners.update("r1", { qemu_max_active_vcpus: null });
     await client.runners.rotateToken("r1");
@@ -208,5 +249,108 @@ describe("settings API", () => {
         },
       ],
     ]);
+  });
+
+  it("manages scheduled tasks and their runs with encoded ids and the active organization", async () => {
+    const { fetch, calls } = recordCalls();
+    const options = clientOptions();
+    const client = settingsApis(fetch, options);
+    const input = {
+      name: "Weekly review",
+      workspace_id: "ws-1",
+      prompt: "Review open pull requests",
+      mode: "build" as const,
+      harness_id: "native" as const,
+      model: "",
+      reasoning_effort: "",
+      skill_ids: [],
+      recurrence: "weekly" as const,
+      weekdays: [0, 4],
+      local_time: "09:00",
+      timezone_name: "Europe/Berlin",
+      enabled: true,
+    };
+    await client.scheduledTasks.list();
+    await client.scheduledTasks.create(input);
+    await client.scheduledTasks.update("task/1", { enabled: false });
+    await client.scheduledTasks.run("task/1");
+    await client.scheduledTasks.runs("task/1");
+    options.setOrganization("org-b");
+    await client.scheduledTasks.delete("task/1");
+    expect(
+      calls.map(({ url, method }) => [
+        url.replace("https://api.example/api/v1", ""),
+        method,
+      ]),
+    ).toEqual([
+      ["/scheduled-tasks/", "GET"],
+      ["/scheduled-tasks/", "POST"],
+      ["/scheduled-tasks/task%2F1/", "PATCH"],
+      ["/scheduled-tasks/task%2F1/run/", "POST"],
+      ["/scheduled-tasks/task%2F1/runs/", "GET"],
+      ["/scheduled-tasks/task%2F1/", "DELETE"],
+    ]);
+    expect(calls.map((call) => call.organization)).toEqual([
+      "org-a",
+      "org-a",
+      "org-a",
+      "org-a",
+      "org-a",
+      "org-b",
+    ]);
+    expect(calls[1]?.body).toEqual(input);
+    expect(calls[2]?.body).toEqual({ enabled: false });
+  });
+
+  it("maps the ChatGPT login status of a lost or ended flow", async () => {
+    const answers = [
+      jsonResponse({ status: "pending", account_id: "" }),
+      jsonResponse({ detail: "No flow" }, 404),
+      jsonResponse({ status: "denied", account_id: "a1" }, 410),
+      jsonResponse({ status: "expired" }, 410),
+      jsonResponse({ detail: "Upstream down", code: "upstream" }, 502),
+      jsonResponse(null, 500),
+    ];
+    const fetch = vi.fn<typeof globalThis.fetch>(() => {
+      const answer = answers.shift();
+      if (!answer) throw new Error("No answer left");
+      return Promise.resolve(answer);
+    });
+    const { providerAccounts } = settingsApis(fetch);
+    await expect(providerAccounts.chatGptOAuthStatus("f 1")).resolves.toEqual({
+      status: "pending",
+      account_id: "",
+    });
+    expect(requestUrl(fetch.mock.calls[0]?.[0] ?? "")).toBe(
+      "https://api.example/api/v1/provider-config/providers/chatgpt/oauth/status/?flow_id=f+1",
+    );
+    await expect(providerAccounts.chatGptOAuthStatus("f")).resolves.toEqual({
+      status: "no_flow",
+      account_id: "",
+    });
+    await expect(providerAccounts.chatGptOAuthStatus("f")).resolves.toEqual({
+      status: "denied",
+      account_id: "a1",
+    });
+    await expect(providerAccounts.chatGptOAuthStatus("f")).resolves.toEqual({
+      status: "expired",
+      account_id: "",
+    });
+    const failure = await providerAccounts
+      .chatGptOAuthStatus("f")
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ApiRequestError);
+    expect(failure).toMatchObject({
+      status: 502,
+      code: "upstream",
+      message: "Upstream down",
+    });
+    await expect(
+      providerAccounts.chatGptOAuthStatus("f"),
+    ).rejects.toMatchObject({
+      status: 500,
+      code: "error",
+      message: "OAuth status request failed",
+    });
   });
 });

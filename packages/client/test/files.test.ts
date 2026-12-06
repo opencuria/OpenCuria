@@ -4,6 +4,7 @@ import { FileTransferError } from "../src/files";
 import { itemAt } from "@opencuria/chat-core/lists";
 import {
   fetchStub,
+  fileLinkEntry,
   jsonResponse,
   requestJson,
   requestPaths,
@@ -11,24 +12,6 @@ import {
 } from "./testUtils";
 
 const NOW = 1_800_000_000;
-
-function linkEntry(path: string, extra: Record<string, unknown> = {}) {
-  const name = path.split("/").at(-1) ?? path;
-  return {
-    path,
-    name,
-    type: "file",
-    size: 1234,
-    modified_at: 1700,
-    kind: "image",
-    mime_type: "image/png",
-    content_url: `/workspace-files/content/tok/${name}?v=1234-1700`,
-    download_url: `/workspace-files/content/tok/${name}?v=1234-1700&download=1`,
-    thumbnail_url: `/workspace-files/thumbnail/tok?v=1234-1700`,
-    error: "",
-    ...extra,
-  };
-}
 
 function makeClient(
   fetch: typeof globalThis.fetch,
@@ -49,7 +32,8 @@ function makeClient(
 /** A links answer for the paths a request asked for, valid for two hours. */
 function linksAnswer(
   init: RequestInit | undefined,
-  entry: (path: string) => Record<string, unknown> = (path) => linkEntry(path),
+  entry: (path: string) => Record<string, unknown> = (path) =>
+    fileLinkEntry(path),
 ): Promise<Response> {
   return Promise.resolve(
     jsonResponse({
@@ -62,8 +46,8 @@ function linksAnswer(
 /** Link entries for every path except `missing.png`, which is not found. */
 function entryOrMissing(path: string): Record<string, unknown> {
   return path.endsWith("missing.png")
-    ? { ...linkEntry(path), error: "file_not_found" }
-    : linkEntry(path);
+    ? { ...fileLinkEntry(path), error: "file_not_found" }
+    : fileLinkEntry(path);
 }
 
 afterEach(() => {
@@ -174,7 +158,7 @@ describe("workspace file reads and uploads", () => {
         return Promise.resolve(
           jsonResponse({
             files: [
-              linkEntry("/workspace/notes.txt", { kind: "text", size: 10 }),
+              fileLinkEntry("/workspace/notes.txt", { kind: "text", size: 10 }),
             ],
             expires_at: NOW + 7200,
           }),
@@ -262,63 +246,5 @@ describe("workspace file link context", () => {
     );
     client = make("https://b.example/api/v1");
     expect(files.peekLink("ws-1", "/workspace/a.png")).toBeUndefined();
-  });
-});
-
-describe("git file links", () => {
-  it("signs one file side, keeps its object id and reports missing sides as null", async () => {
-    const blob = "b".repeat(40);
-    const answers = [
-      {
-        files: [linkEntry("/workspace/r/logo.png", { object_id: blob })],
-        expires_at: NOW,
-      },
-      {
-        files: [
-          { ...linkEntry("/workspace/r/logo.png"), error: "file_not_found" },
-        ],
-        expires_at: NOW,
-      },
-      {
-        files: [{ ...linkEntry("/workspace/r/x"), error: "unsupported_file" }],
-        expires_at: NOW,
-      },
-    ];
-    const fetch = fetchStub(() =>
-      Promise.resolve(jsonResponse(answers.shift())),
-    );
-    const client = makeClient(fetch);
-
-    const link = await client.git.fileLink("ws", {
-      repoPath: "/workspace/r",
-      path: "logo.png",
-      revision: "index",
-    });
-    expect(itemAt(fetch.mock.calls, 0)[0]).toBe(
-      "https://api.example/api/v1/workspaces/ws/git/file-link/?repo_path=%2Fworkspace%2Fr&path=logo.png&revision=index",
-    );
-    expect(link).toMatchObject({
-      path: "/workspace/r/logo.png",
-      objectId: blob,
-      expiresAt: NOW,
-      contentUrl:
-        "https://api.example/api/v1/workspace-files/content/tok/logo.png?v=1234-1700",
-    });
-    await expect(
-      client.git.fileLink("ws", {
-        repoPath: "/workspace/r",
-        path: "logo.png",
-        revision: "worktree",
-      }),
-    ).resolves.toBeNull();
-    await expect(
-      client.git.fileLink("ws", {
-        repoPath: "/workspace/r",
-        path: "x",
-        revision: "head",
-      }),
-    ).rejects.toMatchObject({
-      code: "unsupported_file",
-    });
   });
 });

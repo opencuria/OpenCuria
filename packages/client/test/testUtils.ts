@@ -45,6 +45,7 @@ export function deferred<T>() {
 
 export class MockSocket implements RealtimeSocket {
   connected = false;
+  id?: string | undefined;
   active?: boolean;
   handlers = new Map<string, Set<(...args: unknown[]) => void>>();
   emitted: { event: string; data: unknown }[] = [];
@@ -210,4 +211,38 @@ export function clientOptions(overrides: Record<string, unknown> = {}) {
     setTokens,
     onAuthenticationExpired,
   };
+}
+
+/** One signed link entry of a `files/links/` or `git/file-link/` answer. */
+export function fileLinkEntry(
+  path: string,
+  extra: Record<string, unknown> = {},
+) {
+  const name = path.split("/").at(-1) ?? path;
+  return {
+    path,
+    name,
+    type: "file",
+    size: 1234,
+    modified_at: 1700,
+    kind: "image",
+    mime_type: "image/png",
+    content_url: `/workspace-files/content/tok/${name}?v=1234-1700`,
+    download_url: `/workspace-files/content/tok/${name}?v=1234-1700&download=1`,
+    thumbnail_url: `/workspace-files/thumbnail/tok?v=1234-1700`,
+    error: "",
+    ...extra,
+  };
+}
+
+/** A fetch that never answers and rejects when its request is aborted. */
+export function hangingFetch() {
+  return fetchStub(
+    (_input, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new Error("aborted"));
+        });
+      }),
+  );
 }

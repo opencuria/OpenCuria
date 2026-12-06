@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { itemAt } from "@opencuria/chat-core/lists";
 import {
   clientOptions,
   fetchStub,
@@ -9,47 +8,11 @@ import {
 } from "./testUtils";
 
 describe("REST endpoint wrappers", () => {
-  it("uses authoritative routes and gate payloads", async () => {
+  it("reads the signed-in user and the runner's workspaces", async () => {
     const { fetch, calls } = recordingFetch(() => jsonResponse([]));
     const client = clientOptions().create(fetch);
     await client.auth.me();
     await client.workspaces.list("runner x");
-    await client.harness.listSessions("workspace-id");
-    await client.harness.resolvePermission(
-      "session-id",
-      {
-        request_id: "gate-id",
-        session_id: "session-id",
-        workspace_id: "workspace-id",
-        tool: "shell",
-        pattern: "",
-        title: "",
-      },
-      "once",
-    );
-    await client.harness.resolveQuestion("session-id", "question-id", {
-      answers: ["yes"],
-    });
-    await client.harness.timeline("session-id");
-    await client.harness.timeline("session-id", undefined, {
-      limit: 40,
-      before: 12,
-    });
-    await client.harness.timeline("session-id", undefined, { since: 7 });
-    await client.harness.steer("session-id", "Use pnpm");
-    await client.harness.withdraw("session-id", "steer-id");
-    await client.harness.scheduleMessage("session-id", {
-      prompt: "Check CI",
-      send_at: "2026-11-17T08:00:00.000Z",
-      model: "m-1",
-    });
-    await client.harness.rescheduleMessage(
-      "session-id",
-      "later id",
-      "2026-11-18T08:00:00.000Z",
-    );
-    await client.harness.sendScheduledMessage("session-id", "later id");
-    await client.harness.withdrawScheduledMessage("session-id", "later id");
     expect(
       calls.map(({ url, method }) => [
         url.replace("https://api.example/api/v1", ""),
@@ -58,36 +21,7 @@ describe("REST endpoint wrappers", () => {
     ).toEqual([
       ["/auth/me/", "GET"],
       ["/workspaces/?runner_id=runner+x", "GET"],
-      ["/workspaces/workspace-id/harness/sessions/", "GET"],
-      ["/harness/sessions/session-id/permissions/gate-id", "POST"],
-      ["/harness/sessions/session-id/questions/question-id", "POST"],
-      ["/harness/sessions/session-id/timeline", "GET"],
-      ["/harness/sessions/session-id/timeline?limit=40&before=12", "GET"],
-      ["/harness/sessions/session-id/timeline?since=7", "GET"],
-      ["/harness/sessions/session-id/steer", "POST"],
-      ["/harness/sessions/session-id/steer/steer-id", "DELETE"],
-      ["/harness/sessions/session-id/scheduled-messages", "POST"],
-      ["/harness/sessions/session-id/scheduled-messages/later%20id", "PATCH"],
-      [
-        "/harness/sessions/session-id/scheduled-messages/later%20id/send",
-        "POST",
-      ],
-      ["/harness/sessions/session-id/scheduled-messages/later%20id", "DELETE"],
     ]);
-    expect(calls[3]?.body).toEqual({ response: "once" });
-    expect(calls[4]?.body).toEqual({
-      answers: ["yes"],
-      reject: false,
-    });
-    expect(calls[8]?.body).toEqual({ prompt: "Use pnpm" });
-    expect(calls[10]?.body).toEqual({
-      prompt: "Check CI",
-      send_at: "2026-11-17T08:00:00.000Z",
-      model: "m-1",
-    });
-    expect(calls[11]?.body).toEqual({
-      send_at: "2026-11-18T08:00:00.000Z",
-    });
   });
 
   it("manages workspaces, images and their catalogs over the webapp's REST contract", async () => {
@@ -148,99 +82,6 @@ describe("REST endpoint wrappers", () => {
       message: "Added Playwright",
     });
   });
-
-  it("manages scheduled tasks and their runs with encoded ids and the active organization", async () => {
-    const { fetch, calls } = recordingFetch();
-    const options = clientOptions();
-    const client = options.create(fetch);
-    const input = {
-      name: "Weekly review",
-      workspace_id: "ws-1",
-      prompt: "Review open pull requests",
-      mode: "build" as const,
-      harness_id: "native" as const,
-      model: "",
-      reasoning_effort: "",
-      skill_ids: [],
-      recurrence: "weekly" as const,
-      weekdays: [0, 4],
-      local_time: "09:00",
-      timezone_name: "Europe/Berlin",
-      enabled: true,
-    };
-    await client.scheduledTasks.list();
-    await client.scheduledTasks.create(input);
-    await client.scheduledTasks.update("task/1", { enabled: false });
-    await client.scheduledTasks.run("task/1");
-    await client.scheduledTasks.runs("task/1");
-    options.setOrganization("org-b");
-    await client.scheduledTasks.delete("task/1");
-    expect(
-      calls.map(({ url, method }) => [
-        url.replace("https://api.example/api/v1", ""),
-        method,
-      ]),
-    ).toEqual([
-      ["/scheduled-tasks/", "GET"],
-      ["/scheduled-tasks/", "POST"],
-      ["/scheduled-tasks/task%2F1/", "PATCH"],
-      ["/scheduled-tasks/task%2F1/run/", "POST"],
-      ["/scheduled-tasks/task%2F1/runs/", "GET"],
-      ["/scheduled-tasks/task%2F1/", "DELETE"],
-    ]);
-    expect(calls.map((call) => call.organization)).toEqual([
-      "org-a",
-      "org-a",
-      "org-a",
-      "org-a",
-      "org-a",
-      "org-b",
-    ]);
-    expect(calls[1]?.body).toEqual(input);
-    expect(calls[2]?.body).toEqual({ enabled: false });
-  });
-});
-
-describe("shared harness actions", () => {
-  it("keeps engine selection, inclusive forks and lazy part details on one client", async () => {
-    const fetch = fetchStub(() =>
-      Promise.resolve(jsonResponse({ id: "answer" })),
-    );
-    const client = clientOptions().create(fetch);
-    const signal = new AbortController().signal;
-    const input = {
-      prompt: "hello",
-      harness_id: "codex" as const,
-      model: "chatgpt/gpt-6.1-sol",
-      reasoning_effort: "ultra",
-    };
-    await client.harness.createSession("workspace/id", input, signal);
-    expect(fetch).toHaveBeenLastCalledWith(
-      "https://api.example/api/v1/workspaces/workspace%2Fid/harness/sessions/",
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify(input),
-        credentials: "omit",
-      }),
-    );
-    expect(fetch.mock.lastCall?.[1]?.signal).toBeInstanceOf(AbortSignal);
-    await client.harness.fork("session/id", {
-      message_id: "answer",
-    });
-    expect(fetch).toHaveBeenLastCalledWith(
-      "https://api.example/api/v1/harness/sessions/session%2Fid/fork",
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify({ message_id: "answer" }),
-      }),
-    );
-    await expect(
-      client.harness.getPart("session/id", "part/id"),
-    ).resolves.toEqual({ id: "answer" });
-    expect(fetch.mock.lastCall?.[0]).toBe(
-      "https://api.example/api/v1/harness/sessions/session%2Fid/parts/part%2Fid",
-    );
-  });
 });
 
 describe("mobile notification API", () => {
@@ -290,62 +131,37 @@ describe("mobile notification API", () => {
   });
 });
 
-describe("apps", () => {
-  it("lists apps, reads manifests and signs file downloads with the session", async () => {
-    const fetch = fetchStub((input) =>
-      Promise.resolve(
-        requestUrl(input).includes("/manifest/")
-          ? jsonResponse({ app_id: "app 1", platform: "ios" })
-          : jsonResponse([]),
-      ),
-    );
-    const options = clientOptions();
-    const client = options.create(fetch);
+describe("desktop viewer URL", () => {
+  it("opens the KasmVNC viewer with a fresh single-use ticket", async () => {
+    const calls: { method: string; url: string }[] = [];
+    const fetch = fetchStub((input, init) => {
+      calls.push({ method: init?.method ?? "GET", url: requestUrl(input) });
+      return Promise.resolve(
+        jsonResponse({ ticket: "ticket:1", expires_in: 60 }),
+      );
+    });
+    const client = clientOptions().create(fetch);
 
-    await client.apps.list();
-    await client.apps.manifest("app 1", "v/1", "ios");
-    const request = client.apps.fileRequest("app 1", "v/1", "abc");
-
-    expect(fetch.mock.calls[0]?.[0]).toBe("https://api.example/api/v1/apps/");
-    expect(fetch.mock.calls[1]?.[0]).toBe(
-      "https://api.example/api/v1/apps/app%201/versions/v%2F1/manifest/?platform=ios",
+    const url = new URL(
+      await client.desktop.viewerUrl("ws-1", "/ws/desktop/ws-1/", {
+        viewer_client_id: "viewer",
+        intent_revision: 2,
+      }),
     );
-    expect(request).toEqual({
-      url: "https://api.example/api/v1/apps/app%201/versions/v%2F1/files/abc/",
-      headers: {
-        Authorization: "Bearer old-access",
-        "X-Organization-Id": "org-a",
+
+    expect(calls).toEqual([
+      {
+        method: "POST",
+        url: "https://api.example/api/v1/workspaces/ws-1/desktop/ticket/",
       },
-    });
-  });
-
-  it("opens a gateway session on the server origin", async () => {
-    const fetch = fetchStub(() =>
-      Promise.resolve(
-        jsonResponse({
-          path: "/ws/app-backends/app-1",
-          token: "app-token",
-          expires_at: "2026-11-07T12:00:00Z",
-          domain: "opencuria.local",
-        }),
-      ),
+    ]);
+    expect(url.origin + url.pathname).toBe(
+      "https://api.example/ws/desktop/ws-1/",
     );
-    const client = clientOptions({ wsBaseUrl: "wss://api.example/" }).create(
-      fetch,
-    );
-
-    const session = await client.apps.gatewaySession("app 1");
-
-    const [url, init] = itemAt(fetch.mock.calls, 0);
-    expect(requestUrl(url)).toBe(
-      "https://api.example/api/v1/apps/app%201/gateway-session/",
-    );
-    expect(init?.method).toBe("POST");
-    expect(session).toEqual({
-      url: "https://api.example/ws/app-backends/app-1",
-      token: "app-token",
-      expires_at: "2026-11-07T12:00:00Z",
-      domain: "opencuria.local",
-    });
+    expect(url.searchParams.get("ticket")).toBe("ticket:1");
+    expect(url.searchParams.get("resize")).toBe("scale");
+    expect(url.searchParams.get("intent_revision")).toBe("2");
+    // The access token never appears in the viewer URL.
+    expect(url.toString()).not.toContain("old-access");
   });
 });
