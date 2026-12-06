@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 
+import httpcore
 import pytest
 from wsproto import ConnectionType, WSConnection
 from wsproto.events import (
@@ -22,6 +23,7 @@ from wsproto.events import (
 
 from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
 from apps.mobile_apps.gateway_protocol import BackendAddress
+from apps.mobile_apps.realtime import proxy
 from apps.mobile_apps.realtime.proxy import (
     MAX_CHUNK,
     ASGIMessage,
@@ -363,3 +365,14 @@ async def test_errors_are_json_with_retry_hints_and_websocket_denials():
         {"type": "websocket", "extensions": {}}, send, GatewayError(503, "x", "busy")
     )
     assert sent == [{"type": "websocket.close", "code": 1013}]
+
+
+async def test_workspace_backend_refuses_local_sockets():
+    """Workspace connections are TCP streams; a local socket is refused."""
+
+    async def no_stream() -> WorkspaceByteStream:
+        raise AssertionError("a local socket never opens a workspace stream")
+
+    backend = proxy._WorkspaceBackend(no_stream)
+    with pytest.raises(httpcore.ConnectError, match="Local sockets"):
+        await backend.connect_unix_socket("/run/docker.sock")

@@ -13,11 +13,13 @@ Leaf module: no settings, ORM or application imports.
 
 from __future__ import annotations
 
+import abc
 import ipaddress
 import socket
 import ssl
 import time
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 import httpcore
 import httpx
@@ -223,12 +225,23 @@ class PinnedBackend(httpcore.NetworkBackend):
         self._inner.sleep(seconds)
 
 
-class AsyncPinnedBackend(httpcore.AsyncNetworkBackend):
-    """Async httpcore backend that connects only to pre-checked addresses."""
+@dataclass(frozen=True)
+class TcpTarget:
+    """One TCP connection httpcore asks a network backend to open."""
 
-    def __init__(self, host: str, addresses: Iterable[str]) -> None:
-        self.host, self.addresses = _pinned(host, addresses)
-        self._inner = _anyio_backend()
+    host: str
+    port: int
+    timeout: float | None
+    local_address: str | None
+    socket_options: Iterable[httpcore.SOCKET_OPTION] | None
+
+
+class TcpOnlyBackend(httpcore.AsyncNetworkBackend, abc.ABC):
+    """Async httpcore backend that opens TCP connections only.
+
+    Subclasses decide where a connection goes (:meth:`open_tcp`); local
+    sockets are refused.
+    """
 
     @override
     async def connect_tcp(
@@ -239,22 +252,14 @@ class AsyncPinnedBackend(httpcore.AsyncNetworkBackend):
         local_address: str | None = None,
         socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
     ) -> httpcore.AsyncNetworkStream:
-        """Connect to a checked address without resolving *host* again."""
-        if host.lower() != self.host:
-            raise httpcore.ConnectError("Connection escaped its pinned host")
-        last_error: Exception | None = None
-        for address in self.addresses:
-            try:
-                return await self._inner.connect_tcp(
-                    address,
-                    port,
-                    timeout=timeout,
-                    local_address=local_address,
-                    socket_options=socket_options,
-                )
-            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
-                last_error = exc
-        raise httpcore.ConnectError("Pinned connection failed") from last_error
+        """Open the connection :meth:`open_tcp` decides on."""
+        return await self.open_tcp(
+            TcpTarget(host, port, timeout, local_address, socket_options)
+        )
+
+    @abc.abstractmethod
+    async def open_tcp(self, target: TcpTarget) -> httpcore.AsyncNetworkStream:
+        """Open a TCP connection to *target*."""
 
     @override
     async def connect_unix_socket(
@@ -265,6 +270,33 @@ class AsyncPinnedBackend(httpcore.AsyncNetworkBackend):
     ) -> httpcore.AsyncNetworkStream:
         """Reject local sockets."""
         raise httpcore.ConnectError("Local sockets are not allowed")
+
+
+class AsyncPinnedBackend(TcpOnlyBackend):
+    """Async httpcore backend that connects only to pre-checked addresses."""
+
+    def __init__(self, host: str, addresses: Iterable[str]) -> None:
+        self.host, self.addresses = _pinned(host, addresses)
+        self._inner = _anyio_backend()
+
+    @override
+    async def open_tcp(self, target: TcpTarget) -> httpcore.AsyncNetworkStream:
+        """Connect to a checked address without resolving the host again."""
+        if target.host.lower() != self.host:
+            raise httpcore.ConnectError("Connection escaped its pinned host")
+        last_error: Exception | None = None
+        for address in self.addresses:
+            try:
+                return await self._inner.connect_tcp(
+                    address,
+                    target.port,
+                    timeout=target.timeout,
+                    local_address=target.local_address,
+                    socket_options=target.socket_options,
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                last_error = exc
+        raise httpcore.ConnectError("Pinned connection failed") from last_error
 
     @override
     async def sleep(self, seconds: float) -> None:

@@ -18,7 +18,7 @@ import asyncio
 import contextlib
 import json
 import ssl
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -34,6 +34,7 @@ from apps.mobile_apps.gateway_protocol import (
     BackendAddress,
     is_label,
 )
+from common.public_egress import TcpOnlyBackend, TcpTarget
 
 log = structlog.get_logger(__name__)
 
@@ -304,23 +305,16 @@ class _StreamConnection(httpcore.AsyncNetworkStream):
         return None
 
 
-class _WorkspaceBackend(httpcore.AsyncNetworkBackend):
+class _WorkspaceBackend(TcpOnlyBackend):
     """httpcore network backend whose connections open workspace streams."""
 
     def __init__(self, open_stream: StreamOpener) -> None:
         self._open_stream = open_stream
 
     @override
-    async def connect_tcp(
-        self,
-        host: str,
-        port: int,
-        timeout: float | None = None,
-        local_address: str | None = None,
-        socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
-    ) -> httpcore.AsyncNetworkStream:
+    async def open_tcp(self, target: TcpTarget) -> httpcore.AsyncNetworkStream:
         try:
-            stream = await asyncio.wait_for(self._open_stream(), timeout)
+            stream = await asyncio.wait_for(self._open_stream(), target.timeout)
         except TimeoutError as exc:
             raise httpcore.ConnectTimeout("The workspace did not connect.") from exc
         except (RuntimeError, OSError) as exc:
@@ -328,15 +322,6 @@ class _WorkspaceBackend(httpcore.AsyncNetworkBackend):
             # connection) propagate with their own status.
             raise httpcore.ConnectError(str(exc)) from exc
         return _StreamConnection(stream)
-
-    @override
-    async def connect_unix_socket(
-        self,
-        path: str,
-        timeout: float | None = None,
-        socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
-    ) -> httpcore.AsyncNetworkStream:
-        raise NotImplementedError("Workspace streams are TCP only.")
 
     @override
     async def sleep(self, seconds: float) -> None:
