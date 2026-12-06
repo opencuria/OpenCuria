@@ -2,7 +2,11 @@
 
 import { toRaw } from 'vue'
 
-import type { HarnessMessage } from '@opencuria/chat-core/harness'
+import type {
+  HarnessMessage,
+  HarnessPermissionRequest,
+  HarnessQuestionRequest,
+} from '@opencuria/chat-core/harness'
 import {
   ChatTimelineController,
   StaleChatRequestError,
@@ -257,12 +261,12 @@ function createPartLoads(state: HarnessState, harness: HarnessActions, timeline:
     const scope = new Set(collectDescendantSessionIds(sessionId, sessions.value))
     const open = (request: { session_id: string }, id: string) =>
       !snapshot.knownGateIds.has(id) || !scope.has(request.session_id)
-    const nextPermissions = filterRecord(pendingPermissions.value, open)
+    const nextPermissions = filterRecord<HarnessPermissionRequest>(pendingPermissions.value, open)
     for (const request of response.permissions) {
       nextPermissions[request.request_id] = { ...request, status: 'pending' }
     }
     pendingPermissions.value = nextPermissions
-    const nextQuestions = filterRecord(pendingQuestions.value, open)
+    const nextQuestions = filterRecord<HarnessQuestionRequest>(pendingQuestions.value, open)
     for (const request of response.questions) {
       nextQuestions[request.request_id] = { ...request, status: 'pending' }
     }

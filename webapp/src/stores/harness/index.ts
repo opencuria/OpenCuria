@@ -8,122 +8,87 @@
 
 import { defineStore } from 'pinia'
 
-import type { HarnessSessionMode } from '@opencuria/chat-core/harness'
-import {
-  resolveCatalogModel,
-  snapEffort,
-  type ProviderModel,
-} from '@opencuria/chat-core/harnessModels'
-import { loadAgentConfigsCached } from '@/services/agentConfigs'
+import { createComposer } from './composer'
 import { createQueues } from './queues'
 import { createRealtime } from './realtime'
 import { createSessions } from './sessions'
-import { createHarnessGetters, createHarnessState, type HarnessActions } from './state'
+import {
+  createHarnessGetters,
+  createHarnessState,
+  type HarnessActions,
+  type HarnessState,
+} from './state'
 import { createTranscripts } from './transcripts'
 
-export const useHarnessStore = defineStore('harness', () => {
-  const state = createHarnessState()
-  const getters = createHarnessGetters(state)
-  const harness = {} as HarnessActions
+/**
+ * The cross-module actions, forwarded to the composed actions once they exist:
+ * the action modules call each other through it.
+ */
+function forwardActions(resolve: () => HarnessActions): HarnessActions {
+  return {
+    get timeline() {
+      return resolve().timeline
+    },
+    messagesFor: (sessionId) => resolve().messagesFor(sessionId),
+    touchTranscript: (...args) => {
+      resolve().touchTranscript(...args)
+    },
+    trimInactiveTranscripts: () => {
+      resolve().trimInactiveTranscripts()
+    },
+    forgetTranscript: (sessionId) => {
+      resolve().forgetTranscript(sessionId)
+    },
+    clearTranscriptCaches: () => {
+      resolve().clearTranscriptCaches()
+    },
+    invalidatePartDetails: (...args) => {
+      resolve().invalidatePartDetails(...args)
+    },
+    isDiscardedMessage: (...args) => resolve().isDiscardedMessage(...args),
+    fetchParts: (...args) => resolve().fetchParts(...args),
+    setQueuedSteers: (...args) => {
+      resolve().setQueuedSteers(...args)
+    },
+    setScheduledMessages: (...args) => {
+      resolve().setScheduledMessages(...args)
+    },
+    sessionTransitioning: (sessionId) => resolve().sessionTransitioning(sessionId),
+    setActiveSession: (sessionId) => {
+      resolve().setActiveSession(sessionId)
+    },
+    markSessionRead: (...args) => resolve().markSessionRead(...args),
+    markViewedSessionRead: () => {
+      resolve().markViewedSessionRead()
+    },
+    trackUserTurn: (sessionId, request) => resolve().trackUserTurn(sessionId, request),
+    upsertSession: (session) => {
+      resolve().upsertSession(session)
+    },
+    sendMessage: (...args) => resolve().sendMessage(...args),
+    handlePermissionResolved: (...args) => {
+      resolve().handlePermissionResolved(...args)
+    },
+  }
+}
+
+function createActions(state: HarnessState) {
+  const harness = forwardActions(() => actions)
   const actions = {
     ...createTranscripts(state, harness),
     ...createQueues(state, harness),
     ...createSessions(state, harness),
     ...createRealtime(state, harness),
-  }
-  Object.assign(harness, actions satisfies HarnessActions)
-  const {
-    sessions,
-    activeSessionId,
-    viewingSessionId,
-    loading,
-    sessionsLoaded,
-    sessionsLoadedWorkspace,
-    error,
-    modelInput,
-    effortInput,
-    agentConfigs,
-    composerDirty,
-    sessionFetches,
-    counters,
-  } = state
+  } satisfies HarnessActions
+  return actions
+}
 
-  // Load agent configs (cached); failures yield [].
-  async function loadAgentConfigs(): Promise<void> {
-    try {
-      agentConfigs.value = await loadAgentConfigsCached()
-    } catch {
-      agentConfigs.value = []
-    }
-  }
+type Actions = ReturnType<typeof createActions>
 
-  // Agent default {model, effort} for a mode.
-  function agentDefault(mode: HarnessSessionMode): { model: string; effort: string } {
-    const found =
-      agentConfigs.value.find((item) => item.agent === mode && item.mode === 'primary') ??
-      agentConfigs.value.find((item) => item.agent === mode)
-    return { model: found?.model ?? '', effort: found?.effort ?? '' }
-  }
-
-  // Apply mode defaults unless the user customized the composer.
-  function ensureComposerDefaults(mode: HarnessSessionMode, catalog: ProviderModel[] = []): void {
-    if (composerDirty.value) return
-    const defaults = agentDefault(mode)
-    modelInput.value = defaults.model
-    const catalogModel = resolveCatalogModel(catalog, defaults.model)
-    effortInput.value = catalogModel ? snapEffort(catalogModel, defaults.effort) : defaults.effort
-  }
-
-  // Manual model change.
-  function setComposerModel(v: string): void {
-    modelInput.value = v
-    composerDirty.value = true
-  }
-
-  // Manual effort change.
-  function setComposerEffort(v: string): void {
-    effortInput.value = v
-    composerDirty.value = true
-  }
-
-  // Mark dirty without changing values (child-driven updates).
-  function markComposerDirty(): void {
-    composerDirty.value = true
-  }
-
-  // Load session values into the composer; resets dirty.
-  function loadSessionIntoComposer(model: string, effort: string): void {
-    modelInput.value = model
-    effortInput.value = effort
-    composerDirty.value = false
-  }
-
-  // Force-apply mode defaults (clears dirty first).
-  function resetComposer(mode: HarnessSessionMode, catalog: ProviderModel[] = []): void {
-    composerDirty.value = false
-    ensureComposerDefaults(mode, catalog)
-  }
-
-  function reset(): void {
-    actions.clearTranscriptCaches()
-    sessions.value = []
-    counters.activeSelection += 1
-    counters.sessions += 1
-    counters.sessionsWorkspace = null
-    sessionFetches.clear()
-    actions.setActiveSession(null)
-    viewingSessionId.value = null
-    loading.value = false
-    sessionsLoaded.value = false
-    sessionsLoadedWorkspace.value = null
-    error.value = null
-    agentConfigs.value = []
-    composerDirty.value = false
-  }
-
+/** The state the store exposes; revisions, flights and counters stay internal. */
+function publicState(state: HarnessState) {
   return {
-    // State
-    sessions,
+    sessions: state.sessions,
     messagesBySession: state.messagesBySession,
     todosBySession: state.todosBySession,
     pendingPermissions: state.pendingPermissions,
@@ -132,27 +97,24 @@ export const useHarnessStore = defineStore('harness', () => {
     scheduledMessages: state.scheduledMessages,
     pendingPrompts: state.pendingPrompts,
     stoppingSessionIds: state.stoppingSessionIds,
-    activeSessionId,
-    viewingSessionId,
-    loading,
-    sessionsLoaded,
-    sessionsLoadedWorkspace,
-    error,
-    modelInput,
-    effortInput,
-    agentConfigs,
-    composerDirty,
+    activeSessionId: state.activeSessionId,
+    viewingSessionId: state.viewingSessionId,
+    loading: state.loading,
+    sessionsLoaded: state.sessionsLoaded,
+    sessionsLoadedWorkspace: state.sessionsLoadedWorkspace,
+    error: state.error,
+    modelInput: state.modelInput,
+    effortInput: state.effortInput,
+    agentConfigs: state.agentConfigs,
+    composerDirty: state.composerDirty,
     dismissedNoticeIds: state.dismissedNoticeIds,
-    // Getters
-    activeSession: getters.activeSession,
-    activeMessages: getters.activeMessages,
-    activeTodos: getters.activeTodos,
-    activeQueuedSteers: getters.activeQueuedSteers,
-    activeScheduledMessages: getters.activeScheduledMessages,
-    activePermissionRequests: getters.activePermissionRequests,
-    activeQuestionRequests: getters.activeQuestionRequests,
-    activeSessionLineage: getters.activeSessionLineage,
-    // Actions
+    detailErrors: state.detailErrors,
+  }
+}
+
+/** The actions the store exposes; the cross-module helpers stay internal. */
+function publicActions(actions: Actions) {
+  return {
     fetchSessions: actions.fetchSessions,
     setActiveSession: actions.setActiveSession,
     setViewingSession: actions.setViewingSession,
@@ -161,7 +123,6 @@ export const useHarnessStore = defineStore('harness', () => {
     fetchParts: actions.fetchParts,
     fetchPartDetail: actions.fetchPartDetail,
     pinPartDetail: actions.pinPartDetail,
-    detailErrors: state.detailErrors,
     refreshPartsAfterIdle: actions.refreshPartsAfterIdle,
     fetchTodos: actions.fetchTodos,
     createSession: actions.createSession,
@@ -179,14 +140,6 @@ export const useHarnessStore = defineStore('harness', () => {
     removeSession: actions.removeSession,
     updateSessionMode: actions.updateSessionMode,
     abortSession: actions.abortSession,
-    loadAgentConfigs,
-    agentDefault,
-    ensureComposerDefaults,
-    setComposerModel,
-    setComposerEffort,
-    markComposerDirty,
-    loadSessionIntoComposer,
-    resetComposer,
     dismissNotice: actions.dismissNotice,
     resolvePermission: actions.resolvePermission,
     resolveQuestion: actions.resolveQuestion,
@@ -204,6 +157,37 @@ export const useHarnessStore = defineStore('harness', () => {
     handlePermissionResolved: actions.handlePermissionResolved,
     handleQuestionRequired: actions.handleQuestionRequired,
     handleQuestionResolved: actions.handleQuestionResolved,
-    reset,
+  }
+}
+
+/** Forget every session, transcript and selection (sign-out, organization switch). */
+function resetHarness(state: HarnessState, actions: Actions): void {
+  actions.clearTranscriptCaches()
+  state.sessions.value = []
+  state.counters.activeSelection += 1
+  state.counters.sessions += 1
+  state.counters.sessionsWorkspace = null
+  state.sessionFetches.clear()
+  actions.setActiveSession(null)
+  state.viewingSessionId.value = null
+  state.loading.value = false
+  state.sessionsLoaded.value = false
+  state.sessionsLoadedWorkspace.value = null
+  state.error.value = null
+  state.agentConfigs.value = []
+  state.composerDirty.value = false
+}
+
+export const useHarnessStore = defineStore('harness', () => {
+  const state = createHarnessState()
+  const actions = createActions(state)
+  return {
+    ...publicState(state),
+    ...createHarnessGetters(state),
+    ...publicActions(actions),
+    ...createComposer(state),
+    reset: () => {
+      resetHarness(state, actions)
+    },
   }
 })
