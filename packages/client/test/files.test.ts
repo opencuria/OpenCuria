@@ -8,7 +8,7 @@ import {
   requestJson,
   requestPaths,
   requestUrl,
-} from "./support";
+} from "./testUtils";
 
 const NOW = 1_800_000_000;
 

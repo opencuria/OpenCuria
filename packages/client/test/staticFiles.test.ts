@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readStaticJson } from "../src/staticFiles";
-import { jsonResponse } from "./support";
+import { jsonResponse } from "./testUtils";
 
 afterEach(() => {
   vi.unstubAllGlobals();

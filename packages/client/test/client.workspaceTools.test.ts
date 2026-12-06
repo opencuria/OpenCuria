@@ -9,7 +9,7 @@ import {
   requestJson,
   requestUrl,
   socketAt,
-} from "./support";
+} from "./testUtils";
 
 describe("workspace tools", () => {
   it("calls the git REST contract with encoded paths and typed operations", async () => {

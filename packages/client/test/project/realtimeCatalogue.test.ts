@@ -11,7 +11,7 @@ import {
  * consumed and every client command is sent somewhere, and no client listens
  * to or sends an event the contract does not declare.
  */
-const REPO = new URL("../../../", import.meta.url);
+const REPO = new URL("../../../../", import.meta.url);
 const CLIENT_SOURCES = ["webapp/src/", "mobile/src/", "packages/client/src/"];
 /** Socket.IO's own connection events, not part of the contract. */
 const TRANSPORT_EVENTS = new Set(["connect", "connect_error", "disconnect"]);

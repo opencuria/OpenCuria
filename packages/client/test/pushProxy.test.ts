@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { postPushRegistration } from "../src/pushProxy";
-import { jsonResponse, requestJson, requestUrl } from "./support";
+import { jsonResponse, requestJson, requestUrl } from "./testUtils";
 
 const ORIGIN = "https://push.example.test";
 

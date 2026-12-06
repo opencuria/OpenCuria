@@ -10,7 +10,7 @@ import {
   mockSocketFactory,
   recordingSocketFactory,
   socketAt,
-} from "./support";
+} from "./testUtils";
 
 /** A client whose organization the test switches, with the sockets it opened. */
 function orgSwitchingClient() {

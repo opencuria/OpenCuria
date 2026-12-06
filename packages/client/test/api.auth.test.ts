@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClient, ApiRequestError } from "../src/api";
-import { clientOptions, deferred, jsonResponse, requestUrl } from "./support";
+import { clientOptions, deferred, jsonResponse, requestUrl } from "./testUtils";
 
 describe("API authentication and errors", () => {
   it("refreshes only once for concurrent 401s and retries each request with fresh bearer token", async () => {

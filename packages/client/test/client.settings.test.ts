@@ -4,7 +4,7 @@ import {
   jsonResponse,
   requestJson,
   requestUrl,
-} from "./support";
+} from "./testUtils";
 
 describe("settings API", () => {
   function recordingFetch(

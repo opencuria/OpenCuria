@@ -6,7 +6,7 @@ import {
   jsonResponse,
   recordingFetch,
   requestUrl,
-} from "./support";
+} from "./testUtils";
 
 describe("REST endpoint wrappers", () => {
   it("uses authoritative routes and gate payloads", async () => {
