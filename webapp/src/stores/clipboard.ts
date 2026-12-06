@@ -4,7 +4,7 @@
  */
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { copyWithExecCommand, writeClipboardText } from '@/lib/clipboardWrite'
+import { asyncClipboard, copyWithExecCommand, writeClipboardText } from '@/lib/clipboardWrite'
 import { useNotificationStore } from './notifications'
 
 export const useClipboardStore = defineStore('clipboard', () => {
@@ -93,6 +93,104 @@ export const useClipboardStore = defineStore('clipboard', () => {
 
 export type ClipboardText = string | (() => Promise<string>)
 
+interface CopyOptions {
+  success?: 'toast' | 'silent'
+  signal?: AbortSignal
+  context?: Window
+  fallback?: 'dialog' | 'none'
+}
+
+/** One copy attempt: what it copies for, where, and whether a retry dialog may open. */
+interface CopyRun {
+  label: string
+  signal: AbortSignal | undefined
+  context: Window & typeof globalThis
+  allowDialog: boolean
+}
+
+function aborted(run: CopyRun): boolean {
+  return run.signal?.aborted === true
+}
+
+/** `isSecureContext` as the browser reports it; browsers without the flag leave it absent. */
+function secureContextFlag(context: Window): boolean | undefined {
+  return context.isSecureContext
+}
+
+async function copyString(text: string, run: CopyRun): Promise<boolean> {
+  const ok = await writeClipboardText(text, run.signal, run.context)
+  if (ok || aborted(run) || !run.allowDialog) return ok
+  useNotificationStore().error(
+    `Failed to copy ${run.label}`,
+    'Use Copy now or select the text to copy manually.',
+  )
+  return useClipboardStore().requestCopy(text, run.label, run.signal)
+}
+
+/** Invoke the producer once, synchronously: the modern write and every retry share it. */
+function produceOnce(source: () => Promise<string>, run: CopyRun): Promise<string> {
+  const text = source().then((value) => {
+    if (aborted(run)) throw new Error('Copy cancelled')
+    return value
+  })
+  // Handle a producer rejection even if ClipboardItem construction throws.
+  void text.catch(() => undefined)
+  return text
+}
+
+/**
+ * Start writing a promised text through ClipboardItem, which reserves Safari's
+ * user gesture. `null` when the browser cannot start the write, decided
+ * synchronously so the retry dialog still opens within the same gesture.
+ */
+function startClipboardItemWrite(text: Promise<string>, run: CopyRun): Promise<boolean> | null {
+  const clipboard = asyncClipboard(run.context)
+  const Item = run.context.ClipboardItem
+  if (typeof clipboard?.write !== 'function' || typeof Item === 'undefined') return null
+  const blob = text.then((value) => {
+    if (aborted(run)) throw new Error('Copy cancelled')
+    return new run.context.Blob([value], { type: 'text/plain' })
+  })
+  void blob.catch(() => undefined)
+  try {
+    // A refused write keeps the fresh-click dialog fallback for generic copy
+    // actions; desktop keyboard gestures can try the confirmed execCommand path.
+    return clipboard.write([new Item({ 'text/plain': blob })]).then(
+      () => true,
+      () => false,
+    )
+  } catch {
+    return null
+  }
+}
+
+async function copyProduced(source: () => Promise<string>, run: CopyRun): Promise<boolean> {
+  const text = produceOnce(source, run)
+  const write = startClipboardItemWrite(text, run)
+  if (write && (await write)) return true
+  if (aborted(run)) return false
+  if (run.allowDialog) return useClipboardStore().requestCopy(text, run.label, run.signal)
+  // execCommand clipboard events may still be authorized by this keyboard
+  // gesture on HTTP. Require confirmed payload delivery; never copy a
+  // cached value or claim success if the browser blocks the command.
+  const value = await text
+  return !aborted(run) && copyWithExecCommand(value, run.context.document)
+}
+
+/** Tell the user how it went: the blocked-copy hint without a dialog, or the copied toast. */
+function reportCopy(ok: boolean, run: CopyRun, success: CopyOptions['success']): void {
+  const notifications = useNotificationStore()
+  if (!ok && !run.allowDialog) {
+    notifications.error(
+      `Failed to copy ${run.label}`,
+      secureContextFlag(run.context) === false
+        ? 'Open OpenCuria over HTTPS to enable automatic desktop copying in Safari.'
+        : 'Allow clipboard access for OpenCuria in your browser and try again.',
+    )
+  }
+  if (ok && success !== 'silent') notifications.info(`Copied ${run.label}`)
+}
+
 /**
  * Copy with common feedback and a selectable retry dialog when blocked.
  * A deferred producer reserves Safari's user gesture by supplying a promise
@@ -101,80 +199,29 @@ export type ClipboardText = string | (() => Promise<string>)
 export async function copyToClipboard(
   source: ClipboardText,
   label: string,
-  options: {
-    success?: 'toast' | 'silent'
-    signal?: AbortSignal
-    context?: Window
-    fallback?: 'dialog' | 'none'
-  } = {},
+  options: CopyOptions = {},
 ): Promise<boolean> {
   const notifications = useNotificationStore()
   if (options.signal?.aborted) return false
-  const context = (options.context ?? window) as Window & typeof globalThis
-  const clipboard = context.navigator.clipboard
-  const Item = context.ClipboardItem
-  const allowDialog = options.fallback !== 'none'
-  let ok = false
+  const run: CopyRun = {
+    label,
+    signal: options.signal,
+    context: (options.context ?? window) as Window & typeof globalThis,
+    allowDialog: options.fallback !== 'none',
+  }
+  let ok: boolean
   try {
-    if (typeof source === 'string') {
-      ok = await writeClipboardText(source, options.signal, context)
-      if (!ok && !options.signal?.aborted && allowDialog) {
-        notifications.error(
-          `Failed to copy ${label}`,
-          'Use Copy now or select the text to copy manually.',
-        )
-        ok = await useClipboardStore().requestCopy(source, label, options.signal)
-      }
-    } else {
-      // Invoke once, synchronously. Both the modern write and retry share it.
-      const text = source().then((value) => {
-        if (options.signal?.aborted) throw new Error('Copy cancelled')
-        return value
-      })
-      // Handle a producer rejection even if ClipboardItem construction throws.
-      void text.catch(() => undefined)
-      if (typeof clipboard?.write === 'function' && typeof Item !== 'undefined') {
-        const blob = text.then((value) => {
-          if (options.signal?.aborted) throw new Error('Copy cancelled')
-          return new context.Blob([value], { type: 'text/plain' })
-        })
-        void blob.catch(() => undefined)
-        try {
-          await clipboard.write([new Item({ 'text/plain': blob })])
-          ok = true
-        } catch {
-          // Generic copy actions retain the fresh-click dialog fallback.
-          // Desktop keyboard gestures can try the confirmed execCommand path below.
-        }
-      }
-      if (!ok && !options.signal?.aborted && !allowDialog) {
-        // execCommand clipboard events may still be authorized by this keyboard
-        // gesture on HTTP. Require confirmed payload delivery; never copy a
-        // cached value or claim success if the browser blocks the command.
-        const value = await text
-        if (!options.signal?.aborted) ok = copyWithExecCommand(value, context.document)
-      }
-      if (!ok && !options.signal?.aborted && allowDialog) {
-        ok = await useClipboardStore().requestCopy(text, label, options.signal)
-      }
-    }
+    ok =
+      typeof source === 'string' ? await copyString(source, run) : await copyProduced(source, run)
   } catch {
-    if (options.signal?.aborted) return false
+    if (aborted(run)) return false
     notifications.error(
       `Failed to copy ${label}`,
       'Clipboard content could not be loaded. Try again.',
     )
     return false
   }
-  if (options.signal?.aborted) return false
-  if (!ok && !allowDialog) {
-    notifications.error(
-      `Failed to copy ${label}`,
-      context.isSecureContext === false
-        ? 'Open OpenCuria over HTTPS to enable automatic desktop copying in Safari.'
-        : 'Allow clipboard access for OpenCuria in your browser and try again.',
-    )
-  }
-  if (ok && options.success !== 'silent') notifications.info(`Copied ${label}`)
+  if (aborted(run)) return false
+  reportCopy(ok, run, options.success)
   return ok
 }
