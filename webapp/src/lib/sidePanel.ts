@@ -1,4 +1,5 @@
 import { STORED, readStored, writeStored } from '@/lib/browserStorage'
+import { isRecord } from '@opencuria/chat-core/records'
 
 export const DEFAULT_PANEL_WIDTH = 400
 export const MIN_PANEL_WIDTH = 320
@@ -65,9 +66,12 @@ export function loadPanelState(): SidePanelState {
   try {
     const raw = readStored(STORED.sidePanelState)
     if (raw == null) return fallback
-    const parsed = JSON.parse(raw) as Partial<SidePanelState>
-    const activeTab = isPanelTab(parsed.activeTab) ? parsed.activeTab : DEFAULT_PANEL_TAB
-    return { isOpen: parsed.isOpen === true, activeTab }
+    const parsed: unknown = JSON.parse(raw)
+    const { activeTab, isOpen }: Record<string, unknown> = isRecord(parsed) ? parsed : {}
+    return {
+      isOpen: isOpen === true,
+      activeTab: isPanelTab(activeTab) ? activeTab : DEFAULT_PANEL_TAB,
+    }
   } catch {
     return fallback
   }

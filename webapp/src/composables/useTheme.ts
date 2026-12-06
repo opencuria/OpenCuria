@@ -6,6 +6,12 @@ export type ThemeMode = 'light' | 'dark' | 'auto'
 
 const mode = ref<ThemeMode>('auto')
 
+const THEME_MODES: readonly ThemeMode[] = ['light', 'dark', 'auto']
+
+function isThemeMode(value: string | null): value is ThemeMode {
+  return THEME_MODES.some((theme) => theme === value)
+}
+
 /**
  * Composable for managing the application theme.
  *
@@ -22,10 +28,8 @@ export function useTheme(): {
   const isDark = ref(false)
 
   // Load the stored choice on first call
-  const stored = readStored(STORED.theme) as ThemeMode | null
-  if (stored && ['light', 'dark', 'auto'].includes(stored)) {
-    mode.value = stored
-  }
+  const stored = readStored(STORED.theme)
+  if (isThemeMode(stored)) mode.value = stored
 
   watchEffect(() => {
     let resolved: 'light' | 'dark'

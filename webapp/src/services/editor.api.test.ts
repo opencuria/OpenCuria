@@ -5,7 +5,13 @@ import { readEditorFile, saveEditorFile } from './editor.api'
 
 vi.mock('./api', () => ({ get: vi.fn(), put: vi.fn() }))
 
-beforeEach(() => vi.clearAllMocks())
+const file = { path: '/workspace/a.txt', content: 'text', revision: 'sha256-1' }
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  vi.mocked(get).mockResolvedValue(file)
+  vi.mocked(put).mockResolvedValue(file)
+})
 
 /** The request URL and options of the first call of a mocked transport method. */
 function sent(method: typeof get | typeof put) {
@@ -30,5 +36,20 @@ describe('editor API', () => {
       url: '/workspaces/ws/files/content/',
       body: { path: '/workspace/a.txt', content: 'Ä\r\nnext', expected_revision: 'sha256-before' },
     })
+  })
+
+  it('returns only the payload fields the runner protocol defines', async () => {
+    vi.mocked(get).mockResolvedValueOnce({ ...file, exists: false, extra: 1 })
+    await expect(readEditorFile('ws', file.path)).resolves.toEqual({ ...file, exists: false })
+    await expect(saveEditorFile('ws', file.path, 'text', 'sha256-0')).resolves.toEqual(file)
+  })
+
+  it.each([
+    ['no object', null],
+    ['a missing revision', { path: file.path, content: 'text' }],
+    ['a non-boolean exists flag', { ...file, exists: 'yes' }],
+  ])('rejects a response with %s', async (_case, body) => {
+    vi.mocked(get).mockResolvedValueOnce(body)
+    await expect(readEditorFile('ws', file.path)).rejects.toThrow('Unexpected editor file response')
   })
 })

@@ -25,10 +25,7 @@ import { clearWorkspaceDrafts } from '@/lib/workspaceDraft'
 import { clearQuestionInputCaches } from '@/lib/questionInputCache'
 import { notifyProviderCatalogContextChanged } from '@/services/providerCatalog'
 import { useEditorStore } from '@/stores/editor'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
+import { isRecord } from '@opencuria/chat-core/records'
 
 function isStoredUser(value: unknown): value is User {
   return (
