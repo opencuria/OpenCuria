@@ -44,9 +44,9 @@ export function ChangesGroupRow({
   busy: boolean;
   onToggle: () => void;
   /** Bulk actions; undefined hides them. */
-  onUnstageAll?: () => void;
-  onDiscardAll?: () => void;
-  onStageAll?: () => void;
+  onUnstageAll?: (() => void) | undefined;
+  onDiscardAll?: (() => void) | undefined;
+  onStageAll?: (() => void) | undefined;
 }): React.JSX.Element {
   const { theme } = useTheme();
   return (
@@ -170,6 +170,68 @@ export function GraphHeader({
   );
 }
 
+/** Commits to push (up) or pull (down); nothing when there are none. */
+function CommitCounter({
+  count,
+  direction,
+}: {
+  count: number;
+  direction: "push" | "pull";
+}): React.JSX.Element | null {
+  const { theme } = useTheme();
+  if (count <= 0) return null;
+  const Arrow = direction === "push" ? ArrowUp : ArrowDown;
+  return (
+    <View
+      style={styles.counter}
+      accessible
+      accessibilityLabel={`${String(count)} ${count === 1 ? "commit" : "commits"} to ${direction}`}
+      testID={direction === "push" ? "git-ahead" : "git-behind"}
+    >
+      <Text style={[styles.counterText, { color: theme.mutedText }]}>
+        {count}
+      </Text>
+      <Arrow size={13} color={theme.mutedText} />
+    </View>
+  );
+}
+
+/** The selected repository with its branch, and the repository menu. */
+function RepositoryPicker({
+  state,
+  repo,
+  onSelectRepo,
+}: {
+  state: GitSnapshot;
+  repo: GitRepo | null;
+  onSelectRepo: (id: string) => void;
+}): React.JSX.Element {
+  const branch = repo?.currentBranch;
+  const name = repo?.name ?? "";
+  return (
+    <PickerPill
+      value={name}
+      detail={branch ?? repo?.headHash?.slice(0, 7)}
+      accessibilityLabel={`Repository ${name}, ${
+        branch ? `branch ${branch}` : "detached HEAD"
+      }`}
+      menu={{
+        title: "Repository",
+        actions: state.repos.map((item) => ({
+          id: item.id,
+          title: item.currentBranch
+            ? `${item.name} (${item.currentBranch})`
+            : item.name,
+          selected: item.id === state.selectedRepoId,
+        })),
+        onSelect: onSelectRepo,
+      }}
+      style={styles.repoPicker}
+      testID="git-repo-select"
+    />
+  );
+}
+
 /** Repository picker with branch, ahead/behind counters and fetch. */
 export function RepositoryRow({
   state,
@@ -192,55 +254,9 @@ export function RepositoryRow({
   return (
     <View style={styles.repoRow}>
       <GitBranch size={16} color={theme.mutedText} />
-      <PickerPill
-        value={repo?.name ?? ""}
-        detail={
-          repo?.currentBranch ??
-          (repo?.headHash ? repo.headHash.slice(0, 7) : undefined)
-        }
-        accessibilityLabel={`Repository ${repo?.name ?? ""}, ${
-          repo?.currentBranch ? `branch ${repo.currentBranch}` : "detached HEAD"
-        }`}
-        menu={{
-          title: "Repository",
-          actions: state.repos.map((item) => ({
-            id: item.id,
-            title: item.currentBranch
-              ? `${item.name} (${item.currentBranch})`
-              : item.name,
-            selected: item.id === state.selectedRepoId,
-          })),
-          onSelect: onSelectRepo,
-        }}
-        style={styles.repoPicker}
-        testID="git-repo-select"
-      />
-      {ahead > 0 ? (
-        <View
-          style={styles.counter}
-          accessible
-          accessibilityLabel={`${String(ahead)} ${ahead === 1 ? "commit" : "commits"} to push`}
-          testID="git-ahead"
-        >
-          <Text style={[styles.counterText, { color: theme.mutedText }]}>
-            {ahead}
-          </Text>
-          <ArrowUp size={13} color={theme.mutedText} />
-        </View>
-      ) : null}
-      {behind > 0 ? (
-        <View
-          style={styles.counter}
-          accessible
-          accessibilityLabel={`${String(behind)} ${behind === 1 ? "commit" : "commits"} to pull`}
-          testID="git-behind"
-        >
-          <Text style={[styles.counterText, { color: theme.mutedText }]}>
-            {behind}
-          </Text>
-          <ArrowDown size={13} color={theme.mutedText} />
-        </View>
-      ) : null}
+      <RepositoryPicker state={state} repo={repo} onSelectRepo={onSelectRepo} />
+      <CommitCounter count={ahead} direction="push" />
+      <CommitCounter count={behind} direction="pull" />
       <View style={styles.flex} />
       {loading ? (
         <View
