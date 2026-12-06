@@ -167,7 +167,7 @@ describe('harness store realtime reliability', () => {
     store.setActiveSession('session-2')
     finish({ id: 'p1', output: 'stale details' } as Awaited<ReturnType<typeof getHarnessPart>>)
     await request
-    expect(store.messagesBySession['session-1']?.[0]?.parts[0]?.output).toBe('')
+    expect(store.messagesBySession['session-1'][0]?.parts[0]?.output).toBe('')
   })
 
   it('routes a fresh turn by message_id instead of the previous answer', () => {
@@ -201,10 +201,10 @@ describe('harness store realtime reliability', () => {
     )
 
     expect(
-      store.messagesBySession['session-1']?.find((m) => m.id === 'assistant-old')?.content,
+      store.messagesBySession['session-1'].find((m) => m.id === 'assistant-old')?.content,
     ).toBe('old answer')
     expect(
-      store.messagesBySession['session-1']?.find((m) => m.id === 'assistant-new')?.content,
+      store.messagesBySession['session-1'].find((m) => m.id === 'assistant-new')?.content,
     ).toBe('new')
   })
 
@@ -231,10 +231,10 @@ describe('harness store realtime reliability', () => {
     )
 
     expect(
-      store.messagesBySession['session-1']?.find((m) => m.id === 'assistant-old')?.content,
+      store.messagesBySession['session-1'].find((m) => m.id === 'assistant-old')?.content,
     ).toBe('old')
     expect(
-      store.messagesBySession['session-1']?.find((m) => m.id === 'assistant-new')?.content,
+      store.messagesBySession['session-1'].find((m) => m.id === 'assistant-new')?.content,
     ).toBe('')
   })
 
@@ -286,7 +286,7 @@ describe('harness store realtime reliability', () => {
 
     await store.fetchParts('session-1', false)
 
-    const assistant = store.messagesBySession['session-1']?.find((m) => m.id === 'assistant-1')
+    const assistant = store.messagesBySession['session-1'].find((m) => m.id === 'assistant-1')
     expect(assistant?.content).toBe('Hello world streamed')
   })
 })

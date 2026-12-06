@@ -101,7 +101,7 @@ describe('harness store optimistic prompts', () => {
 
     await expect(store.sendMessage('session-1', 'next step')).resolves.toBe(false)
 
-    expect(store.messagesBySession['session-1']?.map((message) => message.id)).toEqual(['u1'])
+    expect(store.messagesBySession['session-1'].map((message) => message.id)).toEqual(['u1'])
     expect(notifyError).toHaveBeenCalledWith('Prompt failed', 'Session is busy')
     expect(partsMock).not.toHaveBeenCalled()
   })

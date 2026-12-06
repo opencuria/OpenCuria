@@ -211,7 +211,7 @@ describe('harness store read tracking', () => {
 
     store.handleSessionStatus('session-1', 'idle')
 
-    const completed = store.messagesBySession['session-1']?.[0]?.completed_at
+    const completed = store.messagesBySession['session-1'][0]?.completed_at
     expect(completed).toBeTruthy()
     expect(Date.parse(completed ?? '')).toBeGreaterThan(Date.parse('2026-03-29T10:00:00.000Z'))
   })

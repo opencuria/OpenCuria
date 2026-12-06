@@ -7,6 +7,11 @@ vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { render: () => n
 vi.mock('@/views/ChatHomeView.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/services/socket', () => ({ connect: vi.fn(), fenceWorkspaceTransitions: vi.fn() }))
 
+function requestUrl(input: RequestInfo | URL): string {
+  if (typeof input === 'string') return input
+  return input instanceof URL ? input.href : input.url
+}
+
 afterEach(async () => {
   await flushPromises()
   vi.unstubAllGlobals()
@@ -25,7 +30,7 @@ it('restores an existing login through the configured backend after a reload', a
     resolveConfig = resolve
   })
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-    const url = String(input)
+    const url = requestUrl(input)
     if (url === '/config.json') return configResponse
     if (url === 'https://configured-backend.example/api/v1/auth/me/') {
       return new Response(
@@ -45,7 +50,7 @@ it('restores an existing login through the configured backend after a reload', a
   await import('./main')
   await flushPromises()
   try {
-    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(['/config.json'])
+    expect(fetchMock.mock.calls.map(([url]) => requestUrl(url))).toEqual(['/config.json'])
   } finally {
     resolveConfig(
       new Response(
@@ -56,7 +61,7 @@ it('restores an existing login through the configured backend after a reload', a
     )
   }
   await vi.waitFor(() => {
-    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+    expect(fetchMock.mock.calls.map(([url]) => requestUrl(url))).toEqual([
       '/config.json',
       'https://configured-backend.example/api/v1/auth/me/',
     ])

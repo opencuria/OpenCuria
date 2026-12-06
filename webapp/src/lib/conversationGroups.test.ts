@@ -237,11 +237,12 @@ describe('groupConversationsByWorkspace', () => {
     const conversations = workspaces.map(({ id }) =>
       conversation({ workspace_id: id, session_id: `${id}-chat` }),
     )
+    const sessionIds = (rows: { session_id: string }[]) => rows.map((row) => row.session_id)
     const groupedIds = (activeWorkspaceId: string | null = null) =>
       groupConversationsByWorkspace(workspaces, conversations, activeWorkspaceId).map((group) => [
         group.workspaceId,
         group.online,
-        group.conversations.map((row) => row.session_id),
+        sessionIds(group.conversations),
       ])
 
     expect(groupedIds()).toEqual([['running', true, ['running-chat']]])

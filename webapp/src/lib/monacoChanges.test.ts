@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { buildMonacoChangePatch, monacoChangeRange, type MonacoChangeRange } from './monacoChanges'
+import { present } from '@/components/queries.fixtures'
 
 function applyPatch(original: string, modified: string, range: MonacoChangeRange) {
   const directory = mkdtempSync(join(tmpdir(), 'opencuria-editor-patch-'))
@@ -18,8 +19,7 @@ function applyPatch(original: string, modified: string, range: MonacoChangeRange
     git('init', '--quiet')
     writeFileSync(join(directory, 'file.txt'), original)
     git('add', 'file.txt')
-    const patch = buildMonacoChangePatch(original, modified, range)
-    expect(patch).not.toBeNull()
+    const patch = present(buildMonacoChangePatch(original, modified, range))
     const fullPatch = `--- a/file.txt\n+++ b/file.txt\n${patch}`
     execFileSync('git', ['apply', '--cached', '--unidiff-zero', '-'], {
       cwd: directory,
@@ -28,7 +28,7 @@ function applyPatch(original: string, modified: string, range: MonacoChangeRange
     })
     const staged = git('show', ':file.txt')
     writeFileSync(join(directory, 'file.txt'), modified)
-    const reversePatch = `--- a/file.txt\n+++ b/file.txt\n${buildMonacoChangePatch(original, modified, range, 'discard')}`
+    const reversePatch = `--- a/file.txt\n+++ b/file.txt\n${present(buildMonacoChangePatch(original, modified, range, 'discard'))}`
     execFileSync('git', ['apply', '--reverse', '--unidiff-zero', '-'], {
       cwd: directory,
       input: reversePatch,

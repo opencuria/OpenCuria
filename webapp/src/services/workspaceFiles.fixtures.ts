@@ -22,7 +22,7 @@ export function makeFileLink(
   path: string,
   overrides: Partial<WorkspaceFileLink> = {},
 ): WorkspaceFileLink {
-  const name = path.split('/').pop() || path
+  const name = path.slice(path.lastIndexOf('/') + 1) || path
   const [kind, mimeType] = KINDS[name.split('.').pop()?.toLowerCase() ?? ''] ?? [
     'binary',
     'application/octet-stream',

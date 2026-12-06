@@ -7,9 +7,7 @@ function createFrame() {
   const frame = document.createElement('iframe')
   document.body.appendChild(frame)
   const doc = present(frame.contentDocument)
-  doc.open()
-  doc.write('<!doctype html><html><body><canvas tabindex="0"></canvas></body></html>')
-  doc.close()
+  doc.body.innerHTML = '<canvas tabindex="0"></canvas>'
   const canvas = present(doc.querySelector('canvas'))
   canvas.focus()
   return {

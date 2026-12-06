@@ -81,7 +81,7 @@ describe('auth question input cache lifecycle', () => {
 
     await auth.fetchMe()
 
-    expect(auth.user?.id).toBe(nextUser.id)
+    expect(auth.user.id).toBe(nextUser.id)
     expect(loadQuestionInputCache(ownDraft, 1)).toBeNull()
     expect(loadQuestionInputCache(otherUserDraft, 1)).toBeNull()
   })

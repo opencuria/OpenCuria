@@ -58,7 +58,7 @@ describe('harness store notice dismiss', () => {
     await store.dismissNotice('msg-1')
 
     expect(store.dismissedNoticeIds['msg-1']).toBe(true)
-    expect(store.messagesBySession['session-1']?.[0]?.notice_dismissed_at).toBeTruthy()
+    expect(store.messagesBySession['session-1'][0]?.notice_dismissed_at).toBeTruthy()
     expect(dismissMock).toHaveBeenCalledWith('session-1', 'msg-1')
   })
 
@@ -82,6 +82,6 @@ describe('harness store notice dismiss', () => {
     await store.dismissNotice('msg-1')
 
     expect(store.dismissedNoticeIds['msg-1']).toBeUndefined()
-    expect(store.messagesBySession['session-1']?.[0]?.notice_dismissed_at).toBeNull()
+    expect(store.messagesBySession['session-1'][0]?.notice_dismissed_at).toBeNull()
   })
 })

@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useClipboardStore } from './clipboard'
 
 const originalClipboard = navigator.clipboard
-const originalExecCommand = document.execCommand
+const ownExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand')
 
 function requestLoadFailed(store: ReturnType<typeof useClipboardStore>): boolean | undefined {
   return (store.request as { loadFailed?: boolean } | null)?.loadFailed
@@ -40,11 +40,8 @@ describe('clipboard store', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     stubClipboard(originalClipboard)
-    Object.defineProperty(document, 'execCommand', {
-      configurable: true,
-      writable: true,
-      value: originalExecCommand,
-    })
+    if (ownExecCommand) Object.defineProperty(document, 'execCommand', ownExecCommand)
+    else Reflect.deleteProperty(document, 'execCommand')
   })
 
   it('publishes an async request as loading, then retains its loaded text', async () => {
@@ -137,11 +134,11 @@ describe('clipboard store', () => {
   })
 
   it('ignores duplicate Copy now attempts while one OS write is pending', async () => {
-    const write = deferred<void>()
+    const write = deferred<undefined>()
     const writeText = vi.fn(() => write.promise)
     stubClipboard({ writeText })
     const store = useClipboardStore()
-    store.requestCopy(Promise.resolve('copy this'), 'artifact')
+    void store.requestCopy(Promise.resolve('copy this'), 'artifact')
     await vi.waitFor(() => {
       expect(store.request?.loading).toBe(false)
     })
@@ -151,7 +148,7 @@ describe('clipboard store', () => {
     expect(store.busy).toBe(true)
     expect(writeText).toHaveBeenCalledOnce()
 
-    write.resolve()
+    write.resolve(undefined)
     await Promise.all([firstAttempt, secondAttempt])
     expect(store.request).toBeNull()
     expect(store.busy).toBe(false)

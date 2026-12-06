@@ -64,7 +64,7 @@ describe('processes store', () => {
         }),
     )
     const fetch = store.fetchProcesses('workspace-1', { live: true })
-    store.handleStatusChanged({
+    void store.handleStatusChanged({
       workspace_id: 'workspace-1',
       process_id: original.id,
       status: 'exited',

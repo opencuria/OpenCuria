@@ -19,7 +19,7 @@ function makeStash(selector: string, hash: string, baseHash: string | null): Git
     selector,
     hash,
     baseHash,
-    message: `WIP on main: base ${baseHash}`,
+    message: `WIP on main: base ${baseHash ?? 'none'}`,
     author: 'Test Author',
     authorEmail: 'test@local',
     timestamp: '2026-09-26T11:00:00Z',

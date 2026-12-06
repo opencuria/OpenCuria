@@ -15,21 +15,18 @@ const states: [WorkspaceStatus, string[]][] = [
   ['delete_failed', ['remove']],
 ]
 let index = 0
-const cases = states.flatMap(([status, onlineActions]) =>
-  [true, false].flatMap((runner_online) =>
+const cases = states.flatMap(([status, onlineActions]) => {
+  const removeOnly = onlineActions.filter((action) => action === 'remove')
+  return [true, false].flatMap((runner_online) =>
     [false, true].map((intervention_required) => ({
       id: `F${String(++index).padStart(3, '0')}`,
       status,
       runner_online,
       intervention_required,
-      enabled: intervention_required
-        ? []
-        : runner_online
-          ? onlineActions
-          : onlineActions.filter((action) => action === 'remove'),
+      enabled: intervention_required ? [] : runner_online ? onlineActions : removeOnly,
     })),
-  ),
-)
+  )
+})
 
 beforeEach(() => setActivePinia(createPinia()))
 

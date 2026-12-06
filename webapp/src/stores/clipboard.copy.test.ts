@@ -16,8 +16,14 @@ vi.mock('vue-sonner', () => ({
 }))
 
 const originalClipboard = navigator.clipboard
-const originalClipboardItem = globalThis.ClipboardItem
-const originalExecCommand = document.execCommand
+// jsdom may lack ClipboardItem although the DOM types declare it.
+const originalClipboardItem: unknown = Reflect.get(globalThis, 'ClipboardItem')
+const ownExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand')
+
+function restoreExecCommand(): void {
+  if (ownExecCommand) Object.defineProperty(document, 'execCommand', ownExecCommand)
+  else Reflect.deleteProperty(document, 'execCommand')
+}
 
 type ClipboardItemValues = Record<string, unknown>
 
@@ -86,13 +92,9 @@ describe('clipboard operations', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
-    Object.defineProperty(document, 'execCommand', {
-      configurable: true,
-      writable: true,
-      value: originalExecCommand,
-    })
+    restoreExecCommand()
     stubClipboard(originalClipboard)
-    if (originalClipboardItem) vi.stubGlobal('ClipboardItem', originalClipboardItem)
+    if (originalClipboardItem !== undefined) vi.stubGlobal('ClipboardItem', originalClipboardItem)
     document.body.innerHTML = ''
   })
 
@@ -255,10 +257,7 @@ describe('clipboard cancellation boundaries', () => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
     stubClipboard(originalClipboard)
-    Object.defineProperty(document, 'execCommand', {
-      configurable: true,
-      value: originalExecCommand,
-    })
+    restoreExecCommand()
   })
 
   it('rejects a deferred Blob after cancellation before payload delivery', async () => {
@@ -286,13 +285,13 @@ describe('clipboard cancellation boundaries', () => {
   })
 
   it('does not report success for a native write completed after cancellation', async () => {
-    const pending = deferred<void>()
+    const pending = deferred<undefined>()
     const controller = new AbortController()
     stubClipboard({ writeText: vi.fn(() => pending.promise) })
     const info = vi.spyOn(useNotificationStore(), 'info')
     const operation = copyToClipboard('old text', 'message', { signal: controller.signal })
     controller.abort()
-    pending.resolve()
+    pending.resolve(undefined)
     await expect(operation).resolves.toBe(false)
     expect(info).not.toHaveBeenCalled()
   })

@@ -142,7 +142,7 @@ describe('harness store fork/edit', () => {
     const edit = store.editMessage('session-1', 'msg-1', 'original prompt')
 
     expect(store.activeMessages).toEqual([])
-    expect(store.messagesBySession['session-1']?.map((message) => message.content)).toEqual([
+    expect(store.messagesBySession['session-1'].map((message) => message.content)).toEqual([
       'original prompt',
       'Keep this answer',
       'original prompt',
@@ -185,13 +185,13 @@ describe('harness store fork/edit', () => {
     })
     store.handleSessionStatus('session-1', 'idle', { message_id: 'discarded-answer' })
     expect(store.sessions[0]?.status).toBe('busy')
-    expect(store.messagesBySession['session-1']?.map((message) => message.id)).toEqual([
+    expect(store.messagesBySession['session-1'].map((message) => message.id)).toEqual([
       'earlier-user',
       'earlier-answer',
       'new-user',
       'new-answer',
     ])
-    expect(store.messagesBySession['session-1']?.slice(-1)[0]?.content).toBe('Fresh response')
+    expect(store.messagesBySession['session-1'].slice(-1)[0]?.content).toBe('Fresh response')
   })
 
   it('restores the full transcript when an edit is rejected', async () => {
@@ -228,7 +228,7 @@ describe('harness store fork/edit', () => {
       { text: ' continued' },
       { messageId: 'answer', partId: 'answer-text' },
     )
-    expect(store.messagesBySession['session-1']?.slice(-1)[0]?.content).toBe(
+    expect(store.messagesBySession['session-1'].slice(-1)[0]?.content).toBe(
       'Original response continued',
     )
   })

@@ -54,7 +54,7 @@ describe('toolAttachments', () => {
     ])
   })
 
-  it(`caps the result at ${TOOL_ATTACHMENT_MAX_COUNT} entries like the backend`, () => {
+  it(`caps the result at ${String(TOOL_ATTACHMENT_MAX_COUNT)} entries like the backend`, () => {
     expect(TOOL_ATTACHMENT_MAX_COUNT).toBe(2)
     const part = makePart({
       meta: {

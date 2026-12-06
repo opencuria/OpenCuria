@@ -77,60 +77,82 @@ interface RepoFixtureOptions {
   defaultRemote?: string | null
 }
 
+/** `value`, or `fallback` when it was not given (null is kept). */
+function orDefault<T>(value: T | undefined, fallback: T): T {
+  return value === undefined ? fallback : value
+}
+
+function defaultBranches(head: string | null): NonNullable<RawGitRepoSnapshot['branches']> {
+  return [
+    { name: 'main', tip_hash: head ?? 'f4a9c21', upstream: 'origin/main', ahead: 2, behind: 0 },
+    { name: 'feature/git-panel', tip_hash: 'g5h1k83', upstream: null, ahead: 0, behind: 0 },
+  ]
+}
+
+function defaultCommits(): RawGitCommit[] {
+  return [
+    // All-branch history (like vscode-git-graph): the backend delivers
+    // commits across every ref, so both branch tips are present.
+    makeRawCommit('f4a9c21', { message: 'Fix terminal resize flicker', parents: ['e8b7d3a'] }),
+    makeRawCommit('e8b7d3a', { message: 'Polish settings sheet spacing', parents: ['9c2f1e7'] }),
+    makeRawCommit('9c2f1e7', {
+      message: "Merge branch 'feature/login-form'",
+      parents: ['3d8e5b2', 'b7c4a19'],
+    }),
+    makeRawCommit('g5h1k83', { message: 'Add git panel layout', parents: ['9c2f1e7'] }),
+  ]
+}
+
+function defaultChanges(): RawGitChange[] {
+  return [
+    makeRawChange('webapp/src/stores/git.ts', {
+      status: 'A',
+      staged: true,
+      staged_kind: 'A',
+      unstaged: null,
+    }),
+    makeRawChange('webapp/src/lib/gitGraph.ts', {
+      status: 'M',
+      staged: false,
+      staged_kind: null,
+      unstaged: 'M',
+    }),
+  ]
+}
+
+function mergeState(
+  state: Partial<RawGitRepoSnapshot['merge_state']> | undefined,
+): NonNullable<RawGitRepoSnapshot['merge_state']> {
+  return {
+    merging: state?.merging === true,
+    rebasing: state?.rebasing === true,
+    cherry_picking: state?.cherry_picking === true,
+  }
+}
+
 export function makeRepoSnapshot(options: RepoFixtureOptions = {}): RawGitRepoSnapshot {
   const path = options.path ?? '/workspace/repo-app'
-  const head = options.headHash === undefined ? 'f4a9c21' : options.headHash
+  const head = orDefault(options.headHash, 'f4a9c21')
   return {
-    id: options.id ?? path,
-    name: options.name ?? path.split('/').pop() ?? 'repo-app',
+    id: orDefault(options.id, path),
+    name: orDefault(options.name, path.split('/').pop() ?? 'repo-app'),
     path,
-    current_branch: options.currentBranch === undefined ? 'main' : options.currentBranch,
+    current_branch: orDefault(options.currentBranch, 'main'),
     head_hash: head,
-    branches: options.branches ?? [
-      { name: 'main', tip_hash: head ?? 'f4a9c21', upstream: 'origin/main', ahead: 2, behind: 0 },
-      { name: 'feature/git-panel', tip_hash: 'g5h1k83', upstream: null, ahead: 0, behind: 0 },
-    ],
+    branches: options.branches ?? defaultBranches(head),
     remote_refs: [{ name: 'origin/main', tip_hash: '9c2f1e7' }],
-    remotes: options.remotes ?? ['origin'],
-    default_remote:
-      options.defaultRemote === undefined ? 'refs/remotes/origin/HEAD' : options.defaultRemote,
+    remotes: orDefault(options.remotes, ['origin']),
+    default_remote: orDefault(options.defaultRemote, 'refs/remotes/origin/HEAD'),
     upstream: 'origin/main',
     ahead: 2,
     behind: 0,
-    merge_state: {
-      merging: options.mergeState?.merging === true,
-      rebasing: options.mergeState?.rebasing === true,
-      cherry_picking: options.mergeState?.cherry_picking === true,
-    },
-    commits: options.commits ?? [
-      // All-branch history (like vscode-git-graph): the backend delivers
-      // commits across every ref, so both branch tips are present.
-      makeRawCommit('f4a9c21', { message: 'Fix terminal resize flicker', parents: ['e8b7d3a'] }),
-      makeRawCommit('e8b7d3a', { message: 'Polish settings sheet spacing', parents: ['9c2f1e7'] }),
-      makeRawCommit('9c2f1e7', {
-        message: "Merge branch 'feature/login-form'",
-        parents: ['3d8e5b2', 'b7c4a19'],
-      }),
-      makeRawCommit('g5h1k83', { message: 'Add git panel layout', parents: ['9c2f1e7'] }),
-    ],
-    has_more: options.hasMore ?? false,
+    merge_state: mergeState(options.mergeState),
+    commits: orDefault(options.commits, defaultCommits()),
+    has_more: orDefault(options.hasMore, false),
     history_skip: 0,
     history_limit: 50,
     stashes: options.stashes ?? [],
-    changes: options.changes ?? [
-      makeRawChange('webapp/src/stores/git.ts', {
-        status: 'A',
-        staged: true,
-        staged_kind: 'A',
-        unstaged: null,
-      }),
-      makeRawChange('webapp/src/lib/gitGraph.ts', {
-        status: 'M',
-        staged: false,
-        staged_kind: null,
-        unstaged: 'M',
-      }),
-    ],
+    changes: orDefault(options.changes, defaultChanges()),
   }
 }
 
