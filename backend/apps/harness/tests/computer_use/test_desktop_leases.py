@@ -162,9 +162,9 @@ async def test_managed_spawn_reserved_and_bound(activation, monkeypatch):
     )
 
     @asynccontextmanager
-    async def transport(accessor, command, **kwargs):
-        assert kwargs["owner"] == lease.owner
-        assert kwargs["env"]["DISPLAY"] == ":1"
+    async def transport(accessor, launch, **kwargs):
+        assert launch.owner == lease.owner
+        assert launch.env["DISPLAY"] == ":1"
         actions = [a for a, _ in accessor.calls]
         assert actions[:2] == ["binding", "reserve"]
         assert ("hold" in actions) == (activation == "server_start")

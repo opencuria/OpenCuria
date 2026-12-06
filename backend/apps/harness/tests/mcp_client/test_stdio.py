@@ -12,10 +12,16 @@ import json
 
 import anyio
 import mcp.types as types
+import pytest
+import structlog
 from mcp.client.session import ClientSession
 from mcp.shared.message import SessionMessage
 
-from apps.harness.access.base import WorkspaceByteStream
+from apps.harness.access.base import (
+    RunnerAccessorError,
+    StreamClosedError,
+    WorkspaceByteStream,
+)
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.mcp_client.stdio import (
     MAX_STDIO_LINE_BYTES,
@@ -27,8 +33,8 @@ class FakeByteStream:
     """In-memory WorkspaceByteStream double (client <-> fake server)."""
 
     def __init__(self) -> None:
-        self.to_client: asyncio.Queue = asyncio.Queue()
-        self.to_server: asyncio.Queue = asyncio.Queue()
+        self.to_client: asyncio.Queue[bytes] = asyncio.Queue()
+        self.to_server: asyncio.Queue[bytes] = asyncio.Queue()
         self.eof_sent = False
         self.closed = False
 
@@ -53,7 +59,7 @@ class FakeAccessor:
 
     def __init__(self, stream: FakeByteStream) -> None:
         self.stream = stream
-        self.opened: list[tuple] = []
+        self.opened: list[tuple[list[str], str, dict[str, str], float | None]] = []
 
     async def open_process(self, launch: ProcessStreamLaunch):
         self.opened.append(
@@ -71,7 +77,16 @@ def _result(mid, payload):
     return {"jsonrpc": "2.0", "id": mid, "result": payload}
 
 
-async def _fake_mcp_server(stream: FakeByteStream, tools: list[dict] | None = None):
+def _response_id(message: SessionMessage) -> types.RequestId:
+    """Return the id of a delivered JSON-RPC response."""
+    root = message.message.root
+    assert isinstance(root, types.JSONRPCResponse)
+    return root.id
+
+
+async def _fake_mcp_server(
+    stream: FakeByteStream, tools: list[dict[str, object]] | None = None
+):
     """Minimal JSON-RPC MCP server answering initialize/list/call."""
     tools = (
         tools
@@ -97,7 +112,7 @@ async def _fake_mcp_server(stream: FakeByteStream, tools: list[dict] | None = No
                 continue
             try:
                 req = json.loads(line)
-            except Exception:
+            except ValueError:
                 continue
             mid = req.get("id")
             method = req.get("method")
@@ -134,7 +149,8 @@ async def test_stdio_protocol_initialize_list_call():
         task_group.start_soon(_fake_mcp_server, stream)
         async with (
             workspace_stdio_client(
-                accessor, ["fake-mcp", "--flag"], cwd="/workspace", env={"A": "b"}
+                accessor,
+                ProcessStreamLaunch(["fake-mcp", "--flag"], "/workspace", {"A": "b"}),
             ) as (read, write),
             ClientSession(read, write) as session,
         ):
@@ -143,7 +159,9 @@ async def test_stdio_protocol_initialize_list_call():
             listed = await session.list_tools()
             assert [t.name for t in listed.tools] == ["echo"]
             result = await session.call_tool("echo", {"text": "hi"})
-            assert result.content[0].text == "echo:hi"
+            block = result.content[0]
+            assert isinstance(block, types.TextContent)
+            assert block.text == "echo:hi"
         task_group.cancel_scope.cancel()
     assert accessor.opened == [(["fake-mcp", "--flag"], "/workspace", {"A": "b"}, None)]
     assert stream.eof_sent is True
@@ -189,10 +207,13 @@ async def test_stdio_fragmented_lines_reassembled():
     async with anyio.create_task_group() as task_group:
         task_group.start_soon(_feed)
         task_group.start_soon(_answer_calls)
-        async with workspace_stdio_client(accessor, ["frag"]) as (read, _write):
+        async with workspace_stdio_client(accessor, ProcessStreamLaunch(["frag"])) as (
+            read,
+            _write,
+        ):
             message = await read.receive()
             assert isinstance(message, SessionMessage)
-            assert message.message.root.id == 1
+            assert _response_id(message) == 1
         task_group.cancel_scope.cancel()
 
 
@@ -220,12 +241,15 @@ async def test_stdio_invalid_json_delivered_as_exception():
 
     async with anyio.create_task_group() as task_group:
         task_group.start_soon(_feed)
-        async with workspace_stdio_client(accessor, ["bad"]) as (read, _write):
+        async with workspace_stdio_client(accessor, ProcessStreamLaunch(["bad"])) as (
+            read,
+            _write,
+        ):
             first = await read.receive()
             assert isinstance(first, Exception)
             second = await read.receive()
             assert isinstance(second, SessionMessage)
-            assert second.message.root.id == "req-7"
+            assert _response_id(second) == "req-7"
         task_group.cancel_scope.cancel()
 
 
@@ -244,7 +268,10 @@ async def test_stdio_framing_failure_closes_without_drain():
 
     async with anyio.create_task_group() as task_group:
         task_group.start_soon(_feed)
-        async with workspace_stdio_client(accessor, ["big"]) as (read, _write):
+        async with workspace_stdio_client(accessor, ProcessStreamLaunch(["big"])) as (
+            read,
+            _write,
+        ):
             with anyio.fail_after(10):
                 message = await read.receive()
                 assert isinstance(message, Exception)
@@ -260,7 +287,10 @@ async def test_stdio_cancellation_closes_stream():
     release = anyio.Event()
 
     async def _run_client():
-        async with workspace_stdio_client(accessor, ["hang"]) as (_read, _write):
+        async with workspace_stdio_client(accessor, ProcessStreamLaunch(["hang"])) as (
+            _read,
+            _write,
+        ):
             entered.set()
             await release.wait()
 
@@ -281,11 +311,14 @@ async def test_stdio_writer_splits_large_json_rpc_frames():
     stream = BoundedStream()
     accessor = FakeAccessor(stream)
     large_text = "x" * (WorkspaceByteStream.MAX_CHUNK_SIZE * 2)
-    async with workspace_stdio_client(accessor, ["cap"]) as (_read, write):
+    async with workspace_stdio_client(accessor, ProcessStreamLaunch(["cap"])) as (
+        _read,
+        write,
+    ):
         request = types.JSONRPCRequest(
             jsonrpc="2.0", id=1, method="ping", params={"text": large_text}
         )
-        await write.send(SessionMessage(request))
+        await write.send(SessionMessage(types.JSONRPCMessage(request)))
         chunks = []
         while True:
             chunk = await asyncio.wait_for(stream.to_server.get(), 2)
@@ -294,3 +327,65 @@ async def test_stdio_writer_splits_large_json_rpc_frames():
                 break
         assert len(chunks) >= 3
         assert json.loads(b"".join(chunks))["params"]["text"] == large_text
+
+
+class FailingByteStream(FakeByteStream):
+    """Stream whose next receive raises *error*."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__()
+        self.error = error
+
+    async def receive(self) -> bytes:
+        raise self.error
+
+
+@pytest.mark.parametrize(
+    "error",
+    [StreamClosedError("runner closed it"), RunnerAccessorError("runner offline")],
+)
+async def test_stdio_transport_failure_delivers_one_generic_error(error):
+    """A failed stream reaches the session as one secret-free transport error."""
+    stream = FailingByteStream(error)
+    with structlog.testing.capture_logs() as logs:
+        async with workspace_stdio_client(
+            FakeAccessor(stream), ProcessStreamLaunch(["srv"])
+        ) as (read, _write):
+            with anyio.fail_after(5):
+                message = await read.receive()
+                assert isinstance(message, ValueError)
+                assert "transport error" in str(message)
+                with pytest.raises(anyio.EndOfStream):
+                    await read.receive()
+    assert not [entry for entry in logs if entry["event"] == "mcp_stdio_pumps_failed"]
+    assert stream.closed is True
+
+
+async def test_stdio_pump_bug_ends_the_stream_and_is_logged():
+    """A programming error is not disguised as a transport error."""
+    stream = FailingByteStream(TypeError("bug"))
+    with structlog.testing.capture_logs() as logs:
+        async with workspace_stdio_client(
+            FakeAccessor(stream), ProcessStreamLaunch(["srv"])
+        ) as (read, _write):
+            with anyio.fail_after(5), pytest.raises(anyio.EndOfStream):
+                await read.receive()
+    failures = [entry for entry in logs if entry["event"] == "mcp_stdio_pumps_failed"]
+    assert len(failures) == 1
+    assert failures[0]["exc_info"] is True
+    assert stream.closed is True
+
+
+async def test_stdio_output_after_the_session_left_is_dropped_quietly():
+    """Output the session no longer reads ends the reader without an error."""
+    stream = FakeByteStream()
+    line = (json.dumps(_result(1, {})) + "\n").encode()
+    with structlog.testing.capture_logs() as logs:
+        async with workspace_stdio_client(
+            FakeAccessor(stream), ProcessStreamLaunch(["srv"])
+        ) as (read, _write):
+            await read.aclose()
+            await stream.to_client.put(line)
+            await asyncio.sleep(0.05)
+    assert not [entry for entry in logs if entry["event"] == "mcp_stdio_pumps_failed"]
+    assert stream.eof_sent is True

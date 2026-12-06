@@ -8,6 +8,8 @@ from typing import Any
 
 import httpx
 
+from apps.harness.access.process_launch import ProcessStreamLaunch
+
 from .builtin import open_builtin_server
 from .discovery import McpServerHealthError
 from .public_http import (
@@ -32,16 +34,18 @@ class McpTransports:
                 )
             ctx = workspace_stdio_client(
                 accessor,
-                list(self.command),
-                cwd=self.cwd,
-                env=dict(self.env),
-                server_desc=self.desc,
-                timeout=float(self.startup_timeout_seconds or 30.0),
-                **(
-                    {"owner": self.desktop_lease.owner}
-                    if self.desktop_lease is not None
-                    else {}
+                ProcessStreamLaunch(
+                    list(self.command),
+                    self.cwd,
+                    dict(self.env),
+                    timeout=float(self.startup_timeout_seconds or 30.0),
+                    owner=(
+                        self.desktop_lease.owner
+                        if self.desktop_lease is not None
+                        else None
+                    ),
                 ),
+                server_desc=self.desc,
             )
             read, write = await stack.enter_async_context(ctx)
             self._read, self._write = read, write

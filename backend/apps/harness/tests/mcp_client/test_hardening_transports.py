@@ -34,6 +34,8 @@ from apps.harness.mcp_client.workspace_http import (
 )
 from apps.harness.tests.mcp_client.hardening_support import server_connection
 
+_LAUNCH = ProcessStreamLaunch(["x"])
+
 # -- setup exception / cancellation close ------------------------------------
 
 
@@ -187,7 +189,7 @@ async def test_stdio_split_multibyte_reassembled():
     cut2 = body.index("✓".encode()) + 1  # inside ✓ (3 bytes)
     chunks = [body[:cut1], body[cut1:cut2], body[cut2:], b""]
     stream = _ProcStream(chunks)
-    async with workspace_stdio_client(_ProcAccessor(stream), ["x"]) as (read, _):
+    async with workspace_stdio_client(_ProcAccessor(stream), _LAUNCH) as (read, _):
         message = await read.receive()
         assert isinstance(message, SessionMessage)
         assert message.message.root.id == 3
@@ -197,7 +199,7 @@ async def test_stdio_oversize_closes_and_logs_no_payload(caplog):
     big = b"y" * (MAX_STDIO_LINE_BYTES + 8) + b"\n"
     stream = _ProcStream([big, b""])
     with caplog.at_level("WARNING"):
-        async with workspace_stdio_client(_ProcAccessor(stream), ["x"]) as (read, _):
+        async with workspace_stdio_client(_ProcAccessor(stream), _LAUNCH) as (read, _):
             message = await read.receive()
             assert isinstance(message, Exception)
     assert "yyy" not in caplog.text
@@ -207,7 +209,7 @@ async def test_stdio_oversize_closes_and_logs_no_payload(caplog):
 async def test_stdio_invalid_utf8_closes_and_logs_no_payload(caplog):
     stream = _ProcStream([b"\xff\xfe not utf8 \n", b""])
     with caplog.at_level("WARNING"):
-        async with workspace_stdio_client(_ProcAccessor(stream), ["x"]) as (read, _):
+        async with workspace_stdio_client(_ProcAccessor(stream), _LAUNCH) as (read, _):
             message = await read.receive()
             assert isinstance(message, Exception)
     assert "xff" not in caplog.text.replace("WARNING", "")
@@ -390,7 +392,7 @@ async def test_stdio_teardown_excerpt_sanitized():
     accessor = _DeadAccessor(stderr=b"Error: token=hunter2\n")
     # capture_logs restores the process-wide configuration afterwards.
     with structlog.testing.capture_logs() as logs:
-        async with workspace_stdio_client(accessor, ["srv"]):
+        async with workspace_stdio_client(accessor, ProcessStreamLaunch(["srv"])):
             pass
     records = [repr(entry) for entry in logs]
     assert any("mcp_stdio_stderr_excerpt" in line for line in records), records
