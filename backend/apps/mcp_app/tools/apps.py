@@ -9,7 +9,7 @@ from asgiref.sync import sync_to_async
 from apps.harness.access.base import RunnerAccessorError
 from apps.mcp_app.context import ToolContext
 from apps.mcp_app.errors import ToolError
-from apps.mcp_app.registry import ToolSpec, registrar
+from apps.mcp_app.registry import ToolContract, ToolSpec, registrar
 from apps.mcp_app.results import compact, paginate
 from apps.mcp_app.schema import OFFSET, limit, obj, string
 from apps.mobile_apps.runtime import app_runtime
@@ -29,55 +29,58 @@ def _platforms(sizes: dict[str, int]) -> list[str]:
 
 
 @tool(
-    "app_publish",
-    title="Publish app",
-    schema=obj(
-        {
-            "project_path": string(
-                "Expo project directory in this workspace (absolute or relative "
-                "to /workspace), e.g. '/workspace/todo-app'."
-            ),
-            "output_dir": string(
-                "Directory `npx expo export` wrote, relative to project_path "
-                "(default 'dist')."
-            ),
-            "notes": string(
-                "What is new in this version, shown to the user "
-                f"(max {MAX_NOTES_CHARS} characters).",
-                maxLength=MAX_NOTES_CHARS,
-            ),
-        },
-        ("project_path",),
-    ),
-    description=f"""
-        Send an Expo app you built in this workspace to the user's OpenCuria
-        mobile app. The user installs it under Apps and runs it inside OpenCuria
-        like in Expo Go, also offline. Publishing the same Expo slug again
-        offers the installed app an update. The user sees the Expo config's
-        name and icon.
-        Requirements: Expo SDK {_SDK}; start new projects with
-        `npx create-expo-app@latest <dir> --template blank-typescript@sdk-{_SDK}`
-        and add dependencies with `npx expo install`. Native modules: Expo
-        Go's, except expo-image, expo-sqlite, expo-notifications, expo-gl,
-        expo-print, expo-media-library, expo-contacts, expo-sms,
-        expo-mail-composer, expo-intent-launcher, expo-video-thumbnails, Skia
-        and react-native-view-shot; publishing warns about any other native
-        dependency. Custom native code and config plugins do not run.
-        Backends: the app reaches a server in this workspace as
-        `http://<process>.opencuria.local` (fetch, WebSocket, images), where
-        <process> is the lowercase name of a process_start(for_user=true)
-        process. OpenCuria starts the process and workspace on demand and
-        uses the port it listens on (`:<port>` picks one); such requests
-        need the phone online.
-        Feedback: the user can record themselves using the app while talking;
-        the chat then gets a timeline.md with timestamped speech, taps,
-        screenshots and the app's logs. Give interactive elements a testID so
-        it names what was tapped.
-        Build first, in project_path:
-        `npx expo export --platform android --platform ios`
-    """,
+    ToolContract(
+        "app_publish",
+        title="Publish app",
+        input_schema=obj(
+            {
+                "project_path": string(
+                    "Expo project directory in this workspace (absolute or relative "
+                    "to /workspace), e.g. '/workspace/todo-app'."
+                ),
+                "output_dir": string(
+                    "Directory `npx expo export` wrote, relative to project_path "
+                    "(default 'dist')."
+                ),
+                "notes": string(
+                    "What is new in this version, shown to the user "
+                    f"(max {MAX_NOTES_CHARS} characters).",
+                    maxLength=MAX_NOTES_CHARS,
+                ),
+            },
+            ("project_path",),
+        ),
+        description=f"""
+            Send an Expo app you built in this workspace to the user's OpenCuria
+            mobile app. The user installs it under Apps and runs it inside OpenCuria
+            like in Expo Go, also offline. Publishing the same Expo slug again
+            offers the installed app an update. The user sees the Expo config's
+            name and icon.
+            Requirements: Expo SDK {_SDK}; start new projects with
+            `npx create-expo-app@latest <dir> --template blank-typescript@sdk-{_SDK}`
+            and add dependencies with `npx expo install`. Native modules: Expo
+            Go's, except expo-image, expo-sqlite, expo-notifications, expo-gl,
+            expo-print, expo-media-library, expo-contacts, expo-sms,
+            expo-mail-composer, expo-intent-launcher, expo-video-thumbnails, Skia
+            and react-native-view-shot; publishing warns about any other native
+            dependency. Custom native code and config plugins do not run.
+            Backends: the app reaches a server in this workspace as
+            `http://<process>.opencuria.local` (fetch, WebSocket, images), where
+            <process> is the lowercase name of a process_start(for_user=true)
+            process. OpenCuria starts the process and workspace on demand and
+            uses the port it listens on (`:<port>` picks one); such requests
+            need the phone online.
+            Feedback: the user can record themselves using the app while talking;
+            the chat then gets a timeline.md with timestamped speech, taps,
+            screenshots and the app's logs. Give interactive elements a testID so
+            it names what was tapped.
+            Build first, in project_path:
+            `npx expo export --platform android --platform ios`
+        """,
+    )
 )
 async def app_publish(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """Publish app (the ``app_publish`` tool)."""
     try:
         result = await AppService().publish(
             PublishRequest(
@@ -122,17 +125,21 @@ async def app_publish(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
 
 
 @tool(
-    "app_list",
-    title="List apps",
-    read_only=True,
-    schema=obj({"limit": limit(20, 100), "offset": OFFSET}),
-    description="""
-        List the Expo apps published to the user, newest first, with their
-        latest version, Expo slug and the workspace and project path that
-        hold their source. Use it to find an app's project before updating it.
-    """,
+    ToolContract(
+        "app_list",
+        title="List apps",
+        read_only=True,
+        input_schema=obj({"limit": limit(20, 100), "offset": OFFSET}),
+        description="""
+            List the Expo apps published to the user, newest first, with their
+            latest version, Expo slug and the workspace and project path that
+            hold their source. Use it to find an app's project before updating it.
+        """,
+    )
 )
 async def app_list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """List apps (the ``app_list`` tool)."""
+
     def build() -> dict[str, Any]:
         listings = AppService().list_apps(
             organization_id=ctx.organization_id, owner_id=ctx.user.id

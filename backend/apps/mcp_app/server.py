@@ -26,7 +26,7 @@ from common.exceptions import (
 from .context import ToolContext
 from .errors import ToolError
 from .registry import ToolSpec
-from .results import dump, json_safe
+from .results import dump, json_safe_object
 from .tools import TOOLS
 
 log = structlog.get_logger(__name__)
@@ -59,7 +59,7 @@ def _error(message: str) -> CallToolResult:
 
 def _success(result: dict[str, Any]) -> CallToolResult:
     """Return the handler result as JSON text plus structured content."""
-    payload = json_safe(result)
+    payload = json_safe_object(result)
     return CallToolResult(
         content=[TextContent(type="text", text=dump(payload))],
         structuredContent=payload,
@@ -120,6 +120,32 @@ async def approval_reason(
     return await sync_to_async(spec.approval)(ctx, args)
 
 
+#: Failures a handler raises on purpose or on bad input; they become tool
+#: errors the model can act on.
+_EXPECTED = (
+    ToolError,
+    NotFoundError,
+    AuthenticationError,
+    ConflictError,
+    ServiceError,
+    ValueError,
+    KeyError,
+)
+
+
+def _failure(exc: Exception) -> str:
+    """Return the model-facing message of an expected failure."""
+    if isinstance(exc, ToolError):
+        return exc.message
+    if isinstance(exc, NotFoundError):
+        return f"{exc.message}. It may have been deleted or is not yours."
+    if isinstance(exc, AuthenticationError):
+        return f"Not allowed: {exc.message}"
+    if isinstance(exc, (ConflictError, ServiceError)):
+        return exc.message + _gap_hint(getattr(exc, "gaps", None))
+    return f"Invalid input: {exc}"
+
+
 async def call_tool(
     ctx: ToolContext,
     name: str,
@@ -140,16 +166,8 @@ async def call_tool(
 
     try:
         result = await spec.handler(ctx, args)
-    except ToolError as exc:
-        return _error(exc.message)
-    except NotFoundError as exc:
-        return _error(f"{exc.message}. It may have been deleted or is not yours.")
-    except AuthenticationError as exc:
-        return _error(f"Not allowed: {exc.message}")
-    except (ConflictError, ServiceError) as exc:
-        return _error(exc.message + _gap_hint(getattr(exc, "gaps", None)))
-    except (ValueError, KeyError) as exc:
-        return _error(f"Invalid input: {exc}")
+    except _EXPECTED as exc:
+        return _error(_failure(exc))
     except Exception:
         log.exception(
             "mcp_tool_failed",

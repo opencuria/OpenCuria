@@ -10,7 +10,7 @@ and asks the user before the tools' high-impact calls (``ToolSpec.approval``).
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -45,10 +45,13 @@ def agent_context(
     workspace = get_runner_service().runner_lifecycle.get_workspace_or_none(
         workspace_id
     )
-    runner = getattr(workspace, "runner", None)
-    org_id = getattr(runner, "organization_id", None)
-    if workspace is None or str(org_id) != str(organization_id):
-        raise ContextError("The workspace does not belong to the organization.")
+    foreign = ContextError("The workspace does not belong to the organization.")
+    if workspace is None:
+        raise foreign
+    org_id = workspace.runner.organization_id
+    # Harness callers may pass the organization id as a string.
+    if str(org_id) != str(organization_id):
+        raise foreign
     owner = workspace.created_by
     memberships = OrganizationService().list_user_organizations(owner) if owner else []
     membership = next((m for m in memberships if m["id"] == org_id), None)
@@ -76,7 +79,7 @@ async def connect(
     *,
     session_id: str = "",
     mode: str = "",
-) -> AsyncIterator[BuiltinServer]:
+) -> AsyncGenerator[BuiltinServer]:
     """Yield the client streams and approval policy of a server for one run."""
     ctx = await sync_to_async(agent_context)(
         workspace_id, organization_id, session_id=session_id, mode=mode
@@ -86,12 +89,14 @@ async def connect(
     async def check(name: str, arguments: dict[str, Any]) -> str | None:
         return await approval_reason(ctx, name, arguments)
 
-    async with create_client_server_memory_streams() as (client, (read, write)):
-        async with anyio.create_task_group() as task_group:
-            task_group.start_soon(
-                lambda: server.run(read, write, server.create_initialization_options())
-            )
-            try:
-                yield BuiltinServer(streams=client, approval_reason=check)
-            finally:
-                task_group.cancel_scope.cancel()
+    async with (
+        create_client_server_memory_streams() as (client, (read, write)),
+        anyio.create_task_group() as task_group,
+    ):
+        task_group.start_soon(
+            lambda: server.run(read, write, server.create_initialization_options())
+        )
+        try:
+            yield BuiltinServer(streams=client, approval_reason=check)
+        finally:
+            task_group.cancel_scope.cancel()

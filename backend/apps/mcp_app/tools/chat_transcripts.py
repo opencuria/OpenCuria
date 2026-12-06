@@ -6,11 +6,13 @@ import asyncio
 import json
 import time
 import uuid
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from asgiref.sync import sync_to_async
 
 from apps.harness.execution.service import get_harness_service
+from apps.harness.models.sessions import HarnessSession
 from apps.harness.presenters import TimelineSources, part_to_out, timeline_to_out
 from apps.harness.sessions.conversations import ConversationService
 from apps.mcp_app import resolve
@@ -24,80 +26,97 @@ _TEXT_LIMIT = {"concise": 6_000, "full": 30_000}
 _ACTIVITY_LIMIT = 15
 _PART_OUTPUT_LIMIT = 20_000
 #: Finish reasons of a turn that ended normally (others are reported).
+#: The multiplication sign of a folded repeat count, as in "step (<sign>3)".
+_TIMES = "\u00d7"
 _NORMAL_FINISH = frozenset(
     {"", "stop", "end_turn", "done", "completed", "tool_calls", "tool-calls"}
 )
 
 
-def is_running(session: Any) -> bool:
+def is_running(session: HarnessSession) -> bool:
+    """Whether the chat's agent works now (live run or saved busy state)."""
     return get_harness_service().is_running(session.id) or session.status == "busy"
 
 
-def pending_inputs(session: Any) -> list[dict[str, Any]]:
-    """Questions and permission requests the agent (or a subagent) waits on."""
+def _subagent_chat(session: HarnessSession, request: dict[str, Any]) -> str | None:
+    """Return the subagent chat a request comes from; None for the chat itself."""
+    return request["session_id"] if request["session_id"] != str(session.id) else None
+
+
+def _permission_input(
+    session: HarnessSession, request: dict[str, Any]
+) -> dict[str, Any]:
+    return compact(
+        {
+            "type": "permission",
+            "request_id": request["request_id"],
+            "tool": request["tool"],
+            "action": request["pattern"],
+            "title": request["title"],
+            "agent": request["agent_name"],
+            "subagent_chat_id": _subagent_chat(session, request),
+            "answer_with": "the user, in OpenCuria (agents cannot)",
+        }
+    )
+
+
+def _question(question: dict[str, Any]) -> dict[str, Any]:
+    return compact(
+        {
+            "header": question.get("header"),
+            "question": question.get("question"),
+            "options": [
+                option.get("label") if isinstance(option, dict) else option
+                for option in question.get("options") or []
+            ],
+            "multiple": bool(question.get("multiple")) or None,
+        }
+    )
+
+
+def _question_input(session: HarnessSession, request: dict[str, Any]) -> dict[str, Any]:
+    return compact(
+        {
+            "type": "question",
+            "request_id": request["request_id"],
+            "agent": request["agent_name"],
+            "questions": [
+                _question(question)
+                for question in request["questions"]
+                if isinstance(question, dict)
+            ],
+            "subagent_chat_id": _subagent_chat(session, request),
+            "answer_with": "chat_respond with answers (one per question)",
+        }
+    )
+
+
+def pending_inputs(session: HarnessSession) -> list[dict[str, Any]]:
+    """Return the questions and permission requests the agents wait on."""
     service = get_harness_service()
     interactions = service.interactions.list_pending_interactions(
         session.id, include_descendants=True
     )
-    pending: list[dict[str, Any]] = []
-    for request in interactions.permissions:
-        pending.append(
-            compact(
-                {
-                    "type": "permission",
-                    "request_id": request["request_id"],
-                    "tool": request["tool"],
-                    "action": request["pattern"],
-                    "title": request["title"],
-                    "agent": request["agent_name"],
-                    "subagent_chat_id": request["session_id"]
-                    if request["session_id"] != str(session.id)
-                    else None,
-                    "answer_with": "the user, in OpenCuria (agents cannot)",
-                }
-            )
-        )
-    for request in interactions.questions:
-        pending.append(
-            compact(
-                {
-                    "type": "question",
-                    "request_id": request["request_id"],
-                    "agent": request["agent_name"],
-                    "questions": [
-                        compact(
-                            {
-                                "header": question.get("header"),
-                                "question": question.get("question"),
-                                "options": [
-                                    option.get("label")
-                                    if isinstance(option, dict)
-                                    else option
-                                    for option in question.get("options") or []
-                                ],
-                                "multiple": bool(question.get("multiple")) or None,
-                            }
-                        )
-                        for question in request["questions"]
-                        if isinstance(question, dict)
-                    ],
-                    "subagent_chat_id": request["session_id"]
-                    if request["session_id"] != str(session.id)
-                    else None,
-                    "answer_with": "chat_respond with answers (one per question)",
-                }
-            )
-        )
-    return pending
+    return [
+        *(_permission_input(session, request) for request in interactions.permissions),
+        *(_question_input(session, request) for request in interactions.questions),
+    ]
 
 
-def chat_state(session: Any, pending: list[dict[str, Any]]) -> str:
+ChatState = Literal["waiting_for_input", "running", "idle"]
+
+
+def chat_state(session: HarnessSession, pending: list[dict[str, Any]]) -> ChatState:
+    """Return the chat state MCP callers see."""
     if pending:
         return "waiting_for_input"
     return "running" if is_running(session) else "idle"
 
 
-def chat_header(ctx: ToolContext, session: Any, workspace: Any) -> dict[str, Any]:
+def chat_header(
+    ctx: ToolContext, session: HarnessSession, workspace: resolve.WorkspaceLabel
+) -> dict[str, Any]:
+    """Return the chat's identity, workspace, engine settings and cost."""
     return compact(
         {
             "chat_id": session.id,
@@ -130,9 +149,13 @@ def _tool_label(name: str, title: str) -> str:
     return f"{name}: {cleaned}"
 
 
-def _collapse_repeats(entries: list[Any]) -> list[Any]:
-    """Fold consecutive identical one-line steps into 'step (×n)'."""
-    folded: list[Any] = []
+#: One step of an assistant turn: a line (concise) or a dict (full detail).
+ActivityEntry = str | dict[str, Any]
+
+
+def _collapse_repeats(entries: list[ActivityEntry]) -> list[ActivityEntry]:
+    """Fold consecutive identical one-line steps into one with a repeat count."""
+    folded: list[ActivityEntry] = []
     counts: list[int] = []
     for entry in entries:
         if folded and isinstance(entry, str) and entry == folded[-1]:
@@ -141,13 +164,13 @@ def _collapse_repeats(entries: list[Any]) -> list[Any]:
         folded.append(entry)
         counts.append(1)
     return [
-        f"{entry} (×{count})" if count > 1 else entry
+        f"{entry} ({_TIMES}{count})" if count > 1 else entry
         for entry, count in zip(folded, counts, strict=True)
     ]
 
 
-def _activity_entry(part: dict[str, Any], detail: str) -> Any:
-    """One tool/patch/subagent step of an assistant turn."""
+def _activity_entry(part: dict[str, Any], detail: str) -> ActivityEntry | None:
+    """Return one tool/patch/subagent step of an assistant turn."""
     kind = part["type"]
     display = part.get("display") or {}
     state = part.get("state") or ""
@@ -221,7 +244,7 @@ def _message(index: int, message: dict[str, Any], detail: str) -> dict[str, Any]
     )
 
 
-def _timeline(session: Any) -> dict[str, Any]:
+def _timeline(session: HarnessSession) -> dict[str, Any]:
     service = get_harness_service()
     return timeline_to_out(
         ConversationService(),
@@ -233,19 +256,27 @@ def _timeline(session: Any) -> dict[str, Any]:
     )
 
 
+@dataclass(frozen=True)
+class TranscriptPage:
+    """Which messages ``chat_read`` returns: *limit* before *before*, at *detail*."""
+
+    limit: int
+    before: int | None
+    detail: str
+
+
 def transcript(
     ctx: ToolContext,
-    session: Any,
-    workspace: Any,
-    *,
-    limit: int,
-    before: int | None,
-    detail: str,
+    session: HarnessSession,
+    workspace: resolve.WorkspaceLabel,
+    page: TranscriptPage,
 ) -> dict[str, Any]:
+    """Return the chat header, state, pending input and one page of messages."""
     timeline = _timeline(session)
     messages = timeline["messages"]
+    before, detail = page.before, page.detail
     end = len(messages) if before is None else max(0, min(before, len(messages)))
-    start = max(0, end - limit)
+    start = max(0, end - page.limit)
     pending = pending_inputs(session)
     data: dict[str, Any] = {
         "chat": chat_header(ctx, session, workspace),
@@ -266,10 +297,8 @@ def transcript(
     return data
 
 
-def reply_since(
-    ctx: ToolContext, session_id: uuid.UUID, first_index: int
-) -> dict[str, Any]:
-    """Current state plus assistant messages created at or after *first_index*."""
+def reply_since(session_id: uuid.UUID, first_index: int) -> dict[str, Any]:
+    """Return the state plus assistant messages from *first_index* on."""
     session = ConversationService().get_session(session_id)
     messages = _timeline(session)["messages"]
     pending = pending_inputs(session)
@@ -303,7 +332,7 @@ def reply_since(
     return data
 
 
-async def wait_for_chat(ctx: ToolContext, session_id: uuid.UUID, seconds: int) -> None:
+async def wait_for_chat(session_id: uuid.UUID, seconds: int) -> None:
     """Block until the chat is idle or waiting for input, or *seconds* pass."""
     if seconds <= 0:
         return
@@ -319,7 +348,8 @@ async def wait_for_chat(ctx: ToolContext, session_id: uuid.UUID, seconds: int) -
         await asyncio.sleep(_POLL_SECONDS)
 
 
-def part_detail(session: Any, part_id: str) -> dict[str, Any]:
+def part_detail(session: HarnessSession, part_id: str) -> dict[str, Any]:
+    """Return the full input and output of one step of the chat."""
     wanted = resolve.parse_uuid(part_id)
     if wanted is None:
         raise ToolError("part_id must be a UUID from chat_read with detail='full'.")

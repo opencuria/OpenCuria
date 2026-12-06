@@ -11,13 +11,20 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Iterable
-from typing import Any, TypeVar
+from dataclasses import dataclass, field
+from datetime import datetime
+from functools import partial
+from typing import Any, Generic, TypeVar
 
+from apps.credentials.models import Credential
 from apps.credentials.services.credentials import CredentialSvc
+from apps.plugins.models import PluginSkill
 from apps.plugins.schemas import PluginPayload
 from apps.plugins.services.plugins import PluginService
 from apps.plugins.services.skills import PluginSkillService
 from apps.runners.services.composition import get_runner_service
+from apps.runners.services.workspace_reads import WorkspaceReadService
+from apps.scheduled_tasks.models import ScheduledTask
 from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 
 from .context import ToolContext
@@ -29,6 +36,71 @@ T = TypeVar("T")
 GONE_WORKSPACE_STATUSES = frozenset({"deleted", "removed"})
 
 
+@dataclass(frozen=True)
+class WorkspaceLabel:
+    """A workspace as chats name it."""
+
+    id: uuid.UUID
+    name: str
+
+
+@dataclass(frozen=True)
+class OwnedWorkspace(WorkspaceLabel):
+    """One of the caller's workspaces as the tools read it.
+
+    Other apps never import the runners models, so :func:`list_workspaces`
+    copies the columns the tools read from the runner service's record.
+    """
+
+    status: str
+    active_operation: str | None
+    agent_running: bool
+    needs_intervention: bool
+    last_activity_at: datetime | None
+    #: The runner record, for services that read it themselves.
+    record: object = field(repr=False, compare=False)
+    #: Runner presence and image name (``WorkspaceReadService.summary``).
+    summary: Callable[[], dict[str, Any]] = field(repr=False, compare=False)
+
+
+@dataclass(frozen=True)
+class Match(Generic[T]):
+    """How :func:`pick` identifies candidates of one kind: by ID and by names."""
+
+    kind: str
+    #: The tool that lists every candidate, named in "not found" errors.
+    list_tool: str
+    id_of: Callable[[T], object]
+    names_of: Callable[[T], Iterable[str | None]]
+
+    def matching(self, candidates: list[T], needle: str) -> list[T]:
+        """Return the candidates whose ID, or else an exact name, is *needle*."""
+        wanted_id = parse_uuid(needle)
+        if wanted_id is not None:
+            return [
+                item for item in candidates if str(self.id_of(item)) == str(wanted_id)
+            ]
+        folded = needle.casefold()
+        return [item for item in candidates if folded in self._folded_names(item)]
+
+    def similar(self, candidates: list[T], needle: str) -> list[T]:
+        """Return the candidates with a name containing *needle*."""
+        folded = needle.casefold()
+        return [
+            item
+            for item in candidates
+            if any(folded in name for name in self._folded_names(item))
+        ]
+
+    def label(self, item: T) -> str:
+        """Return ``'name' (id)`` for error messages."""
+        name = next((str(n) for n in self.names_of(item) if n), "")
+        return f"'{name}' ({self.id_of(item)})"
+
+    def _folded_names(self, item: T) -> list[str]:
+        return [str(name).casefold() for name in self.names_of(item) if name]
+
+
 def parse_uuid(value: str) -> uuid.UUID | None:
     """Return *value* as UUID, or ``None`` when it is not one."""
     try:
@@ -37,61 +109,35 @@ def parse_uuid(value: str) -> uuid.UUID | None:
         return None
 
 
-def pick(
-    items: Iterable[T],
-    ref: str,
-    *,
-    kind: str,
-    list_tool: str,
-    id_of: Callable[[T], Any],
-    names_of: Callable[[T], Iterable[str]],
-) -> T:
+def pick(items: Iterable[T], ref: str, match: Match[T]) -> T:
     """Return the single item whose ID or name matches *ref*.
 
     Raises:
         ToolError: When nothing or more than one item matches.
     """
+    kind = match.kind
     candidates = list(items)
     needle = str(ref or "").strip()
     if not needle:
         raise ToolError(f"A {kind} reference is required (ID or name).")
-    wanted_id = parse_uuid(needle)
-    if wanted_id is not None:
-        matches = [item for item in candidates if str(id_of(item)) == str(wanted_id)]
-    else:
-        folded = needle.casefold()
-        matches = [
-            item
-            for item in candidates
-            if any(str(name).casefold() == folded for name in names_of(item) if name)
-        ]
+    matches = match.matching(candidates, needle)
     if len(matches) == 1:
         return matches[0]
-
-    def label(item: T) -> str:
-        name = next((str(n) for n in names_of(item) if n), "")
-        return f"'{name}' ({id_of(item)})"
-
     if matches:
-        listed = ", ".join(label(item) for item in matches[:10])
+        listed = ", ".join(match.label(item) for item in matches[:10])
         raise ToolError(
             f"{len(matches)} {kind}s match '{needle}': {listed}. "
             f"Pass the {kind} ID instead."
         )
-    folded = needle.casefold()
-    similar = [
-        item
-        for item in candidates
-        if any(folded in str(name).casefold() for name in names_of(item) if name)
-    ]
+    similar = match.similar(candidates, needle)
     shown = similar or candidates
     if not shown:
         raise ToolError(f"No {kind} '{needle}' found; there are no {kind}s yet.")
-    listed = ", ".join(label(item) for item in shown[:8])
+    listed = ", ".join(match.label(item) for item in shown[:8])
     prefix = "Did you mean" if similar else "Available"
     raise ToolError(
         f"No {kind} '{needle}' found. {prefix}: {listed}. "
-        f"Call {list_tool} to see all {kind}s."
+        f"Call {match.list_tool} to see all {kind}s."
     )
 
 
@@ -99,11 +145,53 @@ def pick(
 # Domain resolvers
 # ---------------------------------------------------------------------------
 
+_WORKSPACE = Match[OwnedWorkspace](
+    kind="workspace",
+    list_tool="workspace_list",
+    id_of=lambda w: w.id,
+    names_of=lambda w: [w.name],
+)
+_SKILL = Match[PluginSkill](
+    kind="skill",
+    list_tool="plugin_list",
+    id_of=lambda s: s.id,
+    names_of=lambda s: [s.name, s.slug],
+)
+_PLUGIN = Match[PluginPayload](
+    kind="plugin",
+    list_tool="plugin_list",
+    id_of=lambda p: p["id"],
+    names_of=lambda p: [p["name"], p["slug"]],
+)
+_CREDENTIAL = Match[Credential](
+    kind="credential",
+    list_tool="workspace_options",
+    id_of=lambda c: c.id,
+    names_of=lambda c: [c.name],
+)
+_SCHEDULED_TASK = Match[ScheduledTask](
+    kind="scheduled task",
+    list_tool="scheduled_task_list",
+    id_of=lambda t: t.id,
+    names_of=lambda t: [t.name],
+)
 
-def list_workspaces(ctx: ToolContext) -> list[Any]:
+
+def list_workspaces(ctx: ToolContext) -> list[OwnedWorkspace]:
     """Return the caller's existing workspaces in the organization, newest first."""
+    reads = WorkspaceReadService()
     return [
-        workspace
+        OwnedWorkspace(
+            id=workspace.id,
+            name=workspace.name,
+            status=str(workspace.status),
+            active_operation=workspace.active_operation or None,
+            agent_running=bool(getattr(workspace, "has_active_harness_session", False)),
+            needs_intervention=workspace.intervention_required,
+            last_activity_at=workspace.last_activity_at,
+            record=workspace,
+            summary=partial(reads.summary, workspace),
+        )
         for workspace in get_runner_service().runner_lifecycle.list_workspaces(
             organization_id=ctx.organization_id, user=ctx.user
         )
@@ -111,19 +199,12 @@ def list_workspaces(ctx: ToolContext) -> list[Any]:
     ]
 
 
-def workspace(ctx: ToolContext, ref: str) -> Any:
+def workspace(ctx: ToolContext, ref: str) -> OwnedWorkspace:
     """Resolve an owned workspace by ID or name."""
-    return pick(
-        list_workspaces(ctx),
-        ref,
-        kind="workspace",
-        list_tool="workspace_list",
-        id_of=lambda w: w.id,
-        names_of=lambda w: [w.name],
-    )
+    return pick(list_workspaces(ctx), ref, _WORKSPACE)
 
 
-def list_skills(ctx: ToolContext) -> list[Any]:
+def list_skills(ctx: ToolContext) -> list[PluginSkill]:
     """Return the plugin skills the caller can select (plugin loaded)."""
     return PluginSkillService().list_usable(
         user_id=ctx.user.id, organization_id=ctx.organization_id
@@ -137,20 +218,13 @@ def skill_ids(ctx: ToolContext, refs: list[str] | None) -> list[str]:
     usable = list_skills(ctx)
     resolved: list[str] = []
     for ref in refs:
-        found = pick(
-            usable,
-            ref,
-            kind="skill",
-            list_tool="plugin_list",
-            id_of=lambda s: s.id,
-            names_of=lambda s: [s.name, s.slug],
-        )
-        if str(found.id) not in resolved:
-            resolved.append(str(found.id))
+        found = str(pick(usable, ref, _SKILL).id)
+        if found not in resolved:
+            resolved.append(found)
     return resolved
 
 
-def skill_names(ctx: ToolContext, ids: Iterable[Any]) -> list[str]:
+def skill_names(ctx: ToolContext, ids: Iterable[object] | None) -> list[str]:
     """Map stored skill IDs to names; skills deleted since are skipped."""
     wanted = [str(value) for value in ids or []]
     if not wanted:
@@ -159,45 +233,34 @@ def skill_names(ctx: ToolContext, ids: Iterable[Any]) -> list[str]:
     return [by_id[value] for value in wanted if value in by_id]
 
 
+def _visible_plugins(ctx: ToolContext) -> list[PluginPayload]:
+    """Return the plugins the caller sees (members: personal and released)."""
+    return PluginService().list_visible(
+        org_id=ctx.organization_id, user=ctx.user, admin=ctx.is_admin
+    )
+
+
 def plugin(ctx: ToolContext, ref: str) -> PluginPayload:
     """Resolve a visible plugin by ID, slug or name (serialized dict).
 
     Members only resolve their personal plugins and plugins released for
     the organization.
     """
-    return pick(
-        PluginService().list_visible(
-            org_id=ctx.organization_id, user=ctx.user, admin=ctx.is_admin
-        ),
-        ref,
-        kind="plugin",
-        list_tool="plugin_list",
-        id_of=lambda p: p["id"],
-        names_of=lambda p: [p["name"], p["slug"]],
-    )
+    return pick(_visible_plugins(ctx), ref, _PLUGIN)
 
 
 def plugin_ids(ctx: ToolContext, refs: list[str]) -> list[uuid.UUID]:
     """Resolve plugin references to IDs, preserving order."""
-    visible = PluginService().list_visible(
-        org_id=ctx.organization_id, user=ctx.user, admin=ctx.is_admin
-    )
+    visible = _visible_plugins(ctx)
     resolved: list[uuid.UUID] = []
     for ref in refs:
-        found = pick(
-            visible,
-            ref,
-            kind="plugin",
-            list_tool="plugin_list",
-            id_of=lambda p: p["id"],
-            names_of=lambda p: [p["name"], p["slug"]],
-        )
-        if found["id"] not in resolved:
-            resolved.append(found["id"])
+        found = pick(visible, ref, _PLUGIN)["id"]
+        if found not in resolved:
+            resolved.append(found)
     return resolved
 
 
-def list_credentials(ctx: ToolContext) -> list[Any]:
+def list_credentials(ctx: ToolContext) -> list[Credential]:
     """Return attachable credentials, excluding control-plane secrets."""
     return [
         credential
@@ -208,33 +271,28 @@ def list_credentials(ctx: ToolContext) -> list[Any]:
     ]
 
 
+def credential(ctx: ToolContext, ref: str) -> Credential:
+    """Resolve an attachable credential by ID or name."""
+    return pick(list_credentials(ctx), ref, _CREDENTIAL)
+
+
 def credential_ids(ctx: ToolContext, refs: list[str]) -> list[uuid.UUID]:
     """Resolve credential references (ID or name) to IDs, preserving order."""
     available = list_credentials(ctx)
     resolved: list[uuid.UUID] = []
     for ref in refs:
-        found = pick(
-            available,
-            ref,
-            kind="credential",
-            list_tool="workspace_options",
-            id_of=lambda c: c.id,
-            names_of=lambda c: [c.name],
-        )
-        if found.id not in resolved:
-            resolved.append(found.id)
+        found = pick(available, ref, _CREDENTIAL).id
+        if found not in resolved:
+            resolved.append(found)
     return resolved
 
 
-def scheduled_task(ctx: ToolContext, ref: str) -> Any:
+def scheduled_task(ctx: ToolContext, ref: str) -> ScheduledTask:
     """Resolve one of the caller's scheduled tasks by ID or name."""
     return pick(
         ScheduledTaskService().list(
             organization_id=ctx.organization_id, owner_id=ctx.user.id
         ),
         ref,
-        kind="scheduled task",
-        list_tool="scheduled_task_list",
-        id_of=lambda t: t.id,
-        names_of=lambda t: [t.name],
+        _SCHEDULED_TASK,
     )

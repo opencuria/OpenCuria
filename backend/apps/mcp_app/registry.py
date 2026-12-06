@@ -4,27 +4,40 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
+from dataclasses import KW_ONLY, dataclass, field, fields, replace
 from typing import Any
 
 from mcp.types import Tool, ToolAnnotations
+from pydantic import JsonValue
 
 from .context import ToolContext
 
+#: A tool's JSON Schema (``schema`` builds them; registry and schema are
+#: independent siblings, so both spell the type).
+InputSchema = dict[str, JsonValue]
+
+#: Tool arguments after validation against the tool's input schema: every
+#: key and value type is the one the schema declares.
+ToolArgs = dict[str, Any]
+
+#: A JSON-serializable tool result (``results.json_safe`` converts UUIDs,
+#: datetimes and decimals at the server boundary).
+ToolResult = dict[str, Any]
+
 #: Handlers receive the caller context and validated arguments and return a
 #: JSON-serializable dict; expected failures raise ``ToolError``.
-ToolHandler = Callable[[ToolContext, dict[str, Any]], Awaitable[dict[str, Any]]]
+ToolHandler = Callable[[ToolContext, ToolArgs], Awaitable[ToolResult]]
 
 #: Returns why a call needs the user's approval, or None. Runs synchronously
 #: (it may query the database) before the handler; the harness then asks the
 #: user through its permission flow. Reasons name what the call does with
 #: identifiers and plugin commands, never prompts or secret values.
-ApprovalRule = Callable[[ToolContext, dict[str, Any]], str | None]
+ApprovalRule = Callable[[ToolContext, ToolArgs], str | None]
 
 
 @dataclass(frozen=True)
-class ToolSpec:
-    """One MCP tool: model-facing contract and handler.
+class ToolContract:
+    """The model-facing contract of one MCP tool, declared with its handler.
 
     Members never see what only organization admins may do: ``admin_only``
     tools are hidden from them, and ``member_description`` /
@@ -34,17 +47,32 @@ class ToolSpec:
     """
 
     name: str
+    _: KW_ONLY
     title: str
     description: str
-    input_schema: dict[str, Any]
-    handler: ToolHandler
+    input_schema: InputSchema
     read_only: bool = False
     destructive: bool = False
     idempotent: bool = False
     admin_only: bool = False
     member_description: str | None = None
-    member_schema: dict[str, Any] | None = None
+    member_schema: InputSchema | None = None
     approval: ApprovalRule | None = None
+
+    def bind(self, handler: ToolHandler) -> ToolSpec:
+        """Return the registered tool: this contract (docs dedented) and *handler*."""
+        declared = {item.name: getattr(self, item.name) for item in fields(self)}
+        declared["description"] = inspect.cleandoc(self.description)
+        if self.member_description:
+            declared["member_description"] = inspect.cleandoc(self.member_description)
+        return ToolSpec(handler=handler, **declared)
+
+
+@dataclass(frozen=True)
+class ToolSpec(ToolContract):
+    """One registered MCP tool: its contract and handler."""
+
+    handler: ToolHandler = field(kw_only=True)
 
     def for_role(self, *, admin: bool) -> ToolSpec | None:
         """Return the contract a caller with this role gets, or None if hidden."""
@@ -77,42 +105,12 @@ class ToolSpec:
 
 def registrar(
     target: list[ToolSpec],
-) -> Callable[..., Callable[[ToolHandler], ToolHandler]]:
-    """Return a decorator that appends a ``ToolSpec`` for a handler to *target*."""
+) -> Callable[[ToolContract], Callable[[ToolHandler], ToolHandler]]:
+    """Return a decorator that registers a handler under a contract in *target*."""
 
-    def tool(
-        name: str,
-        *,
-        title: str,
-        description: str,
-        schema: dict[str, Any],
-        read_only: bool = False,
-        destructive: bool = False,
-        idempotent: bool = False,
-        admin_only: bool = False,
-        member_description: str | None = None,
-        member_schema: dict[str, Any] | None = None,
-        approval: ApprovalRule | None = None,
-    ) -> Callable[[ToolHandler], ToolHandler]:
+    def tool(contract: ToolContract) -> Callable[[ToolHandler], ToolHandler]:
         def decorate(handler: ToolHandler) -> ToolHandler:
-            target.append(
-                ToolSpec(
-                    name=name,
-                    title=title,
-                    description=inspect.cleandoc(description),
-                    input_schema=schema,
-                    handler=handler,
-                    read_only=read_only,
-                    destructive=destructive,
-                    idempotent=idempotent,
-                    admin_only=admin_only,
-                    member_description=inspect.cleandoc(member_description)
-                    if member_description
-                    else None,
-                    member_schema=member_schema,
-                    approval=approval,
-                )
-            )
+            target.append(contract.bind(handler))
             return handler
 
         return decorate

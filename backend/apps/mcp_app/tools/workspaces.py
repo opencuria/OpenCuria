@@ -13,7 +13,7 @@ from apps.credentials.services.credentials import CredentialSvc
 from apps.mcp_app import resolve
 from apps.mcp_app.context import ToolContext
 from apps.mcp_app.errors import ToolError
-from apps.mcp_app.registry import ToolSpec, registrar
+from apps.mcp_app.registry import ToolContract, ToolSpec, registrar
 from apps.mcp_app.results import compact, paginate
 from apps.mcp_app.schema import OFFSET, enum, integer, limit, obj, string, string_list
 from apps.runners.services.composition import get_runner_service
@@ -72,44 +72,53 @@ def _list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
 
 
 @tool(
-    "workspace_list",
-    title="List workspaces",
-    read_only=True,
-    schema=obj(
-        {
-            "query": string("Optional case-insensitive filter on the workspace name."),
-            "status": enum(
-                ["creating", "running", "stopped", "failed"],
-                "Optional status filter.",
-            ),
-            "limit": limit(50, 200),
-            "offset": OFFSET,
-        }
-    ),
-    description="""
-        List the user's workspaces (isolated VMs in which agents work), newest
-        first, with status (creating, running, stopped, failed), whether an
-        agent is currently working in it (agent_running) and the base image.
-        Use workspace_get for attached plugins, credentials, chats and schedules.
-    """,
+    ToolContract(
+        "workspace_list",
+        title="List workspaces",
+        read_only=True,
+        input_schema=obj(
+            {
+                "query": string(
+                    "Optional case-insensitive filter on the workspace name."
+                ),
+                "status": enum(
+                    ["creating", "running", "stopped", "failed"],
+                    "Optional status filter.",
+                ),
+                "limit": limit(50, 200),
+                "offset": OFFSET,
+            }
+        ),
+        description="""
+            List the user's workspaces (isolated VMs in which agents work), newest
+            first, with status (creating, running, stopped, failed), whether an
+            agent is currently working in it (agent_running) and the base image.
+            Use workspace_get for attached plugins, credentials, chats and schedules.
+        """,
+    )
 )
 async def workspace_list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """List workspaces (the ``workspace_list`` tool)."""
     return await sync_to_async(_list)(ctx, args)
 
 
 @tool(
-    "workspace_get",
-    title="Get workspace details",
-    read_only=True,
-    schema=obj({"workspace": WORKSPACE_REF}, ("workspace",)),
-    description="""
-        Get one workspace in detail: status and lifecycle diagnostics, runner,
-        image version (update_available), resources, attached credentials,
-        plugins with readiness (missing credentials), the 5 most recent chats
-        and its scheduled tasks.
-    """,
+    ToolContract(
+        "workspace_get",
+        title="Get workspace details",
+        read_only=True,
+        input_schema=obj({"workspace": WORKSPACE_REF}, ("workspace",)),
+        description="""
+            Get one workspace in detail: status and lifecycle diagnostics, runner,
+            image version (update_available), resources, attached credentials,
+            plugins with readiness (missing credentials), the 5 most recent chats
+            and its scheduled tasks.
+        """,
+    )
 )
 async def workspace_get(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """Get workspace details (the ``workspace_get`` tool)."""
+
     def build() -> dict[str, Any]:
         return workspace_details(ctx, resolve.workspace(ctx, args["workspace"]))
 
@@ -117,57 +126,58 @@ async def workspace_get(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any
 
 
 @tool(
-    "workspace_options",
-    title="List workspace options",
-    read_only=True,
-    schema=obj({}),
-    description="""
-        List the choices for workspace_create and workspace_update: images that
-        are ready on an online runner with their guest OS (linux or windows;
-        Windows images list the minimum resources they need), runners with
-        resource defaults and limits, credentials the user can attach (API
-        tokens, SSH keys, env files; names only, never secrets) and the
-        plugins workspaces can enable with the credentials they require.
-    """,
+    ToolContract(
+        "workspace_options",
+        title="List workspace options",
+        read_only=True,
+        input_schema=obj({}),
+        description="""
+            List the choices for workspace_create and workspace_update: images that
+            are ready on an online runner with their guest OS (linux or windows;
+            Windows images list the minimum resources they need), runners with
+            resource defaults and limits, credentials the user can attach (API
+            tokens, SSH keys, env files; names only, never secrets) and the
+            plugins workspaces can enable with the credentials they require.
+        """,
+    )
 )
-async def workspace_options(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+async def workspace_options(ctx: ToolContext, _args: dict[str, Any]) -> dict[str, Any]:
+    """List workspace options (the ``workspace_options`` tool)."""
     return await sync_to_async(workspace_options_view)(ctx)
 
 
-async def _wait_until_running(
-    ctx: ToolContext, workspace_id: uuid.UUID, seconds: int
-) -> Any:
-    """Poll until the workspace runs, fails or *seconds* elapse."""
+def _settled(workspace: resolve.OwnedWorkspace) -> bool:
+    """Whether the workspace runs or failed, with no operation in flight."""
+    return not workspace.active_operation and workspace.status in {
+        WorkspaceStatus.RUNNING.value,
+        WorkspaceStatus.FAILED.value,
+    }
 
-    def load() -> Any:
-        return resolve.workspace(ctx, str(workspace_id))
 
-    deadline = time.monotonic() + seconds
-    workspace = await sync_to_async(load)()
-    while (
-        str(workspace.status) not in {WorkspaceStatus.RUNNING, WorkspaceStatus.FAILED}
-        or workspace.active_operation
-    ) and time.monotonic() < deadline:
-        await asyncio.sleep(_WAIT_POLL_SECONDS)
-        workspace = await sync_to_async(load)()
-    return workspace
+def _summary_of(
+    ctx: ToolContext, workspace_id: uuid.UUID
+) -> tuple[resolve.OwnedWorkspace, dict[str, Any]]:
+    workspace = resolve.workspace(ctx, str(workspace_id))
+    return workspace, workspace_summary(workspace)
 
 
 async def _status_result(
     ctx: ToolContext, workspace_id: uuid.UUID, wait_seconds: int, pending_hint: str
 ) -> dict[str, Any]:
-    """Return the workspace summary after an optional wait, with a next step."""
-    if wait_seconds:
-        workspace = await _wait_until_running(ctx, workspace_id, wait_seconds)
-    else:
-        workspace = await sync_to_async(resolve.workspace)(ctx, str(workspace_id))
-    data = await sync_to_async(workspace_summary)(workspace)
-    if (
-        str(workspace.status) == WorkspaceStatus.RUNNING
-        and not workspace.active_operation
+    """Return the workspace summary after an optional wait, with a next step.
+
+    With *wait_seconds*, polls until the workspace runs or fails.
+    """
+    deadline = time.monotonic() + wait_seconds
+    workspace, data = await sync_to_async(_summary_of)(ctx, workspace_id)
+    while not _settled(workspace) and time.monotonic() < deadline:
+        await asyncio.sleep(_WAIT_POLL_SECONDS)
+        workspace, data = await sync_to_async(_summary_of)(ctx, workspace_id)
+    if workspace.status == WorkspaceStatus.RUNNING.value and not (
+        workspace.active_operation
     ):
         data["next_step"] = "The workspace is running; chats can be started."
-    elif str(workspace.status) == WorkspaceStatus.FAILED:
+    elif workspace.status == WorkspaceStatus.FAILED.value:
         data["next_step"] = (
             "The workspace failed. Check lifecycle_diagnostic with workspace_get."
         )
@@ -216,42 +226,46 @@ def _credentials_approval(ctx: ToolContext, args: dict[str, Any]) -> str | None:
 
 
 @tool(
-    "workspace_create",
-    title="Create workspace",
-    schema=obj(
-        {
-            "name": string("Workspace name, e.g. 'billing-service'.", minLength=1),
-            "image": string(
-                "Image ID or name from workspace_options. Optional when exactly "
-                "one image is available."
-            ),
-            "runner": string(
-                "Runner ID or name; defaults to the first online runner that has "
-                "the image."
-            ),
-            "repos": string_list(
-                "Git repository URLs to clone into /workspace, e.g. "
-                "['git@github.com:acme/api.git']. Private repos need an SSH key "
-                "or token credential."
-            ),
-            "credentials": string_list(
-                "Credential IDs or names to attach (see workspace_options)."
-            ),
-            "plugins": string_list("Plugin IDs, slugs or names to enable."),
-            **RESOURCES,
-            "wait_seconds": WAIT_FOR_RUNNING,
-        },
-        ("name",),
-    ),
-    description="""
-        Create a new workspace VM from an image. Provisioning runs in the
-        background and usually takes one to a few minutes; pass wait_seconds
-        to wait for it, or poll workspace_get until status is 'running'.
-        Call workspace_options first to see images, credentials and plugins.
-    """,
-    approval=_credentials_approval,
+    ToolContract(
+        "workspace_create",
+        title="Create workspace",
+        input_schema=obj(
+            {
+                "name": string("Workspace name, e.g. 'billing-service'.", minLength=1),
+                "image": string(
+                    "Image ID or name from workspace_options. Optional when exactly "
+                    "one image is available."
+                ),
+                "runner": string(
+                    "Runner ID or name; defaults to the first online runner that has "
+                    "the image."
+                ),
+                "repos": string_list(
+                    "Git repository URLs to clone into /workspace, e.g. "
+                    "['git@github.com:acme/api.git']. Private repos need an SSH key "
+                    "or token credential."
+                ),
+                "credentials": string_list(
+                    "Credential IDs or names to attach (see workspace_options)."
+                ),
+                "plugins": string_list("Plugin IDs, slugs or names to enable."),
+                **RESOURCES,
+                "wait_seconds": WAIT_FOR_RUNNING,
+            },
+            ("name",),
+        ),
+        description="""
+            Create a new workspace VM from an image. Provisioning runs in the
+            background and usually takes one to a few minutes; pass wait_seconds
+            to wait for it, or poll workspace_get until status is 'running'.
+            Call workspace_options first to see images, credentials and plugins.
+        """,
+        approval=_credentials_approval,
+    )
 )
 async def workspace_create(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """Create workspace (the ``workspace_create`` tool)."""
+
     def plan() -> dict[str, Any]:
         image, target = pick_image(ctx, args.get("image"), args.get("runner"))
         credential_ids = resolve.credential_ids(ctx, args.get("credentials") or [])
@@ -294,37 +308,40 @@ async def workspace_create(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
 
 
 @tool(
-    "workspace_update",
-    title="Update workspace",
-    idempotent=True,
-    schema=obj(
-        {
-            "workspace": WORKSPACE_REF,
-            "name": string("New workspace name.", minLength=1),
-            "plugins": string_list(
-                "Complete list of plugins to enable (replaces the current "
-                "selection; [] disables all). To toggle one plugin use "
-                "plugin_set_active instead."
-            ),
-            "credentials": string_list(
-                "Complete list of credentials to attach (replaces the current "
-                "selection; [] detaches all)."
-            ),
-            **RESOURCES,
-            "desktop_width": integer("Desktop width in pixels.", minimum=640),
-            "desktop_height": integer("Desktop height in pixels.", minimum=480),
-        },
-        ("workspace",),
-    ),
-    description="""
-        Rename a workspace, replace its enabled plugins or attached credentials,
-        or change its resources and desktop size. Only the fields you pass
-        change. Resource changes apply on the next start; credential changes
-        are synced into a running workspace.
-    """,
-    approval=_credentials_approval,
+    ToolContract(
+        "workspace_update",
+        title="Update workspace",
+        idempotent=True,
+        input_schema=obj(
+            {
+                "workspace": WORKSPACE_REF,
+                "name": string("New workspace name.", minLength=1),
+                "plugins": string_list(
+                    "Complete list of plugins to enable (replaces the current "
+                    "selection; [] disables all). To toggle one plugin use "
+                    "plugin_set_active instead."
+                ),
+                "credentials": string_list(
+                    "Complete list of credentials to attach (replaces the current "
+                    "selection; [] detaches all)."
+                ),
+                **RESOURCES,
+                "desktop_width": integer("Desktop width in pixels.", minimum=640),
+                "desktop_height": integer("Desktop height in pixels.", minimum=480),
+            },
+            ("workspace",),
+        ),
+        description="""
+            Rename a workspace, replace its enabled plugins or attached credentials,
+            or change its resources and desktop size. Only the fields you pass
+            change. Resource changes apply on the next start; credential changes
+            are synced into a running workspace.
+        """,
+        approval=_credentials_approval,
+    )
 )
 async def workspace_update(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """Update workspace (the ``workspace_update`` tool)."""
     changes = set(args) - {"workspace"}
     if not changes:
         raise ToolError("Pass at least one field to change besides workspace.")
@@ -376,22 +393,26 @@ async def workspace_update(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
 
 
 @tool(
-    "workspace_start",
-    title="Start workspace",
-    idempotent=True,
-    schema=obj(
-        {"workspace": WORKSPACE_REF, "wait_seconds": WAIT_FOR_RUNNING}, ("workspace",)
-    ),
-    description="""
-        Start (resume) a stopped workspace. Chats need a running workspace.
-        Starting takes a few seconds to a minute; pass wait_seconds to wait
-        until it runs. Starting an already running workspace is a no-op.
-    """,
+    ToolContract(
+        "workspace_start",
+        title="Start workspace",
+        idempotent=True,
+        input_schema=obj(
+            {"workspace": WORKSPACE_REF, "wait_seconds": WAIT_FOR_RUNNING},
+            ("workspace",),
+        ),
+        description="""
+            Start (resume) a stopped workspace. Chats need a running workspace.
+            Starting takes a few seconds to a minute; pass wait_seconds to wait
+            until it runs. Starting an already running workspace is a no-op.
+        """,
+    )
 )
 async def workspace_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """Start workspace (the ``workspace_start`` tool)."""
     workspace = await sync_to_async(resolve.workspace)(ctx, args["workspace"])
-    status = str(workspace.status)
-    if status == WorkspaceStatus.STOPPED and not workspace.active_operation:
+    status = workspace.status
+    if status == WorkspaceStatus.STOPPED.value and not workspace.active_operation:
         await get_runner_service().workspace_lifecycle.resume_workspace(workspace.id)
     elif status not in _STARTABLE_OR_STARTING:
         raise ToolError(
@@ -408,36 +429,42 @@ async def workspace_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, A
 
 
 @tool(
-    "workspace_stop",
-    title="Stop workspace",
-    idempotent=True,
-    schema=obj({"workspace": WORKSPACE_REF}, ("workspace",)),
-    description="""
-        Stop a running workspace to free runner resources. Files on its disk
-        are kept; running agents and processes are interrupted. Stopping an
-        already stopped workspace is a no-op.
-    """,
+    ToolContract(
+        "workspace_stop",
+        title="Stop workspace",
+        idempotent=True,
+        input_schema=obj({"workspace": WORKSPACE_REF}, ("workspace",)),
+        description="""
+            Stop a running workspace to free runner resources. Files on its disk
+            are kept; running agents and processes are interrupted. Stopping an
+            already stopped workspace is a no-op.
+        """,
+    )
 )
 async def workspace_stop(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """Stop workspace (the ``workspace_stop`` tool)."""
     workspace = await sync_to_async(resolve.workspace)(ctx, args["workspace"])
-    if str(workspace.status) != WorkspaceStatus.STOPPED:
+    if workspace.status != WorkspaceStatus.STOPPED.value:
         await get_runner_service().workspace_lifecycle.stop_workspace(workspace.id)
-    workspace = await sync_to_async(resolve.workspace)(ctx, str(workspace.id))
-    return await sync_to_async(workspace_summary)(workspace)
+    _stopped, data = await sync_to_async(_summary_of)(ctx, workspace.id)
+    return data
 
 
 @tool(
-    "workspace_delete",
-    title="Delete workspace",
-    destructive=True,
-    schema=obj({"workspace": WORKSPACE_REF}, ("workspace",)),
-    description="""
-        Permanently delete a workspace and its disk; its chats and scheduled
-        tasks go with it. This cannot be undone; confirm with the user first
-        unless they asked for it explicitly.
-    """,
+    ToolContract(
+        "workspace_delete",
+        title="Delete workspace",
+        destructive=True,
+        input_schema=obj({"workspace": WORKSPACE_REF}, ("workspace",)),
+        description="""
+            Permanently delete a workspace and its disk; its chats and scheduled
+            tasks go with it. This cannot be undone; confirm with the user first
+            unless they asked for it explicitly.
+        """,
+    )
 )
 async def workspace_delete(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """Delete workspace (the ``workspace_delete`` tool)."""
     workspace = await sync_to_async(resolve.workspace)(ctx, args["workspace"])
     await get_runner_service().workspace_lifecycle.remove_workspace(workspace.id)
     return {
