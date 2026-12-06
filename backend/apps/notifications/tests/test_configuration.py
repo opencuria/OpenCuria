@@ -2,9 +2,11 @@
 
 import asyncio
 import importlib.util
+import secrets
 import uuid
 
 import pytest
+from cryptography.fernet import Fernet
 from django.apps import apps
 from django.core.exceptions import ImproperlyConfigured
 
@@ -103,7 +105,15 @@ def test_only_production_defaults_to_the_public_opencuria_proxy(monkeypatch):
     # Development servers share the public default secret key, and with it
     # one push identity anyone can derive.
     monkeypatch.delenv("PUSH_PROXY_URL", raising=False)
-    assert _settings_module("base").PUSH_PROXY_URL == "https://push.opencuria.dev"
+    for name, value in {
+        "DJANGO_SECRET_KEY": secrets.token_urlsafe(48),
+        "CREDENTIAL_ENCRYPTION_KEY": Fernet.generate_key().decode(),
+        "MCP_OAUTH_CALLBACK_URL": "https://cp.example.com/api/v1/mcp-oauth/callback/",
+        "MCP_OAUTH_FRONTEND_RETURN_URL": "https://cp.example.com/",
+    }.items():
+        monkeypatch.setenv(name, value)
+    production = _settings_module("production")
+    assert production.PUSH_PROXY_URL == "https://push.opencuria.dev"
     assert _settings_module("development").PUSH_PROXY_URL == ""
     monkeypatch.setenv("PUSH_PROXY_URL", "http://127.0.0.1:8090")
     assert _settings_module("development").PUSH_PROXY_URL == "http://127.0.0.1:8090"
