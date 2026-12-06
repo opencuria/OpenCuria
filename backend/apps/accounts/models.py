@@ -137,6 +137,7 @@ class User(auth_models.AbstractUser):
     email: models.EmailField[str, str] = models.EmailField(unique=True)
     # Inherited fields, typed here: django-stubs leaves their generics unsolved.
     password: models.CharField[str, str]
+    username: models.CharField[str, str]
     first_name: models.CharField[str, str]
     last_name: models.CharField[str, str]
     is_staff: models.BooleanField[bool, bool]
