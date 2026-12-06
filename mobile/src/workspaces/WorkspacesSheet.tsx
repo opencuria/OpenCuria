@@ -3,6 +3,7 @@ import { Platform } from "react-native";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import type {
+  NativeFormEmptyState,
   NativeFormItemRow,
   NativeFormSection,
   NativeFormSwipeAction,
@@ -12,7 +13,10 @@ import { NativeModal } from "../ui/NativeModal";
 import { CaptureImageSheet } from "./CaptureImageSheet";
 import { CreateWorkspaceSheet } from "./CreateWorkspaceSheet";
 import { WorkspaceDetailSheet } from "./WorkspaceDetailSheet";
-import { useWorkspaceCatalog } from "./useWorkspaceCatalog";
+import {
+  useWorkspaceCatalog,
+  type WorkspaceCatalog,
+} from "./useWorkspaceCatalog";
 import {
   confirmRecreateWorkspace,
   confirmRemoveWorkspace,
@@ -26,6 +30,7 @@ import {
   workspaceStatus,
   workspaceSubtitle,
   workspaceSymbol,
+  type WorkspaceState,
 } from "./workspacePresentation";
 
 /** Room for Android's "New workspace" button; iOS shows it in the navigation bar. */
@@ -55,224 +60,329 @@ function canOpen(workspace: Workspace): boolean {
   );
 }
 
-/**
- * All workspaces of the organization: search, status groups, swipe and
- * context actions, and the sheets to create, edit and capture workspaces.
- */
-export function WorkspacesSheet({
-  visible,
-  onClose,
-  client,
-  organizationId,
+const STOP = {
+  id: "stop",
+  title: "Stop",
+  symbol: "stop.fill",
+  tone: "muted",
+} as const;
+const START = {
+  id: "start",
+  title: "Start",
+  symbol: "play.fill",
+  tone: "success",
+} as const;
+const REMOVE = {
+  id: "remove",
+  title: "Remove",
+  symbol: "trash",
+  destructive: true,
+} as const;
+const EDIT = {
+  id: "details",
+  title: "Edit",
+  symbol: "pencil",
+  tone: "muted",
+} as const;
+
+/** What the rows need besides their workspace. */
+interface RowContext {
+  activeWorkspaceId: string | null;
+  open: (workspace: Workspace) => void;
+  details: (workspaceId: string) => void;
+  act: (workspace: Workspace, id: string) => void;
+}
+
+function swipes(workspace: Workspace, state: WorkspaceState) {
+  const running = workspace.status === "running" && workspace.runner_online;
+  const leading: NativeFormSwipeAction[] =
+    running && state.actions.stop ? [STOP] : state.actions.start ? [START] : [];
+  const trailing: NativeFormSwipeAction[] = [
+    ...(state.actions.remove ? [REMOVE] : []),
+    ...(workspace.status === "deleted" ? [] : [EDIT]),
+  ];
+  return { leading, trailing };
+}
+
+function workspaceRow(
+  workspace: Workspace,
+  context: RowContext,
+): NativeFormItemRow {
+  const state = workspaceState(workspace);
+  const subtitle = workspaceSubtitle(workspace, state);
+  const { leading, trailing } = swipes(workspace, state);
+  const update =
+    workspace.base_image?.update_available && !workspace.pending_base_image;
+  const openable = canOpen(workspace);
+  return {
+    kind: "item",
+    id: workspace.id,
+    testID: `workspace-row-${workspace.id}`,
+    title: workspace.name,
+    subtitle: subtitle.text,
+    subtitleTone: subtitle.tone,
+    status: workspaceStatus(state.tone),
+    symbol: workspaceSymbol(state.tone),
+    tile: true,
+    selected: workspace.id === context.activeWorkspaceId,
+    busy: state.busy,
+    // An update cannot start while the workspace is busy.
+    badge: update && !state.busy ? "Update" : undefined,
+    disabled: !openable,
+    onPress: openable
+      ? () => {
+          context.open(workspace);
+        }
+      : undefined,
+    onInfo:
+      workspace.status === "deleted"
+        ? undefined
+        : () => {
+            context.details(workspace.id);
+          },
+    infoLabel: `Details for ${workspace.name}`,
+    actions: workspaceMenuActions(workspace, state, { canOpenChat: openable }),
+    leadingSwipe: leading,
+    trailingSwipe: trailing,
+    onAction: (id) => {
+      context.act(workspace, id);
+    },
+  };
+}
+
+/** The list is empty: a failed load, no search result, or no workspace. */
+function emptyState(
+  { error, workspaces }: Pick<WorkspacesSheetProps, "error" | "workspaces">,
+  query: string,
+  retry: { run: () => void; busy: boolean },
+  create: () => void,
+): NativeFormEmptyState {
+  if (error && !workspaces.length)
+    return loadErrorState("workspaces", error, retry.run, retry.busy);
+  if (query.trim())
+    return {
+      title: "No results",
+      description: `Nothing matches “${query.trim()}”.`,
+      symbol: "magnifyingglass",
+    };
+  return {
+    title: "No workspaces yet",
+    description: "Create a workspace to start working with an agent.",
+    symbol: "server.rack",
+    action: {
+      title: "New workspace",
+      symbol: "plus",
+      onPress: create,
+      testID: "empty-new-workspace",
+    },
+  };
+}
+
+/** The groups, below a failed refresh that kept the last list. */
+function listSections(
+  { error, workspaces }: Pick<WorkspacesSheetProps, "error" | "workspaces">,
+  list: ReturnType<typeof useListState>,
+  context: RowContext,
+): NativeFormSection[] {
+  return [
+    ...(error && workspaces.length
+      ? [
+          {
+            id: "error",
+            rows: errorRows("workspaces", error, list.retry, list.retrying),
+          },
+        ]
+      : []),
+    ...list.groups.map((group) => ({
+      id: group.id,
+      title: group.title,
+      rows: group.workspaces.map((item) => workspaceRow(item, context)),
+    })),
+  ];
+}
+
+/** Search, removed workspaces and retrying of the list. */
+function useListState({
   workspaces,
-  loading,
-  error,
-  activeWorkspaceId,
-  onOpenWorkspace,
   onRefresh,
-}: WorkspacesSheetProps): React.JSX.Element | null {
+  onOpenWorkspace,
+}: WorkspacesSheetProps) {
   const [query, setQuery] = useState("");
   const [retrying, setRetrying] = useState(false);
   const [showRemoved, setShowRemoved] = useState(false);
-  const [detailId, setDetailId] = useState<string | null>(null);
-  const [captureId, setCaptureId] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
-  const catalog = useWorkspaceCatalog(client, visible);
-
-  const detail = workspaces.find((item) => item.id === detailId) ?? null;
-  const capturing = workspaces.find((item) => item.id === captureId) ?? null;
-  const hasRemoved = workspaces.some((item) => item.status === "deleted");
   const groups = useMemo(
     () => groupWorkspaces(workspaces, { query, showRemoved }),
     [workspaces, query, showRemoved],
   );
-
-  if (!visible) return null;
-
-  const open = (workspace: Workspace) => {
-    setQuery("");
-    onOpenWorkspace(workspace);
+  return {
+    query,
+    setQuery,
+    retrying,
+    showRemoved,
+    groups,
+    toggleRemoved: () => {
+      setShowRemoved((value) => !value);
+    },
+    open: (workspace: Workspace) => {
+      setQuery("");
+      onOpenWorkspace(workspace);
+    },
+    retry: () => {
+      setRetrying(true);
+      void onRefresh().finally(() => {
+        setRetrying(false);
+      });
+    },
   };
-  const retry = () => {
-    setRetrying(true);
-    void onRefresh().finally(() => {
-      setRetrying(false);
-    });
+}
+
+/** Which sheet is open above the list. */
+function useWorkspaceSheets() {
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [captureId, setCaptureId] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  return {
+    detailId,
+    setDetailId,
+    captureId,
+    setCaptureId,
+    creating,
+    setCreating,
   };
+}
+
+/** Starts, stops, resets or removes a workspace, or opens a sheet for it. */
+function workspaceAction(
+  props: WorkspacesSheetProps,
+  sheets: ReturnType<typeof useWorkspaceSheets>,
+  open: (workspace: Workspace) => void,
+): (workspace: Workspace, id: string) => void {
+  const { client, onRefresh } = props;
   const changed = (ok: boolean) => {
     if (ok) void onRefresh();
   };
-  const act = (workspace: Workspace, id: string) => {
-    if (id === "open") open(workspace);
-    else if (id === "details") setDetailId(workspace.id);
-    else if (id === "start")
-      void startWorkspace(client, workspace).then(changed);
-    else if (id === "stop") void stopWorkspace(client, workspace).then(changed);
-    else if (id === "capture") setCaptureId(workspace.id);
-    else if (id === "reset")
-      void confirmRecreateWorkspace(client, workspace).then(changed);
-    else if (id === "remove")
-      void confirmRemoveWorkspace(client, workspace).then(changed);
+  const actions: Readonly<Record<string, (workspace: Workspace) => void>> = {
+    open,
+    details: (workspace) => {
+      sheets.setDetailId(workspace.id);
+    },
+    start: (workspace) => void startWorkspace(client, workspace).then(changed),
+    stop: (workspace) => void stopWorkspace(client, workspace).then(changed),
+    capture: (workspace) => {
+      sheets.setCaptureId(workspace.id);
+    },
+    reset: (workspace) =>
+      void confirmRecreateWorkspace(client, workspace).then(changed),
+    remove: (workspace) =>
+      void confirmRemoveWorkspace(client, workspace).then(changed),
   };
-
-  const row = (workspace: Workspace): NativeFormItemRow => {
-    const state = workspaceState(workspace);
-    const subtitle = workspaceSubtitle(workspace, state);
-    const running = workspace.status === "running" && workspace.runner_online;
-    const leading: NativeFormSwipeAction[] =
-      running && state.actions.stop
-        ? [{ id: "stop", title: "Stop", symbol: "stop.fill", tone: "muted" }]
-        : state.actions.start
-          ? [
-              {
-                id: "start",
-                title: "Start",
-                symbol: "play.fill",
-                tone: "success",
-              },
-            ]
-          : [];
-    const trailing: NativeFormSwipeAction[] = [
-      ...(state.actions.remove
-        ? [
-            {
-              id: "remove",
-              title: "Remove",
-              symbol: "trash" as const,
-              destructive: true,
-            },
-          ]
-        : []),
-      ...(workspace.status === "deleted"
-        ? []
-        : [
-            {
-              id: "details",
-              title: "Edit",
-              symbol: "pencil" as const,
-              tone: "muted" as const,
-            },
-          ]),
-    ];
-    const update =
-      workspace.base_image?.update_available && !workspace.pending_base_image;
-    return {
-      kind: "item",
-      id: workspace.id,
-      testID: `workspace-row-${workspace.id}`,
-      title: workspace.name,
-      subtitle: subtitle.text,
-      subtitleTone: subtitle.tone,
-      status: workspaceStatus(state.tone),
-      symbol: workspaceSymbol(state.tone),
-      tile: true,
-      selected: workspace.id === activeWorkspaceId,
-      busy: state.busy,
-      // An update cannot start while the workspace is busy.
-      badge: update && !state.busy ? "Update" : undefined,
-      disabled: !canOpen(workspace),
-      onPress: canOpen(workspace)
-        ? () => {
-            open(workspace);
-          }
-        : undefined,
-      onInfo:
-        workspace.status === "deleted"
-          ? undefined
-          : () => {
-              setDetailId(workspace.id);
-            },
-      infoLabel: `Details for ${workspace.name}`,
-      actions: workspaceMenuActions(workspace, state, {
-        canOpenChat: canOpen(workspace),
-      }),
-      leadingSwipe: leading,
-      trailingSwipe: trailing,
-      onAction: (id) => {
-        act(workspace, id);
-      },
-    };
+  return (workspace, id) => {
+    actions[id]?.(workspace);
   };
+}
 
-  const sections: NativeFormSection[] = [
-    // A failed refresh keeps the last list and says so above it.
-    ...(error && workspaces.length
-      ? [{ id: "error", rows: errorRows("workspaces", error, retry, retrying) }]
-      : []),
-    ...groups.map((group) => ({
-      id: group.id,
-      title: group.title,
-      rows: group.workspaces.map(row),
-    })),
-  ];
+/**
+ * All workspaces of the organization: search, status groups, swipe and
+ * context actions, and the sheets to create, edit and capture workspaces.
+ */
+export function WorkspacesSheet(
+  props: WorkspacesSheetProps,
+): React.JSX.Element | null {
+  const { visible, client, workspaces, onRefresh } = props;
+  const list = useListState(props);
+  const { query, open } = list;
+  const sheets = useWorkspaceSheets();
+  const catalog = useWorkspaceCatalog(client, visible);
+  if (!visible) return null;
+
+  const create = () => {
+    sheets.setCreating(true);
+  };
+  const context: RowContext = {
+    activeWorkspaceId: props.activeWorkspaceId,
+    open,
+    details: sheets.setDetailId,
+    act: workspaceAction(props, sheets, open),
+  };
+  const sections = listSections(props, list, context);
+  const hasRemoved = workspaces.some((item) => item.status === "deleted");
 
   return (
     <NativeModal
       visible
-      onClose={onClose}
+      onClose={props.onClose}
       title="Workspaces"
       largeTitle
       search={{
         value: query,
-        onChange: setQuery,
+        onChange: list.setQuery,
         placeholder: "Search workspaces",
       }}
       primaryAction={{
         title: "New workspace",
         symbol: "plus",
-        onPress: () => {
-          setCreating(true);
-        },
+        onPress: create,
         testID: "new-workspace",
       }}
-      actions={
-        hasRemoved
-          ? [
+      {...(hasRemoved
+        ? {
+            actions: [
               {
                 id: "removed",
                 title: "Show removed workspaces",
-                selected: showRemoved,
+                selected: list.showRemoved,
               },
-            ]
-          : undefined
-      }
+            ],
+          }
+        : {})}
       onAction={(id) => {
-        if (id === "removed") setShowRemoved((value) => !value);
+        if (id === "removed") list.toggleRemoved();
       }}
       testID="workspace-picker-sheet"
       form={{
         sections,
-        loading: loading && !workspaces.length,
+        loading: props.loading && !workspaces.length,
         onRefresh: async () => {
           await Promise.allSettled([onRefresh(), catalog.reload()]);
         },
-        empty:
-          error && !workspaces.length
-            ? loadErrorState("workspaces", error, retry, retrying)
-            : query.trim()
-              ? {
-                  title: "No results",
-                  description: `Nothing matches “${query.trim()}”.`,
-                  symbol: "magnifyingglass",
-                }
-              : {
-                  title: "No workspaces yet",
-                  description:
-                    "Create a workspace to start working with an agent.",
-                  symbol: "server.rack",
-                  action: {
-                    title: "New workspace",
-                    symbol: "plus",
-                    onPress: () => {
-                      setCreating(true);
-                    },
-                    testID: "empty-new-workspace",
-                  },
-                },
+        empty: emptyState(
+          props,
+          query,
+          { run: list.retry, busy: list.retrying },
+          create,
+        ),
         contentInsetBottom: NEW_WORKSPACE_INSET,
         testID: "workspace-list",
       }}
     >
+      <WorkspaceSheets
+        {...props}
+        sheets={sheets}
+        catalog={catalog}
+        open={open}
+      />
+    </NativeModal>
+  );
+}
+
+function WorkspaceSheets({
+  client,
+  organizationId,
+  workspaces,
+  onRefresh,
+  sheets,
+  catalog,
+  open,
+}: WorkspacesSheetProps & {
+  sheets: ReturnType<typeof useWorkspaceSheets>;
+  catalog: WorkspaceCatalog;
+  open: (workspace: Workspace) => void;
+}): React.JSX.Element {
+  const detail = workspaces.find((item) => item.id === sheets.detailId) ?? null;
+  const capturing =
+    workspaces.find((item) => item.id === sheets.captureId) ?? null;
+  return (
+    <>
       <WorkspaceDetailSheet
         workspace={detail}
         client={client}
@@ -280,24 +390,24 @@ export function WorkspacesSheet({
         organizationId={organizationId}
         canOpenChat={Boolean(detail && canOpen(detail))}
         onClose={() => {
-          setDetailId(null);
+          sheets.setDetailId(null);
         }}
         onOpenChat={(workspace) => {
-          setDetailId(null);
+          sheets.setDetailId(null);
           open(workspace);
         }}
         onChanged={onRefresh}
       />
       <CreateWorkspaceSheet
-        visible={creating}
+        visible={sheets.creating}
         client={client}
         catalog={catalog}
         organizationId={organizationId}
         onClose={() => {
-          setCreating(false);
+          sheets.setCreating(false);
         }}
         onCreated={async () => {
-          setCreating(false);
+          sheets.setCreating(false);
           await onRefresh();
         }}
       />
@@ -306,12 +416,12 @@ export function WorkspacesSheet({
         client={client}
         catalog={catalog}
         onClose={() => {
-          setCaptureId(null);
+          sheets.setCaptureId(null);
         }}
         onCaptured={async () => {
           await Promise.allSettled([onRefresh(), catalog.reload()]);
         }}
       />
-    </NativeModal>
+    </>
   );
 }
