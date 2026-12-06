@@ -12,7 +12,7 @@ import {
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ThemeProvider } from "../../ui/theme";
 import { DesktopPanel } from "./DesktopPanel";
-import { actAsync } from "../../ui/testing.fixtures";
+import { actAsync, prop } from "../../ui/testing.fixtures";
 
 jest.mock(
   "lucide-react-native",
@@ -36,33 +36,33 @@ let mockPageMessage: ((data: string) => void) | null = null;
 let mockPageLoads = 0;
 let mockIncognito: boolean | undefined;
 jest.mock("react-native-webview", () => {
-  const React = require("react");
-  const { View } = require("react-native");
+  const { forwardRef, useEffect, useImperativeHandle } =
+    jest.requireActual<typeof import("react")>("react");
+  const { View } =
+    jest.requireActual<typeof import("react-native")>("react-native");
   return {
-    WebView: React.forwardRef(
-      (
-        props: {
-          source: { uri: string };
-          incognito?: boolean;
-          onMessage: (event: unknown) => void;
-        },
-        ref: React.Ref<unknown>,
-      ) => {
-        React.useImperativeHandle(ref, () => ({
-          injectJavaScript: (script: string) => mockInjected.push(script),
-        }));
-        React.useEffect(() => {
-          mockPageLoads += 1;
-        }, []);
-        mockIncognito = props.incognito;
-        mockPageMessage = (data: string) => {
-          props.onMessage({ nativeEvent: { data } });
-        };
-        return (
-          <View testID="mock-webview" accessibilityHint={props.source.uri} />
-        );
+    WebView: forwardRef(function MockWebView(
+      props: {
+        source: { uri: string };
+        incognito?: boolean;
+        onMessage: (event: unknown) => void;
       },
-    ),
+      ref: React.Ref<unknown>,
+    ) {
+      useImperativeHandle(ref, () => ({
+        injectJavaScript: (script: string) => mockInjected.push(script),
+      }));
+      useEffect(() => {
+        mockPageLoads += 1;
+      }, []);
+      mockIncognito = props.incognito;
+      mockPageMessage = (data: string) => {
+        props.onMessage({ nativeEvent: { data } });
+      };
+      return (
+        <View testID="mock-webview" accessibilityHint={props.source.uri} />
+      );
+    }),
   };
 });
 
@@ -84,9 +84,9 @@ function fakeClient() {
   const handlers = new Map<string, Set<Handler>>();
   let revision = 0;
   const desktop = {
-    start: jest.fn(async (_id: string, intent: { intent_revision: number }) => {
+    start: jest.fn((_id: string, intent: { intent_revision: number }) => {
       revision = intent.intent_revision;
-      return { task_id: "start" };
+      return Promise.resolve({ task_id: "start" });
     }),
     stop: jest.fn(() => Promise.resolve({ task_id: "stop" })),
     renew: jest.fn(() => Promise.resolve(heldStatus(revision))),
@@ -192,9 +192,6 @@ async function renderConnected({
   return fake;
 }
 
-const screenStyle = () =>
-  StyleSheet.flatten(screen.getByTestId("desktop-screen").props.style);
-
 beforeEach(() => {
   // Lease renewals and release grace periods must not outlive a test.
   jest.useFakeTimers({
@@ -234,10 +231,10 @@ it("starts the desktop when shown and loads the viewer once the lease is held", 
     },
     expect.anything(),
   );
-  expect(screen.getByTestId("mock-webview").props.accessibilityHint).toBe(
+  expect(prop(screen.getByTestId("mock-webview"), "accessibilityHint")).toBe(
     "https://curia.test/ws/desktop/ws/?intent_revision=1",
   );
-  expect(screen.getByTestId("desktop-status").props.children).toBe("Connected");
+  expect(screen.getByTestId("desktop-status")).toHaveTextContent("Connected");
   // The remote pointer is synced to the native cursor once connected.
   expect(mockInjected.at(-1)).toContain(".pointer(960,540,0,");
   expect(screen.getByTestId("desktop-show-keyboard")).toBeTruthy();
@@ -286,7 +283,7 @@ function startComputerUse(fake: ReturnType<typeof fakeClient>) {
 it("leaves the screen uncovered and read-only while Computer Use drives it, with Take control in the bar", async () => {
   const fake = await renderConnected();
   startComputerUse(fake);
-  expect(screen.getByTestId("desktop-status").props.children).toBe(
+  expect(screen.getByTestId("desktop-status")).toHaveTextContent(
     "Computer Use is in control",
   );
   // Nothing is laid over the screen; the action sits in the status bar.
@@ -300,7 +297,7 @@ it("leaves the screen uncovered and read-only while Computer Use drives it, with
   });
   expect(fake.desktop.takeControl).toHaveBeenCalledWith("ws");
   expect(screen.queryByTestId("desktop-take-control")).toBeNull();
-  expect(screen.getByTestId("desktop-status").props.children).toBe("Connected");
+  expect(screen.getByTestId("desktop-status")).toHaveTextContent("Connected");
   expect(screen.getByTestId("desktop-show-keyboard")).toBeTruthy();
 });
 
@@ -327,7 +324,7 @@ it("pastes the phone clipboard and stops the desktop from the menu", async () =>
     viewer_client_id: "11111111-2222-4333-8444-555555555555",
     intent_revision: 1,
   });
-  expect(screen.getByTestId("desktop-status").props.children).toBe("Stopped");
+  expect(screen.getByTestId("desktop-status")).toHaveTextContent("Stopped");
   expect(screen.getByTestId("desktop-stopped")).toBeTruthy();
 });
 
@@ -343,13 +340,14 @@ it("shows the screen alone, like a full-screen video, while a phone is turned si
   expect(screen.queryByTestId("desktop-trackpad")).toBeNull();
   expect(screen.queryByTestId("desktop-show-keyboard")).toBeNull();
   // 1280x720 fitted to the full height, without a frame.
-  expect(screenStyle()).toMatchObject({ width: 693, height: 390 });
-  expect(screenStyle().borderWidth).toBeUndefined();
+  const remote = screen.getByTestId("desktop-screen");
+  expect(remote).toHaveStyle({ width: 693, height: 390 });
+  expect(remote).not.toHaveStyle({ borderWidth: StyleSheet.hairlineWidth });
 
   setWindow(390, 844);
   layoutBody(390, 700);
   expect(onFullscreenChange).toHaveBeenLastCalledWith(false);
-  expect(screen.getByTestId("desktop-status").props.children).toBe("Connected");
+  expect(screen.getByTestId("desktop-status")).toHaveTextContent("Connected");
   expect(screen.getByTestId("desktop-trackpad")).toBeTruthy();
   expect(screen.getByTestId("desktop-show-keyboard")).toBeTruthy();
   // Turning the phone never reloads the desktop page.

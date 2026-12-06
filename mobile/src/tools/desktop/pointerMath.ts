@@ -14,6 +14,19 @@ export interface Size {
   height: number;
 }
 
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/** What the screen box shows: the framebuffer, zoomed and panned. */
+export interface ViewState {
+  fb: Size;
+  box: Size;
+  zoom: number;
+  pan: Point;
+}
+
 /** Largest zoom: one framebuffer pixel per point, at least 2×, at most 6×. */
 export function maxZoomFor(fb: Size, box: Size): number {
   "worklet";
@@ -38,18 +51,22 @@ export function pointerGain(speed: number): number {
   return 0.6 + eased * 1.9;
 }
 
+/** One finger stroke on the trackpad: points moved and the finger's speed. */
+export interface Stroke {
+  delta: Point;
+  /** Finger speed in points/ms. */
+  speed: number;
+}
+
 /**
- * Move the pointer by a finger delta (points). Movement is defined on the
- * visible screen, so zooming in automatically makes the pointer finer.
+ * Move the pointer by a finger stroke. Movement is defined on the visible
+ * screen, so zooming in automatically makes the pointer finer.
  */
 export function movePointer(
-  pointer: { x: number; y: number },
-  delta: { x: number; y: number },
-  speed: number,
-  fb: Size,
-  box: Size,
-  zoom: number,
-): { x: number; y: number } {
+  pointer: Point,
+  { delta, speed }: Stroke,
+  { fb, box, zoom }: Omit<ViewState, "pan">,
+): Point {
   "worklet";
   if (box.width <= 0 || box.height <= 0) return pointer;
   const gain = pointerGain(speed);
@@ -61,11 +78,7 @@ export function movePointer(
 }
 
 /** The pan range of a zoomed view. */
-export function clampPan(
-  pan: { x: number; y: number },
-  box: Size,
-  zoom: number,
-): { x: number; y: number } {
+export function clampPan(pan: Point, box: Size, zoom: number): Point {
   "worklet";
   return {
     x: clamp(pan.x, 0, Math.max(0, box.width * zoom - box.width)),
@@ -74,14 +87,9 @@ export function clampPan(
 }
 
 /** Where the pointer appears inside the screen box, in points. */
-export function pointerOnScreen(
-  pointer: { x: number; y: number },
-  fb: Size,
-  box: Size,
-  zoom: number,
-  pan: { x: number; y: number },
-): { x: number; y: number } {
+export function pointerOnScreen(pointer: Point, view: ViewState): Point {
   "worklet";
+  const { fb, box, zoom, pan } = view;
   return {
     x: (pointer.x / fb.width) * box.width * zoom - pan.x,
     y: (pointer.y / fb.height) * box.height * zoom - pan.y,
@@ -89,14 +97,9 @@ export function pointerOnScreen(
 }
 
 /** The framebuffer pixel under a point of the screen box. */
-export function screenToFramebuffer(
-  point: { x: number; y: number },
-  fb: Size,
-  box: Size,
-  zoom: number,
-  pan: { x: number; y: number },
-): { x: number; y: number } {
+export function screenToFramebuffer(point: Point, view: ViewState): Point {
   "worklet";
+  const { fb, box, zoom, pan } = view;
   if (box.width <= 0 || box.height <= 0) return { x: 0, y: 0 };
   return {
     x: clamp(
@@ -112,37 +115,37 @@ export function screenToFramebuffer(
   };
 }
 
+/** How far `at` must move to stay `margin` inside `[0, length]`. */
+function intoMargin(at: number, length: number, margin: number): number {
+  "worklet";
+  if (at < margin) return at - margin;
+  if (at > length - margin) return at - (length - margin);
+  return 0;
+}
+
 /** Keep the pointer inside the visible window (with a margin) while zoomed. */
 export function followPointer(
-  pointer: { x: number; y: number },
-  fb: Size,
-  box: Size,
-  zoom: number,
-  pan: { x: number; y: number },
+  pointer: Point,
+  view: ViewState,
   margin = 28,
-): { x: number; y: number } {
+): Point {
   "worklet";
+  const { box, zoom, pan } = view;
   if (zoom <= 1) return { x: 0, y: 0 };
-  const at = pointerOnScreen(pointer, fb, box, zoom, pan);
-  const marginX = Math.min(margin, box.width / 4);
-  const marginY = Math.min(margin, box.height / 4);
-  let x = pan.x;
-  let y = pan.y;
-  if (at.x < marginX) x -= marginX - at.x;
-  else if (at.x > box.width - marginX) x += at.x - (box.width - marginX);
-  if (at.y < marginY) y -= marginY - at.y;
-  else if (at.y > box.height - marginY) y += at.y - (box.height - marginY);
+  const at = pointerOnScreen(pointer, view);
+  const x =
+    pan.x + intoMargin(at.x, box.width, Math.min(margin, box.width / 4));
+  const y =
+    pan.y + intoMargin(at.y, box.height, Math.min(margin, box.height / 4));
   return clampPan({ x, y }, box, zoom);
 }
 
 /** Zoom to `next` while keeping the content under `focal` (box points) fixed. */
 export function zoomAround(
-  zoom: number,
+  { zoom, pan, box }: Omit<ViewState, "fb">,
   next: number,
-  pan: { x: number; y: number },
-  focal: { x: number; y: number },
-  box: Size,
-): { x: number; y: number } {
+  focal: Point,
+): Point {
   "worklet";
   const ratio = next / zoom;
   return clampPan(

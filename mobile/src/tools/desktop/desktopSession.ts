@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 import { randomUUID } from "expo-crypto";
 import type { OpenCuriaClient } from "@opencuria/client/client";
@@ -46,6 +40,97 @@ export interface DesktopViewerState {
 }
 
 /**
+ * The Computer Use runs driving the desktop: each status snapshot is
+ * authoritative, as on the web; realtime events add and remove runs.
+ */
+function useComputerUseRuns(snapshot: DesktopViewerSnapshot) {
+  const [runs, setRuns] = useState<ReadonlySet<string>>(() => new Set());
+  const [seenStatus, setSeenStatus] = useState(snapshot.status);
+  if (snapshot.status && seenStatus !== snapshot.status) {
+    setSeenStatus(snapshot.status);
+    setRuns(
+      snapshot.status.computer_use_active ? new Set(["active"]) : new Set(),
+    );
+  }
+  return [runs, setRuns] as const;
+}
+
+type SetRuns = ReturnType<typeof useComputerUseRuns>[1];
+
+/** Desktop and Computer Use events of the workspace. */
+function followDesktopEvents(
+  client: OpenCuriaClient,
+  coordinator: DesktopViewerCoordinator,
+  workspaceId: string,
+  setRuns: SetRuns,
+): () => void {
+  const realtime = client.realtime;
+  const refresh = (event: { workspace_id: string }) => {
+    if (event.workspace_id === workspaceId)
+      void coordinator.refresh(workspaceId);
+  };
+  const cleanups = [
+    realtime.subscribeWorkspace(workspaceId),
+    realtime.on("desktop:started", refresh),
+    realtime.on("desktop:stopped", refresh),
+    realtime.on("desktop:viewer_released", refresh),
+    realtime.on("harness.subtask_started", (event) => {
+      if (event.workspace_id !== workspaceId) return;
+      const runId = computerUseRunId(event);
+      if (runId) setRuns((current) => new Set([...current, runId]));
+    }),
+    realtime.on("harness.subtask_finished", (event) => {
+      if (event.workspace_id !== workspaceId) return;
+      const runId = computerUseRunId(event);
+      if (!runId) return;
+      setRuns((current) => {
+        const next = new Set(current);
+        next.delete(runId);
+        next.delete("active");
+        return next;
+      });
+    }),
+    realtime.onReconnect(() => {
+      if (coordinator.session(workspaceId).wanted)
+        void coordinator.refresh(workspaceId, true);
+    }),
+  ];
+  return () => {
+    for (const cleanup of cleanups) cleanup();
+  };
+}
+
+/** The viewer intent is held while mounted; showing the panel starts it. */
+function useViewerIntent(
+  coordinator: DesktopViewerCoordinator,
+  workspaceId: string,
+  active: boolean,
+): void {
+  useEffect(() => {
+    const owner = {};
+    coordinator.retain(workspaceId, owner);
+    return () => {
+      void coordinator.release(workspaceId, owner);
+    };
+  }, [coordinator, workspaceId]);
+
+  useEffect(() => {
+    if (active) void coordinator.acquire(workspaceId);
+  }, [active, coordinator, workspaceId]);
+
+  // Timers pause in the background; the lease may have expired meanwhile.
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active" && coordinator.session(workspaceId).wanted)
+        void coordinator.refresh(workspaceId, true);
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, [coordinator, workspaceId]);
+}
+
+/**
  * Holds this client's viewer intent while the panel is mounted, starts the
  * desktop once the panel is shown and follows desktop and Computer Use
  * events of the workspace. The lease ends (after the shared grace period)
@@ -61,80 +146,13 @@ export function useDesktopViewer(
     (listener) => coordinator.subscribe(workspaceId, listener),
     () => coordinator.snapshot(workspaceId),
   );
-  const [runs, setRuns] = useState<ReadonlySet<string>>(() => new Set());
+  const [runs, setRuns] = useComputerUseRuns(snapshot);
   const [takeControlBusy, setTakeControlBusy] = useState(false);
-  const statusRef = useRef(snapshot.status);
-
-  useEffect(() => {
-    const owner = {};
-    coordinator.retain(workspaceId, owner);
-    return () => {
-      void coordinator.release(workspaceId, owner);
-    };
-  }, [coordinator, workspaceId]);
-
-  useEffect(() => {
-    if (active) void coordinator.acquire(workspaceId);
-  }, [active, coordinator, workspaceId]);
-
-  // Each status snapshot is authoritative for Computer Use, as on the web.
-  useEffect(() => {
-    if (!snapshot.status || statusRef.current === snapshot.status) return;
-    statusRef.current = snapshot.status;
-    setRuns(
-      snapshot.status.computer_use_active ? new Set(["active"]) : new Set(),
-    );
-  }, [snapshot.status]);
-
-  useEffect(() => {
-    const realtime = client.realtime;
-    const refresh = (event: { workspace_id: string }) => {
-      if (event.workspace_id === workspaceId)
-        void coordinator.refresh(workspaceId);
-    };
-    const cleanups = [
-      realtime.subscribeWorkspace(workspaceId),
-      realtime.on("desktop:started", refresh),
-      realtime.on("desktop:stopped", refresh),
-      realtime.on("desktop:viewer_released", refresh),
-      realtime.on("harness.subtask_started", (event) => {
-        if (event.workspace_id !== workspaceId) return;
-        const runId = computerUseRunId(event);
-        if (runId) setRuns((current) => new Set([...current, runId]));
-      }),
-      realtime.on("harness.subtask_finished", (event) => {
-        if (event.workspace_id !== workspaceId) return;
-        const runId = computerUseRunId(event);
-        if (!runId) return;
-        setRuns((current) => {
-          const next = new Set(current);
-          next.delete(runId);
-          next.delete("active");
-          return next;
-        });
-      }),
-      realtime.onReconnect(() => {
-        if (coordinator.session(workspaceId).wanted)
-          void coordinator.refresh(workspaceId, true);
-      }),
-    ];
-    return () => {
-      cleanups.forEach((cleanup) => {
-        cleanup();
-      });
-    };
-  }, [client, coordinator, workspaceId]);
-
-  // Timers pause in the background; the lease may have expired meanwhile.
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active" && coordinator.session(workspaceId).wanted)
-        void coordinator.refresh(workspaceId, true);
-    });
-    return () => {
-      subscription.remove();
-    };
-  }, [coordinator, workspaceId]);
+  useViewerIntent(coordinator, workspaceId, active);
+  useEffect(
+    () => followDesktopEvents(client, coordinator, workspaceId, setRuns),
+    [client, coordinator, workspaceId, setRuns],
+  );
 
   const takeControl = async () => {
     if (takeControlBusy) return;

@@ -77,8 +77,7 @@ export function beyondSlop(dx: number, dy: number): { dx: number; dy: number } {
 
 export function find(touches: readonly Touch[], id: number): Touch | null {
   "worklet";
-  for (let index = 0; index < touches.length; index += 1)
-    if (touches[index].id === id) return touches[index];
+  for (const touch of touches) if (touch.id === id) return touch;
   return null;
 }
 
@@ -88,6 +87,43 @@ export function without(
 ): number[] {
   "worklet";
   return ids.filter((id) => find(touches, id) === null);
+}
+
+/** The two fingers a gesture follows and where they are. */
+export interface Fingers {
+  /** The fingers the gesture follows (-1: none). */
+  first: number;
+  second: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+/** `state` with its fingers at their positions among `touches`. */
+export function withTouches<S extends Fingers>(
+  state: S,
+  touches: readonly Touch[],
+): S {
+  "worklet";
+  const first = find(touches, state.first);
+  const second = find(touches, state.second);
+  return {
+    ...state,
+    x1: first ? first.x : state.x1,
+    y1: first ? first.y : state.y1,
+    x2: second ? second.x : state.x2,
+    y2: second ? second.y : state.y2,
+  };
+}
+
+/** The touches among `touches` that are not down yet. */
+export function newTouches(
+  down: readonly number[],
+  touches: readonly Touch[],
+): Touch[] {
+  "worklet";
+  return touches.filter((touch) => !down.includes(touch.id));
 }
 
 // --- Trackpad ---
@@ -109,17 +145,10 @@ type TrackpadPhase =
   /** Done; waits until every finger has left the pad. */
   | "spent";
 
-export interface TrackpadState {
+export interface TrackpadState extends Fingers {
   phase: TrackpadPhase;
   /** Every finger on the pad. */
   down: number[];
-  /** The fingers the gesture follows (-1: none). */
-  first: number;
-  second: number;
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
   /** Where the reference point (finger or two-finger midpoint) started... */
   startX: number;
   startY: number;
@@ -142,7 +171,6 @@ export interface TrackpadState {
   sequence: number;
 }
 
-/** @internal Exported for its tests. */
 export type TrackpadAction =
   | { type: "move"; dx: number; dy: number; speed: number }
   | { type: "scroll"; dx: number; dy: number }
@@ -191,67 +219,194 @@ function settled(state: TrackpadState): TrackpadState {
   return { ...state, phase: "idle", first: -1, second: -1 };
 }
 
+/** The first finger: a touch, or the second touch of a double tap. */
+function firstTouch(state: TrackpadState, touch: Touch, now: number) {
+  "worklet";
+  const doubleTap =
+    now - state.tapAt <= GESTURE.doubleTapMs &&
+    distance(touch.x, touch.y, state.tapX, state.tapY) <= GESTURE.doubleTapSlop;
+  const next: TrackpadState = {
+    ...state,
+    phase: doubleTap ? "press" : "touch",
+    first: touch.id,
+    second: -1,
+    x1: touch.x,
+    y1: touch.y,
+    startX: touch.x,
+    startY: touch.y,
+    lastX: touch.x,
+    lastY: touch.y,
+    startAt: now,
+    lastAt: now,
+    speed: 0,
+    together: false,
+    sequence: state.sequence + 1,
+  };
+  const actions: TrackpadAction[] = doubleTap
+    ? [{ type: "button", down: true }]
+    : [];
+  return {
+    state: next,
+    actions,
+    wakeIn: doubleTap ? GESTURE.grabMs : GESTURE.holdMs,
+  };
+}
+
+/** A second finger: right-click or scroll, never a hold any more. */
+function secondFinger(
+  state: TrackpadState,
+  touch: Touch,
+  now: number,
+): TrackpadState {
+  "worklet";
+  const midX = (state.x1 + touch.x) / 2;
+  const midY = (state.y1 + touch.y) / 2;
+  return {
+    ...state,
+    phase: "twoFingers",
+    second: touch.id,
+    x2: touch.x,
+    y2: touch.y,
+    startX: midX,
+    startY: midY,
+    lastX: midX,
+    lastY: midY,
+    span: distance(state.x1, state.y1, touch.x, touch.y),
+    together:
+      state.phase === "touch" && now - state.startAt <= GESTURE.twoFingerJoinMs,
+  };
+}
+
+/** One more finger on the pad; while the button is held it is ignored. */
+function addFinger(
+  state: TrackpadState,
+  touch: Touch,
+  now: number,
+): TrackpadState {
+  "worklet";
+  switch (state.phase) {
+    case "touch":
+    case "move":
+      return secondFinger(state, touch, now);
+    case "twoFingers":
+    case "scroll":
+      return { ...state, phase: "spent" };
+    default:
+      return state;
+  }
+}
+
 export function trackpadDown(
   previous: TrackpadState,
   touches: readonly Touch[],
   now: number,
 ): TrackpadStep {
   "worklet";
-  let state: TrackpadState = { ...previous, down: previous.down.slice() };
-  const actions: TrackpadAction[] = [];
-  let wakeIn = -1;
-  for (const touch of touches) {
-    if (state.down.indexOf(touch.id) !== -1) continue;
-    state.down.push(touch.id);
+  let step: TrackpadStep = { state: previous, actions: [], wakeIn: -1 };
+  for (const touch of newTouches(previous.down, touches)) {
+    const state = { ...step.state, down: [...step.state.down, touch.id] };
     if (state.phase === "idle") {
-      const doubleTap =
-        now - state.tapAt <= GESTURE.doubleTapMs &&
-        distance(touch.x, touch.y, state.tapX, state.tapY) <=
-          GESTURE.doubleTapSlop;
-      state = {
+      const first = firstTouch(state, touch, now);
+      step = { ...first, actions: [...step.actions, ...first.actions] };
+    } else step = { ...step, state: addFinger(state, touch, now) };
+  }
+  return step;
+}
+
+type TrackpadMove = Pick<TrackpadStep, "state" | "actions">;
+
+/** One finger left the slop circle: it moves, or drags a double tap's press. */
+function startMoving(state: TrackpadState, now: number): TrackpadMove {
+  "worklet";
+  const step = beyondSlop(state.x1 - state.startX, state.y1 - state.startY);
+  if (step.dx === 0 && step.dy === 0) return { state, actions: [] };
+  const press = state.phase === "press";
+  const actions: TrackpadAction[] = press
+    ? [{ type: "haptic", kind: "grab" }]
+    : [];
+  actions.push({ type: "move", dx: step.dx, dy: step.dy, speed: 0 });
+  return {
+    state: {
+      ...state,
+      phase: press ? "drag" : "move",
+      lastX: state.x1,
+      lastY: state.y1,
+      lastAt: now,
+      tapAt: -Infinity,
+    },
+    actions,
+  };
+}
+
+/** The pointer follows a moving (or dragging) finger with acceleration. */
+function keepMoving(state: TrackpadState, now: number): TrackpadMove {
+  "worklet";
+  const dx = state.x1 - state.lastX;
+  const dy = state.y1 - state.lastY;
+  if (dx === 0 && dy === 0) return { state, actions: [] };
+  const speed = smooth(state.speed, Math.hypot(dx, dy), now - state.lastAt);
+  return {
+    state: { ...state, lastX: state.x1, lastY: state.y1, lastAt: now, speed },
+    actions: [{ type: "move", dx, dy, speed }],
+  };
+}
+
+/** Two fingers that moved together start scrolling; pinched, they never tap. */
+function twoFingerMove(state: TrackpadState): TrackpadMove {
+  "worklet";
+  const midX = (state.x1 + state.x2) / 2;
+  const midY = (state.y1 + state.y2) / 2;
+  const step = beyondSlop(midX - state.startX, midY - state.startY);
+  if (step.dx !== 0 || step.dy !== 0)
+    return {
+      state: {
         ...state,
-        phase: doubleTap ? "press" : "touch",
-        first: touch.id,
-        second: -1,
-        x1: touch.x,
-        y1: touch.y,
-        startX: touch.x,
-        startY: touch.y,
-        lastX: touch.x,
-        lastY: touch.y,
-        startAt: now,
-        lastAt: now,
-        speed: 0,
-        together: false,
-        sequence: state.sequence + 1,
-      };
-      if (doubleTap) actions.push({ type: "button", down: true });
-      wakeIn = doubleTap ? GESTURE.grabMs : GESTURE.holdMs;
-    } else if (state.phase === "touch" || state.phase === "move") {
-      // A second finger: right-click or scroll, never a hold any more.
-      const midX = (state.x1 + touch.x) / 2;
-      const midY = (state.y1 + touch.y) / 2;
-      state = {
-        ...state,
-        phase: "twoFingers",
-        second: touch.id,
-        x2: touch.x,
-        y2: touch.y,
-        startX: midX,
-        startY: midY,
+        phase: "scroll",
         lastX: midX,
         lastY: midY,
-        span: distance(state.x1, state.y1, touch.x, touch.y),
-        together:
-          state.phase === "touch" &&
-          now - state.startAt <= GESTURE.twoFingerJoinMs,
-      };
-    } else if (state.phase === "twoFingers" || state.phase === "scroll") {
-      state = { ...state, phase: "spent" };
-    }
-    // While the button is held, extra fingers are ignored.
+        together: false,
+      },
+      actions: [{ type: "scroll", dx: step.dx, dy: step.dy }],
+    };
+  const spread = Math.abs(
+    distance(state.x1, state.y1, state.x2, state.y2) - state.span,
+  );
+  // Fingers pinching apart or together: not a tap.
+  if (spread > GESTURE.slop * 2)
+    return { state: { ...state, together: false }, actions: [] };
+  return { state, actions: [] };
+}
+
+/** Two fingers scroll by their midpoint's movement. */
+function scrollMove(state: TrackpadState): TrackpadMove {
+  "worklet";
+  const midX = (state.x1 + state.x2) / 2;
+  const midY = (state.y1 + state.y2) / 2;
+  const dx = midX - state.lastX;
+  const dy = midY - state.lastY;
+  if (dx === 0 && dy === 0) return { state, actions: [] };
+  return {
+    state: { ...state, lastX: midX, lastY: midY },
+    actions: [{ type: "scroll", dx, dy }],
+  };
+}
+
+function trackpadMoveBy(state: TrackpadState, now: number): TrackpadMove {
+  "worklet";
+  switch (state.phase) {
+    case "touch":
+    case "press":
+      return startMoving(state, now);
+    case "move":
+    case "drag":
+      return keepMoving(state, now);
+    case "twoFingers":
+      return twoFingerMove(state);
+    case "scroll":
+      return scrollMove(state);
+    default:
+      return { state, actions: [] };
   }
-  return { state, actions, wakeIn };
 }
 
 export function trackpadMove(
@@ -260,74 +415,110 @@ export function trackpadMove(
   now: number,
 ): TrackpadStep {
   "worklet";
-  const actions: TrackpadAction[] = [];
-  const first = find(touches, previous.first);
-  const second = find(touches, previous.second);
-  let state: TrackpadState = {
-    ...previous,
-    x1: first ? first.x : previous.x1,
-    y1: first ? first.y : previous.y1,
-    x2: second ? second.x : previous.x2,
-    y2: second ? second.y : previous.y2,
+  return { ...trackpadMoveBy(withTouches(previous, touches), now), wakeIn: -1 };
+}
+
+/** What lifting fingers ends; `quick` when the touch was short enough to tap. */
+interface Release {
+  state: TrackpadState;
+  now: number;
+  quick: boolean;
+}
+
+/** A lifted touch taps (left click) when quick, else it was a rest. */
+function releaseTouch({ state, now, quick }: Release): TrackpadMove {
+  "worklet";
+  if (!quick)
+    return { state: settled({ ...state, tapAt: -Infinity }), actions: [] };
+  return {
+    state: settled({
+      ...state,
+      tapAt: now,
+      tapX: state.startX,
+      tapY: state.startY,
+    }),
+    actions: [
+      { type: "click", button: "left" },
+      { type: "haptic", kind: "click" },
+    ],
   };
-  const phase = state.phase;
-  if (phase === "touch" || phase === "press") {
-    const step = beyondSlop(state.x1 - state.startX, state.y1 - state.startY);
-    if (step.dx === 0 && step.dy === 0) return { state, actions, wakeIn: -1 };
-    state = {
-      ...state,
-      phase: phase === "touch" ? "move" : "drag",
-      lastX: state.x1,
-      lastY: state.y1,
-      lastAt: now,
-      tapAt: -Infinity,
-    };
-    if (phase === "press") actions.push({ type: "haptic", kind: "grab" });
-    actions.push({ type: "move", dx: step.dx, dy: step.dy, speed: 0 });
-  } else if (phase === "move" || phase === "drag") {
-    const dx = state.x1 - state.lastX;
-    const dy = state.y1 - state.lastY;
-    if (dx === 0 && dy === 0) return { state, actions, wakeIn: -1 };
-    const speed = smooth(state.speed, Math.hypot(dx, dy), now - state.lastAt);
-    state = {
-      ...state,
-      lastX: state.x1,
-      lastY: state.y1,
-      lastAt: now,
-      speed,
-    };
-    actions.push({ type: "move", dx, dy, speed });
-  } else if (phase === "twoFingers") {
-    const midX = (state.x1 + state.x2) / 2;
-    const midY = (state.y1 + state.y2) / 2;
-    const step = beyondSlop(midX - state.startX, midY - state.startY);
-    const spread = Math.abs(
-      distance(state.x1, state.y1, state.x2, state.y2) - state.span,
-    );
-    if (step.dx !== 0 || step.dy !== 0) {
-      state = {
-        ...state,
-        phase: "scroll",
-        lastX: midX,
-        lastY: midY,
-        together: false,
-      };
-      actions.push({ type: "scroll", dx: step.dx, dy: step.dy });
-    } else if (spread > GESTURE.slop * 2) {
-      // Fingers pinching apart or together: not a tap.
-      state = { ...state, together: false };
-    }
-  } else if (phase === "scroll") {
-    const midX = (state.x1 + state.x2) / 2;
-    const midY = (state.y1 + state.y2) / 2;
-    const dx = midX - state.lastX;
-    const dy = midY - state.lastY;
-    if (dx !== 0 || dy !== 0) {
-      state = { ...state, lastX: midX, lastY: midY };
-      actions.push({ type: "scroll", dx, dy });
-    }
+}
+
+/** Lifted quickly, a double tap's press completes a double click. */
+function releasePress({ state, now, quick }: Release): TrackpadMove {
+  "worklet";
+  const actions: TrackpadAction[] = [{ type: "button", down: false }];
+  if (quick) actions.push({ type: "haptic", kind: "click" });
+  return {
+    state: settled({ ...state, tapAt: quick ? now : -Infinity }),
+    actions,
+  };
+}
+
+/** Two fingers tapped together right-click. */
+function releaseTwoFingers({ state, now }: Release): TrackpadMove {
+  "worklet";
+  const tapped =
+    state.together && now - state.startAt <= GESTURE.twoFingerTapMs;
+  const actions: TrackpadAction[] = tapped
+    ? [
+        { type: "click", button: "right" },
+        { type: "haptic", kind: "click" },
+      ]
+    : [];
+  return { state: settled({ ...state, tapAt: -Infinity }), actions };
+}
+
+/** A lifted gesture finger ends the gesture; `button` releases a drag. */
+function releaseGesture({ state }: Release, button: boolean): TrackpadMove {
+  "worklet";
+  const actions: TrackpadAction[] = button
+    ? [{ type: "button", down: false }]
+    : [];
+  return { state: settled({ ...state, tapAt: -Infinity }), actions };
+}
+
+/** The gesture's own finger (one of two for two-finger gestures) lifted. */
+function gestureFingerUp(
+  state: TrackpadState,
+  touches: readonly Touch[],
+): boolean {
+  "worklet";
+  const firstUp = find(touches, state.first) !== null;
+  if (state.phase === "twoFingers" || state.phase === "scroll")
+    return firstUp || find(touches, state.second) !== null;
+  return firstUp;
+}
+
+function releaseBy(release: Release): TrackpadMove {
+  "worklet";
+  switch (release.state.phase) {
+    case "touch":
+      return releaseTouch(release);
+    case "press":
+      return releasePress(release);
+    case "twoFingers":
+      return releaseTwoFingers(release);
+    case "drag":
+      return releaseGesture(release, true);
+    case "move":
+    case "scroll":
+      return releaseGesture(release, false);
+    default:
+      return { state: release.state, actions: [] };
   }
-  return { state, actions, wakeIn: -1 };
+}
+
+/** Lost track of the gesture's finger: never leave the button down. */
+function releaseLost({ state, actions }: TrackpadMove): TrackpadMove {
+  "worklet";
+  if (state.down.length > 0 || state.phase === "idle")
+    return { state, actions };
+  const held = state.phase === "press" || state.phase === "drag";
+  return {
+    state: settled({ ...state, tapAt: -Infinity }),
+    actions: held ? [...actions, { type: "button", down: false }] : actions,
+  };
 }
 
 export function trackpadUp(
@@ -336,70 +527,14 @@ export function trackpadUp(
   now: number,
 ): TrackpadStep {
   "worklet";
-  const actions: TrackpadAction[] = [];
-  let state: TrackpadState = {
+  const state: TrackpadState = {
     ...previous,
     down: without(previous.down, touches),
   };
-  const firstUp = find(touches, state.first) !== null;
-  const secondUp = find(touches, state.second) !== null;
-  const quick = now - state.startAt <= GESTURE.tapMs;
-  switch (state.phase) {
-    case "touch":
-      if (!firstUp) break;
-      if (quick) {
-        actions.push({ type: "click", button: "left" });
-        actions.push({ type: "haptic", kind: "click" });
-        state = {
-          ...state,
-          tapAt: now,
-          tapX: state.startX,
-          tapY: state.startY,
-        };
-      } else state = { ...state, tapAt: -Infinity };
-      state = settled(state);
-      break;
-    case "press":
-      if (!firstUp) break;
-      // Lifted quickly, the press completes a double click.
-      actions.push({ type: "button", down: false });
-      if (quick) {
-        actions.push({ type: "haptic", kind: "click" });
-        state = { ...state, tapAt: now };
-      } else state = { ...state, tapAt: -Infinity };
-      state = settled(state);
-      break;
-    case "drag":
-      if (!firstUp) break;
-      actions.push({ type: "button", down: false });
-      state = settled({ ...state, tapAt: -Infinity });
-      break;
-    case "move":
-      if (!firstUp) break;
-      state = settled({ ...state, tapAt: -Infinity });
-      break;
-    case "twoFingers":
-      if (!firstUp && !secondUp) break;
-      if (state.together && now - state.startAt <= GESTURE.twoFingerTapMs) {
-        actions.push({ type: "click", button: "right" });
-        actions.push({ type: "haptic", kind: "click" });
-      }
-      state = settled({ ...state, tapAt: -Infinity });
-      break;
-    case "scroll":
-      if (!firstUp && !secondUp) break;
-      state = settled({ ...state, tapAt: -Infinity });
-      break;
-    default:
-      break;
-  }
-  if (state.down.length === 0 && state.phase !== "idle") {
-    // Lost track of the gesture's finger: never leave the button down.
-    if (state.phase === "press" || state.phase === "drag")
-      actions.push({ type: "button", down: false });
-    state = settled({ ...state, tapAt: -Infinity });
-  }
-  return { state, actions, wakeIn: -1 };
+  const step = gestureFingerUp(state, touches)
+    ? releaseBy({ state, now, quick: now - state.startAt <= GESTURE.tapMs })
+    : { state, actions: [] };
+  return { ...releaseLost(step), wakeIn: -1 };
 }
 
 /** The touch was taken away (system gesture, view hidden): release. */

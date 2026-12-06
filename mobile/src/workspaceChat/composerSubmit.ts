@@ -22,7 +22,7 @@ import { showToast } from "../ui/toast";
 import type { ChatNavigator } from "./chatNavigator";
 
 /** The composer's run settings for the next message. */
-export interface RunSelection {
+interface RunSelection {
   harness: HarnessId;
   mode: HarnessSessionMode;
   model: string;
@@ -30,14 +30,14 @@ export interface RunSelection {
 }
 
 /** The requests submitting makes besides the chat controller's. */
-export interface ComposerClient {
+interface ComposerClient {
   files: Pick<OpenCuriaClient["files"], "createUpload" | "forget">;
   harness: Pick<OpenCuriaClient["harness"], "saveRecentModel">;
   scheduledTasks: Pick<OpenCuriaClient["scheduledTasks"], "create">;
 }
 
 /** The chat controller's part that sends, steers, edits and schedules. */
-export type ComposerController = Pick<
+type ComposerController = Pick<
   ChatController,
   "getSnapshot" | "previewPrompt" | "steer" | "send" | "edit" | "schedule"
 >;

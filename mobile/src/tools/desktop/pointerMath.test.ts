@@ -23,26 +23,21 @@ describe("trackpad pointer", () => {
   });
 
   it("moves in screen points, finer when zoomed, and stays on the desktop", () => {
-    const slow = movePointer(
-      { x: 960, y: 540 },
-      { x: 10, y: 0 },
-      0,
-      fb,
-      box,
-      1,
-    );
+    const stroke = { delta: { x: 10, y: 0 }, speed: 0 };
+    const slow = movePointer({ x: 960, y: 540 }, stroke, { fb, box, zoom: 1 });
     expect(slow.x).toBeCloseTo(960 + 10 * 0.6 * 5);
-    const zoomed = movePointer(
-      { x: 960, y: 540 },
-      { x: 10, y: 0 },
-      0,
+    const zoomed = movePointer({ x: 960, y: 540 }, stroke, {
       fb,
       box,
-      2,
-    );
+      zoom: 2,
+    });
     expect(zoomed.x - 960).toBeCloseTo((slow.x - 960) / 2);
     expect(
-      movePointer({ x: 10, y: 10 }, { x: -500, y: 5000 }, 5, fb, box, 1),
+      movePointer(
+        { x: 10, y: 10 },
+        { delta: { x: -500, y: 5000 }, speed: 5 },
+        { fb, box, zoom: 1 },
+      ),
     ).toEqual({ x: 0, y: 1079 });
   });
 });
@@ -50,17 +45,19 @@ describe("trackpad pointer", () => {
 describe("zoomed viewport", () => {
   it("maps between framebuffer pixels and screen points", () => {
     const pan = { x: 120, y: 40 };
-    const at = pointerOnScreen({ x: 1000, y: 500 }, fb, box, 2.5, pan);
-    const back = screenToFramebuffer(at, fb, box, 2.5, pan);
+    const view = { fb, box, zoom: 2.5, pan };
+    const at = pointerOnScreen({ x: 1000, y: 500 }, view);
+    const back = screenToFramebuffer(at, view);
     expect(back.x).toBeCloseTo(1000);
     expect(back.y).toBeCloseTo(500);
   });
 
   it("zooms around the pinch focus", () => {
     const focal = { x: 100, y: 50 };
-    const before = screenToFramebuffer(focal, fb, box, 1, { x: 0, y: 0 });
-    const pan = zoomAround(1, 3, { x: 0, y: 0 }, focal, box);
-    const after = screenToFramebuffer(focal, fb, box, 3, pan);
+    const fitted = { fb, box, zoom: 1, pan: { x: 0, y: 0 } };
+    const before = screenToFramebuffer(focal, fitted);
+    const pan = zoomAround(fitted, 3, focal);
+    const after = screenToFramebuffer(focal, { fb, box, zoom: 3, pan });
     expect(after.x).toBeCloseTo(before.x);
     expect(after.y).toBeCloseTo(before.y);
   });
@@ -71,16 +68,19 @@ describe("zoomed viewport", () => {
   });
 
   it("follows the pointer to the edge of a zoomed view", () => {
-    const pan = followPointer({ x: 1500, y: 540 }, fb, box, 2, {
-      x: 0,
-      y: 108,
-    });
-    const at = pointerOnScreen({ x: 1500, y: 540 }, fb, box, 2, pan);
+    const zoomed = { fb, box, zoom: 2 };
+    const pan = followPointer(
+      { x: 1500, y: 540 },
+      { ...zoomed, pan: { x: 0, y: 108 } },
+    );
+    const at = pointerOnScreen({ x: 1500, y: 540 }, { ...zoomed, pan });
     expect(at.x).toBeCloseTo(box.width - 28);
     // At the content's edge the view stops panning.
-    const edge = followPointer({ x: 1919, y: 540 }, fb, box, 2, pan);
+    const edge = followPointer({ x: 1919, y: 540 }, { ...zoomed, pan });
     expect(edge.x).toBe(box.width);
-    expect(followPointer({ x: 1900, y: 540 }, fb, box, 1, pan)).toEqual({
+    expect(
+      followPointer({ x: 1900, y: 540 }, { fb, box, zoom: 1, pan }),
+    ).toEqual({
       x: 0,
       y: 0,
     });

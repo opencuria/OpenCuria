@@ -1,48 +1,246 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { type RefObject } from "react";
 import {
   ActivityIndicator,
-  Platform,
-  Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
   useWindowDimensions,
-  type LayoutChangeEvent,
 } from "react-native";
-import { runOnUI, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import * as Clipboard from "expo-clipboard";
-import { Ellipsis, Keyboard } from "lucide-react-native";
-import { workspaceDesktopSize } from "@opencuria/chat-core/desktopSurface";
-import { Button, IconButton } from "../../ui/controls";
-import { NativeMenu, type NativeMenuAction } from "../../ui/NativeMenu";
+import { Button } from "../../ui/controls";
 import { useTheme } from "../../ui/theme";
 import { showToast } from "../../ui/toast";
-import { KEY_ACCESSORY_HEIGHT, KeyAccessoryBar } from "../KeyAccessoryBar";
+import { KEY_ACCESSORY_HEIGHT } from "../KeyAccessoryBar";
 import type { WorkspaceToolProps } from "../types";
-import { DesktopScreen, useDesktopViewport } from "./DesktopScreen";
+import { DesktopKeyControls, DesktopKeyboardInput } from "./DesktopKeyboard";
+import { DesktopScreen, type DesktopScreenHandle } from "./DesktopScreen";
+import { DesktopStatusBar } from "./DesktopStatusBar";
 import { DesktopTrackpad } from "./DesktopTrackpad";
+import { GAP, desktopLayout, isFullscreen } from "./desktopLayout";
+import { useDesktopViewer, type DesktopViewerState } from "./desktopSession";
 import {
-  DESKTOP_ACCESSORY_KEYS,
-  DESKTOP_KEYS,
-  KEYBOARD_SENTINEL,
-} from "./desktopKeys";
-import { useDesktopViewer } from "./desktopSession";
+  desktopStatus,
+  screenNotice,
+  type ConnectionFacts,
+  type ScreenNotice,
+} from "./desktopStatus";
+import { useDesktopViewport } from "./desktopViewport";
+import type { Size } from "./pointerMath";
 import { useDesktopInput } from "./useDesktopInput";
+import {
+  desktopMenu,
+  useArea,
+  useFramebuffer,
+  useFullscreenReport,
+  usePointerMirror,
+  useScreenBox,
+  useZoom,
+} from "./useDesktopPanel";
 import { useViewerPage } from "./useViewerPage";
-import { clamp, clampPan, fitBox, type Size } from "./pointerMath";
-import { NO_MODIFIERS, keyCommand } from "./viewerBridge";
 
-const STATUS_BAR_HEIGHT = 44;
-const GAP = 12;
-const TRACKPAD_MIN_HEIGHT = 140;
-const KEYBOARD_BUTTON_SIZE = 52;
-/** Trackpad height kept while the keyboard covers the lower half. */
-const TRACKPAD_MIN_KEYBOARD = 96;
-/** Landscape windows lower than this are phones: the desktop goes full screen. */
-const FULLSCREEN_MAX_HEIGHT = 600;
 const FULLSCREEN_BACKGROUND = "#000000";
+
+/** The message over the screen and what it offers. */
+function ScreenOverlay({
+  notice,
+  onStart,
+  onRetry,
+}: {
+  notice: ScreenNotice | null;
+  onStart: () => void;
+  onRetry: () => void;
+}): React.JSX.Element | null {
+  if (!notice) return null;
+  if (notice.kind === "stopped")
+    return (
+      <ScreenMessage
+        title={notice.title}
+        action={{ title: "Start desktop", onPress: onStart }}
+        testID="desktop-stopped"
+      />
+    );
+  if (notice.kind === "failed")
+    return (
+      <ScreenMessage
+        title={notice.title}
+        detail={notice.detail}
+        action={{ title: "Try again", onPress: onRetry }}
+        testID="desktop-failed"
+      />
+    );
+  return (
+    <ScreenMessage busy title={notice.title} testID="desktop-connecting" />
+  );
+}
+
+/** Take control from Computer Use; a failure becomes a toast. */
+function takeControl(viewer: DesktopViewerState): void {
+  viewer.takeControl().catch(() => {
+    showToast({
+      title: "Could not take control",
+      message: "Computer Use is still running. Try again.",
+      tone: "error",
+    });
+  });
+}
+
+/** The viewer page, the pointer and the input of the panel. */
+function useDesktopSession({
+  client,
+  workspaceId,
+  active,
+}: WorkspaceToolProps) {
+  const viewer = useDesktopViewer(client, workspaceId, active);
+  const [fb, setFb] = useFramebuffer(client, workspaceId);
+  const viewport = useDesktopViewport(fb);
+  const pointer = usePointerMirror(viewport, fb);
+  const { screenRef, ...page } = useViewerPage({
+    ...{ client, workspaceId, viewer, pointer, setFb },
+  });
+  const connected = Boolean(page.proxyUrl) && page.viewerStatus === "connected";
+  const canControl = connected && !viewer.computerUseActive;
+  const facts: ConnectionFacts = {
+    stopped: !viewer.snapshot.wanted && !viewer.snapshot.connecting,
+    startupFailed: viewer.snapshot.startupFailed,
+    startupError: viewer.snapshot.error,
+    recoveryError: page.recoveryError,
+    connected,
+    computerUseActive: viewer.computerUseActive,
+    viewerStatus: page.viewerStatus,
+    proxyUrl: page.proxyUrl,
+  };
+  return {
+    ...{ viewer, fb, viewport, pointer, page, screenRef },
+    ...{ connected, canControl, facts },
+  };
+}
+
+/** Where the screen and trackpad go for this window, body and keyboard. */
+function usePanelLayout(
+  { bottomInset }: WorkspaceToolProps,
+  view: { fb: Size; landscape: boolean; fullscreen: boolean },
+  input: PanelInput,
+) {
+  const insets = useSafeAreaInsets();
+  const { area, onLayout } = useArea();
+  const layout = desktopLayout({
+    ...view,
+    ...{ area, insets, bottomInset },
+    keyboard: {
+      open: input.keyboardOpen,
+      height: input.keyboard.height + KEY_ACCESSORY_HEIGHT,
+    },
+  });
+  return { ...layout, insets, onLayout };
+}
+
+type Session = Omit<ReturnType<typeof useDesktopSession>, "screenRef">;
+type PanelInput = Omit<ReturnType<typeof useDesktopInput>, "inputRef">;
+type PanelLayout = ReturnType<typeof usePanelLayout>;
+
+/** The body's style: full screen centered, else a row or column of panes. */
+function bodyStyle(
+  layout: PanelLayout,
+  view: { landscape: boolean; fullscreen: boolean },
+) {
+  const { insets } = layout;
+  if (view.fullscreen)
+    return [
+      styles.body,
+      styles.fullscreen,
+      {
+        paddingLeft: insets.left,
+        paddingRight: insets.right,
+        paddingTop: insets.top,
+      },
+    ];
+  return [
+    styles.body,
+    view.landscape ? styles.row : styles.column,
+    { paddingBottom: layout.bottom + GAP },
+    layout.edgeToEdge ? styles.edgeToEdge : null,
+  ];
+}
+
+/** The trackpad fills the rest; in portrait it keeps its minimum height. */
+function trackpadStyle(layout: PanelLayout, landscape: boolean) {
+  if (landscape) return { flex: 1, alignSelf: "stretch" as const };
+  return {
+    flex: 1,
+    alignSelf: "stretch" as const,
+    // Edge to edge the body has no side padding; the pad keeps its inset.
+    marginHorizontal: layout.edgeToEdge ? GAP : 0,
+    minHeight: Math.min(layout.trackpadMin, Math.max(0, layout.body - GAP)),
+  };
+}
+
+interface BodyProps {
+  session: Session;
+  input: PanelInput;
+  layout: PanelLayout;
+  view: { landscape: boolean; fullscreen: boolean };
+  onZoomChange: (zoom: number) => void;
+  workspaceId: string;
+}
+
+/** The remote screen and, unless full screen, the trackpad. */
+function DesktopBody({
+  session,
+  screenRef,
+  input,
+  layout,
+  view,
+  onZoomChange,
+  workspaceId,
+}: BodyProps & {
+  screenRef: RefObject<DesktopScreenHandle | null>;
+}): React.JSX.Element {
+  const { page, viewport, connected, canControl, viewer } = session;
+  const { box, edgeToEdge } = layout;
+  return (
+    <View
+      testID="desktop-body"
+      style={bodyStyle(layout, view)}
+      onLayout={layout.onLayout}
+    >
+      {box.width > 0 ? (
+        <DesktopScreen
+          ref={screenRef}
+          {...{ viewport, box, url: page.url, viewerKey: page.viewerKey }}
+          framebuffer={session.fb}
+          inset={!edgeToEdge && !view.fullscreen}
+          visible={connected}
+          cursor={page.cursor}
+          showCursor={canControl}
+          zoomable={connected}
+          interactive={canControl}
+          onMessage={page.onMessage}
+          onLoadEnd={page.onLoadEnd}
+          onLoadError={page.onLoadError}
+          onTapAt={input.tapAt}
+          onZoomChange={onZoomChange}
+        >
+          <ScreenOverlay
+            notice={screenNotice(session.facts)}
+            onStart={() => void viewer.coordinator.acquire(workspaceId)}
+            onRetry={page.retry}
+          />
+        </DesktopScreen>
+      ) : null}
+      {view.fullscreen ? null : (
+        <DesktopTrackpad
+          viewport={viewport}
+          enabled={canControl}
+          onMove={input.onMove}
+          onClick={input.click}
+          onButton={input.setLeftButton}
+          onScroll={input.onScroll}
+          style={trackpadStyle(layout, view.landscape)}
+        />
+      )}
+    </View>
+  );
+}
 
 /**
  * The workspace's KasmVNC desktop: the remote screen on top, a trackpad for
@@ -51,552 +249,70 @@ const FULLSCREEN_BACKGROUND = "#000000";
  * lease and recovery follow the webapp's shared rules; the desktop keeps
  * running while other sections of the tools sheet are shown.
  */
-export function DesktopPanel({
-  client,
-  workspaceId,
-  active,
-  bottomInset,
-  onFullscreenChange,
-}: WorkspaceToolProps): React.JSX.Element {
+export function DesktopPanel(props: WorkspaceToolProps): React.JSX.Element {
+  const { workspaceId, active, bottomInset } = props;
   const { theme } = useTheme();
-  const dimensions = useWindowDimensions();
-  const insets = useSafeAreaInsets();
-  const viewer = useDesktopViewer(client, workspaceId, active);
-  const { coordinator, snapshot, computerUseActive } = viewer;
-
-  const landscape = dimensions.width > dimensions.height;
-  // Tablets keep screen and trackpad side by side in landscape.
-  const fullscreen =
-    active && landscape && dimensions.height < FULLSCREEN_MAX_HEIGHT;
-  useEffect(() => {
-    if (!fullscreen || !onFullscreenChange) return;
-    onFullscreenChange(true);
-    return () => {
-      onFullscreenChange(false);
-    };
-  }, [fullscreen, onFullscreenChange]);
-
-  // --- Framebuffer size: workspace setting until the viewer reports it ---
-  const [fb, setFb] = useState<Size>(() => workspaceDesktopSize(null));
-  useEffect(() => {
-    const controller = new AbortController();
-    client.workspaces
-      .get(workspaceId, controller.signal)
-      .then((workspace) => {
-        setFb(workspaceDesktopSize(workspace));
-      })
-      .catch(() => undefined);
-    return () => {
-      controller.abort();
-    };
-  }, [client, workspaceId]);
-  const viewport = useDesktopViewport(fb);
-  // JS mirror of the pointer: shared values written here are applied on the
-  // UI thread later, so input is sent from this copy.
-  const pointer = useRef({ x: fb.width / 2, y: fb.height / 2 });
-  const setPointer = useCallback(
-    (x: number, y: number) => {
-      pointer.current = { x, y };
-      viewport.pointerX.value = x;
-      viewport.pointerY.value = y;
-    },
-    [viewport],
-  );
-  useEffect(() => {
-    viewport.fb.value = fb;
-    setPointer(
-      clamp(pointer.current.x, 0, fb.width - 1),
-      clamp(pointer.current.y, 0, fb.height - 1),
-    );
-  }, [fb, setPointer, viewport]);
-
-  const {
-    proxyUrl,
-    viewerKey,
-    url,
-    viewerStatus,
-    recoveryError,
-    cursor,
-    screenRef,
-    inject,
-    onMessage,
-    onLoadEnd,
-    onLoadError,
-    retry,
-  } = useViewerPage({ client, workspaceId, viewer, pointer, setFb });
-
-  // --- Input ---
-  const connected = Boolean(proxyUrl) && viewerStatus === "connected";
-  const canControl = connected && !computerUseActive;
-  const {
-    modifiers,
-    onMove,
-    onScroll,
-    click,
-    setLeftButton,
-    tapAt,
-    sendKey,
-    inputRef,
-    inputGeneration,
-    setInputFocused,
-    keyboard,
-    keyboardOpen,
-    onChangeText,
-    onKeyPress,
-    onInputBlur,
-    showKeyboard,
-    dismissKeyboard,
-    onAccessoryKey,
-  } = useDesktopInput({
-    inject,
-    pointer,
-    setPointer,
-    canControl,
-    active,
-    fullscreen,
+  const window = useWindowDimensions();
+  const view = {
+    landscape: window.width > window.height,
+    fullscreen: isFullscreen(active, window),
+  };
+  useFullscreenReport(view.fullscreen, props.onFullscreenChange);
+  const { screenRef, ...session } = useDesktopSession(props);
+  const { page, viewer, canControl } = session;
+  const { inputRef, ...input } = useDesktopInput({
+    ...{ inject: page.inject, pointer: session.pointer, canControl },
+    ...{ active, fullscreen: view.fullscreen },
   });
-
-  // --- Zoom ---
-  const [zoomLevel, setZoomLevel] = useState(1);
-  const fitToScreen = () => {
-    const { zoom, panX, panY } = viewport;
-    runOnUI(() => {
-      "worklet";
-      if (zoom.value <= 1) return;
-      // Same timing for both keeps the pan inside the shrinking content.
-      const timing = { duration: 220 };
-      zoom.value = withTiming(1, timing);
-      panX.value = withTiming(0, timing);
-      panY.value = withTiming(0, timing);
-    })();
-    setZoomLevel(1);
-  };
-
-  // --- Clipboard ---
-  const pasteFromDevice = async () => {
-    const text = await Clipboard.getStringAsync().catch(() => "");
-    if (!text) {
-      showToast({ title: "Clipboard is empty", tone: "info" });
-      return;
-    }
-    try {
-      await client.desktop.writeClipboard(workspaceId, text);
-      inject(keyCommand(DESKTOP_KEYS.v, { ...NO_MODIFIERS, ctrl: true }));
-    } catch {
-      showToast({
-        title: "Paste failed",
-        message: "Unable to write to the desktop clipboard.",
-        tone: "error",
-      });
-    }
-  };
-  const copyFromDesktop = async () => {
-    try {
-      const { text } = await client.desktop.readClipboard(workspaceId);
-      if (!text) {
-        showToast({ title: "Desktop clipboard is empty", tone: "info" });
-        return;
-      }
-      await Clipboard.setStringAsync(text);
-      // Android 13+ confirms copies itself.
-      if (Platform.OS !== "android" || Number(Platform.Version) < 33)
-        showToast({ title: "Copied from desktop", tone: "success" });
-    } catch {
-      showToast({
-        title: "Copy failed",
-        message: "Unable to read the desktop clipboard.",
-        tone: "error",
-      });
-    }
-  };
-  const takeControl = () => {
-    viewer.takeControl().catch(() =>
-      showToast({
-        title: "Could not take control",
-        message: "Computer Use is still running. Try again.",
-        tone: "error",
-      }),
-    );
-  };
-
-  const menuActions: NativeMenuAction[] = [
-    {
-      id: "paste",
-      title: "Paste from clipboard",
-      symbol: "doc.on.clipboard",
-      disabled: !canControl,
-    },
-    {
-      id: "copy",
-      title: "Copy desktop clipboard",
-      symbol: "doc.on.doc",
-      disabled: !connected,
-    },
-    {
-      id: "fit",
-      title: "Fit to screen",
-      symbol: "arrow.down.right.and.arrow.up.left",
-      disabled: zoomLevel <= 1,
-    },
-    {
-      id: "reconnect",
-      title: "Reconnect",
-      symbol: "arrow.clockwise",
-      disabled: !snapshot.wanted,
-    },
-    snapshot.wanted
-      ? {
-          id: "stop",
-          title: "Stop desktop",
-          symbol: "stop.circle",
-          destructive: true,
-        }
-      : { id: "start", title: "Start desktop", symbol: "play.circle" },
-  ];
-  const onMenu = (id: string) => {
-    if (id === "paste") void pasteFromDevice();
-    else if (id === "copy") void copyFromDesktop();
-    else if (id === "fit") fitToScreen();
-    else if (id === "reconnect") retry();
-    else if (id === "stop") {
-      dismissKeyboard();
-      void coordinator.close(workspaceId);
-    } else if (id === "start") void coordinator.acquire(workspaceId);
-  };
-
-  // --- Layout ---
-  const [area, setArea] = useState<Size>({ width: 0, height: 0 });
-  const onLayout = (event: LayoutChangeEvent) => {
-    const { width, height } = event.nativeEvent.layout;
-    setArea((current) =>
-      current.width === width && current.height === height
-        ? current
-        : { width, height },
-    );
-  };
-  const bottom = keyboardOpen
-    ? keyboard.height + KEY_ACCESSORY_HEIGHT
-    : bottomInset;
-  const trackpadMin = keyboardOpen
-    ? TRACKPAD_MIN_KEYBOARD
-    : TRACKPAD_MIN_HEIGHT;
-  // Height of the body without its bottom padding (bottom inset + GAP).
-  const body = Math.max(0, area.height - bottom - GAP);
-  // Portrait: the screen spans the phone's full width, flush under the
-  // status bar, whenever the trackpad keeps its minimum height below it;
-  // otherwise it is a framed pane fitted to the height.
-  const fullHeight = fb.width > 0 ? (area.width * fb.height) / fb.width : 0;
-  const edgeToEdge =
-    !landscape && area.width > 0 && fullHeight <= body - GAP - trackpadMin;
-  const box: Size = fullscreen
-    ? // Clear of notch and system bars; the home indicator may overlap.
-      fitBox(fb, {
-        width: area.width - insets.left - insets.right,
-        height: area.height - insets.top,
-      })
-    : edgeToEdge
-      ? { width: area.width, height: fullHeight }
-      : landscape
-        ? fitBox(fb, {
-            width: (area.width - GAP * 2) * 0.62,
-            height: Math.max(0, body - GAP),
-          })
-        : fitBox(fb, {
-            width: area.width - GAP * 2,
-            height: Math.max(0, body - GAP * 2 - trackpadMin),
-          });
-  const boxWidth = box.width;
-  const boxHeight = box.height;
-  useEffect(() => {
-    const { box: shown, zoom, panX, panY } = viewport;
-    const size = { width: boxWidth, height: boxHeight };
-    runOnUI(() => {
-      "worklet";
-      // A resized screen (rotation, keyboard) keeps showing the same part of
-      // a zoomed desktop.
-      const previous = shown.value;
-      shown.value = size;
-      if (previous.width <= 0 || previous.height <= 0) return;
-      const pan = clampPan(
-        {
-          x: (panX.value * size.width) / previous.width,
-          y: (panY.value * size.height) / previous.height,
-        },
-        size,
-        zoom.value,
-      );
-      panX.value = pan.x;
-      panY.value = pan.y;
-    })();
-  }, [boxWidth, boxHeight, viewport]);
-
-  // --- Presentation ---
-  const stopped = !snapshot.wanted && !snapshot.connecting;
-  const startupFailed = snapshot.startupFailed;
-  const status = stopped
-    ? { label: "Stopped", color: theme.subtleText }
-    : startupFailed || recoveryError
-      ? { label: "Unavailable", color: theme.danger }
-      : connected
-        ? computerUseActive
-          ? { label: "Computer Use is in control", color: theme.warning }
-          : { label: "Connected", color: theme.success }
-        : viewerStatus === "disconnected"
-          ? { label: "Reconnecting…", color: theme.warning }
-          : {
-              label: proxyUrl ? "Connecting…" : "Starting…",
-              color: theme.subtleText,
-            };
-  const busy = !stopped && !startupFailed && !recoveryError && !connected;
-
-  const overlay = stopped ? (
-    <ScreenMessage
-      title="Desktop stopped"
-      action={{
-        title: "Start desktop",
-        onPress: () => void coordinator.acquire(workspaceId),
-      }}
-      testID="desktop-stopped"
-    />
-  ) : startupFailed || recoveryError ? (
-    <ScreenMessage
-      title="Desktop connection failed"
-      detail={startupFailed ? (snapshot.error ?? undefined) : undefined}
-      action={{ title: "Try again", onPress: retry }}
-      testID="desktop-failed"
-    />
-  ) : !connected ? (
-    <ScreenMessage
-      busy
-      title={
-        viewerStatus === "disconnected"
-          ? "Desktop disconnected. Reconnecting…"
-          : proxyUrl
-            ? "Connecting to desktop…"
-            : "Starting desktop…"
-      }
-      testID="desktop-connecting"
-    />
-  ) : null;
-
-  const trackpadStyle = landscape
-    ? { flex: 1, alignSelf: "stretch" as const }
-    : {
-        flex: 1,
-        alignSelf: "stretch" as const,
-        // Edge to edge the body has no side padding; the pad keeps its inset.
-        marginHorizontal: edgeToEdge ? GAP : 0,
-        minHeight: Math.min(trackpadMin, Math.max(0, body - GAP)),
-      };
-
-  const pillStyle = ({ pressed }: { pressed: boolean }) => [
-    styles.pill,
-    { backgroundColor: theme.controlFill, opacity: pressed ? 0.6 : 1 },
-  ];
-
+  const layout = usePanelLayout(props, { ...view, fb: session.fb }, input);
+  useScreenBox(session.viewport, layout.box);
+  const zoom = useZoom(session.viewport);
+  const menu = desktopMenu({
+    ...{ client: props.client, workspaceId, inject: page.inject, viewer },
+    ...{ canControl, connected: session.connected, retry: page.retry },
+    ...{ zoomLevel: zoom.zoomLevel, fitToScreen: zoom.fitToScreen },
+    dismissKeyboard: input.dismissKeyboard,
+  });
+  const background = view.fullscreen ? FULLSCREEN_BACKGROUND : theme.background;
   // Slots stay in place across full screen (null instead of removal), so the
   // screen's WebView is never remounted when the phone turns.
   return (
     <View
       testID="desktop-panel"
-      style={[
-        styles.root,
-        {
-          backgroundColor: fullscreen
-            ? FULLSCREEN_BACKGROUND
-            : theme.background,
-        },
-      ]}
+      style={[styles.root, { backgroundColor: background }]}
     >
-      {fullscreen ? null : (
-        <View style={[styles.bar, { borderBottomColor: theme.border }]}>
-          <View style={[styles.dot, { backgroundColor: status.color }]} />
-          <Text
-            style={[styles.status, { color: theme.mutedText }]}
-            numberOfLines={1}
-            testID="desktop-status"
-          >
-            {status.label}
-          </Text>
-          {busy ? (
-            <ActivityIndicator size="small" color={theme.subtleText} />
-          ) : null}
-          <View style={styles.spacer} />
-          {zoomLevel > 1 ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Zoom ${zoomLevel.toFixed(1)} times. Fit to screen`}
-              onPress={fitToScreen}
-              style={pillStyle}
-              testID="desktop-zoom"
-            >
-              <Text
-                style={[
-                  styles.pillLabel,
-                  styles.zoomLabel,
-                  { color: theme.text },
-                ]}
-              >
-                {`${zoomLevel.toFixed(1)}×`}
-              </Text>
-            </Pressable>
-          ) : null}
-          {connected && computerUseActive ? (
-            // The screen stays fully visible and read-only meanwhile.
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Take control"
-              accessibilityHint="Stops Computer Use so you can use the desktop"
-              accessibilityState={{ disabled: viewer.takeControlBusy }}
-              disabled={viewer.takeControlBusy}
-              onPress={takeControl}
-              style={pillStyle}
-              testID="desktop-take-control"
-            >
-              <Text style={[styles.pillLabel, { color: theme.primary }]}>
-                Take control
-              </Text>
-            </Pressable>
-          ) : null}
-          <NativeMenu
-            label="Desktop options"
-            actions={menuActions}
-            onSelect={onMenu}
-            style={styles.menu}
-            testID="desktop-menu"
-          >
-            <View style={styles.menuIcon}>
-              <Ellipsis size={20} color={theme.text} />
-            </View>
-          </NativeMenu>
-        </View>
-      )}
-
-      <View
-        testID="desktop-body"
-        style={
-          fullscreen
-            ? [
-                styles.body,
-                styles.fullscreen,
-                {
-                  paddingLeft: insets.left,
-                  paddingRight: insets.right,
-                  paddingTop: insets.top,
-                },
-              ]
-            : [
-                styles.body,
-                landscape ? styles.row : styles.column,
-                { paddingBottom: bottom + GAP },
-                edgeToEdge ? styles.edgeToEdge : null,
-              ]
-        }
-        onLayout={onLayout}
-      >
-        {box.width > 0 ? (
-          <DesktopScreen
-            ref={screenRef}
-            viewport={viewport}
-            framebuffer={fb}
-            box={box}
-            inset={!edgeToEdge && !fullscreen}
-            url={url}
-            viewerKey={viewerKey}
-            visible={connected}
-            cursor={cursor}
-            showCursor={canControl}
-            zoomable={connected}
-            interactive={canControl}
-            onMessage={onMessage}
-            onLoadEnd={onLoadEnd}
-            onLoadError={onLoadError}
-            onTapAt={tapAt}
-            onZoomChange={setZoomLevel}
-          >
-            {overlay}
-          </DesktopScreen>
-        ) : null}
-        {fullscreen ? null : (
-          <DesktopTrackpad
-            viewport={viewport}
-            enabled={canControl}
-            onMove={onMove}
-            onClick={click}
-            onButton={setLeftButton}
-            onScroll={onScroll}
-            style={trackpadStyle}
-          />
-        )}
-      </View>
-
-      <TextInput
-        key={inputGeneration}
-        ref={inputRef}
-        defaultValue={KEYBOARD_SENTINEL}
-        onChangeText={onChangeText}
-        onKeyPress={(event) => {
-          onKeyPress(event.nativeEvent.key);
-        }}
-        onSubmitEditing={() => {
-          if (canControl) sendKey(DESKTOP_KEYS.enter);
-        }}
-        submitBehavior="submit"
-        onFocus={() => {
-          setInputFocused(true);
-        }}
-        onBlur={onInputBlur}
-        autoCorrect={false}
-        spellCheck={false}
-        autoCapitalize="none"
-        autoComplete="off"
-        importantForAutofill="no"
-        textContentType="none"
-        smartInsertDelete={false}
-        keyboardType={
-          Platform.OS === "android" ? "visible-password" : "default"
-        }
-        keyboardAppearance={theme.scheme}
-        returnKeyType="default"
-        caretHidden
-        contextMenuHidden
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        style={styles.hiddenInput}
-        testID="desktop-keyboard-input"
-      />
-
-      {keyboardOpen && canControl ? (
-        <KeyAccessoryBar
-          keys={DESKTOP_ACCESSORY_KEYS.map((entry) => ({
-            id: entry.id,
-            label: entry.label,
-            selected:
-              entry.kind === "modifier" && modifiers.has(entry.modifier),
-            uppercase: /^[a-z ]+$/.test(entry.label),
-          }))}
-          onPress={onAccessoryKey}
-          onDismiss={dismissKeyboard}
-          background={theme.background}
-          foreground={theme.text}
-          testIDPrefix="desktop"
+      {view.fullscreen ? null : (
+        <DesktopStatusBar
+          status={desktopStatus(session.facts)}
+          zoomLevel={zoom.zoomLevel}
+          onFit={zoom.fitToScreen}
+          takeControl={
+            session.connected && viewer.computerUseActive
+              ? {
+                  busy: viewer.takeControlBusy,
+                  onPress: () => {
+                    takeControl(viewer);
+                  },
+                }
+              : null
+          }
+          menu={menu}
         />
-      ) : active && canControl && !fullscreen && !keyboard.isVisible ? (
-        <View
-          style={[styles.keyboardButton, { bottom: bottomInset + GAP + 10 }]}
-          pointerEvents="box-none"
-        >
-          <IconButton
-            label="Show keyboard"
-            symbol="keyboard"
-            icon={<Keyboard size={20} color={theme.text} />}
-            tone="floating"
-            size={KEYBOARD_BUTTON_SIZE}
-            onPress={showKeyboard}
-            testID="desktop-show-keyboard"
-          />
-        </View>
-      ) : null}
+      )}
+      <DesktopBody
+        {...{ session, screenRef, input, layout, view, workspaceId }}
+        onZoomChange={zoom.setZoomLevel}
+      />
+      <DesktopKeyboardInput
+        input={input}
+        inputRef={inputRef}
+        canControl={canControl}
+      />
+      <DesktopKeyControls
+        input={input}
+        shown={active && canControl && !view.fullscreen}
+        bottomInset={bottomInset}
+      />
     </View>
   );
 }
@@ -609,7 +325,7 @@ function ScreenMessage({
   testID,
 }: {
   title: string;
-  detail?: string;
+  detail?: string | undefined;
   busy?: boolean;
   action?: { title: string; onPress: () => void };
   testID: string;
@@ -639,36 +355,6 @@ function ScreenMessage({
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  bar: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingLeft: 16,
-    paddingRight: 6,
-    height: STATUS_BAR_HEIGHT,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  status: { fontSize: 13, fontWeight: "500", flexShrink: 1 },
-  spacer: { flex: 1 },
-  /** Small inline actions of the bar: zoom level, Take control. */
-  pill: {
-    height: 28,
-    minWidth: 44,
-    paddingHorizontal: 10,
-    borderRadius: 14,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  pillLabel: { fontSize: 13, fontWeight: "600" },
-  zoomLabel: { fontVariant: ["tabular-nums"] },
-  menu: { width: 44, height: 44 },
-  menuIcon: {
-    width: 44,
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   body: { flex: 1, padding: GAP, gap: GAP },
   // The screen runs edge to edge; the trackpad keeps its own margins.
   edgeToEdge: { paddingTop: 0, paddingHorizontal: 0 },
@@ -699,13 +385,4 @@ const styles = StyleSheet.create({
     fontSize: 13,
     textAlign: "center",
   },
-  hiddenInput: {
-    position: "absolute",
-    width: 1,
-    height: 1,
-    left: -100,
-    top: 0,
-    opacity: 0,
-  },
-  keyboardButton: { position: "absolute", right: GAP + 10 },
 });

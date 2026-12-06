@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { nth } from "../../platform/expectations.fixtures";
 import {
   GESTURE,
   trackpadCancel,
@@ -302,10 +303,10 @@ describe("screen gestures", () => {
     view.move(60, [1, 100, 100], [2, 200, 100]);
     const zooms = view
       .take()
-      .filter((action) => action.type === "zoom")
-      .map((action) => (action.type === "zoom" ? action.scale : 0));
-    expect(zooms[0]).toBeCloseTo(2);
-    expect(zooms[1]).toBeCloseTo(0.5);
-    expect(zooms[0] * zooms[1]).toBeCloseTo(1);
+      .flatMap((action) => (action.type === "zoom" ? [action.scale] : []));
+    const [zoomIn, zoomOut] = [nth(zooms, 0), nth(zooms, 1)];
+    expect(zoomIn).toBeCloseTo(2);
+    expect(zoomOut).toBeCloseTo(0.5);
+    expect(zoomIn * zoomOut).toBeCloseTo(1);
   });
 });

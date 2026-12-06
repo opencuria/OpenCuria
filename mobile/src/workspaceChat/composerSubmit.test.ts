@@ -12,10 +12,11 @@ import {
   scheduleSubmission,
   sendSubmission,
   submitPromptEdit,
-  type ComposerClient,
   type ComposerContext,
-  type ComposerController,
 } from "./composerSubmit";
+
+type ComposerClient = NonNullable<ComposerContext["client"]>;
+type ComposerController = NonNullable<ComposerContext["controller"]>;
 
 const mocks = vi.hoisted(() => ({
   upload: vi.fn<(...args: unknown[]) => Promise<string[]>>(),

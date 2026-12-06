@@ -9,6 +9,8 @@
  * Native → page commands are small `window.__opencuriaDesktop.*` calls.
  */
 
+import { isRecord } from "@opencuria/chat-core/records";
+
 /** Modifier keys held for the next input, in X11 terms. */
 export interface DesktopModifiers {
   ctrl: boolean;
@@ -47,6 +49,65 @@ export type DesktopViewerMessage =
     }
   | { type: "cursor"; image: null };
 
+type ViewerState = Extract<DesktopViewerMessage, { type: "state" }>["state"];
+const VIEWER_STATES: readonly string[] = [
+  "connecting",
+  "connected",
+  "disconnecting",
+  "disconnected",
+] satisfies ViewerState[];
+
+function isViewerState(value: unknown): value is ViewerState {
+  return typeof value === "string" && VIEWER_STATES.includes(value);
+}
+
+/** A positive width and height, else null. */
+function sizeOf(value: Record<string, unknown>) {
+  const width = Number(value["width"]);
+  const height = Number(value["height"]);
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
+/** A cursor image: a PNG data URL of at most 200 kB. */
+function isCursorImage(image: unknown): image is string {
+  return (
+    typeof image === "string" &&
+    image.startsWith("data:image/png;base64,") &&
+    image.length <= 200_000
+  );
+}
+
+/** A hot spot coordinate: a non-negative number, else 0. */
+function hotSpot(value: unknown): number {
+  return Math.max(0, Number(value) || 0);
+}
+
+type Parser = (value: Record<string, unknown>) => DesktopViewerMessage | null;
+
+const PARSERS: Readonly<Record<string, Parser>> = {
+  state: (value) => {
+    const state = value["state"];
+    return isViewerState(state) ? { type: "state", state } : null;
+  },
+  framebuffer: (value) => {
+    const size = sizeOf(value);
+    return size ? { type: "framebuffer", ...size } : null;
+  },
+  cursor: (value) => {
+    const image = value["image"];
+    if (image === null) return { type: "cursor", image: null };
+    const size = sizeOf(value);
+    if (!isCursorImage(image) || !size) return null;
+    return {
+      type: "cursor",
+      image,
+      ...size,
+      hotX: hotSpot(value["hotX"]),
+      hotY: hotSpot(value["hotY"]),
+    };
+  },
+};
+
 /** Parse a page message; anything unexpected is ignored. */
 export function parseDesktopViewerMessage(
   data: string,
@@ -57,44 +118,9 @@ export function parseDesktopViewerMessage(
   } catch {
     return null;
   }
-  if (!message || typeof message !== "object") return null;
-  const value = message as Record<string, unknown>;
-  if (value["type"] === "state") {
-    return value["state"] === "connecting" ||
-      value["state"] === "connected" ||
-      value["state"] === "disconnecting" ||
-      value["state"] === "disconnected"
-      ? { type: "state", state: value["state"] }
-      : null;
-  }
-  if (value["type"] === "framebuffer") {
-    const width = Number(value["width"]);
-    const height = Number(value["height"]);
-    return width > 0 && height > 0
-      ? { type: "framebuffer", width, height }
-      : null;
-  }
-  if (value["type"] === "cursor") {
-    if (value["image"] === null) return { type: "cursor", image: null };
-    if (
-      typeof value["image"] !== "string" ||
-      !value["image"].startsWith("data:image/png;base64,") ||
-      value["image"].length > 200_000
-    )
-      return null;
-    const width = Number(value["width"]);
-    const height = Number(value["height"]);
-    if (!(width > 0 && height > 0)) return null;
-    return {
-      type: "cursor",
-      image: value["image"],
-      width,
-      height,
-      hotX: Math.max(0, Number(value["hotX"]) || 0),
-      hotY: Math.max(0, Number(value["hotY"]) || 0),
-    };
-  }
-  return null;
+  if (!isRecord(message) || typeof message["type"] !== "string") return null;
+  const parse = PARSERS[message["type"]];
+  return parse ? parse(message) : null;
 }
 
 /**
@@ -135,12 +161,17 @@ export function pointerCommand(
   return call("pointer", Math.round(x), Math.round(y), buttons, modifiers);
 }
 
+/** A scroll at a framebuffer pixel by pixel deltas. */
+export interface ScrollInput {
+  x: number;
+  y: number;
+  deltaX: number;
+  deltaY: number;
+}
+
 /** Scroll by pixel deltas at framebuffer pixel (x, y). */
 export function scrollCommand(
-  x: number,
-  y: number,
-  deltaX: number,
-  deltaY: number,
+  { x, y, deltaX, deltaY }: ScrollInput,
   modifiers: DesktopModifiers = NO_MODIFIERS,
 ): string {
   return call(
