@@ -361,6 +361,9 @@ def _calls_in_evaluation_order(node: ast.AST):
         yield getattr(node.func, "id", getattr(node.func, "attr", ""))
 
 
+_FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
+
+
 def _api_key_routes(tree: ast.Module) -> tuple[list[str], list[str]]:
     """Return a module's API-key reachable routes and those checked too late.
 
@@ -386,7 +389,7 @@ def _api_key_routes(tree: ast.Module) -> tuple[list[str], list[str]]:
         if isinstance(target, ast.Name)
     }
 
-    def accepts_api_keys(function: ast.AST) -> bool | None:
+    def accepts_api_keys(function: _FunctionNode) -> bool | None:
         for decorator in function.decorator_list:
             if not (
                 isinstance(decorator, ast.Call)
@@ -404,7 +407,7 @@ def _api_key_routes(tree: ast.Module) -> tuple[list[str], list[str]]:
             )
         return None  # Not a route.
 
-    def checks_first(function: ast.AST, seen: frozenset[str]) -> bool:
+    def checks_first(function: _FunctionNode, seen: frozenset[str]) -> bool:
         first = next(
             (
                 name
@@ -416,12 +419,10 @@ def _api_key_routes(tree: ast.Module) -> tuple[list[str], list[str]]:
         )
         if first == "check_api_key_permission":
             return True
-        helper = functions.get(first or "")
-        return (
-            first not in seen
-            and helper is not None
-            and checks_first(helper, seen | {first})
-        )
+        if first is None or first in seen:
+            return False
+        helper = functions.get(first)
+        return helper is not None and checks_first(helper, seen | {first})
 
     reachable = [
         function for function in functions.values() if accepts_api_keys(function)

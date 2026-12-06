@@ -7,6 +7,7 @@ import json
 
 import pytest
 from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
+from django.http.response import HttpResponseBase
 from django.test import RequestFactory
 
 from common.compression import MIN_COMPRESSED_BYTES, JsonGzipMiddleware
@@ -14,17 +15,30 @@ from common.compression import MIN_COMPRESSED_BYTES, JsonGzipMiddleware
 BODY = {"rows": [{"key": "value", "n": index} for index in range(400)]}
 
 
-def _run(response: HttpResponse, accept: str | None = "gzip, deflate"):
-    extra = {} if accept is None else {"HTTP_ACCEPT_ENCODING": accept}
-    request = RequestFactory().get("/", **extra)
-    return JsonGzipMiddleware(lambda _request: response)(request)
+def _run(
+    response: HttpResponseBase, accept: str | None = "gzip, deflate"
+) -> HttpResponseBase:
+    request = RequestFactory().get("/")
+    if accept is not None:
+        request.META["HTTP_ACCEPT_ENCODING"] = accept
+    result = JsonGzipMiddleware(lambda _request: response)(request)
+    assert isinstance(result, HttpResponseBase)
+    return result
+
+
+def _buffered(
+    response: HttpResponse, accept: str | None = "gzip, deflate"
+) -> HttpResponse:
+    result = _run(response, accept)
+    assert isinstance(result, HttpResponse)
+    return result
 
 
 def test_large_json_is_compressed_and_round_trips() -> None:
     plain = JsonResponse(BODY)
     size = len(plain.content)
     assert size > MIN_COMPRESSED_BYTES
-    response = _run(plain)
+    response = _buffered(plain)
     assert response["Content-Encoding"] == "gzip"
     assert "Accept-Encoding" in response["Vary"]
     assert int(response["Content-Length"]) == len(response.content) < size // 4
@@ -33,7 +47,7 @@ def test_large_json_is_compressed_and_round_trips() -> None:
 
 @pytest.mark.parametrize("accept", [None, "", "identity", "br", "gzip;q=0"])
 def test_clients_without_gzip_get_the_plain_body(accept: str | None) -> None:
-    response = _run(JsonResponse(BODY), accept)
+    response = _buffered(JsonResponse(BODY), accept)
     assert not response.has_header("Content-Encoding")
     assert json.loads(response.content) == BODY
     assert "Accept-Encoding" in response["Vary"]
