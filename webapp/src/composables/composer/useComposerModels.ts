@@ -64,368 +64,499 @@ export function openProviderSettings(): void {
   window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab: 'provider' } }))
 }
 
-export function useComposerModels(
-  props: Readonly<ComposerSelectionProps>,
-  isScheduledTask: ComputedRef<boolean>,
-  draft: ComposerDraft,
-  emitSelection: ComposerSelectionEvents,
-) {
+/** What the composable works with: its props, the scheduled-task flag, draft and events. */
+interface SelectionContext {
+  props: Readonly<ComposerSelectionProps>
+  isScheduledTask: ComputedRef<boolean>
+  draft: ComposerDraft
+  emit: ComposerSelectionEvents
+}
+
+/** Bookkeeping that is not rendered: generations, revisions and pending restores. */
+interface SelectionFlags {
+  applyingDefaults: boolean
+  applyEngineDefaultsAfterCatalog: boolean
+  modelRequestGeneration: number
+  /** Bumped by every selection the user or the parent makes; loads apply only on the same revision. */
+  selectionRevision: number
+  catalogContext: string
+  restoreSelectionPending: boolean
+  restoredSelection: RecentModelEntry | undefined
+}
+
+/** One catalog load: what it saw at its start, and whether it still counts. */
+interface CatalogLoad {
+  engineId: HarnessId
+  revision: number
+  promptBeforeLoad: string
+  isCurrent: () => boolean
+}
+
+function canRestoreSelection(ctx: SelectionContext): boolean {
+  const { props } = ctx
+  return (
+    Boolean(props.restoreLastSelection) &&
+    !props.sessionId &&
+    !props.engineLocked &&
+    !ctx.isScheduledTask.value
+  )
+}
+
+/** The signed-in user and organization the catalog belongs to. */
+function identityKey(): string {
+  const auth = useAuthStore()
+  return `${String(auth.user?.id ?? '')}:${auth.activeOrganizationId ?? ''}`
+}
+
+function createSelectionState(ctx: SelectionContext) {
+  const { props } = ctx
   const harness = useHarnessStore()
-  const authStore = useAuthStore()
-  const prompt = draft.prompt
   const localMode = ref<HarnessSessionMode>(props.mode ?? 'build')
   const localHarnessId = ref<HarnessId>(props.harnessId ?? 'native')
   const localModel = ref(props.model ?? '')
   const localEffort = ref(props.effort ?? '')
   const engineCatalog = ref<ProviderModel[]>([])
+  const engines = ref<HarnessEngine[]>([])
+  const lockedModel = () =>
+    props.sessionModel ?? harness.sessions.find((s) => s.id === props.sessionId)?.model ?? ''
   const catalog = computed(() =>
     harnessSessionModels(
       engineCatalog.value,
       localHarnessId.value,
-      props.engineLocked
-        ? (props.sessionModel ??
-            harness.sessions.find((s) => s.id === props.sessionId)?.model ??
-            '')
-        : undefined,
+      props.engineLocked ? lockedModel() : undefined,
     ),
   )
-  const engines = ref<HarnessEngine[]>([])
+  const flags: SelectionFlags = {
+    applyingDefaults: false,
+    applyEngineDefaultsAfterCatalog: false,
+    modelRequestGeneration: 0,
+    selectionRevision: 0,
+    catalogContext: '',
+    restoreSelectionPending: canRestoreSelection(ctx),
+    restoredSelection: undefined,
+  }
+
   function engineUnavailable(id: HarnessId): boolean {
     return id !== 'native' && !engines.value.find((engine) => engine.id === id)?.connected
   }
-  const { entries: recentEntries } = useRecentModels()
-  const recentModels = computed(() =>
-    localHarnessId.value !== 'claude' ? recentCatalogModels(catalog.value) : [],
-  )
-  const modelLoading = ref(true)
-  const providerMissing = ref(false)
-  let applyingDefaults = false
-  let applyEngineDefaultsAfterCatalog = false
-  let modelRequestGeneration = 0
-  let selectionRevision = 0
-  let catalogContext = ''
-  const canRestoreSelection = () =>
-    Boolean(props.restoreLastSelection) &&
-    !props.sessionId &&
-    !props.engineLocked &&
-    !isScheduledTask.value
-  let restoreSelectionPending = canRestoreSelection()
-  let restoredSelection: RecentModelEntry | undefined
 
-  const harnessLabel = computed(() => harnessEngineLabel(localHarnessId.value, engines.value))
+  /** Set the model and effort and report both to the parent. */
+  function choose(model: string, effort: string): void {
+    localModel.value = model
+    localEffort.value = effort
+    ctx.emit.model(model)
+    ctx.emit.effort(effort)
+  }
 
-  function applyModeDefaults(mode: HarnessSessionMode, opts: { resetDirty?: boolean } = {}): void {
-    const configured = harness.agentDefault(mode)
-    // Without an agent default a new chat starts on the first listed model, as
-    // on mobile, so a connected provider is enough to send the first prompt.
-    const fallback = configured.model || props.sessionId ? undefined : catalog.value[0]
-    const defaults = fallback ? { model: fallback.id, effort: configured.effort } : configured
-    if (
-      isScheduledTask.value ||
-      localHarnessId.value !== 'native' ||
-      (!defaults.model && !defaults.effort)
+  /** Drop a last selection that is still to be restored or applied. */
+  function forgetRestore(): void {
+    flags.restoreSelectionPending = false
+    flags.restoredSelection = undefined
+  }
+
+  return {
+    ctx,
+    harness,
+    localMode,
+    localHarnessId,
+    localModel,
+    localEffort,
+    engineCatalog,
+    engines,
+    catalog,
+    flags,
+    recentEntries: useRecentModels().entries,
+    modelLoading: ref(true),
+    providerMissing: ref(false),
+    engineUnavailable,
+    choose,
+    forgetRestore,
+  }
+}
+
+type SelectionState = ReturnType<typeof createSelectionState>
+
+/** A mode's agent default; without one a new chat falls back to the first listed model. */
+function modeDefaults(state: SelectionState, mode: HarnessSessionMode) {
+  const configured = state.harness.agentDefault(mode)
+  // Without an agent default a new chat starts on the first listed model, as
+  // on mobile, so a connected provider is enough to send the first prompt.
+  const fallback =
+    configured.model || state.ctx.props.sessionId ? undefined : state.catalog.value[0]
+  return fallback ? { model: fallback.id, effort: configured.effort } : configured
+}
+
+/** Agent defaults of a mode on the native engine (never for scheduled tasks). */
+function applyModeDefaults(
+  state: SelectionState,
+  mode: HarnessSessionMode,
+  opts: { resetDirty?: boolean } = {},
+): void {
+  const { ctx, harness, catalog, flags } = state
+  const defaults = modeDefaults(state, mode)
+  if (ctx.isScheduledTask.value || state.localHarnessId.value !== 'native') return
+  if (!defaults.model && !defaults.effort) return
+  flags.applyingDefaults = true
+  try {
+    const catalogModel = resolveCatalogModel(catalog.value, defaults.model)
+    state.choose(
+      defaults.model,
+      catalogModel ? snapEffort(catalogModel, defaults.effort) : defaults.effort,
     )
-      return
-    applyingDefaults = true
-    try {
-      localModel.value = defaults.model
-      const catalogModel = resolveCatalogModel(catalog.value, defaults.model)
-      localEffort.value = catalogModel ? snapEffort(catalogModel, defaults.effort) : defaults.effort
-      emitSelection.model(localModel.value)
-      emitSelection.effort(localEffort.value)
-    } finally {
-      applyingDefaults = false
+  } finally {
+    flags.applyingDefaults = false
+  }
+  if (opts.resetDirty) harness.composerDirty = false
+}
+
+/**
+ * Restore the last selection of a new chat once its catalog loaded. Returns
+ * true when the remembered engine differs: the catalog then loads again for it.
+ */
+function restoreRecentEngine(
+  state: SelectionState,
+  load: CatalogLoad,
+  reload: () => void,
+): boolean {
+  const { ctx, flags } = state
+  if (!flags.restoreSelectionPending || load.revision !== flags.selectionRevision) return false
+  flags.restoreSelectionPending = false
+  const recent = state.recentEntries.value[0]
+  if (!recent || state.engineUnavailable(recent.harnessId)) return false
+  flags.restoredSelection = recent
+  state.localMode.value = recent.mode
+  ctx.emit.mode(state.localMode.value)
+  if (recent.harnessId === load.engineId) return false
+  const { draft } = ctx
+  const draftChanged = draft.prompt.value !== load.promptBeforeLoad
+  if (draftChanged) draft.clear()
+  state.localHarnessId.value = recent.harnessId
+  ctx.emit.harnessId(recent.harnessId)
+  state.choose('', '')
+  if (draftChanged) draft.save(draft.prompt.value)
+  else draft.prompt.value = draft.load()
+  flags.applyEngineDefaultsAfterCatalog = true
+  reload()
+  return true
+}
+
+/** The remembered model of a restored selection, if the loaded catalog has it. */
+function applyRestoredModel(
+  state: SelectionState,
+  load: CatalogLoad,
+  models: ProviderModel[],
+): void {
+  const { flags } = state
+  const restored = flags.restoredSelection
+  if (!restored || load.revision !== flags.selectionRevision) return
+  const rememberedModel = models.find((model) => model.id === restored.id)
+  if (rememberedModel) {
+    state.choose(rememberedModel.id, snapEffort(rememberedModel, restored.effort))
+    flags.applyEngineDefaultsAfterCatalog = false
+    state.harness.markComposerDirty()
+  }
+  flags.restoredSelection = undefined
+}
+
+/** An external engine's starting model and effort; Codex resumes the last used ones. */
+function engineDefaultChoice(
+  engineId: HarnessId,
+  models: ProviderModel[],
+  engines: HarnessEngine[],
+): { model: string; effort: string } {
+  const defaults = harnessEngineDefaults(engineId, engines)
+  const codex = engineId === 'codex'
+  const remembered = codex ? recentCatalogModels(models)[0] : undefined
+  const model = remembered ?? models.find((item) => item.id === defaults.model) ?? models[0]
+  const modelId = model?.id ?? defaults.model
+  const effort = (codex ? recentEffortFor(modelId) : '') || defaults.effort
+  return { model: modelId, effort: model ? snapEffort(model, effort) : effort }
+}
+
+/** External engines start on their default model unless the user chose meanwhile. */
+function applyEngineDefaults(
+  state: SelectionState,
+  load: CatalogLoad,
+  models: ProviderModel[],
+): void {
+  const { ctx, flags } = state
+  if (load.engineId === 'native' || ctx.props.engineLocked) return
+  if (load.revision !== flags.selectionRevision) return
+  if (!flags.applyEngineDefaultsAfterCatalog && state.localModel.value) return
+  const { model, effort } = engineDefaultChoice(load.engineId, models, state.engines.value)
+  state.choose(model, effort)
+  flags.applyEngineDefaultsAfterCatalog = false
+}
+
+/** Native mode defaults once the load settled, unless the user or parent chose already. */
+function applyNativeDefaultsAfterLoad(state: SelectionState): void {
+  const { ctx, flags, harness } = state
+  if (state.localHarnessId.value !== 'native') return
+  if (flags.applyEngineDefaultsAfterCatalog) {
+    applyModeDefaults(state, state.localMode.value, { resetDirty: true })
+    flags.applyEngineDefaultsAfterCatalog = false
+  }
+  const { props } = ctx
+  if (ctx.isScheduledTask.value || harness.composerDirty || props.model || props.effort) return
+  applyModeDefaults(state, state.localMode.value, { resetDirty: true })
+}
+
+/** Engine catalog loads: the newest load for the current engine and identity wins. */
+function createCatalogLoader(state: SelectionState) {
+  const { ctx, flags, engineCatalog } = state
+
+  function beginLoad(): CatalogLoad {
+    state.modelLoading.value = true
+    state.providerMissing.value = false
+    const requestGeneration = ++flags.modelRequestGeneration
+    const currentContext = () => `${identityKey()}:${providerCatalogContext()}`
+    const context = currentContext()
+    const engineId = state.localHarnessId.value
+    const nextCatalogContext = `${engineId}:${context}`
+    if (flags.catalogContext !== nextCatalogContext) engineCatalog.value = []
+    flags.catalogContext = nextCatalogContext
+    return {
+      engineId,
+      revision: flags.selectionRevision,
+      promptBeforeLoad: ctx.draft.prompt.value,
+      isCurrent: () =>
+        requestGeneration === flags.modelRequestGeneration &&
+        engineId === state.localHarnessId.value &&
+        context === currentContext(),
     }
-    if (opts.resetDirty) harness.composerDirty = false
+  }
+
+  async function fetchCatalog(load: CatalogLoad): Promise<ProviderModel[]> {
+    const { engineId } = load
+    const [models] = await Promise.all([
+      loadEngineModelsCached(engineId),
+      listHarnessEngines()
+        .catch(() => [])
+        .then((rows) => {
+          if (load.isCurrent()) state.engines.value = rows
+        }),
+      engineId !== 'claude' || flags.restoreSelectionPending
+        ? loadRecentModels()
+        : Promise.resolve([]),
+    ])
+    return models
+  }
+
+  /** Apply a loaded catalog; true when a restored engine started another load. */
+  async function applyCatalog(load: CatalogLoad, models: ProviderModel[]): Promise<boolean> {
+    engineCatalog.value = models
+    if (restoreRecentEngine(state, load, () => void loadProviderModels())) return true
+    applyRestoredModel(state, load, models)
+    state.providerMissing.value =
+      state.engineUnavailable(load.engineId) || state.catalog.value.length === 0
+    applyEngineDefaults(state, load, models)
+    if (state.localHarnessId.value === 'native' && !ctx.isScheduledTask.value) {
+      await state.harness.loadAgentConfigs()
+    }
+    return false
   }
 
   async function loadProviderModels(): Promise<void> {
-    modelLoading.value = true
-    providerMissing.value = false
-    const requestGeneration = ++modelRequestGeneration
-    const currentContext = () =>
-      `${authStore.user?.id ?? ''}:${authStore.activeOrganizationId ?? ''}:${providerCatalogContext()}`
-    const context = currentContext()
-    const engineId = localHarnessId.value
-    const nextCatalogContext = `${engineId}:${context}`
-    if (catalogContext !== nextCatalogContext) engineCatalog.value = []
-    catalogContext = nextCatalogContext
-    const revision = selectionRevision
-    const promptBeforeLoad = prompt.value
-    const isCurrent = () =>
-      requestGeneration === modelRequestGeneration &&
-      engineId === localHarnessId.value &&
-      context === currentContext()
+    const load = beginLoad()
     try {
-      const [models] = await Promise.all([
-        loadEngineModelsCached(engineId),
-        listHarnessEngines()
-          .catch(() => [])
-          .then((rows) => {
-            if (isCurrent()) engines.value = rows
-          }),
-        engineId !== 'claude' || restoreSelectionPending ? loadRecentModels() : Promise.resolve([]),
-      ])
-      if (!isCurrent()) return
-      engineCatalog.value = models
-      if (restoreSelectionPending && revision === selectionRevision) {
-        restoreSelectionPending = false
-        const recent = recentEntries.value[0]
-        if (recent && !engineUnavailable(recent.harnessId)) {
-          restoredSelection = recent
-          localMode.value = recent.mode
-          emitSelection.mode(localMode.value)
-          if (recent.harnessId !== engineId) {
-            const draftChanged = prompt.value !== promptBeforeLoad
-            if (draftChanged) draft.clear()
-            localHarnessId.value = recent.harnessId
-            localModel.value = ''
-            localEffort.value = ''
-            emitSelection.harnessId(localHarnessId.value)
-            emitSelection.model('')
-            emitSelection.effort('')
-            if (draftChanged) draft.save(prompt.value)
-            else prompt.value = draft.load()
-            applyEngineDefaultsAfterCatalog = true
-            void loadProviderModels()
-            return
-          }
-        }
-      }
-      if (restoredSelection && revision === selectionRevision) {
-        const rememberedModel = models.find((model) => model.id === restoredSelection?.id)
-        if (rememberedModel) {
-          localModel.value = rememberedModel.id
-          localEffort.value = snapEffort(rememberedModel, restoredSelection.effort)
-          emitSelection.model(localModel.value)
-          emitSelection.effort(localEffort.value)
-          applyEngineDefaultsAfterCatalog = false
-          harness.markComposerDirty()
-        }
-        restoredSelection = undefined
-      }
-      providerMissing.value = engineUnavailable(engineId) || catalog.value.length === 0
-      if (
-        engineId !== 'native' &&
-        !props.engineLocked &&
-        revision === selectionRevision &&
-        (applyEngineDefaultsAfterCatalog || !localModel.value)
-      ) {
-        const defaults = harnessEngineDefaults(engineId, engines.value)
-        const remembered = engineId === 'codex' ? recentCatalogModels(models)[0] : undefined
-        const model = remembered ?? models.find((item) => item.id === defaults.model) ?? models[0]
-        localModel.value = model?.id ?? defaults.model
-        const effort =
-          (engineId === 'codex' ? recentEffortFor(localModel.value) : '') || defaults.effort
-        localEffort.value = model ? snapEffort(model, effort) : effort
-        emitSelection.model(localModel.value)
-        emitSelection.effort(localEffort.value)
-        applyEngineDefaultsAfterCatalog = false
-      }
-      if (localHarnessId.value === 'native') {
-        if (!isScheduledTask.value) await harness.loadAgentConfigs()
-      }
+      const models = await fetchCatalog(load)
+      if (!load.isCurrent()) return
+      if (await applyCatalog(load, models)) return
     } catch {
-      if (!isCurrent()) return
-      providerMissing.value = true
+      if (!load.isCurrent()) return
+      state.providerMissing.value = true
       engineCatalog.value = []
     } finally {
-      if (isCurrent()) modelLoading.value = false
+      if (load.isCurrent()) state.modelLoading.value = false
     }
-    if (!isCurrent() || revision !== selectionRevision) return
-    if (applyEngineDefaultsAfterCatalog && localHarnessId.value === 'native') {
-      applyModeDefaults(localMode.value, { resetDirty: true })
-      applyEngineDefaultsAfterCatalog = false
-    }
-    if (
-      localHarnessId.value === 'native' &&
-      !isScheduledTask.value &&
-      !harness.composerDirty &&
-      !props.model &&
-      !props.effort
-    ) {
-      applyModeDefaults(localMode.value, { resetDirty: true })
-    }
+    if (!load.isCurrent() || load.revision !== flags.selectionRevision) return
+    applyNativeDefaultsAfterLoad(state)
   }
 
-  watch(
-    () => `${authStore.user?.id ?? ''}:${authStore.activeOrganizationId ?? ''}`,
-    () => {
-      restoreSelectionPending = canRestoreSelection()
-      restoredSelection = undefined
-      void loadProviderModels()
-    },
-  )
+  return { loadProviderModels }
+}
+
+/** Follow the parent: identity, session, selection and engine props. */
+function watchSelectionProps(state: SelectionState, loadProviderModels: () => Promise<void>): void {
+  const { ctx, flags } = state
+  const { props, draft } = ctx
+
+  watch(identityKey, () => {
+    flags.restoreSelectionPending = canRestoreSelection(ctx)
+    flags.restoredSelection = undefined
+    void loadProviderModels()
+  })
 
   watch(
     () => props.sessionId,
     () => {
-      if (!isScheduledTask.value) prompt.value = draft.load()
-      restoreSelectionPending = canRestoreSelection()
-      restoredSelection = undefined
-      if (restoreSelectionPending) void loadProviderModels()
+      if (!ctx.isScheduledTask.value) draft.prompt.value = draft.load()
+      flags.restoreSelectionPending = canRestoreSelection(ctx)
+      flags.restoredSelection = undefined
+      if (flags.restoreSelectionPending) void loadProviderModels()
     },
   )
 
-  watch(
-    () => props.model,
-    (next) => {
-      if (typeof next === 'string' && next !== localModel.value) {
-        selectionRevision++
-        localModel.value = next
+  const followProp = (read: () => string | undefined, local: Ref<string>) => {
+    watch(read, (next) => {
+      if (typeof next === 'string' && next !== local.value) {
+        flags.selectionRevision++
+        local.value = next
       }
-    },
-  )
-
-  watch(
-    () => props.effort,
-    (next) => {
-      if (typeof next === 'string' && next !== localEffort.value) {
-        selectionRevision++
-        localEffort.value = next
-      }
-    },
-  )
+    })
+  }
+  followProp(() => props.model, state.localModel)
+  followProp(() => props.effort, state.localEffort)
 
   watch(
     () => props.mode,
     (next) => {
-      if (next) localMode.value = next
+      if (next) state.localMode.value = next
     },
   )
 
   watch(
     () => props.harnessId,
     (next) => {
-      if (next && next !== localHarnessId.value) {
-        localHarnessId.value = next
-        if (!isScheduledTask.value) prompt.value = draft.load()
-        if (!props.engineLocked) {
-          const defaults = harnessEngineDefaults(next, engines.value)
-          localModel.value = defaults.model
-          localEffort.value = defaults.effort
-          emitSelection.model(localModel.value)
-          emitSelection.effort(localEffort.value)
-          applyEngineDefaultsAfterCatalog = true
-        }
-        void loadProviderModels()
+      if (!next || next === state.localHarnessId.value) return
+      state.localHarnessId.value = next
+      if (!ctx.isScheduledTask.value) draft.prompt.value = draft.load()
+      if (!props.engineLocked) {
+        const defaults = harnessEngineDefaults(next, state.engines.value)
+        state.choose(defaults.model, defaults.effort)
+        flags.applyEngineDefaultsAfterCatalog = true
       }
+      void loadProviderModels()
     },
   )
+}
 
-  function setHarnessMode(harnessId: HarnessId, mode: HarnessSessionMode): void {
-    if (props.engineLocked && harnessId !== localHarnessId.value) return
-    if (
-      harnessId !== 'native' &&
-      harnessId !== localHarnessId.value &&
-      engineUnavailable(harnessId)
-    ) {
-      openProviderSettings()
-      return
-    }
-    selectionRevision++
-    restoreSelectionPending = false
-    restoredSelection = undefined
-    const harnessChanged = harnessId !== localHarnessId.value
-    // The visible draft follows a manual engine change. Move its cache entry
-    // too, otherwise sending only clears the new key and leaves stale text behind.
-    if (harnessChanged && !isScheduledTask.value) draft.clear()
-    localHarnessId.value = harnessId
-    if (harnessChanged) {
-      if (!isScheduledTask.value) draft.save(prompt.value)
-      emitSelection.harnessId(harnessId)
-
-      const defaults = harnessEngineDefaults(harnessId, engines.value)
-      localModel.value = defaults.model
-      localEffort.value = defaults.effort
-      emitSelection.model(localModel.value)
-      emitSelection.effort(localEffort.value)
-      harness.composerDirty = false
-      applyEngineDefaultsAfterCatalog = true
-      void loadProviderModels()
-    }
-    setMode(mode)
-  }
+/** Selections the user makes in the composer. */
+function createSelectionActions(state: SelectionState, loadProviderModels: () => Promise<void>) {
+  const { ctx, flags, harness, localMode, localHarnessId } = state
+  const { props, draft, emit } = ctx
 
   function setMode(mode: HarnessSessionMode): void {
     if (mode === localMode.value) {
-      emitSelection.mode(mode)
+      emit.mode(mode)
       return
     }
     localMode.value = mode
-    emitSelection.mode(mode)
-    if (!isScheduledTask.value && !harness.composerDirty)
-      applyModeDefaults(mode, { resetDirty: true })
+    emit.mode(mode)
+    if (!ctx.isScheduledTask.value && !harness.composerDirty) {
+      applyModeDefaults(state, mode, { resetDirty: true })
+    }
+  }
+
+  /** A manual engine change: the draft moves along, the engine's defaults apply. */
+  function switchEngine(harnessId: HarnessId): void {
+    // The visible draft follows a manual engine change. Move its cache entry
+    // too, otherwise sending only clears the new key and leaves stale text behind.
+    if (!ctx.isScheduledTask.value) draft.clear()
+    localHarnessId.value = harnessId
+    if (!ctx.isScheduledTask.value) draft.save(draft.prompt.value)
+    emit.harnessId(harnessId)
+    const defaults = harnessEngineDefaults(harnessId, state.engines.value)
+    state.choose(defaults.model, defaults.effort)
+    harness.composerDirty = false
+    flags.applyEngineDefaultsAfterCatalog = true
+    void loadProviderModels()
+  }
+
+  function setHarnessMode(harnessId: HarnessId, mode: HarnessSessionMode): void {
+    const harnessChanged = harnessId !== localHarnessId.value
+    if (props.engineLocked && harnessChanged) return
+    if (harnessId !== 'native' && harnessChanged && state.engineUnavailable(harnessId)) {
+      openProviderSettings()
+      return
+    }
+    flags.selectionRevision++
+    state.forgetRestore()
+    if (harnessChanged) switchEngine(harnessId)
+    setMode(mode)
   }
 
   function toggleMode(): void {
-    selectionRevision++
-    restoreSelectionPending = false
-    restoredSelection = undefined
+    flags.selectionRevision++
+    state.forgetRestore()
     setMode(localMode.value === 'build' ? 'plan' : 'build')
   }
 
+  /** A manual model or effort choice ends pending restores and engine defaults. */
+  function chooseManually(apply: () => void): void {
+    flags.selectionRevision++
+    state.forgetRestore()
+    flags.applyEngineDefaultsAfterCatalog = false
+    apply()
+    if (!flags.applyingDefaults && !ctx.isScheduledTask.value) harness.markComposerDirty()
+  }
+
   function setModel(value: string): void {
-    if (!catalog.value.some((model) => model.id === value)) return
-    selectionRevision++
-    restoreSelectionPending = false
-    restoredSelection = undefined
-    applyEngineDefaultsAfterCatalog = false
-    localModel.value = value
-    emitSelection.model(value)
-    if (!applyingDefaults && !isScheduledTask.value) harness.markComposerDirty()
+    if (!state.catalog.value.some((model) => model.id === value)) return
+    chooseManually(() => {
+      state.localModel.value = value
+      emit.model(value)
+    })
   }
 
   function setEffort(value: string): void {
-    selectionRevision++
-    restoreSelectionPending = false
-    restoredSelection = undefined
-    applyEngineDefaultsAfterCatalog = false
-    localEffort.value = value
-    emitSelection.effort(value)
-    if (!applyingDefaults && !isScheduledTask.value) harness.markComposerDirty()
+    chooseManually(() => {
+      state.localEffort.value = value
+      emit.effort(value)
+    })
   }
 
   /** Take over the parent's selection again (scheduled-task editor reset). */
   function resetSelection(): void {
-    selectionRevision++
-    applyEngineDefaultsAfterCatalog = false
+    flags.selectionRevision++
+    flags.applyEngineDefaultsAfterCatalog = false
     localMode.value = props.mode ?? 'build'
     localHarnessId.value = props.harnessId ?? 'native'
-    localModel.value = props.model ?? ''
-    localEffort.value = props.effort ?? ''
+    state.localModel.value = props.model ?? ''
+    state.localEffort.value = props.effort ?? ''
   }
 
-  function start(): void {
-    window.addEventListener(HARNESS_ENGINE_CONNECTION_CHANGED_EVENT, loadProviderModels)
+  return { setHarnessMode, toggleMode, setModel, setEffort, resetSelection }
+}
+
+export function useComposerModels(
+  props: Readonly<ComposerSelectionProps>,
+  isScheduledTask: ComputedRef<boolean>,
+  draft: ComposerDraft,
+  emitSelection: ComposerSelectionEvents,
+) {
+  const state = createSelectionState({ props, isScheduledTask, draft, emit: emitSelection })
+  const { localHarnessId, catalog, engines } = state
+  const { loadProviderModels } = createCatalogLoader(state)
+  watchSelectionProps(state, loadProviderModels)
+  const onEngineConnectionChanged = (): void => {
     void loadProviderModels()
   }
 
-  function dispose(): void {
-    modelRequestGeneration++
-    window.removeEventListener(HARNESS_ENGINE_CONNECTION_CHANGED_EVENT, loadProviderModels)
-  }
-
   return {
-    localMode,
+    localMode: state.localMode,
     localHarnessId,
-    localModel,
-    localEffort,
+    localModel: state.localModel,
+    localEffort: state.localEffort,
     catalog,
     engines,
-    engineUnavailable,
-    recentEntries,
-    recentModels,
-    modelLoading,
-    providerMissing,
-    harnessLabel,
+    engineUnavailable: state.engineUnavailable,
+    recentEntries: state.recentEntries,
+    recentModels: computed(() =>
+      localHarnessId.value !== 'claude' ? recentCatalogModels(catalog.value) : [],
+    ),
+    modelLoading: state.modelLoading,
+    providerMissing: state.providerMissing,
+    harnessLabel: computed(() => harnessEngineLabel(localHarnessId.value, engines.value)),
     loadProviderModels,
-    setHarnessMode,
-    toggleMode,
-    setModel,
-    setEffort,
-    resetSelection,
-    start,
-    dispose,
+    ...createSelectionActions(state, loadProviderModels),
+    start: (): void => {
+      window.addEventListener(HARNESS_ENGINE_CONNECTION_CHANGED_EVENT, onEngineConnectionChanged)
+      void loadProviderModels()
+    },
+    dispose: (): void => {
+      state.flags.modelRequestGeneration++
+      window.removeEventListener(HARNESS_ENGINE_CONNECTION_CHANGED_EVENT, onEngineConnectionChanged)
+    },
   }
 }
