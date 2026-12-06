@@ -16,6 +16,7 @@ from apps.runners.domain.git_validation import (
     validate_git_args,
     validate_repo_path,
 )
+from apps.runners.domain.json_guards import is_object
 from apps.runners.exceptions import (
     RunnerOfflineError,
     RunnerTimeoutError,
@@ -197,7 +198,7 @@ class GitOperationsService:
         """
         if event != runner_events.GIT_OPERATION_RESULT:
             return False
-        if not isinstance(data, dict):
+        if not is_object(data):
             logger.warning("git_operation_result_rejected", reason="malformed payload")
             return False
         reply = self._matching_reply(data)

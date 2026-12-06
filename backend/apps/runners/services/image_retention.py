@@ -99,7 +99,7 @@ class ImageRetentionService:
     @staticmethod
     def apply(line: ImageLine, org_id: uuid.UUID) -> list[str]:
         """Request deferred deletion of expired, unused versions of one line."""
-        requested = []
+        requested: list[str] = []
         keep = ImageRetentionService.keep_for(org_id)
         with RetentionRepository.lock_line(line.runner_id):
             for image in ImageRetentionService._candidates(line, keep):
@@ -144,7 +144,7 @@ class ImageRetentionService:
         """Request deletion of orphaned versions so a deleted line converges."""
         if RetentionRepository.has_line_deletion(line.id):
             return []
-        requested = []
+        requested: list[str] = []
         with RetentionRepository.lock_line(line.runner_id):
             reserved = ImageLineRepository.reserved_image_ids()
             for image in RetentionRepository.recoverable_versions(line.id):

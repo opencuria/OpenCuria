@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, TypeVar
 
 import structlog
 
+from apps.runners.domain.json_guards import is_object
 from common.generated import realtime_runner as runner_events
 
 if TYPE_CHECKING:
@@ -78,12 +79,12 @@ class StreamTransportService:
         well-formed; otherwise logs and returns ``None``.  Never raises, never
         touches the frontend bus.
         """
-        if not isinstance(data, dict):
+        if not is_object(data):
             logger.warning(
                 "stream_event_rejected", event_name=event, reason="malformed payload"
             )
             return None
-        payload: dict[str, object] = data
+        payload = data
         workspace_id = payload.get("workspace_id", "")
         connection_id = payload.get("connection_id", "")
         if not isinstance(workspace_id, str) or not workspace_id.strip():

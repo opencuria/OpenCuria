@@ -13,6 +13,7 @@ from asgiref.sync import sync_to_async
 from apps.accounts.models import APIKeyPermission
 from apps.licensing.services.admission import WindowsLicenseAdmission
 from apps.organizations.services import OrganizationService
+from apps.runners.domain.json_guards import is_mapping, is_object
 from apps.runners.repositories.disposition import (
     DispositionRepository,
     DispositionState,
@@ -115,7 +116,7 @@ class _Attempt:
 
 def _same_identity(reported: object, expected: Mapping[str, object]) -> bool:
     """Tell whether reported evidence names exactly the expected attempt."""
-    if not isinstance(reported, Mapping):
+    if not is_mapping(reported):
         return False
     return all(reported.get(key) == value for key, value in expected.items())
 
@@ -123,9 +124,11 @@ def _same_identity(reported: object, expected: Mapping[str, object]) -> bool:
 def _bound_attempt(runner_id: str, sid: str, evidence: Evidence) -> _Attempt | None:
     """Bind evidence to the operation it names, on the runner's live session."""
     identity = evidence.get("identity")
-    if not isinstance(identity, dict):
+    if not is_object(identity):
         return None
-    row = DispositionRepository.for_runner(runner_id, identity.get("operation_id", ""))
+    row = DispositionRepository.for_runner(
+        runner_id, str(identity.get("operation_id", ""))
+    )
     if row is None or row.runner.sid != sid or not row.runner.is_online:
         return None
     if not _same_identity(identity, row.identity) or not evidence.get("instance_id"):
@@ -205,7 +208,7 @@ def _apply_known_outcome(
             services,
             attempt.runner_id,
             event if isinstance(event, str) else "",
-            result if isinstance(result, Mapping) else {},
+            result if is_mapping(result) else {},
         )
 
 
@@ -335,7 +338,7 @@ def dispose(
         automatic = action == "recover_interrupted"
         result = evidence.get("result")
         repository.fail_task(
-            recovered_message(result if isinstance(result, Mapping) else None)
+            recovered_message(result if is_mapping(result) else None)
             if automatic
             else "Interrupted execution acknowledged after fresh runtime scan; "
             "no resources deleted or recreated"
@@ -450,7 +453,7 @@ class DispositionService:
         if state.status == "completed" or state.phase == "disposed":
             return []
         identity = evidence.get("identity", {})
-        if not isinstance(identity, Mapping):
+        if not is_mapping(identity):
             return []
         terminal = evidence.get("status") == "terminal"
         known = bool(evidence.get("outcome_known"))
@@ -612,7 +615,7 @@ def _retryable(state: DispositionState, evidence: Evidence) -> bool:
 def _terminal_error(evidence: Evidence) -> str:
     """Return the error text of the journal's terminal result, if any."""
     result = evidence.get("result")
-    error = result.get("error", "") if isinstance(result, Mapping) else ""
+    error = result.get("error", "") if is_mapping(result) else ""
     return error if isinstance(error, str) else ""
 
 
@@ -650,7 +653,7 @@ async def _reconcile(
         raise ConflictError("Exact terminal journal outcome unavailable")
     event = evidence.get("event")
     result = evidence.get("result")
-    if not isinstance(event, str) or not isinstance(result, Mapping):
+    if not isinstance(event, str) or not is_mapping(result):
         raise ConflictError("Journal result could not resolve this operation")
     accepted = await sync_to_async(apply_result)(
         services, str(row.runner.id), event, result

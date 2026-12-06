@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.runners.domain.json_guards import is_object
 from apps.runners.exceptions import WorkspaceNotFoundError
 from common import realtime
 from common.generated import realtime_frontend as frontend_events
@@ -158,7 +159,7 @@ class FileTransferService:
         """
         if event != runner_events.HARNESS_READ_FILE_CHUNK:
             return True
-        if not isinstance(data, dict):
+        if not is_object(data):
             return False
         chunk: dict[str, object] = data
         return (

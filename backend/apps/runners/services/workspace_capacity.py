@@ -6,6 +6,7 @@ import uuid
 from typing import TYPE_CHECKING
 
 from apps.licensing.services.admission import WindowsLicenseAdmission
+from apps.runners.domain.json_guards import is_object
 from apps.runners.enums import TaskType
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
 from apps.runners.repositories.capacity import WorkspaceCapacityRepository
@@ -32,7 +33,7 @@ def _reserved_value(
     previous = (
         payload.get("_previous_qemu_resources") if status != "completed" else None
     )
-    previous_size = previous.get(name) if isinstance(previous, dict) else None
+    previous_size = previous.get(name) if is_object(previous) else None
     disk = payload.get("qemu_disk_size_gb") if name == "disk_size_gb" else None
     return max(configured, _size(previous_size), _size(disk))
 
@@ -60,7 +61,7 @@ class WorkspaceCapacityService:
             name: _reserved_value(
                 name,
                 size,
-                payload if isinstance(payload, dict) else {},
+                payload if is_object(payload) else {},
                 status if isinstance(status, str) else None,
             )
             for name, size in configured.items()

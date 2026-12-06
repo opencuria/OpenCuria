@@ -17,6 +17,8 @@ import uuid
 from django.core import signing
 from django.core.cache import cache
 
+from apps.runners.domain.json_guards import is_object
+
 DESKTOP_TICKET_MAX_AGE_SECONDS = 60
 DESKTOP_COOKIE_MAX_AGE_SECONDS = 3600
 _SALT = "opencuria.desktop-ticket"
@@ -41,7 +43,7 @@ def redeem_desktop_ticket(ticket: str, workspace_id: str) -> int | None:
         )
     except signing.BadSignature:
         return None
-    if not isinstance(payload, dict) or payload.get("w") != str(workspace_id):
+    if not is_object(payload) or payload.get("w") != str(workspace_id):
         return None
     user_id, nonce = payload.get("u"), payload.get("n")
     if not isinstance(user_id, int) or not isinstance(nonce, str):
@@ -68,7 +70,7 @@ def read_desktop_cookie(value: str, workspace_id: str) -> int | None:
         )
     except signing.BadSignature:
         return None
-    if not isinstance(payload, dict) or payload.get("w") != str(workspace_id):
+    if not is_object(payload) or payload.get("w") != str(workspace_id):
         return None
     user_id = payload.get("u")
     return user_id if type(user_id) is int else None

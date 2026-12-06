@@ -11,6 +11,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from apps.runners.domain.json_guards import is_array, is_object
 from apps.runners.models.images import ImageBuildJob, ImageInstance
 from apps.runners.models.inventory import (
     InventoryAlias,
@@ -187,7 +188,7 @@ class InventoryRepository:
             for resource in (
                 scan.resources.select_related("workspace__created_by", "image")
                 if scan
-                else []
+                else InventoryResource.objects.none()
             )
         ]
         return InventoryInspectionData(
@@ -211,14 +212,14 @@ class InventoryRepository:
 
 def _json_object(value: object) -> dict[str, object]:
     """Return a JSON object of a scan; anything else makes the scan malformed."""
-    if not isinstance(value, dict):
+    if not is_object(value):
         raise TypeError("Inventory entry must be an object")
     return {str(key): item for key, item in value.items()}
 
 
 def _json_list(value: object) -> list[object]:
     """Return a JSON array of a scan; anything else makes the scan malformed."""
-    if not isinstance(value, list):
+    if not is_array(value):
         raise TypeError("Inventory entry must be an array")
     return list(value)
 

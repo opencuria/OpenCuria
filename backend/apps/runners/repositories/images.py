@@ -49,7 +49,7 @@ class ImageDefinitionSeed:
     id: uuid.UUID
     name: str
     base_distro: str
-    packages: list[str] = field(default_factory=list)
+    packages: list[str] = field(default_factory=list[str])
     custom_init_script: str = ""
 
 

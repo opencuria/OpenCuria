@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from apps.runners.domain.json_guards import is_object
 from common.generated import realtime_frontend as frontend_events
 
 if TYPE_CHECKING:
@@ -45,6 +46,13 @@ class WorkspaceDiskUsage:
         }
 
 
+def _byte_count(value: object) -> int:
+    """Return a reported byte counter as an integer (``int()`` semantics)."""
+    if not isinstance(value, (int, float, str)):
+        raise TypeError("Disk counters are numbers")
+    return int(value)
+
+
 def parse_vm_disk_usage(
     vm_metrics: dict[str, Any] | None, *, observed_at: datetime
 ) -> dict[uuid.UUID, WorkspaceDiskUsage]:
@@ -55,14 +63,14 @@ def parse_vm_disk_usage(
     """
     usages: dict[uuid.UUID, WorkspaceDiskUsage] = {}
     for workspace_id, metric in (vm_metrics or {}).items():
-        if not isinstance(metric, dict):
+        if not is_object(metric):
             continue
         try:
             key = uuid.UUID(str(workspace_id))
             usage = WorkspaceDiskUsage(
-                used_bytes=int(metric["guest_disk_used_bytes"]),
-                free_bytes=int(metric["guest_disk_free_bytes"]),
-                total_bytes=int(metric["guest_disk_total_bytes"]),
+                used_bytes=_byte_count(metric["guest_disk_used_bytes"]),
+                free_bytes=_byte_count(metric["guest_disk_free_bytes"]),
+                total_bytes=_byte_count(metric["guest_disk_total_bytes"]),
                 observed_at=observed_at,
             )
         except (KeyError, TypeError, ValueError):

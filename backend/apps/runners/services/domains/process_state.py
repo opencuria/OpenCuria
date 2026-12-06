@@ -11,12 +11,13 @@ import structlog
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
+from apps.runners.domain.json_guards import is_array, is_object
 from apps.runners.enums import ProcessStatus
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
 from apps.runners.services.infra.frontend_bus import ProcessStatusUpdate
 from common.exceptions import ConflictError
 from common.generated import realtime_runner as runner_events
-from common.generated.realtime_runner import JsonObject
+from common.generated.realtime_runner import JsonObject, JsonValue
 
 from .process_rpc import ProcessRpc, process_log_paths
 
@@ -267,11 +268,11 @@ class ProcessStateService:
                         result.get("error"),
                     )
                     return {}
-                reported = result.get("processes") or []
-                if not isinstance(reported, list):
+                reported = result.get("processes") or list[JsonValue]()
+                if not is_array(reported):
                     return {}
                 for entry in reported:
-                    if isinstance(entry, dict) and entry.get("process_id"):
+                    if is_object(entry) and entry.get("process_id"):
                         merged[str(entry["process_id"])] = entry
         except (ConflictError, RunnerOfflineError, RuntimeError) as exc:
             logger.debug(
@@ -300,8 +301,8 @@ class ProcessStateService:
                 budget_seconds=self.rpc.LIVE_TIMEOUT_SECONDS,
             )
             if not result.get("error"):
-                reported = result.get("processes") or []
-                if isinstance(reported, list):
+                reported = result.get("processes") or list[JsonValue]()
+                if is_array(reported):
                     _, vanished = await sync_to_async(
                         self.reconcile_workspace_processes
                     )(str(workspace.id), reported)
@@ -337,8 +338,8 @@ class ProcessStateService:
                 runner=process.workspace.runner,
                 budget_seconds=self.rpc.LIVE_TIMEOUT_SECONDS,
             )
-            live = result.get("process") or {}
-            if isinstance(live, dict) and not result.get("error"):
+            live = result.get("process") or dict[str, JsonValue]()
+            if is_object(live) and not result.get("error"):
                 exited, exit_code = _reported_exit(live)
                 if exited:
                     await sync_to_async(self.processes.mark_finished)(
@@ -524,7 +525,7 @@ class ProcessStateService:
             return [], []
         by_id: dict[str, JsonObject] = {}
         for entry in reported or []:
-            if isinstance(entry, dict) and entry.get("process_id"):
+            if is_object(entry) and entry.get("process_id"):
                 by_id[str(entry["process_id"])] = entry
 
         changed: list[uuid.UUID] = []

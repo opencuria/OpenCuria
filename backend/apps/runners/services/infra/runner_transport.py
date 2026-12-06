@@ -11,6 +11,7 @@ import structlog
 from asgiref.sync import sync_to_async
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
+from apps.runners.domain.json_guards import is_mapping, is_object
 from apps.runners.exceptions import RunnerOfflineError
 from apps.runners.repositories.lifecycle import (
     LIFECYCLE_TYPES,
@@ -50,7 +51,7 @@ HARNESS_REPLY_EVENTS = (
 
 def _lifecycle_request(data: object) -> LifecycleRequest:
     """Return the request of a lifecycle command, which is always a mapping."""
-    if not isinstance(data, Mapping):
+    if not is_mapping(data):
         raise TypeError("A lifecycle command request must be a mapping")
     return data
 
@@ -59,7 +60,7 @@ def _acknowledgement(response: object) -> dict[str, Any]:
     """Normalize a runner's acknowledgement into a dict."""
     if response is None:
         return {}
-    if not isinstance(response, dict):
+    if not is_object(response):
         return {"result": response}
     return response
 
@@ -241,12 +242,12 @@ class RunnerTransportService:
         """
         if event not in HARNESS_REPLY_EVENTS:
             return None
-        if not isinstance(data, dict):
+        if not is_object(data):
             logger.warning(
                 "runner_chunk_rejected", event_name=event, reason="malformed payload"
             )
             return False
-        payload: dict[str, object] = data
+        payload = data
         workspace_id = str(payload.get("workspace_id", ""))
         if runner_id and not self._reply_owned(event, workspace_id, runner_id):
             return False

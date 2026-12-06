@@ -279,7 +279,9 @@ class _Progress:
             if force
             else set(self.graph["roots"])
         )
-        workspaces = {w["id"] for w in self.graph["workspaces"]} if force else set()
+        workspaces = (
+            {w["id"] for w in self.graph["workspaces"]} if force else set[str]()
+        )
         if not images and not workspaces:
             return self._complete()
         # Allocate one leaf, then demand a subsequent complete scan before

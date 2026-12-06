@@ -12,6 +12,7 @@ import structlog
 from django.utils import timezone
 
 from apps.organizations.services import OrganizationService
+from apps.runners.domain.json_guards import is_object
 from apps.runners.exceptions import RunnerNotFoundError, WorkspaceNotFoundError
 from apps.runners.repositories.disk_usage import parse_vm_disk_usage
 from apps.runners.repositories.runners import MetricsSample
@@ -62,16 +63,16 @@ def _counter(value: object) -> float | None:
 
 def _runner_vm_metrics(vm_metrics: object, workspace_ids: set[str]) -> VmMetrics | None:
     """Keep known numeric VM counters of the runner's own workspaces."""
-    if not isinstance(vm_metrics, dict):
+    if not is_object(vm_metrics):
         return None
     return {
         workspace_id: {
-            key: value
+            key: counter
             for key, value in metric.items()
-            if key in _VM_METRIC_KEYS and _counter(value) is not None
+            if key in _VM_METRIC_KEYS and (counter := _counter(value)) is not None
         }
         for workspace_id, metric in vm_metrics.items()
-        if workspace_id in workspace_ids and isinstance(metric, dict)
+        if workspace_id in workspace_ids and is_object(metric)
     }
 
 

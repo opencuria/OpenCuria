@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from asgiref.sync import sync_to_async
 
 from apps.organizations.services import OrganizationService
+from apps.runners.domain.json_guards import is_array, is_object
 from apps.runners.repositories.disposition import (
     CaptureRequestRecord,
     OperationRecord,
@@ -46,9 +47,7 @@ MAX_JSON_FIELD_BYTES = 64 * 1024
 
 def _bounded_json(value: object, *, max_items: int | None = None) -> bool:
     """Return whether *value* is small enough to persist as a JSON field."""
-    if max_items is not None and (
-        not isinstance(value, list) or len(value) > max_items
-    ):
+    if max_items is not None and (not is_array(value) or len(value) > max_items):
         return False
     try:
         return len(json.dumps(value)) <= MAX_JSON_FIELD_BYTES
@@ -58,7 +57,7 @@ def _bounded_json(value: object, *, max_items: int | None = None) -> bool:
 
 def _bounded_resource(item: object) -> bool:
     """Return whether one scanned resource stays within the persisted bounds."""
-    if not isinstance(item, dict):
+    if not is_object(item):
         return False
     return all(
         _bounded_json(item.get(key, []), max_items=MAX_RESOURCE_REFERENCES)
@@ -68,10 +67,10 @@ def _bounded_resource(item: object) -> bool:
 
 def _bounded_runtime(scan: object) -> bool:
     """Return whether one runtime scan stays within the persisted bounds."""
-    if not isinstance(scan, dict):
+    if not is_object(scan):
         return False
     resources = scan.get("resources")
-    if not isinstance(resources, list) or len(resources) > MAX_INVENTORY_RESOURCES:
+    if not is_array(resources) or len(resources) > MAX_INVENTORY_RESOURCES:
         return False
     return (
         _bounded_json(scan.get("errors", []), max_items=MAX_SCAN_NOTES)
@@ -82,10 +81,10 @@ def _bounded_runtime(scan: object) -> bool:
 
 def is_bounded_inventory(payload: object) -> bool:
     """Return whether a runner scan stays within the persisted size bounds."""
-    if not isinstance(payload, dict):
+    if not is_object(payload):
         return False
     runtimes = payload.get("runtimes")
-    if not isinstance(runtimes, list):
+    if not is_array(runtimes):
         return False
     return all(_bounded_runtime(scan) for scan in runtimes)
 

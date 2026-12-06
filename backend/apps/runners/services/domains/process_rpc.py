@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, TypeVar
 
 import structlog
 
+from apps.runners.domain.json_guards import is_object
 from apps.runners.services.infra.rpc_registry import PendingProcessRequest
 from common.exceptions import ConflictError
 from common.generated import realtime_runner as runner_events
@@ -88,7 +89,7 @@ class ProcessRpc:
         that the workspace belongs to the sending runner, then resolves
         the correlated request future.
         """
-        if event not in self.RESULT_EVENTS or not isinstance(data, dict):
+        if event not in self.RESULT_EVENTS or not is_object(data):
             return False
         request_id = str(data.get("request_id", ""))
         if not request_id:
