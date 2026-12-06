@@ -14,7 +14,7 @@ import { releaseTerminalSessions } from "../tools/terminal/terminalSession";
 import { showToast } from "../ui/toast";
 import { useLatest } from "../ui/useLatest";
 import { useAppsWidgetRequests } from "../widgets/AppsWidgetProvider";
-import { HIDDEN_WORKSPACE_STATES } from "../workspaceChat/useWorkspaceOverview";
+import { HIDDEN_WORKSPACE_STATES } from "../workspaceChat/workspaceSelection";
 import type { WorkspaceChat } from "../workspaceChat/useWorkspaceChat";
 import { workspacePickerActions } from "../workspaces/workspacePresentation";
 
@@ -123,9 +123,8 @@ export function useNotificationNavigation(
     if (!target || !client || loading || offline) return;
     if (target.organizationId !== organizationId) return;
     let active = true;
-    const revision = latest().navigationRevision.current;
-    const current = () =>
-      active && revision === latest().navigationRevision.current;
+    const revision = latest().navigationRevision();
+    const current = () => active && revision === latest().navigationRevision();
     void notificationWorkspace(client, target)
       .then((owner) => {
         if (current()) openNotificationChat(latest(), owner, target);

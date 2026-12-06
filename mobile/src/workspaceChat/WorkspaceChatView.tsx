@@ -5,7 +5,8 @@ import {
   formatEffort,
   harnessEngineLabel,
 } from "@opencuria/chat-core/harnessModels";
-import { EMPTY_CHAT, type WorkspaceChat } from "./useWorkspaceChat";
+import { EMPTY_CHAT } from "../state/chat/chatSnapshot";
+import type { WorkspaceChat } from "./useWorkspaceChat";
 import { FileViewerSheet } from "../tools/files/FileViewerSheet";
 import { useChromeTopInset } from "../ui/chromeInset";
 import { Banner } from "../ui/primitives";

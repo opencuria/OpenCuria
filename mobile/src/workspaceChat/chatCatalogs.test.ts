@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { buildProviderModel } from "@opencuria/chat-core/harnessModels.fixtures";
 import type { HarnessEngine } from "@opencuria/chat-core/harnessModels";
-import { buildEngine, buildRecentModel } from "./catalogs.fixtures";
+import { buildEngine, buildRecentModel } from "./workspaceChat.fixtures";
 import { ChatCatalogStore } from "./chatCatalogs";
 
 type CatalogClient = NonNullable<

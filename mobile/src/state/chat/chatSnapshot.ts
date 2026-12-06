@@ -55,6 +55,25 @@ export interface ChatControllerSnapshot {
   busy: boolean;
 }
 
+/** No chat open: what a screen shows before (or without) a controller. */
+export const EMPTY_CHAT: ChatControllerSnapshot = {
+  sessions: [],
+  messages: [],
+  todos: [],
+  permissions: [],
+  questions: [],
+  steers: [],
+  scheduled: [],
+  activeSessionId: null,
+  activeSession: null,
+  activeSessionLineage: [],
+  workspaceId: null,
+  loading: false,
+  error: null,
+  connected: false,
+  busy: false,
+};
+
 export function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }

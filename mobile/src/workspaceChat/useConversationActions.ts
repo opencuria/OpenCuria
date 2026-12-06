@@ -9,30 +9,19 @@ import type { OpenCuriaClient } from "@opencuria/client/client";
 import { errorMessage } from "../state/errors";
 import type { ChatController } from "../state/chat/chatController";
 
-/** Gate answers, renaming, deleting and read markers of conversations. */
-export function useConversationActions({
-  client,
-  controller,
-  workspaceId,
-  loadOverview,
-  setError,
-  setSheet,
-}: {
+interface ActionInput {
   client: OpenCuriaClient | null;
   controller: ChatController | null;
   workspaceId: string | null;
   loadOverview: (background?: boolean) => Promise<void>;
   setError: (error: string | null) => void;
   setSheet: (sheet: string | null) => void;
-}) {
-  const [actionBusy, setActionBusy] = useState(false);
-  const [renameId, setRenameId] = useState<string | null>(null);
-  const [renameText, setRenameText] = useState("");
-  const [renaming, setRenaming] = useState(false);
+}
+
+/** Answers a gate once; a second tap while it is on its way is ignored. */
+function useGateActions({ setError }: ActionInput) {
   const [resolving, setResolving] = useState<Set<string>>(new Set());
   const resolvingIds = useRef(new Set<string>());
-
-  /** Answers a gate once; a second tap while it is on its way is ignored. */
   const gateAction = async (id: string, action: () => Promise<void>) => {
     if (resolvingIds.current.has(id)) return;
     resolvingIds.current.add(id);
@@ -52,7 +41,19 @@ export function useConversationActions({
       });
     }
   };
+  return { resolving, gateAction };
+}
 
+/** Renaming a conversation in its sheet. */
+function useRename({
+  controller,
+  loadOverview,
+  setError,
+  setSheet,
+}: ActionInput) {
+  const [renameId, setRenameId] = useState<string | null>(null);
+  const [renameText, setRenameText] = useState("");
+  const [renaming, setRenaming] = useState(false);
   const rename = (item: HarnessConversation | HarnessSession) => {
     setRenameId("id" in item ? item.id : item.session_id);
     setRenameText(item.title);
@@ -72,70 +73,96 @@ export function useConversationActions({
       setRenaming(false);
     }
   };
+  return { rename, renameText, setRenameText, renaming, saveRename };
+}
 
-  const deleteConversation = async (conversation: HarnessConversation) => {
+/** One change of a listed conversation. */
+interface ListChange {
+  conversation: HarnessConversation;
+  /** The error shown when it fails. */
+  failure: string;
+  request: (client: OpenCuriaClient) => Promise<unknown>;
+  /** After it succeeded and the lists reloaded. */
+  done?: () => void;
+}
+
+/** Deleting and read markers of the listed conversations, one at a time. */
+function useListActions(input: ActionInput) {
+  const { client, controller, workspaceId, loadOverview, setError } = input;
+  const [actionBusy, setActionBusy] = useState(false);
+  /** Runs one list change; the open chat and the lists reload after it. */
+  const change = async ({
+    conversation,
+    failure,
+    request,
+    done,
+  }: ListChange) => {
     if (!client || actionBusy) return;
     setActionBusy(true);
     try {
-      await client.harness.deleteSession(conversation.session_id);
+      await request(client);
       if (conversation.workspace_id === workspaceId)
         await controller?.refresh();
       await loadOverview(true);
-      setSheet(null);
+      done?.();
       setError(null);
     } catch (cause) {
-      setError(errorMessage(cause, "Could not delete conversation."));
+      setError(errorMessage(cause, failure));
     } finally {
       setActionBusy(false);
     }
   };
-  /** Asks before a chat and its history are deleted. */
-  const confirmDelete = (item: HarnessConversation) => {
-    Alert.alert(
-      "Delete conversation?",
-      `Delete “${item.title || "New chat"}” and its history? This cannot be undone.`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Delete",
-          style: "destructive",
-          onPress: () => {
-            void deleteConversation(item);
-          },
+  const deleteConversation = (conversation: HarnessConversation) =>
+    change({
+      conversation,
+      failure: "Could not delete conversation.",
+      request: (api) => api.harness.deleteSession(conversation.session_id),
+      done: () => {
+        input.setSheet(null);
+      },
+    });
+  const markConversation = (conversation: HarnessConversation) =>
+    change({
+      conversation,
+      failure: "Could not update conversation status.",
+      request: (api) =>
+        conversation.unread
+          ? api.harness.markRead(conversation.session_id)
+          : api.harness.markUnread(conversation.session_id),
+    });
+  return { actionBusy, deleteConversation, markConversation };
+}
+
+/** Asks before a chat and its history are deleted. */
+function confirmDeletion(
+  item: HarnessConversation,
+  deleteConversation: (item: HarnessConversation) => Promise<void>,
+): void {
+  Alert.alert(
+    "Delete conversation?",
+    `Delete “${item.title || "New chat"}” and its history? This cannot be undone.`,
+    [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: () => {
+          void deleteConversation(item);
         },
-      ],
-    );
-  };
+      },
+    ],
+  );
+}
 
-  const markConversation = async (conversation: HarnessConversation) => {
-    if (!client || !conversation || actionBusy) return;
-    setActionBusy(true);
-    try {
-      if (conversation.unread)
-        await client.harness.markRead(conversation.session_id);
-      else await client.harness.markUnread(conversation.session_id);
-      if (conversation.workspace_id === workspaceId)
-        await controller?.refresh();
-      await loadOverview(true);
-      setError(null);
-    } catch (cause) {
-      setError(errorMessage(cause, "Could not update conversation status."));
-    } finally {
-      setActionBusy(false);
-    }
-  };
-
+/** Gate answers, renaming, deleting and read markers of conversations. */
+export function useConversationActions(input: ActionInput) {
+  const list = useListActions(input);
   return {
-    actionBusy,
-    resolving,
-    gateAction,
-    rename,
-    renameText,
-    setRenameText,
-    renaming,
-    saveRename,
-    confirmDelete,
-    deleteConversation,
-    markConversation,
+    ...useGateActions(input),
+    ...useRename(input),
+    ...list,
+    confirmDelete: (item: HarnessConversation) => {
+      confirmDeletion(item, list.deleteConversation);
+    },
   };
 }

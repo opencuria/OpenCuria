@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react-native";
-import { buildAgentConfig, buildRecentModel } from "./catalogs.fixtures";
+import { buildAgentConfig, buildRecentModel } from "./workspaceChat.fixtures";
 import { useChatCatalogs } from "./useChatCatalogs";
 
 type CatalogSource = NonNullable<Parameters<typeof useChatCatalogs>[0]>;

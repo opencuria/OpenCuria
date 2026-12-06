@@ -5,7 +5,6 @@ import {
   useRef,
   useState,
   type Dispatch,
-  type RefObject,
   type SetStateAction,
 } from "react";
 
@@ -40,6 +39,7 @@ import { showToast } from "../ui/toast";
 import type { ChatController } from "../state/chat/chatController";
 import type { ChatControllerSnapshot } from "../state/chat/chatSnapshot";
 import type { DraftFollowRule } from "../state/useChatDraft";
+import type { ChatNavigator } from "./chatNavigator";
 
 /** A sent prompt edited in the composer; the chat's own draft waits meanwhile. */
 interface PromptEdit {
@@ -77,8 +77,7 @@ export function useChatComposer({
   setDraft,
   followDraft,
   setAttachments,
-  generation,
-  selectedWorkspaceRef,
+  navigator,
   loadOverview,
   setError,
   onScheduledTask,
@@ -102,9 +101,8 @@ export function useChatComposer({
   setDraft: (update: string | ((current: string) => string)) => void;
   followDraft: (rule: DraftFollowRule | null) => () => void;
   setAttachments: (files: ComposerAttachment[]) => void;
-  /** Bumped by every navigation; results for an older one are dropped. */
-  generation: RefObject<number>;
-  selectedWorkspaceRef: RefObject<string | null>;
+  /** Its generation changes with every navigation; older results are dropped. */
+  navigator: ChatNavigator;
   loadOverview: (background?: boolean) => Promise<void>;
   setError: (error: string | null) => void;
   onScheduledTask: (task: ScheduledTask) => void;
@@ -157,7 +155,7 @@ export function useChatComposer({
   const searchMentions = useCallback(
     async (query: string) => {
       const request = ++searchGeneration.current;
-      const selectedId = selectedWorkspaceRef.current;
+      const selectedId = navigator.workspaceId;
       if (!client || !selectedId) return filterMentionCandidates(query, []);
       const fileQuery = mentionFileSearchQuery(query);
       if (fileQuery === null) return filterMentionCandidates(query, []);
@@ -165,7 +163,7 @@ export function useChatComposer({
         const result = await client.files.findFiles(selectedId, fileQuery);
         if (
           request !== searchGeneration.current ||
-          selectedId !== selectedWorkspaceRef.current
+          selectedId !== navigator.workspaceId
         )
           return [];
         const paths = result.error
@@ -178,7 +176,7 @@ export function useChatComposer({
           : [];
       }
     },
-    [client, selectedWorkspaceRef],
+    [client, navigator],
   );
 
   const send = useCallback(
@@ -204,7 +202,7 @@ export function useChatComposer({
           "Choose an available, running workspace before sending a message.",
         );
       sendingRef.current = true;
-      const ownerGeneration = generation.current;
+      const ownerGeneration = navigator.generation;
       const ownerWorkspace = workspace.id;
       const ownerSession = chat.activeSessionId;
       const submittedDraft = draft;
@@ -243,8 +241,8 @@ export function useChatComposer({
           ? await uploadAttachments(client, ownerWorkspace, files)
           : [];
         if (
-          ownerGeneration !== generation.current ||
-          selectedWorkspaceRef.current !== ownerWorkspace ||
+          ownerGeneration !== navigator.generation ||
+          navigator.workspaceId !== ownerWorkspace ||
           controller.getSnapshot().activeSessionId !== ownerSession
         ) {
           throw new Error(
@@ -258,16 +256,16 @@ export function useChatComposer({
         if (controller.getSnapshot().activeSession?.status === "busy") {
           await controller.steer(prompt, options);
           if (
-            ownerGeneration === generation.current &&
-            selectedWorkspaceRef.current === ownerWorkspace
+            ownerGeneration === navigator.generation &&
+            navigator.workspaceId === ownerWorkspace
           )
             clearSent();
           return;
         }
         const accepted = await controller.send(prompt, options);
         if (
-          ownerGeneration !== generation.current ||
-          selectedWorkspaceRef.current !== ownerWorkspace
+          ownerGeneration !== navigator.generation ||
+          navigator.workspaceId !== ownerWorkspace
         )
           return;
         clearSent();
@@ -334,12 +332,12 @@ export function useChatComposer({
     };
     markSending(true);
     try {
-      const ownerGeneration = generation.current;
+      const ownerGeneration = navigator.generation;
       const paths = files.length
         ? await uploadAttachments(client, workspace.id, files)
         : [];
       if (
-        ownerGeneration !== generation.current ||
+        ownerGeneration !== navigator.generation ||
         controller.getSnapshot().activeSessionId !== target.sessionId
       )
         throw new Error(
@@ -395,15 +393,15 @@ export function useChatComposer({
         throw new Error(
           "Choose an available, running workspace before scheduling a message.",
         );
-      const ownerGeneration = generation.current;
+      const ownerGeneration = navigator.generation;
       const ownerWorkspace = workspace.id;
       const ownerSession = chat.activeSessionId;
       const paths = files.length
         ? await uploadAttachments(client, ownerWorkspace, files)
         : [];
       if (
-        ownerGeneration !== generation.current ||
-        selectedWorkspaceRef.current !== ownerWorkspace ||
+        ownerGeneration !== navigator.generation ||
+        navigator.workspaceId !== ownerWorkspace ||
         controller.getSnapshot().activeSessionId !== ownerSession
       )
         throw new Error(
@@ -440,7 +438,7 @@ export function useChatComposer({
           tone: "success",
         });
       }
-      if (ownerGeneration === generation.current) {
+      if (ownerGeneration === navigator.generation) {
         setAttachments([]);
         setError(null);
       }

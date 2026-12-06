@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react-native";
 import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
 import type { HarnessSession } from "@opencuria/chat-core/harness";
 import { buildProviderModel } from "@opencuria/chat-core/harnessModels.fixtures";
-import { buildAgentConfig, buildEngine } from "./catalogs.fixtures";
+import { buildAgentConfig, buildEngine } from "./workspaceChat.fixtures";
 import { useModelSelection } from "./useModelSelection";
 
 type Fixtures = typeof import("../ui/testing.fixtures");
