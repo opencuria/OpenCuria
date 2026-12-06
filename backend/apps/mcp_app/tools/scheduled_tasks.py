@@ -323,7 +323,7 @@ async def scheduled_task_create(
         task = ScheduledTaskService().create(
             organization_id=ctx.organization_id,
             owner_id=ctx.user.id,
-            workspace=workspace,
+            workspace_id=workspace.id,
             values={**_values(ctx, args), "mode": mode},
         )
         return _full(ctx, task, 0)
@@ -364,10 +364,12 @@ async def scheduled_task_update(
         service = ScheduledTaskService()
         task = resolve.scheduled_task(ctx, args["scheduled_task"])
         ctx.mode_for(args.get("mode") or task.mode)
-        workspace = (
-            resolve.workspace(ctx, args["workspace"]) if args.get("workspace") else None
+        workspace_id = (
+            resolve.workspace(ctx, args["workspace"]).id
+            if args.get("workspace")
+            else None
         )
-        updated = service.update(task, _values(ctx, args), workspace=workspace)
+        updated = service.update(task, _values(ctx, args), workspace_id=workspace_id)
         return _full(ctx, updated, 0)
 
     return await sync_to_async(update)()

@@ -2,17 +2,40 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from typing import Any
+from typing import TypeVar
 
 from django.db import connections
+from django.db.backends.base.base import BaseDatabaseWrapper
 from django.utils import timezone
 
 LEASE_KEY = 7_396_102_481
 LEASE_ROW_KEY = 1
 LEASE_SECONDS = 45
+
+_T = TypeVar("_T")
+
+# SQLite has no advisory locks: the lease is one row of this fixed table.
+_SQLITE_INSERT = (
+    'INSERT OR IGNORE INTO "scheduled_tasks_scheduler_lease" '
+    "(key, owner_token, expires_at) VALUES (%s, %s, %s)"
+)
+_SQLITE_TAKE = (
+    'UPDATE "scheduled_tasks_scheduler_lease" SET owner_token = %s, expires_at = %s '
+    "WHERE key = %s AND (owner_token = %s OR expires_at <= %s)"
+)
+_SQLITE_RENEW = (
+    'UPDATE "scheduled_tasks_scheduler_lease" SET expires_at = %s '
+    "WHERE key = %s AND owner_token = %s"
+)
+_SQLITE_RELEASE = (
+    'UPDATE "scheduled_tasks_scheduler_lease" SET owner_token = NULL, '
+    "expires_at = %s WHERE key = %s AND owner_token = %s"
+)
 
 
 class ScheduledTaskLease:
@@ -29,7 +52,7 @@ class ScheduledTaskLease:
         self._executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="scheduled-task-lease"
         )
-        self._connection: Any | None = None
+        self._connection: BaseDatabaseWrapper | None = None
         self._backend = ""
         self._held = False
 
@@ -57,13 +80,11 @@ class ScheduledTaskLease:
                 await self._submit(self._close)
             self._executor.shutdown(wait=True, cancel_futures=True)
 
-    async def _submit(self, function):
-        import asyncio
-
+    async def _submit(self, function: Callable[[], _T]) -> _T:
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(self._executor, function)
 
-    def _connect(self):
+    def _connect(self) -> BaseDatabaseWrapper:
         if self._connection is None:
             self._connection = connections["default"].copy()
             self._connection.close_at = None
@@ -83,16 +104,12 @@ class ScheduledTaskLease:
         if self._backend == "sqlite":
             now = timezone.now()
             expiry = now + timedelta(seconds=LEASE_SECONDS)
-            table = connection.ops.quote_name("scheduled_tasks_scheduler_lease")
             with connection.cursor() as cursor:
                 cursor.execute(
-                    f"INSERT OR IGNORE INTO {table} (key, owner_token, expires_at) "
-                    "VALUES (%s, %s, %s)",
-                    [LEASE_ROW_KEY, str(self.owner_token), expiry],
+                    _SQLITE_INSERT, [LEASE_ROW_KEY, str(self.owner_token), expiry]
                 )
                 cursor.execute(
-                    f"UPDATE {table} SET owner_token = %s, expires_at = %s "
-                    "WHERE key = %s AND (owner_token = %s OR expires_at <= %s)",
+                    _SQLITE_TAKE,
                     [
                         str(self.owner_token),
                         expiry,
@@ -130,12 +147,10 @@ class ScheduledTaskLease:
                 self._held = bool(cursor.fetchone()[0])
             return self._held
         connection = self._connect()
-        table = connection.ops.quote_name("scheduled_tasks_scheduler_lease")
         now = timezone.now()
         with connection.cursor() as cursor:
             cursor.execute(
-                f"UPDATE {table} SET expires_at = %s WHERE key = %s "
-                "AND owner_token = %s",
+                _SQLITE_RENEW,
                 [
                     now + timedelta(seconds=LEASE_SECONDS),
                     LEASE_ROW_KEY,
@@ -146,18 +161,18 @@ class ScheduledTaskLease:
         return self._held
 
     def _release(self) -> None:
-        if not self._held:
+        connection = self._connection
+        if not self._held or connection is None:
+            self._held = False
             self._close()
             return
         if self._backend == "postgresql":
-            with self._connection.cursor() as cursor:
+            with connection.cursor() as cursor:
                 cursor.execute("SELECT pg_advisory_unlock(%s)", [LEASE_KEY])
         elif self._backend == "sqlite":
-            table = self._connection.ops.quote_name("scheduled_tasks_scheduler_lease")
-            with self._connection.cursor() as cursor:
+            with connection.cursor() as cursor:
                 cursor.execute(
-                    f"UPDATE {table} SET owner_token = NULL, expires_at = %s "
-                    "WHERE key = %s AND owner_token = %s",
+                    _SQLITE_RELEASE,
                     [timezone.now(), LEASE_ROW_KEY, str(self.owner_token)],
                 )
         self._held = False

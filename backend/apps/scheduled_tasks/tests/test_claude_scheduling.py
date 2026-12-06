@@ -68,7 +68,7 @@ def test_create_claude_schedule_normalizes_defaults_and_keeps_auth_out_of_config
     task = service.create(
         organization_id=org_id,
         owner_id=37,
-        workspace=Workspace(),
+        workspace_id=Workspace.id,
         values={
             "name": "Claude review",
             "prompt": "Review this repo",
@@ -123,7 +123,7 @@ def test_create_claude_schedule_validates_skills_and_rejects_foreign_ids(
             service.create(
                 organization_id=uuid.uuid4(),
                 owner_id=37,
-                workspace=Workspace(),
+                workspace_id=Workspace.id,
                 values={**base, field: value},
             )
 
@@ -131,7 +131,7 @@ def test_create_claude_schedule_validates_skills_and_rejects_foreign_ids(
     created = service.create(
         organization_id=org_id,
         owner_id=37,
-        workspace=Workspace(),
+        workspace_id=Workspace.id,
         values={**base, "skill_ids": [owner_skill_id]},
     )
     assert created.skill_ids == [owner_skill_id]

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from ninja import Schema
 
@@ -17,6 +17,8 @@ RunStatus = Literal[
 
 
 class ScheduledTaskIn(Schema):
+    """A new scheduled task in one of the caller's workspaces."""
+
     name: str
     workspace_id: uuid.UUID
     prompt: str
@@ -35,6 +37,8 @@ class ScheduledTaskIn(Schema):
 
 
 class ScheduledTaskPatchIn(Schema):
+    """The fields of a scheduled task to change; absent fields stay."""
+
     name: str | None = None
     workspace_id: uuid.UUID | None = None
     prompt: str | None = None
@@ -83,7 +87,8 @@ class ScheduledTaskRunOut(Schema):
     id: uuid.UUID
     scheduled_for: datetime
     trigger: Literal["scheduled", "manual"]
-    configuration_snapshot: dict = {}
+    #: The occurrence's configuration; free-form JSON in the contract.
+    configuration_snapshot: dict[str, Any] = {}
     status: RunStatus
     session_id: uuid.UUID | None = None
     started_at: datetime | None = None

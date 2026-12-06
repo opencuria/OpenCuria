@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime
 
@@ -35,6 +35,7 @@ class ScheduledTaskRepository:
     def list_for_owner(
         *, organization_id: uuid.UUID, owner_id: int
     ) -> list[ScheduledTask]:
+        """Return the owner's live tasks with their running state."""
         return list(
             ScheduledTaskRepository._with_run_state()
             .filter(
@@ -53,6 +54,7 @@ class ScheduledTaskRepository:
         owner_id: int,
         include_deleted: bool = False,
     ) -> ScheduledTask | None:
+        """Return one of the owner's tasks, or None."""
         queryset = ScheduledTaskRepository._with_run_state().filter(
             id=task_id, organization_id=organization_id, owner_id=owner_id
         )
@@ -62,10 +64,12 @@ class ScheduledTaskRepository:
 
     @staticmethod
     def create(**fields: object) -> ScheduledTask:
+        """Save a new task with the given model fields."""
         return ScheduledTask.objects.create(**fields)
 
     @staticmethod
     def update(task: ScheduledTask, **fields: object) -> ScheduledTask:
+        """Save the given model fields of *task*."""
         for key, value in fields.items():
             setattr(task, key, value)
         task.save(update_fields=[*fields, "updated_at"])
@@ -73,6 +77,7 @@ class ScheduledTaskRepository:
 
     @staticmethod
     def delete(task: ScheduledTask) -> None:
+        """Mark *task* deleted and disabled; its runs keep their history."""
         task.is_deleted = True
         task.enabled = False
         task.save(update_fields=["is_deleted", "enabled", "updated_at"])
@@ -131,6 +136,7 @@ class ScheduledTaskRepository:
 
     @staticmethod
     def due(now: datetime) -> list[ScheduledTask]:
+        """Return the enabled tasks due at *now*."""
         return list(
             ScheduledTask.objects.filter(
                 enabled=True, is_deleted=False, next_run_at__lte=now
@@ -141,6 +147,7 @@ class ScheduledTaskRepository:
     def advance(
         task_id: uuid.UUID, *, expected: datetime, next_run_at: datetime
     ) -> bool:
+        """Move the task to its next occurrence."""
         return (
             ScheduledTask.objects.filter(
                 id=task_id,
@@ -189,6 +196,7 @@ class ScheduledTaskRepository:
         scheduled_for: datetime,
         next_run_at: datetime | None,
     ) -> ScheduledTaskRun | None:
+        """Claim one due occurrence and advance its task, or return None."""
         try:
             with transaction.atomic():
                 locked = (
@@ -240,6 +248,7 @@ class ScheduledTaskRepository:
 
     @staticmethod
     def create_run(task: ScheduledTask, scheduled_for: datetime) -> ScheduledTaskRun:
+        """Return a claimed run of *task* for *scheduled_for*."""
         return ScheduledTaskRun.objects.create(
             scheduled_task=task, scheduled_for=scheduled_for
         )
@@ -284,12 +293,14 @@ class ScheduledTaskRepository:
     def runs_for_occurrence(
         task_id: uuid.UUID, scheduled_for: datetime
     ) -> ScheduledTaskRun | None:
+        """Return the run of a task's occurrence, if any."""
         return ScheduledTaskRun.objects.filter(
             scheduled_task_id=task_id, scheduled_for=scheduled_for
         ).first()
 
     @staticmethod
     def update_run(run: ScheduledTaskRun, **fields: object) -> ScheduledTaskRun:
+        """Save the given model fields of *run*."""
         for key, value in fields.items():
             setattr(run, key, value)
         run.save(update_fields=[*fields])
@@ -353,7 +364,7 @@ class ScheduledTaskRepository:
 
     @staticmethod
     @contextmanager
-    def restart_runs() -> Iterator[list[ScheduledTaskRun]]:
+    def restart_runs() -> Generator[list[ScheduledTaskRun]]:
         """Hold active ledger locks and the transaction used by restart recovery.
 
         The service settles the ledger and calls the harness recovery service
@@ -375,6 +386,7 @@ class ScheduledTaskRepository:
     def mark_missed(
         task: ScheduledTask, *, scheduled_for: datetime, next_run_at: datetime | None
     ) -> None:
+        """Record a missed occurrence as skipped and advance its task."""
         with transaction.atomic():
             try:
                 with transaction.atomic():

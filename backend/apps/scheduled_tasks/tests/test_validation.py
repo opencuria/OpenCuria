@@ -6,7 +6,11 @@ import pytest
 
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.provider_accounts.service import WorkspaceAccountRequiredError
-from apps.scheduled_tasks.services.tasks import ScheduledTaskService
+from apps.scheduled_tasks.services.tasks import (
+    ScheduledTaskService,
+    _validate_skill_ids,
+    validate_schedule,
+)
 from common.exceptions import AuthenticationError, NotFoundError
 
 CLAUDE_RESOLVE = "apps.harness.engines.connections.EngineConnectionService.resolve"
@@ -21,7 +25,7 @@ CODEX_VALIDATE = (
 )
 def test_weekdays_reject_non_integer_values(weekdays):
     with pytest.raises(ValueError):
-        ScheduledTaskService._validate_schedule(
+        validate_schedule(
             {
                 "recurrence": "weekly",
                 "weekdays": weekdays,
@@ -34,7 +38,7 @@ def test_weekdays_reject_non_integer_values(weekdays):
 @pytest.mark.parametrize("skills", [[1], [None], ["not-a-uuid"]])
 def test_skill_ids_must_be_uuid_strings(skills):
     with pytest.raises(ValueError):
-        ScheduledTaskService._validate_skill_ids(skills)
+        _validate_skill_ids(skills)
 
 
 @pytest.mark.asyncio
@@ -55,8 +59,11 @@ async def test_update_model_and_skill_changes_are_validated_without_chat_creatio
         model="",
         reasoning_effort="",
         skill_ids=[],
+        harness_id="native",
         recurrence="daily",
         weekdays=[],
+        cron_expression="",
+        run_date=None,
         local_time="09:00",
         timezone_name="UTC",
         enabled=True,
@@ -75,7 +82,7 @@ async def test_update_model_and_skill_changes_are_validated_without_chat_creatio
 
 
 def test_cron_schedule_normalizes_expression_and_ignores_weekdays():
-    schedule = ScheduledTaskService._validate_schedule(
+    schedule = validate_schedule(
         {
             "recurrence": "cron",
             "weekdays": [1, 2],
@@ -83,7 +90,7 @@ def test_cron_schedule_normalizes_expression_and_ignores_weekdays():
             "timezone_name": "Europe/Berlin",
         }
     )
-    assert schedule == {
+    assert schedule.fields() == {
         "recurrence": "cron",
         "weekdays": [],
         "cron_expression": "*/15 8-17 * * 1-5",
@@ -91,15 +98,13 @@ def test_cron_schedule_normalizes_expression_and_ignores_weekdays():
         "local_time": time(9),
         "timezone_name": "Europe/Berlin",
     }
-    cleared = ScheduledTaskService._validate_schedule(
-        {"recurrence": "daily", "cron_expression": "* * * * *"}
-    )
-    assert cleared["cron_expression"] == ""
+    cleared = validate_schedule({"recurrence": "daily", "cron_expression": "* * * * *"})
+    assert cleared.cron_expression == ""
 
 
 @pytest.mark.parametrize("run_date", ["2026-11-03", date(2026, 11, 3)])
 def test_once_schedule_keeps_only_date_and_time(run_date):
-    schedule = ScheduledTaskService._validate_schedule(
+    schedule = validate_schedule(
         {
             "recurrence": "once",
             "run_date": run_date,
@@ -109,7 +114,7 @@ def test_once_schedule_keeps_only_date_and_time(run_date):
             "timezone_name": "Europe/Berlin",
         }
     )
-    assert schedule == {
+    assert schedule.fields() == {
         "recurrence": "once",
         "weekdays": [],
         "cron_expression": "",
@@ -117,10 +122,8 @@ def test_once_schedule_keeps_only_date_and_time(run_date):
         "local_time": time(14, 30),
         "timezone_name": "Europe/Berlin",
     }
-    daily = ScheduledTaskService._validate_schedule(
-        {"recurrence": "daily", "run_date": "2026-11-03"}
-    )
-    assert daily["run_date"] is None
+    daily = validate_schedule({"recurrence": "daily", "run_date": "2026-11-03"})
+    assert daily.run_date is None
 
 
 @pytest.mark.parametrize(
@@ -137,9 +140,7 @@ def test_once_schedule_keeps_only_date_and_time(run_date):
 )
 def test_once_schedule_rejects_missing_or_invalid_date(run_date):
     with pytest.raises(ValueError, match="run_date"):
-        ScheduledTaskService._validate_schedule(
-            {"recurrence": "once", "run_date": run_date}
-        )
+        validate_schedule({"recurrence": "once", "run_date": run_date})
 
 
 def test_once_update_requires_future_time_only_while_enabled():
@@ -157,8 +158,10 @@ def test_once_update_requires_future_time_only_while_enabled():
         model="",
         reasoning_effort="",
         skill_ids=[],
+        harness_id="native",
         recurrence="once",
         weekdays=[],
+        cron_expression="",
         run_date=date(2020, 1, 1),
         local_time=time(9),
         timezone_name="UTC",
@@ -182,9 +185,7 @@ def test_once_update_requires_future_time_only_while_enabled():
 @pytest.mark.parametrize("expression", [None, "", "61 * * * *", 5])
 def test_cron_schedule_rejects_missing_or_invalid_expression(expression):
     with pytest.raises(ValueError):
-        ScheduledTaskService._validate_schedule(
-            {"recurrence": "cron", "cron_expression": expression}
-        )
+        validate_schedule({"recurrence": "cron", "cron_expression": expression})
 
 
 class CapturingRepository:
@@ -203,7 +204,7 @@ def _create_schedule(service, **engine):
     return service.create(
         organization_id=engine.pop("organization_id", uuid.uuid4()),
         owner_id=7,
-        workspace=engine.pop("workspace", SimpleNamespace(id=uuid.uuid4())),
+        workspace_id=engine.pop("workspace_id", uuid.uuid4()),
         values={
             "name": "Engine review",
             "prompt": "Review the repository",
@@ -224,11 +225,11 @@ def test_native_schedule_checks_owner_provider_with_an_unsaved_session():
             return "openrouter/resolved-default"
 
     repo = CapturingRepository()
-    org_id, workspace = uuid.uuid4(), SimpleNamespace(id=uuid.uuid4())
+    org_id, workspace_id = uuid.uuid4(), uuid.uuid4()
     _create_schedule(
         ScheduledTaskService(repository=repo, harness=Harness()),
         organization_id=org_id,
-        workspace=workspace,
+        workspace_id=workspace_id,
         mode=" Plan ",
         model=" openrouter/test ",
         reasoning_effort=" HIGH ",
@@ -239,7 +240,7 @@ def test_native_schedule_checks_owner_provider_with_an_unsaved_session():
     # No database access is allowed here: the session only carries the
     # candidate settings into the owner's provider readiness check.
     assert isinstance(session, HarnessSession)
-    assert (session.workspace_id, session.organization_id) == (workspace.id, org_id)
+    assert (session.workspace_id, session.organization_id) == (workspace_id, org_id)
     assert (session.created_by_id, session.mode, session.agent_name) == (
         7,
         "plan",

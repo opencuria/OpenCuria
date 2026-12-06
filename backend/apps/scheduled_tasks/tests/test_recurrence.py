@@ -2,16 +2,20 @@ from datetime import UTC, date, datetime, time
 
 import pytest
 
-from apps.scheduled_tasks.recurrence import next_occurrence, normalize_cron_expression
+from apps.scheduled_tasks.recurrence import (
+    Schedule,
+    next_occurrence,
+    normalize_cron_expression,
+)
 
 
 def test_daily_uses_local_wall_time_across_spring_dst():
     after = datetime(2025, 3, 8, 15, tzinfo=UTC)
     result = next_occurrence(
+        Schedule(
+            local_time=time(9), timezone_name="America/New_York", recurrence="daily"
+        ),
         after=after,
-        local_time=time(9),
-        timezone_name="America/New_York",
-        recurrence="daily",
     )
     assert result == datetime(2025, 3, 9, 13, tzinfo=UTC)
 
@@ -19,10 +23,10 @@ def test_daily_uses_local_wall_time_across_spring_dst():
 def test_nonexistent_spring_time_is_skipped():
     after = datetime(2025, 3, 8, 8, tzinfo=UTC)
     result = next_occurrence(
+        Schedule(
+            local_time=time(2, 30), timezone_name="America/New_York", recurrence="daily"
+        ),
         after=after,
-        local_time=time(2, 30),
-        timezone_name="America/New_York",
-        recurrence="daily",
     )
     assert result == datetime(2025, 3, 10, 6, 30, tzinfo=UTC)
 
@@ -30,10 +34,10 @@ def test_nonexistent_spring_time_is_skipped():
 def test_ambiguous_fall_time_occurs_once_at_first_fold():
     after = datetime(2025, 11, 2, 4, tzinfo=UTC)
     result = next_occurrence(
+        Schedule(
+            local_time=time(1, 30), timezone_name="America/New_York", recurrence="daily"
+        ),
         after=after,
-        local_time=time(1, 30),
-        timezone_name="America/New_York",
-        recurrence="daily",
     )
     assert result == datetime(2025, 11, 2, 5, 30, tzinfo=UTC)
 
@@ -41,11 +45,13 @@ def test_ambiguous_fall_time_occurs_once_at_first_fold():
 def test_weekdays_follow_iso_weekday_numbers():
     after = datetime(2025, 1, 6, 10, tzinfo=UTC)  # Monday
     result = next_occurrence(
+        Schedule(
+            local_time=time(9),
+            timezone_name="UTC",
+            recurrence="weekly",
+            weekdays=(0, 2, 4),
+        ),
         after=after,
-        local_time=time(9),
-        timezone_name="UTC",
-        recurrence="weekly",
-        weekdays=[0, 2, 4],
     )
     assert result == datetime(2025, 1, 8, 9, tzinfo=UTC)
 
@@ -53,20 +59,22 @@ def test_weekdays_follow_iso_weekday_numbers():
 def test_invalid_timezone_rejected():
     with pytest.raises(ValueError, match="Unknown IANA timezone"):
         next_occurrence(
+            Schedule(
+                local_time=time(9), timezone_name="not/a-zone", recurrence="daily"
+            ),
             after=datetime.now(UTC),
-            local_time=time(9),
-            timezone_name="not/a-zone",
-            recurrence="daily",
         )
 
 
 def _cron(after, expression, zone="UTC"):
     return next_occurrence(
+        Schedule(
+            local_time=time(9),
+            timezone_name=zone,
+            recurrence="cron",
+            cron_expression=expression,
+        ),
         after=after,
-        local_time=time(9),
-        timezone_name=zone,
-        recurrence="cron",
-        cron_expression=expression,
     )
 
 
@@ -139,11 +147,13 @@ def test_cron_leap_day_and_invalid_expressions():
 def test_once_returns_its_single_local_occurrence():
     after = datetime(2026, 10, 24, 12, tzinfo=UTC)
     result = next_occurrence(
+        Schedule(
+            local_time=time(9),
+            timezone_name="Europe/Berlin",
+            recurrence="once",
+            run_date=date(2026, 10, 25),
+        ),
         after=after,
-        local_time=time(9),
-        timezone_name="Europe/Berlin",
-        recurrence="once",
-        run_date=date(2026, 10, 25),
     )
     # 25 Oct 2026 is the fall-back day in Berlin; 09:00 is already CET.
     assert result == datetime(2026, 10, 25, 8, tzinfo=UTC)
@@ -151,11 +161,13 @@ def test_once_returns_its_single_local_occurrence():
 
 def test_once_ambiguous_fall_time_uses_first_fold():
     result = next_occurrence(
+        Schedule(
+            local_time=time(1, 30),
+            timezone_name="America/New_York",
+            recurrence="once",
+            run_date=date(2025, 11, 2),
+        ),
         after=datetime(2025, 11, 1, tzinfo=UTC),
-        local_time=time(1, 30),
-        timezone_name="America/New_York",
-        recurrence="once",
-        run_date=date(2025, 11, 2),
     )
     assert result == datetime(2025, 11, 2, 5, 30, tzinfo=UTC)
 
@@ -171,9 +183,11 @@ def test_once_ambiguous_fall_time_uses_first_fold():
 def test_once_rejects_missing_nonexistent_or_past_time(run_date, local_time, message):
     with pytest.raises(ValueError, match=message):
         next_occurrence(
+            Schedule(
+                local_time=local_time,
+                timezone_name="America/New_York",
+                recurrence="once",
+                run_date=run_date,
+            ),
             after=datetime(2025, 3, 1, 9, tzinfo=UTC),
-            local_time=local_time,
-            timezone_name="America/New_York",
-            recurrence="once",
-            run_date=run_date,
         )

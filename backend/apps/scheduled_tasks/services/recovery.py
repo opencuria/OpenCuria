@@ -32,7 +32,7 @@ class ScheduledTaskRecoveryService:
                 )
                 completed = assistant is not None and assistant.completed_at is not None
                 fields: dict[str, object] = {"assistant_message": assistant}
-                if completed:
+                if assistant is not None and assistant.completed_at is not None:
                     fields.update(
                         status=(
                             ScheduledTaskRun.Status.ERROR

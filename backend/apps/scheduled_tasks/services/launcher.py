@@ -22,7 +22,7 @@ from apps.runners.services.composition import RunnerService, get_runner_service
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.recurrence import next_occurrence
 from apps.scheduled_tasks.repositories.tasks import ScheduledTaskRepository
-from apps.scheduled_tasks.services.tasks import ScheduledTaskService
+from apps.scheduled_tasks.services.tasks import ScheduledTaskService, task_schedule
 from apps.scheduled_tasks.services.workspace_admission import WorkspaceAdmission
 from common.exceptions import ConflictError
 
@@ -127,14 +127,7 @@ class ScheduledRunLauncher:
         """Occurrence following a due one; ``None`` ends a one-time task."""
         if task.recurrence == ScheduledTask.Recurrence.ONCE.value:
             return None
-        return next_occurrence(
-            after=after,
-            local_time=task.local_time,
-            timezone_name=task.timezone_name,
-            recurrence=task.recurrence,
-            weekdays=task.weekdays,
-            cron_expression=task.cron_expression,
-        )
+        return next_occurrence(task_schedule(task), after=after)
 
     async def dispatch_due(
         self,

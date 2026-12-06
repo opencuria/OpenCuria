@@ -328,7 +328,7 @@ def test_create_validates_the_owners_personal_provider_account(scheduled_run_set
     created = ScheduledTaskService().create(
         organization_id=org.id,
         owner_id=owner.id,
-        workspace=owner_workspace,
+        workspace_id=owner_workspace.id,
         values=values,
     )
     assert (created.recurrence, created.enabled) == ("once", True)
@@ -336,6 +336,6 @@ def test_create_validates_the_owners_personal_provider_account(scheduled_run_set
         ScheduledTaskService().create(
             organization_id=org.id,
             owner_id=outsider.id,
-            workspace=owner_workspace,
+            workspace_id=owner_workspace.id,
             values=values,
         )

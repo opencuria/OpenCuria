@@ -5,12 +5,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import datetime
-from typing import Any
 
 import structlog
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
+from apps.harness.models.scheduled_messages import HarnessScheduledMessage
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.repositories.lease import ScheduledTaskLease
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
@@ -39,7 +39,7 @@ class ScheduledTaskScheduler:
         self.interval = interval
         self._task: asyncio.Task[None] | None = None
         self._lease_task: asyncio.Task[None] | None = None
-        self._launch_tasks: set[asyncio.Task[None]] = set()
+        self._launch_tasks: set[asyncio.Task[object]] = set()
         self._lease = None
         self._started = False
 
@@ -148,7 +148,7 @@ class ScheduledTaskScheduler:
         self._launch_tasks.add(launch)
         launch.add_done_callback(self._launch_tasks.discard)
 
-    def _supervise_message(self, message: Any) -> None:
+    def _supervise_message(self, message: HarnessScheduledMessage) -> None:
         """Deliver a fenced chat message without blocking the scheduler loop."""
         launch = asyncio.create_task(
             self.messages.deliver(message),

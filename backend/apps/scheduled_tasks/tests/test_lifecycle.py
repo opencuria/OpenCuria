@@ -153,6 +153,8 @@ async def test_scheduler_launches_due_work_supervised_without_waiting(monkeypatc
         next_run_at=due,
         local_time=time(9),
         timezone_name="UTC",
+        harness_id="native",
+        run_date=None,
         recurrence="daily",
         weekdays=[],
         cron_expression="",

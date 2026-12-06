@@ -301,6 +301,7 @@
         "type": "object"
       },
       "ActivitySnapshotOut": {
+        "description": "The Live Activity of one installation, as the native widget renders it.",
         "properties": {
           "activeCount": {
             "title": "Activecount",
@@ -2308,6 +2309,7 @@
         "type": "object"
       },
       "DeviceOut": {
+        "description": "A registered installation and what it opted into.",
         "properties": {
           "id": {
             "format": "uuid",
@@ -7524,6 +7526,7 @@
         "type": "object"
       },
       "ScheduledTaskIn": {
+        "description": "A new scheduled task in one of the caller's workspaces.",
         "properties": {
           "cron_expression": {
             "default": "",
@@ -7765,6 +7768,7 @@
         "type": "object"
       },
       "ScheduledTaskPatchIn": {
+        "description": "The fields of a scheduled task to change; absent fields stay.",
         "properties": {
           "cron_expression": {
             "anyOf": [
@@ -20256,6 +20260,7 @@
     },
     "/api/v1/scheduled-tasks/": {
       "get": {
+        "description": "List the caller's scheduled tasks in the organization.",
         "operationId": "apps_scheduled_tasks_api_list_scheduled_tasks",
         "parameters": [],
         "responses": {
@@ -20327,6 +20332,7 @@
         ]
       },
       "post": {
+        "description": "Schedule a prompt in one of the caller's workspaces.",
         "operationId": "apps_scheduled_tasks_api_create_scheduled_task",
         "parameters": [],
         "requestBody": {
@@ -20406,6 +20412,7 @@
     },
     "/api/v1/scheduled-tasks/{task_id}/": {
       "delete": {
+        "description": "Delete one of the caller's scheduled tasks; its run history stays.",
         "operationId": "apps_scheduled_tasks_api_delete_scheduled_task",
         "parameters": [
           {
@@ -20477,6 +20484,7 @@
         ]
       },
       "get": {
+        "description": "Return one of the caller's scheduled tasks.",
         "operationId": "apps_scheduled_tasks_api_get_scheduled_task",
         "parameters": [
           {
@@ -20555,6 +20563,7 @@
         ]
       },
       "patch": {
+        "description": "Change one of the caller's scheduled tasks.",
         "operationId": "apps_scheduled_tasks_api_patch_scheduled_task",
         "parameters": [
           {
@@ -20645,6 +20654,7 @@
     },
     "/api/v1/scheduled-tasks/{task_id}/run/": {
       "post": {
+        "description": "Run one of the caller's scheduled tasks now.",
         "operationId": "apps_scheduled_tasks_api_run_scheduled_task",
         "parameters": [
           {
@@ -20725,6 +20735,7 @@
     },
     "/api/v1/scheduled-tasks/{task_id}/runs/": {
       "get": {
+        "description": "List the runs of one of the caller's tasks, deleted tasks included.",
         "operationId": "apps_scheduled_tasks_api_list_scheduled_task_runs",
         "parameters": [
           {

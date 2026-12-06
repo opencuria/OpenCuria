@@ -68,6 +68,7 @@ class CronSpec:
     weekday_restricted: bool
 
     def matches_date(self, day: date) -> bool:
+        """Whether the expression may fire on *day* (month and day fields)."""
         if day.month not in self.months:
             return False
         dom = day.day in self.days
@@ -164,7 +165,7 @@ def normalize_cron_expression(value: object) -> str:
         )
     specs = [parse_cron(part) for part in parts]
     today = datetime.now(UTC).date()
-    for part, spec in zip(parts, specs):
+    for part, spec in zip(parts, specs, strict=True):
         if not any(
             spec.matches_date(today + timedelta(days=offset))
             for offset in range(_CRON_SEARCH_DAYS)
@@ -202,6 +203,35 @@ def _once_occurrence(
     return instant
 
 
+def _first_cron_instant(
+    day: date, specs: list[CronSpec], zone: ZoneInfo, after_utc: datetime
+) -> datetime | None:
+    """Return the earliest instant on *day* after *after_utc* any spec matches."""
+    best: datetime | None = None
+    for spec in specs:
+        if not spec.matches_date(day):
+            continue
+        for hour in spec.hours:
+            found = next(
+                (
+                    instant
+                    for minute in spec.minutes
+                    if (
+                        instant := _first_instant(
+                            day, time(hour, minute), zone, after_utc
+                        )
+                    )
+                    is not None
+                ),
+                None,
+            )
+            if found is not None:
+                if best is None or found < best:
+                    best = found
+                break
+    return best
+
+
 def _next_cron_occurrence(after: datetime, expression: str, zone: ZoneInfo) -> datetime:
     specs = [parse_cron(part) for part in split_cron_expressions(expression)]
     if not specs:
@@ -209,36 +239,64 @@ def _next_cron_occurrence(after: datetime, expression: str, zone: ZoneInfo) -> d
     after_utc = after.astimezone(UTC)
     current = after.astimezone(zone).date()
     for offset in range(_CRON_SEARCH_DAYS):
-        day = current + timedelta(days=offset)
-        best: datetime | None = None
-        for spec in specs:
-            if not spec.matches_date(day):
-                continue
-            for hour in spec.hours:
-                found = None
-                for minute in spec.minutes:
-                    found = _first_instant(day, time(hour, minute), zone, after_utc)
-                    if found is not None:
-                        break
-                if found is not None:
-                    if best is None or found < best:
-                        best = found
-                    break
+        best = _first_cron_instant(
+            current + timedelta(days=offset), specs, zone, after_utc
+        )
         if best is not None:
             return best
     raise ValueError("Could not calculate next occurrence")
 
 
-def next_occurrence(
-    *,
-    after: datetime,
-    local_time: time,
-    timezone_name: str,
-    recurrence: str,
-    weekdays: list[int] | tuple[int, ...] = (),
-    cron_expression: str = "",
-    run_date: date | None = None,
+@dataclass(frozen=True)
+class Schedule:
+    """When a task runs: its cadence, local time and IANA time zone.
+
+    ``weekdays`` (0 = Monday ... 6 = Sunday) serve weekly schedules,
+    ``cron_expression`` cron schedules and ``run_date`` one-time schedules.
+    """
+
+    recurrence: str
+    local_time: time
+    timezone_name: str
+    weekdays: tuple[int, ...] = ()
+    cron_expression: str = ""
+    run_date: date | None = None
+
+    def fields(self) -> dict[str, object]:
+        """Return the schedule as the task's model fields."""
+        return {
+            "recurrence": self.recurrence,
+            "weekdays": list(self.weekdays),
+            "cron_expression": self.cron_expression,
+            "run_date": self.run_date,
+            "local_time": self.local_time,
+            "timezone_name": self.timezone_name,
+        }
+
+
+def _next_daily_or_weekly(
+    after: datetime, schedule: Schedule, zone: ZoneInfo
 ) -> datetime:
+    days = sorted(set(schedule.weekdays))
+    weekly = schedule.recurrence == "weekly"
+    if weekly and (not days or any(day not in range(7) for day in days)):
+        raise ValueError("weekly recurrence requires weekdays from 0 (Mon) to 6 (Sun)")
+    if not weekly and days:
+        raise ValueError("daily recurrence does not accept weekdays")
+    after_utc = after.astimezone(UTC)
+    current = after.astimezone(zone).date()
+    # Seven days finds at least one weekly weekday; extra space handles DST gaps.
+    for offset in range(15):
+        day = current + timedelta(days=offset)
+        if weekly and day.weekday() not in days:
+            continue
+        instant = _first_instant(day, schedule.local_time, zone, after_utc)
+        if instant is not None:
+            return instant
+    raise ValueError("Could not calculate next occurrence")
+
+
+def next_occurrence(schedule: Schedule, *, after: datetime) -> datetime:
     """Find the next valid local occurrence strictly after an instant.
 
     Nonexistent wall times are skipped. Ambiguous times select fold=0, so the
@@ -248,33 +306,11 @@ def next_occurrence(
     """
     if after.tzinfo is None:
         raise ValueError("after must be timezone-aware")
-    zone = valid_timezone(timezone_name)
-    if recurrence == "once":
-        return _once_occurrence(after, run_date, local_time, zone)
-    if recurrence == "cron":
-        return _next_cron_occurrence(after, cron_expression, zone)
-    if recurrence not in {"daily", "weekly"}:
+    zone = valid_timezone(schedule.timezone_name)
+    if schedule.recurrence == "once":
+        return _once_occurrence(after, schedule.run_date, schedule.local_time, zone)
+    if schedule.recurrence == "cron":
+        return _next_cron_occurrence(after, schedule.cron_expression, zone)
+    if schedule.recurrence not in {"daily", "weekly"}:
         raise ValueError("recurrence must be once, daily, weekly or cron")
-    days = sorted(set(weekdays))
-    if recurrence == "weekly" and (
-        not days or any(day not in range(7) for day in days)
-    ):
-        raise ValueError("weekly recurrence requires weekdays from 0 (Mon) to 6 (Sun)")
-    if recurrence == "daily" and days:
-        raise ValueError("daily recurrence does not accept weekdays")
-
-    current = after.astimezone(zone).date()
-    # Seven days finds at least one weekly weekday; extra space handles DST gaps.
-    for offset in range(15):
-        day = current + timedelta(days=offset)
-        if recurrence == "weekly" and day.weekday() not in days:
-            continue
-        naive = datetime.combine(day, local_time.replace(tzinfo=None))
-        candidate = naive.replace(tzinfo=zone, fold=0)
-        instant = candidate.astimezone(UTC)
-        roundtrip = instant.astimezone(zone)
-        if roundtrip.replace(tzinfo=None) != naive:
-            continue
-        if instant > after.astimezone(UTC):
-            return instant
-    raise ValueError("Could not calculate next occurrence")
+    return _next_daily_or_weekly(after, schedule, zone)

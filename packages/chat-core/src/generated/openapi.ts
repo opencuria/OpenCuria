@@ -1950,10 +1950,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Scheduled Tasks */
+        /**
+         * List Scheduled Tasks
+         * @description List the caller's scheduled tasks in the organization.
+         */
         get: operations["apps_scheduled_tasks_api_list_scheduled_tasks"];
         put?: never;
-        /** Create Scheduled Task */
+        /**
+         * Create Scheduled Task
+         * @description Schedule a prompt in one of the caller's workspaces.
+         */
         post: operations["apps_scheduled_tasks_api_create_scheduled_task"];
         delete?: never;
         options?: never;
@@ -1968,15 +1974,24 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Scheduled Task */
+        /**
+         * Get Scheduled Task
+         * @description Return one of the caller's scheduled tasks.
+         */
         get: operations["apps_scheduled_tasks_api_get_scheduled_task"];
         put?: never;
         post?: never;
-        /** Delete Scheduled Task */
+        /**
+         * Delete Scheduled Task
+         * @description Delete one of the caller's scheduled tasks; its run history stays.
+         */
         delete: operations["apps_scheduled_tasks_api_delete_scheduled_task"];
         options?: never;
         head?: never;
-        /** Patch Scheduled Task */
+        /**
+         * Patch Scheduled Task
+         * @description Change one of the caller's scheduled tasks.
+         */
         patch: operations["apps_scheduled_tasks_api_patch_scheduled_task"];
         trace?: never;
     };
@@ -1989,7 +2004,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Run Scheduled Task */
+        /**
+         * Run Scheduled Task
+         * @description Run one of the caller's scheduled tasks now.
+         */
         post: operations["apps_scheduled_tasks_api_run_scheduled_task"];
         delete?: never;
         options?: never;
@@ -2004,7 +2022,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Scheduled Task Runs */
+        /**
+         * List Scheduled Task Runs
+         * @description List the runs of one of the caller's tasks, deleted tasks included.
+         */
         get: operations["apps_scheduled_tasks_api_list_scheduled_task_runs"];
         put?: never;
         post?: never;
@@ -2955,7 +2976,10 @@ export interface components {
             /** Workspacename */
             workspaceName: string;
         };
-        /** ActivitySnapshotOut */
+        /**
+         * ActivitySnapshotOut
+         * @description The Live Activity of one installation, as the native widget renders it.
+         */
         ActivitySnapshotOut: {
             /** Activecount */
             activeCount: number;
@@ -3968,7 +3992,10 @@ export interface components {
              */
             viewer_client_id: string;
         };
-        /** DeviceOut */
+        /**
+         * DeviceOut
+         * @description A registered installation and what it opted into.
+         */
         DeviceOut: {
             /**
              * Id
@@ -6605,7 +6632,10 @@ export interface components {
             /** Version */
             version: string;
         };
-        /** ScheduledTaskIn */
+        /**
+         * ScheduledTaskIn
+         * @description A new scheduled task in one of the caller's workspaces.
+         */
         ScheduledTaskIn: {
             /**
              * Cron Expression
@@ -6747,7 +6777,10 @@ export interface components {
              */
             workspace_id: string;
         };
-        /** ScheduledTaskPatchIn */
+        /**
+         * ScheduledTaskPatchIn
+         * @description The fields of a scheduled task to change; absent fields stay.
+         */
         ScheduledTaskPatchIn: {
             /** Cron Expression */
             cron_expression?: string | null;
