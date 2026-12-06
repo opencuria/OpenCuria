@@ -1,16 +1,35 @@
 import { describe, expect, it } from "vitest";
 import type { XcodeProject } from "xcode";
 import {
-  addExtensionVersionPhases,
-  PHASE_NAME,
-} from "./withExtensionVersions.js";
-import {
   dig,
   pbxObject,
   pbxObjects,
+  pluginModule,
   records,
   xcodeProject,
 } from "./xcodeProject.fixtures";
+
+/** The exports of withExtensionVersions.js this test uses. */
+interface ExtensionVersions {
+  PHASE_NAME: string;
+  addExtensionVersionPhases: (
+    project: XcodeProject,
+    appTarget: string,
+  ) => string[];
+}
+
+function isExtensionVersions(value: unknown): value is ExtensionVersions {
+  return (
+    typeof value === "function" &&
+    typeof Reflect.get(value, "PHASE_NAME") === "string" &&
+    typeof Reflect.get(value, "addExtensionVersionPhases") === "function"
+  );
+}
+
+const plugin = pluginModule("withExtensionVersions");
+if (!isExtensionVersions(plugin))
+  throw new Error("withExtensionVersions.js lacks its exports");
+const { addExtensionVersionPhases, PHASE_NAME } = plugin;
 
 interface Target {
   name: string;

@@ -1,5 +1,14 @@
+import { createRequire } from "node:module";
 import xcode, { type XcodeProject } from "xcode";
 import { isRecord } from "@opencuria/chat-core/records";
+
+const load = createRequire(import.meta.url);
+
+/** A config plugin module (CommonJS), for the test to check its exports. */
+export function pluginModule(name: string): unknown {
+  const plugin: unknown = load(`./${name}.js`);
+  return plugin;
+}
 
 /** An Xcode project with exactly these object sections. */
 export function xcodeProject(
