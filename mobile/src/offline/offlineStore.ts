@@ -18,6 +18,7 @@ import {
   type LocalFiles,
 } from "../platform/localFiles";
 import { SerialQueue } from "../platform/serialQueue";
+import { isRecord } from "@opencuria/chat-core/records";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A saved chat is deleted when it was not opened on this device for this long. */
@@ -117,27 +118,59 @@ type Hash = (value: string) => Promise<string>;
 const sha256: Hash = (value) =>
   digestStringAsync(CryptoDigestAlgorithm.SHA256, value);
 
+/** Whether every named field of `value` is a string. */
+function hasStrings(
+  value: Record<string, unknown>,
+  ...fields: string[]
+): boolean {
+  return fields.every((field) => typeof value[field] === "string");
+}
+
 function isEntry(value: unknown): value is ChatEntry {
-  const entry = value as Partial<ChatEntry> | null;
-  return Boolean(
-    entry &&
-    typeof entry.sessionId === "string" &&
-    typeof entry.workspaceId === "string" &&
-    typeof entry.openedAt === "string" &&
-    typeof entry.savedAt === "string" &&
-    typeof entry.key === "string" &&
-    /^[0-9a-f]{32}$/.test(entry.key),
+  if (!isRecord(value)) return false;
+  const key = value["key"];
+  return (
+    hasStrings(value, "sessionId", "workspaceId", "openedAt", "savedAt") &&
+    typeof key === "string" &&
+    /^[0-9a-f]{32}$/.test(key)
   );
 }
 
 function isDraft(value: unknown): value is SavedDraft {
-  const draft = value as Partial<SavedDraft> | null;
-  return Boolean(
-    draft &&
-    typeof draft.key === "string" &&
-    typeof draft.text === "string" &&
-    typeof draft.editedAt === "string",
-  );
+  return isRecord(value) && hasStrings(value, "key", "text", "editedAt");
+}
+
+/** A saved chat as callers see it: its entry without the directory name. */
+function savedChat(entry: ChatEntry): SavedChat {
+  return {
+    sessionId: entry.sessionId,
+    workspaceId: entry.workspaceId,
+    conversation: entry.conversation,
+    openedAt: entry.openedAt,
+    savedAt: entry.savedAt,
+  };
+}
+
+/** The content of a saved chat file, if it is this chat's and complete. */
+function savedTranscript(
+  stored: Partial<{ sessionId: string; transcript: SavedTranscript }> | null,
+  sessionId: string,
+): SavedTranscript | null {
+  const transcript = stored?.transcript;
+  if (
+    stored?.sessionId !== sessionId ||
+    transcript?.session.id !== sessionId ||
+    !Array.isArray(transcript.messages)
+  )
+    return null;
+  return {
+    session: transcript.session,
+    sessions: Array.isArray(transcript.sessions)
+      ? transcript.sessions
+      : [transcript.session],
+    messages: transcript.messages,
+    todos: Array.isArray(transcript.todos) ? transcript.todos : [],
+  };
 }
 
 function time(value: string | undefined): number {
@@ -181,13 +214,12 @@ export class OfflineStore {
   account(scope: string): OfflineAccount {
     let account = this.accounts.get(scope);
     if (!account) {
-      account = new OfflineAccount(
-        scope,
-        this.files,
-        this.hash,
-        this.now,
-        this.queue,
-      );
+      account = new OfflineAccount(scope, {
+        files: this.files,
+        hash: this.hash,
+        now: this.now,
+        queue: this.queue,
+      });
       this.accounts.set(scope, account);
     }
     return account;
@@ -200,8 +232,9 @@ export class OfflineStore {
   clear(): Promise<void> {
     for (const account of this.accounts.values()) account.revoke();
     this.accounts.clear();
-    return this.queue.run(async () => {
+    return this.queue.run(() => {
       this.files.remove(this.files.root);
+      return Promise.resolve();
     });
   }
 
@@ -214,43 +247,89 @@ export class OfflineStore {
     return this.queue.run(async () => {
       const kept = keep ? await this.account(keep).key() : null;
       const now = this.now().getTime();
-      for (const name of this.files.list(this.files.root)) {
-        const directory = joinUri(this.files.root, name);
-        const [profile, overview, index] = await Promise.all([
-          readStored<{ savedAt?: string }>(this.files, directory, PROFILE),
-          readStored<{ savedAt?: string }>(this.files, directory, OVERVIEW),
-          readStored<{ chats?: unknown }>(this.files, directory, INDEX),
-        ]);
-        const chats = Array.isArray(index?.chats)
-          ? index.chats.filter(isEntry)
-          : [];
-        const live = liveChats(chats, now);
-        const scope = profile?.scope ?? overview?.scope ?? index?.scope;
-        const used = Math.max(
-          time(profile?.savedAt),
-          time(overview?.savedAt),
-          ...live.map((chat) => time(chat.openedAt)),
-        );
-        if (
-          name !== kept &&
-          (!scope || (!live.length && now - used >= SAVED_CHAT_MAX_AGE_MS))
-        ) {
-          this.files.remove(directory);
-          if (scope) {
-            this.accounts.get(scope)?.revoke();
-            this.accounts.delete(scope);
-          }
-          continue;
-        }
-        if (scope && live.length !== chats.length)
-          writeStored(this.files, directory, INDEX, scope, { chats: live });
-        const keys = new Set(live.map((chat) => chat.key));
-        const chatsDirectory = joinUri(directory, CHATS);
-        for (const chat of this.files.list(chatsDirectory))
-          if (!keys.has(chat)) this.files.remove(joinUri(chatsDirectory, chat));
-      }
+      for (const name of this.files.list(this.files.root))
+        if (name !== kept) await this.cleanUpAccount(name, now);
+        else await this.pruneAccount(name, now);
     });
   }
+
+  /** The account directory's records: scope, last use and chats. */
+  private async accountRecords(directory: string, now: number) {
+    const [profile, overview, index] = await Promise.all([
+      readStored<{ savedAt: string }>(this.files, directory, PROFILE),
+      readStored<{ savedAt: string }>(this.files, directory, OVERVIEW),
+      readStored<{ chats: unknown }>(this.files, directory, INDEX),
+    ]);
+    const chats = Array.isArray(index?.chats)
+      ? index.chats.filter(isEntry)
+      : [];
+    const live = liveChats(chats, now);
+    return {
+      scope: profile?.scope ?? overview?.scope ?? index?.scope,
+      chats,
+      live,
+      used: Math.max(
+        time(profile?.savedAt),
+        time(overview?.savedAt),
+        ...live.map((chat) => time(chat.openedAt)),
+      ),
+    };
+  }
+
+  /** Deletes an account unused for a week (or unreadable); else prunes it. */
+  private async cleanUpAccount(name: string, now: number): Promise<void> {
+    const directory = joinUri(this.files.root, name);
+    const records = await this.accountRecords(directory, now);
+    const { scope } = records;
+    const abandoned =
+      !records.live.length && now - records.used >= SAVED_CHAT_MAX_AGE_MS;
+    if (scope && !abandoned) {
+      this.pruneChats(directory, scope, records);
+      return;
+    }
+    this.files.remove(directory);
+    if (!scope) return;
+    this.accounts.get(scope)?.revoke();
+    this.accounts.delete(scope);
+  }
+
+  /** The kept account loses only expired chats and leftovers. */
+  private async pruneAccount(name: string, now: number): Promise<void> {
+    const directory = joinUri(this.files.root, name);
+    const records = await this.accountRecords(directory, now);
+    if (records.scope) this.pruneChats(directory, records.scope, records);
+    else this.removeLeftovers(directory, records.live);
+  }
+
+  /** Drops expired chats from the index and the directories of unlisted ones. */
+  private pruneChats(
+    directory: string,
+    scope: string,
+    { chats, live }: { chats: ChatEntry[]; live: ChatEntry[] },
+  ): void {
+    if (live.length !== chats.length)
+      writeStored(
+        this.files,
+        { directory, name: INDEX, scope },
+        { chats: live },
+      );
+    this.removeLeftovers(directory, live);
+  }
+
+  private removeLeftovers(directory: string, live: ChatEntry[]): void {
+    const keys = new Set(live.map((chat) => chat.key));
+    const chatsDirectory = joinUri(directory, CHATS);
+    for (const chat of this.files.list(chatsDirectory))
+      if (!keys.has(chat)) this.files.remove(joinUri(chatsDirectory, chat));
+  }
+}
+
+/** The store's files, hashing, clock and write queue an account shares. */
+interface AccountStorage {
+  files: OfflineFiles;
+  hash: Hash;
+  now: () => Date;
+  queue: SerialQueue;
 }
 
 /** One account's saved profile, lists, chats and chat pictures. */
@@ -261,13 +340,20 @@ export class OfflineAccount {
   /** Its data was deleted: later saves are dropped instead of restoring it. */
   private revoked = false;
 
+  private readonly files: OfflineFiles;
+  private readonly hash: Hash;
+  private readonly now: () => Date;
+  private readonly queue: SerialQueue;
+
   constructor(
     readonly scope: string,
-    private readonly files: OfflineFiles,
-    private readonly hash: Hash,
-    private readonly now: () => Date,
-    private readonly queue: SerialQueue,
-  ) {}
+    storage: AccountStorage,
+  ) {
+    this.files = storage.files;
+    this.hash = storage.hash;
+    this.now = storage.now;
+    this.queue = storage.queue;
+  }
 
   /** Called by the store when it deletes this account's data. */
   revoke(): void {
@@ -284,13 +370,13 @@ export class OfflineAccount {
 
   async loadProfile(): Promise<SavedProfile | null> {
     const stored = await this.read<SavedProfile>(PROFILE);
-    return stored && stored.user && Array.isArray(stored.organizations)
-      ? {
-          user: stored.user,
-          organizations: stored.organizations,
-          savedAt: stored.savedAt,
-        }
-      : null;
+    if (!stored?.user || !Array.isArray(stored.organizations)) return null;
+    if (typeof stored.savedAt !== "string") return null;
+    return {
+      user: stored.user,
+      organizations: stored.organizations,
+      savedAt: stored.savedAt,
+    };
   }
 
   saveProfile(user: AuthUser, organizations: Organization[]): Promise<void> {
@@ -299,15 +385,12 @@ export class OfflineAccount {
 
   async loadOverview(): Promise<SavedOverview | null> {
     const stored = await this.read<SavedOverview>(OVERVIEW);
-    return stored &&
-      Array.isArray(stored.workspaces) &&
-      Array.isArray(stored.conversations)
-      ? {
-          workspaces: stored.workspaces,
-          conversations: stored.conversations,
-          savedAt: stored.savedAt,
-        }
-      : null;
+    const workspaces = stored?.workspaces;
+    const conversations = stored?.conversations;
+    if (!Array.isArray(workspaces) || !Array.isArray(conversations))
+      return null;
+    if (typeof stored?.savedAt !== "string") return null;
+    return { workspaces, conversations, savedAt: stored.savedAt };
   }
 
   saveOverview(
@@ -319,7 +402,7 @@ export class OfflineAccount {
 
   /** Composer drafts as they were saved last. */
   async loadDrafts(): Promise<SavedDraft[]> {
-    const stored = await this.read<{ drafts?: unknown }>(DRAFTS);
+    const stored = await this.read<{ drafts: unknown }>(DRAFTS);
     return Array.isArray(stored?.drafts) ? stored.drafts.filter(isDraft) : [];
   }
 
@@ -331,7 +414,7 @@ export class OfflineAccount {
   /** Saved chats that have not expired, most recently opened first. */
   async chats(): Promise<SavedChat[]> {
     const entries = liveChats(await this.index(), this.now().getTime());
-    return entries.map(({ key: _key, ...chat }) => chat);
+    return entries.map(savedChat);
   }
 
   /** A saved chat's content; null when it was never saved or has expired. */
@@ -341,22 +424,10 @@ export class OfflineAccount {
     );
     if (!entry) return null;
     const stored = await this.read<{
-      sessionId?: string;
-      transcript?: SavedTranscript;
+      sessionId: string;
+      transcript: SavedTranscript;
     }>(joinUri(CHATS, entry.key, TRANSCRIPT));
-    const transcript = stored?.transcript;
-    return stored?.sessionId === sessionId &&
-      transcript?.session?.id === sessionId &&
-      Array.isArray(transcript.messages)
-      ? {
-          session: transcript.session,
-          sessions: Array.isArray(transcript.sessions)
-            ? transcript.sessions
-            : [transcript.session],
-          messages: transcript.messages,
-          todos: Array.isArray(transcript.todos) ? transcript.todos : [],
-        }
-      : null;
+    return savedTranscript(stored, sessionId);
   }
 
   /**
@@ -471,17 +542,19 @@ export class OfflineAccount {
   }
 
   private async index(): Promise<ChatEntry[]> {
-    const stored = await this.read<{ chats?: unknown }>(INDEX);
+    const stored = await this.read<{ chats: unknown }>(INDEX);
     return Array.isArray(stored?.chats) ? stored.chats.filter(isEntry) : [];
   }
 
   private async writeIndex(chats: ChatEntry[]): Promise<void> {
-    writeStored(this.files, await this.directory(), INDEX, this.scope, {
-      chats,
-    });
+    writeStored(
+      this.files,
+      { directory: await this.directory(), name: INDEX, scope: this.scope },
+      { chats },
+    );
   }
 
-  private async read<T>(name: string): Promise<(T & Stored) | null> {
+  private async read<T>(name: string): Promise<(Partial<T> & Stored) | null> {
     const stored = await readStored<T>(
       this.files,
       await this.directory(),
@@ -501,10 +574,11 @@ export class OfflineAccount {
     return this.change(async () => {
       const content = JSON.stringify(value);
       if (this.written.get(name) === content) return;
-      writeStored(this.files, await this.directory(), name, this.scope, {
-        ...value,
-        savedAt: this.now().toISOString(),
-      });
+      writeStored(
+        this.files,
+        { directory: await this.directory(), name, scope: this.scope },
+        { ...value, savedAt: this.now().toISOString() },
+      );
       this.written.set(name, content);
     });
   }
@@ -514,15 +588,16 @@ async function readStored<T>(
   files: OfflineFiles,
   directory: string,
   name: string,
-): Promise<(T & Stored) | null> {
+): Promise<(Partial<T> & Stored) | null> {
   const uri = joinUri(directory, name);
   // A replacement interrupted after the old file was removed leaves the
   // complete new content in the temporary file (see `writeText`).
   for (const candidate of [uri, temporaryUri(uri)]) {
     if (!files.exists(candidate)) continue;
     try {
+      // Files this store wrote; fields are checked where they are read.
       const parsed = JSON.parse(await files.readText(candidate)) as
-        | (T & Stored)
+        | (Partial<T> & Stored)
         | null;
       if (
         parsed &&
@@ -538,11 +613,16 @@ async function readStored<T>(
   return null;
 }
 
+/** Where a stored file goes: its directory and name, and its account. */
+interface StoredLocation {
+  directory: string;
+  name: string;
+  scope: string;
+}
+
 function writeStored(
   files: OfflineFiles,
-  directory: string,
-  name: string,
-  scope: string,
+  { directory, name, scope }: StoredLocation,
   value: object,
 ): void {
   files.makeDirectory(directory);

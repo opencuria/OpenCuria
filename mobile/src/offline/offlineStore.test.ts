@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { File, __directories, __files } from "expo-file-system";
+import { File } from "expo-file-system";
+import {
+  __directories,
+  __files,
+} from "../platform/test-mocks/expo-file-system";
+import { nth, present } from "../platform/expectations.fixtures";
 import type {
   HarnessSession,
   HarnessConversation,
@@ -128,6 +133,24 @@ describe("OfflineStore", () => {
         expect(uri.slice(ROOT.length)).not.toMatch(/curia|org-a|s1/);
   });
 
+  it("ignores a saved profile or list without its save time", async () => {
+    const offline = store();
+    await offline.account(SCOPE).saveProfile(user, []);
+    await offline.account(SCOPE).saveOverview([], []);
+    for (const [uri, file] of __files) {
+      if (!uri.startsWith(ROOT) || !file.data.includes('"savedAt"')) continue;
+      const parsed: unknown = JSON.parse(file.data);
+      if (typeof parsed === "object" && parsed !== null)
+        __files.set(uri, {
+          ...file,
+          data: JSON.stringify({ ...parsed, savedAt: undefined }),
+        });
+    }
+
+    expect(await store().account(SCOPE).loadProfile()).toBeNull();
+    expect(await store().account(SCOPE).loadOverview()).toBeNull();
+  });
+
   it("saves the chat being read and opens it again, subtasks without a list row", async () => {
     const offline = store();
     const account = offline.account(SCOPE);
@@ -180,7 +203,7 @@ describe("OfflineStore", () => {
 
     const saved = await account.media("s1", "/workspace/shot.png");
     expect(saved).toMatch(/\.png$/);
-    expect(await new File(saved!).text()).toBe("x".repeat(10));
+    expect(await new File(present(saved)).text()).toBe("x".repeat(10));
     expect(await account.media("s1", "/workspace/demo.mp4")).toBeNull();
     expect(await account.media("s2", "/workspace/shot.png")).toBeNull();
 
@@ -294,8 +317,12 @@ describe("OfflineStore", () => {
   it("keeps chats, pictures and accounts apart where the native hash ends strings at NUL", async () => {
     const { createHash } = await import("node:crypto");
     // React Native's bridge passes strings as C strings to expo-crypto.
-    const nativeHash = async (value: string) =>
-      createHash("sha256").update(value.split("\0")[0]!).digest("hex");
+    const nativeHash = (value: string) =>
+      Promise.resolve(
+        createHash("sha256")
+          .update(nth(value.split("\0"), 0))
+          .digest("hex"),
+      );
     const offline = new OfflineStore(
       createLocalFiles("opencuria-offline", "cache"),
       nativeHash,
@@ -312,7 +339,7 @@ describe("OfflineStore", () => {
     const a = await account.media("s1", "/workspace/a.png");
     const b = await account.media("s1", "/workspace/b.png");
     expect(a).not.toBe(b);
-    expect(await new File(b!).text()).toBe("xxxxx");
+    expect(await new File(present(b)).text()).toBe("xxxxx");
 
     await offline.account(OTHER).saveProfile(user, []);
     expect(await account.loadProfile()).toBeNull();

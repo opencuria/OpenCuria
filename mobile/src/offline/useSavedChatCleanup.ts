@@ -20,7 +20,7 @@ export const CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
  */
 export function useSavedChatCleanup(
   scope: string | null,
-  store: OfflineStore = offlineStore(),
+  store: Pick<OfflineStore, "cleanUp"> = offlineStore(),
 ): void {
   useEffect(() => {
     if (!scope) return;

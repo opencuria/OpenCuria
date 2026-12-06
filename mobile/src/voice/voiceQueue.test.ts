@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { File, __directories, __files } from "expo-file-system";
+import { File } from "expo-file-system";
+import {
+  __directories,
+  __files,
+} from "../platform/test-mocks/expo-file-system";
 import { chatInputCacheKey } from "@opencuria/chat-core/chatInputCache";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { ChatVoiceClip } from "./voiceClipStore";
@@ -23,7 +27,7 @@ const OTHER = { workspaceId: "ws-1", sessionId: "chat-2", harnessId: "native" };
 function client(text = "Make it green.") {
   return {
     voice: {
-      transcribe: vi.fn(async () => ({
+      transcribe: vi.fn(() => Promise.resolve({
         text,
         segments: [{ start_ms: 0, end_ms: 900, text }],
         timing: "provider",
@@ -44,7 +48,7 @@ function port(
     client: () => connection,
     shownKey: () => (shown ? chatInputCacheKey(shown) : null),
     receiver: () => receive ?? null,
-    editDraft: vi.fn(async () => undefined),
+    editDraft: vi.fn(() => Promise.resolve()),
     flushDrafts: async () => undefined,
     notify: vi.fn(),
   };

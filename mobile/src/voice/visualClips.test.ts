@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { File } from "expo-file-system";
 import {
-  File,
   __directories,
   __files,
   __setUpload,
   __uploads,
-} from "expo-file-system";
+} from "../platform/test-mocks/expo-file-system";
 import { recordingFramePath } from "@opencuria/chat-core/visualRecording";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { createLocalFiles } from "../platform/localFiles";
@@ -49,14 +49,14 @@ function frame(name: string): string {
 function client() {
   return {
     files: {
-      createUpload: vi.fn(async () => ({
+      createUpload: vi.fn(() => Promise.resolve({
         uploadUrl: "https://curia.test/upload/1",
         expiresAt: 0,
         maxBytes: 1_000_000,
       })),
     },
     voice: {
-      saveRecording: vi.fn(async () => ({
+      saveRecording: vi.fn(() => Promise.resolve({
         path: `/workspace/.opencuria/recordings/${RECORDING}/timeline.md`,
       })),
     },

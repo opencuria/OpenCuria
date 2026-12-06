@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Directory, File, __files } from "expo-file-system";
+import { Directory, File } from "expo-file-system";
+import { __files } from "../platform/test-mocks/expo-file-system";
 import type { PublishedApp } from "@opencuria/client/types/apps";
 import type { InstalledApp } from "./appInstaller";
 import { AppIconCache, appIconSource } from "./appIcons";
