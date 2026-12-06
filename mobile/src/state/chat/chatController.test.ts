@@ -35,7 +35,7 @@ describe("ChatController", () => {
         getOrganizationId: () => "org-a",
         onAuthenticationExpired,
         requestTimeoutMs: 1_000,
-        fetch: vi.fn<typeof fetch>(async (input, init) => {
+        fetch: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
           expect(init?.headers).toMatchObject({
             Authorization: "Bearer access",
             "X-Organization-Id": "org-a",

@@ -42,96 +42,52 @@ export function SessionProvider({
   children,
 }: React.PropsWithChildren): React.JSX.Element {
   const { state, handles } = useSessionState();
-  const {
-    booting,
-    signingIn,
-    session,
-    client,
-    user,
-    organizations,
-    error,
-    sessionExpired,
-    offline,
-    reconnecting,
-  } = state;
-  const {
-    disposeScope,
-    registerResource,
-    registerSignOutCleanup,
-    registerForegroundRefresh,
-    revokeDevices,
-    foregroundRefreshersRef,
-  } = useSessionResources(handles);
+  const resources = useSessionResources(handles);
+  const { disposeScope, revokeDevices } = resources;
   const auth = useSessionAuth(handles, disposeScope);
-  const {
-    reconnectRef,
-    login,
-    retry,
-    signOut,
-    selectOrganization,
-    createOrganization,
-  } = useSessionActions({
-    handles,
-    organizations,
-    disposeScope,
-    revokeDevices,
-    auth,
-  });
+  const { actions, selectOrganization } = useSessionActions(
+    { handles, disposeScope, revokeDevices, auth },
+    state.organizations,
+  );
 
   useConnectivity({
-    client,
-    offline,
+    client: state.client,
+    offline: state.offline,
     setOffline: handles.setOffline,
     offlineRef: handles.offlineRef,
     userRef: handles.userRef,
     clientRef: handles.clientRef,
     generationRef: handles.generationRef,
-    reconnectRef,
-    foregroundRefreshersRef,
+    reconnect: actions.reconnect,
+    foregroundRefreshersRef: resources.foregroundRefreshersRef,
   });
 
   const { setError } = handles;
   const clearError = useCallback(() => {
     setError(null);
   }, [setError]);
+  const {
+    registerResource,
+    registerSignOutCleanup,
+    registerForegroundRefresh,
+  } = resources;
   const value = useMemo<SessionContextValue>(
     () => ({
-      booting,
-      signingIn,
-      session,
-      client,
-      user,
-      organizations,
-      error,
-      sessionExpired,
-      offline,
-      reconnecting,
-      login,
-      retry,
-      signOut,
+      ...state,
+      login: actions.login,
+      retry: actions.retry,
+      signOut: actions.signOut,
       selectOrganization,
-      createOrganization,
+      createOrganization: actions.createOrganization,
       registerResource,
       registerSignOutCleanup,
       registerForegroundRefresh,
       clearError,
     }),
     [
-      booting,
-      signingIn,
-      session,
-      client,
-      user,
-      organizations,
-      error,
-      sessionExpired,
-      offline,
-      reconnecting,
-      login,
-      retry,
-      signOut,
+      state,
+      actions,
       selectOrganization,
-      createOrganization,
       registerResource,
       registerSignOutCleanup,
       registerForegroundRefresh,
@@ -169,7 +125,7 @@ function subscribeHub(listener: () => void): () => void {
 function HubPublisher({ id }: { id: symbol }): null {
   const value = useContext(SessionContext);
   useLayoutEffect(() => {
-    if (hub.owner === null) hub.owner = id;
+    hub.owner ??= id;
     return () => {
       if (hub.owner !== id) return;
       hub.owner = null;

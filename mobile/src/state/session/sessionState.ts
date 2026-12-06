@@ -1,8 +1,10 @@
 import {
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type Dispatch,
-  type MutableRefObject,
+  type RefObject,
   type SetStateAction,
 } from "react";
 import type { OpenCuriaClient } from "@opencuria/client/client";
@@ -41,12 +43,12 @@ export interface SessionState {
  */
 export interface SessionHandles {
   /** The current session, ahead of the next render. */
-  sessionRef: MutableRefObject<NativeAuthSession | null>;
-  clientRef: MutableRefObject<OpenCuriaClient | null>;
+  sessionRef: RefObject<NativeAuthSession | null>;
+  clientRef: RefObject<OpenCuriaClient | null>;
   /** Each sign-in, sign-out and switch starts a generation; older work stops. */
-  generationRef: MutableRefObject<number>;
-  offlineRef: MutableRefObject<boolean>;
-  userRef: MutableRefObject<AuthUser | null>;
+  generationRef: RefObject<number>;
+  offlineRef: RefObject<boolean>;
+  userRef: RefObject<AuthUser | null>;
   setBooting: Dispatch<SetStateAction<boolean>>;
   setSigningIn: Dispatch<SetStateAction<boolean>>;
   setClient: Dispatch<SetStateAction<OpenCuriaClient | null>>;
@@ -76,7 +78,9 @@ export function useSessionState(): {
   const [reconnecting, setReconnecting] = useState(false);
   const offlineRef = useRef(false);
   const userRef = useRef<AuthUser | null>(null);
-  userRef.current = user;
+  useLayoutEffect(() => {
+    userRef.current = user;
+  }, [user]);
   const sessionRef = useRef<NativeAuthSession | null>(null);
   const clientRef = useRef<OpenCuriaClient | null>(null);
   const generationRef = useRef(0);
@@ -105,8 +109,8 @@ export function useSessionState(): {
     },
   }));
 
-  return {
-    state: {
+  const state = useMemo<SessionState>(
+    () => ({
       booting,
       signingIn,
       session,
@@ -117,7 +121,19 @@ export function useSessionState(): {
       sessionExpired,
       offline,
       reconnecting,
-    },
-    handles,
-  };
+    }),
+    [
+      booting,
+      signingIn,
+      session,
+      client,
+      user,
+      organizations,
+      error,
+      sessionExpired,
+      offline,
+      reconnecting,
+    ],
+  );
+  return { state, handles };
 }

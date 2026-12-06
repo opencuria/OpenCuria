@@ -5,6 +5,23 @@ import type { SessionHandles } from "./sessionState";
 export type RegisterResource = (dispose: () => void) => () => void;
 
 /**
+ * Calls `end` when the provider unmounts for good: a remount right after
+ * (React's development double mount) keeps the scope.
+ */
+function useScopeLifecycle(end: () => void): void {
+  const lifecycleRef = useRef(0);
+  useEffect(() => {
+    lifecycleRef.current += 1;
+    return () => {
+      const lifecycle = ++lifecycleRef.current;
+      queueMicrotask(() => {
+        if (lifecycleRef.current === lifecycle) end();
+      });
+    };
+  }, [end]);
+}
+
+/**
  * What lives as long as one sign-in: resources disposed with its client,
  * cleanups that must finish before signing out (device revocation) and
  * refreshes that run when the app returns to the foreground. Unmounting
@@ -16,7 +33,6 @@ export function useSessionResources({
   setClient,
   setError,
 }: SessionHandles) {
-  const lifecycleRef = useRef(0);
   const resourcesRef = useRef(new Set<() => void>());
   const signOutCleanupsRef = useRef(new Set<() => Promise<void>>());
   const foregroundRefreshersRef = useRef(new Set<() => void | Promise<void>>());
@@ -80,17 +96,13 @@ export function useSessionResources({
     [],
   );
 
-  useEffect(() => {
-    lifecycleRef.current += 1;
-    return () => {
-      const lifecycle = ++lifecycleRef.current;
-      queueMicrotask(() => {
-        if (lifecycleRef.current !== lifecycle) return;
-        ++generationRef.current;
-        disposeScope(false);
-      });
-    };
-  }, [disposeScope, generationRef]);
+  useScopeLifecycle(
+    useCallback(() => {
+      // Work of the ended sign-in stops; the client goes with the provider.
+      generationRef.current += 1;
+      disposeScope(false);
+    }, [disposeScope, generationRef]),
+  );
 
   return {
     disposeScope,

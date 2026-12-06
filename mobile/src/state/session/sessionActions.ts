@@ -1,379 +1,345 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useState } from "react";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { Organization } from "@opencuria/client/types/account";
 import { isUnreachable } from "../../offline/connectivity";
 import type { NativeAuthSession } from "../../platform/storage";
 import { errorMessage } from "../errors";
 import { describeServerUrl, normalizeServerUrl } from "./serverConfig";
-import { isUnauthorized, type useSessionAuth } from "./sessionAuth";
+import { isUnauthorized, type SessionAuth } from "./sessionAuth";
 import { savedSession, type SessionHandles } from "./sessionState";
 
 /** A slow server does not keep saved chats away for longer than this. */
 const OFFLINE_AFTER_MS = 5_000;
+const UNREACHABLE = "Could not reach this OpenCuria server.";
+
+/** What the session actions work with; every part is stable. */
+export interface SessionActionParts {
+  handles: SessionHandles;
+  disposeScope: (updateClientState?: boolean) => void;
+  revokeDevices: () => Promise<boolean>;
+  auth: SessionAuth;
+}
+
+/** The message for a failed sign-in. */
+function loginFailure(cause: unknown, serverUrl: string): string {
+  // Without an answer the transport's message (a Java or URL exception)
+  // means nothing to the person signing in.
+  return isUnreachable(cause)
+    ? `Can't reach ${describeServerUrl(serverUrl)}. Check the address and your connection.`
+    : errorMessage(
+        cause,
+        "Sign in failed. Check the server address and your credentials.",
+      );
+}
 
 /**
  * What the session does: restore the saved sign-in at start (showing saved
  * chats while the server is slow or unreachable), reconnect while offline,
- * sign in, retry, sign out and switch to or create an organization.
+ * sign in, retry, sign out and switch to or create an organization. One
+ * instance serves the provider's whole life.
  */
-export function useSessionActions({
-  handles,
-  organizations,
-  disposeScope,
-  revokeDevices,
-  auth,
-}: {
-  handles: SessionHandles;
-  organizations: Organization[];
-  disposeScope: (updateClientState?: boolean) => void;
-  revokeDevices: () => Promise<boolean>;
-  auth: ReturnType<typeof useSessionAuth>;
-}) {
-  const {
-    sessionRef,
-    clientRef,
-    generationRef,
-    offlineRef,
-    setBooting,
-    setSigningIn,
-    setUser,
-    setOrganizations,
-    setError,
-    setSessionExpired,
-    setReconnecting,
-    setCurrentSession,
-    setOffline,
-  } = handles;
-  const {
-    saveSession,
-    resetSignedOut,
-    expireAuthentication,
-    makeClient,
-    readProfile,
-    openOffline,
-  } = auth;
-  const probeRef = useRef<Promise<void> | null>(null);
-  const reconnectRef = useRef<() => Promise<void>>(async () => undefined);
+export class SessionActions {
+  private probe: Promise<void> | null = null;
 
-  const authenticateExisting = useCallback(
-    async (authSession: NativeAuthSession, generation: number) => {
-      setCurrentSession(authSession);
-      const instance = makeClient(authSession, generation);
-      // Saved chats show while a slow server answers; it takes over then.
-      const fallback = setTimeout(() => {
-        void openOffline(authSession, generation).then((opened) => {
-          if (opened && generation === generationRef.current) setBooting(false);
-        });
-      }, OFFLINE_AFTER_MS);
-      try {
-        await readProfile(instance, generation);
-        if (generation === generationRef.current) {
-          instance.realtime.connect();
-          setError(null);
-        }
-      } catch (cause) {
-        if (generation === generationRef.current && !offlineRef.current) {
-          // Only the shared client's confirmed rejected-refresh callback expires
-          // local auth. Any profile/refresh transport error remains retryable.
-          if (
-            !isUnreachable(cause) ||
-            !(await openOffline(authSession, generation))
-          )
-            setError(
-              errorMessage(cause, "Could not reach this OpenCuria server."),
-            );
-        }
-      } finally {
-        clearTimeout(fallback);
-        if (generation === generationRef.current) setBooting(false);
-      }
-    },
-    [
-      generationRef,
-      makeClient,
-      offlineRef,
-      openOffline,
-      readProfile,
-      setBooting,
-      setCurrentSession,
-      setError,
-    ],
-  );
+  constructor(private readonly parts: SessionActionParts) {}
+
+  private get handles(): SessionHandles {
+    return this.parts.handles;
+  }
+
+  private isCurrent(generation: number): boolean {
+    return generation === this.handles.generationRef.current;
+  }
+
+  /** Report `cause` unless saved data can show instead (unreachable server). */
+  private async reportUnlessOffline(
+    cause: unknown,
+    session: NativeAuthSession,
+    generation: number,
+    fallback: string,
+  ): Promise<void> {
+    if (!this.isCurrent(generation)) return;
+    if (
+      isUnreachable(cause) &&
+      (await this.parts.auth.openOffline(session, generation))
+    )
+      return;
+    this.handles.setError(errorMessage(cause, fallback));
+  }
+
+  /** Read the profile with `instance` and go live while still current. */
+  private async goLive(
+    instance: OpenCuriaClient,
+    generation: number,
+  ): Promise<void> {
+    await this.parts.auth.readProfile(instance, generation);
+    if (!this.isCurrent(generation)) return;
+    instance.realtime.connect();
+    this.handles.setError(null);
+  }
+
+  private async authenticateExisting(
+    authSession: NativeAuthSession,
+    generation: number,
+  ): Promise<void> {
+    const { auth } = this.parts;
+    this.handles.setCurrentSession(authSession);
+    const instance = auth.makeClient(authSession, generation);
+    // Saved chats show while a slow server answers; it takes over then.
+    const fallback = setTimeout(() => {
+      void auth.openOffline(authSession, generation).then((opened) => {
+        if (opened && this.isCurrent(generation))
+          this.handles.setBooting(false);
+      });
+    }, OFFLINE_AFTER_MS);
+    try {
+      await this.goLive(instance, generation);
+    } catch (cause) {
+      // Only the shared client's confirmed rejected-refresh callback expires
+      // local auth. Any profile/refresh transport error remains retryable.
+      if (!this.handles.offlineRef.current)
+        await this.reportUnlessOffline(
+          cause,
+          authSession,
+          generation,
+          UNREACHABLE,
+        );
+    } finally {
+      clearTimeout(fallback);
+      if (this.isCurrent(generation)) this.handles.setBooting(false);
+    }
+  }
 
   /** Offline: check whether the server answers again and go back online. */
-  const reconnect = useCallback(async () => {
-    const instance = clientRef.current;
-    if (!offlineRef.current || !instance) return;
-    if (probeRef.current) return probeRef.current;
-    const generation = generationRef.current;
-    setReconnecting(true);
+  readonly reconnect = async (): Promise<void> => {
+    const instance = this.handles.clientRef.current;
+    if (!this.handles.offlineRef.current || !instance) return;
+    if (this.probe) return this.probe;
+    const generation = this.handles.generationRef.current;
+    this.handles.setReconnecting(true);
     const probe = (async () => {
       try {
-        await readProfile(instance, generation);
-        if (generation === generationRef.current) instance.realtime.connect();
+        await this.parts.auth.readProfile(instance, generation);
+        if (this.isCurrent(generation)) instance.realtime.connect();
       } catch {
         /* Still offline; the next attempt follows. */
       }
     })();
-    probeRef.current = probe;
+    this.probe = probe;
     try {
       await probe;
     } finally {
-      if (probeRef.current === probe) probeRef.current = null;
-      setReconnecting(false);
+      if (this.probe === probe) this.probe = null;
+      this.handles.setReconnecting(false);
     }
-  }, [clientRef, generationRef, offlineRef, readProfile, setReconnecting]);
-  reconnectRef.current = reconnect;
+  };
 
-  useEffect(() => {
+  /**
+   * Restore the sign-in saved on this device; the returned function stops
+   * it from applying (the provider unmounted).
+   */
+  readonly restore = (): (() => void) => {
     let alive = true;
-    const generation = ++generationRef.current;
+    const generation = ++this.handles.generationRef.current;
+    const live = () => alive && this.isCurrent(generation);
     void savedSession
       .load()
       .then(async (saved) => {
-        if (!alive || generation !== generationRef.current) return;
-        if (!saved) {
-          setBooting(false);
-          return;
-        }
-        let normalized: NativeAuthSession;
-        try {
-          const config = normalizeServerUrl(saved.serverUrl);
-          normalized = { ...saved, serverUrl: config.serverUrl };
-        } catch {
-          if (alive && generation === generationRef.current) {
-            setError(
-              "The saved server URL is invalid. Sign in with a valid server URL.",
-            );
-            setBooting(false);
-          }
-          return;
-        }
-        await authenticateExisting(normalized, generation);
+        if (!live()) return;
+        const session = saved && this.withNormalizedServer(saved, live);
+        if (session) await this.authenticateExisting(session, generation);
+        else if (saved === null) this.handles.setBooting(false);
       })
       .catch((cause: unknown) => {
-        if (alive && generation === generationRef.current) {
-          setError(errorMessage(cause, "Could not read your secure session."));
-          setBooting(false);
-        }
+        if (!live()) return;
+        this.handles.setError(
+          errorMessage(cause, "Could not read your secure session."),
+        );
+        this.handles.setBooting(false);
       });
     return () => {
       alive = false;
     };
-  }, [authenticateExisting, generationRef, setBooting, setError]);
+  };
 
-  const login = useCallback(
-    async (serverUrl: string, email: string, password: string) => {
-      let config: ReturnType<typeof normalizeServerUrl>;
-      try {
-        config = normalizeServerUrl(serverUrl);
-      } catch (cause) {
-        setError(errorMessage(cause, "Enter a valid server URL."));
-        return;
-      }
-      const generation = ++generationRef.current;
-      disposeScope();
-      setSessionExpired(false);
-      setUser(null);
-      setOrganizations([]);
-      setOffline(false);
-      setError(null);
-      setSessionExpired(false);
-      setBooting(true);
-      setSigningIn(true);
-      const initial: NativeAuthSession = {
-        serverUrl: config.serverUrl,
-        accessToken: "",
-        refreshToken: "",
-        organizationId: null,
-      };
-      setCurrentSession(initial);
-      const instance = makeClient(initial, generation);
-      setBooting(true);
-      try {
-        await instance.auth.login(email.trim(), password);
-        if (generation !== generationRef.current) return;
-        await readProfile(instance, generation);
-        if (generation === generationRef.current) {
-          instance.realtime.connect();
-          setError(null);
-        }
-      } catch (cause) {
-        if (generation === generationRef.current) {
-          setError(
-            // Without an answer the transport's message (a Java or URL
-            // exception) means nothing to the person signing in.
-            isUnreachable(cause)
-              ? `Can't reach ${describeServerUrl(config.serverUrl)}. Check the address and your connection.`
-              : errorMessage(
-                  cause,
-                  "Sign in failed. Check the server address and your credentials.",
-                ),
-          );
-        }
-        // Credentials are cleared only if login itself did not establish a token.
-        if (
-          generation === generationRef.current &&
-          !sessionRef.current?.accessToken
-        ) {
-          disposeScope();
-          setCurrentSession(null);
-        }
-      } finally {
-        if (generation === generationRef.current) setBooting(false);
-        setSigningIn(false);
-      }
-    },
-    [
-      disposeScope,
-      generationRef,
-      makeClient,
-      readProfile,
-      sessionRef,
-      setBooting,
-      setCurrentSession,
-      setError,
-      setOffline,
-      setOrganizations,
-      setSessionExpired,
-      setSigningIn,
-      setUser,
-    ],
-  );
-
-  const retry = useCallback(async () => {
-    const current = sessionRef.current;
-    const activeClient = clientRef.current;
-    if (!current) {
-      setError(null);
-      return;
-    }
-    if (offlineRef.current) {
-      await reconnect();
-      return;
-    }
-    const generation = generationRef.current;
-    setBooting(true);
-    setError(null);
+  /** The saved session with its server URL normalized; null when invalid. */
+  private withNormalizedServer(
+    saved: NativeAuthSession,
+    live: () => boolean,
+  ): NativeAuthSession | null {
     try {
-      if (!activeClient) {
-        await authenticateExisting(current, generation);
-        return;
+      return {
+        ...saved,
+        serverUrl: normalizeServerUrl(saved.serverUrl).serverUrl,
+      };
+    } catch {
+      if (live()) {
+        this.handles.setError(
+          "The saved server URL is invalid. Sign in with a valid server URL.",
+        );
+        this.handles.setBooting(false);
       }
-      try {
-        await readProfile(activeClient, generation);
-      } catch (cause) {
-        if (generation === generationRef.current && isUnauthorized(cause)) {
-          await expireAuthentication();
-          return;
-        }
-        throw cause;
-      }
-      if (generation === generationRef.current) {
-        activeClient.realtime.connect();
-        setError(null);
-      }
-    } catch (cause) {
-      if (
-        generation === generationRef.current &&
-        !(isUnreachable(cause) && (await openOffline(current, generation)))
-      )
-        setError(errorMessage(cause, "Could not reach this OpenCuria server."));
-    } finally {
-      if (generation === generationRef.current) setBooting(false);
+      return null;
     }
-  }, [
-    authenticateExisting,
-    clientRef,
-    expireAuthentication,
-    generationRef,
-    offlineRef,
-    openOffline,
-    readProfile,
-    reconnect,
-    sessionRef,
-    setBooting,
-    setError,
-  ]);
+  }
 
-  const signOut = useCallback(async () => {
-    if (!(await revokeDevices())) return;
-    resetSignedOut(null, false);
+  readonly login = async (
+    serverUrl: string,
+    email: string,
+    password: string,
+  ): Promise<void> => {
+    let config: ReturnType<typeof normalizeServerUrl>;
+    try {
+      config = normalizeServerUrl(serverUrl);
+    } catch (cause) {
+      this.handles.setError(errorMessage(cause, "Enter a valid server URL."));
+      return;
+    }
+    const generation = this.startSignIn();
+    const initial: NativeAuthSession = {
+      serverUrl: config.serverUrl,
+      accessToken: "",
+      refreshToken: "",
+      organizationId: null,
+    };
+    this.handles.setCurrentSession(initial);
+    const instance = this.parts.auth.makeClient(initial, generation);
+    try {
+      await instance.auth.login(email.trim(), password);
+      if (this.isCurrent(generation)) await this.goLive(instance, generation);
+    } catch (cause) {
+      if (this.isCurrent(generation)) {
+        this.handles.setError(loginFailure(cause, config.serverUrl));
+        // Credentials are cleared only if login itself did not establish a token.
+        if (!this.handles.sessionRef.current?.accessToken) {
+          this.parts.disposeScope();
+          this.handles.setCurrentSession(null);
+        }
+      }
+    } finally {
+      if (this.isCurrent(generation)) this.handles.setBooting(false);
+      this.handles.setSigningIn(false);
+    }
+  };
+
+  /** Forget the previous sign-in's state; returns the new generation. */
+  private startSignIn(): number {
+    const handles = this.handles;
+    const generation = ++handles.generationRef.current;
+    this.parts.disposeScope();
+    handles.setSessionExpired(false);
+    handles.setUser(null);
+    handles.setOrganizations([]);
+    handles.setOffline(false);
+    handles.setError(null);
+    handles.setBooting(true);
+    handles.setSigningIn(true);
+    return generation;
+  }
+
+  readonly retry = async (): Promise<void> => {
+    const current = this.handles.sessionRef.current;
+    if (!current) {
+      this.handles.setError(null);
+      return;
+    }
+    if (this.handles.offlineRef.current) {
+      await this.reconnect();
+      return;
+    }
+    const activeClient = this.handles.clientRef.current;
+    const generation = this.handles.generationRef.current;
+    this.handles.setBooting(true);
+    this.handles.setError(null);
+    try {
+      if (activeClient) await this.reverify(activeClient, generation);
+      else await this.authenticateExisting(current, generation);
+    } catch (cause) {
+      await this.reportUnlessOffline(cause, current, generation, UNREACHABLE);
+    } finally {
+      if (this.isCurrent(generation)) this.handles.setBooting(false);
+    }
+  };
+
+  /** Read the profile again; a rejected sign-in ends on this device. */
+  private async reverify(
+    instance: OpenCuriaClient,
+    generation: number,
+  ): Promise<void> {
+    try {
+      await this.goLive(instance, generation);
+    } catch (cause) {
+      if (!this.isCurrent(generation) || !isUnauthorized(cause)) throw cause;
+      await this.parts.auth.expireAuthentication();
+    }
+  }
+
+  readonly signOut = async (): Promise<void> => {
+    if (!(await this.parts.revokeDevices())) return;
+    this.parts.auth.resetSignedOut(null, false);
     try {
       await savedSession.clear();
     } catch (cause) {
-      setError(errorMessage(cause, "Could not clear the saved session."));
+      this.handles.setError(
+        errorMessage(cause, "Could not clear the saved session."),
+      );
     }
-  }, [resetSignedOut, revokeDevices, setError]);
+  };
 
   /** Switches the session to `id`; the fresh profile must list it. */
-  const switchOrganization = useCallback(
-    async (id: string) => {
-      const current = sessionRef.current;
-      if (!current || current.organizationId === id) return;
-      if (!(await revokeDevices())) return;
-      const generation = ++generationRef.current;
-      disposeScope();
-      const next = { ...current, organizationId: id };
-      setCurrentSession(next);
-      setOffline(false);
-      setError(null);
-      setBooting(true);
-      try {
-        await saveSession(next, generation);
-        if (generation !== generationRef.current) return;
-        const instance = makeClient(next, generation);
-        await readProfile(instance, generation);
-        if (generation === generationRef.current) instance.realtime.connect();
-      } catch (cause) {
-        if (
-          generation === generationRef.current &&
-          !(isUnreachable(cause) && (await openOffline(next, generation)))
-        )
-          setError(errorMessage(cause, "Could not change organization."));
-      } finally {
-        if (generation === generationRef.current) setBooting(false);
-      }
-    },
-    [
-      disposeScope,
-      generationRef,
-      makeClient,
-      openOffline,
-      readProfile,
-      revokeDevices,
-      saveSession,
-      sessionRef,
-      setBooting,
-      setCurrentSession,
-      setError,
-      setOffline,
-    ],
-  );
+  readonly switchOrganization = async (id: string): Promise<void> => {
+    const current = this.handles.sessionRef.current;
+    if (!current || current.organizationId === id) return;
+    if (!(await this.parts.revokeDevices())) return;
+    const generation = ++this.handles.generationRef.current;
+    this.parts.disposeScope();
+    const next = { ...current, organizationId: id };
+    this.handles.setCurrentSession(next);
+    this.handles.setOffline(false);
+    this.handles.setError(null);
+    this.handles.setBooting(true);
+    try {
+      await this.parts.auth.saveSession(next, generation);
+      if (!this.isCurrent(generation)) return;
+      const instance = this.parts.auth.makeClient(next, generation);
+      await this.parts.auth.readProfile(instance, generation);
+      if (this.isCurrent(generation)) instance.realtime.connect();
+    } catch (cause) {
+      await this.reportUnlessOffline(
+        cause,
+        next,
+        generation,
+        "Could not change organization.",
+      );
+    } finally {
+      if (this.isCurrent(generation)) this.handles.setBooting(false);
+    }
+  };
 
+  readonly createOrganization = async (name: string): Promise<void> => {
+    const active = this.handles.clientRef.current;
+    if (!active) throw new Error("Sign in to create an organization.");
+    const created = await active.organizations.create(name);
+    await this.switchOrganization(created.id);
+  };
+}
+
+/**
+ * The session actions for the provider's life; restoring the saved sign-in
+ * starts on mount. Selecting an organization accepts only listed ones.
+ */
+export function useSessionActions(
+  parts: SessionActionParts,
+  organizations: Organization[],
+) {
+  const [actions] = useState(() => new SessionActions(parts));
+  useEffect(() => actions.restore(), [actions]);
   const selectOrganization = useCallback(
     async (id: string) => {
       if (!organizations.some((organization) => organization.id === id)) return;
-      await switchOrganization(id);
+      await actions.switchOrganization(id);
     },
-    [organizations, switchOrganization],
+    [actions, organizations],
   );
-
-  const createOrganization = useCallback(
-    async (name: string) => {
-      const active = clientRef.current;
-      if (!active) throw new Error("Sign in to create an organization.");
-      const created = await active.organizations.create(name);
-      await switchOrganization(created.id);
-    },
-    [clientRef, switchOrganization],
-  );
-
-  return {
-    reconnectRef,
-    login,
-    retry,
-    signOut,
-    selectOrganization,
-    createOrganization,
-  };
+  return { actions, selectOrganization };
 }

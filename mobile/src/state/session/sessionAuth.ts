@@ -1,13 +1,21 @@
-import { useCallback, useRef } from "react";
+import { useState } from "react";
 import { createClient, type OpenCuriaClient } from "@opencuria/client/client";
-import type { AuthUser, TokenPair } from "@opencuria/client/types/account";
+import type {
+  AuthUser,
+  Organization,
+  TokenPair,
+} from "@opencuria/client/types/account";
 import { appScope } from "./accountScope";
 import { offlineStore } from "../../offline/offlineStore";
 import { clearVoiceClips } from "../../voice/voiceClipStore";
+import { SerialQueue } from "../../platform/serialQueue";
 import type { NativeAuthSession } from "../../platform/storage";
 import { errorMessage } from "../errors";
 import { normalizeServerUrl } from "./serverConfig";
 import { savedSession, type SessionHandles } from "./sessionState";
+
+const UNVERIFIED_SESSION =
+  "Could not verify your saved session. Check the connection and retry.";
 
 /** The account whose data is saved for offline use; null until it is known. */
 function savedScope(session: NativeAuthSession): string | null {
@@ -24,270 +32,233 @@ function savedScope(session: NativeAuthSession): string | null {
 }
 
 export function isUnauthorized(error: unknown): boolean {
-  return Boolean(
-    error &&
+  return (
     typeof error === "object" &&
-    "status" in error &&
-    (error as { status?: number }).status === 401,
+    error !== null &&
+    Reflect.get(error, "status") === 401
   );
+}
+
+/** The organization a profile opens with: the saved one if it still has it. */
+function selectedOrganization(
+  organizations: Organization[],
+  saved: string | null,
+): string | null {
+  if (organizations.some((org) => org.id === saved)) return saved;
+  return organizations[0]?.id ?? null;
 }
 
 /**
  * Authentication of the session: the client bound to one sign-in and its
  * persisted token refreshes, reading the profile (with one token refresh),
  * the profile saved for offline use, and ending a sign-in on this device.
+ * One instance serves the provider's whole life; it holds only stable
+ * handles.
  */
-export function useSessionAuth(
-  handles: SessionHandles,
-  disposeScope: (updateClientState?: boolean) => void,
-) {
-  const {
-    sessionRef,
-    clientRef,
-    generationRef,
-    setBooting,
-    setClient,
-    setUser,
-    setOrganizations,
-    setError,
-    setSessionExpired,
-    setCurrentSession,
-    setOffline,
-  } = handles;
+export class SessionAuth {
   /** Counts profiles that came from the server rather than from this device. */
-  const freshProfilesRef = useRef(0);
-  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  private freshProfiles = 0;
+  private readonly saves = new SerialQueue();
+
+  constructor(
+    private readonly handles: SessionHandles,
+    private readonly disposeScope: (updateClientState?: boolean) => void,
+  ) {}
 
   /** Store `next` once earlier writes are done, if it is still current. */
-  const saveSession = useCallback(
-    async (next: NativeAuthSession, generation: number) => {
-      const write = saveQueueRef.current.then(async () => {
-        if (generation === generationRef.current && sessionRef.current === next)
-          await savedSession.save(next);
-      });
-      saveQueueRef.current = write.catch(() => undefined);
-      await write;
-    },
-    [generationRef, sessionRef],
-  );
+  readonly saveSession = (
+    next: NativeAuthSession,
+    generation: number,
+  ): Promise<void> =>
+    this.saves.run(async () => {
+      const { generationRef, sessionRef } = this.handles;
+      if (generation === generationRef.current && sessionRef.current === next)
+        await savedSession.save(next);
+    });
 
   /**
    * Leave the signed-in state and drop what was saved for offline use; the
    * stored tokens are cleared by the caller. Returns the new generation.
    */
-  const resetSignedOut = useCallback(
-    (error: string | null, expired: boolean): number => {
-      const generation = ++generationRef.current;
-      disposeScope();
-      setCurrentSession(null);
-      setUser(null);
-      setOrganizations([]);
-      setOffline(false);
-      setError(error);
-      setSessionExpired(expired);
-      setBooting(false);
-      // Saved chats and waiting recordings need a valid sign-in, like the
-      // server's: they leave the device with it.
-      void offlineStore()
-        .clear()
-        .catch(() => undefined);
-      clearVoiceClips();
-      return generation;
-    },
-    [
-      disposeScope,
-      generationRef,
-      setBooting,
-      setCurrentSession,
-      setError,
-      setOffline,
-      setOrganizations,
-      setSessionExpired,
-      setUser,
-    ],
-  );
+  readonly resetSignedOut = (
+    error: string | null,
+    expired: boolean,
+  ): number => {
+    const handles = this.handles;
+    const generation = ++handles.generationRef.current;
+    this.disposeScope();
+    handles.setCurrentSession(null);
+    handles.setUser(null);
+    handles.setOrganizations([]);
+    handles.setOffline(false);
+    handles.setError(error);
+    handles.setSessionExpired(expired);
+    handles.setBooting(false);
+    // Saved chats and waiting recordings need a valid sign-in, like the
+    // server's: they leave the device with it.
+    void offlineStore()
+      .clear()
+      .catch(() => undefined);
+    clearVoiceClips();
+    return generation;
+  };
 
-  const expireAuthentication = useCallback(async () => {
-    const generation = resetSignedOut(
+  readonly expireAuthentication = async (): Promise<void> => {
+    const generation = this.resetSignedOut(
       "Your session expired. Sign in again.",
       true,
     );
     try {
       await savedSession.clear();
     } catch (cause) {
-      if (generation === generationRef.current)
-        setError(errorMessage(cause, "Could not clear the saved session."));
+      if (generation === this.handles.generationRef.current)
+        this.handles.setError(
+          errorMessage(cause, "Could not clear the saved session."),
+        );
     }
-  }, [generationRef, resetSignedOut, setError]);
+  };
 
-  const makeClient = useCallback(
-    (authSession: NativeAuthSession, generation: number): OpenCuriaClient => {
-      const config = normalizeServerUrl(authSession.serverUrl);
-      /** The session while this sign-in is current, else null. */
-      const current = () => {
-        const session = sessionRef.current;
-        return generation === generationRef.current &&
-          session?.serverUrl === authSession.serverUrl
-          ? session
-          : null;
-      };
-      const instance = createClient({
-        apiBaseUrl: config.apiBaseUrl,
-        wsBaseUrl: config.wsBaseUrl,
-        getAccessToken: () => {
-          const session = current();
-          return session ? session.accessToken : null;
-        },
-        getRefreshToken: () => {
-          const session = current();
-          return session ? session.refreshToken : null;
-        },
-        getOrganizationId: () => {
-          const session = current();
-          return session ? session.organizationId : null;
-        },
-        setTokens: async (tokens: TokenPair) => {
-          const session = current();
-          if (!session) return;
-          const updated = {
-            ...session,
-            accessToken: tokens.access_token,
-            refreshToken: tokens.refresh_token,
-          };
-          setCurrentSession(updated);
-          await saveSession(updated, generation);
-        },
-        onAuthenticationExpired: () => {
-          if (generation === generationRef.current) {
-            void expireAuthentication();
-          }
-        },
-      });
-      clientRef.current = instance;
-      setClient(instance);
-      return instance;
-    },
-    [
-      clientRef,
-      expireAuthentication,
-      generationRef,
-      saveSession,
-      sessionRef,
-      setClient,
-      setCurrentSession,
-    ],
-  );
+  readonly makeClient = (
+    authSession: NativeAuthSession,
+    generation: number,
+  ): OpenCuriaClient => {
+    const config = normalizeServerUrl(authSession.serverUrl);
+    const { generationRef, sessionRef } = this.handles;
+    /** The session while this sign-in is current, else null. */
+    const current = () => {
+      const session = sessionRef.current;
+      return generation === generationRef.current &&
+        session?.serverUrl === authSession.serverUrl
+        ? session
+        : null;
+    };
+    const instance = createClient({
+      apiBaseUrl: config.apiBaseUrl,
+      wsBaseUrl: config.wsBaseUrl,
+      getAccessToken: () => current()?.accessToken ?? null,
+      getRefreshToken: () => current()?.refreshToken ?? null,
+      getOrganizationId: () => current()?.organizationId ?? null,
+      setTokens: async (tokens: TokenPair) => {
+        const session = current();
+        if (!session) return;
+        const updated = {
+          ...session,
+          accessToken: tokens.access_token,
+          refreshToken: tokens.refresh_token,
+        };
+        this.handles.setCurrentSession(updated);
+        await this.saveSession(updated, generation);
+      },
+      onAuthenticationExpired: () => {
+        if (generation === generationRef.current)
+          void this.expireAuthentication();
+      },
+    });
+    this.handles.clientRef.current = instance;
+    this.handles.setClient(instance);
+    return instance;
+  };
 
-  const readProfile = useCallback(
-    async (instance: OpenCuriaClient, generation: number) => {
-      let profile: AuthUser;
-      try {
-        profile = await instance.auth.me();
-      } catch (firstError) {
-        if (!isUnauthorized(firstError)) throw firstError;
-        const refreshed = await instance.api.refreshAccessToken();
-        if (generation !== generationRef.current) return;
-        if (!refreshed) {
-          // A false result may mean the refresh endpoint is temporarily offline.
-          // Only the client's confirmed 401/403 callback may expire local auth.
-          throw new Error(
-            "Could not verify your saved session. Check the connection and retry.",
-          );
-        }
-        try {
-          profile = await instance.auth.me();
-        } catch (retryError) {
-          if (isUnauthorized(retryError)) {
-            // The server answered: this is no reason to work offline.
-            throw Object.assign(
-              new Error(
-                "Could not verify your saved session. Check the connection and retry.",
-              ),
-              { status: 401 },
-            );
-          }
-          throw retryError;
-        }
-      }
-      if (generation !== generationRef.current) return;
-      const orgs = Array.isArray(profile.organizations)
-        ? profile.organizations
-        : [];
-      const current = sessionRef.current;
-      if (!current) return;
-      const selected =
-        orgs.length === 0
-          ? null
-          : orgs.some((org) => org.id === current.organizationId)
-            ? current.organizationId
-            : (orgs[0]?.id ?? null);
-      const next = { ...current, organizationId: selected, userId: profile.id };
-      setCurrentSession(next);
-      freshProfilesRef.current += 1;
-      setUser(profile);
-      setOrganizations(orgs);
-      setOffline(false);
-      const scope = savedScope(next);
-      if (scope)
-        void offlineStore()
-          .account(scope)
-          .saveProfile(profile, orgs)
-          .catch(() => undefined);
-      if (next !== current) await saveSession(next, generation);
-    },
-    [
-      generationRef,
-      saveSession,
-      sessionRef,
-      setCurrentSession,
-      setOffline,
-      setOrganizations,
-      setUser,
-    ],
-  );
+  readonly readProfile = async (
+    instance: OpenCuriaClient,
+    generation: number,
+  ): Promise<void> => {
+    const profile = await this.fetchProfile(instance, generation);
+    if (!profile || generation !== this.handles.generationRef.current) return;
+    await this.applyProfile(profile, generation);
+  };
+
+  /** The profile, after one token refresh when the access token expired. */
+  private async fetchProfile(
+    instance: OpenCuriaClient,
+    generation: number,
+  ): Promise<AuthUser | null> {
+    try {
+      return await instance.auth.me();
+    } catch (firstError) {
+      if (!isUnauthorized(firstError)) throw firstError;
+    }
+    const refreshed = await instance.api.refreshAccessToken();
+    if (generation !== this.handles.generationRef.current) return null;
+    // A false result may mean the refresh endpoint is temporarily offline.
+    // Only the client's confirmed 401/403 callback may expire local auth.
+    if (!refreshed) throw new Error(UNVERIFIED_SESSION);
+    try {
+      return await instance.auth.me();
+    } catch (retryError) {
+      // The server answered: this is no reason to work offline.
+      if (isUnauthorized(retryError))
+        throw Object.assign(new Error(UNVERIFIED_SESSION), { status: 401 });
+      throw retryError;
+    }
+  }
+
+  /** Take a server profile over and save it for offline use. */
+  private async applyProfile(
+    profile: AuthUser,
+    generation: number,
+  ): Promise<void> {
+    const handles = this.handles;
+    const orgs = Array.isArray(profile.organizations)
+      ? profile.organizations
+      : [];
+    const current = handles.sessionRef.current;
+    if (!current) return;
+    const next = {
+      ...current,
+      organizationId: selectedOrganization(orgs, current.organizationId),
+      userId: profile.id,
+    };
+    handles.setCurrentSession(next);
+    this.freshProfiles += 1;
+    handles.setUser(profile);
+    handles.setOrganizations(orgs);
+    handles.setOffline(false);
+    const scope = savedScope(next);
+    if (scope)
+      void offlineStore()
+        .account(scope)
+        .saveProfile(profile, orgs)
+        .catch(() => undefined);
+    await this.saveSession(next, generation);
+  }
 
   /**
    * Show what this device saved for the session's account while the server
    * cannot be reached. False when nothing is saved (or the server answered
    * meanwhile); the caller then reports the failure.
    */
-  const openOffline = useCallback(
-    async (authSession: NativeAuthSession, generation: number) => {
-      const scope = savedScope(sessionRef.current ?? authSession);
-      if (!scope) return false;
-      const fresh = freshProfilesRef.current;
-      const saved = await offlineStore()
-        .account(scope)
-        .loadProfile()
-        .catch(() => null);
-      if (
-        !saved ||
-        generation !== generationRef.current ||
-        freshProfilesRef.current !== fresh
-      )
-        return false;
-      setUser(saved.user);
-      setOrganizations(saved.organizations);
-      setError(null);
-      setOffline(true);
-      return true;
-    },
-    [
-      generationRef,
-      sessionRef,
-      setError,
-      setOffline,
-      setOrganizations,
-      setUser,
-    ],
-  );
-
-  return {
-    saveSession,
-    resetSignedOut,
-    expireAuthentication,
-    makeClient,
-    readProfile,
-    openOffline,
+  readonly openOffline = async (
+    authSession: NativeAuthSession,
+    generation: number,
+  ): Promise<boolean> => {
+    const handles = this.handles;
+    const scope = savedScope(handles.sessionRef.current ?? authSession);
+    if (!scope) return false;
+    const fresh = this.freshProfiles;
+    const saved = await offlineStore()
+      .account(scope)
+      .loadProfile()
+      .catch(() => null);
+    if (
+      !saved ||
+      generation !== handles.generationRef.current ||
+      this.freshProfiles !== fresh
+    )
+      return false;
+    handles.setUser(saved.user);
+    handles.setOrganizations(saved.organizations);
+    handles.setError(null);
+    handles.setOffline(true);
+    return true;
   };
+}
+
+/** The session's authentication, one instance for the provider's life. */
+export function useSessionAuth(
+  handles: SessionHandles,
+  disposeScope: (updateClientState?: boolean) => void,
+): SessionAuth {
+  const [auth] = useState(() => new SessionAuth(handles, disposeScope));
+  return auth;
 }

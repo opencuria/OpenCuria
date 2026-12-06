@@ -169,8 +169,7 @@ export function retainChatDraftStore(
   store: ChatDraftStore,
 ): () => void {
   const entry = account ? shared.get(account) : undefined;
-  if (!account || !entry || entry.store !== store)
-    return () => void store.flush();
+  if (!account || entry?.store !== store) return () => void store.flush();
   entry.users += 1;
   let released = false;
   return () => {

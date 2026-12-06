@@ -5,16 +5,19 @@ import {
   useMemo,
   useRef,
   useState,
+  type RefObject,
 } from "react";
 import { AppState } from "react-native";
 import {
   chatInputCacheKey,
   createChatInputCache,
+  type ChatInputCache,
   type ChatInputScope,
 } from "@opencuria/chat-core/chatInputCache";
 import {
   chatDraftStore,
   retainChatDraftStore,
+  type ChatDraftStore,
   type DraftAccount,
 } from "./chatDrafts";
 
@@ -24,6 +27,60 @@ export type DraftFollowRule = (
   from: ChatInputScope,
   to: ChatInputScope,
 ) => boolean;
+
+/** The chat whose draft is on screen and the text shown. */
+interface ShownDraft {
+  key: string | null;
+  scope: ChatInputScope | null;
+  text: string;
+}
+
+/**
+ * Keeps the draft on screen in step with the device's saved drafts: they
+ * load after the first render, other roots edit them, and leaving the
+ * foreground saves pending edits.
+ */
+function useDraftStoreSync({
+  account,
+  store,
+  shown,
+  latest,
+  show,
+}: {
+  account: DraftAccount | null;
+  store: ChatDraftStore;
+  shown: RefObject<ShownDraft>;
+  latest: RefObject<{ cache: ChatInputCache }>;
+  show: (text: string) => void;
+}): void {
+  useEffect(() => {
+    let alive = true;
+    const release = retainChatDraftStore(account, store);
+    // Drafts saved on the device arrive after the first render; typing wins.
+    void store.ready.then(() => {
+      const { scope: current, text } = shown.current;
+      const saved =
+        alive && current && !text && latest.current.cache.load(current);
+      if (saved) show(saved);
+    });
+    const background = AppState.addEventListener("change", (state) => {
+      if (state !== "active") void store.flush();
+    });
+    // Another root (the app companion or OpenCuria) edited the draft on screen.
+    const unsubscribe = store.subscribe((changed) => {
+      const { key: current, scope: shownScope, text } = shown.current;
+      if (!alive || !shownScope || changed !== current) return;
+      const next = latest.current.cache.load(shownScope);
+      if (next !== text) show(next);
+    });
+    return () => {
+      alive = false;
+      background.remove();
+      unsubscribe();
+      release();
+    };
+  }, [account, store, show, shown, latest]);
+}
 
 /**
  * The composer draft of the chat on screen (`scope`), as in the webapp: each
@@ -62,11 +119,11 @@ export function useChatDraft(
     scope ? cache.load(scope) : "",
   );
   // The chat whose draft is on screen; it changes with the layout effect.
-  const shown = useRef({ key, scope, text: draft });
-  const cacheRef = useRef(cache);
-  cacheRef.current = cache;
-  const storeRef = useRef(store);
-  storeRef.current = store;
+  const shown = useRef<ShownDraft>({ key, scope, text: draft });
+  const latest = useRef({ cache, store, scope });
+  useLayoutEffect(() => {
+    latest.current = { cache, store, scope };
+  });
   const followRule = useRef<DraftFollowRule | null>(null);
 
   const show = useCallback((text: string) => {
@@ -74,46 +131,22 @@ export function useChatDraft(
     setShownDraft(text);
   }, []);
 
+  // `key` identifies the chat; its scope object is new on every render.
   useLayoutEffect(() => {
     const previous = shown.current;
     if (previous.key === key) return;
+    const next = latest.current.scope;
     const rule = followRule.current;
     followRule.current = null;
-    shown.current = { key, scope, text: previous.text };
-    if (previous.scope && scope && rule?.(previous.scope, scope)) {
-      cache.move(previous.scope, scope, previous.text);
+    shown.current = { key, scope: next, text: previous.text };
+    if (previous.scope && next && rule?.(previous.scope, next)) {
+      cache.move(previous.scope, next, previous.text);
       return;
     }
-    show(scope ? cache.load(scope) : "");
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` identifies `scope`
+    show(next ? cache.load(next) : "");
   }, [key, cache, show]);
 
-  useEffect(() => {
-    let alive = true;
-    const release = retainChatDraftStore(account, store);
-    // Drafts saved on the device arrive after the first render; typing wins.
-    void store.ready.then(() => {
-      const { scope: current, text } = shown.current;
-      const saved = alive && current && !text && cacheRef.current.load(current);
-      if (saved) show(saved);
-    });
-    const background = AppState.addEventListener("change", (state) => {
-      if (state !== "active") void store.flush();
-    });
-    // Another root (the app companion or OpenCuria) edited the draft on screen.
-    const unsubscribe = store.subscribe((changed) => {
-      const { key: current, scope: shownScope, text } = shown.current;
-      if (!alive || !shownScope || changed !== current) return;
-      const next = cacheRef.current.load(shownScope);
-      if (next !== text) show(next);
-    });
-    return () => {
-      alive = false;
-      background.remove();
-      unsubscribe();
-      release();
-    };
-  }, [account, store, show]);
+  useDraftStoreSync({ account, store, shown, latest, show });
 
   const setDraft = useCallback(
     (update: DraftUpdate) => {
@@ -121,21 +154,25 @@ export function useChatDraft(
       const next = typeof update === "function" ? update(text) : update;
       if (next === text) return;
       show(next);
-      if (current) cacheRef.current.save(current, next);
+      if (current) latest.current.cache.save(current, next);
     },
     [show],
   );
 
-  const flush = useCallback(() => storeRef.current.flush(), []);
+  const flush = useCallback(() => latest.current.store.flush(), []);
 
   const editDraft = useCallback(
     async (target: ChatInputScope, update: (current: string) => string) => {
-      const current = storeRef.current;
+      const current = latest.current.store;
       // Before the saved drafts are loaded, an edit would hide them.
       await current.ready;
-      if (current !== storeRef.current) return;
+      if (current !== latest.current.store) return;
       if (shown.current.key === chatInputCacheKey(target)) setDraft(update);
-      else cacheRef.current.save(target, update(cacheRef.current.load(target)));
+      else
+        latest.current.cache.save(
+          target,
+          update(latest.current.cache.load(target)),
+        );
       await current.flush();
     },
     [setDraft],

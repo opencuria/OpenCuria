@@ -9,7 +9,7 @@ export function appScope(
   organizationId: string | null | undefined,
   userId: string | number | null | undefined,
 ): string {
-  return `${serverUrl}|${organizationId ?? ""}|${userId ?? ""}`;
+  return `${serverUrl}|${organizationId ?? ""}|${String(userId ?? "")}`;
 }
 
 /** The server of an {@link appScope}, as people know it: "curia.example". */

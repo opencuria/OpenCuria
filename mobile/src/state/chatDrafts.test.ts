@@ -14,9 +14,10 @@ const NOW = Date.parse("2026-11-18T12:00:00Z");
 function account(saved: SavedDraft[] = []) {
   let drafts = saved;
   return {
-    loadDrafts: vi.fn(async () => drafts),
-    saveDrafts: vi.fn(async (next: SavedDraft[]) => {
+    loadDrafts: vi.fn(() => Promise.resolve(drafts)),
+    saveDrafts: vi.fn((next: SavedDraft[]) => {
       drafts = next;
+      return Promise.resolve();
     }),
     get saved() {
       return drafts;
@@ -85,7 +86,7 @@ describe("ChatDraftStore", () => {
     await vi.runAllTimersAsync();
 
     expect(store.getItem("k0")).toBe("text");
-    expect(store.getItem(`k${MAX_SAVED_DRAFTS}`)).toBeNull();
+    expect(store.getItem(`k${String(MAX_SAVED_DRAFTS)}`)).toBeNull();
     expect(store.getItem("old")).toBeNull();
     expect(device.saved).toHaveLength(MAX_SAVED_DRAFTS);
   });

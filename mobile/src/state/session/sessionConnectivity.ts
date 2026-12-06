@@ -9,22 +9,7 @@ const RECONNECT_DELAYS_MS = [5_000, 10_000, 20_000, 30_000, 60_000];
 /** A dropped live connection gets this long to come back before a check. */
 const DISCONNECT_GRACE_MS = 5_000;
 
-/**
- * Foreground and connectivity handling of the session: realtime follows the
- * app state, offline sessions keep trying to reconnect, and an online
- * session that loses the server switches to what this device saved.
- */
-export function useConnectivity({
-  client,
-  offline,
-  setOffline,
-  offlineRef,
-  userRef,
-  clientRef,
-  generationRef,
-  reconnectRef,
-  foregroundRefreshersRef,
-}: {
+interface ConnectivityInputs {
   client: OpenCuriaClient | null;
   offline: boolean;
   setOffline: (value: boolean) => void;
@@ -33,38 +18,65 @@ export function useConnectivity({
   clientRef: RefObject<OpenCuriaClient | null>;
   generationRef: RefObject<number>;
   /** Checks whether the server answers again and goes back online. */
-  reconnectRef: RefObject<() => Promise<void>>;
+  reconnect: () => Promise<void>;
   foregroundRefreshersRef: RefObject<Set<() => void | Promise<void>>>;
-}): void {
+}
+
+/**
+ * Foreground and connectivity handling of the session: realtime follows the
+ * app state, offline sessions keep trying to reconnect, and an online
+ * session that loses the server switches to what this device saved.
+ */
+export function useConnectivity(inputs: ConnectivityInputs): void {
+  useForegroundRealtime(inputs);
+  useOfflineReconnect(inputs);
+  useOnlineWatch(inputs);
+}
+
+/** Realtime is live only in the foreground, which also refreshes or reconnects. */
+function useForegroundRealtime({
+  clientRef,
+  offlineRef,
+  reconnect,
+  foregroundRefreshersRef,
+}: ConnectivityInputs): void {
   useEffect(() => {
     const handleAppState = (next: AppStateStatus) => {
       const activeClient = clientRef.current;
       if (!activeClient) return;
-      if (next === "active") {
-        activeClient.realtime.setActive(true);
-        if (offlineRef.current) {
-          void reconnectRef.current();
-          return;
-        }
-        for (const refresh of [...foregroundRefreshersRef.current]) {
-          try {
-            void Promise.resolve(refresh()).catch(() => undefined);
-          } catch {
-            /* Retry on next foreground. */
-          }
-        }
-      } else if (next === "background" || next === "inactive") {
+      if (next === "background" || next === "inactive")
         activeClient.realtime.setActive(false);
+      if (next !== "active") return;
+      activeClient.realtime.setActive(true);
+      if (offlineRef.current) {
+        void reconnect();
+        return;
+      }
+      for (const refresh of [...foregroundRefreshersRef.current]) {
+        try {
+          void Promise.resolve(refresh()).catch(() => undefined);
+        } catch {
+          /* Retry on next foreground. */
+        }
       }
     };
     const subscription = AppState.addEventListener("change", handleAppState);
     return () => {
       subscription.remove();
     };
-  }, []);
+  }, [clientRef, foregroundRefreshersRef, offlineRef, reconnect]);
+}
 
-  // Offline: reconnect after a while, as soon as the network returns or the
-  // live connection gets through.
+/**
+ * Offline: reconnect after a while, as soon as the network returns or the
+ * live connection gets through.
+ */
+function useOfflineReconnect({
+  client,
+  offline,
+  offlineRef,
+  reconnect,
+}: ConnectivityInputs): void {
   useEffect(() => {
     if (!offline || !client) return;
     let active = true;
@@ -76,7 +88,7 @@ export function useConnectivity({
         RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)];
       timer = setTimeout(() => {
         attempt += 1;
-        void reconnectRef.current().finally(() => {
+        void reconnect().finally(() => {
           if (active && offlineRef.current) schedule();
         });
       }, delay);
@@ -84,7 +96,7 @@ export function useConnectivity({
     schedule();
     const now = () => {
       attempt = 0;
-      void reconnectRef.current();
+      void reconnect();
       schedule();
     };
     const stopNetwork = watchNetwork((connected) => {
@@ -97,10 +109,21 @@ export function useConnectivity({
       stopNetwork();
       stopConnect();
     };
-  }, [offline, client]);
+  }, [offline, client, offlineRef, reconnect]);
+}
 
-  // Online: losing the network, or a live connection that stays down while
-  // the server no longer answers, switches to what this device saved.
+/**
+ * Online: losing the network, or a live connection that stays down while
+ * the server no longer answers, switches to what this device saved.
+ */
+function useOnlineWatch({
+  client,
+  offline,
+  setOffline,
+  offlineRef,
+  userRef,
+  generationRef,
+}: ConnectivityInputs): void {
   useEffect(() => {
     if (offline || !client) return;
     const generation = generationRef.current;
@@ -113,17 +136,15 @@ export function useConnectivity({
         setOffline(true);
     };
     let timer: ReturnType<typeof setTimeout> | undefined;
+    /** Read on each call: the connection changes while the check waits. */
+    const connected = () => client.realtime.isConnected;
     const check = async () => {
-      if (
-        AppState.currentState !== "active" ||
-        client.realtime.isConnected ||
-        !userRef.current
-      )
+      if (AppState.currentState !== "active" || connected() || !userRef.current)
         return;
       try {
         await client.auth.me();
       } catch (cause) {
-        if (isUnreachable(cause) && !client.realtime.isConnected) goOffline();
+        if (isUnreachable(cause) && !connected()) goOffline();
       }
     };
     const stopNetwork = watchNetwork((connected) => {
@@ -141,9 +162,7 @@ export function useConnectivity({
     return () => {
       if (timer) clearTimeout(timer);
       stopNetwork();
-      detach.forEach((off) => {
-        off();
-      });
+      for (const off of detach) off();
     };
-  }, [offline, client, setOffline]);
+  }, [offline, client, setOffline, generationRef, offlineRef, userRef]);
 }

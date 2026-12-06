@@ -16,7 +16,7 @@ function account(saved: SavedDraft[] = []) {
       await loaded;
       return saved;
     }),
-    saveDrafts: jest.fn((_drafts: SavedDraft[]) => Promise.resolve()),
+    saveDrafts: jest.fn<Promise<void>, [SavedDraft[]]>(() => Promise.resolve()),
   };
 }
 
@@ -34,7 +34,7 @@ function renderDraft(
   );
 }
 
-it("shows each chat's own draft again", async () => {
+it("shows each chat's own draft again", () => {
   const device = account();
   device.release();
   const view = renderDraft(device, newChat);
@@ -56,7 +56,7 @@ it("shows each chat's own draft again", async () => {
   expect(view.result.current.draft).toBe("reply");
 });
 
-it("moves the draft along with the next chat a rule allows", async () => {
+it("moves the draft along with the next chat a rule allows", () => {
   const device = account();
   device.release();
   const view = renderDraft(device, newChat);
@@ -77,7 +77,7 @@ it("moves the draft along with the next chat a rule allows", async () => {
   view.rerender({ current: claude });
   expect(view.result.current.draft).toBe("carried");
 
-  let withdraw = () => undefined as void;
+  let withdraw = (): void => undefined;
   act(() => {
     withdraw = view.result.current.followNext(() => true);
   });
