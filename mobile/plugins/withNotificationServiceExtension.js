@@ -114,100 +114,104 @@ function addSourceToTarget(project, targetName, fileName) {
     .files.push({ value: buildFile, comment: `${fileName} in Sources` });
 }
 
+/** Build settings of the extension, following the app's versions and team. */
+function extensionBuildSettings(config) {
+  const ios = config.ios ?? {};
+  return {
+    INFOPLIST_FILE: `${TARGET}/Info.plist`,
+    CODE_SIGN_ENTITLEMENTS: `${TARGET}/${TARGET}.entitlements`,
+    CODE_SIGN_STYLE: "Automatic",
+    IPHONEOS_DEPLOYMENT_TARGET: ios.deploymentTarget ?? "16.4",
+    TARGETED_DEVICE_FAMILY: '"1,2"',
+    SWIFT_VERSION: "5.0",
+    MARKETING_VERSION: `"${ios.version ?? config.version ?? "1.0"}"`,
+    CURRENT_PROJECT_VERSION: `"${ios.buildNumber ?? "1"}"`,
+    APPLICATION_EXTENSION_API_ONLY: "YES",
+    ...(ios.appleTeamId ? { DEVELOPMENT_TEAM: ios.appleTeamId } : {}),
+  };
+}
+
+/** The extension target with its group, build phases and settings. */
+function addExtensionTarget(project, bundleIdentifier, buildSettings) {
+  const objects = project.hash.project.objects;
+  objects.PBXTargetDependency = objects.PBXTargetDependency ?? {};
+  objects.PBXContainerItemProxy = objects.PBXContainerItemProxy ?? {};
+  // Info.plist stays out of the group: the widget's has the same path.
+  const group = project.addPbxGroup(
+    [...Object.keys(SOURCES), `${TARGET}.entitlements`],
+    TARGET,
+    TARGET,
+  );
+  const mainGroup = project.getFirstProject().firstProject.mainGroup;
+  project.addToPbxGroup(group.uuid, mainGroup);
+  const target = project.addTarget(
+    TARGET,
+    "app_extension",
+    TARGET,
+    bundleIdentifier,
+  );
+  const phases = [
+    [Object.keys(SOURCES), "PBXSourcesBuildPhase", "Sources"],
+    [[], "PBXResourcesBuildPhase", "Resources"],
+    [[], "PBXFrameworksBuildPhase", "Frameworks"],
+  ];
+  for (const [files, type, name] of phases)
+    project.addBuildPhase(files, type, name, target.uuid);
+  const configurations = project.pbxXCBuildConfigurationSection();
+  const list =
+    project.pbxXCConfigurationList()[
+      target.pbxNativeTarget.buildConfigurationList
+    ];
+  for (const { value } of list.buildConfigurations)
+    Object.assign(configurations[value].buildSettings, buildSettings);
+}
+
 /** Adds the extension target (embedded in the app) and wires the shared file. */
 const withExtensionTarget = (config) =>
   withXcodeProject(config, (config) => {
     const project = config.modResults;
-    const bundleIdentifier = `${config.ios.bundleIdentifier}.NotificationService`;
-    if (!project.pbxTargetByName(TARGET)) {
-      const objects = project.hash.project.objects;
-      objects.PBXTargetDependency = objects.PBXTargetDependency ?? {};
-      objects.PBXContainerItemProxy = objects.PBXContainerItemProxy ?? {};
-      // Info.plist stays out of the group: the widget's has the same path.
-      const group = project.addPbxGroup(
-        [...Object.keys(SOURCES), `${TARGET}.entitlements`],
-        TARGET,
-        TARGET,
+    if (!project.pbxTargetByName(TARGET))
+      addExtensionTarget(
+        project,
+        `${config.ios.bundleIdentifier}.NotificationService`,
+        extensionBuildSettings(config),
       );
-      const mainGroup = project.getFirstProject().firstProject.mainGroup;
-      project.addToPbxGroup(group.uuid, mainGroup);
-      const target = project.addTarget(
-        TARGET,
-        "app_extension",
-        TARGET,
-        bundleIdentifier,
-      );
-      project.addBuildPhase(
-        Object.keys(SOURCES),
-        "PBXSourcesBuildPhase",
-        "Sources",
-        target.uuid,
-      );
-      project.addBuildPhase(
-        [],
-        "PBXResourcesBuildPhase",
-        "Resources",
-        target.uuid,
-      );
-      project.addBuildPhase(
-        [],
-        "PBXFrameworksBuildPhase",
-        "Frameworks",
-        target.uuid,
-      );
-      const configurations = project.pbxXCBuildConfigurationSection();
-      const list =
-        project.pbxXCConfigurationList()[
-          target.pbxNativeTarget.buildConfigurationList
-        ];
-      for (const { value } of list.buildConfigurations) {
-        Object.assign(configurations[value].buildSettings, {
-          INFOPLIST_FILE: `${TARGET}/Info.plist`,
-          CODE_SIGN_ENTITLEMENTS: `${TARGET}/${TARGET}.entitlements`,
-          CODE_SIGN_STYLE: "Automatic",
-          IPHONEOS_DEPLOYMENT_TARGET: config.ios?.deploymentTarget ?? "16.4",
-          TARGETED_DEVICE_FAMILY: '"1,2"',
-          SWIFT_VERSION: "5.0",
-          MARKETING_VERSION: `"${config.ios?.version ?? config.version ?? "1.0"}"`,
-          CURRENT_PROJECT_VERSION: `"${config.ios?.buildNumber ?? "1"}"`,
-          APPLICATION_EXTENSION_API_ONLY: "YES",
-          ...(config.ios?.appleTeamId
-            ? { DEVELOPMENT_TEAM: config.ios.appleTeamId }
-            : {}),
-        });
-      }
-    }
     addSourceToTarget(project, WIDGET_TARGET, SHARED);
     return config;
   });
 
+/** `value[key]` when it is an object, else a new empty one. */
+function section(value, key) {
+  const child = value?.[key];
+  return child && typeof child === "object" ? child : {};
+}
+
 /** EAS signs every extension; this one shares the app group's keychain. */
 function withEasExtension(config, { groupIdentifier }) {
-  const bundleIdentifier = `${config.ios.bundleIdentifier}.NotificationService`;
-  const extensions = (
-    config.extra?.eas?.build?.experimental?.ios?.appExtensions ?? []
-  ).filter((extension) => extension.targetName !== TARGET);
+  const extra = section(config, "extra");
+  const eas = section(extra, "eas");
+  const build = section(eas, "build");
+  const experimental = section(build, "experimental");
+  const ios = section(experimental, "ios");
+  const extensions = (ios.appExtensions ?? []).filter(
+    (extension) => extension.targetName !== TARGET,
+  );
+  const extension = {
+    targetName: TARGET,
+    bundleIdentifier: `${config.ios.bundleIdentifier}.NotificationService`,
+    entitlements: {
+      "com.apple.security.application-groups": [groupIdentifier],
+    },
+  };
   config.extra = {
-    ...config.extra,
+    ...extra,
     eas: {
-      ...config.extra?.eas,
+      ...eas,
       build: {
-        ...config.extra?.eas?.build,
+        ...build,
         experimental: {
-          ...config.extra?.eas?.build?.experimental,
-          ios: {
-            ...config.extra?.eas?.build?.experimental?.ios,
-            appExtensions: [
-              ...extensions,
-              {
-                targetName: TARGET,
-                bundleIdentifier,
-                entitlements: {
-                  "com.apple.security.application-groups": [groupIdentifier],
-                },
-              },
-            ],
-          },
+          ...experimental,
+          ios: { ...ios, appExtensions: [...extensions, extension] },
         },
       },
     },
