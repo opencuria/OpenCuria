@@ -101,7 +101,6 @@ describe('usePolling', () => {
 
   it('continues polling after a rejected fetch', async () => {
     const fetchFn = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined)
-    vi.spyOn(console, 'error').mockImplementation(() => {})
     const { controls, wrapper } = createPoller(fetchFn)
     controls.start()
     await flushPromises()

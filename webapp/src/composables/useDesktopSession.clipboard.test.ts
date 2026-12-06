@@ -31,7 +31,7 @@ vi.mock('@/services/workspaces.api', () => ({
 vi.mock('@/stores/notifications', () => ({
   useNotificationStore: () => notificationMocks,
 }))
-vi.mock('@/services/socket', () => ({ onEvent: vi.fn(() => () => {}) }))
+vi.mock('@/services/socket', () => ({ onEvent: vi.fn(() => () => undefined) }))
 let count = 0
 beforeEach(() => {
   setupDesktopSessionTest()

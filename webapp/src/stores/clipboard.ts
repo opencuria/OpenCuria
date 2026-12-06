@@ -132,13 +132,13 @@ export async function copyToClipboard(
         return value
       })
       // Handle a producer rejection even if ClipboardItem construction throws.
-      void text.catch(() => {})
+      void text.catch(() => undefined)
       if (typeof clipboard?.write === 'function' && typeof Item !== 'undefined') {
         const blob = text.then((value) => {
           if (options.signal?.aborted) throw new Error('Copy cancelled')
           return new context.Blob([value], { type: 'text/plain' })
         })
-        void blob.catch(() => {})
+        void blob.catch(() => undefined)
         try {
           await clipboard.write([new Item({ 'text/plain': blob })])
           ok = true

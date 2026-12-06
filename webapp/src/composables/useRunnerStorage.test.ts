@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
-import { defineComponent, ref } from 'vue'
+import { flushPromises } from '@vue/test-utils'
+import { ref } from 'vue'
+import { mountComposable } from './composableHost.fixtures'
 import { useRunnerStorage } from './useRunnerStorage'
 import type { RunnerStorage } from '@opencuria/client/types/runners'
 import { buildStorageRuntime } from '@opencuria/client/types/runners.fixtures'
@@ -44,15 +45,7 @@ describe('runner storage evidence', () => {
         : Promise.resolve(snapshot('b')),
     )
     const id = ref('a')
-    let storage!: ReturnType<typeof useRunnerStorage>
-    const wrapper = mount(
-      defineComponent({
-        setup() {
-          storage = useRunnerStorage(id)
-          return () => null
-        },
-      }),
-    )
+    const { result: storage, wrapper } = mountComposable(() => useRunnerStorage(id))
     id.value = 'b'
     await flushPromises()
     expect(storage.data.value?.runner_id).toBe('b')
@@ -66,15 +59,7 @@ describe('runner storage evidence', () => {
   it('refresh remains queued until new complete fresh evidence and retains data on errors', async () => {
     api.getRunnerStorage.mockResolvedValue(snapshot('a', false))
     api.refreshRunnerStorage.mockResolvedValue({ requested_at: '2026-10-03T12:00:00Z' })
-    let storage!: ReturnType<typeof useRunnerStorage>
-    const wrapper = mount(
-      defineComponent({
-        setup() {
-          storage = useRunnerStorage(ref('a'))
-          return () => null
-        },
-      }),
-    )
+    const { result: storage, wrapper } = mountComposable(() => useRunnerStorage(ref('a')))
     await flushPromises()
     await storage.refresh()
     expect(storage.refreshPending.value).toBe(true)

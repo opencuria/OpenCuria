@@ -213,7 +213,7 @@ describe('harness store scheduled messages: sendScheduledMessageNow', () => {
       messages: [],
       scheduled_messages: [makeScheduled('b')],
     })
-    let resolveSend: (session: HarnessSession) => void = () => {}
+    let resolveSend: (session: HarnessSession) => void = () => undefined
     sendNowMock.mockReturnValueOnce(new Promise((resolve) => (resolveSend = resolve)))
 
     const sending = store.sendScheduledMessageNow('session-1', 'a')

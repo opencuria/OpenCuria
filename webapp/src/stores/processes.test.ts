@@ -224,7 +224,7 @@ it('blocks process mutations and live polling during optimistic capture', async 
   const { useWorkspaceStore } = await import('./workspaces')
   const workspaces = useWorkspaceStore()
   const processes = useProcessesStore()
-  void workspaces.captureImage('workspace-1', () => new Promise(() => {}))
+  void workspaces.captureImage('workspace-1', () => new Promise(() => undefined))
   expect(await processes.stopProcess('workspace-1', 'p')).toBe(false)
   expect(await processes.restartProcess('workspace-1', 'p')).toBe(false)
   expect(await processes.deleteProcess('workspace-1', 'p')).toBe(false)

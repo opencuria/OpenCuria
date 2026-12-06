@@ -281,7 +281,7 @@ describe('harness store steering: ensureUserTurnLoaded', () => {
     await store.ensureUserTurnLoaded('session-unknown', 'user-9')
     expect(partsMock).not.toHaveBeenCalled()
 
-    let resolveSend: (session: HarnessSession) => void = () => {}
+    let resolveSend: (session: HarnessSession) => void = () => undefined
     sendMock.mockReturnValueOnce(new Promise((resolve) => (resolveSend = resolve)))
     const sending = store.sendMessage('session-1', 'hello')
     await store.ensureUserTurnLoaded('session-1', 'user-3')

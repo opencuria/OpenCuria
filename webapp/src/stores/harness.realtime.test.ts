@@ -301,7 +301,7 @@ describe('idle snapshot reconciliation', () => {
   it('requests a post-idle snapshot after an older busy fetch finishes', async () => {
     const store = useHarnessStore()
     store.sessions = [makeSession({ status: 'busy' })]
-    let finishBusy: (value: Awaited<ReturnType<typeof listHarnessParts>>) => void = () => {}
+    let finishBusy: (value: Awaited<ReturnType<typeof listHarnessParts>>) => void = () => undefined
     partsMock.mockImplementationOnce(
       () =>
         new Promise((resolve) => {

@@ -257,7 +257,7 @@ it('blocks message editing and forks while a workspace is capturing', async () =
   const workspaces = useWorkspaceStore()
   const harness = useHarnessStore()
   harness.sessions = [{ id: 's', workspace_id: 'w' }] as HarnessSession[]
-  void workspaces.captureImage('w', () => new Promise(() => {}))
+  void workspaces.captureImage('w', () => new Promise(() => undefined))
   await harness.editMessage('s', 'm', 'blocked')
   expect(await harness.forkSession('s', 'm')).toBeNull()
   expect(editMock).not.toHaveBeenCalled()

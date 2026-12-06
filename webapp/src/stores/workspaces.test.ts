@@ -266,7 +266,7 @@ describe('automatic capture fence', () => {
         }),
     )
     const detail = store.fetchWorkspaceDetail('workspace-1')
-    await store.captureImage('workspace-1', async () => {})
+    await store.captureImage('workspace-1', () => Promise.resolve())
     resolveDetail(makeWorkspace() as never)
     await detail
     expect(store.isWorkspaceTransitioning('workspace-1')).toBe(true)
@@ -333,7 +333,7 @@ it('reconciles missed completion via a fresh fetch after acceptance, without joi
     )
     .mockResolvedValueOnce(makeWorkspace())
   const old = store.fetchWorkspaceDetail('workspace-1')
-  await store.captureImage('workspace-1', async () => {})
+  await store.captureImage('workspace-1', () => Promise.resolve())
   expect(workspacesApi.getWorkspace).toHaveBeenCalledTimes(2)
   expect(store.isWorkspaceTransitioning('workspace-1')).toBe(false)
   resolve()
@@ -371,13 +371,13 @@ it('releases Capturing on unknown completion but preserves intervention until ex
   vi.mocked(workspacesApi.getWorkspace).mockResolvedValue(
     makeWorkspace({ active_operation: 'capturing_image' }),
   )
-  await store.captureImage('workspace-1', async () => {})
+  await store.captureImage('workspace-1', () => Promise.resolve())
   store.updateWorkspaceOperation('workspace-1', null, true, 'Capture outcome unknown')
   expect(store.getWorkspaceTransitionLabel('workspace-1')).toBe('Checking state')
   expect(store.pendingCaptures['workspace-1']).toBeUndefined()
   expect(store.canUseWorkspace('workspace-1')).toBe(false)
   expect(store.isWorkspaceTransitioning('workspace-1')).toBe(true)
-  expect(await store.captureImage('workspace-1', async () => {})).toBe(false)
+  expect(await store.captureImage('workspace-1', () => Promise.resolve())).toBe(false)
   expect(await store.updateWorkspace('workspace-1', { name: 'unsafe' })).toBe(false)
   store.handleWorkspaceError('workspace-1', 'Capture failed')
   store.updateWorkspaceOperation('workspace-1', null)
@@ -424,7 +424,7 @@ it('keeps an observed capture reserved after a child error until authoritative c
   expect(store.isWorkspaceTransitioning('workspace-1')).toBe(true)
   expect(store.canUseWorkspace('workspace-1')).toBe(false)
   expect(await store.updateWorkspace('workspace-1', { name: 'unsafe' })).toBe(false)
-  expect(await store.captureImage('workspace-1', async () => {})).toBe(false)
+  expect(await store.captureImage('workspace-1', () => Promise.resolve())).toBe(false)
   store.updateWorkspaceOperation('workspace-1', null, false, '')
   expect(store.isWorkspaceTransitioning('workspace-1')).toBe(false)
   expect(store.canUseWorkspace('workspace-1')).toBe(true)
