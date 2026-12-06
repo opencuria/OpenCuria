@@ -11,12 +11,12 @@ import {
 import { present } from '@/components/queries.fixtures'
 
 const transport = vi.hoisted(() => ({
-  upload: vi.fn(
+  upload: vi.fn<
     (
-      _workspaceId: string,
-      _input: { directory: string; filename: string; body: Blob; signal?: AbortSignal },
-    ) => Promise.resolve({ path: '', size: 0 }),
-  ),
+      workspaceId: string,
+      input: { directory: string; filename: string; body: Blob; signal?: AbortSignal },
+    ) => Promise<{ path: string; size: number }>
+  >(() => Promise.resolve({ path: '', size: 0 })),
 }))
 vi.mock('@/services/workspaceFiles', () => ({
   workspaceFiles: () => ({ upload: transport.upload }),
@@ -363,7 +363,7 @@ describe('voice pointing', () => {
 
   it('keeps frame uploads running on stop and aborts them on cancel', async () => {
     const { iframe, send } = viewer()
-    transport.upload.mockImplementationOnce(() => new Promise(() => {}))
+    transport.upload.mockImplementationOnce(() => new Promise(() => undefined))
     unregister = registerPointingDesktop('workspace-a', () => iframe)
     recording = startPointing('workspace-a', recordingId, performance.now())
     await vi.advanceTimersByTimeAsync(0)

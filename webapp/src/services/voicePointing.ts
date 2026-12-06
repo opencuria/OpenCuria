@@ -53,18 +53,13 @@ export function registerPointingDesktop(
   }
 }
 
-/** Map the rendered image rectangle (including transforms) to natural pixels. */
-function imagePoint(
-  rect: Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>,
-  width: number,
-  height: number,
-  clientX: number,
-  clientY: number,
-): { x: number; y: number } | null {
+/** Map a client point on the rendered image (including transforms) to natural pixels. */
+function imagePoint(image: HTMLImageElement, point: { x: number; y: number }) {
+  const rect = image.getBoundingClientRect()
   return imagePixel(
-    { x: clientX, y: clientY },
+    point,
     { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
-    { width, height },
+    { width: image.naturalWidth, height: image.naturalHeight },
   )
 }
 
@@ -82,6 +77,42 @@ interface UnchangedDesktopFrame {
   capturedAt: number
 }
 
+type CapturedFrame = DesktopFrame | UnchangedDesktopFrame
+
+/** The data of a trusted message from `iframe` when it is an object. */
+function trustedData(event: MessageEvent, iframe: HTMLIFrameElement | null): object | null {
+  if (!isTrustedDesktopMessage(event, iframe, window.location.href)) return null
+  const data: unknown = event.data
+  return typeof data === 'object' && data !== null ? data : null
+}
+
+function validFrameId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 80
+}
+
+function validJpeg(value: unknown): value is Blob {
+  return (
+    value instanceof Blob &&
+    value.type === 'image/jpeg' &&
+    value.size > 0 &&
+    value.size <= VISUAL_MAX_FRAME_BYTES
+  )
+}
+
+/** The frame a viewer answered with, or null when the answer is invalid. */
+function capturedFrame(data: object, previousFrameId: string | undefined): CapturedFrame | null {
+  const capturedAt = field(data, 'captured_at')
+  if (typeof capturedAt !== 'number' || !Number.isFinite(capturedAt)) return null
+  if (field(data, 'unchanged') === true)
+    return previousFrameId ? { unchanged: true, capturedAt } : null
+  const [frameId, blob, width, height] = ['frameId', 'blob', 'width', 'height'].map((key) =>
+    field(data, key),
+  )
+  if (!validFrameId(frameId) || !validJpeg(blob)) return null
+  if (!validDimension(width) || !validDimension(height)) return null
+  return { frameId, blob, width, height, capturedAt }
+}
+
 /**
  * Request changed pixels as JPEG, accepting only this viewer, origin and request.
  * @internal Exported for its tests.
@@ -90,61 +121,39 @@ export function captureDesktopFrame(
   iframe: HTMLIFrameElement,
   signal: AbortSignal,
   previousFrameId?: string,
-): Promise<DesktopFrame | UnchangedDesktopFrame> {
+): Promise<CapturedFrame> {
   return new Promise((resolve, reject) => {
     const requestId = createSecureUuid()
     if (!requestId) {
       reject(new Error('Secure desktop capture IDs are unavailable in this browser.'))
       return
     }
-    const finish = (error?: Error, frame?: DesktopFrame | UnchangedDesktopFrame): void => {
+    const release = (): void => {
       clearTimeout(timer)
       window.removeEventListener('message', onMessage)
       signal.removeEventListener('abort', onAbort)
-      if (error) reject(error)
-      else resolve(frame!)
+    }
+    const fail = (error: Error): void => {
+      release()
+      reject(error)
     }
     const onAbort = (): void => {
-      finish(new Error('Desktop capture cancelled.'))
+      fail(new Error('Desktop capture cancelled.'))
     }
     const onMessage = (event: MessageEvent): void => {
-      if (!isTrustedDesktopMessage(event, iframe, window.location.href)) return
-      const data = event.data
-      if (data?.type !== 'opencuria:voice-frame' || data.requestId !== requestId) return
-      if (data.unchanged === true) {
-        if (!previousFrameId || !Number.isFinite(data.captured_at))
-          finish(new Error('The desktop frame could not be captured.'))
-        else finish(undefined, { unchanged: true, capturedAt: data.captured_at })
+      const data = trustedData(event, iframe)
+      if (!data || field(data, 'type') !== 'opencuria:voice-frame') return
+      if (field(data, 'requestId') !== requestId) return
+      const frame = capturedFrame(data, previousFrameId)
+      if (!frame) {
+        fail(new Error('The desktop frame could not be captured.'))
         return
       }
-      if (
-        typeof data.frameId !== 'string' ||
-        !data.frameId ||
-        data.frameId.length > 80 ||
-        !(data.blob instanceof Blob) ||
-        data.blob.type !== 'image/jpeg' ||
-        data.blob.size === 0 ||
-        data.blob.size > VISUAL_MAX_FRAME_BYTES ||
-        !Number.isInteger(data.width) ||
-        data.width < 1 ||
-        data.width > 32768 ||
-        !Number.isInteger(data.height) ||
-        data.height < 1 ||
-        data.height > 32768 ||
-        !Number.isFinite(data.captured_at)
-      ) {
-        finish(new Error('The desktop frame could not be captured.'))
-      } else
-        finish(undefined, {
-          frameId: data.frameId,
-          blob: data.blob,
-          width: data.width,
-          height: data.height,
-          capturedAt: data.captured_at,
-        })
+      release()
+      resolve(frame)
     }
     const timer = setTimeout(() => {
-      finish(new Error('Desktop capture timed out. Reopen the desktop and retry.'))
+      fail(new Error('Desktop capture timed out. Reopen the desktop and retry.'))
     }, 5000)
     window.addEventListener('message', onMessage)
     signal.addEventListener('abort', onAbort, { once: true })
@@ -160,88 +169,164 @@ export function captureDesktopFrame(
         origin,
       )
     } catch {
-      finish(new Error('Desktop viewer is unavailable.'))
+      fail(new Error('Desktop viewer is unavailable.'))
     }
   })
 }
 
-/**
- * Observe image and iframe pointers without intercepting desktop interaction.
- * `stop()` resolves to `null` when nothing was pointed at during the recording.
- */
-export function startPointing(
-  workspaceId: string,
-  recordingId: string,
-  originMs: number,
-): {
+interface Point {
+  x: number
+  y: number
+}
+
+interface FrameSize {
+  width: number
+  height: number
+}
+
+type DesktopPoint = Point & FrameSize
+type ResolvedPoint = Omit<PointerSample, 'event' | 't_ms'>
+
+/** A pointer report of the desktop viewer that passed validation. */
+interface DesktopPointerReport extends DesktopPoint {
+  t_ms: number
+  event: 'move' | 'down' | 'up'
+}
+
+interface PointingRecording {
   stop(): Promise<PointingResult | null>
   cancel(): void
   audioActivity(): void
-} {
-  if (activePointingWorkspace.value) throw new Error('A pointing recording is already active.')
-  if (!workspaceId || !/^[0-9a-f-]{36}$/i.test(recordingId)) throw new Error('Invalid recording.')
-  const owner = Symbol(recordingId)
-  activeOwner = owner
-  pointingError.value = null
-  pointingEngaged.value = false
-  activePointingWorkspace.value = workspaceId
-  const pointers = new PointerTimeline()
-  const frames: PointingResult['frames'] = []
-  const frameSizes = new Map<string, { width: number; height: number }>()
-  const abort = new AbortController()
+}
+
+const POINTER_EVENTS = ['pointermove', 'pointerdown', 'pointerup'] as const
+const NO_POINT: ResolvedPoint = { x: null, y: null, target: null }
+
+/** A property of an untrusted message object. */
+function field(data: object, key: string): unknown {
+  return Reflect.get(data, key)
+}
+
+function validDimension(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 32768
+}
+
+function within(value: unknown, size: number): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value < size
+}
+
+function isPointerKind(kind: unknown): kind is DesktopPointerReport['event'] {
+  return kind === 'move' || kind === 'down' || kind === 'up'
+}
+
+/** The desktop point of a viewer report when its frame size and coordinates are valid. */
+function desktopPointOf(data: object): DesktopPoint | null {
+  const [width, height, x, y] = ['width', 'height', 'x', 'y'].map((key) => field(data, key))
+  if (!validDimension(width) || !validDimension(height)) return null
+  return within(x, width) && within(y, height) ? { x, y, width, height } : null
+}
+
+/** One pointing recording; see `startPointing`. */
+class PointingSession implements PointingRecording {
+  private readonly owner: symbol
+  private readonly pointers = new PointerTimeline()
+  private readonly frames: PointingResult['frames'] = []
+  private readonly frameSizes = new Map<string, FrameSize>()
+  private readonly abort = new AbortController()
   // Stopping keeps in-flight frame uploads; only cancelling aborts them.
-  const uploadAbort = new AbortController()
-  let lastPoint: { x: number; y: number } | null = null
-  let desktopPoint: { x: number; y: number; width: number; height: number } | null = null
-  let observedViewer: HTMLIFrameElement | null = null
-  let stopped = false
-  let cancelled = false
-  let engaged = false
+  private readonly uploadAbort = new AbortController()
+  private readonly pendingUploads = new Set<Promise<void>>()
+  private readonly cadence: FrameCadence
+  private readonly cursorStyle: HTMLStyleElement
+  private readonly originEpoch: number
+  private lastPoint: Point | null = null
+  private desktopPoint: DesktopPoint | null = null
+  private observedViewer: HTMLIFrameElement | null = null
+  private stopped = false
+  private cancelled = false
+  private engaged = false
   // Desktop frames are only worth capturing once the speaker points at the desktop.
-  let desktopRequested = false
-  let failure: Error | null = null
-  let pendingCapture: Promise<void> | null = null
-  const pendingUploads = new Set<Promise<void>>()
-  let totalBytes = 0
-  const cadence = new FrameCadence(originMs)
-  let previousFrameId: string | undefined
-  let lastDesktopPosition: { x: number; y: number } | null = null
-  const activity = (): void => {
-    if (stopped || failure) return
-    cadence.activity(performance.now())
+  private desktopRequested = false
+  private failure: Error | null = null
+  private pendingCapture: Promise<void> | null = null
+  private totalBytes = 0
+  private previousFrameId: string | undefined
+  private lastDesktopPosition: Point | null = null
+  private cursorImage: HTMLImageElement | null = null
+  private sampleTimer: ReturnType<typeof setInterval> | undefined
+  private frameTimer: ReturnType<typeof setInterval> | undefined
+
+  constructor(
+    private readonly workspaceId: string,
+    private readonly recordingId: string,
+    private readonly originMs: number,
+  ) {
+    this.owner = Symbol(recordingId)
+    this.cadence = new FrameCadence(originMs)
+    this.originEpoch = performance.timeOrigin + originMs
+    this.cursorStyle = document.createElement('style')
+    this.cursorStyle.textContent = `[data-voice-pointing-cursor] { cursor: ${LASER_CURSOR} !important; }`
   }
-  let cursorImage: HTMLImageElement | null = null
-  const cursorStyle = document.createElement('style')
-  cursorStyle.textContent = `[data-voice-pointing-cursor] { cursor: ${LASER_CURSOR} !important; }`
-  document.head.append(cursorStyle)
-  const showImageCursor = (image: HTMLImageElement | null): void => {
-    if (cursorImage === image) return
-    cursorImage?.removeAttribute('data-voice-pointing-cursor')
-    cursorImage = image
-    cursorImage?.setAttribute('data-voice-pointing-cursor', '')
+
+  readonly audioActivity = (): void => {
+    if (this.stopped || this.failure) return
+    this.cadence.activity(performance.now())
   }
-  const originEpoch = performance.timeOrigin + originMs
-  const elapsed = (): number => Math.max(0, Math.round(performance.now() - originMs))
-  const engage = (): void => {
-    if (engaged) return
-    engaged = true
-    if (activeOwner === owner) pointingEngaged.value = true
+
+  start(): void {
+    activeOwner = this.owner
+    pointingError.value = null
+    pointingEngaged.value = false
+    activePointingWorkspace.value = this.workspaceId
+    document.head.append(this.cursorStyle)
+    this.sampleTimer = setInterval(() => {
+      this.sample('move')
+    }, VISUAL_SAMPLE_INTERVAL_MS)
+    this.frameTimer = setInterval(this.capture, VISUAL_FRAME_INTERVAL_MS)
+    for (const name of POINTER_EVENTS) document.addEventListener(name, this.pointer, true)
+    document.addEventListener('pointerout', this.onOut, true)
+    window.addEventListener('blur', this.onBlur)
+    window.addEventListener('message', this.desktopPointer)
+    document.addEventListener('visibilitychange', this.visibility)
+    queueMicrotask(this.capture)
   }
+
+  private showImageCursor(image: HTMLImageElement | null): void {
+    if (this.cursorImage === image) return
+    this.cursorImage?.removeAttribute('data-voice-pointing-cursor')
+    this.cursorImage = image
+    this.cursorImage?.setAttribute('data-voice-pointing-cursor', '')
+  }
+
+  private elapsed(): number {
+    return Math.max(0, Math.round(performance.now() - this.originMs))
+  }
+
+  private engage(): void {
+    if (this.engaged) return
+    this.engaged = true
+    if (activeOwner === this.owner) pointingEngaged.value = true
+  }
+
   /** The speaker referenced an image or the desktop, even if its capture failed. */
-  const visual = (): boolean => engaged || desktopRequested
-  const fail = (error: Error): void => {
-    failure = error
-    showImageCursor(null)
-    if (observedViewer) observe(observedViewer, false)
-    if (activeOwner === owner && visual()) pointingError.value = error.message
+  private visual(): boolean {
+    return this.engaged || this.desktopRequested
   }
-  const observe = (iframe: HTMLIFrameElement, enabled: boolean): void => {
+
+  private fail(error: Error): void {
+    this.failure = error
+    this.showImageCursor(null)
+    if (this.observedViewer) this.observe(this.observedViewer, false)
+    if (activeOwner === this.owner && this.visual()) pointingError.value = error.message
+  }
+
+  private observe(iframe: HTMLIFrameElement, enabled: boolean): void {
     try {
-      const size = frameSizes.get(frames[frames.length - 1]?.path ?? '')
+      const size = this.frameSizes.get(this.frames[this.frames.length - 1]?.path ?? '')
       iframe.contentWindow?.postMessage(
         {
           type: 'opencuria:voice-observe',
-          sessionId: recordingId,
+          sessionId: this.recordingId,
           enabled,
           cursor: LASER_CURSOR,
           frameWidth: size?.width ?? 0,
@@ -253,295 +338,299 @@ export function startPointing(
       /* A navigating viewer will be retried on the next observation. */
     }
   }
-  const visibleViewer = (): HTMLIFrameElement | null => {
-    const iframe = desktops.get(workspaceId)?.()
+
+  private visibleViewer(): HTMLIFrameElement | null {
+    const iframe = desktops.get(this.workspaceId)?.()
     if (
-      !iframe ||
-      !iframe.hasAttribute('data-voice-desktop') ||
-      iframe.dataset['voiceWorkspace'] !== workspaceId
+      !iframe?.hasAttribute('data-voice-desktop') ||
+      iframe.dataset['voiceWorkspace'] !== this.workspaceId
     )
       return null
     const rect = iframe.getBoundingClientRect()
     const style = getComputedStyle(iframe)
-    return rect.width > 1 &&
-      rect.height > 1 &&
-      style.visibility !== 'hidden' &&
-      style.display !== 'none'
-      ? iframe
-      : null
+    const shown = style.visibility !== 'hidden' && style.display !== 'none'
+    return rect.width > 1 && rect.height > 1 && shown ? iframe : null
   }
-  const syncViewer = (): HTMLIFrameElement | null => {
-    const iframe = visibleViewer()
-    if (observedViewer && observedViewer !== iframe) {
-      observe(observedViewer, false)
-      desktopPoint = null
-      lastDesktopPosition = null
-      previousFrameId = undefined
-      cadence.reset()
+
+  private syncViewer(): HTMLIFrameElement | null {
+    const iframe = this.visibleViewer()
+    if (this.observedViewer && this.observedViewer !== iframe) {
+      this.observe(this.observedViewer, false)
+      this.desktopPoint = null
+      this.lastDesktopPosition = null
+      this.previousFrameId = undefined
+      this.cadence.reset()
     }
-    observedViewer = iframe
-    if (iframe) observe(iframe, true)
+    this.observedViewer = iframe
+    if (iframe) this.observe(iframe, true)
     return iframe
   }
-  const resolvePoint = (t_ms: number): Omit<PointerSample, 'event' | 't_ms'> => {
-    const empty = (): Omit<PointerSample, 'event' | 't_ms'> => {
-      showImageCursor(null)
-      return { x: null, y: null, target: null }
-    }
-    if (stopped || failure || t_ms > VOICE_MAX_DURATION_MS || document.visibilityState === 'hidden')
-      return empty()
-    if (desktopPoint && observedViewer) {
-      showImageCursor(null)
-      const frame = frameAt(frames, t_ms)
-      const size = frame && frameSizes.get(frame.path)
-      if (frame && size?.width === desktopPoint.width && size.height === desktopPoint.height)
-        return {
-          x: desktopPoint.x,
-          y: desktopPoint.y,
-          target: {
-            kind: 'desktop',
-            path: frame.path,
-            width: desktopPoint.width,
-            height: desktopPoint.height,
-          },
-        }
-      return empty()
-    }
-    if (!lastPoint) return empty()
-    const element = document.elementFromPoint(lastPoint.x, lastPoint.y)
+
+  private desktopTarget(desktopPoint: DesktopPoint, t_ms: number): ResolvedPoint {
+    const frame = frameAt(this.frames, t_ms)
+    const size = frame && this.frameSizes.get(frame.path)
+    if (!frame || size?.width !== desktopPoint.width || size.height !== desktopPoint.height)
+      return NO_POINT
+    const { x, y, width, height } = desktopPoint
+    return { x, y, target: { kind: 'desktop', path: frame.path, width, height } }
+  }
+
+  private imageTarget(point: Point): ResolvedPoint {
+    const element = document.elementFromPoint(point.x, point.y)
     const image = element?.closest<HTMLImageElement>('img[data-voice-image-path]')
-    if (
-      image &&
-      image.dataset['voiceWorkspace'] === workspaceId &&
-      isWorkspacePath(image.dataset['voiceImagePath'])
-    ) {
-      const point = imagePoint(
-        image.getBoundingClientRect(),
-        image.naturalWidth,
-        image.naturalHeight,
-        lastPoint.x,
-        lastPoint.y,
-      )
-      if (point) {
-        showImageCursor(image)
-        return {
-          ...point,
-          target: {
-            kind: 'image',
-            path: image.dataset['voiceImagePath'],
-            width: image.naturalWidth,
-            height: image.naturalHeight,
-          },
-        }
-      }
+    const path = image?.dataset['voiceImagePath']
+    if (image?.dataset['voiceWorkspace'] !== this.workspaceId || !isWorkspacePath(path))
+      return NO_POINT
+    const pixel = imagePoint(image, point)
+    if (!pixel) return NO_POINT
+    this.showImageCursor(image)
+    return {
+      ...pixel,
+      target: { kind: 'image', path, width: image.naturalWidth, height: image.naturalHeight },
     }
-    return empty()
   }
-  const sample = (event: PointerSample['event'], t_ms = elapsed()): void => {
-    if (stopped || failure) return
+
+  private resolvePoint(t_ms: number): ResolvedPoint {
+    const hidden = document.visibilityState === 'hidden'
+    if (this.stopped || this.failure || t_ms > VOICE_MAX_DURATION_MS || hidden) {
+      this.showImageCursor(null)
+      return NO_POINT
+    }
+    if (this.desktopPoint && this.observedViewer) {
+      this.showImageCursor(null)
+      return this.desktopTarget(this.desktopPoint, t_ms)
+    }
+    const resolved = this.lastPoint ? this.imageTarget(this.lastPoint) : NO_POINT
+    if (!resolved.target) this.showImageCursor(null)
+    return resolved
+  }
+
+  private sample(event: PointerSample['event'], t_ms = this.elapsed()): void {
+    if (this.stopped || this.failure) return
     if (t_ms > VOICE_MAX_DURATION_MS) {
-      showImageCursor(null)
-      if (observedViewer) observe(observedViewer, false)
+      this.showImageCursor(null)
+      if (this.observedViewer) this.observe(this.observedViewer, false)
       return
     }
-    const point = resolvePoint(t_ms)
-    if (point.target) engage()
-    if (pointers.add({ t_ms, event, ...point }) === 'full')
-      fail(new Error('The pointing recording reached its event limit.'))
+    const point = this.resolvePoint(t_ms)
+    if (point.target) this.engage()
+    if (this.pointers.add({ t_ms, event, ...point }) === 'full')
+      this.fail(new Error('The pointing recording reached its event limit.'))
   }
-  const pointer = (event: PointerEvent): void => {
-    if (
-      event.type !== 'pointermove' ||
-      !lastPoint ||
-      lastPoint.x !== event.clientX ||
-      lastPoint.y !== event.clientY
-    )
-      activity()
-    desktopPoint = null
-    lastPoint = { x: event.clientX, y: event.clientY }
-    if (event.type === 'pointerdown') sample('down')
-    else if (event.type === 'pointerup') sample('up')
-    else resolvePoint(elapsed())
+
+  private readonly pointer = (event: PointerEvent): void => {
+    const last = this.lastPoint
+    const moved = last?.x !== event.clientX || last.y !== event.clientY
+    if (event.type !== 'pointermove' || moved) this.audioActivity()
+    this.desktopPoint = null
+    this.lastPoint = { x: event.clientX, y: event.clientY }
+    if (event.type === 'pointerdown') this.sample('down')
+    else if (event.type === 'pointerup') this.sample('up')
+    else this.resolvePoint(this.elapsed())
   }
-  const leave = (): void => {
-    lastPoint = null
-    desktopPoint = null
-    lastDesktopPosition = null
-    showImageCursor(null)
-    sample('leave')
+
+  private leave(): void {
+    this.lastPoint = null
+    this.desktopPoint = null
+    this.lastDesktopPosition = null
+    this.showImageCursor(null)
+    this.sample('leave')
   }
-  const onOut = (event: PointerEvent): void => {
-    if (!event.relatedTarget) leave()
+
+  private readonly onOut = (event: PointerEvent): void => {
+    if (!event.relatedTarget) this.leave()
   }
-  const onBlur = (): void => {
+
+  private readonly onBlur = (): void => {
     // Focusing an iframe blurs the parent window without leaving the desktop.
-    if (document.activeElement !== observedViewer) leave()
+    if (document.activeElement !== this.observedViewer) this.leave()
   }
-  const visibility = (): void => {
-    if (document.visibilityState === 'hidden') leave()
+
+  private readonly visibility = (): void => {
+    if (document.visibilityState === 'hidden') this.leave()
   }
-  const desktopPointer = (event: MessageEvent): void => {
-    const iframe = observedViewer
-    if (!isTrustedDesktopMessage(event, iframe, window.location.href)) return
-    const data = event.data
+
+  /** Recording time of a viewer timestamp, or null when it is invalid or in the future. */
+  private reportTime(observedAt: unknown): number | null {
+    if (typeof observedAt !== 'number' || !Number.isFinite(observedAt)) return null
+    const t_ms = Math.round(observedAt - this.originEpoch)
+    return t_ms < 0 || t_ms > this.elapsed() + 100 ? null : t_ms
+  }
+
+  /** The viewer's pointer report, `'leave'`, or null when it is not one of ours or invalid. */
+  private desktopReport(event: MessageEvent): DesktopPointerReport | 'leave' | null {
+    const data = trustedData(event, this.observedViewer)
     if (
-      data?.type !== 'opencuria:voice-pointer' ||
-      data.sessionId !== recordingId ||
-      !Number.isFinite(data.observed_at)
+      !data ||
+      field(data, 'type') !== 'opencuria:voice-pointer' ||
+      field(data, 'sessionId') !== this.recordingId
     )
-      return
-    const t_ms = Math.round(data.observed_at - originEpoch)
-    if (t_ms < 0 || t_ms > elapsed() + 100 || !['move', 'down', 'up', 'leave'].includes(data.event))
-      return
-    if (data.event === 'leave') {
-      leave()
+      return null
+    const t_ms = this.reportTime(field(data, 'observed_at'))
+    if (t_ms === null) return null
+    const kind = field(data, 'event')
+    if (kind === 'leave') return 'leave'
+    if (!isPointerKind(kind)) return null
+    const point = desktopPointOf(data)
+    return point ? { ...point, t_ms, event: kind } : null
+  }
+
+  private readonly desktopPointer = (event: MessageEvent): void => {
+    const report = this.desktopReport(event)
+    if (report === 'leave') {
+      this.leave()
       return
     }
-    if (
-      !Number.isInteger(data.width) ||
-      data.width < 1 ||
-      data.width > 32768 ||
-      !Number.isInteger(data.height) ||
-      data.height < 1 ||
-      data.height > 32768 ||
-      !Number.isFinite(data.x) ||
-      data.x < 0 ||
-      data.x >= data.width ||
-      !Number.isFinite(data.y) ||
-      data.y < 0 ||
-      data.y >= data.height
-    )
-      return
+    if (!report) return
+    const position = this.lastDesktopPosition
     // Viewer heartbeats repeat the same point even when the mouse is still.
-    if (
-      data.event !== 'move' ||
-      !lastDesktopPosition ||
-      lastDesktopPosition.x !== data.x ||
-      lastDesktopPosition.y !== data.y
-    )
-      activity()
-    lastDesktopPosition = { x: data.x, y: data.y }
-    lastPoint = null
-    desktopPoint = { x: data.x, y: data.y, width: data.width, height: data.height }
+    const moved = position?.x !== report.x || position.y !== report.y
+    if (report.event !== 'move' || moved) this.audioActivity()
+    this.lastDesktopPosition = { x: report.x, y: report.y }
+    this.lastPoint = null
+    this.desktopPoint = { x: report.x, y: report.y, width: report.width, height: report.height }
     // The parent supplies regular 100 ms move samples; retain discrete clicks.
-    if (data.event !== 'move') sample(data.event, t_ms)
-    if (!desktopRequested) {
-      desktopRequested = true
-      capture()
+    if (report.event !== 'move') this.sample(report.event, report.t_ms)
+    if (!this.desktopRequested) {
+      this.desktopRequested = true
+      this.capture()
     }
   }
+
+  private captureBlocked(): boolean {
+    const hidden = document.visibilityState === 'hidden'
+    return this.stopped || !!this.failure || hidden || this.elapsed() > VOICE_MAX_DURATION_MS
+  }
+
   /** Renew viewer observation; capture frames only after the desktop was pointed at. */
-  const capture = (): void => {
-    if (
-      stopped ||
-      failure ||
-      document.visibilityState === 'hidden' ||
-      elapsed() > VOICE_MAX_DURATION_MS
-    )
-      return
-    const iframe = syncViewer()
-    if (!desktopRequested || pendingCapture || !iframe) return
+  private readonly capture = (): void => {
+    if (this.captureBlocked()) return
+    const iframe = this.syncViewer()
+    if (!this.desktopRequested || this.pendingCapture || !iframe) return
     // Observation stays live at 500 ms, independently of the capture cadence.
     // Every five seconds without speech or mouse activity doubles the interval.
-    if (!cadence.due(performance.now())) return
-    cadence.captured(performance.now())
-    pendingCapture = (async () => {
-      const frame = await captureDesktopFrame(iframe, abort.signal, previousFrameId)
-      const t_ms = Math.round(frame.capturedAt - originEpoch)
-      if (stopped || cancelled || iframe !== observedViewer || t_ms > VOICE_MAX_DURATION_MS) return
-      if (t_ms < 0 || t_ms > elapsed() + 100)
-        throw new Error('The desktop returned an invalid frame timestamp.')
-      if ('unchanged' in frame) return
-      if (pendingUploads.size >= VISUAL_MAX_PENDING_UPLOADS)
-        throw new Error('Desktop uploads are too slow to keep recording.')
-      totalBytes += frame.blob.size
-      if (totalBytes > VISUAL_MAX_TOTAL_BYTES)
-        throw new Error('The visual recording reached its size limit.')
-      const directory = recordingFramesDirectory(recordingId)
-      const filename = recordingFrameName(frames.length)
-      const path = `${directory}/${filename}`
-      frameSizes.set(path, { width: frame.width, height: frame.height })
-      frames.push({ t_ms, path })
-      previousFrameId = frame.frameId
-      engage()
-      observe(iframe, !failure)
-      const upload = workspaceFiles()
-        .upload(workspaceId, {
-          directory,
-          filename,
-          body: frame.blob,
-          conflict: 'replace',
-          signal: uploadAbort.signal,
-        })
-        .then(
-          () => undefined,
-          (error: unknown) => {
-            if (!cancelled)
-              fail(error instanceof Error ? error : new Error('Desktop recording upload failed.'))
-          },
-        )
-        .finally(() => {
-          pendingUploads.delete(upload)
-        })
-      pendingUploads.add(upload)
-    })()
+    if (!this.cadence.due(performance.now())) return
+    this.cadence.captured(performance.now())
+    this.pendingCapture = this.captureFrame(iframe)
       .catch((error: unknown) => {
-        if (!cancelled && !stopped)
-          fail(error instanceof Error ? error : new Error('Desktop recording failed.'))
+        if (!this.cancelled && !this.stopped)
+          this.fail(error instanceof Error ? error : new Error('Desktop recording failed.'))
       })
       .finally(() => {
-        pendingCapture = null
+        this.pendingCapture = null
       })
   }
-  const sampleTimer = setInterval(() => {
-    sample('move')
-  }, VISUAL_SAMPLE_INTERVAL_MS)
-  const frameTimer = setInterval(capture, VISUAL_FRAME_INTERVAL_MS)
-  const listeners = ['pointermove', 'pointerdown', 'pointerup'] as const
-  for (const name of listeners) document.addEventListener(name, pointer, true)
-  document.addEventListener('pointerout', onOut, true)
-  window.addEventListener('blur', onBlur)
-  window.addEventListener('message', desktopPointer)
-  document.addEventListener('visibilitychange', visibility)
-  queueMicrotask(capture)
 
-  const cleanup = (): void => {
-    stopped = true
-    abort.abort()
-    showImageCursor(null)
-    cursorStyle.remove()
-    clearInterval(sampleTimer)
-    clearInterval(frameTimer)
-    for (const name of listeners) document.removeEventListener(name, pointer, true)
-    document.removeEventListener('pointerout', onOut, true)
-    window.removeEventListener('blur', onBlur)
-    window.removeEventListener('message', desktopPointer)
-    document.removeEventListener('visibilitychange', visibility)
-    if (observedViewer) observe(observedViewer, false)
-    observedViewer = null
-    if (activeOwner === owner) {
+  private async captureFrame(iframe: HTMLIFrameElement): Promise<void> {
+    const frame = await captureDesktopFrame(iframe, this.abort.signal, this.previousFrameId)
+    const t_ms = Math.round(frame.capturedAt - this.originEpoch)
+    const stale = this.stopped || this.cancelled || iframe !== this.observedViewer
+    if (stale || t_ms > VOICE_MAX_DURATION_MS) return
+    if (t_ms < 0 || t_ms > this.elapsed() + 100)
+      throw new Error('The desktop returned an invalid frame timestamp.')
+    if ('unchanged' in frame) return
+    if (this.pendingUploads.size >= VISUAL_MAX_PENDING_UPLOADS)
+      throw new Error('Desktop uploads are too slow to keep recording.')
+    this.totalBytes += frame.blob.size
+    if (this.totalBytes > VISUAL_MAX_TOTAL_BYTES)
+      throw new Error('The visual recording reached its size limit.')
+    this.keepFrame(iframe, frame, t_ms)
+  }
+
+  private keepFrame(iframe: HTMLIFrameElement, frame: DesktopFrame, t_ms: number): void {
+    const directory = recordingFramesDirectory(this.recordingId)
+    const filename = recordingFrameName(this.frames.length)
+    const path = `${directory}/${filename}`
+    this.frameSizes.set(path, { width: frame.width, height: frame.height })
+    this.frames.push({ t_ms, path })
+    this.previousFrameId = frame.frameId
+    this.engage()
+    this.observe(iframe, !this.failure)
+    this.upload(directory, filename, frame.blob)
+  }
+
+  private upload(directory: string, filename: string, body: Blob): void {
+    const upload = workspaceFiles()
+      .upload(this.workspaceId, {
+        directory,
+        filename,
+        body,
+        conflict: 'replace',
+        signal: this.uploadAbort.signal,
+      })
+      .then(
+        () => undefined,
+        (error: unknown) => {
+          if (!this.cancelled)
+            this.fail(
+              error instanceof Error ? error : new Error('Desktop recording upload failed.'),
+            )
+        },
+      )
+      .finally(() => {
+        this.pendingUploads.delete(upload)
+      })
+    this.pendingUploads.add(upload)
+  }
+
+  private cleanup(): void {
+    this.stopped = true
+    this.abort.abort()
+    this.showImageCursor(null)
+    this.cursorStyle.remove()
+    clearInterval(this.sampleTimer)
+    clearInterval(this.frameTimer)
+    for (const name of POINTER_EVENTS) document.removeEventListener(name, this.pointer, true)
+    document.removeEventListener('pointerout', this.onOut, true)
+    window.removeEventListener('blur', this.onBlur)
+    window.removeEventListener('message', this.desktopPointer)
+    document.removeEventListener('visibilitychange', this.visibility)
+    if (this.observedViewer) this.observe(this.observedViewer, false)
+    this.observedViewer = null
+    if (activeOwner === this.owner) {
       activePointingWorkspace.value = null
       activeOwner = null
     }
   }
+
+  async stop(): Promise<PointingResult | null> {
+    if (!this.stopped) this.leave()
+    this.cleanup()
+    await this.pendingCapture
+    await Promise.all(this.pendingUploads)
+    if (this.cancelled) throw new Error('Pointing recording cancelled.')
+    if (this.failure && this.visual()) throw this.failure
+    // Plain dictation: nothing was pointed at, so nothing visual is attached.
+    if (!this.engaged) return null
+    return { pointers: this.pointers.result(), frames: this.frames }
+  }
+
+  cancel(): void {
+    this.cancelled = true
+    this.cleanup()
+    this.abort.abort()
+    this.uploadAbort.abort()
+  }
+}
+
+/**
+ * Observe image and iframe pointers without intercepting desktop interaction.
+ * `stop()` resolves to `null` when nothing was pointed at during the recording.
+ */
+export function startPointing(
+  workspaceId: string,
+  recordingId: string,
+  originMs: number,
+): PointingRecording {
+  if (activePointingWorkspace.value) throw new Error('A pointing recording is already active.')
+  if (!workspaceId || !/^[0-9a-f-]{36}$/i.test(recordingId)) throw new Error('Invalid recording.')
+  const session = new PointingSession(workspaceId, recordingId, originMs)
+  session.start()
   return {
-    audioActivity: activity,
-    async stop() {
-      if (!stopped) leave()
-      cleanup()
-      await pendingCapture
-      await Promise.all(pendingUploads)
-      if (cancelled) throw new Error('Pointing recording cancelled.')
-      if (failure && visual()) throw failure
-      // Plain dictation: nothing was pointed at, so nothing visual is attached.
-      if (!engaged) return null
-      return { pointers: pointers.result(), frames }
-    },
-    cancel() {
-      cancelled = true
-      cleanup()
-      abort.abort()
-      uploadAbort.abort()
+    audioActivity: session.audioActivity,
+    stop: () => session.stop(),
+    cancel: () => {
+      session.cancel()
     },
   }
 }
