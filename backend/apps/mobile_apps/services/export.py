@@ -13,10 +13,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from pydantic import JsonValue
 from typing_extensions import TypeIs
 
 from apps.mobile_apps.gateway_protocol import BACKEND_DOMAIN
 from apps.mobile_apps.runtime import AppRuntime, dependency_warnings
+from common.json_values import JsonObject, json_object, parse_json_object
 
 Platform = Literal["android", "ios"]
 PLATFORMS: tuple[Platform, ...] = ("android", "ios")
@@ -111,7 +113,7 @@ def relative_path(path: str) -> str:
     return normalized
 
 
-def _metadata(files: ExportFiles) -> dict[str, Any]:
+def _metadata(files: ExportFiles) -> JsonObject:
     path = posixpath.join(files.output_dir, "metadata.json")
     raw = files.files.get(path)
     if raw is None:
@@ -120,25 +122,27 @@ def _metadata(files: ExportFiles) -> dict[str, Any]:
             f"android --platform ios --output-dir {files.output_dir}`."
         )
     try:
-        metadata = json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        metadata = parse_json_object(raw)
+    except ValueError as exc:
         raise ExportError(f"{path} is not valid JSON.") from exc
-    file_metadata = metadata.get("fileMetadata") if isinstance(metadata, dict) else None
-    if not isinstance(file_metadata, dict):
+    file_metadata = json_object(metadata.get("fileMetadata")) if metadata else None
+    if file_metadata is None:
         raise ExportError(
             f"{path} has no fileMetadata; rebuild with `npx expo export`."
         )
     return file_metadata
 
 
-def _platform(files: ExportFiles, platform: str, entry: object) -> PlatformExport:
-    if not isinstance(entry, dict) or not isinstance(entry.get("bundle"), str):
+def _platform(files: ExportFiles, platform: str, entry: JsonValue) -> PlatformExport:
+    fields = json_object(entry)
+    bundle_name = fields.get("bundle") if fields else None
+    if fields is None or not isinstance(bundle_name, str):
         raise ExportError(f"metadata.json lists no {platform} bundle.")
-    bundle_path = relative_path(posixpath.join(files.output_dir, entry["bundle"]))
+    bundle_path = relative_path(posixpath.join(files.output_dir, bundle_name))
     bundle = files.files.get(bundle_path)
     if not bundle:
         raise ExportError(f"The {platform} bundle {bundle_path} is missing or empty.")
-    raw_assets = entry.get("assets") or []
+    raw_assets = fields.get("assets") or []
     if not isinstance(raw_assets, list):
         raise ExportError(f"metadata.json has invalid {platform} assets.")
     if len(raw_assets) > MAX_ASSETS_PER_PLATFORM:
@@ -147,14 +151,16 @@ def _platform(files: ExportFiles, platform: str, entry: object) -> PlatformExpor
             f"{MAX_ASSETS_PER_PLATFORM} are supported."
         )
     assets: dict[str, ExportAsset] = {}
-    for item in raw_assets:
-        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+    for raw_item in raw_assets:
+        item = json_object(raw_item)
+        asset_path = item.get("path") if item else None
+        if item is None or not isinstance(asset_path, str):
             raise ExportError(f"metadata.json has an invalid {platform} asset.")
-        path = relative_path(posixpath.join(files.output_dir, item["path"]))
+        path = relative_path(posixpath.join(files.output_dir, asset_path))
         key = posixpath.basename(path)
         extension = str(item.get("ext") or "")
         if not _ASSET_KEY.match(key) or not _EXTENSION.match(extension):
-            raise ExportError(f"Unexpected asset file name {item['path']!r}.")
+            raise ExportError(f"Unexpected asset file name {asset_path!r}.")
         content = files.files.get(path)
         if content is None:
             raise ExportError(f"Asset {path} listed in metadata.json is missing.")
@@ -268,10 +274,10 @@ def package_dependencies(raw: bytes | None) -> dict[str, str]:
     if not raw:
         return {}
     try:
-        data = json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError):
+        data = parse_json_object(raw)
+    except ValueError:
         return {}
-    deps = data.get("dependencies") if isinstance(data, dict) else None
-    if not isinstance(deps, dict):
+    deps = json_object(data.get("dependencies")) if data else None
+    if deps is None:
         return {}
-    return {str(k): v for k, v in deps.items() if isinstance(v, str)}
+    return {name: spec for name, spec in deps.items() if isinstance(spec, str)}

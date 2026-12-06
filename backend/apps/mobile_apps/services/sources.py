@@ -11,7 +11,6 @@ import asyncio
 import contextlib
 import gzip
 import io
-import json
 import posixpath
 import tarfile
 import uuid
@@ -40,6 +39,7 @@ from apps.mobile_apps.services.ports import (
     GuestCommands,
 )
 from apps.runners.services.composition import get_runner_service
+from common.json_values import parse_json_object
 
 log = structlog.get_logger(__name__)
 
@@ -66,10 +66,10 @@ def _public_config(stdout: str) -> dict[str, Any]:
     if start < 0 or end < start:
         raise ExportError("`npx expo config --type public --json` printed no JSON.")
     try:
-        config = json.loads(text[start : end + 1])
-    except json.JSONDecodeError as exc:
+        config = parse_json_object(text[start : end + 1])
+    except ValueError as exc:
         raise ExportError("Could not parse the project's public Expo config.") from exc
-    if not isinstance(config, dict):
+    if config is None:
         raise ExportError("The project's public Expo config is not an object.")
     return config
 

@@ -160,7 +160,7 @@ class AppService:
         kinds: dict[str, set[str]] = {}
         for process in map(process_view, records):
             kinds.setdefault((process.name or "").lower(), set()).add(process.kind)
-        warnings = []
+        warnings: list[str] = []
         for label in labels:
             found = kinds.get(label, set())
             if ProcessKind.PERSISTENT in found:

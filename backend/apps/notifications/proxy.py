@@ -12,13 +12,14 @@ slow proxy cannot cause a second concurrent attempt) and read at most
 from __future__ import annotations
 
 import asyncio
-import json
 import re
 import time
 from dataclasses import asdict, dataclass
 from typing import Any, Literal, Protocol
 
 import httpx
+
+from common.json_values import JsonObject, parse_json_object
 
 from .configuration import PushSettings, get_push_settings
 from .policy import DELIVERY_LIFETIME
@@ -96,12 +97,12 @@ def _retry_after(value: str) -> int:
     return min(int(value), _MAX_RETRY_AFTER) if value.isdigit() else 0
 
 
-def _details(body: bytes) -> dict[str, Any]:
+def _details(body: bytes) -> JsonObject:
     try:
-        details = json.loads(body)
+        details = parse_json_object(body)
     except ValueError:
         return {}
-    return details if isinstance(details, dict) else {}
+    return details or {}
 
 
 def classify(status: int, body: bytes, retry_after: str = "") -> DeliveryResult:

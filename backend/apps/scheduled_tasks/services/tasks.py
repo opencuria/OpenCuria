@@ -10,6 +10,7 @@ from datetime import date, datetime, time
 
 import structlog
 from django.utils import timezone
+from typing_extensions import TypeIs
 
 from apps.harness.execution.service import HarnessFacade, get_harness_service
 from apps.harness.runs.settings import RunSettingsService
@@ -96,11 +97,16 @@ def _name(value: object, *, invalid: str, empty: str) -> str:
     return name
 
 
+def _is_list(value: object) -> TypeIs[list[object] | tuple[object, ...]]:
+    """Whether *value* is a JSON-like list (a tuple counts)."""
+    return isinstance(value, (list, tuple))
+
+
 def _weekdays(value: object) -> list[int]:
     """Return weekdays as given: a list of integers (unchecked range)."""
     if value is None:
         return []
-    if not isinstance(value, (list, tuple)):
+    if not _is_list(value):
         raise InvalidTaskError("weekdays must be a list of integers")
     days: list[object] = list(value)
     weekdays = [
@@ -200,7 +206,7 @@ def _validate_skill_ids(value: object) -> list[str]:
     """Return distinct skill ids (UUID strings) in their given order."""
     if value is None or value == []:
         return []
-    if not isinstance(value, list):
+    if not _is_list(value) or isinstance(value, tuple):
         raise InvalidTaskError("skill_ids must be a list of non-empty UUID strings")
     items: list[object] = list(value)
     given = [item.strip() for item in items if isinstance(item, str) and item.strip()]
