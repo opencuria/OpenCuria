@@ -16,7 +16,6 @@ from apps.organizations.services import OrganizationService
 from apps.plugins.services.workspace_selection import WorkspacePluginService
 from apps.runners.domain.deletion import DeletionGraph, DeletionTarget
 from apps.runners.exceptions import RunnerOfflineError
-from apps.runners.repositories.deletion import DeletionRequestView
 from apps.runners.schemas.images import (
     CapturedImageOut,
     CapturedImageUpdateIn,
@@ -29,7 +28,7 @@ from apps.runners.schemas.images import (
     WorkspaceFromImageInstanceOut,
 )
 from apps.runners.services.composition import get_runner_service
-from apps.runners.services.deletion import DeletionService
+from apps.runners.services.deletion import DeletionRequestView, DeletionService
 from apps.runners.services.domains.workspace_provisioning import Attachments
 from apps.runners.services.image_versions import ImageVersionService
 from common.api_errors import api_key_permission_denied

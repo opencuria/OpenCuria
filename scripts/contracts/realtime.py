@@ -299,6 +299,43 @@ def direction_lines(direction: str, entries: Json, seen: set[str]) -> list[str]:
     return lines
 
 
+def is_name_sets(value: object) -> bool:
+    """Whether a constant maps names to sets of names (JSON arrays of strings)."""
+    return isinstance(value, dict) and all(
+        isinstance(names, list) and all(isinstance(item, str) for item in names)
+        for names in value.values()
+    )
+
+
+def constant_definition(name: str, value: object) -> str:
+    """Render one contract constant; name-set maps become read-only frozensets."""
+    if not is_name_sets(value):
+        return f"{name}: Final = {value!r}\n"
+    entries = "".join(
+        f"\n        {json.dumps(key)}: frozenset({{{', '.join(map(json.dumps, names))}}}),"
+        if names
+        else f"\n        {json.dumps(key)}: frozenset(),"
+        for key, names in value.items()
+    )
+    return (
+        f"{name}: Final[Mapping[str, frozenset[str]]] = MappingProxyType(\n"
+        f"    {{{entries}\n    }}\n)\n"
+    )
+
+
+def name_set_imports(body: str, document: Json) -> str:
+    """Add the imports name-set constants need to a generated module."""
+    constants: Json = document.get("x-constants", {})
+    if not any(is_name_sets(item["value"]) for item in constants.values()):
+        return body
+    body = add_imports(body, "collections.abc", {"Mapping"})
+    return body.replace(
+        "\nfrom typing import ",
+        "\nfrom types import MappingProxyType\nfrom typing import ",
+        1,
+    )
+
+
 def catalogue(document: Json) -> str:
     """Render the event classes, event constants and shared constants."""
     lines = [CATALOGUE_PREAMBLE]
@@ -310,9 +347,8 @@ def catalogue(document: Json) -> str:
     for name, constant in constants.items():
         if name in seen:
             raise SystemExit(f"constant {name} collides with an event constant")
-        lines.append(
-            f"\n#: {constant['description']}\n{name}: Final = {constant['value']!r}\n"
-        )
+        lines.append(f"\n#: {constant['description']}\n")
+        lines.append(constant_definition(name, constant["value"]))
     if "SOCKETIO_MAX_FRAME_BYTES" in constants:
         lines.append(FRAME_CHECK)
     return "".join(lines)
@@ -323,7 +359,8 @@ def render_python(output: Output) -> str:
     if not output.schema:
         return PACKAGE_INIT
     document = load(output.schema)
-    return payload_types(document, output.schema, output.python) + catalogue(document)
+    body = payload_types(document, output.schema, output.python)
+    return name_set_imports(body, document) + catalogue(document)
 
 
 def render_typescript() -> str:

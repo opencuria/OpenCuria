@@ -8,8 +8,9 @@ credentials are resolved at delivery time.
 from __future__ import annotations
 
 import re
+import uuid
 from dataclasses import dataclass
-from typing import Any, TypeAlias, overload
+from typing import TypeAlias, overload
 from urllib.parse import urlsplit
 
 from apps.runners.domain.guest_os import image_minimums
@@ -29,7 +30,7 @@ class ProvisioningCommand:
 
     task_type: TaskType
     event: LifecycleEvent
-    payload: dict[str, Any]
+    payload: dict[str, object]
 
 
 #: scp-like SSH clone address, e.g. ``git@github.com:acme/api.git``.
@@ -61,7 +62,7 @@ def validate_repository_url(url: str) -> str:
         return url
     try:
         parts = urlsplit(url)
-        parts.port  # noqa: B018 -- validates the port
+        _ = parts.port  # raises ValueError for an invalid port
     except ValueError as exc:
         raise ValueError(_REPOSITORY_URL_ERROR) from exc
     allowed_user = parts.scheme == "ssh" and parts.password is None
@@ -79,9 +80,9 @@ def validate_repository_urls(urls: list[str]) -> list[str]:
     return [validate_repository_url(url) for url in urls]
 
 
-def clones_image_instance(image) -> bool:
-    """Published QEMU captures are cloned by runner reference, not by image path."""
-    return image.origin_type == "workspace_capture"
+def clones_image_instance(image: object) -> bool:
+    """Whether a version is a published QEMU capture, cloned by runner reference."""
+    return getattr(image, "origin_type", None) == "workspace_capture"
 
 
 @overload
@@ -93,7 +94,7 @@ def disk_size_for(requested_gb: int | None, image: object) -> int | None: ...
 
 
 def disk_size_for(requested_gb: int | None, image: object) -> int | None:
-    """A workspace disk must hold its image's virtual disk and fit its guest OS.
+    """Return a disk size that holds the image's virtual disk and fits its guest OS.
 
     Without a request the image's virtual disk size (if known) is returned and
     resource resolution applies the guest OS minimum to the runner default.
@@ -105,31 +106,42 @@ def disk_size_for(requested_gb: int | None, image: object) -> int | None:
     return max(requested_gb, floor.disk_size_gb)
 
 
-def provisioning_command(
-    *,
-    workspace_id,
-    workspace_name: str,
-    image,
-    repos: list[str],
-    qemu_vcpus: int | None,
-    qemu_memory_mb: int | None,
-    qemu_disk_size_gb: int | None,
-) -> ProvisioningCommand:
-    """Build the provisioning command for ``image``."""
+@dataclass(frozen=True)
+class ProvisioningRequest:
+    """A workspace to provision: identity, image version, repos and size.
+
+    ``image`` is an image version row; the domain layer cannot name the
+    model, so its ``id``, ``runner_ref``, ``origin_type`` and ``guest_os``
+    are read by name.
+    """
+
+    workspace_id: uuid.UUID
+    workspace_name: str
+    image: object
+    repos: list[str]
+    qemu_vcpus: int | None
+    qemu_memory_mb: int | None
+    qemu_disk_size_gb: int | None
+
+
+def provisioning_command(request: ProvisioningRequest) -> ProvisioningCommand:
+    """Build the provisioning command for the request's image version."""
+    image = request.image
     qemu = {
-        "qemu_vcpus": qemu_vcpus,
-        "qemu_memory_mb": qemu_memory_mb,
-        "qemu_disk_size_gb": qemu_disk_size_gb,
+        "qemu_vcpus": request.qemu_vcpus,
+        "qemu_memory_mb": request.qemu_memory_mb,
+        "qemu_disk_size_gb": request.qemu_disk_size_gb,
     }
     guest_os = normalize_guest_os(getattr(image, "guest_os", None))
+    runner_ref = str(getattr(image, "runner_ref", ""))
     if clones_image_instance(image):
         return ProvisioningCommand(
             TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE,
             runner_events.TASK_CREATE_WORKSPACE_FROM_IMAGE_INSTANCE,
             {
-                "workspace_id": str(workspace_id),
-                "workspace_name": workspace_name,
-                "image_ref": image.runner_ref,
+                "workspace_id": str(request.workspace_id),
+                "workspace_name": request.workspace_name,
+                "image_ref": runner_ref,
                 **qemu,
                 "guest_os": guest_os,
             },
@@ -138,13 +150,13 @@ def provisioning_command(
         TaskType.CREATE_WORKSPACE,
         runner_events.TASK_CREATE_WORKSPACE,
         {
-            "workspace_id": str(workspace_id),
-            "repos": list(repos),
-            "workspace_name": workspace_name,
+            "workspace_id": str(request.workspace_id),
+            "repos": list(request.repos),
+            "workspace_name": request.workspace_name,
             **qemu,
             "configure_commands": [],
-            "image_instance_id": str(image.id),
-            "base_image_path": image.runner_ref,
+            "image_instance_id": str(getattr(image, "id", "")),
+            "base_image_path": runner_ref,
             "guest_os": guest_os,
         },
     )

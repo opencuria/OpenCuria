@@ -67,12 +67,3 @@ class DeletionGraph(TypedDict):
     snapshots: list[GraphSnapshot]
     counts: GraphCounts
     fingerprint: str
-
-
-class DeletionApproval(DeletionGraph, total=False):
-    """The stored approval: the graph plus the bookkeeping retries add."""
-
-    #: Bounded retries spent per graph key since the request was last reopened.
-    retry_counts: dict[str, int]
-    #: Child task ids that failed and were replaced by a retry.
-    failed_children: list[str]

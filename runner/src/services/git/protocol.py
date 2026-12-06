@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import TypeAlias
 
+from src.generated.realtime_runner import GIT_OPERATION_ARGS
 from src.runtime.diagnostics import WORKSPACE_UNREACHABLE
 from src.runtime.json_values import JsonObject
 from src.services.workspace_helpers import redact_credentials
@@ -55,100 +56,20 @@ RECORD_SEP = "\x1e"
 _NET_OPS = frozenset({"fetch", "pull", "push", "sync", "checkout_remote_branch"})
 
 
-GIT_OPERATIONS = (
-    "list_repos",
-    "repo_snapshot",
-    "repo_history",
-    "working_diff",
-    "commit_details",
-    "file_content",
-    "stage_patch",
-    "unstage_patch",
-    "discard_patch",
-    "stage",
-    "unstage",
-    "discard",
-    "commit",
-    "fetch",
-    "pull",
-    "push",
-    "sync",
-    "checkout_branch",
-    "checkout_commit",
-    "checkout_remote_branch",
-    "create_branch",
-    "rename_branch",
-    "delete_branch",
-    "merge_into_current",
-    "merge_current_into",
-    "merge_abort",
-    "stash_apply",
-    "stash_pop",
-    "stash_drop",
-    "stash_branch",
-)
-
-#: Allowed operation-specific arg keys per git operation (defense-in-depth:
-#: the runner protocol is a trust boundary, so unknown keys are rejected
-#: before any askpass/repo work — mirroring the backend allow-list).
-#: ``author_name``/``author_email`` are only ever injected server-side by
-#: the backend for ``commit`` (never accepted from an external Git client),
-#: so the runner allows them on ``commit`` only.
-GIT_ALLOWED_ARGS: dict[str, frozenset[str]] = {
-    "list_repos": frozenset(),
-    "repo_snapshot": frozenset(),
-    "repo_history": frozenset({"history_limit", "history_skip", "branch"}),
-    "working_diff": frozenset(),
-    "commit_details": frozenset({"commit"}),
-    "file_content": frozenset({"path", "revision"}),
-    "stage_patch": frozenset(
-        {"path", "patch", "expected_index_revision", "expected_worktree_revision"}
-    ),
-    "unstage_patch": frozenset(
-        {
-            "path",
-            "patch",
-            "old_path",
-            "expected_head_revision",
-            "expected_index_revision",
-            "expected_worktree_revision",
-        }
-    ),
-    "discard_patch": frozenset(
-        {"path", "patch", "expected_index_revision", "expected_worktree_revision"}
-    ),
-    "stage": frozenset({"paths"}),
-    "unstage": frozenset({"paths"}),
-    "discard": frozenset({"paths"}),
-    "commit": frozenset({"message", "author_name", "author_email"}),
-    "fetch": frozenset({"remote"}),
-    "pull": frozenset({"remote", "branch"}),
-    "push": frozenset({"remote", "set_upstream"}),
-    "sync": frozenset({"remote"}),
-    "checkout_branch": frozenset({"branch"}),
-    "checkout_commit": frozenset({"commit"}),
-    "checkout_remote_branch": frozenset({"remote_ref", "local_name"}),
-    "create_branch": frozenset({"branch", "start_point", "checkout"}),
-    "rename_branch": frozenset({"new_branch", "old_branch"}),
-    "delete_branch": frozenset({"branch"}),
-    "merge_into_current": frozenset({"branch", "message"}),
-    "merge_current_into": frozenset({"target", "message"}),
-    "merge_abort": frozenset(),
-    "stash_apply": frozenset({"stash"}),
-    "stash_pop": frozenset({"stash"}),
-    "stash_drop": frozenset({"stash"}),
-    "stash_branch": frozenset({"stash", "branch"}),
-}
+#: The git operations the runner executes: the keys of the contract's
+#: per-operation argument map (``contracts/realtime/runner.schema.json``).
+GIT_OPERATIONS = tuple(GIT_OPERATION_ARGS)
 
 
 def check_git_args_allowed(operation: str, params: Iterable[str]) -> None:
     """Reject unknown operation-specific arg keys fail-closed.
 
-    Raises :class:`ValueError` (surfaced as structured ``invalid_argument``)
-    before any askpass/repo work.  Required-shape validation stays in the
-    per-operation handlers.
+    The runner protocol is a trust boundary: keys outside the contract's
+    ``GIT_OPERATION_ARGS`` raise :class:`ValueError` (surfaced as structured
+    ``invalid_argument``) before any askpass/repo work. Required-shape
+    validation stays in the per-operation handlers.
     """
-    allowed = GIT_ALLOWED_ARGS.get(operation)
+    allowed = GIT_OPERATION_ARGS.get(operation)
     if allowed is None:
         raise ValueError(f"Unknown git operation: {operation!r}")
     for key in params:

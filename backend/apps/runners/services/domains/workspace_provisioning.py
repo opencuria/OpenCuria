@@ -17,6 +17,7 @@ from apps.runners.domain.desktop import (
     validate_desktop_geometry,
 )
 from apps.runners.domain.provisioning import (
+    ProvisioningRequest,
     clones_image_instance,
     disk_size_for,
     provisioning_command,
@@ -259,14 +260,18 @@ class WorkspaceProvisioningService:
         task_id = generate_uuid()
 
         disk_size_gb = disk_size_for(disk_size_gb, selected_image)
+        # A clone carries its source's files; repos are cloned only on fresh images.
+        repos = [] if clones_image_instance(selected_image) else repos
         command = provisioning_command(
-            workspace_id=workspace_id,
-            workspace_name=workspace_name,
-            image=selected_image,
-            repos=[] if clones_image_instance(selected_image) else repos,
-            qemu_vcpus=vcpus,
-            qemu_memory_mb=memory_mb,
-            qemu_disk_size_gb=disk_size_gb,
+            ProvisioningRequest(
+                workspace_id=workspace_id,
+                workspace_name=workspace_name,
+                image=selected_image,
+                repos=repos,
+                qemu_vcpus=vcpus,
+                qemu_memory_mb=memory_mb,
+                qemu_disk_size_gb=disk_size_gb,
+            )
         )
         workspace, task = await sync_to_async(
             WorkspaceConfigurationService().create, thread_sensitive=True
@@ -281,7 +286,7 @@ class WorkspaceProvisioningService:
                 qemu_disk_size_gb=disk_size_gb,
                 desktop_width=geometry[0],
                 desktop_height=geometry[1],
-                repos=list(command.payload.get("repos", [])),
+                repos=list(repos),
                 created_by=user,
             ),
             _selection(resolved, organization_id, request.attachments),

@@ -11,7 +11,7 @@ from django.conf import settings
 from django.db import models
 from typing_extensions import override
 
-from apps.runners.domain.deletion import DeletionApproval, DeletionGraph
+from apps.runners.domain.deletion import DeletionGraph
 from common.exceptions import ConflictError
 from common.guest_os import LINUX, WINDOWS
 from common.models import creation_timestamp, update_timestamp, uuid_primary_key
@@ -567,6 +567,15 @@ class ImageInstance(WriteOnceRecord):
             raise ValueError("Image generation identity is immutable")
         if previous["runner_ref"] and previous["runner_ref"] != self.runner_ref:
             raise ValueError("Image generation target is immutable")
+
+
+class DeletionApproval(DeletionGraph, total=False):
+    """The stored approval: the graph plus the bookkeeping retries add."""
+
+    #: Bounded retries spent per graph key since the request was last reopened.
+    retry_counts: dict[str, int]
+    #: Child task ids that failed and were replaced by a retry.
+    failed_children: list[str]
 
 
 class ImageDeletionRequest(models.Model):

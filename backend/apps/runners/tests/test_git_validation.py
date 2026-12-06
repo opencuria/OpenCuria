@@ -4,15 +4,31 @@ from __future__ import annotations
 
 import pytest
 
-from apps.runners.domain.git_validation import validate_git_args, validate_repo_path
+from apps.runners.domain.git_validation import (
+    _VALIDATORS,
+    GIT_ALLOWED_ARGS,
+    SERVER_INJECTED_ARGS,
+    validate_git_args,
+    validate_repo_path,
+)
 from apps.runners.schemas.git import GitOperationIn
+from common.generated.realtime_runner import GIT_OPERATION_ARGS
+
+
+def test_operations_and_argument_keys_come_from_the_contract():
+    """One map in the realtime contract; clients never send commit identity."""
+    assert set(_VALIDATORS) == set(GIT_OPERATION_ARGS) == set(GIT_ALLOWED_ARGS)
+    for operation, keys in GIT_OPERATION_ARGS.items():
+        assert GIT_ALLOWED_ARGS[operation] == keys - SERVER_INJECTED_ARGS
+    assert GIT_OPERATION_ARGS["commit"] == {"message", "author_name", "author_email"}
+    assert GIT_ALLOWED_ARGS["commit"] == {"message"}
 
 
 @pytest.mark.parametrize(
     ("operation", "args"),
     [
         ("rm_rf_everything", {}),
-        ("list_repos", {"env": {"GIT_DIR": "/tmp"}}),
+        ("list_repos", {"env": {"GIT_DIR": "/srv/other.git"}}),
         ("repo_snapshot", {"history_limit": 5}),
         ("stage", {"paths": ["a"], "env": {}}),
         ("commit", {"message": "x", "author_name": "Mallory"}),
@@ -30,39 +46,64 @@ def test_unknown_operations_and_free_arguments_are_rejected(operation, args):
 
 
 @pytest.mark.parametrize(
-    ("operation", "args"),
+    ("operation", "args", "message"),
     [
-        ("stage", {}),
-        ("stage", {"paths": "a.txt"}),
-        ("stage", {"paths": [123]}),
-        ("commit", {}),
-        ("commit_details", {"commit": "zzz"}),
-        ("checkout_branch", {"branch": ""}),
-        ("fetch", {"remote": "   "}),
-        ("pull", {"branch": "main"}),
-        ("checkout_remote_branch", {"remote_ref": ""}),
-        ("repo_history", {"history_limit": 0}),
-        ("repo_history", {"history_limit": 501}),
-        ("repo_history", {"history_skip": -1}),
-        ("stash_apply", {"stash": "HEAD"}),
-        ("stash_apply", {"stash": "stash@{0}; rm -rf /"}),
-        ("stash_pop", {"stash": "stash@{9999999999}"}),
-        ("stash_drop", {"stash": "stash@{0} --force"}),
-        ("stash_branch", {"stash": "stash@{0}", "branch": ""}),
-        ("stage_patch", {"path": "../outside", "patch": "@@ -1 +1 @@\n-a\n+b\n"}),
-        ("stage_patch", {"path": "a", "patch": "diff --git a/a b/a\n"}),
-        ("file_content", {"path": ".git/config", "revision": "index"}),
-        ("file_content", {"path": "a", "revision": "HEAD:../private"}),
+        ("stage", {}, "paths is required"),
+        ("stage", {"paths": "a.txt"}, "paths is required"),
+        ("stage", {"paths": [123]}, "non-empty strings"),
+        ("commit", {}, "message is required"),
+        ("commit_details", {"commit": "zzz"}, "Invalid commit hash"),
+        ("checkout_branch", {"branch": ""}, "branch is required"),
+        ("fetch", {"remote": "   "}, "Invalid remote"),
+        ("pull", {"branch": "main"}, "remote is required"),
+        ("checkout_remote_branch", {"remote_ref": ""}, "remote_ref is required"),
+        ("repo_history", {"history_limit": 0}, "history_limit must be"),
+        ("repo_history", {"history_limit": 501}, "history_limit must be"),
+        ("repo_history", {"history_limit": None}, "history_limit must be"),
+        ("repo_history", {"history_skip": -1}, "history_skip must be"),
+        ("stash_apply", {"stash": "HEAD"}, "Invalid stash"),
+        ("stash_apply", {"stash": "stash@{0}; rm -rf /"}, "Invalid stash"),
+        ("stash_pop", {"stash": "stash@{9999999999}"}, "Invalid stash"),
+        ("stash_drop", {"stash": "stash@{0} --force"}, "Invalid stash"),
+        ("stash_branch", {"stash": "stash@{0}", "branch": ""}, "branch is required"),
+        (
+            "stage_patch",
+            {"path": "../outside", "patch": "@@ -1 +1 @@\n-a\n+b\n"},
+            "inside the repository",
+        ),
+        (
+            "stage_patch",
+            {"path": "a", "patch": "diff --git a/a b/a\n"},
+            "unified diff hunks",
+        ),
+        (
+            "file_content",
+            {"path": ".git/config", "revision": "index"},
+            "inside the repository",
+        ),
+        (
+            "file_content",
+            {"path": "a", "revision": "HEAD:../private"},
+            "Invalid file revision",
+        ),
     ],
 )
-def test_missing_and_malformed_fields_are_rejected(operation, args):
-    with pytest.raises(ValueError):
+def test_missing_and_malformed_fields_are_rejected(operation, args, message):
+    with pytest.raises(ValueError, match=message):
         validate_git_args(operation, args)
 
 
-@pytest.mark.parametrize("repo_path", ["", "   ", "/etc/passwd", "/workspace/../etc"])
-def test_repo_paths_must_stay_inside_the_workspace(repo_path):
-    with pytest.raises(ValueError):
+@pytest.mark.parametrize(
+    ("repo_path", "message"),
+    [
+        ("", "non-empty string"),
+        ("   ", "non-empty string"),
+        ("/etc/passwd", "under /workspace"),
+        ("/workspace/../etc", "under /workspace"),
+    ],
+)
+def test_repo_paths_must_stay_inside_the_workspace(repo_path, message):
+    with pytest.raises(ValueError, match=message):
         validate_repo_path(repo_path)
 
 
@@ -106,14 +147,14 @@ def test_unstage_requires_head_token_and_validates_rename_source():
         validated.model_dump(exclude={"operation", "repo_path"}, exclude_none=True)
         == payload
     )
-    for changes in (
-        {"expected_head_revision": None},
-        {"old_path": "../outside"},
-        {"old_path": ".git/config"},
+    for changes, message in (
+        ({"expected_head_revision": None}, "Invalid expected_head_revision"),
+        ({"old_path": "../outside"}, "inside the repository"),
+        ({"old_path": ".git/config"}, "inside the repository"),
     ):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match=message):
             validate_git_args("unstage_patch", {**payload, **changes})
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match=message):
             GitOperationIn(
                 operation="unstage_patch",
                 repo_path="/workspace/repo",

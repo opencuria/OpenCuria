@@ -747,6 +747,118 @@
     "PROCESS_VERIFY_MAX_ENTRIES": {
       "value": 100,
       "description": "Most expected processes one harness:process_verify may carry."
+    },
+    "GIT_OPERATION_ARGS": {
+      "value": {
+        "list_repos": [],
+        "repo_snapshot": [],
+        "repo_history": [
+          "branch",
+          "history_limit",
+          "history_skip"
+        ],
+        "working_diff": [],
+        "commit_details": [
+          "commit"
+        ],
+        "file_content": [
+          "path",
+          "revision"
+        ],
+        "stage_patch": [
+          "expected_index_revision",
+          "expected_worktree_revision",
+          "patch",
+          "path"
+        ],
+        "unstage_patch": [
+          "expected_head_revision",
+          "expected_index_revision",
+          "expected_worktree_revision",
+          "old_path",
+          "patch",
+          "path"
+        ],
+        "discard_patch": [
+          "expected_index_revision",
+          "expected_worktree_revision",
+          "patch",
+          "path"
+        ],
+        "stage": [
+          "paths"
+        ],
+        "unstage": [
+          "paths"
+        ],
+        "discard": [
+          "paths"
+        ],
+        "commit": [
+          "author_email",
+          "author_name",
+          "message"
+        ],
+        "fetch": [
+          "remote"
+        ],
+        "pull": [
+          "branch",
+          "remote"
+        ],
+        "push": [
+          "remote",
+          "set_upstream"
+        ],
+        "sync": [
+          "remote"
+        ],
+        "checkout_branch": [
+          "branch"
+        ],
+        "checkout_commit": [
+          "commit"
+        ],
+        "checkout_remote_branch": [
+          "local_name",
+          "remote_ref"
+        ],
+        "create_branch": [
+          "branch",
+          "checkout",
+          "start_point"
+        ],
+        "rename_branch": [
+          "new_branch",
+          "old_branch"
+        ],
+        "delete_branch": [
+          "branch"
+        ],
+        "merge_into_current": [
+          "branch",
+          "message"
+        ],
+        "merge_current_into": [
+          "message",
+          "target"
+        ],
+        "merge_abort": [],
+        "stash_apply": [
+          "stash"
+        ],
+        "stash_pop": [
+          "stash"
+        ],
+        "stash_drop": [
+          "stash"
+        ],
+        "stash_branch": [
+          "branch",
+          "stash"
+        ]
+      },
+      "description": "Argument keys each git:operation accepts; the runner rejects any other key before running Git. The keys of this map are the git operations. author_name/author_email on commit are injected by the backend from the authenticated account, never taken from a Git client."
     }
   },
   "$defs": {

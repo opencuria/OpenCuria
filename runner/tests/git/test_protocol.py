@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from src.generated.realtime_runner import GIT_OPERATION_ARGS
 from src.runtime.guest_paths import guest_temp_path
 from src.services.git.commands import (
     GIT_ASKPASS_SCRIPT_BODY,
@@ -16,7 +17,6 @@ from src.services.git.commands import (
 )
 from src.services.git.parsing import changes_from_status_v2, discovery_repo_roots
 from src.services.git.protocol import (
-    GIT_ALLOWED_ARGS,
     GIT_OPERATIONS,
     GitError,
     check_git_args_allowed,
@@ -123,17 +123,18 @@ def test_author_identity_validation() -> None:
             validate_author_email(bad)
 
 
-def test_allow_list_mirrors_backend_contract() -> None:
-    """The runner re-checks the backend's per-operation argument map."""
+def test_allow_list_is_the_contract_argument_map() -> None:
+    """The runner checks the contract's per-operation argument map."""
     assert "exec" not in GIT_OPERATIONS
-    assert GIT_ALLOWED_ARGS["list_repos"] == frozenset()
-    assert GIT_ALLOWED_ARGS["repo_history"] == {
+    assert tuple(GIT_OPERATION_ARGS) == GIT_OPERATIONS
+    assert GIT_OPERATION_ARGS["list_repos"] == frozenset()
+    assert GIT_OPERATION_ARGS["repo_history"] == {
         "history_limit",
         "history_skip",
         "branch",
     }
-    assert GIT_ALLOWED_ARGS["commit"] == {"message", "author_name", "author_email"}
-    assert GIT_ALLOWED_ARGS["checkout_remote_branch"] == {"remote_ref", "local_name"}
+    assert GIT_OPERATION_ARGS["commit"] == {"message", "author_name", "author_email"}
+    assert GIT_OPERATION_ARGS["checkout_remote_branch"] == {"remote_ref", "local_name"}
     for operation, args in [
         ("commit", {"message_b64": "eA=="}),
         ("repo_snapshot", {"env": {}}),

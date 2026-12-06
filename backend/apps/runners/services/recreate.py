@@ -14,7 +14,11 @@ from typing import TYPE_CHECKING
 import structlog
 
 from apps.licensing.services.admission import WindowsLicenseAdmission
-from apps.runners.domain.provisioning import disk_size_for, provisioning_command
+from apps.runners.domain.provisioning import (
+    ProvisioningRequest,
+    disk_size_for,
+    provisioning_command,
+)
 from apps.runners.enums import TaskType
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.workspaces import Task, Workspace, WorkspaceRecreateRequest
@@ -212,13 +216,15 @@ class RecreateService:
             task_type = TaskType.STOP_WORKSPACE
         else:
             command = provisioning_command(
-                workspace_id=ws.id,
-                workspace_name=ws.name,
-                image=ws.base_image_instance,
-                repos=ws.repos or [],
-                qemu_vcpus=ws.qemu_vcpus,
-                qemu_memory_mb=ws.qemu_memory_mb,
-                qemu_disk_size_gb=ws.qemu_disk_size_gb,
+                ProvisioningRequest(
+                    workspace_id=ws.id,
+                    workspace_name=ws.name,
+                    image=ws.base_image_instance,
+                    repos=ws.repos or [],
+                    qemu_vcpus=ws.qemu_vcpus,
+                    qemu_memory_mb=ws.qemu_memory_mb,
+                    qemu_disk_size_gb=ws.qemu_disk_size_gb,
+                )
             )
             task_type = command.task_type
             operation_payload = command.payload

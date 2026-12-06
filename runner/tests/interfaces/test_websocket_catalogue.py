@@ -35,7 +35,11 @@ def _sources() -> list[tuple[Path, ast.Module]]:
 
 def _constant_names(events: tuple[str, ...]) -> dict[str, str]:
     """Map the catalogue constant names of *events* to their event names."""
-    names = {value: key for key, value in vars(protocol).items() if key.isupper()}
+    names = {
+        value: key
+        for key, value in vars(protocol).items()
+        if key.isupper() and isinstance(value, str)
+    }
     return {names[event]: str(event) for event in events}
 
 

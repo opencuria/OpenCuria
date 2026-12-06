@@ -25,7 +25,10 @@ from asgiref.sync import sync_to_async
 
 from apps.accounts.models import User
 from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
-from apps.runners.domain.git_validation import validate_git_args, validate_repo_path
+from apps.runners.domain.git_validation import (
+    validate_file_revision,
+    validate_repo_path,
+)
 from apps.workspace_files.media_types import ARCHIVE_TYPE, MediaType, media_type
 from apps.workspace_files.services import guest_scripts, tokens, transfers
 from apps.workspace_files.services.thumbnails import ThumbnailRenderer
@@ -175,13 +178,11 @@ class WorkspaceFileService:
         """
         try:
             repo = clean_workspace_path(validate_repo_path(side.repo_path))
-            args = validate_git_args(
-                "file_content", {"path": side.path, "revision": side.revision}
-            )
+            target = validate_file_revision(side.path, side.revision)
         except ValueError as exc:
             raise FileAccessError(400, "invalid_path", str(exc)) from exc
-        file_path = clean_workspace_path(posixpath.join(repo, args["path"]))
-        if args["revision"] == "worktree":
+        file_path = clean_workspace_path(posixpath.join(repo, target.path))
+        if target.revision == "worktree":
             return await self.links(
                 workspace_id, [file_path], user=user, organization_id=organization_id
             )
@@ -190,9 +191,9 @@ class WorkspaceFileService:
         )
         # Stage 0 keeps a file named like "1:x" from naming a merge stage.
         prefix = {"index": ":0:", "head": "HEAD:"}.get(
-            args["revision"], f"{args['revision']}:"
+            target.revision, f"{target.revision}:"
         )
-        entry = await self._stat_blob(workspace_id, repo, prefix + args["path"])
+        entry = await self._stat_blob(workspace_id, repo, prefix + target.path)
         expires_at = tokens.read_link_expiry()
         link = _link(
             entry,

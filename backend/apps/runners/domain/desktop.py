@@ -10,7 +10,7 @@ MIN_DESKTOP_HEIGHT = 600
 MAX_DESKTOP_HEIGHT = 2160
 
 
-def validate_desktop_dimension(value: int, *, kind: str) -> int:
+def validate_desktop_dimension(value: object, *, kind: str) -> int:
     """Return *value* when it is a valid even desktop dimension.
 
     Args:
@@ -23,7 +23,7 @@ def validate_desktop_dimension(value: int, *, kind: str) -> int:
     name = "Width" if kind == "width" else "Height"
     minimum = MIN_DESKTOP_WIDTH if kind == "width" else MIN_DESKTOP_HEIGHT
     maximum = MAX_DESKTOP_WIDTH if kind == "width" else MAX_DESKTOP_HEIGHT
-    if not isinstance(value, int) or isinstance(value, bool):
+    if type(value) is not int:  # bool is an int subclass, not a size
         raise ValueError(f"{name} must be an integer.")
     if value % 2 != 0:
         raise ValueError(f"{name} must be an even number.")

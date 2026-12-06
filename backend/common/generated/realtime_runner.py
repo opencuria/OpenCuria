@@ -4,7 +4,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Mapping
+from types import MappingProxyType
 from typing import Any, Final, Generic, Literal, NotRequired, Protocol, TypeAlias, TypeVar
 
 from typing_extensions import Self, TypedDict
@@ -1433,6 +1434,42 @@ FILE_READ_DEFAULT_BYTES: Final = 5242880
 
 #: Most expected processes one harness:process_verify may carry.
 PROCESS_VERIFY_MAX_ENTRIES: Final = 100
+
+#: Argument keys each git:operation accepts; the runner rejects any other key before running Git. The keys of this map are the git operations. author_name/author_email on commit are injected by the backend from the authenticated account, never taken from a Git client.
+GIT_OPERATION_ARGS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
+    {
+        "list_repos": frozenset(),
+        "repo_snapshot": frozenset(),
+        "repo_history": frozenset({"branch", "history_limit", "history_skip"}),
+        "working_diff": frozenset(),
+        "commit_details": frozenset({"commit"}),
+        "file_content": frozenset({"path", "revision"}),
+        "stage_patch": frozenset({"expected_index_revision", "expected_worktree_revision", "patch", "path"}),
+        "unstage_patch": frozenset({"expected_head_revision", "expected_index_revision", "expected_worktree_revision", "old_path", "patch", "path"}),
+        "discard_patch": frozenset({"expected_index_revision", "expected_worktree_revision", "patch", "path"}),
+        "stage": frozenset({"paths"}),
+        "unstage": frozenset({"paths"}),
+        "discard": frozenset({"paths"}),
+        "commit": frozenset({"author_email", "author_name", "message"}),
+        "fetch": frozenset({"remote"}),
+        "pull": frozenset({"branch", "remote"}),
+        "push": frozenset({"remote", "set_upstream"}),
+        "sync": frozenset({"remote"}),
+        "checkout_branch": frozenset({"branch"}),
+        "checkout_commit": frozenset({"commit"}),
+        "checkout_remote_branch": frozenset({"local_name", "remote_ref"}),
+        "create_branch": frozenset({"branch", "checkout", "start_point"}),
+        "rename_branch": frozenset({"new_branch", "old_branch"}),
+        "delete_branch": frozenset({"branch"}),
+        "merge_into_current": frozenset({"branch", "message"}),
+        "merge_current_into": frozenset({"message", "target"}),
+        "merge_abort": frozenset(),
+        "stash_apply": frozenset({"stash"}),
+        "stash_pop": frozenset({"stash"}),
+        "stash_drop": frozenset({"stash"}),
+        "stash_branch": frozenset({"branch", "stash"}),
+    }
+)
 
 
 def check_frame_size(encoded: str | bytes | list[str | bytes]) -> None:
