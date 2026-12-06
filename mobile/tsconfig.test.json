@@ -10,6 +10,7 @@
     "src/platform/test-mocks/**/*.ts",
     "src/settings/testUtils.tsx",
     "plugins/**/*.test.ts",
+    "modules/**/*.test.ts",
     "expo-env.d.ts",
     ".expo/types/**/*.ts"
   ],

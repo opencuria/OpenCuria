@@ -6,6 +6,10 @@ export default {
   root: fileURLToPath(new URL(".", import.meta.url)),
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts", "plugins/**/*.test.ts"],
+    include: [
+      "src/**/*.test.ts",
+      "plugins/**/*.test.ts",
+      "modules/**/*.test.ts",
+    ],
   },
 };
