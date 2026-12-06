@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import {
   ActivityIndicator,
   Platform,
@@ -22,6 +22,19 @@ import { ToolDetailSheet } from "../ToolDetailSheet";
 import { GitDiffSheet, type GitDiffTarget } from "./GitDiffSheet";
 import { dirName, fileName, statusColor } from "./gitStyle";
 
+/** The text unless it is missing or empty, else the fallback. */
+function textOr(text: string | null | undefined, fallback: string): string {
+  return typeof text === "string" && text !== "" ? text : fallback;
+}
+
+/** Subject and body, from the loaded details where they have them. */
+function commitText(commit: GitCommit, details: GitCommitDetails | null) {
+  return {
+    subject: textOr(details?.message, commit.message),
+    body: (details?.body ?? commit.body ?? "").trim(),
+  };
+}
+
 function formatDate(iso: string | undefined): string {
   if (!iso) return "";
   const date = new Date(iso);
@@ -32,6 +45,186 @@ function formatDate(iso: string | undefined): string {
         timeStyle: "short",
       });
 }
+
+/** The commit's details; the last ones stay while they reload. */
+function useShownDetails(
+  commit: GitCommit | null,
+  loaded: GitCommitDetails | null,
+): GitCommitDetails | null {
+  const [last, setLast] = useState<GitCommitDetails | null>(null);
+  if (loaded && loaded !== last) setLast(loaded);
+  if (loaded) return loaded;
+  return commit && last?.hash === commit.hash ? last : null;
+}
+
+/** The diff opened above the sheet; closed when another commit is shown. */
+function useFileDiff(hash: string | undefined) {
+  const [diff, setDiff] = useState<GitDiffTarget | null>(null);
+  const [diffHash, setDiffHash] = useState(hash);
+  if (hash !== diffHash) {
+    setDiffHash(hash);
+    setDiff(null);
+  }
+  return [diff, setDiff] as const;
+}
+
+function ChangeStats({
+  additions,
+  deletions,
+}: {
+  additions: number;
+  deletions: number;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <Text style={styles.stats}>
+      <Text style={{ color: statusColor(theme, "A") }}>+{additions}</Text>{" "}
+      <Text style={{ color: statusColor(theme, "D") }}>−{deletions}</Text>
+    </Text>
+  );
+}
+
+function CommitMeta({
+  commit,
+  details,
+}: {
+  commit: GitCommit;
+  details: GitCommitDetails | null;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const email = commit.authorEmail ? ` <${commit.authorEmail}>` : "";
+  const committer = details?.committer;
+  const parents = commit.parents;
+  return (
+    <View style={[styles.meta, { borderColor: theme.border }]}>
+      <MetaRow label="Author" value={`${commit.author}${email}`} />
+      <MetaRow
+        label="Date"
+        value={formatDate(textOr(details?.authorDate, commit.timestamp))}
+      />
+      {committer && committer !== commit.author ? (
+        <MetaRow label="Committer" value={committer} />
+      ) : null}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Copy commit hash"
+        onPress={() => void Clipboard.setStringAsync(commit.hash)}
+      >
+        <MetaRow label="Commit" value={commit.hash} mono />
+      </Pressable>
+      {parents.length ? (
+        <MetaRow
+          label={parents.length > 1 ? "Parents" : "Parent"}
+          value={parents.map((hash) => hash.slice(0, 8)).join(", ")}
+          mono
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function filesTitle(details: GitCommitDetails | null, count: number): string {
+  if (!details) return "FILES CHANGED";
+  return count === 1 ? "1 FILE CHANGED" : `${String(count)} FILES CHANGED`;
+}
+
+function CommitFileRow({
+  file,
+  onPress,
+}: {
+  file: GitCommitFile;
+  onPress: () => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const renamed = file.oldPath !== file.newPath;
+  const detail = renamed
+    ? `${file.oldPath} → ${file.newPath}`
+    : dirName(file.newPath);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Show changes in ${file.newPath}`}
+      onPress={onPress}
+      android_ripple={{ color: theme.controlFill }}
+      style={({ pressed }) => [
+        styles.file,
+        pressed && { backgroundColor: theme.controlFill },
+      ]}
+      testID="git-commit-file"
+    >
+      <WorkspaceFileIcon path={file.newPath} size={18} />
+      <View style={styles.fileText}>
+        <Text
+          numberOfLines={1}
+          style={[styles.fileName, { color: theme.text }]}
+        >
+          {fileName(file.newPath)}
+        </Text>
+        {detail ? (
+          <Text
+            numberOfLines={1}
+            style={[styles.fileDir, { color: theme.subtleText }]}
+          >
+            {detail}
+          </Text>
+        ) : null}
+      </View>
+      <ChangeStats additions={file.additions} deletions={file.deletions} />
+      <Text style={[styles.status, { color: statusColor(theme, file.status) }]}>
+        {file.status}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** Changed files, or loading / the error until the first details arrive. */
+function CommitFiles({
+  details,
+  loading,
+  error,
+  onRetry,
+  onOpen,
+}: {
+  details: GitCommitDetails | null;
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+  onOpen: (file: GitCommitFile) => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  if (!details && loading)
+    return (
+      <ActivityIndicator color={theme.subtleText} style={{ marginTop: 16 }} />
+    );
+  if (!details && error)
+    return (
+      <View style={{ gap: 10 }}>
+        <Text style={{ color: theme.danger }}>{error}</Text>
+        <Button
+          title="Try again"
+          compact
+          onPress={onRetry}
+          style={{ alignSelf: "flex-start" }}
+        />
+      </View>
+    );
+  return (
+    <>
+      {(details?.fileChanges ?? []).map((file) => (
+        <CommitFileRow
+          key={`${file.oldPath}->${file.newPath}`}
+          file={file}
+          onPress={() => {
+            onOpen(file);
+          }}
+        />
+      ))}
+    </>
+  );
+}
+
+const sum = (files: GitCommitFile[], field: "additions" | "deletions") =>
+  files.reduce((total, file) => total + file[field], 0);
 
 /**
  * Commit summary and changed files. Tapping a file opens its diff above this
@@ -61,28 +254,16 @@ export function GitCommitSheet({
   onClose: () => void;
 }): React.JSX.Element | null {
   const { theme } = useTheme();
-  const [diff, setDiff] = useState<GitDiffTarget | null>(null);
-  const hash = commit?.hash;
-  useEffect(() => {
-    setDiff(null);
-  }, [hash]);
-  const last = useRef<GitCommitDetails | null>(null);
-  if (loadedDetails) last.current = loadedDetails;
-  const details =
-    loadedDetails ??
-    (commit && last.current?.hash === commit.hash ? last.current : null);
+  const [diff, setDiff] = useFileDiff(commit?.hash);
+  const details = useShownDetails(commit, loadedDetails);
   if (!commit) return null;
-  const subject = details?.message || commit.message;
-  const body = (details?.body ?? commit.body ?? "").trim();
+  const { subject, body } = commitText(commit, details);
   const files = details?.fileChanges ?? [];
-  const additions = files.reduce((sum, file) => sum + file.additions, 0);
-  const deletions = files.reduce((sum, file) => sum + file.deletions, 0);
-  const short = commit.hash.slice(0, 8);
   return (
     <ToolDetailSheet
       visible
       onClose={onClose}
-      title={commit.stash ? commit.stash.selector : short}
+      title={commit.stash ? commit.stash.selector : commit.hash.slice(0, 8)}
       subtitle={commit.author}
       actions={actions}
       onAction={onAction}
@@ -97,123 +278,27 @@ export function GitCommitSheet({
             {body}
           </Text>
         ) : null}
-        <View style={[styles.meta, { borderColor: theme.border }]}>
-          <MetaRow
-            label="Author"
-            value={`${commit.author}${commit.authorEmail ? ` <${commit.authorEmail}>` : ""}`}
-          />
-          <MetaRow
-            label="Date"
-            value={formatDate(details?.authorDate || commit.timestamp)}
-          />
-          {details &&
-          details.committer &&
-          details.committer !== commit.author ? (
-            <MetaRow label="Committer" value={details.committer} />
-          ) : null}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Copy commit hash"
-            onPress={() => void Clipboard.setStringAsync(commit.hash)}
-          >
-            <MetaRow label="Commit" value={commit.hash} mono />
-          </Pressable>
-          {commit.parents.length ? (
-            <MetaRow
-              label={commit.parents.length > 1 ? "Parents" : "Parent"}
-              value={commit.parents.map((hash) => hash.slice(0, 8)).join(", ")}
-              mono
-            />
-          ) : null}
-        </View>
+        <CommitMeta commit={commit} details={details} />
         <View style={styles.filesHeader}>
           <Text style={[styles.section, { color: theme.mutedText }]}>
-            {!details
-              ? "FILES CHANGED"
-              : files.length === 1
-                ? "1 FILE CHANGED"
-                : `${String(files.length)} FILES CHANGED`}
+            {filesTitle(details, files.length)}
           </Text>
           {files.length ? (
-            <Text style={styles.stats}>
-              <Text style={{ color: statusColor(theme, "A") }}>
-                +{additions}
-              </Text>{" "}
-              <Text style={{ color: statusColor(theme, "D") }}>
-                −{deletions}
-              </Text>
-            </Text>
+            <ChangeStats
+              additions={sum(files, "additions")}
+              deletions={sum(files, "deletions")}
+            />
           ) : null}
         </View>
-        {loading && !details ? (
-          <ActivityIndicator
-            color={theme.subtleText}
-            style={{ marginTop: 16 }}
-          />
-        ) : error && !details ? (
-          <View style={{ gap: 10 }}>
-            <Text style={{ color: theme.danger }}>{error}</Text>
-            <Button
-              title="Try again"
-              compact
-              onPress={onRetry}
-              style={{ alignSelf: "flex-start" }}
-            />
-          </View>
-        ) : (
-          files.map((file) => (
-            <Pressable
-              key={`${file.oldPath}->${file.newPath}`}
-              accessibilityRole="button"
-              accessibilityLabel={`Show changes in ${file.newPath}`}
-              onPress={() => {
-                setDiff(fileDiff(commit, file));
-              }}
-              android_ripple={{ color: theme.controlFill }}
-              style={({ pressed }) => [
-                styles.file,
-                pressed && { backgroundColor: theme.controlFill },
-              ]}
-              testID="git-commit-file"
-            >
-              <WorkspaceFileIcon path={file.newPath} size={18} />
-              <View style={styles.fileText}>
-                <Text
-                  numberOfLines={1}
-                  style={[styles.fileName, { color: theme.text }]}
-                >
-                  {fileName(file.newPath)}
-                </Text>
-                {dirName(file.newPath) || file.oldPath !== file.newPath ? (
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.fileDir, { color: theme.subtleText }]}
-                  >
-                    {file.oldPath !== file.newPath
-                      ? `${file.oldPath} → ${file.newPath}`
-                      : dirName(file.newPath)}
-                  </Text>
-                ) : null}
-              </View>
-              <Text style={styles.stats}>
-                <Text style={{ color: statusColor(theme, "A") }}>
-                  +{file.additions}
-                </Text>{" "}
-                <Text style={{ color: statusColor(theme, "D") }}>
-                  −{file.deletions}
-                </Text>
-              </Text>
-              <Text
-                style={[
-                  styles.status,
-                  { color: statusColor(theme, file.status) },
-                ]}
-              >
-                {file.status}
-              </Text>
-            </Pressable>
-          ))
-        )}
+        <CommitFiles
+          details={details}
+          loading={loading}
+          error={error}
+          onRetry={onRetry}
+          onOpen={(file) => {
+            setDiff(fileDiff(commit, file));
+          }}
+        />
       </ScrollView>
       <GitDiffSheet
         target={diff}

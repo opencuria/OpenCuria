@@ -7,15 +7,18 @@ import type {
   GitFileChange,
   GitRepo,
 } from "@opencuria/chat-core/gitTypes";
+import type { MediaCache } from "../../platform/media";
 import type { NativeMenuAction } from "../../ui/NativeMenu";
-import type { WorkspaceToolProps } from "../types";
 import type { GitBranchForm } from "./GitBranchSheet";
 import type { GitDiffTarget } from "./GitDiffSheet";
+
+/** Where the panel streams changed images to show them. */
+export type GitMedia = Pick<MediaCache, "pinLink">;
 
 /** What the Git panel's menus and confirmations act on. */
 interface GitActionContext {
   controller: GitController;
-  media: WorkspaceToolProps["media"];
+  media: GitMedia | null;
   unstaged: GitFileChange[];
   repo: GitRepo | null;
   busy: boolean;

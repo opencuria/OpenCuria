@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useRef, useState, type RefObject } from "react";
 import { Alert, StyleSheet, View, type TextInput } from "react-native";
 import { ArrowDownUp, ArrowUp, Sparkles } from "lucide-react-native";
 import { currentGitBranch } from "@opencuria/chat-core/gitModel";
@@ -16,21 +16,165 @@ import { gitActionButton } from "./gitActionButton";
 
 import { commitDrafts } from "./gitController";
 
-/**
- * The commit box: message (kept while the sheet is closed), generated
- * messages, the suggested source control action (hold for more) and the
- * merge-in-progress banner.
- */
-export function GitCommitBox({
-  controller,
-  state,
-  repo,
-  staged,
-  unstaged,
-  bulkPaths,
-  busy,
-  isDetached,
-}: {
+/** What the source control actions may do now. */
+interface CommitAbilities {
+  merging: boolean;
+  ahead: number;
+  behind: number;
+  hasUpstream: boolean;
+  canCommit: boolean;
+  canPush: boolean;
+  canTrack: boolean;
+}
+
+/** Commits to push and pull, and whether the branch tracks a remote one. */
+function trackingState(repo: GitRepo | null) {
+  const branch = currentGitBranch(repo);
+  return {
+    ahead: branch?.ahead ?? 0,
+    behind: branch?.behind ?? 0,
+    hasUpstream: branch?.upstream != null,
+  };
+}
+
+/** A merge in progress, and whether conflicts are left. */
+function mergeState(repo: GitRepo | null) {
+  return {
+    merging: Boolean(repo?.mergeState.merging),
+    conflicted: Boolean(
+      repo?.changes.some((change) => change.conflict !== null),
+    ),
+  };
+}
+
+function commitAbilities(input: {
+  repo: GitRepo | null;
+  staged: GitFileChange[];
+  bulkPaths: readonly string[];
+  busy: boolean;
+  isDetached: boolean;
+}): CommitAbilities {
+  const { repo, busy } = input;
+  const tracking = trackingState(repo);
+  const { merging, conflicted } = mergeState(repo);
+  const hasWork =
+    input.staged.length > 0 || input.bulkPaths.length > 0 || merging;
+  const remote = !busy && !input.isDetached;
+  return {
+    ...tracking,
+    merging,
+    canCommit: !busy && !conflicted && hasWork,
+    canPush: remote && (tracking.ahead > 0 || !tracking.hasUpstream),
+    canTrack: remote && tracking.hasUpstream,
+  };
+}
+
+const counted = (title: string, count: number) =>
+  count ? `${title} (${String(count)})` : title;
+
+/** The actions behind a long press on the source control button. */
+function moreActions(
+  can: CommitAbilities,
+  isDetached: boolean,
+): NativeMenuAction[] {
+  return [
+    {
+      id: "commit",
+      title: can.merging ? "Continue Merge" : "Commit",
+      symbol: "arrow.up",
+      disabled: !can.canCommit,
+    },
+    {
+      id: "commit-push",
+      title: "Commit & Push",
+      symbol: "arrow.up.circle",
+      disabled: !can.canCommit || isDetached,
+    },
+    {
+      id: "commit-sync",
+      title: "Commit & Sync",
+      symbol: "arrow.triangle.2.circlepath.circle",
+      disabled: !can.canCommit || isDetached || !can.hasUpstream,
+    },
+    {
+      id: "push",
+      title: can.hasUpstream ? counted("Push", can.ahead) : "Publish Branch",
+      symbol: can.hasUpstream ? "arrow.up" : "icloud.and.arrow.up",
+      disabled: !can.canPush,
+    },
+    {
+      id: "pull",
+      title: counted("Pull", can.behind),
+      symbol: "arrow.down",
+      disabled: !can.canTrack,
+    },
+    {
+      id: "sync",
+      title: "Sync",
+      symbol: "arrow.up.arrow.down",
+      disabled: !can.canTrack,
+    },
+  ];
+}
+
+type AfterCommit = "none" | "push" | "sync";
+
+/** Stage everything if needed, commit, then push or sync if asked. */
+async function stageAndCommit(input: {
+  controller: GitController;
+  message: string;
+  stageFirst: boolean;
+  then: AfterCommit;
+  onCommitted: () => void;
+}): Promise<void> {
+  const { controller } = input;
+  if (input.stageFirst && !(await controller.stageAll())) return;
+  if (!(await controller.commit(input.message, input.then === "push"))) return;
+  input.onCommitted();
+  if (input.then === "sync") void controller.sync();
+}
+
+function confirmStageAll(commit: () => void) {
+  Alert.alert(
+    "There are no staged changes to commit.",
+    "Would you like to stage all your changes and commit them directly?",
+    [
+      { text: "Cancel", style: "cancel" },
+      { text: "Stage All & Commit", onPress: commit },
+    ],
+  );
+}
+
+function confirmMergeAbort(controller: GitController) {
+  Alert.alert(
+    "Abort merge?",
+    "This discards the in-progress merge and restores the working tree to its state before the merge. Local merge changes will be lost.",
+    [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Abort merge",
+        style: "destructive",
+        onPress: () => {
+          void controller.mergeAbort();
+        },
+      },
+    ],
+  );
+}
+
+/** The commit message; it survives closing and reopening the sheet. */
+function useCommitMessage(controller: GitController) {
+  const [message, setMessageState] = useState(
+    () => commitDrafts.get(controller) ?? "",
+  );
+  const setMessage = (value: string) => {
+    commitDrafts.set(controller, value);
+    setMessageState(value);
+  };
+  return [message, setMessage] as const;
+}
+
+interface GitCommitBoxProps {
   controller: GitController;
   state: GitSnapshot;
   repo: GitRepo | null;
@@ -39,140 +183,91 @@ export function GitCommitBox({
   bulkPaths: readonly string[];
   busy: boolean;
   isDetached: boolean;
-}): React.JSX.Element {
-  const { theme } = useTheme();
-  const branch = currentGitBranch(repo);
-  // The commit message survives closing and reopening the sheet.
-  const [message, setMessageState] = useState(
-    () => commitDrafts.get(controller) ?? "",
-  );
-  const setMessage = (value: string) => {
-    commitDrafts.set(controller, value);
-    setMessageState(value);
-  };
-  const messageInput = useRef<TextInput>(null);
+}
 
-  // -- source control action (tap to run, hold for more actions) ---------------
-  const merging = Boolean(repo?.mergeState.merging);
-  const action = gitActionButton(repo, state.busyOperation);
-  const ahead = branch?.ahead ?? 0;
-  const behind = branch?.behind ?? 0;
-  const hasUpstream = branch?.upstream != null;
-  const canCommit =
-    !busy &&
-    !repo?.changes.some((change) => change.conflict !== null) &&
-    (staged.length > 0 || bulkPaths.length > 0 || merging);
-  const canPush = !busy && !isDetached && (ahead > 0 || !hasUpstream);
-  const canTrack = !busy && !isDetached && hasUpstream;
-
-  /**
-   * Commit as VS Code does: an empty message asks for one; with nothing
-   * staged it offers to stage every change first. Afterwards it optionally
-   * pushes or syncs.
-   */
-  const commit = (then: "none" | "push" | "sync" = "none") => {
-    if (!canCommit) return;
+/**
+ * Committing as VS Code does: an empty message asks for one; with nothing
+ * staged it offers to stage every change first. Afterwards it optionally
+ * pushes or syncs.
+ */
+function useCommitActions(
+  props: GitCommitBoxProps,
+  messageInput: RefObject<TextInput | null>,
+) {
+  const { controller, staged } = props;
+  const [message, setMessage] = useCommitMessage(controller);
+  const can = commitAbilities(props);
+  const commit = (then: AfterCommit = "none") => {
+    if (!can.canCommit) return;
     if (!message.trim()) {
       messageInput.current?.focus();
       return;
     }
-    const run = async () => {
-      if (!staged.length && !merging && !(await controller.stageAll())) return;
-      if (!(await controller.commit(message, then === "push"))) return;
-      setMessage("");
-      if (then === "sync") void controller.sync();
+    const stageFirst = !staged.length && !can.merging;
+    const run = () => {
+      void stageAndCommit({
+        controller,
+        message,
+        stageFirst,
+        then,
+        onCommitted: () => {
+          setMessage("");
+        },
+      });
     };
-    if (staged.length || merging) void run();
-    else
-      Alert.alert(
-        "There are no staged changes to commit.",
-        "Would you like to stage all your changes and commit them directly?",
-        [
-          { text: "Cancel", style: "cancel" },
-          { text: "Stage All & Commit", onPress: () => void run() },
-        ],
-      );
+    if (stageFirst) confirmStageAll(run);
+    else run();
   };
+  const handlers: Partial<Record<string, () => void>> = {
+    commit: () => {
+      commit();
+    },
+    "commit-push": () => {
+      commit("push");
+    },
+    "commit-sync": () => {
+      commit("sync");
+    },
+    push: () => void controller.push(),
+    pull: () => void controller.pull(),
+    sync: () => void controller.sync(),
+  };
+  return {
+    message,
+    setMessage,
+    commit,
+    actions: moreActions(can, props.isDetached),
+    select: (id: string) => handlers[id]?.(),
+    generate: async () => {
+      const generated = await controller.generateCommitMessage();
+      if (generated) setMessage(generated);
+    },
+  };
+}
+
+/**
+ * The commit box: message (kept while the sheet is closed), generated
+ * messages, the suggested source control action (hold for more) and the
+ * merge-in-progress banner.
+ */
+export function GitCommitBox(props: GitCommitBoxProps): React.JSX.Element {
+  const { controller, state, repo, busy } = props;
+  const { theme } = useTheme();
+  const messageInput = useRef<TextInput>(null);
+  const commits = useCommitActions(props, messageInput);
+  const action = gitActionButton(repo, state.busyOperation);
   const runAction = () => {
     if (action.kind === "publish") void controller.push();
     else if (action.kind === "sync") void controller.sync();
-    else commit();
+    else commits.commit();
   };
-  const moreActions: NativeMenuAction[] = [
-    {
-      id: "commit",
-      title: merging ? "Continue Merge" : "Commit",
-      symbol: "arrow.up",
-      disabled: !canCommit,
-    },
-    {
-      id: "commit-push",
-      title: "Commit & Push",
-      symbol: "arrow.up.circle",
-      disabled: !canCommit || isDetached,
-    },
-    {
-      id: "commit-sync",
-      title: "Commit & Sync",
-      symbol: "arrow.triangle.2.circlepath.circle",
-      disabled: !canCommit || isDetached || !hasUpstream,
-    },
-    {
-      id: "push",
-      title: hasUpstream
-        ? `Push${ahead ? ` (${String(ahead)})` : ""}`
-        : "Publish Branch",
-      symbol: hasUpstream ? "arrow.up" : "icloud.and.arrow.up",
-      disabled: !canPush,
-    },
-    {
-      id: "pull",
-      title: `Pull${behind ? ` (${String(behind)})` : ""}`,
-      symbol: "arrow.down",
-      disabled: !canTrack,
-    },
-    {
-      id: "sync",
-      title: "Sync",
-      symbol: "arrow.up.arrow.down",
-      disabled: !canTrack,
-    },
-  ];
-  const onMoreAction = (id: string) => {
-    if (id === "commit") commit();
-    else if (id === "commit-push") commit("push");
-    else if (id === "commit-sync") commit("sync");
-    else if (id === "push") void controller.push();
-    else if (id === "pull") void controller.pull();
-    else if (id === "sync") void controller.sync();
-  };
-  const generate = async () => {
-    const generated = await controller.generateCommitMessage();
-    if (generated) setMessage(generated);
-  };
-
-  const confirmMergeAbort = () => {
-    Alert.alert(
-      "Abort merge?",
-      "This discards the in-progress merge and restores the working tree to its state before the merge. Local merge changes will be lost.",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Abort merge",
-          style: "destructive",
-          onPress: () => void controller.mergeAbort(),
-        },
-      ],
-    );
-  };
-
   return (
     <View style={styles.commitBox}>
       <ComposerSurface>
         <ComposerEditor
           ref={messageInput}
-          value={message}
-          onChangeText={setMessage}
+          value={commits.message}
+          onChangeText={commits.setMessage}
           placeholder={
             repo?.currentBranch
               ? `Message (commit on '${repo.currentBranch}')`
@@ -188,16 +283,16 @@ export function GitCommitBox({
             label="Generate commit message"
             icon={Sparkles}
             busy={state.generatingCommitMessage}
-            disabled={busy || (!staged.length && !unstaged.length)}
-            onPress={() => void generate()}
+            disabled={busy || (!props.staged.length && !props.unstaged.length)}
+            onPress={() => void commits.generate()}
             testID="git-generate-message"
           />
           <View style={styles.flex} />
           <NativeContextMenu
             label="Git actions"
             fitContent
-            actions={moreActions}
-            onSelect={onMoreAction}
+            actions={commits.actions}
+            onSelect={commits.select}
           >
             {(showMenu) => (
               <ComposerAction
@@ -222,7 +317,13 @@ export function GitCommitBox({
           title="Merge in progress"
           message={`Resolve ${conflictCount(repo.changes)} then commit the result.`}
           actionLabel="Abort merge"
-          onAction={busy ? undefined : confirmMergeAbort}
+          onAction={
+            busy
+              ? undefined
+              : () => {
+                  confirmMergeAbort(controller);
+                }
+          }
           testID="git-merge-in-progress"
         />
       ) : null}

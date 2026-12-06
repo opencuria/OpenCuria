@@ -24,6 +24,7 @@ import { useTheme } from "../../ui/theme";
 import { usePointMode } from "../../voice/voiceRecording";
 import { resolveHighlightLanguage } from "./highlightLanguage";
 import { tokenizeCode, type HighlightedToken } from "./highlights";
+import { highlightedTokens } from "./HighlightedTokens";
 
 const MONO = Platform.OS === "ios" ? "Menlo" : "monospace";
 const FONT_SIZE = 12.5;
@@ -67,26 +68,12 @@ const SourceLine = memo(function SourceLine({
         numberOfLines={wrap ? undefined : 1}
         style={[styles.code, { color }, wrap && styles.wrap]}
       >
-        {tokens && tokens.length
-          ? tokens.map((token, tokenIndex) => (
-              <Text
-                key={tokenIndex}
-                style={{
-                  color: token.color ?? color,
-                  fontWeight:
-                    token.fontStyle !== null && (token.fontStyle & 2) === 2
-                      ? "700"
-                      : "400",
-                  fontStyle:
-                    token.fontStyle !== null && (token.fontStyle & 1) === 1
-                      ? "italic"
-                      : "normal",
-                }}
-              >
-                {visibleWhitespace(token.content) || " "}
-              </Text>
-            ))
-          : visibleWhitespace(line) || " "}
+        {highlightedTokens(
+          tokens,
+          color,
+          (content) => visibleWhitespace(content) || " ",
+        ) ??
+          (visibleWhitespace(line) || " ")}
       </Text>
     </View>
   );

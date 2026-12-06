@@ -62,7 +62,7 @@ function open(patch: Partial<GitDiffTarget>) {
 it("shows the cached new version of an image until the sheet closes", async () => {
   const { target, unmount } = open({ path: "assets/logo.png" });
   const image = await screen.findByLabelText("logo.png");
-  expect(image.props.source).toEqual([
+  expect(image).toHaveProp("source", [
     expect.objectContaining({ uri: "file:///cache/logo.png" }),
   ]);
   expect(target.load).not.toHaveBeenCalled();
@@ -111,9 +111,10 @@ it("previews an SVG and switches to the textual diff as Source", async () => {
       }),
     ),
   });
-  expect(
-    (await screen.findByTestId("svg-preview")).props.accessibilityLabel,
-  ).toBe('<svg><circle r="2"/></svg>\n');
+  expect(await screen.findByTestId("svg-preview")).toHaveProp(
+    "accessibilityLabel",
+    '<svg><circle r="2"/></svg>\n',
+  );
   expect(screen.queryByTestId("git-diff-rows")).toBeNull();
   expect(screen.queryByRole("button", { name: "Word wrap" })).toBeNull();
 

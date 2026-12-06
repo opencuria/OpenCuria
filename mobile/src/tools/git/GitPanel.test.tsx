@@ -6,24 +6,27 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react-native";
-import type { OpenCuriaClient } from "@opencuria/client/client";
 import type {
   RawGitChange,
   RawGitRepoSnapshot,
 } from "@opencuria/chat-core/gitTypes";
-import type { MediaCache } from "../../platform/media";
+import { actAsync } from "../../ui/testing.fixtures";
 import { ThemeProvider } from "../../ui/theme";
 import { ToastHost } from "../../ui/ToastHost";
 import { dismissToast } from "../../ui/toast";
+import type { WorkspaceFileLink } from "@opencuria/chat-core/workspaceFiles";
+import type { GitClient } from "./gitController";
 import { GitPanel } from "./GitPanel";
+import type { GitMedia } from "./useGitActions";
 
 jest.mock(
   "lucide-react-native",
   () => new Proxy({}, { get: () => () => null }),
 );
 jest.mock("react-native-svg", () => {
-  const React = require("react");
-  const { View } = require("react-native");
+  const React = jest.requireActual<typeof import("react")>("react");
+  const { View } =
+    jest.requireActual<typeof import("react-native")>("react-native");
   const Shape = (props: Record<string, unknown>) =>
     React.createElement(View, props);
   return { __esModule: true, default: Shape, Circle: Shape, Path: Shape };
@@ -109,8 +112,8 @@ function fakeClient(repo: RawGitRepoSnapshot = snapshot()) {
             id: repo.id,
             name: repo.name,
             path: repo.path,
-            current_branch: repo.current_branch,
-            head_hash: repo.head_hash,
+            current_branch: repo.current_branch ?? null,
+            head_hash: repo.head_hash ?? null,
           },
         ],
       }),
@@ -120,6 +123,7 @@ function fakeClient(repo: RawGitRepoSnapshot = snapshot()) {
     commitDetails: jest.fn(() =>
       Promise.resolve({
         ok: true,
+        repo_path: repo.path,
         details: {
           hash: "aaaaaaaa11",
           message: "Add the commit sheet",
@@ -146,12 +150,27 @@ function fakeClient(repo: RawGitRepoSnapshot = snapshot()) {
     operation: jest.fn(() => Promise.resolve({ ok: true, snapshot: repo })),
     commitMessage: jest.fn(() => Promise.resolve({ message: "Subject" })),
     fileContent: jest.fn(() =>
-      Promise.resolve({ content: "export const a = 1;\n" }),
+      Promise.resolve({
+        ok: true,
+        content: "export const a = 1;\n",
+        revision: "rev",
+        exists: true,
+      }),
     ),
     fileLink: jest.fn(() =>
-      Promise.resolve({
+      Promise.resolve<WorkspaceFileLink>({
         path: "/workspace/app/assets/logo.png",
+        name: "logo.png",
+        type: "file",
+        size: 2048,
+        modifiedAt: 0,
+        kind: "image",
+        mimeType: "image/png",
+        contentUrl: "https://server.test/files/logo.png",
+        downloadUrl: "https://server.test/files/logo.png?download",
+        thumbnailUrl: "",
         objectId: "b".repeat(40),
+        expiresAt: 0,
       }),
     ),
   };
@@ -159,12 +178,16 @@ function fakeClient(repo: RawGitRepoSnapshot = snapshot()) {
     getContext: () => ({
       baseUrl: "https://server.test/api/v1",
       organizationId: "org",
+      accessToken: null,
+      refreshToken: null,
+      generation: 0,
     }),
   };
-  return { client: { api, git } as unknown as OpenCuriaClient, git };
+  const client: GitClient = { api, git };
+  return { client, git };
 }
 
-function renderPanel(client: OpenCuriaClient, media: MediaCache | null = null) {
+function renderPanel(client: GitClient, media: GitMedia | null = null) {
   return render(
     <ThemeProvider>
       <GitPanel
@@ -240,7 +263,9 @@ it("offers to stage every change when nothing is staged", async () => {
   const stageAll = buttons.find(
     (button) => button.text === "Stage All & Commit",
   );
-  await act(async () => stageAll?.onPress?.());
+  await actAsync(() => {
+    stageAll?.onPress?.();
+  });
   expect(git.operation).toHaveBeenCalledWith("ws", {
     operation: "stage",
     paths: ["src/b.ts"],
@@ -331,7 +356,7 @@ it("streams the staged version of a changed image into the media cache", async (
       }),
     ),
   };
-  renderPanel(client, media as unknown as MediaCache);
+  renderPanel(client, media);
   fireEvent.press(await screen.findByTestId("git-staged-file"));
   expect(await screen.findByLabelText("logo.png")).toBeTruthy();
   expect(git.fileLink).toHaveBeenCalledWith("ws", {
@@ -340,7 +365,7 @@ it("streams the staged version of a changed image into the media cache", async (
     revision: "index",
   });
   expect(media.pinLink).toHaveBeenCalledWith(
-    await git.fileLink.mock.results[0]!.value,
+    await git.fileLink.mock.results[0]?.value,
   );
   expect(git.fileContent).not.toHaveBeenCalled();
 });

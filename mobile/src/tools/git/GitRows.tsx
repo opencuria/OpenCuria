@@ -67,73 +67,141 @@ export function RowAction({
   );
 }
 
+interface ChangeHandlers {
+  onOpen: () => void;
+  onStage: () => void;
+  onUnstage: () => void;
+  onDiscard: () => void;
+}
+
+/** The context menu of a change: open, stage or unstage, discard, copy. */
+function changeActions(
+  staged: boolean,
+  conflicted: boolean,
+  busy: boolean,
+): NativeMenuAction[] {
+  const unstage: NativeMenuAction = {
+    id: "unstage",
+    title: "Unstage Changes",
+    symbol: "minus",
+    disabled: busy,
+  };
+  const stageAndDiscard: NativeMenuAction[] = [
+    { id: "stage", title: "Stage Changes", symbol: "plus", disabled: busy },
+    {
+      id: "discard",
+      title: "Discard Changes",
+      symbol: "arrow.uturn.backward",
+      destructive: true,
+      disabled: busy,
+    },
+  ];
+  const sideActions = staged ? [unstage] : conflicted ? [] : stageAndDiscard;
+  return [
+    { id: "open", title: "Open Changes", symbol: "doc.text.magnifyingglass" },
+    ...sideActions,
+    { id: "copy", title: "Copy Path", symbol: "doc.on.doc" },
+  ];
+}
+
+/** The inline actions of a change: unstage, or discard and stage. */
+function ChangeRowActions({
+  staged,
+  conflicted,
+  busy,
+  handlers,
+}: {
+  staged: boolean;
+  conflicted: boolean;
+  busy: boolean;
+  handlers: ChangeHandlers;
+}): React.JSX.Element | null {
+  const { theme } = useTheme();
+  if (staged)
+    return (
+      <RowAction
+        label="Unstage Changes"
+        disabled={busy}
+        onPress={handlers.onUnstage}
+        testID="git-unstage-file"
+      >
+        <Minus size={17} color={theme.mutedText} />
+      </RowAction>
+    );
+  if (conflicted) return null;
+  return (
+    <>
+      <RowAction
+        label="Discard Changes"
+        disabled={busy}
+        onPress={handlers.onDiscard}
+        testID="git-discard-file"
+      >
+        <Undo2 size={16} color={theme.mutedText} />
+      </RowAction>
+      <RowAction
+        label="Stage Changes"
+        disabled={busy}
+        onPress={handlers.onStage}
+        testID="git-stage-file"
+      >
+        <Plus size={17} color={theme.mutedText} />
+      </RowAction>
+    </>
+  );
+}
+
+function ChangeName({ path }: { path: string }): React.JSX.Element {
+  const { theme } = useTheme();
+  const folder = dirName(path);
+  return (
+    <Text
+      numberOfLines={1}
+      ellipsizeMode="tail"
+      style={[styles.changeName, { color: theme.text }]}
+    >
+      {fileName(path)}
+      {folder ? (
+        <Text style={{ color: theme.subtleText }}>{`  ${folder}`}</Text>
+      ) : null}
+    </Text>
+  );
+}
+
 export const ChangeRow = memo(function ChangeRow({
   change,
   side,
   width,
   busy,
-  onOpen,
-  onStage,
-  onUnstage,
-  onDiscard,
+  ...handlers
 }: {
   change: GitFileChange;
   side: "staged" | "unstaged";
   width: number;
   busy: boolean;
-  onOpen: () => void;
-  onStage: () => void;
-  onUnstage: () => void;
-  onDiscard: () => void;
-}) {
+} & ChangeHandlers) {
   const { theme } = useTheme();
   const staged = side === "staged";
   const conflicted = change.conflict !== null;
-  const actions: NativeMenuAction[] = [
-    { id: "open", title: "Open Changes", symbol: "doc.text.magnifyingglass" },
-    ...(staged
-      ? [
-          {
-            id: "unstage",
-            title: "Unstage Changes",
-            symbol: "minus",
-            disabled: busy,
-          },
-        ]
-      : conflicted
-        ? []
-        : [
-            {
-              id: "stage",
-              title: "Stage Changes",
-              symbol: "plus",
-              disabled: busy,
-            },
-            {
-              id: "discard",
-              title: "Discard Changes",
-              symbol: "arrow.uturn.backward",
-              destructive: true,
-              disabled: busy,
-            },
-          ]),
-    { id: "copy", title: "Copy Path", symbol: "doc.on.doc" },
-  ];
-  const select = (id: string) => {
-    if (id === "open") onOpen();
-    else if (id === "stage") onStage();
-    else if (id === "unstage") onUnstage();
-    else if (id === "discard") onDiscard();
-    else if (id === "copy") void Clipboard.setStringAsync(change.path);
+  const selectHandlers: Partial<Record<string, () => void>> = {
+    open: handlers.onOpen,
+    stage: handlers.onStage,
+    unstage: handlers.onUnstage,
+    discard: handlers.onDiscard,
+    copy: () => void Clipboard.setStringAsync(change.path),
   };
   return (
-    <NativeContextMenu label={change.path} actions={actions} onSelect={select}>
+    <NativeContextMenu
+      label={change.path}
+      actions={changeActions(staged, conflicted, busy)}
+      onSelect={(id) => selectHandlers[id]?.()}
+    >
       {(showMenu) => (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${change.path}, ${GIT_STATUS_LABELS[change.status]}`}
           accessibilityHint="Shows the changes"
-          onPress={onOpen}
+          onPress={handlers.onOpen}
           onLongPress={showMenu}
           android_ripple={{ color: theme.controlFill }}
           style={({ pressed }) => [
@@ -146,47 +214,13 @@ export const ChangeRow = memo(function ChangeRow({
           testID={staged ? "git-staged-file" : "git-changed-file"}
         >
           <WorkspaceFileIcon path={change.path} size={18} />
-          <Text
-            numberOfLines={1}
-            ellipsizeMode="tail"
-            style={[styles.changeName, { color: theme.text }]}
-          >
-            {fileName(change.path)}
-            {dirName(change.path) ? (
-              <Text
-                style={{ color: theme.subtleText }}
-              >{`  ${dirName(change.path)}`}</Text>
-            ) : null}
-          </Text>
-          {staged ? (
-            <RowAction
-              label="Unstage Changes"
-              disabled={busy}
-              onPress={onUnstage}
-              testID="git-unstage-file"
-            >
-              <Minus size={17} color={theme.mutedText} />
-            </RowAction>
-          ) : conflicted ? null : (
-            <>
-              <RowAction
-                label="Discard Changes"
-                disabled={busy}
-                onPress={onDiscard}
-                testID="git-discard-file"
-              >
-                <Undo2 size={16} color={theme.mutedText} />
-              </RowAction>
-              <RowAction
-                label="Stage Changes"
-                disabled={busy}
-                onPress={onStage}
-                testID="git-stage-file"
-              >
-                <Plus size={17} color={theme.mutedText} />
-              </RowAction>
-            </>
-          )}
+          <ChangeName path={change.path} />
+          <ChangeRowActions
+            staged={staged}
+            conflicted={conflicted}
+            busy={busy}
+            handlers={handlers}
+          />
           <Text
             style={[
               styles.status,
@@ -250,19 +284,26 @@ const GraphCell = memo(function GraphCell({
   );
 });
 
-export const CommitRow = memo(function CommitRow({
-  commit,
-  width,
-  graph,
-  graphWidth,
-  groups,
-  isHead,
-  actions,
-  branchActions,
-  onBranchAction,
-  onAction,
-  onPress,
-}: {
+function StashBadge({ selector }: { selector: string }): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <View
+      pointerEvents="none"
+      style={[
+        styles.badge,
+        styles.stashBadge,
+        { borderColor: theme.subtleText },
+      ]}
+    >
+      <Archive size={11} color={theme.mutedText} />
+      <Text style={[styles.badgeText, { color: theme.mutedText }]}>
+        {selector.replace(/^stash/, "")}
+      </Text>
+    </View>
+  );
+}
+
+interface CommitRowProps {
   commit: GitCommit;
   width: number;
   graph: GraphRow | undefined;
@@ -274,26 +315,74 @@ export const CommitRow = memo(function CommitRow({
   onBranchAction: (id: string) => void;
   onAction: (id: string) => void;
   onPress: () => void;
-}) {
+}
+
+/** Stash and branch badges, then the commit message. */
+function CommitBody({
+  commit,
+  groups,
+  colour,
+  isHead,
+  branchActions,
+  onBranchAction,
+}: Pick<
+  CommitRowProps,
+  "commit" | "groups" | "isHead" | "branchActions" | "onBranchAction"
+> & { colour: number }): React.JSX.Element {
   const { theme } = useTheme();
-  const colour = graph?.node?.colour ?? 0;
-  const stashGraph =
-    commit.stash && graph?.node
-      ? { ...graph, node: { ...graph.node, current: true } }
-      : graph;
+  return (
+    <View style={styles.commitBody} pointerEvents="box-none">
+      {commit.stash ? <StashBadge selector={commit.stash.selector} /> : null}
+      {groups.map((group) => (
+        <RefBadge
+          key={group.key}
+          group={group}
+          colour={colour}
+          actions={group.isHead ? [] : branchActions(group)}
+          onAction={onBranchAction}
+        />
+      ))}
+      <View style={styles.commitMessageBox} pointerEvents="none">
+        <Text
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          style={[
+            styles.commitMessage,
+            { color: theme.text },
+            isHead && styles.bold,
+          ]}
+        >
+          {commit.message}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+/** A stash's node is drawn hollow, like the current commit's. */
+function rowGraph(commit: GitCommit, graph: GraphRow | undefined) {
+  return commit.stash && graph?.node
+    ? { ...graph, node: { ...graph.node, current: true } }
+    : graph;
+}
+
+export const CommitRow = memo(function CommitRow(props: CommitRowProps) {
+  const { commit, graph, onPress } = props;
+  const { theme } = useTheme();
+  const time = formatTimeAgo(commit.timestamp);
   return (
     <NativeContextMenu
       label={commit.stash?.selector ?? commit.hash.slice(0, 8)}
-      actions={actions}
-      onSelect={onAction}
+      actions={props.actions}
+      onSelect={props.onAction}
     >
       {(showMenu) => (
         // Badges open their own menus, so the row press sits behind the
         // content instead of wrapping it.
-        <View style={[styles.commitRow, { width }]}>
+        <View style={[styles.commitRow, { width: props.width }]}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`${commit.message}, ${commit.author}, ${formatTimeAgo(commit.timestamp)}`}
+            accessibilityLabel={`${commit.message}, ${commit.author}, ${time}`}
             accessibilityHint="Shows the commit details"
             onPress={onPress}
             onLongPress={showMenu}
@@ -307,53 +396,15 @@ export const CommitRow = memo(function CommitRow({
             testID="git-graph-row"
           />
           <View pointerEvents="none">
-            <GraphCell row={stashGraph} width={graphWidth} />
+            <GraphCell row={rowGraph(commit, graph)} width={props.graphWidth} />
           </View>
-          <View style={styles.commitBody} pointerEvents="box-none">
-            {commit.stash ? (
-              <View
-                pointerEvents="none"
-                style={[
-                  styles.badge,
-                  styles.stashBadge,
-                  { borderColor: theme.subtleText },
-                ]}
-              >
-                <Archive size={11} color={theme.mutedText} />
-                <Text style={[styles.badgeText, { color: theme.mutedText }]}>
-                  {commit.stash.selector.replace(/^stash/, "")}
-                </Text>
-              </View>
-            ) : null}
-            {groups.map((group) => (
-              <RefBadge
-                key={group.key}
-                group={group}
-                colour={colour}
-                actions={group.isHead ? [] : branchActions(group)}
-                onAction={onBranchAction}
-              />
-            ))}
-            <View style={styles.commitMessageBox} pointerEvents="none">
-              <Text
-                numberOfLines={1}
-                ellipsizeMode="tail"
-                style={[
-                  styles.commitMessage,
-                  { color: theme.text },
-                  isHead && styles.bold,
-                ]}
-              >
-                {commit.message}
-              </Text>
-            </View>
-          </View>
+          <CommitBody {...props} colour={graph?.node?.colour ?? 0} />
           <View pointerEvents="none" style={styles.dateBox}>
             <Text
               numberOfLines={1}
               style={[styles.date, { color: theme.subtleText }]}
             >
-              {formatTimeAgo(commit.timestamp)}
+              {time}
             </Text>
           </View>
         </View>

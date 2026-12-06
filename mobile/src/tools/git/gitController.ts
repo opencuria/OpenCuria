@@ -8,7 +8,7 @@ import { showToast } from "../../ui/toast";
 const selectedRepos = new NativeGitSelectionStorage();
 
 /** The parts of the client a Git controller uses. */
-interface GitClient {
+export interface GitClient {
   api: Pick<OpenCuriaClient["api"], "getContext">;
   git: GitTransport;
 }
@@ -34,13 +34,13 @@ export function createGitController(
   });
 }
 
-const controllers = new WeakMap<OpenCuriaClient, Map<string, GitController>>();
+const controllers = new WeakMap<GitClient, Map<string, GitController>>();
 /** Commit messages being written, kept while the panel is closed. */
 export const commitDrafts = new WeakMap<GitController, string>();
 
 /** One controller per workspace, so reopening the sheet shows data at once. */
 export function gitControllerFor(
-  client: OpenCuriaClient,
+  client: GitClient,
   workspaceId: string,
 ): GitController {
   let byWorkspace = controllers.get(client);
@@ -57,7 +57,7 @@ export function gitControllerFor(
 }
 
 /** Stop polling and drop cached Git state of a client (sign-out, org change). */
-export function releaseGitControllers(client: OpenCuriaClient): void {
+export function releaseGitControllers(client: GitClient): void {
   const byWorkspace = controllers.get(client);
   controllers.delete(client);
   byWorkspace?.forEach((controller) => {

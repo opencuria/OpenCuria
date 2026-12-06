@@ -26,7 +26,7 @@ import type { WorkspaceToolProps } from "../types";
 import { GitBranchSheet, type GitBranchForm } from "./GitBranchSheet";
 import { GitCommitSheet } from "./GitCommitSheet";
 import { GitDiffSheet, type GitDiffTarget } from "./GitDiffSheet";
-import { gitControllerFor } from "./gitController";
+import { gitControllerFor, type GitClient } from "./gitController";
 import {
   GitListHeader,
   GitListRow,
@@ -34,11 +34,20 @@ import {
   type GitRowContext,
 } from "./gitPanelParts";
 import { gitListItems, useGitGraph } from "./gitPanelModel";
-import { useGitActions } from "./useGitActions";
+import { useGitActions, type GitMedia } from "./useGitActions";
+
+/**
+ * The panel needs only the Git parts of the client and the media cache's
+ * pinning of streamed files.
+ */
+type GitPanelProps = Omit<WorkspaceToolProps, "client" | "media"> & {
+  client: GitClient;
+  media: GitMedia | null;
+};
 
 /** The workspace's Git controller, polling while the panel is shown. */
 function useGitController(
-  client: WorkspaceToolProps["client"],
+  client: GitClient,
   workspaceId: string,
   active: boolean,
 ) {
@@ -104,7 +113,7 @@ function useGitPanel({
   workspaceId,
   active,
   media,
-}: Pick<WorkspaceToolProps, "client" | "workspaceId" | "active" | "media">) {
+}: Pick<GitPanelProps, "client" | "workspaceId" | "active" | "media">) {
   const { controller, state } = useGitController(client, workspaceId, active);
   const repo = selectedGitRepo(state);
   const busy = state.busyOperation !== null;
@@ -246,7 +255,7 @@ export function GitPanel({
   active,
   media,
   bottomInset,
-}: WorkspaceToolProps): React.JSX.Element {
+}: GitPanelProps): React.JSX.Element {
   const { theme } = useTheme();
   const panel = useGitPanel({ client, workspaceId, active, media });
   const { controller, state, repo, context } = panel;
