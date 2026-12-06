@@ -13,6 +13,7 @@ from typing import Protocol
 import structlog
 
 from .file_types import FileContent, guess_mime_type
+from .process_launch import ProcessStreamLaunch
 
 log = structlog.get_logger(__name__)
 
@@ -48,13 +49,7 @@ class ReaderStream(Protocol):
 class ProcessOpener(Protocol):
     """A workspace accessor able to open process streams."""
 
-    def open_process(
-        self,
-        command: list[str],
-        workdir: str,
-        env: dict[str, str],
-        timeout: float,
-    ) -> Awaitable[ReaderStream]:
+    def open_process(self, launch: ProcessStreamLaunch) -> Awaitable[ReaderStream]:
         """Open a process stream in the workspace."""
         ...
 
@@ -203,10 +198,12 @@ async def _read_stream(
 ) -> bytes:
     """Open the isolated reader process, drain its bounded JSON result, close."""
     stream = await accessor.open_process(
-        ["python3", "-u", "-c", _SAFE_READ_SCRIPT, root, path, str(limit)],
-        workdir=root,
-        env={},
-        timeout=deadline,
+        ProcessStreamLaunch(
+            ["python3", "-u", "-c", _SAFE_READ_SCRIPT, root, path, str(limit)],
+            workdir=root,
+            env={},
+            timeout=deadline,
+        )
     )
     try:
         await stream.send_eof()

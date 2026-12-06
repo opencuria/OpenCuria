@@ -11,7 +11,7 @@ import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, TypeVar, TypeVarTuple, Unpack
+from typing import Any, TypeVar, TypeVarTuple
 
 import structlog
 
@@ -20,14 +20,13 @@ from common.generated import realtime_runner as runner_events
 from .base import (
     CallFn,
     EmitFn,
-    OpenProcessOptions,
-    ProcessProfile,
     RunnerAccessorError,
     StreamClosedError,
     WorkspaceByteStream,
     sanitize_exec_workdir,
 )
 from .guest import GuestPlatform
+from .process_launch import ProcessProfile, ProcessStreamLaunch
 from .shielding import cleanup_rpc
 from .stream_state import (
     STREAM_PACE_TIMEOUT,
@@ -666,23 +665,17 @@ class RunnerStreamMux:
             raise StreamClosedError(f"stream {connection_id!r} open rejected: {error}")
         return RunnerByteStream(self, self.workspace_id, connection_id)
 
-    async def open_process(
-        self,
-        command: list[str],
-        workdir: str = "/workspace",
-        env: dict[str, str] | None = None,
-        deadline: float | None = None,
-        **options: Unpack[OpenProcessOptions],
-    ) -> WorkspaceByteStream:
+    async def open_process(self, launch: ProcessStreamLaunch) -> WorkspaceByteStream:
         """Open stdio with independent runner ownership and isolation profile.
 
-        *deadline* bounds the runner's start ACK (default: the accessor's).
+        ``launch.timeout`` bounds the runner's start ACK (default: the
+        accessor's).
         """
-        owner = options.get("owner")
-        process_profile = options.get("process_profile")
-        _check_process_profile(process_profile, owner=owner, env=env)
-        safe_workdir = sanitize_exec_workdir(workdir, self.guest)
-        argv = [str(part) for part in command]
+        owner = launch.owner
+        process_profile = launch.process_profile
+        _check_process_profile(process_profile, owner=owner, env=launch.env)
+        safe_workdir = sanitize_exec_workdir(launch.workdir, self.guest)
+        argv = [str(part) for part in launch.command]
         if not argv:
             raise ValueError("command must be a non-empty argv list")
         if any(not part or "\x00" in part for part in argv):
@@ -704,14 +697,14 @@ class RunnerStreamMux:
             "kind": "process",
             "command": argv,
             "workdir": safe_workdir,
-            "env": dict(env or {}),
+            "env": dict(launch.env or {}),
         }
         if owner is not None:
             start["owner"] = dict(owner)
         if process_profile is not None:
             start["process_profile"] = process_profile
         try:
-            return await self._open(start, deadline)
+            return await self._open(start, launch.timeout)
         except Exception as exc:
             log.warning(
                 "stream_open_failed",

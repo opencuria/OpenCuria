@@ -5,25 +5,23 @@ from __future__ import annotations
 import io
 import json
 from collections.abc import AsyncIterator
-from typing import Any, Unpack
+from typing import Any
 
 from PIL import Image
 from typing_extensions import override
 
 from apps.harness.access.base import (
-    CommandEnv,
     ExecResult,
-    OpenProcessOptions,
-    ProcessScope,
     RunnerAccessorError,
     WorkspaceAccessor,
     WorkspaceByteStream,
 )
 from apps.harness.access.file_types import DirEntry, FileContent
-from apps.harness.access.guest import HARNESS_WORKSPACE_ROOT
-from apps.harness.access.runner_accessor import (
-    route_harness_result,
+from apps.harness.access.process_launch import (
+    BackgroundProcessLaunch,
+    ProcessStreamLaunch,
 )
+from apps.harness.access.runner_accessor import route_harness_result
 from apps.harness.providers.base import (
     ChatOptions,
     Delta,
@@ -264,20 +262,12 @@ class FakeAccessor(WorkspaceAccessor):
         )
         return dict(record)
 
-    async def process_start(
-        self,
-        command: str,
-        workdir: str = "/workspace",
-        env: dict[str, str] | None = None,
-        name: str = "",
-        **scope: Unpack[ProcessScope],
-    ) -> dict[str, Any]:
+    async def process_start(self, launch: BackgroundProcessLaunch) -> dict[str, Any]:
         """Return a canned started-process record (upsert by name and kind)."""
         self._maybe_fail()
-        session_id = scope.get("session_id")
-        kind = scope.get("kind", "persistent")
-        name = (name or "").strip()
-        kind = (kind or "persistent").strip().lower() or "persistent"
+        command, workdir, session_id = launch.command, launch.workdir, launch.session_id
+        name = (launch.name or "").strip()
+        kind = (launch.kind or "persistent").strip().lower() or "persistent"
         if kind == "temp" and not (session_id or "").strip():
             raise RunnerAccessorError("process_start failed: session required")
         owner = session_id if kind == "temp" else None
@@ -381,14 +371,7 @@ class FakeAccessor(WorkspaceAccessor):
         return {"process_id": record["process_id"], "deleted": True}
 
     @override
-    async def open_process(
-        self,
-        command: list[str],
-        workdir: str = HARNESS_WORKSPACE_ROOT,
-        env: CommandEnv = None,
-        timeout: float | None = None,
-        **options: Unpack[OpenProcessOptions],
-    ) -> WorkspaceByteStream:
+    async def open_process(self, launch: ProcessStreamLaunch) -> WorkspaceByteStream:
         """Not supported by the in-memory fake (no runner transport)."""
         raise NotImplementedError("FakeAccessor does not support open_process")
 

@@ -15,6 +15,7 @@ from apps.harness.access.base import (
     StreamClosedError,
     WorkspaceByteStream,
 )
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.access.runner_accessor import RunnerWorkspaceAccessor
 from apps.harness.access.runner_streams import (
     fail_streams,
@@ -57,7 +58,9 @@ def _b64(raw: bytes) -> str:
 async def test_open_process_sends_validated_start() -> None:
     transport = FakeCallTransport()
     accessor = _accessor(transport)
-    stream = await accessor.open_process(["my-mcp", "--stdio"], env={"A": "b"})
+    stream = await accessor.open_process(
+        ProcessStreamLaunch(["my-mcp", "--stdio"], env={"A": "b"})
+    )
     event, payload = transport.calls[0]
     assert event == "workspace:stream_start"
     assert payload["kind"] == "process"
@@ -88,7 +91,9 @@ async def test_cancelled_open_cleans_up_remote_and_routing() -> None:
         emitted.append((event, payload))
 
     accessor = RunnerWorkspaceAccessor("ws-1", emit=emit, call=transport.call)
-    task = asyncio.create_task(accessor.open_process(["slow-mcp"], timeout=120))
+    task = asyncio.create_task(
+        accessor.open_process(ProcessStreamLaunch(["slow-mcp"], timeout=120))
+    )
     await asyncio.wait_for(started.wait(), timeout=1)
     conn = transport.calls[0][1]["connection_id"]
     task.cancel()
@@ -124,7 +129,7 @@ async def test_open_tcp_validates_host_port() -> None:
 async def test_receive_send_roundtrip_with_ack() -> None:
     transport = FakeCallTransport()
     accessor = _accessor(transport)
-    stream = await accessor.open_process(["cat"])
+    stream = await accessor.open_process(ProcessStreamLaunch(["cat"]))
     conn = stream.connection_id
     route_stream_output(
         {
@@ -146,7 +151,7 @@ async def test_stderr_goes_to_callback_not_stdout() -> None:
     seen: list[bytes] = []
     transport = FakeCallTransport()
     accessor = _accessor(transport, on_stderr=lambda _conn, data: seen.append(data))
-    stream = await accessor.open_process(["cat"])
+    stream = await accessor.open_process(ProcessStreamLaunch(["cat"]))
     conn = stream.connection_id
     route_stream_output(
         {
@@ -172,7 +177,7 @@ async def test_stderr_goes_to_callback_not_stdout() -> None:
 async def test_closed_event_resolves_eof_and_wait() -> None:
     transport = FakeCallTransport()
     accessor = _accessor(transport)
-    stream = await accessor.open_process(["cat"])
+    stream = await accessor.open_process(ProcessStreamLaunch(["cat"]))
     conn = stream.connection_id
     route_stream_closed({"connection_id": conn, "workspace_id": "ws-1", "exit_code": 0})
     assert await stream.receive() == b""
@@ -183,7 +188,7 @@ async def test_closed_event_resolves_eof_and_wait() -> None:
 async def test_error_close_raises() -> None:
     transport = FakeCallTransport()
     accessor = _accessor(transport)
-    stream = await accessor.open_process(["cat"])
+    stream = await accessor.open_process(ProcessStreamLaunch(["cat"]))
     conn = stream.connection_id
     route_stream_closed(
         {"connection_id": conn, "workspace_id": "ws-1", "error": "boom"}
@@ -196,7 +201,7 @@ async def test_error_close_raises() -> None:
 async def test_cancel_via_aclose_sends_remote_close() -> None:
     transport = FakeCallTransport()
     accessor = _accessor(transport)
-    stream = await accessor.open_process(["sleep", "5"])
+    stream = await accessor.open_process(ProcessStreamLaunch(["sleep", "5"]))
     await stream.aclose()
     events = [event for event, _ in transport.calls]
     assert events[0] == "workspace:stream_start"
@@ -209,10 +214,10 @@ async def test_cancel_via_aclose_sends_remote_close() -> None:
 
 async def test_offline_fails_the_streams_of_matching_workspaces() -> None:
     transport = FakeCallTransport()
-    stream = await _accessor(transport).open_process(["cat"])
+    stream = await _accessor(transport).open_process(ProcessStreamLaunch(["cat"]))
     other = await RunnerWorkspaceAccessor(
         "ws-2", emit=transport.emit, call=transport.call
-    ).open_process(["cat"])
+    ).open_process(ProcessStreamLaunch(["cat"]))
 
     fail_streams(lambda workspace_id: workspace_id == "ws-1", "runner gone")
 
@@ -227,7 +232,7 @@ async def test_offline_fails_the_streams_of_matching_workspaces() -> None:
 async def test_output_from_worker_thread() -> None:
     transport = FakeCallTransport()
     accessor = _accessor(transport)
-    stream = await accessor.open_process(["cat"])
+    stream = await accessor.open_process(ProcessStreamLaunch(["cat"]))
     conn = stream.connection_id
     finished = threading.Event()
 
@@ -251,7 +256,7 @@ async def test_output_from_worker_thread() -> None:
 async def test_workspace_mismatch_dropped() -> None:
     transport = FakeCallTransport()
     accessor = _accessor(transport, default_timeout=0.2)
-    stream = await accessor.open_process(["cat"])
+    stream = await accessor.open_process(ProcessStreamLaunch(["cat"]))
     conn = stream.connection_id
     # Mismatched workspace NACKs (runner closes its side on {ok:false}).
     assert (
@@ -274,7 +279,7 @@ async def test_workspace_mismatch_dropped() -> None:
 async def test_send_rejects_oversize() -> None:
     transport = FakeCallTransport()
     accessor = _accessor(transport)
-    stream = await accessor.open_process(["cat"])
+    stream = await accessor.open_process(ProcessStreamLaunch(["cat"]))
     with pytest.raises(ValueError):
         await stream.send(b"x" * (WorkspaceByteStream.MAX_CHUNK_SIZE + 1))
     await stream.aclose()
@@ -284,7 +289,7 @@ async def test_no_ack_transport_fails_closed() -> None:
     emit = AsyncMock()
     accessor = RunnerWorkspaceAccessor("ws-1", emit=emit)
     with pytest.raises(RunnerAccessorError, match="no acknowledgement"):
-        await accessor.open_process(["cat"])
+        await accessor.open_process(ProcessStreamLaunch(["cat"]))
     await asyncio.sleep(0)
     assert not any(
         call.args[0] == "workspace:stream_start" for call in emit.call_args_list
@@ -295,7 +300,7 @@ async def test_receive_has_no_idle_timeout() -> None:
     """receive() must wait indefinitely (MCP idle); cancel closes remote."""
     transport = FakeCallTransport()
     accessor = _accessor(transport)
-    stream = await accessor.open_process(["cat"])
+    stream = await accessor.open_process(ProcessStreamLaunch(["cat"]))
     # No timeout machinery: a pending receive stays pending until data
     # arrives, however long the idle gap.
     pending = asyncio.ensure_future(stream.receive())
@@ -334,7 +339,7 @@ async def test_queue_overflow_marks_error_and_requests_remote_close() -> None:
     accessor = RunnerWorkspaceAccessor(
         "ws-1", emit=emit_spy, call=call_ok, default_timeout=30.0
     )
-    stream = await accessor.open_process(["yes"])
+    stream = await accessor.open_process(ProcessStreamLaunch(["yes"]))
     conn = stream.connection_id
     for _ in range(64 + 5):
         route_stream_output(
@@ -379,7 +384,7 @@ async def test_output_ack_waits_until_consumer_drains() -> None:
     """A lagging consumer holds the ACK (runner backpressure), no overflow."""
     transport = FakeCallTransport()
     accessor = _accessor(transport)
-    stream = await accessor.open_process(["yes"])
+    stream = await accessor.open_process(ProcessStreamLaunch(["yes"]))
     conn = stream.connection_id
     # A consumer that keeps up never delays the ACK.
     await asyncio.wait_for(wait_stream_capacity({"connection_id": conn}), 1)
@@ -402,7 +407,7 @@ async def test_route_returns_false_for_closed_stream() -> None:
 
     transport = FakeCallTransport()
     accessor = _accessor(transport)
-    stream = await accessor.open_process(["cat"])
+    stream = await accessor.open_process(ProcessStreamLaunch(["cat"]))
     conn = stream.connection_id
     await stream.aclose()
     # Closed stream: output + closed both NACK.
@@ -419,7 +424,7 @@ async def test_route_returns_false_for_closed_stream() -> None:
     )
     assert route_stream_closed({"connection_id": conn, "workspace_id": "ws-1"}) is False
     # Invalid stream labels and empty chunks NACK on a live stream.
-    stream2 = await accessor.open_process(["cat"])
+    stream2 = await accessor.open_process(ProcessStreamLaunch(["cat"]))
     conn2 = stream2.connection_id
     for label, content in (("bogus", _b64(b"x")), ("stdout", "")):
         assert (
@@ -443,7 +448,7 @@ async def test_route_returns_false_for_closed_stream() -> None:
 async def test_stderr_excerpt_redacts_secrets() -> None:
     transport = FakeCallTransport()
     accessor = _accessor(transport)
-    stream = await accessor.open_process(["srv"])
+    stream = await accessor.open_process(ProcessStreamLaunch(["srv"]))
     conn = stream.connection_id
     route_stream_output(
         {
@@ -465,7 +470,7 @@ async def test_stderr_capture_keeps_newest_64k_bytes() -> None:
     """Diagnostics keep the newest bounded bytes and redact before display."""
     transport = FakeCallTransport()
     accessor = _accessor(transport)
-    stream = await accessor.open_process(["srv"])
+    stream = await accessor.open_process(ProcessStreamLaunch(["srv"]))
     header = b"token=private-value\n"
     newest = header + b"z" * (64 * 1024 - len(header))
     for chunk in (b"x" * (64 * 1024), newest):

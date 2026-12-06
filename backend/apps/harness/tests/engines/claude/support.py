@@ -7,7 +7,7 @@ import json
 import sys
 import uuid
 from pathlib import Path
-from typing import Any, Unpack
+from typing import Any
 
 import claude_agent_sdk
 from claude_agent_sdk import project_key_for_directory
@@ -21,10 +21,10 @@ from typing_extensions import override
 
 from apps.harness.access.base import (
     ExecResult,
-    OpenProcessOptions,
     WorkspaceByteStream,
 )
 from apps.harness.access.file_types import FileContent
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.engines.catalog import (
     CLAUDE_AGENT_SDK_VERSION,
     CLAUDE_CODE_CLI_VERSION,
@@ -314,20 +314,13 @@ class LocalSseWorkspaceAccessor(FakeAccessor):
         raise AssertionError(f"Unexpected lease action {action!r}")
 
     @override
-    async def open_process(
-        self,
-        command: list[str],
-        workdir: str = "/workspace",
-        env: dict[str, str] | None = None,
-        timeout: float | None = None,
-        **options: Unpack[OpenProcessOptions],
-    ) -> FakeProcessStream:
-        owner = options.get("owner")
-        argv = list(command)
+    async def open_process(self, launch: ProcessStreamLaunch) -> FakeProcessStream:
+        workdir, env = launch.workdir, launch.env
+        argv = list(launch.command)
         if argv[:2] == ["python3", "-c"] or argv[:3] == ["python3", "-u", "-c"]:
             return await self._open_helper(argv, workdir, env)
         assert argv[0] == "/opt/opencuria/runtimes/claude-agent/2.1.321/claude"
-        return await self._open_cli(argv, workdir, env, owner)
+        return await self._open_cli(argv, workdir, env, launch.owner)
 
     async def _open_helper(
         self, argv: list[str], workdir: str, env: dict[str, str] | None

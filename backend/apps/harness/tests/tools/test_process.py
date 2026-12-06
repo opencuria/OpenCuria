@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from apps.harness.access.base import RunnerAccessorError
+from apps.harness.access.process_launch import BackgroundProcessLaunch
 from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.tools.base import ToolContext, ToolError
 from apps.harness.tools.process import (
@@ -137,7 +138,7 @@ async def test_process_list_happy_path_and_empty() -> None:
 
 async def test_process_get_happy_path(fake_accessor) -> None:
     """process_get returns the status line plus full metadata."""
-    await fake_accessor.process_start("sleep 60", name="web")
+    await fake_accessor.process_start(BackgroundProcessLaunch("sleep 60", name="web"))
     result = await ProcessGetTool().execute(
         {"process_id": "proc-1"}, _ctx(fake_accessor)
     )
@@ -150,7 +151,7 @@ async def test_process_get_happy_path(fake_accessor) -> None:
 
 async def test_process_stop_happy_path(fake_accessor) -> None:
     """process_stop reports already-exited for finished records."""
-    await fake_accessor.process_start("sleep 60", name="web")
+    await fake_accessor.process_start(BackgroundProcessLaunch("sleep 60", name="web"))
     result = await ProcessStopTool().execute(
         {"process_id": "proc-1"}, _ctx(fake_accessor)
     )
@@ -160,7 +161,7 @@ async def test_process_stop_happy_path(fake_accessor) -> None:
 
 async def test_process_restart_happy_path(fake_accessor) -> None:
     """process_restart bumps the run count and returns a new log path."""
-    await fake_accessor.process_start("sleep 60", name="web")
+    await fake_accessor.process_start(BackgroundProcessLaunch("sleep 60", name="web"))
     result = await ProcessRestartTool().execute(
         {"process_id": "proc-1"}, _ctx(fake_accessor)
     )
@@ -182,7 +183,7 @@ async def test_process_restart_happy_path(fake_accessor) -> None:
 
 async def test_process_delete_happy_path(fake_accessor) -> None:
     """process_delete removes the record and confirms the id."""
-    await fake_accessor.process_start("sleep 60", name="web")
+    await fake_accessor.process_start(BackgroundProcessLaunch("sleep 60", name="web"))
     result = await ProcessDeleteTool().execute(
         {"process_id": "proc-1"}, _ctx(fake_accessor)
     )

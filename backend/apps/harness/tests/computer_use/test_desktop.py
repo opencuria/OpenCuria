@@ -12,6 +12,10 @@ from pydantic import ValidationError
 
 from apps.harness.access.base import MissingAccessor
 from apps.harness.access.environment import ExecutionEnvironmentAccessor
+from apps.harness.access.process_launch import (
+    BackgroundProcessLaunch,
+    ProcessStreamLaunch,
+)
 from apps.harness.computer_use.desktop import AgentDesktop
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.mcp_client.runtime import McpRuntime
@@ -207,14 +211,19 @@ async def test_execution_environment_is_run_local_and_helpers_stay_empty(
     await accessor.exec_wait("xvfb-test", env={"DISPLAY": ":99"})
     assert exec_wait.call_args.kwargs["env"]["DISPLAY"] == ":99"
     for key in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"):
+        owner = {"lease_id": "owner", "epoch": "e"}
         await accessor.open_process(
-            ["agent"], env={key: "/config"}, owner={"lease_id": "owner", "epoch": "e"}
+            ProcessStreamLaunch(["agent"], env={key: "/config"}, owner=owner)
         )
-        assert open_process.call_args.args[2] == {**binding, key: "/config"}
-    await accessor.open_process(["helper"], env={}, process_profile="helper")
-    assert open_process.call_args.args[2] == {}
-    await accessor.process_start("gui", name="app", session_id="s", kind="temp")
-    assert process_start.call_args.kwargs["env"] == binding
+        assert open_process.call_args.args[0].env == {**binding, key: "/config"}
+    await accessor.open_process(
+        ProcessStreamLaunch(["helper"], env={}, process_profile="helper")
+    )
+    assert open_process.call_args.args[0].env == {}
+    await accessor.process_start(
+        BackgroundProcessLaunch("gui", name="app", session_id="s", kind="temp")
+    )
+    assert process_start.call_args.args[0].env == binding
     # A second run using the raw accessor does not inherit another run's policy.
     await raw.exec_wait("ordinary")
     assert "env" not in exec_wait.call_args.kwargs

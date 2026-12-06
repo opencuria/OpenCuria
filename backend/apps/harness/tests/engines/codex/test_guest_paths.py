@@ -7,16 +7,14 @@ import base64
 import json
 import uuid
 from functools import partial
-from typing import Any, Unpack
+from typing import Any
 
 import pytest
 from typing_extensions import override
 
-from apps.harness.access.base import (
-    OpenProcessOptions,
-    WorkspaceByteStream,
-)
+from apps.harness.access.base import WorkspaceByteStream
 from apps.harness.access.guest import LINUX_GUEST, WINDOWS_GUEST, GuestPlatform
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex import app_server, session_store
 from apps.harness.engines.codex import engine as codex_engine_module
@@ -87,15 +85,10 @@ class _LaunchAccessor(_GuestAccessor):
         return {"ok": True, "path": self.binary, "version": version}
 
     @override
-    async def open_process(
-        self,
-        command: list[str],
-        workdir: str = "/workspace",
-        env: dict[str, str] | None = None,
-        timeout: float | None = None,
-        **options: Unpack[OpenProcessOptions],
-    ) -> WorkspaceByteStream:
-        self.opened.append({"argv": command, "workdir": workdir, "env": env})
+    async def open_process(self, launch: ProcessStreamLaunch) -> WorkspaceByteStream:
+        self.opened.append(
+            {"argv": launch.command, "workdir": launch.workdir, "env": launch.env}
+        )
         return _NullStream()
 
 
@@ -272,15 +265,8 @@ class _RelayAccessor(_GuestAccessor):
         self.opened: list[list[str]] = []
 
     @override
-    async def open_process(
-        self,
-        command: list[str],
-        workdir: str = "/workspace",
-        env: dict[str, str] | None = None,
-        timeout: float | None = None,
-        **options: Unpack[OpenProcessOptions],
-    ) -> WorkspaceByteStream:
-        self.opened.append(command)
+    async def open_process(self, launch: ProcessStreamLaunch) -> WorkspaceByteStream:
+        self.opened.append(launch.command)
         return _RelayStream()
 
 

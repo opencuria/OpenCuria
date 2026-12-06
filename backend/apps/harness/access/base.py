@@ -13,37 +13,14 @@ import os
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Literal, TypedDict, Unpack
+from typing import Any
 
 from typing_extensions import override
 
 from . import file_types
 from .guest import HARNESS_WORKSPACE_ROOT, LINUX_GUEST, GuestPlatform
+from .process_launch import BackgroundProcessLaunch, CommandEnv, ProcessStreamLaunch
 from .safe_files import read_file_no_follow
-
-ProcessProfile = Literal["agent", "helper"]
-
-#: Extra environment variables of a workspace command (``None``: none).
-CommandEnv = dict[str, str] | None
-
-
-class ProcessScope(TypedDict, total=False):
-    """Owner scope of a background process (``process_start`` keywords)."""
-
-    #: Owning agent session; temp rows only resolve within it.
-    session_id: str | None
-    #: ``persistent`` (workspace-global) or ``temp`` (session-scoped).
-    kind: str
-
-
-class OpenProcessOptions(TypedDict, total=False):
-    """Ownership and isolation of a process stream (``open_process`` keywords)."""
-
-    #: Runner lease owner (``lease_id``/``epoch``) of a managed process.
-    owner: dict[str, str] | None
-    #: Isolation profile; helpers run with an empty environment.
-    process_profile: ProcessProfile | None
-
 
 #: Sends a catalogue event (or a call without waiting) to the workspace's runner.
 EmitFn = Callable[..., Awaitable[None]]
@@ -324,17 +301,10 @@ class WorkspaceAccessor(abc.ABC):
         """
 
     @abc.abstractmethod
-    async def process_start(
-        self,
-        command: str,
-        workdir: str = HARNESS_WORKSPACE_ROOT,
-        env: CommandEnv = None,
-        name: str = "",
-        **scope: Unpack[ProcessScope],
-    ) -> dict[str, Any]:
+    async def process_start(self, launch: BackgroundProcessLaunch) -> dict[str, Any]:
         """Start a detached background process in the workspace.
 
-        ``name`` is the identity per workspace (required by the tool
+        ``launch.name`` is the identity per workspace (required by the tool
         layer): reusing an existing name restarts the same application
         in place (stable id, new log, run count +1, command/workdir
         overwritten). Returns a JSON-serializable dict (``process_id``,
@@ -342,10 +312,6 @@ class WorkspaceAccessor(abc.ABC):
         ``kind``, ...). The backend assigns the process id; logs stay in
         the workspace and are read back via ``read_file`` using the
         returned ``log_path``.
-
-        ``kind="temp"`` starts a session-scoped row (requires
-        ``session_id``) that the harness cleanup hook stops when the
-        owning run finishes.
         """
 
     @abc.abstractmethod
@@ -405,12 +371,7 @@ class WorkspaceAccessor(abc.ABC):
         )
 
     def open_process(
-        self,
-        command: list[str],
-        workdir: str = HARNESS_WORKSPACE_ROOT,
-        env: CommandEnv = None,
-        timeout: float | None = None,
-        **options: Unpack[OpenProcessOptions],
+        self, launch: ProcessStreamLaunch
     ) -> Awaitable[WorkspaceByteStream]:
         """Open stdio with optional ownership and an isolated process profile.
 

@@ -12,7 +12,7 @@ from typing import Any
 from aiohttp import web
 from typing_extensions import override
 
-from apps.harness.access.base import ProcessProfile
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.repositories.engine_runs import HarnessRunRepository
 from apps.harness.services import HarnessService
 from apps.harness.tests.engines.codex.support import (
@@ -98,19 +98,9 @@ class ServiceAccessor(LocalAccessor):
         return ObservedStream(process, self.root, self.protocol_items)
 
     @override
-    async def open_process(
-        self,
-        command: list[str],
-        workdir: str = "/workspace",
-        env: dict[str, str] | None = None,
-        timeout: float | None = None,
-        *,
-        owner: dict[str, str] | None = None,
-        process_profile: ProcessProfile | None = None,
-    ) -> ByteStream:
-        stream = await super().open_process(
-            command, workdir, env, timeout, owner=owner, process_profile=process_profile
-        )
+    async def open_process(self, launch: ProcessStreamLaunch) -> ByteStream:
+        stream = await super().open_process(launch)
+        owner = launch.owner
         assert owner is not None
         self.owners.setdefault(owner["lease_id"], []).append(stream)
         return stream

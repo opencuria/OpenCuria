@@ -2,20 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Any, Unpack
+from dataclasses import replace
+from typing import Any
 
 from typing_extensions import override
 
 from . import file_types
-from .base import (
-    CommandEnv,
-    ExecResult,
-    OpenProcessOptions,
-    ProcessScope,
-    WorkspaceAccessor,
-    WorkspaceByteStream,
-)
+from .base import ExecResult, WorkspaceAccessor, WorkspaceByteStream
 from .guest import HARNESS_WORKSPACE_ROOT, guest_of
+from .process_launch import BackgroundProcessLaunch, CommandEnv, ProcessStreamLaunch
 
 
 class ExecutionEnvironmentAccessor(WorkspaceAccessor):
@@ -51,37 +46,21 @@ class ExecutionEnvironmentAccessor(WorkspaceAccessor):
         )
 
     @override
-    async def process_start(
-        self,
-        command: str,
-        workdir: str = HARNESS_WORKSPACE_ROOT,
-        env: CommandEnv = None,
-        name: str = "",
-        **scope: Unpack[ProcessScope],
-    ) -> dict[str, Any]:
+    async def process_start(self, launch: BackgroundProcessLaunch) -> dict[str, Any]:
         """Persist the binding with background processes for subsequent restarts."""
         return await self._accessor.process_start(
-            command, workdir=workdir, env=self._with_binding(env), name=name, **scope
+            replace(launch, env=self._with_binding(launch.env))
         )
 
     @override
-    async def open_process(
-        self,
-        command: list[str],
-        workdir: str = HARNESS_WORKSPACE_ROOT,
-        env: CommandEnv = None,
-        timeout: float | None = None,
-        **options: Unpack[OpenProcessOptions],
-    ) -> WorkspaceByteStream:
+    async def open_process(self, launch: ProcessStreamLaunch) -> WorkspaceByteStream:
         """Set the environment before launching Codex/Claude and their shells."""
-        environment = dict(env or {})
-        if options.get("process_profile") != "helper" and (
+        environment = dict(launch.env or {})
+        if launch.process_profile != "helper" and (
             "CODEX_HOME" in environment or "CLAUDE_CONFIG_DIR" in environment
         ):
             environment = {**self._environment, **environment}
-        return await self._accessor.open_process(
-            command, workdir, environment, timeout=timeout, **options
-        )
+        return await self._accessor.open_process(replace(launch, env=environment))
 
     # -- plain delegation ------------------------------------------------------
 

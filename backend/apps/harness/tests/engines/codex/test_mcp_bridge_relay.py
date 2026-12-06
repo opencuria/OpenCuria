@@ -10,16 +10,14 @@ import asyncio
 import json
 import sys
 from pathlib import Path
-from typing import Any, Unpack
+from typing import Any
 from unittest.mock import AsyncMock
 
 from typing_extensions import override
 
-from apps.harness.access.base import (
-    OpenProcessOptions,
-    WorkspaceByteStream,
-)
-from apps.harness.access.guest import HARNESS_WORKSPACE_ROOT, LINUX_GUEST
+from apps.harness.access.base import WorkspaceByteStream
+from apps.harness.access.guest import LINUX_GUEST
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.engines.codex.mcp_bridge import ManagedMcpBridge
 from apps.harness.tests.fakes import FakeAccessor
 
@@ -66,23 +64,19 @@ class _LocalAccessor(FakeAccessor):
         self.opened: list[dict[str, Any]] = []
 
     @override
-    async def open_process(
-        self,
-        command: list[str],
-        workdir: str = HARNESS_WORKSPACE_ROOT,
-        env: dict[str, str] | None = None,
-        timeout: float | None = None,
-        **options: Unpack[OpenProcessOptions],
-    ) -> WorkspaceByteStream:
-        owner = options.get("owner")
-        process_profile = options.get("process_profile")
+    async def open_process(self, launch: ProcessStreamLaunch) -> WorkspaceByteStream:
         self.opened.append(
-            {"argv": command, "env": env, "owner": owner, "profile": process_profile}
+            {
+                "argv": launch.command,
+                "env": launch.env,
+                "owner": launch.owner,
+                "profile": launch.process_profile,
+            }
         )
         process = await asyncio.create_subprocess_exec(
             sys.executable,
-            *command[1:],
-            cwd=workdir,
+            *launch.command[1:],
+            cwd=launch.workdir,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
         )

@@ -16,6 +16,7 @@ from apps.harness.access.base import (
     WorkspaceAccessor,
     validate_harness_env,
 )
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.plugins.services.skill_documents import (
     parse_skill_markdown,
     render_skill_markdown,
@@ -279,7 +280,7 @@ class ClaudeRuntimeState:
         if len(command) > 8 or any(len(arg) > 4096 for arg in command):
             raise ValueError("Claude managed operation exceeds the command limit")
         stream = await self.accessor.open_process(
-            command, workdir=HARNESS_WORKSPACE_ROOT, timeout=30
+            ProcessStreamLaunch(command, workdir=HARNESS_WORKSPACE_ROOT, timeout=30)
         )
         try:
             for offset in range(0, len(payload), 64 * 1024):

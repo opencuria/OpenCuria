@@ -39,6 +39,7 @@ from anyio.streams.memory import (
 from mcp.shared.message import SessionMessage
 
 from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from common import stream_diagnostics
 
 logger = structlog.get_logger(__name__)
@@ -122,11 +123,9 @@ async def workspace_stdio_client(
     read_tx, read_rx = anyio.create_memory_object_stream[SessionMessage | Exception](0)
     write_tx, write_rx = anyio.create_memory_object_stream[SessionMessage](0)
     stream = await accessor.open_process(
-        list(command),
-        cwd,
-        dict(env or {}),
-        timeout=timeout,
-        **({"owner": owner} if owner is not None else {}),
+        ProcessStreamLaunch(
+            list(command), cwd, dict(env or {}), timeout=timeout, owner=owner
+        )
     )
     desc = server_desc or " ".join(list(command)[:1]) or "stdio-server"
     supervisor_should_run = True

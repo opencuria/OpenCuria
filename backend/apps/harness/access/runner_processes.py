@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from typing import Any, Protocol, Unpack
+from typing import Any, Protocol
 
 from typing_extensions import override
 
@@ -13,12 +13,8 @@ from apps.runners.services.composition import get_runner_service
 from apps.runners.services.domains.process_manager import ProcessLaunch
 from common.exceptions import ConflictError
 
-from .base import (
-    ProcessScope,
-    RunnerAccessorError,
-    WorkspaceAccessor,
-    sanitize_exec_workdir,
-)
+from .base import RunnerAccessorError, WorkspaceAccessor, sanitize_exec_workdir
+from .process_launch import BackgroundProcessLaunch
 
 #: Process-manager failures reported as runner accessor errors.
 _PROCESS_ERRORS = (
@@ -142,34 +138,27 @@ class RunnerProcessControl(WorkspaceAccessor):
             raise ValueError(f"Invalid workspace_id: {self.workspace_id}") from exc
 
     @override
-    async def process_start(
-        self,
-        command: str,
-        workdir: str = "/workspace",
-        env: dict[str, str] | None = None,
-        name: str = "",
-        **scope: Unpack[ProcessScope],
-    ) -> dict[str, Any]:
+    async def process_start(self, launch: BackgroundProcessLaunch) -> dict[str, Any]:
         """Start a detached background process via RunnerService.
 
         ``kind="temp"`` starts a session-scoped row that the harness
         cleanup hook stops when the owning run finishes (requires
         ``session_id``); otherwise a workspace-global persistent row.
         """
-        if not (command or "").strip():
+        if not (launch.command or "").strip():
             raise ValueError("command must not be empty")
-        safe_workdir = sanitize_exec_workdir(workdir or "/workspace", self.guest)
+        safe_workdir = sanitize_exec_workdir(launch.workdir or "/workspace", self.guest)
         service = self._runner_service()
         try:
             process = await service.process_manager.start_process(
                 self._workspace_uuid(),
                 ProcessLaunch(
-                    command=command.strip(),
-                    name=name or "",
+                    command=launch.command.strip(),
+                    name=launch.name or "",
                     workdir=safe_workdir,
-                    env=dict(env or {}),
-                    kind=scope.get("kind", "persistent"),
-                    session_id=scope.get("session_id"),
+                    env=dict(launch.env or {}),
+                    kind=launch.kind,
+                    session_id=launch.session_id,
                 ),
             )
         except _PROCESS_ERRORS as exc:

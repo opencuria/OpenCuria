@@ -481,6 +481,7 @@ layers = [
   "environment | runner_files | runner_processes | stream_state",
   "base",
   "safe_files",
+  "process_launch",
   "file_types | guest | shielding",
 ]
 

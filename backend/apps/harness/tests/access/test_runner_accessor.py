@@ -14,6 +14,7 @@ import structlog.testing
 from typing_extensions import override
 
 from apps.harness.access.base import RunnerAccessorError
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.access.runner_accessor import (
     RunnerWorkspaceAccessor,
     create_harness_accessor,
@@ -279,7 +280,7 @@ async def test_factory_stream_calls_use_live_runner_and_fence(
 
     service = RecordingRunnerService()
     accessor = await create_harness_accessor(service, str(harness_workspace.id))
-    stream = await accessor.open_process(["cat"])
+    stream = await accessor.open_process(ProcessStreamLaunch(["cat"]))
     runner = harness_workspace.runner
     runner.sid = "rotated-sid"
     runner.save(update_fields=["sid"])

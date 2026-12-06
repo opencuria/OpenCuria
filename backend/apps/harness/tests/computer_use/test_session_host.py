@@ -148,9 +148,7 @@ def prepared(world, *, version: str = "v1", plugins: bool = True):
 async def world(desktop_workspace):
     processes: list[ReplProcess] = []
 
-    async def open_process(
-        command, workdir="/workspace", env=None, timeout=None, *, owner=None
-    ):
+    async def open_process(launch):
         process = ReplProcess()
         processes.append(process)
         return process

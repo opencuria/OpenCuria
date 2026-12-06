@@ -158,9 +158,8 @@ def _scripted_computer_use(world, *, tool_policy=None):
             else:
                 await super().send(data)
 
-    async def open_process(
-        command, workdir="/workspace", env=None, timeout=None, *, owner=None
-    ):
+    async def open_process(launch):
+        owner = launch.owner
         process = Process(owner["lease_id"], None, closed)
         opened.append(process)
         return process

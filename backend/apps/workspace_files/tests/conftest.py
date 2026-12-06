@@ -26,6 +26,7 @@ from django.test import Client
 from apps.accounts.models import APIKey, APIKeyPermission, User
 from apps.accounts.tests.factories import create_user
 from apps.harness.access.base import ExecResult, StreamClosedError, WorkspaceByteStream
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
@@ -116,14 +117,8 @@ class LocalAccessor:
         )
         return ExecResult(result.returncode, result.stdout, result.stderr)
 
-    def open_process(
-        self,
-        command: list[str],
-        workdir: str = "/workspace",
-        env: dict[str, str] | None = None,
-        timeout: float | None = None,
-    ) -> Awaitable[LocalStream]:
-        return self._open(command)
+    def open_process(self, launch: ProcessStreamLaunch) -> Awaitable[LocalStream]:
+        return self._open(launch.command)
 
     async def _open(self, command: list[str]) -> LocalStream:
         process = await asyncio.create_subprocess_exec(

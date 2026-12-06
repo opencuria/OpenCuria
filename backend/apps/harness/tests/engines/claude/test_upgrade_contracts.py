@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.permissionbridge import PermissionBridge
 from apps.harness.tests.engines.claude.cli_support import run_local_cli_fixture
@@ -106,13 +107,10 @@ async def test_real_cli_cancellation_cleans_up_pending_question_and_process(
     original_open_process = LocalSseWorkspaceAccessor.open_process
 
     async def record_cli_process(
-        self: LocalSseWorkspaceAccessor,
-        command: list[str],
-        *args: Any,
-        **kwargs: Any,
+        self: LocalSseWorkspaceAccessor, launch: ProcessStreamLaunch
     ) -> Any:
-        stream = await original_open_process(self, command, *args, **kwargs)
-        if command and command[0].endswith("/claude"):
+        stream = await original_open_process(self, launch)
+        if launch.command and launch.command[0].endswith("/claude"):
             cli_streams.append(stream)
         return stream
 

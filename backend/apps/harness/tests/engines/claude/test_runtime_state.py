@@ -4,16 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import stat
+from dataclasses import replace
 from pathlib import Path
-from typing import Any, Unpack
+from typing import Any
 
 import pytest
 from typing_extensions import override
 
-from apps.harness.access.base import (
-    OpenProcessOptions,
-    WorkspaceByteStream,
-)
+from apps.harness.access.base import WorkspaceByteStream
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.engines.claude.runtime_state import (
     _SAFE_WRITE_SCRIPT,
     MAX_MANAGED_FILE_BYTES,
@@ -35,14 +34,8 @@ class _LocalAccessor(FakeAccessor):
         self.environments: list[dict[str, str] | None] = []
 
     @override
-    async def open_process(
-        self,
-        command: list[str],
-        workdir: str = "/workspace",
-        env: dict[str, str] | None = None,
-        timeout: float | None = None,
-        **options: Unpack[OpenProcessOptions],
-    ) -> WorkspaceByteStream:
+    async def open_process(self, launch: ProcessStreamLaunch) -> WorkspaceByteStream:
+        command, env = launch.command, launch.env
         self.commands.append(list(command))
         self.environments.append(env)
         process = await asyncio.create_subprocess_exec(
@@ -126,18 +119,11 @@ class _DirectoryFchmodDeniedAccessor(_LocalAccessor):
         self.shim = _DIRECTORY_FCHMOD_DENIED.replace("PLATFORM", repr(platform))
 
     @override
-    async def open_process(
-        self,
-        command: list[str],
-        workdir: str = "/workspace",
-        env: dict[str, str] | None = None,
-        timeout: float | None = None,
-        **options: Unpack[OpenProcessOptions],
-    ) -> WorkspaceByteStream:
-        python, flag, script, *args = command
+    async def open_process(self, launch: ProcessStreamLaunch) -> WorkspaceByteStream:
+        python, flag, script, *args = launch.command
         assert (python, flag) == ("python3", "-c")
         return await super().open_process(
-            [python, flag, self.shim, script, *args], workdir, env, timeout
+            replace(launch, command=[python, flag, self.shim, script, *args])
         )
 
 

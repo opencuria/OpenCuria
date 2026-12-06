@@ -63,7 +63,6 @@ from .base import (
     CallFn,
     EmitFn,
     ExecResult,
-    OpenProcessOptions,
     RunnerAccessorError,
     WorkspaceByteStream,
     sanitize_exec_workdir,
@@ -71,6 +70,7 @@ from .base import (
 )
 from .file_types import DirEntry
 from .guest import LINUX_GUEST, GuestPlatform, guest_for_os
+from .process_launch import ProcessStreamLaunch
 from .runner_files import ReadTransfer, RunnerFileTransfer, RunnerReply, raise_for_error
 from .runner_processes import RunnerProcessControl
 from .runner_streams import (
@@ -418,18 +418,9 @@ class RunnerWorkspaceAccessor(RunnerFileTransfer, RunnerProcessControl):
         return self._streams.diagnostics(connection_id)
 
     @override
-    async def open_process(
-        self,
-        command: list[str],
-        workdir: str = "/workspace",
-        env: dict[str, str] | None = None,
-        timeout: float | None = None,
-        **options: Unpack[OpenProcessOptions],
-    ) -> WorkspaceByteStream:
+    async def open_process(self, launch: ProcessStreamLaunch) -> WorkspaceByteStream:
         """Open stdio with independent runner ownership and isolation profile."""
-        return await self._streams.open_process(
-            command, workdir, env, timeout, **options
-        )
+        return await self._streams.open_process(launch)
 
     @override
     async def open_tcp(

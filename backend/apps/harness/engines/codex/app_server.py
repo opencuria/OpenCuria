@@ -8,6 +8,7 @@ from typing import Any
 import structlog
 
 from apps.harness.access.base import WorkspaceAccessor
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.computer_use.desktop_leases import DesktopLease
 
 from .auth import CodexAuthConfiguration
@@ -59,7 +60,7 @@ class CodexAppServer:
         """Open the process, initialize the protocol and log in a ChatGPT account."""
         self.stream = await asyncio.wait_for(
             self.accessor.open_process(
-                argv, cwd, env, owner=self.lease.owner, timeout=45
+                ProcessStreamLaunch(argv, cwd, env, owner=self.lease.owner, timeout=45)
             ),
             45,
         )

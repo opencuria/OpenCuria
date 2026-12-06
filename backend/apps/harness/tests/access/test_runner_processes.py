@@ -11,6 +11,7 @@ import pytest
 from typing_extensions import override
 
 from apps.harness.access.base import RunnerAccessorError
+from apps.harness.access.process_launch import BackgroundProcessLaunch
 from apps.harness.access.runner_accessor import RunnerWorkspaceAccessor
 from apps.harness.access.runner_processes import ProcessHost
 from apps.runners.services.domains.process_manager import ProcessLaunch
@@ -73,9 +74,9 @@ class _FakeService:
 
 def _service(**overrides) -> _FakeService:
     defaults = {
-        "start_process": lambda: _record(),
+        "start_process": _record,
         "list_processes": list,
-        "get_process": lambda: _record(),
+        "get_process": _record,
         "stop_process": lambda: _record(status="killed", exit_code=0),
         "restart_process": lambda: _record(run_count=2),
         "delete_process": lambda: PROCESS_ID,
@@ -109,7 +110,9 @@ async def test_process_start_calls_service_and_serializes() -> None:
     service = _service()
     accessor = _accessor(service)
     result = await accessor.process_start(
-        "python server.py", workdir="/workspace", env={"A": "b"}, name="web"
+        BackgroundProcessLaunch(
+            "python server.py", workdir="/workspace", env={"A": "b"}, name="web"
+        )
     )
     assert result["process_id"] == str(PROCESS_ID)
     assert result["status"] == "running"
@@ -133,9 +136,11 @@ async def test_process_start_rejects_bad_input() -> None:
     service = _service()
     accessor = _accessor(service)
     with pytest.raises(ValueError, match="command must not be empty"):
-        await accessor.process_start("   ", name="web")
+        await accessor.process_start(BackgroundProcessLaunch("   ", name="web"))
     with pytest.raises(ValueError, match="Invalid workdir"):
-        await accessor.process_start("sleep 1", workdir="/tmp\n", name="web")
+        await accessor.process_start(
+            BackgroundProcessLaunch("sleep 1", workdir="/srv\n", name="web")
+        )
     assert service.calls == []
 
 
@@ -143,8 +148,10 @@ async def test_process_start_allows_external_workdir() -> None:
     """workdir outside /workspace is forwarded to the service."""
     service = _service()
     accessor = _accessor(service)
-    await accessor.process_start("sleep 1", workdir="/tmp", name="web")
-    assert service.calls[0][2].workdir == "/tmp"
+    await accessor.process_start(
+        BackgroundProcessLaunch("sleep 1", workdir="/srv", name="web")
+    )
+    assert service.calls[0][2].workdir == "/srv"
 
 
 async def test_process_list_get_stop_roundtrip() -> None:
@@ -198,13 +205,13 @@ async def test_process_errors_translate_to_accessor_error() -> None:
     offline = _FakeService(
         start_process=lambda: (_ for _ in ()).throw(RunnerOfflineError("r1")),
         list_processes=lambda: (_ for _ in ()).throw(ConflictError("busy")),
-        get_process=lambda: _record(),
-        stop_process=lambda: _record(),
-        restart_process=lambda: _record(),
+        get_process=_record,
+        stop_process=_record,
+        restart_process=_record,
         delete_process=lambda: PROCESS_ID,
     )
     accessor = _accessor(offline)
     with pytest.raises(RunnerAccessorError, match="process_start failed"):
-        await accessor.process_start("sleep 1", name="web")
+        await accessor.process_start(BackgroundProcessLaunch("sleep 1", name="web"))
     with pytest.raises(RunnerAccessorError, match="process_list failed"):
         await accessor.process_list()

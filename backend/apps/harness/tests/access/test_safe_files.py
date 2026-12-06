@@ -8,19 +8,14 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Any, Unpack
+from typing import Any
 
 import pytest
 from typing_extensions import override
 
-from apps.harness.access.base import (
-    CommandEnv,
-    OpenProcessOptions,
-    WorkspaceAccessor,
-    WorkspaceByteStream,
-)
+from apps.harness.access.base import WorkspaceAccessor, WorkspaceByteStream
 from apps.harness.access.file_types import FileContent
-from apps.harness.access.guest import HARNESS_WORKSPACE_ROOT
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.access.safe_files import (
     SafeFileReadError,
     read_file_no_follow,
@@ -78,24 +73,18 @@ class LocalProcessAccessor(FakeAccessor):
         self.calls: list[tuple[list[str], str, dict[str, str], float | None]] = []
 
     @override
-    async def open_process(
-        self,
-        command: list[str],
-        workdir: str = HARNESS_WORKSPACE_ROOT,
-        env: CommandEnv = None,
-        timeout: float | None = None,
-        **options: Unpack[OpenProcessOptions],
-    ) -> SubprocessByteStream:
+    async def open_process(self, launch: ProcessStreamLaunch) -> SubprocessByteStream:
         # The test uses the current interpreter in place of the workspace's
         # python3 while preserving the safe-reader script and byte-stream API.
-        argv = list(command)
+        argv = list(launch.command)
         if argv[0] == "python3":
             argv[0] = sys.executable
-        self.calls.append((argv, workdir, dict(env or {}), timeout))
+        env = dict(launch.env or {})
+        self.calls.append((argv, launch.workdir, env, launch.timeout))
         process = await asyncio.create_subprocess_exec(
             *argv,
-            cwd=workdir,
-            env={**os.environ, **(env or {})},
+            cwd=launch.workdir,
+            env={**os.environ, **env},
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -131,7 +120,7 @@ class HangingAccessor:
     def __init__(self) -> None:
         self.stream = HangingByteStream()
 
-    async def open_process(self, *_args: Any, **_kwargs: Any) -> HangingByteStream:
+    async def open_process(self, launch: ProcessStreamLaunch) -> HangingByteStream:
         return self.stream
 
 

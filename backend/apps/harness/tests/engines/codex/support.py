@@ -21,12 +21,12 @@ from typing_extensions import override
 
 from apps.harness.access.base import (
     ExecResult,
-    OpenProcessOptions,
     RunnerAccessorError,
     WorkspaceAccessor,
     WorkspaceByteStream,
 )
 from apps.harness.access.file_types import FileContent
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.contracts.engine import RunOptions, RunResult
 from apps.harness.contracts.steering import SteeringChannel
 from apps.harness.engines.codex.auth import CodexAuthConfiguration
@@ -269,16 +269,9 @@ class LocalAccessor(FakeAccessor):
         return {"path": str(PINNED)}
 
     @override
-    async def open_process(
-        self,
-        command: list[str],
-        workdir: str = "/workspace",
-        env: dict[str, str] | None = None,
-        timeout: float | None = None,
-        **options: Unpack[OpenProcessOptions],
-    ) -> ByteStream:
-        owner = options.get("owner")
-        env = env or {}
+    async def open_process(self, launch: ProcessStreamLaunch) -> ByteStream:
+        command, workdir, owner = launch.command, launch.workdir, launch.owner
+        env = launch.env or {}
         assert set(env) <= {
             "CODEX_HOME",
             "OPENCURIA_CODEX_API_KEY",

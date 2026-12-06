@@ -9,6 +9,7 @@ import uuid
 import anyio
 import anyio.lowlevel
 
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.plugins.services.runtime_snapshot import (
     EffectivePluginSnapshot,
@@ -84,10 +85,8 @@ class ScriptedAccessor:
         assert action == "binding"
         return {"ok": True, "display": ":99", "xauthority": "/tmp/test.xauth"}
 
-    async def open_process(
-        self, command, workdir="/workspace", env=None, timeout=None
-    ) -> ScriptedProcess:
-        process = self.processes[command[0]]
+    async def open_process(self, launch: ProcessStreamLaunch) -> ScriptedProcess:
+        process = self.processes[launch.command[0]]
         if process.stall == "transport":
             process.reached.set()
             await anyio.sleep_forever()

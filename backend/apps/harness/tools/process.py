@@ -17,6 +17,7 @@ from apps.harness.access.base import (
     validate_harness_env,
 )
 from apps.harness.access.guest import LINUX_GUEST, GuestPlatform, guest_of
+from apps.harness.access.process_launch import BackgroundProcessLaunch
 from apps.runners.enums import ProcessKind
 
 from .base import Tool, ToolContext, ToolError, ToolResult
@@ -154,12 +155,14 @@ class ProcessStartTool(Tool):
         kind = ProcessKind.PERSISTENT if args.for_user else ProcessKind.TEMP
         try:
             record = await ctx.accessor.process_start(
-                args.command,
-                workdir=workdir,
-                env=env,
-                name=name,
-                session_id=ctx.session_id or None,
-                kind=kind,
+                BackgroundProcessLaunch(
+                    args.command,
+                    name=name,
+                    workdir=workdir,
+                    env=env,
+                    session_id=ctx.session_id or None,
+                    kind=kind,
+                )
             )
         except (RunnerAccessorError, TimeoutError) as exc:
             raise ToolError(str(exc), tool=self.name) from exc

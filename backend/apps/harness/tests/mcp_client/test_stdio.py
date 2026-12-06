@@ -16,6 +16,7 @@ from mcp.client.session import ClientSession
 from mcp.shared.message import SessionMessage
 
 from apps.harness.access.base import WorkspaceByteStream
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.mcp_client.stdio import (
     MAX_STDIO_LINE_BYTES,
     workspace_stdio_client,
@@ -54,8 +55,15 @@ class FakeAccessor:
         self.stream = stream
         self.opened: list[tuple] = []
 
-    async def open_process(self, command, workdir="/workspace", env=None, timeout=None):
-        self.opened.append((list(command), workdir, dict(env or {}), timeout))
+    async def open_process(self, launch: ProcessStreamLaunch):
+        self.opened.append(
+            (
+                list(launch.command),
+                launch.workdir,
+                dict(launch.env or {}),
+                launch.timeout,
+            )
+        )
         return self.stream
 
 

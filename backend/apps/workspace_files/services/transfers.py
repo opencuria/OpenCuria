@@ -14,6 +14,7 @@ from urllib.parse import quote
 import structlog
 
 from apps.harness.access.base import ExecResult, StreamClosedError, WorkspaceByteStream
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.access.runner_accessor import create_harness_accessor
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
 from apps.runners.services.composition import RunnerService, get_runner_service
@@ -46,9 +47,9 @@ class GuestAccessor(Protocol):
         ...
 
     def open_process(
-        self, command: list[str], *, timeout: float | None = None
+        self, launch: ProcessStreamLaunch
     ) -> Awaitable[WorkspaceByteStream]:
-        """Start *command* with its stdio as a byte stream."""
+        """Start ``launch.command`` with its stdio as a byte stream."""
         ...
 
 
@@ -329,7 +330,9 @@ class GuestStreams:
         """Open *command* as a guest stream, refusing like HTTP does."""
         try:
             accessor = await self.accessor_factory(workspace_id)
-            return await accessor.open_process(command, timeout=STREAM_OPEN_TIMEOUT)
+            return await accessor.open_process(
+                ProcessStreamLaunch(command, timeout=STREAM_OPEN_TIMEOUT)
+            )
         except Exception as exc:
             log.info(
                 "workspace_file_stream_refused",

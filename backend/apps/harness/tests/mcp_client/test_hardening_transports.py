@@ -19,6 +19,7 @@ import mcp.types as types
 import pytest
 from mcp.shared.message import SessionMessage
 
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.mcp_client import connection as conn_module
 from apps.harness.mcp_client.discovery import McpServerHealthError
 from apps.harness.mcp_client.stdio import (
@@ -159,7 +160,7 @@ class _ProcAccessor:
     def __init__(self, stream: _ProcStream) -> None:
         self.stream = stream
 
-    async def open_process(self, command, workdir="/workspace", env=None, timeout=None):
+    async def open_process(self, launch: ProcessStreamLaunch):
         return self.stream
 
 
@@ -267,7 +268,7 @@ class _DeadAccessor:
         self.stream = _DeadStream(stderr)
         self._stderr = bytes(stderr)
 
-    async def open_process(self, command, workdir="/workspace", env=None, timeout=None):
+    async def open_process(self, launch: ProcessStreamLaunch):
         return self.stream
 
     def get_stream_stderr_excerpt(self, connection_id: str = "") -> str:

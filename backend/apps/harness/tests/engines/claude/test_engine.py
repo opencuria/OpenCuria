@@ -7,16 +7,14 @@ import hashlib
 import json
 import uuid
 from pathlib import Path
-from typing import Any, Unpack
+from typing import Any
 
 import pytest
 from pydantic import BaseModel, Field
 from typing_extensions import override
 
-from apps.harness.access.base import (
-    OpenProcessOptions,
-    WorkspaceByteStream,
-)
+from apps.harness.access.base import WorkspaceByteStream
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.agents.definitions import get_agent
 from apps.harness.engines.catalog import (
     CLAUDE_CODE_CLI_VERSION,
@@ -174,14 +172,9 @@ async def test_run_rejects_oversized_skills_before_managed_processes() -> None:
 
         @override
         async def open_process(
-            self,
-            command: list[str],
-            workdir: str = "/workspace",
-            env: dict[str, str] | None = None,
-            timeout: float | None = None,
-            **options: Unpack[OpenProcessOptions],
+            self, launch: ProcessStreamLaunch
         ) -> WorkspaceByteStream:
-            self.open_process_calls.append(command)
+            self.open_process_calls.append(launch.command)
             raise AssertionError("no managed process may start")
 
     accessor = RecordingAccessor()

@@ -24,6 +24,7 @@ from apps.harness.access.base import (
     WorkspaceByteStream,
 )
 from apps.harness.access.guest import guest_of
+from apps.harness.access.process_launch import ProcessStreamLaunch
 
 log = structlog.get_logger(__name__)
 
@@ -69,18 +70,16 @@ class ClaudeWorkspaceTransport(Transport):
         """Open the remote Claude Code process once."""
         if self._stream is not None:
             return
-        kwargs: dict[str, Any] = {}
-        if self._owner is not None:
-            kwargs["owner"] = self._owner
+        launch = ProcessStreamLaunch(
+            self._command,
+            self._cwd,
+            self._env,
+            timeout=self.OPEN_TIMEOUT_S,
+            owner=self._owner,
+        )
         try:
             self._stream = await asyncio.wait_for(
-                self._accessor.open_process(
-                    self._command,
-                    self._cwd,
-                    self._env,
-                    timeout=self.OPEN_TIMEOUT_S,
-                    **kwargs,
-                ),
+                self._accessor.open_process(launch),
                 timeout=self.OPEN_TIMEOUT_S,
             )
         except TimeoutError as exc:

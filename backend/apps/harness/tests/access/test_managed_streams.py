@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable
 from typing import Any
 
 import pytest
 
 from apps.harness.access.base import StreamClosedError
+from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.access.runner_accessor import RunnerWorkspaceAccessor
 from apps.harness.access.stream_state import RunnerByteStream
 
@@ -24,9 +26,13 @@ class ManagedTransport:
     async def emit(self, event: str, payload: dict[str, Any]) -> None:
         self.calls.append((event, payload))
 
-    async def call(
-        self, event: str, payload: dict[str, Any], timeout=None
-    ) -> dict[str, Any]:
+    def call(
+        self, event: str, payload: dict[str, Any], timeout: float | None = None
+    ) -> Awaitable[dict[str, Any]]:
+        """Reply like the runner; *timeout* is the remote deadline (unused)."""
+        return self._reply(event, payload)
+
+    async def _reply(self, event: str, payload: dict[str, Any]) -> dict[str, Any]:
         self.calls.append((event, payload))
         if event == "workspace:stream_close":
             self.close_started.set()
@@ -46,7 +52,7 @@ async def test_managed_owner_reaches_runner_payload() -> None:
     transport = ManagedTransport()
     client = accessor(transport)
     owner = {"lease_id": "lease", "epoch": "epoch"}
-    stream = await client.open_process(["mcp"], owner=owner)
+    stream = await client.open_process(ProcessStreamLaunch(["mcp"], owner=owner))
     assert transport.calls[0][1]["owner"] == owner
     assert client._streams._byte_streams[stream.connection_id].managed
     await stream.aclose()
@@ -58,7 +64,7 @@ async def test_helper_profile_reaches_runner_with_same_owner() -> None:
     client = accessor(transport)
     owner = {"lease_id": "lease", "epoch": "epoch"}
     stream = await client.open_process(
-        ["python3"], owner=owner, process_profile="helper"
+        ProcessStreamLaunch(["python3"], owner=owner, process_profile="helper")
     )
     payload = transport.calls[0][1]
     assert payload["owner"] == owner
@@ -87,7 +93,9 @@ async def test_helper_profile_reaches_runner_with_same_owner() -> None:
 async def test_invalid_process_profile_rejected_before_rpc(kwargs, match) -> None:
     transport = ManagedTransport()
     with pytest.raises(ValueError, match=match):
-        await accessor(transport).open_process(["python3"], **kwargs)
+        await accessor(transport).open_process(
+            ProcessStreamLaunch(["python3"], **kwargs)
+        )
     assert not transport.calls
 
 
@@ -100,7 +108,7 @@ async def test_uncertain_managed_close_preserves_retry_identity(
     transport = ManagedTransport()
     client = accessor(transport)
     stream = await client.open_process(
-        ["mcp"], owner={"lease_id": "lease", "epoch": "epoch"}
+        ProcessStreamLaunch(["mcp"], owner={"lease_id": "lease", "epoch": "epoch"})
     )
     transport.close_result = result
     with pytest.raises(StreamClosedError, match="not confirmed"):
@@ -117,7 +125,7 @@ async def test_cancelled_close_joins_rpc_before_propagating() -> None:
     transport = ManagedTransport()
     client = accessor(transport)
     stream = await client.open_process(
-        ["mcp"], owner={"lease_id": "lease", "epoch": "epoch"}
+        ProcessStreamLaunch(["mcp"], owner={"lease_id": "lease", "epoch": "epoch"})
     )
     transport.close_gate = asyncio.Event()
     closing = asyncio.create_task(stream.aclose())
@@ -137,7 +145,7 @@ async def test_concurrent_close_is_idempotent() -> None:
     transport = ManagedTransport()
     client = accessor(transport)
     stream = await client.open_process(
-        ["mcp"], owner={"lease_id": "lease", "epoch": "epoch"}
+        ProcessStreamLaunch(["mcp"], owner={"lease_id": "lease", "epoch": "epoch"})
     )
     await asyncio.gather(stream.aclose(), stream.aclose())
     assert sum(event == "workspace:stream_close" for event, _ in transport.calls) == 1

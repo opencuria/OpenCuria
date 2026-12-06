@@ -18,6 +18,7 @@ import structlog
 
 from apps.harness.access.base import WorkspaceAccessor, WorkspaceByteStream
 from apps.harness.access.guest import guest_of
+from apps.harness.access.process_launch import ProcessStreamLaunch
 
 log = structlog.get_logger(__name__)
 
@@ -154,11 +155,13 @@ class ManagedMcpBridge:
         the client itself, so it gets the guest's native path to that Python.
         """
         self.stream = await accessor.open_process(
-            ["/usr/bin/python3", "-I", "-u", "-c", RELAY_SERVER],
-            cwd,
-            {},
-            owner=owner,
-            process_profile="helper",
+            ProcessStreamLaunch(
+                ["/usr/bin/python3", "-I", "-u", "-c", RELAY_SERVER],
+                cwd,
+                {},
+                owner=owner,
+                process_profile="helper",
+            )
         )
         ready = await asyncio.wait_for(self._receive(), 10)
         path = relay_socket_path(ready.get("ready", ""))
