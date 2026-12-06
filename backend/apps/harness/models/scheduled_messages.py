@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from django.conf import settings
 from django.db import models
 
+from apps.harness.models.fields import blank_text, skill_selection
 from common.models import creation_timestamp, update_timestamp, uuid_primary_key
 
 if TYPE_CHECKING:
@@ -47,18 +48,10 @@ class HarnessScheduledMessage(models.Model):
     prompt: models.TextField[str, str] = models.TextField()
     # Run options applied when the message starts a new turn; empty keeps the
     # session's current choice. A steer of a running turn ignores them.
-    mode: models.CharField[str, str] = models.CharField(
-        max_length=16, blank=True, default=""
-    )
-    model: models.CharField[str, str] = models.CharField(
-        max_length=255, blank=True, default=""
-    )
-    reasoning_effort: models.CharField[str, str] = models.CharField(
-        max_length=50, blank=True, default=""
-    )
-    skill_ids: models.JSONField[list[str], list[str]] = models.JSONField(
-        default=list, blank=True
-    )
+    mode = blank_text(16)
+    model = blank_text(255)
+    reasoning_effort = blank_text(50)
+    skill_ids = skill_selection()
     send_at: models.DateTimeField[datetime, datetime] = models.DateTimeField()
     status: models.CharField[str, str] = models.CharField(
         max_length=16, choices=Status.choices, default=Status.PENDING

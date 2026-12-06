@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from django.db import models
 from django.utils import timezone
 
+from apps.harness.models.fields import blank_text, skill_selection, token_usage
 from common.models import creation_timestamp, update_timestamp, uuid_primary_key
 
 if TYPE_CHECKING:
@@ -94,9 +95,7 @@ class HarnessSession(models.Model):
     organization_id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
         help_text="Owning organization for scoping (mirrors workspace org).",
     )
-    title: models.CharField[str, str] = models.CharField(
-        max_length=255, blank=True, default=""
-    )
+    title = blank_text(255)
     mode: models.CharField[str, str] = models.CharField(
         max_length=16,
         choices=HarnessSessionMode.choices,
@@ -105,14 +104,9 @@ class HarnessSession(models.Model):
     agent_name: models.CharField[str, str] = models.CharField(
         max_length=64, default="build"
     )
-    model: models.CharField[str, str] = models.CharField(
-        max_length=255, blank=True, default=""
-    )
-    reasoning_effort: models.CharField[str, str] = models.CharField(
-        max_length=16,
-        blank=True,
-        default="",
-        help_text="OpenRouter reasoning effort (low|medium|high|xhigh|max).",
+    model = blank_text(255)
+    reasoning_effort = blank_text(
+        16, help_text="OpenRouter reasoning effort (low|medium|high|xhigh|max)."
     )
     status: models.CharField[str, str] = models.CharField(
         max_length=16,
@@ -120,16 +114,8 @@ class HarnessSession(models.Model):
         default=HarnessSessionStatus.IDLE,
     )
     cost: models.FloatField[float, float] = models.FloatField(default=0.0)
-    tokens: models.JSONField[dict[str, int], dict[str, int]] = models.JSONField(
-        default=dict,
-        blank=True,
-        help_text="Aggregated token usage {prompt, completion, total}.",
-    )
-    skill_ids: models.JSONField[list[str], list[str]] = models.JSONField(
-        default=list,
-        blank=True,
-        help_text="Selected skill UUIDs persisted for subsequent runs.",
-    )
+    tokens = token_usage("Aggregated token usage {prompt, completion, total}.")
+    skill_ids = skill_selection("Selected skill UUIDs persisted for subsequent runs.")
     harness_id: models.CharField[str, str] = models.CharField(
         max_length=16,
         default="native",
@@ -143,9 +129,7 @@ class HarnessSession(models.Model):
         related_name="harness_sessions",
         help_text="User who owns this session and its engine authorization.",
     )
-    external_session_id: models.CharField[str, str] = models.CharField(
-        max_length=64, blank=True, default=""
-    )
+    external_session_id = blank_text(64)
     engine_state: models.JSONField[dict[str, Any], dict[str, Any]] = models.JSONField(
         default=dict,
         blank=True,
@@ -172,14 +156,9 @@ class HarnessSession(models.Model):
             "Last completed user or assistant message (not tools, not last open)."
         ),
     )
-    summary: models.CharField[str, str] = models.CharField(
-        max_length=200,
-        blank=True,
-        default="",
-        help_text=(
-            "One-sentence status and next step of the last finished run. "
-            "Cleared when a new run starts."
-        ),
+    summary = blank_text(
+        200,
+        help_text="One-sentence status and next step of the last finished run. Cleared when a new run starts.",
     )
     created_at = creation_timestamp()
     updated_at = update_timestamp()
@@ -225,33 +204,16 @@ class HarnessMessage(models.Model):
         max_length=16, choices=HarnessMessageRole.choices
     )
     content: models.TextField[str, str] = models.TextField(blank=True, default="")
-    model: models.CharField[str, str] = models.CharField(
-        max_length=255, blank=True, default=""
+    model = blank_text(255)
+    reasoning_effort = blank_text(
+        16, help_text="OpenRouter reasoning effort snapshotted for this turn."
     )
-    reasoning_effort: models.CharField[str, str] = models.CharField(
-        max_length=16,
-        blank=True,
-        default="",
-        help_text="OpenRouter reasoning effort snapshotted for this turn.",
-    )
-    provider: models.CharField[str, str] = models.CharField(
-        max_length=64, blank=True, default=""
-    )
+    provider = blank_text(64)
     cost: models.FloatField[float, float] = models.FloatField(default=0.0)
-    tokens: models.JSONField[dict[str, int], dict[str, int]] = models.JSONField(
-        default=dict,
-        blank=True,
-        help_text="Usage for this message {prompt, completion, total}.",
-    )
-    finish: models.CharField[str, str] = models.CharField(
-        max_length=32, blank=True, default=""
-    )
+    tokens = token_usage("Usage for this message {prompt, completion, total}.")
+    finish = blank_text(32)
     error: models.TextField[str, str] = models.TextField(blank=True, default="")
-    skill_ids: models.JSONField[list[str], list[str]] = models.JSONField(
-        default=list,
-        blank=True,
-        help_text="Skill UUIDs active for this user turn.",
-    )
+    skill_ids = skill_selection("Skill UUIDs active for this user turn.")
     harness_id: models.CharField[str, str] = models.CharField(
         max_length=16,
         default="native",
@@ -338,16 +300,12 @@ class HarnessPart(models.Model):
         choices=HarnessPartState.choices,
         default=HarnessPartState.PENDING,
     )
-    call_id: models.CharField[str, str] = models.CharField(
-        max_length=255, blank=True, default=""
-    )
+    call_id = blank_text(255)
     input: models.JSONField[dict[str, Any], dict[str, Any]] = models.JSONField(
         default=dict, blank=True
     )
     output: models.TextField[str, str] = models.TextField(blank=True, default="")
-    title: models.CharField[str, str] = models.CharField(
-        max_length=512, blank=True, default=""
-    )
+    title = blank_text(512)
     meta: models.JSONField[dict[str, Any], dict[str, Any]] = models.JSONField(
         default=dict,
         blank=True,
