@@ -11,25 +11,49 @@ import {
   withdrawHarnessScheduledMessage,
   withdrawHarnessSteer,
 } from '@/services/harness.api'
+import { errorMessage } from '@/lib/utils'
+import { omitKeys } from '@/lib/records'
 import { useNotificationStore } from '../notifications'
 import type { HarnessActions, HarnessState, SendOptions } from './state'
 import { harnessMessageIn } from '@opencuria/chat-core/harness'
 
-export function createQueues(state: HarnessState, harness: HarnessActions) {
-  const {
-    sessions,
-    messagesBySession,
-    queuedSteers,
-    scheduledMessages,
-    steerRevisions,
-    scheduledRevisions,
-  } = state
+/** The message or steer is gone from the server (delivered, sent or withdrawn meanwhile). */
+function isGone(error: unknown): boolean {
+  return error instanceof ApiRequestError && error.status === 404
+}
+
+/** The run ended between the click and the steer request. */
+function isNoActiveRun(error: unknown): boolean {
+  return error instanceof ApiRequestError && error.status === 409 && error.code === 'no_active_run'
+}
+
+function bump(revisions: Map<string, number>, sessionId: string): void {
+  revisions.set(sessionId, (revisions.get(sessionId) ?? 0) + 1)
+}
+
+/** Steers queued into a running turn. */
+function createSteers(state: HarnessState, harness: HarnessActions) {
+  const { sessions, messagesBySession, queuedSteers, steerRevisions } = state
 
   /** Replace a session's steer queue (idempotent snapshot semantics). */
   function setQueuedSteers(sessionId: string, steers: HarnessSteer[]): void {
-    steerRevisions.set(sessionId, (steerRevisions.get(sessionId) ?? 0) + 1)
-    if (steers.length === 0) delete queuedSteers.value[sessionId]
+    bump(steerRevisions, sessionId)
+    if (steers.length === 0) queuedSteers.value = omitKeys(queuedSteers.value, sessionId)
     else queuedSteers.value[sessionId] = steers.map((steer) => ({ ...steer }))
+  }
+
+  /**
+   * The socket snapshot normally lands first; a late response only fills the
+   * gap. A newer snapshot (delivery, discard, abort) or an already delivered
+   * steer must never be resurrected by it.
+   */
+  function fillsGap(sessionId: string, revision: number, steer: HarnessSteer): boolean {
+    return (
+      revision === (steerRevisions.get(sessionId) ?? 0) &&
+      sessions.value.some((item) => item.id === sessionId) &&
+      !(queuedSteers.value[sessionId] ?? []).some((item) => item.id === steer.id) &&
+      !hasDeliveredSteer(messagesBySession.value[sessionId] ?? [], steer.id)
+    )
   }
 
   /**
@@ -48,26 +72,25 @@ export function createQueues(state: HarnessState, harness: HarnessActions) {
     const revision = steerRevisions.get(sessionId) ?? 0
     try {
       const steer = await steerHarnessSession(sessionId, prompt)
-      const queue = queuedSteers.value[sessionId] ?? []
-      // The socket snapshot normally lands first; only fill the gap. A newer
-      // snapshot (delivery, discard, abort) or an already delivered steer
-      // must never be resurrected by this late response.
-      if (
-        revision === (steerRevisions.get(sessionId) ?? 0) &&
-        sessions.value.some((item) => item.id === sessionId) &&
-        !queue.some((item) => item.id === steer.id) &&
-        !hasDeliveredSteer(messagesBySession.value[sessionId] ?? [], steer.id)
-      ) {
-        setQueuedSteers(sessionId, [...queue, steer])
+      if (fillsGap(sessionId, revision, steer)) {
+        setQueuedSteers(sessionId, [...(queuedSteers.value[sessionId] ?? []), steer])
       }
       return true
     } catch (e: unknown) {
       // The run ended between the click and the request: send a regular turn.
-      if (e instanceof ApiRequestError && e.status === 409 && e.code === 'no_active_run') {
-        return harness.sendMessage(sessionId, prompt, fallback)
-      }
-      notifications.error('Steer failed', e instanceof Error ? e.message : 'Unknown error')
+      if (isNoActiveRun(e)) return harness.sendMessage(sessionId, prompt, fallback)
+      notifications.error('Steer failed', errorMessage(e))
       return false
+    }
+  }
+
+  function dropLocalSteer(sessionId: string, steerId: string): void {
+    const queue = queuedSteers.value[sessionId] ?? []
+    if (queue.some((item) => item.id === steerId)) {
+      setQueuedSteers(
+        sessionId,
+        queue.filter((item) => item.id !== steerId),
+      )
     }
   }
 
@@ -78,34 +101,30 @@ export function createQueues(state: HarnessState, harness: HarnessActions) {
   async function withdrawSteer(sessionId: string, steerId: string): Promise<string | null> {
     if (harness.sessionTransitioning(sessionId)) return null
     const notifications = useNotificationStore()
-    const dropLocal = (): void => {
-      const queue = queuedSteers.value[sessionId] ?? []
-      if (queue.some((item) => item.id === steerId)) {
-        setQueuedSteers(
-          sessionId,
-          queue.filter((item) => item.id !== steerId),
-        )
-      }
-    }
     try {
       const steer = await withdrawHarnessSteer(sessionId, steerId)
-      dropLocal()
+      dropLocalSteer(sessionId, steerId)
       return steer.content
     } catch (e: unknown) {
-      if (e instanceof ApiRequestError && e.status === 404) {
-        // Delivered in the meantime: it is part of the run now, not queued.
-        dropLocal()
-        return null
-      }
-      notifications.error('Withdraw failed', e instanceof Error ? e.message : 'Unknown error')
+      // Delivered in the meantime: it is part of the run now, not queued.
+      if (isGone(e)) dropLocalSteer(sessionId, steerId)
+      else notifications.error('Withdraw failed', errorMessage(e))
       return null
     }
   }
 
+  return { setQueuedSteers, steerSession, withdrawSteer }
+}
+
+/** Messages scheduled for later, as the server lists them. */
+function createScheduledMessages(state: HarnessState, harness: HarnessActions) {
+  const { sessions, scheduledMessages, scheduledRevisions } = state
+
   /** Replace a session's scheduled messages (idempotent snapshot semantics). */
   function setScheduledMessages(sessionId: string, messages: HarnessScheduledMessage[]): void {
-    scheduledRevisions.set(sessionId, (scheduledRevisions.get(sessionId) ?? 0) + 1)
-    if (messages.length === 0) delete scheduledMessages.value[sessionId]
+    bump(scheduledRevisions, sessionId)
+    if (messages.length === 0)
+      scheduledMessages.value = omitKeys(scheduledMessages.value, sessionId)
     else scheduledMessages.value[sessionId] = messages.map((message) => ({ ...message }))
   }
 
@@ -118,6 +137,11 @@ export function createQueues(state: HarnessState, harness: HarnessActions) {
         messages.filter((item) => item.id !== messageId),
       )
     }
+  }
+
+  /** No newer snapshot landed since `revision` (they are never overwritten by a response). */
+  function unchangedSince(sessionId: string, revision: number): boolean {
+    return revision === (scheduledRevisions.get(sessionId) ?? 0)
   }
 
   /**
@@ -140,10 +164,9 @@ export function createQueues(state: HarnessState, harness: HarnessActions) {
         send_at: sendAt.toISOString(),
       })
       const messages = scheduledMessages.value[sessionId] ?? []
-      // The socket snapshot normally lands first; only fill the gap. A newer
-      // snapshot (sent, withdrawn) must never be overwritten by this response.
+      // The socket snapshot normally lands first; only fill the gap.
       if (
-        revision === (scheduledRevisions.get(sessionId) ?? 0) &&
+        unchangedSince(sessionId, revision) &&
         sessions.value.some((item) => item.id === sessionId) &&
         !messages.some((item) => item.id === message.id)
       ) {
@@ -151,7 +174,7 @@ export function createQueues(state: HarnessState, harness: HarnessActions) {
       }
       return true
     } catch (e: unknown) {
-      notifications.error('Scheduling failed', e instanceof Error ? e.message : 'Unknown error')
+      notifications.error('Scheduling failed', errorMessage(e))
       return false
     }
   }
@@ -168,10 +191,7 @@ export function createQueues(state: HarnessState, harness: HarnessActions) {
     try {
       const updated = await rescheduleHarnessMessage(sessionId, messageId, sendAt.toISOString())
       const messages = scheduledMessages.value[sessionId] ?? []
-      if (
-        revision === (scheduledRevisions.get(sessionId) ?? 0) &&
-        messages.some((item) => item.id === messageId)
-      ) {
+      if (unchangedSince(sessionId, revision) && messages.some((item) => item.id === messageId)) {
         setScheduledMessages(
           sessionId,
           messages.map((item) => (item.id === messageId ? updated : item)),
@@ -179,17 +199,22 @@ export function createQueues(state: HarnessState, harness: HarnessActions) {
       }
       return true
     } catch (e: unknown) {
-      if (e instanceof ApiRequestError && e.status === 404) {
-        // Sent or withdrawn in the meantime.
-        dropScheduledMessage(sessionId, messageId)
-        notifications.error('Rescheduling failed', 'The message is no longer scheduled.')
-        return false
-      }
-      notifications.error('Rescheduling failed', e instanceof Error ? e.message : 'Unknown error')
+      // Sent or withdrawn in the meantime.
+      if (isGone(e)) dropScheduledMessage(sessionId, messageId)
+      const reason = isGone(e) ? 'The message is no longer scheduled.' : errorMessage(e)
+      notifications.error('Rescheduling failed', reason)
       return false
     }
   }
 
+  return { setScheduledMessages, dropScheduledMessage, scheduleMessage, rescheduleMessage }
+}
+
+/** Taking a scheduled message back into the composer, or sending it right away. */
+function createScheduledReleases(
+  harness: HarnessActions,
+  dropScheduledMessage: (sessionId: string, messageId: string) => void,
+) {
   /**
    * Withdraw a scheduled message. Resolves with its text and skills to put
    * back into the composer, or `null` when it is gone (or the call failed).
@@ -203,16 +228,18 @@ export function createQueues(state: HarnessState, harness: HarnessActions) {
     try {
       const message = await withdrawHarnessScheduledMessage(sessionId, messageId)
       dropScheduledMessage(sessionId, messageId)
-      return { content: message.content, skillIds: message.skill_ids ?? [] }
+      return { content: message.content, skillIds: message.skill_ids }
     } catch (e: unknown) {
-      if (e instanceof ApiRequestError && e.status === 404) {
-        // Sent in the meantime: it is part of the chat now, not scheduled.
-        dropScheduledMessage(sessionId, messageId)
-        return null
-      }
-      notifications.error('Withdraw failed', e instanceof Error ? e.message : 'Unknown error')
+      // Sent in the meantime: it is part of the chat now, not scheduled.
+      if (isGone(e)) dropScheduledMessage(sessionId, messageId)
+      else notifications.error('Withdraw failed', errorMessage(e))
       return null
     }
+  }
+
+  /** Already on its way (its own time or a second click): not a failure. */
+  function isAlreadySending(error: unknown): boolean {
+    return error instanceof ApiRequestError && error.code === 'scheduled_message_sending'
   }
 
   /**
@@ -230,28 +257,22 @@ export function createQueues(state: HarnessState, harness: HarnessActions) {
         await harness.fetchParts(sessionId)
         return true
       } catch (e: unknown) {
-        if (e instanceof ApiRequestError && e.status === 404) {
-          // Sent or withdrawn in the meantime: nothing left to send.
-          dropScheduledMessage(sessionId, messageId)
-          return false
-        }
-        // Already on its way (its own time or a second click): not a failure.
-        if (e instanceof ApiRequestError && e.code === 'scheduled_message_sending') return false
-        notifications.error('Sending failed', e instanceof Error ? e.message : 'Unknown error')
+        // Sent or withdrawn in the meantime: nothing left to send.
+        if (isGone(e)) dropScheduledMessage(sessionId, messageId)
+        else if (!isAlreadySending(e)) notifications.error('Sending failed', errorMessage(e))
         return false
       }
     })
   }
 
+  return { withdrawScheduledMessage, sendScheduledMessageNow }
+}
+
+export function createQueues(state: HarnessState, harness: HarnessActions) {
+  const scheduled = createScheduledMessages(state, harness)
   return {
-    setQueuedSteers,
-    steerSession,
-    withdrawSteer,
-    setScheduledMessages,
-    dropScheduledMessage,
-    scheduleMessage,
-    rescheduleMessage,
-    withdrawScheduledMessage,
-    sendScheduledMessageNow,
+    ...createSteers(state, harness),
+    ...scheduled,
+    ...createScheduledReleases(harness, scheduled.dropScheduledMessage),
   }
 }
