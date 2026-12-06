@@ -4,7 +4,7 @@
  * Authentication, retries, response parsing, and structured errors are owned by
  * `@opencuria/client`; the Socket.IO adapter shares its auth context.
  */
-import { ApiClient, ApiRequestError, type FetchLike } from '@opencuria/client/api'
+import { ApiClient, ApiRequestError } from '@opencuria/client/api'
 import type { ApiPath, CallArgs, Operation, SuccessBody } from '@opencuria/client/restContract'
 import {
   accessToken,
@@ -39,9 +39,6 @@ export function getApiClient(): ApiClient {
         clearStoredAuth()
         window.location.href = '/login'
       },
-      // Resolve fetch per request, so spies and polyfills installed after
-      // module import are used.
-      fetch: ((...args) => globalThis.fetch(...args)) as FetchLike,
       credentials: 'same-origin',
     })
   }

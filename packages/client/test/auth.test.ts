@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError } from "../src/api";
+import { ApiClient, ApiRequestError } from "../src/api";
 import { clientOptions, deferred, jsonResponse, requestUrl } from "./support";
 
 describe("API authentication and errors", () => {
@@ -431,4 +431,28 @@ describe("REST request deadlines", () => {
       expect(vi.getTimerCount()).toBe(0);
     },
   );
+});
+
+describe("default transport", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("resolves the global fetch per request, after the client exists", async () => {
+    const client = new ApiClient({
+      apiBaseUrl: "https://a.example/api/v1",
+      getAccessToken: () => "access",
+      getRefreshToken: () => "refresh",
+      setTokens: () => undefined,
+      getOrganizationId: () => null,
+      onAuthenticationExpired: () => undefined,
+    });
+    const fetch = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(jsonResponse({ ok: true })),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(client.get("/workspaces/")).resolves.toEqual({ ok: true });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
 });

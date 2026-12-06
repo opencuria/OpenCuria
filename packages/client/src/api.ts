@@ -199,7 +199,10 @@ export class ApiClient {
   private expiredGenerations = new Set<number>();
 
   constructor(private readonly options: ApiClientOptions) {
-    this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
+    // Resolved per request, so polyfills and test doubles installed after the
+    // client exists are used.
+    this.fetchImpl =
+      options.fetch ?? ((input, init) => globalThis.fetch(input, init));
     this.requestTimeoutMs = Math.max(
       1,
       options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
