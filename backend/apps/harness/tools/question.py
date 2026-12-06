@@ -49,7 +49,7 @@ class QuestionArgs(BaseModel):
     )
 
 
-class QuestionTool(Tool):
+class QuestionTool(Tool[QuestionArgs]):
     """Ask the user structured questions and wait for answers."""
 
     name = "question"
@@ -62,12 +62,11 @@ class QuestionTool(Tool):
         "are joined into that string. Set multiple: true when the user may "
         "pick several options."
     )
-    args_schema: type[BaseModel] = QuestionArgs
+    args_schema = QuestionArgs
     permission_key = "question"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: QuestionArgs) -> str:
         """Return a short title for a question invocation."""
-        assert isinstance(args, QuestionArgs)
         if args.questions:
             return args.questions[0].question[:120]
         return "Question"
@@ -77,7 +76,6 @@ class QuestionTool(Tool):
     ) -> ToolResult:
         """Persist questions, wait for user answers, return them as JSON."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, QuestionArgs)
         callback = ctx.on_question
         if callback is None:
             raise ToolError(

@@ -18,6 +18,7 @@ import pytest
 from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.mcp_client.discovery import McpTool
+from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import (
@@ -139,12 +140,14 @@ async def test_runner_run_with_fake_mcp_tool_round_trip():
     from apps.harness.provider_accounts.resolver import ResolvedModel
 
     runner = HarnessRunner(
-        model_resolver=lambda ref: ResolvedModel(
-            adapter=provider,
-            model_id="m",
-            provider="fake",
-            context_length=0,
-            max_output_tokens=0,
+        models=ModelBinding(
+            lambda ref: ResolvedModel(
+                adapter=provider,
+                model_id="m",
+                provider="fake",
+                context_length=0,
+                max_output_tokens=0,
+            )
         ),
         tools=registry,
         accessor=None,

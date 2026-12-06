@@ -99,7 +99,7 @@ async def build_task_result(
     return result
 
 
-class TaskTool(Tool):
+class TaskTool(Tool[TaskArgs]):
     """Delegate to the service that owns persistent child sessions.
 
     Validate the requested agent and depth before dispatch. The service
@@ -118,12 +118,11 @@ class TaskTool(Tool):
         "tool outputs). When starting fresh, the prompt must contain a "
         "highly detailed task description."
     )
-    args_schema: type[BaseModel] = TaskArgs
+    args_schema = TaskArgs
     permission_key = "task"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: TaskArgs) -> str:
         """Return a short title for a task invocation."""
-        assert isinstance(args, TaskArgs)
         return f"Subagent: {args.description[:80]}"
 
     async def execute(
@@ -131,7 +130,6 @@ class TaskTool(Tool):
     ) -> ToolResult:
         """Dispatch a child session through the configured service callback."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, TaskArgs)
         args = validated
         requested = args.agent or args.subagent_type or "general"
         agent = requested.strip().lower()

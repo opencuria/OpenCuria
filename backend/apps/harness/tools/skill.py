@@ -58,7 +58,7 @@ class SkillArgs(BaseModel):
     name: str = Field(description="The name of a skill from the available skills list.")
 
 
-class SkillTool(Tool):
+class SkillTool(Tool[SkillArgs]):
     """Return the full instructions of one available plugin skill."""
 
     name = "skill"
@@ -68,15 +68,14 @@ class SkillTool(Tool):
         "prompt, before you start the task. The name must match an available "
         "skill."
     )
-    args_schema: type[BaseModel] = SkillArgs
+    args_schema = SkillArgs
     permission_key = "skill"
 
     def __init__(self, catalog: SkillCatalog) -> None:
         self.catalog = catalog
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: SkillArgs) -> str:
         """Return a short title for a skill invocation."""
-        assert isinstance(args, SkillArgs)
         return f"Skill {args.name}"[:120]
 
     async def execute(
@@ -84,7 +83,6 @@ class SkillTool(Tool):
     ) -> ToolResult:
         """Return the skill's Markdown wrapped in a skill block."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, SkillArgs)
         entry = self.catalog.get(validated.name)
         if entry is None:
             available = ", ".join(e.identifier for e in self.catalog.entries())

@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from apps.harness.contracts.engine import RunOptions
+from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.provider_accounts.resolver import StaticModelResolver
@@ -84,7 +85,7 @@ async def test_explore_child_is_read_only(fake_accessor) -> None:
         ]
     )
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
         evaluator=PermissionEvaluator(),
         accessor=fake_accessor,
@@ -183,7 +184,7 @@ async def test_todo_updated_event_after_todowrite(
         events.append(event)
 
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=registry,
         evaluator=PermissionEvaluator(),
         accessor=fake_accessor,
@@ -208,7 +209,7 @@ async def test_runner_withholds_task_at_max_depth(fake_accessor) -> None:
         events.append(event)
 
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
         evaluator=PermissionEvaluator(),
         accessor=fake_accessor,
@@ -233,7 +234,7 @@ async def test_runner_denies_direct_nested_task_call(fake_accessor) -> None:
         events.append(event)
 
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
         evaluator=PermissionEvaluator(),
         accessor=fake_accessor,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.providers.base import (
@@ -21,10 +22,8 @@ async def _provider_calls(step_deltas: list[Delta], *, step: int = 0) -> list[An
     """Run one ``_provider_step`` with canned deltas and return its calls."""
     provider = FakeProvider([step_deltas])
     runner, _ = make_runner(provider, [])
-    _, calls, _, _ = await runner._provider_step(
-        model="m", messages=[], schemas=[], step=step
-    )
-    return calls
+    outcome = await runner._provider_step(model="m", messages=[], schemas=[], step=step)
+    return outcome.calls
 
 
 async def _provider_step_events(
@@ -38,15 +37,13 @@ async def _provider_step_events(
 
     provider = FakeProvider([step_deltas])
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
         accessor=FakeAccessor(files={}),
         emit=emit,
     )
-    _, calls, _, _ = await runner._provider_step(
-        model="m", messages=[], schemas=[], step=step
-    )
-    return calls, events
+    outcome = await runner._provider_step(model="m", messages=[], schemas=[], step=step)
+    return outcome.calls, events
 
 
 def _queued(events: list[dict[str, Any]]) -> list[dict[str, Any]]:

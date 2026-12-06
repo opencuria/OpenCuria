@@ -15,6 +15,7 @@ from django.test import Client
 from apps.accounts.models import APIKey
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.models.sessions import HarnessPart
+from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.provider_accounts.resolver import StaticModelResolver
@@ -175,7 +176,7 @@ def make_runner(
         events.append(event)
 
     return HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
         evaluator=PermissionEvaluator(global_rules=agent_rules),
         accessor=FakeAccessor(files=files or {"/workspace/a.txt": b"hi"}),

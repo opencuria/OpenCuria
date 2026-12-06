@@ -5,14 +5,16 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
 from asgiref.sync import sync_to_async
+from django.db import DatabaseError
 
 from apps.harness.access.base import HARNESS_WORKSPACE_ROOT, WorkspaceAccessor
 from apps.harness.access.guest import LINUX_GUEST, GuestPlatform, guest_of
 from apps.harness.agents.definitions import AgentDefinition
+from apps.harness.constants import DEFAULT_MAX_DEPTH
 from apps.harness.media.attachments import build_tool_message_content
 from apps.harness.permissions.evaluator import (
     ASK,
@@ -25,7 +27,8 @@ from apps.harness.permissions.scopes import permission_display_action
 from apps.harness.providers.base import LLMMessage, ToolSchema
 from apps.harness.todos.service import TodoService
 
-from .base import ToolContext, ToolError, ToolRegistry, ToolResult
+from .base import Tool, ToolContext, ToolError, ToolRegistry, ToolResult
+from .shell import detect_external_directory, shell_permission_action
 
 if TYPE_CHECKING:
     from apps.harness.contracts.engine import RunOptions
@@ -33,6 +36,22 @@ if TYPE_CHECKING:
 log = structlog.get_logger(__name__)
 EXTERNAL_PATH_TOOLS = frozenset({"bash", "process_start"})
 TOOL_ERROR_ARGS_SNIPPET = 500
+
+#: Tools whose permission action is one argument, and that argument.
+_ACTION_ARGUMENTS = {
+    "read": "path",
+    "edit": "path",
+    "write": "path",
+    "list": "path",
+    "webfetch": "url",
+    "task": "description",
+}
+
+#: Reserved permission rules that replace a tool's own rules for one call.
+ReservedRule = Literal["doom_loop", "external_directory"]
+
+#: Answers to an ``ask`` that approve the call.
+_APPROVALS = frozenset({"once", "always", "allow", "approved", "yes"})
 
 
 @dataclass
@@ -54,6 +73,29 @@ class ToolCallOutcome:
     result: ToolResult | None = None
 
 
+@dataclass(frozen=True)
+class PermissionAsk:
+    """An ``ask`` gate for one tool action, resolved by the user or the run."""
+
+    tool_name: str
+    action: str
+    title: str
+    call_id: str
+    doom_loop: bool = False
+
+
+@dataclass(frozen=True)
+class DispatchScope:
+    """The run a tool call executes in: context, role, mode and depth."""
+
+    ctx: ToolContext
+    agent: AgentDefinition
+    mode: str
+    opts: RunOptions
+    depth: int = 0
+    max_depth: int = DEFAULT_MAX_DEPTH
+
+
 def _action_for_tool(
     tool_name: str,
     args: dict[str, Any],
@@ -64,33 +106,23 @@ def _action_for_tool(
     """Derive the permission action string for a tool invocation.
 
     Shell actions include a non-default working directory and environment
-    (see :func:`~.shell.shell_permission_action`).
+    (see :func:`~.shell.shell_permission_action`). MCP tools never derive
+    the action from args: raw call values may carry user secrets and must
+    never reach the permission UI/DB (the dispatcher substitutes the tool's
+    ``original_name``).
     """
     key = (tool_name or "").strip().lower()
     if key in EXTERNAL_PATH_TOOLS:
-        from .shell import shell_permission_action
-
         return shell_permission_action(args, cwd=cwd, guest=guest)
-    if key in ("read", "edit", "write", "list"):
-        return str(args.get("path", ""))
     if key in ("glob", "grep"):
         path = str(args.get("path", "") or "")
         pattern = str(args.get("pattern", "") or "")
         return path or pattern
-    if key == "webfetch":
-        return str(args.get("url", ""))
-    if key == "task":
-        return str(args.get("description", ""))
-    if key.startswith("mcp_"):
-        # MCP tools never derive the action from args: raw call values
-        # may carry user secrets and must never reach the permission
-        # UI/DB. The module-level fallback is empty; the instance path
-        # below substitutes the tool's ``original_name``.
-        return ""
-    return ""
+    argument = _ACTION_ARGUMENTS.get(key)
+    return str(args.get(argument, "")) if argument else ""
 
 
-def _action_for_registered_tool(tool: Any, tool_name: str) -> str:
+def _action_for_registered_tool(tool: Tool[Any], tool_name: str) -> str:
     """Return the permission action for an already-registered tool.
 
     MCP tools report their original MCP tool name; everything else
@@ -123,8 +155,6 @@ def _detect_external_directory(
     key = (tool_name or "").strip().lower()
     if key not in EXTERNAL_PATH_TOOLS:
         return False
-    from .shell import detect_external_directory
-
     return detect_external_directory(action, guest)
 
 
@@ -140,17 +170,18 @@ async def _todos_payload(ctx: ToolContext) -> list[dict[str, Any]]:
     """Best-effort todo list for the ``todo_updated`` event."""
     try:
         stored = await sync_to_async(TodoService().list)(ctx.session_id)
-        return [
-            {
-                "content": item.content,
-                "status": item.status,
-                "priority": item.priority,
-                "order": item.order,
-            }
-            for item in stored.items
-        ]
-    except Exception:  # pragma: no cover -- event must never break loop
+    except (DatabaseError, ValueError):
+        log.warning("todo_event_unavailable", session_id=ctx.session_id, exc_info=True)
         return []
+    return [
+        {
+            "content": item.content,
+            "status": item.status,
+            "priority": item.priority,
+            "order": item.order,
+        }
+        for item in stored.items
+    ]
 
 
 class AuthorizedToolDispatcher:
@@ -230,22 +261,22 @@ class AuthorizedToolDispatcher:
         action: str,
         mode: str,
         *,
-        doom_loop: bool = False,
-        external_directory: bool = False,
+        reserved: ReservedRule | None = None,
     ) -> str:
         """Combine base and agent permission layers (deny wins).
 
         The permission *key* (not the tool name) is evaluated: ``write`` and
         ``list`` share keys with ``edit``/``read`` (see tools), so key-level
-        rules apply to them as well. ``external_directory`` only overrides when
-        an explicit reserved-key rule exists; otherwise normal tool rules
-        apply (paths outside /workspace are allowed by default).
+        rules apply to them as well. A *reserved* ``doom_loop`` rule replaces
+        the tool's rules; ``external_directory`` only overrides when an
+        explicit reserved-key rule exists, otherwise normal tool rules apply
+        (paths outside /workspace are allowed by default).
         """
         key = self._permission_key(tool_name)
         policy = self.evaluator.for_agent(agent.permissions)
-        if doom_loop:
+        if reserved == "doom_loop":
             return policy.evaluate(key, action, mode=mode, doom_loop=True)
-        if external_directory:
+        if reserved == "external_directory":
             return policy.evaluate(key, action, mode=mode, external_directory=True)
         decision = policy.evaluate(key, action, mode=mode)
         try:
@@ -263,17 +294,7 @@ class AuthorizedToolDispatcher:
         except KeyError:
             return tool_name
 
-    async def _resolve_ask(
-        self,
-        *,
-        tool_name: str,
-        action: str,
-        title: str,
-        call_id: str,
-        step: int,
-        doom_loop: bool,
-        opts: RunOptions,
-    ) -> bool:
+    async def _resolve_ask(self, ask: PermissionAsk, opts: RunOptions) -> bool:
         """Resolve an ``ask`` gate via ``on_permission`` (True = approved).
 
         Once-approved ``(tool, action)`` pairs cached on
@@ -284,7 +305,7 @@ class AuthorizedToolDispatcher:
         positive ``permission_timeout`` still auto-denies; otherwise
         the loop waits until resolve or abort.
         """
-        key = "doom_loop" if doom_loop else "permission"
+        tool_name, action = ask.tool_name, ask.action
         if (tool_name, action) in opts.once_approved:
             self._log.info(
                 "permission_once_cached",
@@ -312,9 +333,9 @@ class AuthorizedToolDispatcher:
         pending = callback(
             tool=tool_name,
             action=action,
-            title=title,
-            call_id=call_id,
-            key=key,
+            title=ask.title,
+            call_id=ask.call_id,
+            key="doom_loop" if ask.doom_loop else "permission",
         )
         timeout = opts.permission_timeout
         try:
@@ -326,7 +347,7 @@ class AuthorizedToolDispatcher:
             self._log.warning("permission_timeout_auto_deny", tool=tool_name)
             return False
         normalized = str(response or "").strip().lower()
-        approved = normalized in ("once", "always", "allow", "approved", "yes")
+        approved = normalized in _APPROVALS
         if approved and normalized != "always":
             opts.once_approved.add((tool_name, action))
         return approved
@@ -343,74 +364,71 @@ class AuthorizedToolDispatcher:
             )
         )
 
-    async def _dispatch_tool_call(
-        self,
-        *,
-        call: PendingToolCall,
-        ctx: ToolContext,
-        agent: AgentDefinition,
-        mode: str,
-        step: int,
-        depth: int,
-        max_depth: int,
-        doom_loop: bool,
-        opts: RunOptions,
-    ) -> ToolCallOutcome:
-        """Permission-gate and execute one tool call (safe to run concurrently)."""
-        guest = guest_of(ctx.accessor)
-        action = _action_for_tool(
-            call.name, call.arguments, cwd=ctx.directory, guest=guest
+    async def _send_tool_error(
+        self, call: PendingToolCall, step: int, error: str
+    ) -> None:
+        """Tell the timeline that *call* failed with *error*."""
+        await self._send(
+            {
+                "type": "tool_error",
+                "step": step,
+                "call_id": call.call_id,
+                "queued_id": call.queued_id,
+                "tool": call.name,
+                "error": error,
+            }
         )
+
+    def _registered(self, name: str) -> Tool[Any] | None:
+        """Return the tool registered as *name*, if any."""
         try:
-            registered = self.tools.get(call.name)
+            return self.tools.get(name)
         except KeyError:
-            registered = None
-        if registered is not None:
-            registered_action = _action_for_registered_tool(registered, call.name)
-            if registered_action:
-                action = registered_action
-        title = self._tool_title(call.name, call.arguments)
+            return None
+
+    @staticmethod
+    def _depth_refusal(
+        call: PendingToolCall, scope: DispatchScope
+    ) -> tuple[str, str] | None:
+        """Return (event error, model content) when depth forbids *call*."""
         tool_key = (call.name or "").strip().lower()
-        if tool_key == "task" and depth >= max_depth:
-            await self._send(
-                {
-                    "type": "tool_error",
-                    "step": step,
-                    "call_id": call.call_id,
-                    "queued_id": call.queued_id,
-                    "tool": call.name,
-                    "error": (
-                        f"Subagent depth limit reached (depth={depth}, "
-                        f"max_depth={max_depth})"
-                    ),
-                }
+        if tool_key == "task" and scope.depth >= scope.max_depth:
+            limit = (
+                f"Subagent depth limit reached (depth={scope.depth}, "
+                f"max_depth={scope.max_depth})"
             )
-            return self._tool_error_outcome(
-                call,
+            return (
+                limit,
                 "Subagent depth limit reached; nested task calls are not allowed.",
             )
-        if tool_key == "todowrite" and depth > 0:
-            await self._send(
-                {
-                    "type": "tool_error",
-                    "step": step,
-                    "call_id": call.call_id,
-                    "queued_id": call.queued_id,
-                    "tool": call.name,
-                    "error": "todowrite is not available to subagents.",
-                }
-            )
-            return self._tool_error_outcome(
-                call, "todowrite is not available to subagents."
-            )
-        external = _detect_external_directory(call.name, action, guest)
+        if tool_key == "todowrite" and scope.depth > 0:
+            refusal = "todowrite is not available to subagents."
+            return refusal, refusal
+        return None
+
+    async def _authorize(
+        self,
+        call: PendingToolCall,
+        scope: DispatchScope,
+        registered: Tool[Any] | None,
+        *,
+        doom_loop: bool,
+    ) -> tuple[bool, str]:
+        """Gate *call* through permissions; return (approved, title)."""
+        guest = guest_of(scope.ctx.accessor)
+        action = _action_for_tool(
+            call.name, call.arguments, cwd=scope.ctx.directory, guest=guest
+        )
+        if registered is not None:
+            action = _action_for_registered_tool(registered, call.name) or action
+        title = self._tool_title(call.name, call.arguments)
+        reserved: ReservedRule | None = None
+        if doom_loop:
+            reserved = "doom_loop"
+        elif _detect_external_directory(call.name, action, guest):
+            reserved = "external_directory"
         decision = self._decide(
-            agent,
-            call.name,
-            action,
-            mode,
-            doom_loop=doom_loop,
-            external_directory=external,
+            scope.agent, call.name, action, scope.mode, reserved=reserved
         )
         if decision != DENY and registered is not None:
             reason = await registered.approval_reason(dict(call.arguments))
@@ -423,35 +441,38 @@ class AuthorizedToolDispatcher:
             tool=call.name,
             action=self._permission_log_action(action),
             decision=decision,
-            agent=agent.name,
-            session_id=opts.session_id,
+            agent=scope.agent.name,
+            session_id=scope.opts.session_id,
         )
-        approved = True
         if decision == DENY:
-            approved = False
-        elif decision == ASK or doom_loop:
-            approved = await self._resolve_ask(
-                tool_name=call.name,
-                action=action,
-                title=title,
-                call_id=call.call_id,
-                step=step,
-                doom_loop=doom_loop,
-                opts=opts,
-            )
+            return False, title
+        if decision != ASK and not doom_loop:
+            return True, title
+        ask = PermissionAsk(call.name, action, title, call.call_id, doom_loop=doom_loop)
+        return await self._resolve_ask(ask, scope.opts), title
+
+    async def _dispatch_tool_call(
+        self,
+        call: PendingToolCall,
+        scope: DispatchScope,
+        *,
+        step: int,
+        doom_loop: bool = False,
+    ) -> ToolCallOutcome:
+        """Permission-gate and execute one tool call (safe to run concurrently)."""
+        registered = self._registered(call.name)
+        refusal = self._depth_refusal(call, scope)
+        if refusal is not None:
+            await self._send_tool_error(call, step, refusal[0])
+            return self._tool_error_outcome(call, refusal[1])
+        approved, title = await self._authorize(
+            call, scope, registered, doom_loop=doom_loop
+        )
         if not approved:
             reason = "doom-loop guard denied" if doom_loop else "denied by permissions"
-            await self._send(
-                {
-                    "type": "tool_error",
-                    "step": step,
-                    "call_id": call.call_id,
-                    "queued_id": call.queued_id,
-                    "tool": call.name,
-                    "error": f"Permission {reason}: {title}",
-                }
-            )
-            return self._tool_error_outcome(call, f"Permission {reason}: {title}")
+            error = f"Permission {reason}: {title}"
+            await self._send_tool_error(call, step, error)
+            return self._tool_error_outcome(call, error)
         await self._send(
             {
                 "type": "tool_started",
@@ -463,76 +484,30 @@ class AuthorizedToolDispatcher:
                 "arguments": call.raw_arguments,
             }
         )
-        call_ctx = replace(ctx, call_id=call.call_id)
+        call_ctx = replace(scope.ctx, call_id=call.call_id)
         try:
             result = await self.tools.execute(call.name, call.arguments, call_ctx)
-        except asyncio.CancelledError:
-            raise
         except KeyError as exc:
             error = _with_args(f"Unknown tool '{call.name}': {exc}", call)
-            await self._send(
-                {
-                    "type": "tool_error",
-                    "step": step,
-                    "call_id": call.call_id,
-                    "queued_id": call.queued_id,
-                    "tool": call.name,
-                    "error": error,
-                }
-            )
+            await self._send_tool_error(call, step, error)
             return self._tool_error_outcome(call, error)
         except Exception as exc:
-            error = _with_args(f"Tool '{call.name}' failed: {exc}", call)
-            await self._send(
-                {
-                    "type": "tool_error",
-                    "step": step,
-                    "call_id": call.call_id,
-                    "queued_id": call.queued_id,
-                    "tool": call.name,
-                    "error": error,
-                }
+            # Tool boundary: any failure becomes a tool result the model sees.
+            log.warning(
+                "tool_execution_failed",
+                tool=call.name,
+                call_id=call.call_id,
+                exc_info=True,
             )
+            error = _with_args(f"Tool '{call.name}' failed: {exc}", call)
+            await self._send_tool_error(call, step, error)
             return self._tool_error_outcome(
                 call,
                 exc.content
                 if isinstance(exc, ToolError) and exc.content is not None
                 else error,
             )
-        await self._send(
-            {
-                "type": "tool_completed",
-                "step": step,
-                "call_id": call.call_id,
-                "queued_id": call.queued_id,
-                "tool": call.name,
-                "output": result.output,
-                "attachments": list(result.attachments or []),
-            }
-        )
-        if result.metadata.get("unified_diff"):
-            await self._send(
-                {
-                    "type": "patch",
-                    "step": step,
-                    "call_id": call.call_id,
-                    "queued_id": call.queued_id,
-                    "tool": call.name,
-                    "title": f"Patch {result.metadata.get('path', call.name)}",
-                    "path": result.metadata.get("path", ""),
-                    "unified_diff": result.metadata.get("unified_diff", ""),
-                }
-            )
-        if tool_key == "todowrite":
-            await self._send(
-                {
-                    "type": "todo_updated",
-                    "step": step,
-                    "call_id": call.call_id,
-                    "queued_id": call.queued_id,
-                    "todos": await _todos_payload(call_ctx),
-                }
-            )
+        await self._report_result(call, step, result, call_ctx)
         return ToolCallOutcome(
             # Images and PDFs become multimodal parts (see
             # build_tool_message_content): images as image_url, PDFs as
@@ -550,13 +525,58 @@ class AuthorizedToolDispatcher:
             result=result,
         )
 
+    async def _report_result(
+        self,
+        call: PendingToolCall,
+        step: int,
+        result: ToolResult,
+        call_ctx: ToolContext,
+    ) -> None:
+        """Send the completion, patch and todo events of a finished call."""
+        identity = {
+            "step": step,
+            "call_id": call.call_id,
+            "queued_id": call.queued_id,
+        }
+        await self._send(
+            {
+                "type": "tool_completed",
+                **identity,
+                "tool": call.name,
+                "output": result.output,
+                "attachments": list(result.attachments or []),
+            }
+        )
+        if result.metadata.get("unified_diff"):
+            await self._send(
+                {
+                    "type": "patch",
+                    **identity,
+                    "tool": call.name,
+                    "title": f"Patch {result.metadata.get('path', call.name)}",
+                    "path": result.metadata.get("path", ""),
+                    "unified_diff": result.metadata.get("unified_diff", ""),
+                }
+            )
+        if (call.name or "").strip().lower() == "todowrite":
+            await self._send(
+                {
+                    "type": "todo_updated",
+                    **identity,
+                    "todos": await _todos_payload(call_ctx),
+                }
+            )
+
     def _tool_title(self, tool_name: str, args: dict[str, Any]) -> str:
-        """Best-effort human title for a tool invocation."""
-        try:
-            tool = self.tools.get(tool_name)
-        except KeyError:
+        """Best-effort human title for a tool invocation.
+
+        Arguments the tool's schema rejects fall back to the tool name; the
+        call itself reports the validation error when it runs.
+        """
+        tool = self._registered(tool_name)
+        if tool is None:
             return tool_name
         try:
             return tool.title(tool.coerce_args(args))
-        except Exception:  # pragma: no cover -- title must never break loop
+        except (ValueError, ToolError):
             return tool_name

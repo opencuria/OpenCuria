@@ -238,7 +238,7 @@ def convert_fetched_content(
     return content
 
 
-class WebfetchTool(Tool):
+class WebfetchTool(Tool[WebfetchArgs]):
     """Fetch a URL and return it as text, markdown, or HTML."""
 
     name = "webfetch"
@@ -249,7 +249,7 @@ class WebfetchTool(Tool):
         "read-only. Large text results may be replaced with a preview "
         "while the complete output is retained in managed storage."
     )
-    args_schema: type[BaseModel] = WebfetchArgs
+    args_schema = WebfetchArgs
     permission_key = "webfetch"
 
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
@@ -259,9 +259,8 @@ class WebfetchTool(Tool):
         """
         self._transport = transport
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: WebfetchArgs) -> str:
         """Return a short title for a webfetch invocation."""
-        assert isinstance(args, WebfetchArgs)
         return f"Fetch {args.url[:80]}"
 
     async def execute(
@@ -269,7 +268,6 @@ class WebfetchTool(Tool):
     ) -> ToolResult:
         """Fetch *url* via httpx without touching the workspace."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, WebfetchArgs)
         args = validated
         url = args.url.strip()
         target = _http_url(url)

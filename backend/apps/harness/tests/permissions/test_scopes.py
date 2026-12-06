@@ -19,6 +19,7 @@ from apps.harness.permissions.scopes import (
     permission_scope,
 )
 from apps.harness.tools import default_tool_registry
+from apps.harness.tools.invocation import PermissionAsk
 
 LONG_ACTION = "echo " + "a" * (MAX_PERMISSION_PATTERN_LENGTH + 100)
 
@@ -51,13 +52,8 @@ async def test_permission_logs_show_the_display_action_only(auto_approve: bool) 
         return "once"
 
     approved = await invoker._resolve_ask(
-        tool_name="bash",
-        action=LONG_ACTION,
-        title="run",
-        call_id="call",
-        step=1,
-        doom_loop=False,
-        opts=RunOptions(on_permission=permission, auto_approve=auto_approve),
+        PermissionAsk("bash", LONG_ACTION, "run", "call"),
+        RunOptions(on_permission=permission, auto_approve=auto_approve),
     )
 
     assert approved

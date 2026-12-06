@@ -9,6 +9,7 @@ import pytest
 
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.models.interactions import QuestionRequest
+from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.providers.base import (
@@ -53,7 +54,7 @@ async def test_question_tool_pauses_until_resolve() -> None:
         events.append(event)
 
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
         emit=emit,
     )
@@ -91,7 +92,7 @@ async def test_question_timeout_is_tool_error() -> None:
         [tool_step("question", {"questions": [{"question": "Hi?"}]})]
     )
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
         emit=emit,
     )

@@ -20,7 +20,13 @@ from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.scopes import is_permission_scope, permission_scope
 from apps.harness.redaction import redact_action, redact_title
 from apps.harness.tools.base import Tool, ToolContext, ToolRegistry
-from apps.harness.tools.invocation import AuthorizedToolDispatcher, PendingToolCall
+from apps.harness.tools.invocation import (
+    AuthorizedToolDispatcher,
+    DispatchScope,
+    PendingToolCall,
+    PermissionAsk,
+    ReservedRule,
+)
 
 from .media import dynamic_content
 
@@ -106,30 +112,15 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
         return redact_action(super()._permission_log_action(action), self._secrets())
 
     @override
-    async def _resolve_ask(
-        self,
-        *,
-        tool_name: str,
-        action: str,
-        title: str,
-        call_id: str,
-        step: int,
-        doom_loop: bool,
-        opts: RunOptions,
-    ) -> bool:
+    async def _resolve_ask(self, ask: PermissionAsk, opts: RunOptions) -> bool:
         """Persist only safe exact-action scopes, never raw provider credentials."""
         secrets = tuple(self._secrets())
-        display = redact_action(action, secrets)
-        scope = permission_scope(action, display)
+        display = redact_action(ask.action, secrets)
+        scope = permission_scope(ask.action, display)
         callback = opts.on_permission
         return await super()._resolve_ask(
-            tool_name=tool_name,
-            action=scope,
-            title=redact_title(title, secrets),
-            call_id=call_id,
-            step=step,
-            doom_loop=doom_loop,
-            opts=replace(
+            replace(ask, action=scope, title=redact_title(ask.title, secrets)),
+            replace(
                 opts,
                 on_permission=(
                     _redacting_permission(callback, display, scope)
@@ -147,18 +138,10 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
         action: str,
         mode: str,
         *,
-        doom_loop: bool = False,
-        external_directory: bool = False,
+        reserved: ReservedRule | None = None,
     ) -> str:
         """Keep primary plan edits gated even if a caller passed the build role."""
-        decision = super()._decide(
-            agent,
-            tool_name,
-            action,
-            mode,
-            doom_loop=doom_loop,
-            external_directory=external_directory,
-        )
+        decision = super()._decide(agent, tool_name, action, mode, reserved=reserved)
         if (
             (agent.name == "plan" or (agent.name == "build" and mode == "plan"))
             and self._permission_key(tool_name) == "edit"
@@ -176,15 +159,8 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
             return True
         if decision == "deny":
             return False
-        return await self._resolve_ask(
-            tool_name="read",
-            action=path,
-            title=f"Read {path}",
-            call_id=f"media-{uuid.uuid4()}",
-            step=1,
-            doom_loop=False,
-            opts=opts,
-        )
+        ask = PermissionAsk("read", path, f"Read {path}", f"media-{uuid.uuid4()}")
+        return await self._resolve_ask(ask, opts)
 
     @override
     async def _send(self, event: dict[str, Any]) -> None:
@@ -313,15 +289,16 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
             }
         )
         outcome = await self._dispatch_tool_call(
-            call=PendingToolCall(call_id, name, arguments, raw),
-            ctx=self._context(params, scope),
-            agent=scope.agent,
-            mode=scope.mode,
+            PendingToolCall(call_id, name, arguments, raw),
+            DispatchScope(
+                ctx=self._context(params, scope),
+                agent=scope.agent,
+                mode=scope.mode,
+                opts=scope.opts,
+                depth=scope.opts.depth,
+                max_depth=scope.opts.max_depth,
+            ),
             step=1,
-            depth=scope.opts.depth,
-            max_depth=scope.opts.max_depth,
-            doom_loop=False,
-            opts=scope.opts,
         )
         try:
             content = await dynamic_content(outcome.message.content)

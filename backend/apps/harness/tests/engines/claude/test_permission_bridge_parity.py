@@ -119,7 +119,11 @@ def test_native_harness_and_claude_bridge_permission_decision_parity(
         action
     )
     native_decision = native._decide(
-        agent, harness_tool, action, mode, external_directory=external
+        agent,
+        harness_tool,
+        action,
+        mode,
+        reserved="external_directory" if external else None,
     )
     claude_decision = PermissionBridge(
         ToolPolicy(

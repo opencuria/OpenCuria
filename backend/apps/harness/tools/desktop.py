@@ -45,7 +45,7 @@ class DesktopArgs(BaseModel):
     )
 
 
-class DesktopTool(Tool):
+class DesktopTool(Tool[DesktopArgs]):
     """Use the same run claim as managed Computer Use and headed Playwright."""
 
     name = "mcp_computer-use_cua_repl_desktop"
@@ -66,7 +66,7 @@ class DesktopTool(Tool):
         )
         self.description = _DESKTOP_CLAIM + shell_gui + _DESKTOP_LIFECYCLE
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: DesktopArgs) -> str:
         """Describe the concrete action for approvals and the timeline."""
         return f"Desktop: {getattr(args, 'action', 'status')}"
 
@@ -75,7 +75,6 @@ class DesktopTool(Tool):
     ) -> ToolResult:
         """Operate on the bound run identity, never caller-supplied lease IDs."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, DesktopArgs)
         try:
             result = await self.desktop.action(validated.action)
         except Exception as exc:

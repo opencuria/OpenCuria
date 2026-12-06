@@ -225,7 +225,7 @@ class ListArgs(BaseModel):
     path: str = Field(default=HARNESS_WORKSPACE_ROOT)
 
 
-class BashTool(Tool):
+class BashTool(Tool[BashArgs]):
     """Run a shell command with timeout and truncated output."""
 
     name = "bash"
@@ -237,13 +237,12 @@ class BashTool(Tool):
         "(last lines kept; full output spilled to a file when clipped). "
         "Independent bash calls in one step run in parallel."
     )
-    args_schema: type[BaseModel] = BashArgs
+    args_schema = BashArgs
     permission_key = "bash"
     truncate_direction = "tail"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: BashArgs) -> str:
         """Return a short title for a bash invocation."""
-        assert isinstance(args, BashArgs)
         command = args.command.strip().splitlines()[0] if args.command else ""
         return f"$ {command[:80]}"
 
@@ -252,7 +251,6 @@ class BashTool(Tool):
     ) -> ToolResult:
         """Execute a shell command via the workspace accessor."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, BashArgs)
         args = validated
         if not args.command.strip():
             raise ToolError("command must not be empty", tool=self.name)
@@ -301,7 +299,7 @@ class BashTool(Tool):
         return ToolResult(output=output, truncated=truncated, metadata=metadata)
 
 
-class GlobTool(Tool):
+class GlobTool(Tool[GlobArgs]):
     """Find files by glob pattern (rg --files, find fallback)."""
 
     name = "glob"
@@ -309,12 +307,11 @@ class GlobTool(Tool):
         "Find files matching a glob pattern under a path in the workspace VM. "
         "Implemented via the workspace accessor (find on the runner)."
     )
-    args_schema: type[BaseModel] = GlobArgs
+    args_schema = GlobArgs
     permission_key = "glob"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: GlobArgs) -> str:
         """Return a short title for a glob invocation."""
-        assert isinstance(args, GlobArgs)
         return f"Glob {args.pattern}"
 
     async def execute(
@@ -322,7 +319,6 @@ class GlobTool(Tool):
     ) -> ToolResult:
         """Search for files via rg --files (find fallback) on the runner."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, GlobArgs)
         args = validated
         base = sanitize_harness_path(args.path or ctx.directory, guest_of(ctx.accessor))
         command = (
@@ -354,7 +350,7 @@ class GlobTool(Tool):
         )
 
 
-class GrepTool(Tool):
+class GrepTool(Tool[GrepArgs]):
     """Search file contents with ripgrep (fallback: grep -r)."""
 
     name = "grep"
@@ -362,12 +358,11 @@ class GrepTool(Tool):
         "Search file contents under a path in the workspace VM. Uses ripgrep when "
         "available (respects .gitignore by default), else grep -r."
     )
-    args_schema: type[BaseModel] = GrepArgs
+    args_schema = GrepArgs
     permission_key = "grep"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: GrepArgs) -> str:
         """Return a short title for a grep invocation."""
-        assert isinstance(args, GrepArgs)
         return f"Grep {args.pattern[:60]}"
 
     async def execute(
@@ -375,7 +370,6 @@ class GrepTool(Tool):
     ) -> ToolResult:
         """Search contents via rg (or grep fallback) on the runner."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, GrepArgs)
         args = validated
         base = sanitize_harness_path(args.path or ctx.directory, guest_of(ctx.accessor))
         include_glob = f" --glob {shlex.quote(args.include)}" if args.include else ""
@@ -415,17 +409,16 @@ class GrepTool(Tool):
         )
 
 
-class ListTool(Tool):
+class ListTool(Tool[ListArgs]):
     """List directory entries via the workspace accessor."""
 
     name = "list"
     description = "List files and directories under a path in the workspace VM."
-    args_schema: type[BaseModel] = ListArgs
+    args_schema = ListArgs
     permission_key = "read"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: ListArgs) -> str:
         """Return a short title for a list invocation."""
-        assert isinstance(args, ListArgs)
         return f"List {args.path}"
 
     async def execute(
@@ -433,7 +426,6 @@ class ListTool(Tool):
     ) -> ToolResult:
         """List a directory via the workspace accessor."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, ListArgs)
         args = validated
         safe_path = sanitize_harness_path(
             args.path or ctx.directory, guest_of(ctx.accessor)

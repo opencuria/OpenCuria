@@ -8,6 +8,7 @@ from collections.abc import Callable
 from asgiref.sync import sync_to_async
 
 from apps.harness.agent_settings.service import ProviderConfigService
+from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.providers.base import ChatOptions, ProviderAdapter
@@ -28,6 +29,8 @@ async def build_small_model_runner(
 
     Resolve credentials off the event loop. Callers own account snapshots and
     may register provider use through ``on_account_used`` before each request.
+    Without a provider factory the accounts of *user_id* are used; a turn
+    without a known user has none.
     """
     config_service = ProviderConfigService()
     config = None
@@ -43,6 +46,8 @@ async def build_small_model_runner(
     )
     if provider_factory is not None:
         model_resolver = StaticModelResolver(provider_factory(organization_id)).resolve
+    elif user_id is None:
+        return None  # provider accounts are only resolved for their owner
     else:
         resolver = await sync_to_async(config_service.build_resolver)(
             organization_id,
@@ -52,11 +57,9 @@ async def build_small_model_runner(
         )
         await sync_to_async(resolver.prepare_adapters)()
         model_resolver = resolver.resolve
+    chat_options = ChatOptions(reasoning_effort=small_effort) if small_effort else None
     runner = HarnessRunner(
-        model_resolver=model_resolver,
+        models=ModelBinding(model_resolver, chat_options),
         tools=default_tool_registry(),
-        chat_options=(
-            ChatOptions(reasoning_effort=small_effort) if small_effort else None
-        ),
     )
     return runner, small_model

@@ -16,6 +16,7 @@ from apps.harness.contracts.steering import (
     NO_ACTIVE_RUN_CODE,
     SteeringChannel,
 )
+from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.service import PermissionService
@@ -151,7 +152,7 @@ def _runner(provider: ScriptedProvider) -> HarnessRunner:
         return None
 
     return HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
         evaluator=PermissionEvaluator(global_rules={"*": "allow"}),
         accessor=FakeAccessor(files={"/workspace/a.txt": b"hi"}),

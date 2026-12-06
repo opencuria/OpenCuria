@@ -16,7 +16,11 @@ from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tests.engines.claude.bridge_support import bridge_case, pre_hook
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import Tool, ToolContext, ToolResult
-from apps.harness.tools.invocation import AuthorizedToolDispatcher, PendingToolCall
+from apps.harness.tools.invocation import (
+    AuthorizedToolDispatcher,
+    DispatchScope,
+    PendingToolCall,
+)
 
 REASON = "attach credentials 'Org deploy key' to workspace 'api'"
 
@@ -60,21 +64,22 @@ async def _dispatch(
     dispatcher: AuthorizedToolDispatcher, arguments: dict[str, Any], opts: RunOptions
 ):
     return await dispatcher._dispatch_tool_call(
-        call=PendingToolCall("c1", AttachTool.name, arguments),
-        ctx=ToolContext(
-            session_id="s",
-            workspace_id="w",
-            accessor=None,
-            agent_name="build",
-            registry=dispatcher.tools,
+        PendingToolCall("c1", AttachTool.name, arguments),
+        DispatchScope(
+            ctx=ToolContext(
+                session_id="s",
+                workspace_id="w",
+                accessor=None,
+                agent_name="build",
+                registry=dispatcher.tools,
+            ),
+            agent=get_agent("build"),
+            mode="build",
+            opts=opts,
+            depth=0,
+            max_depth=1,
         ),
-        agent=get_agent("build"),
-        mode="build",
         step=1,
-        depth=0,
-        max_depth=1,
-        doom_loop=False,
-        opts=opts,
     )
 
 

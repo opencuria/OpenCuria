@@ -6,6 +6,7 @@ import pytest
 
 from apps.harness.agent_settings.service import ProviderConfigService
 from apps.harness.contracts.engine import RunOptions
+from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.provider_accounts.resolver import (
     ProviderResolver,
@@ -89,7 +90,7 @@ async def test_runner_resolves_per_model_adapter() -> None:
             )
 
     runner = HarnessRunner(
-        model_resolver=RoutingResolver(),
+        models=ModelBinding(RoutingResolver()),
         tools=__import__(
             "apps.harness.tools", fromlist=["default_tool_registry"]
         ).default_tool_registry(),

@@ -9,7 +9,8 @@ from claude_agent_sdk.types import SessionStore
 
 from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.contracts.engine import HarnessEngine
-from apps.harness.native.runner import HarnessRunner, ModelResolver
+from apps.harness.native.provider_steps import ModelBinding, ModelResolver
+from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.providers.base import ChatOptions
 from apps.harness.tools.base import ToolRegistry
@@ -86,11 +87,12 @@ def _observers(options: _ExternalEngineOptions) -> EngineObservers:
 def _create_native_engine(**options: Unpack[NativeEngineOptions]) -> HarnessEngine:
     """Construct the built-in harness loop with its existing ports."""
     return HarnessRunner(
-        model_resolver=options["model_resolver"],
+        models=ModelBinding(
+            options["model_resolver"], options.get("chat_options") or ChatOptions()
+        ),
         tools=options["tools"],
         accessor=options.get("accessor"),
         emit=options.get("emit"),
-        chat_options=options.get("chat_options") or ChatOptions(),
     )
 
 

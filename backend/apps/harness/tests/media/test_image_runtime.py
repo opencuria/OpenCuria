@@ -22,6 +22,7 @@ from apps.harness.media.image_preview import (
     MAX_IMAGE_EDGE,
     MAX_IMAGE_PREVIEW_BYTES,
 )
+from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.provider_accounts.resolver import StaticModelResolver
@@ -165,7 +166,7 @@ async def _native_run(case: ImageCase) -> tuple[Any, list[dict[str, Any]]]:
             )
             resolver = StaticModelResolver(adapter)
             harness = HarnessRunner(
-                model_resolver=resolver.resolve,
+                models=ModelBinding(resolver.resolve),
                 tools=default_tool_registry(),
                 accessor=FakeAccessor(
                     files={

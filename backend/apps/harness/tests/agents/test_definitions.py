@@ -127,7 +127,9 @@ def test_global_read_env_is_allowed_for_every_agent() -> None:
     assert runner._decide(get_agent("plan"), "write", "/tmp/file", "plan") == "ask"
     assert runner._decide(get_agent("explore"), "write", "/tmp/file", "build") == "deny"
     assert (
-        runner._decide(get_agent("build"), "read", "/tmp/file", "build", doom_loop=True)
+        runner._decide(
+            get_agent("build"), "read", "/srv/file", "build", reserved="doom_loop"
+        )
         == "ask"
     )
 

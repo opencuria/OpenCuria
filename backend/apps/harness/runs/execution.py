@@ -24,7 +24,8 @@ from apps.harness.mcp_client import runtime as mcp_runtime_module
 from apps.harness.mcp_client.reload import PluginChange, PluginReloader
 from apps.harness.mcp_client.runtime import McpRuntime
 from apps.harness.models.sessions import HarnessSession
-from apps.harness.native.runner import HarnessRunner, ModelResolver
+from apps.harness.native.provider_steps import ModelBinding, ModelResolver
+from apps.harness.native.runner import HarnessRunner
 from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.provider_turns.service import ProviderTurnService
 from apps.harness.providers.base import ChatOptions, ProviderError
@@ -285,7 +286,7 @@ class _NativeRun:
 
         if self.ports.runner_factory is not None:
             return self.ports.runner_factory(
-                model_resolver=resolve,
+                models=ModelBinding(resolve),
                 tools=bench.tools,
                 accessor=bench.accessor,
                 emit=emit,

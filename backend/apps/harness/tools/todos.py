@@ -25,7 +25,7 @@ class TodoWriteArgs(BaseModel):
     todos: list[TodoEntryArgs] = Field(description="Full todo list.")
 
 
-class TodoWriteTool(Tool):
+class TodoWriteTool(Tool[TodoWriteArgs]):
     """Replace the session todo list through the shared todo service."""
 
     name = "todowrite"
@@ -34,12 +34,11 @@ class TodoWriteTool(Tool):
         "replaces the previous one. Statuses: pending, in_progress, "
         "completed, cancelled."
     )
-    args_schema: type[BaseModel] = TodoWriteArgs
+    args_schema = TodoWriteArgs
     permission_key = "todowrite"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: TodoWriteArgs) -> str:
         """Return a short title for a todowrite invocation."""
-        assert isinstance(args, TodoWriteArgs)
         return f"Update todos ({len(args.todos)})"
 
     async def execute(
@@ -47,7 +46,6 @@ class TodoWriteTool(Tool):
     ) -> ToolResult:
         """Validate and store the todo list."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, TodoWriteArgs)
         entries = [
             TodoItem(
                 content=entry.content, status=entry.status, priority=entry.priority

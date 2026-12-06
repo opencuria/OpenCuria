@@ -28,7 +28,7 @@ from apps.harness.repositories.engine_transcripts import (
 from apps.harness.tests.engines.codex.support import drop_event, snapshot
 from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.tools import default_tool_registry
-from apps.harness.tools.invocation import AuthorizedToolDispatcher
+from apps.harness.tools.invocation import AuthorizedToolDispatcher, PermissionAsk
 
 
 def pdf_bytes(
@@ -227,13 +227,7 @@ async def test_permission_secret_projection_keeps_exact_action_scope() -> None:
         secrets.append(secret)
         action = f"echo {secret}"
         assert await invoker._resolve_ask(
-            tool_name="bash",
-            action=action,
-            title=action,
-            call_id="call",
-            step=1,
-            doom_loop=False,
-            opts=opts,
+            PermissionAsk("bash", action, action, "call"), opts
         )
     assert len(requests) == 2
     assert not any(secret in str(requests) for secret in secrets)

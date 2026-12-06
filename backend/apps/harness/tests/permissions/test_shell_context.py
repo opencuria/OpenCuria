@@ -13,7 +13,11 @@ from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolContext
-from apps.harness.tools.invocation import AuthorizedToolDispatcher, PendingToolCall
+from apps.harness.tools.invocation import (
+    AuthorizedToolDispatcher,
+    DispatchScope,
+    PendingToolCall,
+)
 
 RULES = {"bash": {"*": "ask", "git status*": "allow", "rm *": "deny"}}
 
@@ -41,15 +45,16 @@ async def _dispatch(arguments: dict[str, Any]) -> tuple[list[str], FakeAccessor]
         registry=registry,
     )
     await dispatcher._dispatch_tool_call(
-        call=PendingToolCall("c1", "bash", arguments),
-        ctx=ctx,
-        agent=get_agent("build"),
-        mode="build",
+        PendingToolCall("c1", "bash", arguments),
+        DispatchScope(
+            ctx=ctx,
+            agent=get_agent("build"),
+            mode="build",
+            opts=RunOptions(session_id="s", workspace_id="w", on_permission=reject),
+            depth=0,
+            max_depth=1,
+        ),
         step=1,
-        depth=0,
-        max_depth=1,
-        doom_loop=False,
-        opts=RunOptions(session_id="s", workspace_id="w", on_permission=reject),
     )
     return asked, accessor
 
@@ -104,21 +109,24 @@ async def test_injection_through_workdir_or_env_names_never_runs():
             evaluator=PermissionEvaluator(global_rules=RULES),
         )
         outcome = await dispatcher._dispatch_tool_call(
-            call=PendingToolCall("c1", "bash", arguments),
-            ctx=ToolContext(
-                session_id="s",
-                workspace_id="w",
-                accessor=accessor,
-                agent_name="build",
-                registry=registry,
+            PendingToolCall("c1", "bash", arguments),
+            DispatchScope(
+                ctx=ToolContext(
+                    session_id="s",
+                    workspace_id="w",
+                    accessor=accessor,
+                    agent_name="build",
+                    registry=registry,
+                ),
+                agent=get_agent("build"),
+                mode="build",
+                opts=RunOptions(
+                    session_id="s", workspace_id="w", on_permission=approve
+                ),
+                depth=0,
+                max_depth=1,
             ),
-            agent=get_agent("build"),
-            mode="build",
             step=1,
-            depth=0,
-            max_depth=1,
-            doom_loop=False,
-            opts=RunOptions(session_id="s", workspace_id="w", on_permission=approve),
         )
         assert accessor.exec_calls == []
         assert "Tool 'bash' failed" in str(outcome.message.content)

@@ -11,10 +11,11 @@ from __future__ import annotations
 import abc
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Generic
 
 import structlog
 from pydantic import BaseModel
+from typing_extensions import TypeVar
 
 from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.constants import DEFAULT_MAX_DEPTH
@@ -24,6 +25,9 @@ from .spill import preserve_full_output
 from .truncate import truncate_tool_output
 
 log = structlog.get_logger(__name__)
+
+#: A tool's argument model (tools without one take any validated model).
+ArgsT = TypeVar("ArgsT", bound=BaseModel, default=BaseModel)
 
 
 class ToolError(Exception):
@@ -90,25 +94,28 @@ class ToolResult:
 
     output: str
     truncated: bool = False
-    metadata: dict[str, Any] = field(default_factory=dict)
-    attachments: list[dict[str, Any]] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict[str, Any])
+    attachments: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     # Checked provider content preserves MCP block boundaries and ordering.
     content: list[dict[str, Any]] | None = None
 
 
-class Tool(abc.ABC):
-    """Abstract base class for all harness tools."""
+class Tool(abc.ABC, Generic[ArgsT]):
+    """Abstract base class for all harness tools, typed by their arguments."""
 
     omit_tools_from: tuple[str, ...] = ()
 
     name: str = ""
     description: str = ""
-    args_schema: type[BaseModel] = BaseModel
+    args_schema: type[ArgsT]
     permission_key: str = ""
     truncate_direction: str = "head"
 
-    def title(self, args: BaseModel) -> str:
-        """Return a short human-readable title for this invocation."""
+    def title(self, _args: ArgsT, /) -> str:
+        """Return a short human-readable title for this invocation.
+
+        The default names the tool; tools describe their arguments.
+        """
         return self.name or type(self).__name__
 
     def parameters_schema(self) -> dict[str, Any]:
@@ -126,9 +133,8 @@ class Tool(abc.ABC):
         A reason turns an allowed call into an ``ask`` in every engine;
         denials still win. Default: no extra approval.
         """
-        return None
 
-    def coerce_args(self, args: BaseModel | dict[str, Any]) -> BaseModel:
+    def coerce_args(self, args: BaseModel | dict[str, Any]) -> ArgsT:
         """Validate *args* against the tool schema.
 
         Accepts an already-validated model (pass-through) or a raw dict
@@ -155,9 +161,9 @@ class ToolRegistry:
     """Register, validate and execute harness tools."""
 
     def __init__(self) -> None:
-        self._tools: dict[str, Tool] = {}
+        self._tools: dict[str, Tool[Any]] = {}
 
-    def register(self, tool: Tool) -> Tool:
+    def register(self, tool: Tool[Any]) -> Tool[Any]:
         """Register *tool* under its ``name``."""
         if not tool.name or not tool.name.strip():
             raise ValueError("Tool must define a non-empty name")
@@ -168,21 +174,21 @@ class ToolRegistry:
         log.debug("tool_registered", tool=tool.name)
         return tool
 
-    def unregister(self, name: str) -> Tool | None:
+    def unregister(self, name: str) -> Tool[Any] | None:
         """Remove and return the tool registered as *name*, if any."""
         tool = self._tools.pop(name.strip().lower(), None)
         if tool is not None:
             log.debug("tool_unregistered", tool=tool.name)
         return tool
 
-    def get(self, name: str) -> Tool:
+    def get(self, name: str) -> Tool[Any]:
         """Return the tool registered as *name*."""
         try:
             return self._tools[name.strip().lower()]
         except KeyError as exc:
             raise KeyError(f"Unknown tool: {name}") from exc
 
-    def list(self) -> list[Tool]:
+    def list(self) -> list[Tool[Any]]:
         """Return all registered tools in registration order."""
         return list(self._tools.values())
 

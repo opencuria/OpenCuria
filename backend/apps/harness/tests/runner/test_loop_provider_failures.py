@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from apps.harness.contracts.engine import EmitCallback, RunOptions
+from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import (
     CONTENT_FILTER_NOTICE,
     LENGTH_TRUNCATION_NOTICE,
@@ -143,7 +144,7 @@ async def test_retry_events_emitted_with_attempt_and_delay(monkeypatch) -> None:
     provider.chat_stream = flaky
     events: list[dict[str, Any]] = []
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
         accessor=FakeAccessor(files={}),
         emit=_appender(events),
@@ -173,7 +174,7 @@ async def test_retry_events_rejected_without_permission_gate() -> None:
 
     events: list[dict[str, Any]] = []
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(AuthFail()).resolve,
+        models=ModelBinding(StaticModelResolver(AuthFail()).resolve),
         tools=default_tool_registry(),
         emit=_appender(events),
     )
@@ -205,7 +206,7 @@ async def test_content_filter_skips_tools_with_notice() -> None:
     )
     events: list[dict[str, Any]] = []
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
         accessor=FakeAccessor(files={"/workspace/a.txt": b"secret"}),
         emit=_appender(events),
@@ -231,15 +232,14 @@ async def test_length_stop_retries_exactly_once(monkeypatch) -> None:
     compactions = {"n": 0}
     real_compact = HarnessRunner._maybe_compact_history
 
-    async def fake_compact(self, **kwargs):
+    async def fake_compact(self, turn, **kwargs):
         compactions["n"] += 1
-        messages = kwargs["messages"]
-        return [*messages, LLMMessage(role="user", content="compacted")]
+        return [*turn.messages, LLMMessage(role="user", content="compacted")]
 
     monkeypatch.setattr(HarnessRunner, "_maybe_compact_history", fake_compact)
     events: list[dict[str, Any]] = []
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
         accessor=FakeAccessor(files={}),
         emit=_appender(events),

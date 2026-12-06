@@ -969,6 +969,7 @@ strict = [
   "apps/harness/json_types.py",
   "apps/harness/media",
   "apps/harness/models",
+  "apps/harness/native",
   "apps/harness/part_display.py",
   "apps/harness/permissions",
   "apps/harness/presenters.py",

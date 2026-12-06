@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel, Field
 
+from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.tests.fakes import (
@@ -98,7 +99,7 @@ async def test_parallel_tools_overlap_and_preserve_call_order() -> None:
         events.append(event)
 
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=registry,
         accessor=FakeAccessor(files={}),
         emit=emit,
@@ -148,7 +149,7 @@ async def test_parallel_tool_failure_does_not_cancel_sibling(cancelled: bool) ->
         events.append(event)
 
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=registry,
         accessor=FakeAccessor(files={}),
         emit=emit,
@@ -197,7 +198,7 @@ async def test_abort_cancels_in_flight_parallel_tools() -> None:
         events.append(event)
 
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=registry,
         accessor=FakeAccessor(files={}),
         emit=emit,

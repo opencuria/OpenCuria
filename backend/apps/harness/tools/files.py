@@ -191,7 +191,7 @@ class EditArgs(BaseModel):
     replace_all: bool = Field(default=False, description="Replace every occurrence.")
 
 
-class ReadTool(Tool):
+class ReadTool(Tool[ReadArgs]):
     """Read a text file with an optional line range.
 
     Output lines carry a ``"{lineno}: "`` prefix with 0-based numbers so
@@ -209,12 +209,11 @@ class ReadTool(Tool):
         "This tool can read image files and PDFs and return them "
         "as file attachments."
     )
-    args_schema: type[BaseModel] = ReadArgs
+    args_schema = ReadArgs
     permission_key = "read"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: ReadArgs) -> str:
         """Return a short title for a read invocation."""
-        assert isinstance(args, ReadArgs)
         return f"Read {args.path}"
 
     async def execute(
@@ -222,7 +221,6 @@ class ReadTool(Tool):
     ) -> ToolResult:
         """Read a file via the workspace accessor, paginated like OpenCode."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, ReadArgs)
         args = validated
         safe_path = sanitize_harness_path(args.path, guest_of(ctx.accessor))
         try:
@@ -356,7 +354,7 @@ class ReadTool(Tool):
         )
 
 
-class WriteTool(Tool):
+class WriteTool(Tool[WriteArgs]):
     """Create or overwrite a file with the given content."""
 
     name = "write"
@@ -364,12 +362,11 @@ class WriteTool(Tool):
         "Create or overwrite a file with the given content. Parent "
         "directories are created implicitly by the runner."
     )
-    args_schema: type[BaseModel] = WriteArgs
+    args_schema = WriteArgs
     permission_key = "edit"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: WriteArgs) -> str:
         """Return a short title for a write invocation."""
-        assert isinstance(args, WriteArgs)
         return f"Write {args.path}"
 
     async def execute(
@@ -377,7 +374,6 @@ class WriteTool(Tool):
     ) -> ToolResult:
         """Write file content via the workspace accessor."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, WriteArgs)
         args = validated
         safe_path = sanitize_harness_path(args.path, guest_of(ctx.accessor))
         async with get_lock(
@@ -409,7 +405,7 @@ class WriteTool(Tool):
         )
 
 
-class EditTool(Tool):
+class EditTool(Tool[EditArgs]):
     """Exact string replacement inside a text file."""
 
     name = "edit"
@@ -417,12 +413,11 @@ class EditTool(Tool):
         "Replace an exact string in a text file. Fails unless the target "
         "occurs exactly once, unless replace_all is true."
     )
-    args_schema: type[BaseModel] = EditArgs
+    args_schema = EditArgs
     permission_key = "edit"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: EditArgs) -> str:
         """Return a short title for an edit invocation."""
-        assert isinstance(args, EditArgs)
         return f"Edit {args.path}"
 
     async def execute(
@@ -430,7 +425,6 @@ class EditTool(Tool):
     ) -> ToolResult:
         """Apply an exact string replacement via the accessor."""
         validated = self.coerce_args(args)
-        assert isinstance(validated, EditArgs)
         args = validated
         if not args.old_string:
             raise ToolError("old_string must not be empty", tool=self.name)

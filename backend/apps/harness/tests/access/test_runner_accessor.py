@@ -21,6 +21,7 @@ from apps.harness.access.runner_accessor import (
     route_harness_file_chunk,
     route_harness_result,
 )
+from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.providers.base import Delta, ProviderAdapter, ProviderTimeoutError
 from apps.harness.tests.fakes import RecordingRunnerService
@@ -361,9 +362,11 @@ async def test_cancel_during_retry_sleep_propagates() -> None:
     from apps.harness.tools import default_tool_registry
 
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(
-            _SlowProvider(),
-        ).resolve,
+        models=ModelBinding(
+            StaticModelResolver(
+                _SlowProvider(),
+            ).resolve
+        ),
         tools=default_tool_registry(),
     )
     task = _asyncio.create_task(

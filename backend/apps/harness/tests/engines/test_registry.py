@@ -77,7 +77,7 @@ def test_native_factory_preserves_runner_injection(
     )
 
     assert created is expected
-    assert runner_args["model_resolver"] is model_resolver
+    assert runner_args["models"].resolve is model_resolver
     assert runner_args["tools"] is tools
     assert runner_args["accessor"] is accessor
     assert runner_args["emit"] is emit

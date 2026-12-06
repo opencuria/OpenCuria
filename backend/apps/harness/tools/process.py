@@ -105,7 +105,7 @@ def _run_count(record: dict) -> int:
         return 1
 
 
-class ProcessStartTool(Tool):
+class ProcessStartTool(Tool[ProcessStartArgs]):
     """Start a detached background process in the workspace."""
 
     name = "process_start"
@@ -116,12 +116,11 @@ class ProcessStartTool(Tool):
         "workspace (same name restarts in place). Returns id, pid, and "
         "log path; status via process_get, logs via read."
     )
-    args_schema: type[BaseModel] = ProcessStartArgs
+    args_schema = ProcessStartArgs
     permission_key = "process"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: ProcessStartArgs) -> str:
         """Return a short title for a process_start invocation."""
-        assert isinstance(args, ProcessStartArgs)
         command = args.command.strip().splitlines()[0] if args.command else ""
         if args.for_user:
             return f"Keep {command[:80]}"
@@ -135,7 +134,6 @@ class ProcessStartTool(Tool):
             validated = self.coerce_args(args)
         except Exception as exc:
             raise ToolError(str(exc), tool=self.name) from exc
-        assert isinstance(validated, ProcessStartArgs)
         args = validated
         if not args.command.strip():
             raise ToolError("command must not be empty", tool=self.name)
@@ -205,7 +203,7 @@ class ProcessStartTool(Tool):
         )
 
 
-class ProcessListTool(Tool):
+class ProcessListTool(Tool[ProcessListArgs]):
     """List background processes of the workspace."""
 
     name = "process_list"
@@ -213,10 +211,10 @@ class ProcessListTool(Tool):
         "List background processes of the workspace with status, pid, "
         "exit code, and command. for_user processes are marked [user]."
     )
-    args_schema: type[BaseModel] = ProcessListArgs
+    args_schema = ProcessListArgs
     permission_key = "process"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: ProcessListArgs) -> str:
         """Return a short title for a process_list invocation."""
         return "List processes"
 
@@ -243,7 +241,7 @@ class ProcessListTool(Tool):
         )
 
 
-class ProcessGetTool(Tool):
+class ProcessGetTool(Tool[ProcessGetArgs]):
     """Return the status of one background process."""
 
     name = "process_get"
@@ -251,12 +249,11 @@ class ProcessGetTool(Tool):
         "Get the status of one background process (status, pid, exit "
         "code, log path). Takes the process UUID or its exact name."
     )
-    args_schema: type[BaseModel] = ProcessGetArgs
+    args_schema = ProcessGetArgs
     permission_key = "process"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: ProcessGetArgs) -> str:
         """Return a short title for a process_get invocation."""
-        assert isinstance(args, ProcessGetArgs)
         return f"Process {args.process_id}"
 
     async def execute(
@@ -267,7 +264,6 @@ class ProcessGetTool(Tool):
             validated = self.coerce_args(args)
         except Exception as exc:
             raise ToolError(str(exc), tool=self.name) from exc
-        assert isinstance(validated, ProcessGetArgs)
         args = validated
         if not args.process_id.strip():
             raise ToolError("process_id must not be empty", tool=self.name)
@@ -282,11 +278,11 @@ class ProcessGetTool(Tool):
         return ToolResult(output=_status_line(record), metadata=dict(record))
 
 
-class ProcessStopTool(Tool):
+class ProcessStopTool(Tool[ProcessStopArgs]):
     """Stop a background process the way the workspace guest OS ends it."""
 
     name = "process_stop"
-    args_schema: type[BaseModel] = ProcessStopArgs
+    args_schema = ProcessStopArgs
     permission_key = "process"
 
     def __init__(self, guest: GuestPlatform = LINUX_GUEST) -> None:
@@ -296,9 +292,8 @@ class ProcessStopTool(Tool):
             "Already-finished processes are returned unchanged."
         )
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: ProcessStopArgs) -> str:
         """Return a short title for a process_stop invocation."""
-        assert isinstance(args, ProcessStopArgs)
         return f"Stop {args.process_id}"
 
     async def execute(
@@ -309,7 +304,6 @@ class ProcessStopTool(Tool):
             validated = self.coerce_args(args)
         except Exception as exc:
             raise ToolError(str(exc), tool=self.name) from exc
-        assert isinstance(validated, ProcessStopArgs)
         args = validated
         if not args.process_id.strip():
             raise ToolError("process_id must not be empty", tool=self.name)
@@ -333,7 +327,7 @@ class ProcessStopTool(Tool):
         return ToolResult(output=output, metadata=dict(record))
 
 
-class ProcessRestartTool(Tool):
+class ProcessRestartTool(Tool[ProcessRestartArgs]):
     """Restart a background process on the same row (stable id, new log)."""
 
     name = "process_restart"
@@ -343,12 +337,11 @@ class ProcessRestartTool(Tool):
         "stored command/workdir. Returns the new pid, run count, and "
         "log path; check status with process_get."
     )
-    args_schema: type[BaseModel] = ProcessRestartArgs
+    args_schema = ProcessRestartArgs
     permission_key = "process"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: ProcessRestartArgs) -> str:
         """Return a short title for a process_restart invocation."""
-        assert isinstance(args, ProcessRestartArgs)
         return f"Restart {args.process_id}"
 
     async def execute(
@@ -359,7 +352,6 @@ class ProcessRestartTool(Tool):
             validated = self.coerce_args(args)
         except Exception as exc:
             raise ToolError(str(exc), tool=self.name) from exc
-        assert isinstance(validated, ProcessRestartArgs)
         args = validated
         if not args.process_id.strip():
             raise ToolError("process_id must not be empty", tool=self.name)
@@ -386,7 +378,7 @@ class ProcessRestartTool(Tool):
         return ToolResult(output=output, metadata=dict(record))
 
 
-class ProcessDeleteTool(Tool):
+class ProcessDeleteTool(Tool[ProcessDeleteArgs]):
     """Delete a background process from the workspace list."""
 
     name = "process_delete"
@@ -394,12 +386,11 @@ class ProcessDeleteTool(Tool):
         "Delete a background process from the list (stops it first if "
         "running). Takes the process UUID or its exact name."
     )
-    args_schema: type[BaseModel] = ProcessDeleteArgs
+    args_schema = ProcessDeleteArgs
     permission_key = "process"
 
-    def title(self, args: BaseModel) -> str:
+    def title(self, args: ProcessDeleteArgs) -> str:
         """Return a short title for a process_delete invocation."""
-        assert isinstance(args, ProcessDeleteArgs)
         return f"Delete {args.process_id}"
 
     async def execute(
@@ -410,7 +401,6 @@ class ProcessDeleteTool(Tool):
             validated = self.coerce_args(args)
         except Exception as exc:
             raise ToolError(str(exc), tool=self.name) from exc
-        assert isinstance(validated, ProcessDeleteArgs)
         args = validated
         if not args.process_id.strip():
             raise ToolError("process_id must not be empty", tool=self.name)

@@ -50,6 +50,20 @@ class RecordingProvider(ProviderAdapter):
         yield Delta(text="Generated text")
 
 
+async def test_turn_without_user_gets_no_account_resolver(
+    organization: Organization, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Provider accounts belong to a user; an ownerless turn has no small model."""
+    ProviderConfigService().save_config(
+        organization_id=organization.id, small_model="openrouter/small"
+    )
+    build = Mock(side_effect=AssertionError("Accounts must not be resolved"))
+    monkeypatch.setattr(ProviderConfigService, "build_resolver", build)
+
+    assert await build_small_model_runner(organization.id, user_id=None) is None
+    build.assert_not_called()
+
+
 @pytest.mark.parametrize("small_model", [None, "", "   "])
 async def test_unconfigured_small_model_never_builds_a_provider(
     organization: Organization, small_model: str | None

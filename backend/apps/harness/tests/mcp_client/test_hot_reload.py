@@ -16,6 +16,7 @@ from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.mcp_client.discovery import DiscoveredMcpTool
 from apps.harness.mcp_client.reload import PluginChange, PluginReloader
 from apps.harness.mcp_client.runtime import McpRuntime, RuntimeChange
+from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.tools.base import ToolContext, ToolError, ToolRegistry
 from apps.harness.tools.skill import SkillCatalog, SkillTool
 from apps.plugins.services.runtime import PluginCredentialConfigError
@@ -372,7 +373,7 @@ async def test_native_runner_offers_new_tools_in_the_same_turn() -> None:
 
     provider = Provider()
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=registry,
         evaluator=PermissionEvaluator(global_rules={"*": "allow"}),
         accessor=FakeAccessor(files={"/workspace/a.txt": b"hi"}),

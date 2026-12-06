@@ -23,6 +23,7 @@ from apps.harness.compaction import (
     usable,
 )
 from apps.harness.contracts.engine import EmitCallback, RunOptions, RunResult
+from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.providers.base import (
@@ -325,7 +326,7 @@ async def _run_at_context_limit(
 ) -> RunResult:
     """Run a follow-up whose previous step filled the context window."""
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
         emit=emit,
     )
@@ -358,7 +359,7 @@ async def test_provider_context_overflow_error_compacts_and_retries() -> None:
         events.append(event)
 
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
         emit=emit,
     )
@@ -379,7 +380,7 @@ async def test_text_only_overflow_compacts_without_second_answer() -> None:
         ]
     )
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
     )
     result = await _follow_up(runner)
@@ -415,7 +416,7 @@ async def test_tool_step_overflow_does_not_compact_twice_same_turn() -> None:
         ]
     )
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
         accessor=FakeAccessor(files={"/workspace/README.md": b"hello"}),
         emit=emit,
@@ -448,7 +449,7 @@ async def test_compaction_never_adds_synthetic_continue_user_message() -> None:
         ]
     )
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
     )
     await runner.run(
@@ -526,7 +527,7 @@ async def test_overflow_retry_drops_huge_tool_output() -> None:
     """Provider overflow retries without the overflowing tool blob."""
     provider = OverflowRetryCaptureProvider()
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
     )
     result = await runner.run(
@@ -573,7 +574,7 @@ async def test_daily_token_quota_is_not_treated_as_overflow() -> None:
         events.append(event)
 
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
         emit=emit,
     )
@@ -594,7 +595,7 @@ async def test_overflow_after_compaction_stops_without_loop() -> None:
     """A second context overflow after compaction fails the run once."""
     provider = AlwaysOverflowAfterCompactProvider()
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
     )
     with pytest.raises(RuntimeError, match="too large to compact"):

@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from typing import Any
 
 import pytest
 from pydantic import BaseModel
 
+from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import RunOptions
+from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import HarnessRunner
+from apps.harness.native.turn import NativeTurn
 from apps.harness.prompts.max_steps import MAX_STEPS_PROMPT, MAX_STEPS_TOOL_ERROR
 from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.providers.base import (
@@ -27,7 +31,7 @@ from apps.harness.tests.fakes import (
 from apps.harness.tests.helpers import make_runner
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolContext, ToolResult
-from apps.harness.tools.invocation import AuthorizedToolDispatcher
+from apps.harness.tools.invocation import AuthorizedToolDispatcher, DispatchScope
 
 
 async def test_multi_step_tool_then_tool_then_text() -> None:
@@ -85,15 +89,16 @@ async def test_tool_errors_include_raw_arguments() -> None:
     from apps.harness.agents.definitions import get_agent
 
     outcome = await runner._dispatch_tool_call(
-        call=call,
-        ctx=ctx,
-        agent=get_agent("build"),
-        mode="build",
+        call,
+        DispatchScope(
+            ctx=ctx,
+            agent=get_agent("build"),
+            mode="build",
+            opts=RunOptions(),
+            depth=0,
+            max_depth=1,
+        ),
         step=1,
-        depth=0,
-        max_depth=1,
-        doom_loop=False,
-        opts=RunOptions(),
     )
     assert isinstance(outcome.message.content, str)
     assert "SNIFF-ARGS-123" in outcome.message.content
@@ -148,17 +153,18 @@ async def test_tool_image_attachment_reaches_tool_message() -> None:
         accessor=FakeAccessor(files={}),
     )
     outcome = await runner._dispatch_tool_call(
-        call=PendingToolCall(
+        PendingToolCall(
             call_id="c-img", name="imageprobe", arguments={}, raw_arguments="{}"
         ),
-        ctx=ctx,
-        agent=get_agent("build"),
-        mode="build",
+        DispatchScope(
+            ctx=ctx,
+            agent=get_agent("build"),
+            mode="build",
+            opts=RunOptions(),
+            depth=0,
+            max_depth=1,
+        ),
         step=1,
-        depth=0,
-        max_depth=1,
-        doom_loop=False,
-        opts=RunOptions(),
     )
     assert isinstance(outcome.message.content, list)
     assert outcome.message.content[0] == {
@@ -191,7 +197,7 @@ async def test_abort_emits_aborted() -> None:
             await asyncio.sleep(30)
 
     slow_runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
         accessor=FakeAccessor(files={}),
         emit=slow_emit,
@@ -323,7 +329,7 @@ async def test_runner_emits_patch_event_after_write() -> None:
         events.append(event)
 
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
         accessor=FakeAccessor(files={}),
         emit=emit,
@@ -341,13 +347,14 @@ async def test_no_default_step_budget() -> None:
     import apps.harness.native.runner as runner_mod
 
     assert not hasattr(runner_mod, "DEFAULT_MAX_STEPS")
-    assert runner_mod._is_last_step(1, None) is False
-    assert runner_mod._is_last_step(100, None) is False
-    assert runner_mod._is_last_step(10_000, None) is False
-    assert runner_mod._is_last_step(2, 2) is True
+    unbounded = NativeTurn(get_agent("build"), "m", "build", RunOptions(), [])
+    assert unbounded.is_last(1) is False
+    assert unbounded.is_last(100) is False
+    assert unbounded.is_last(10_000) is False
+    assert replace(unbounded, max_steps=2).is_last(2) is True
     provider = FakeProvider([[Delta(text="ok", usage=Usage(1, 1, 2))]])
     runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
+        models=ModelBinding(StaticModelResolver(provider).resolve),
         tools=default_tool_registry(),
         accessor=FakeAccessor(files={}),
         emit=lambda event: asyncio.sleep(0),
