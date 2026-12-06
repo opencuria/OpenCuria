@@ -53,7 +53,7 @@ describe("iOS privacy strings", () => {
   it("lets the share sheet save shared images to the photo library", () => {
     const config = appConfig({ config: {} } as ConfigContext);
     expect(
-      config.ios?.infoPlist?.NSPhotoLibraryAddUsageDescription,
+      config.ios?.infoPlist?.["NSPhotoLibraryAddUsageDescription"],
     ).toBeTruthy();
   });
 });
@@ -64,8 +64,8 @@ describe("push proxy configuration", () => {
     (variant) => {
       vi.stubEnv("APP_VARIANT", variant);
       const config = appConfig({ config: {} } as ConfigContext);
-      const group = `group.${config.ios?.bundleIdentifier}`;
-      expect(config.extra?.pushProxyUrl).toBe("https://push.opencuria.dev");
+      const group = `group.${config.ios?.bundleIdentifier ?? ""}`;
+      expect(config.extra?.["pushProxyUrl"]).toBe("https://push.opencuria.dev");
       expect(config.plugins).toContainEqual([
         "./plugins/withNotificationServiceExtension",
         { groupIdentifier: group },

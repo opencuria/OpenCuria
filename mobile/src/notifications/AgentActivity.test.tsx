@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import type {
   AgentActivityRow,
   AgentActivitySnapshot,
@@ -13,12 +14,31 @@ jest.mock("expo-widgets", () => ({
 
 interface Node {
   type: string;
-  props: Record<string, any>;
+  props: Record<string, unknown>;
 }
+type View = Record<string, Node>;
 type Layout = (
   props: Partial<AgentActivitySnapshot>,
   environment: { isStale?: boolean; colorScheme: "dark" },
-) => Record<string, Node>;
+) => View;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNode(value: unknown): value is Node {
+  return (
+    isRecord(value) &&
+    typeof value["type"] === "string" &&
+    isRecord(value["props"])
+  );
+}
+
+/** Runs code in a fresh context that has only `globals` (and JS built-ins). */
+function evaluate(code: string, globals: Record<string, unknown> = {}) {
+  const result: unknown = runInNewContext(code, { ...globals });
+  return result;
+}
 
 /**
  * Only what Expo's widget extension provides: the SwiftUI components and
@@ -41,10 +61,34 @@ const runtime: Record<string, unknown> = {
   ),
 };
 
-const source = (AgentActivity as unknown as { layout: string }).layout;
-const layout = new Function(...Object.keys(runtime), `return ${source}`)(
-  ...Object.values(runtime),
-) as Layout;
+/** What the mocked createLiveActivity kept: the widget function's source. */
+const kept: unknown = Reflect.get(AgentActivity, "layout");
+const source = typeof kept === "string" ? kept : "";
+
+const compiled = evaluate(`(${source})`, runtime);
+
+/** The compiled layout, with its views checked to be nodes. */
+const layout: Layout = (props, environment) => {
+  if (typeof compiled !== "function") throw new Error("no layout function");
+  const result: unknown = Reflect.apply(compiled, undefined, [
+    props,
+    environment,
+  ]);
+  if (!isRecord(result)) throw new Error("the layout returned no views");
+  return Object.fromEntries(
+    Object.entries(result).map(([slot, node]) => {
+      if (!isNode(node)) throw new Error(`${slot} is not a view`);
+      return [slot, node];
+    }),
+  );
+};
+
+/** The view in one of the activity's slots. */
+function slot(view: View, name: string): Node {
+  const node = view[name];
+  if (!node) throw new Error(`no ${name} view`);
+  return node;
+}
 
 const deviceId = "11111111-1111-4111-8111-111111111111";
 const organizationId = "22222222-2222-4222-8222-222222222222";
@@ -86,28 +130,59 @@ function render(
 /** Every node of *type* below *node*, in order. */
 function find(node: unknown, type: string): Node[] {
   if (Array.isArray(node)) return node.flatMap((child) => find(child, type));
-  if (!node || typeof node !== "object" || !("props" in node)) return [];
-  const element = node as Node;
+  if (!isNode(node)) return [];
   return [
-    ...(element.type === type ? [element] : []),
-    ...find(element.props.children, type),
+    ...(node.type === type ? [node] : []),
+    ...find(node.props["children"], type),
   ];
 }
 
-const header = (view: Record<string, Node>) =>
-  find(view.expandedCenter, "Text")[0]!.props.children;
-const glyphs = (view: Record<string, Node>) =>
-  find(view.expandedBottom, "Image").map((image) => image.props.systemName);
-const trailing = (view: Record<string, Node>) =>
-  find(view.compactTrailing, "Text")[0]!.props.children;
+/** The first node of *type* below *node*. */
+function findFirst(node: unknown, type: string): Node {
+  const found = find(node, type)[0];
+  if (!found) throw new Error(`no ${type} node`);
+  return found;
+}
+
+const header = (view: View) =>
+  findFirst(slot(view, "expandedCenter"), "Text").props["children"];
+const glyphs = (view: View) =>
+  find(slot(view, "expandedBottom"), "Image").map(
+    (image) => image.props["systemName"],
+  );
+const trailing = (view: View) =>
+  findFirst(slot(view, "compactTrailing"), "Text").props["children"];
+
+/** A node of the Babel AST, read field by field. */
+type AstNode = Record<string, unknown>;
+
+/** The parts of @babel/core this test uses. */
+interface BabelCore {
+  transformFileSync(file: string, options: object): { code?: string | null };
+  parseSync(code: string, options: object): object | null;
+  traverse(
+    ast: object | null,
+    visitors: Record<string, (path: BabelPath) => void>,
+  ): void;
+}
+interface BabelPath {
+  node: AstNode;
+  scope: { globals: Record<string, unknown> };
+}
 
 /** The Babel core babel-preset-expo (and with it Metro) compiles the app with. */
-function appBabel() {
-  return require(
+function appBabel(): BabelCore {
+  return jest.requireActual<BabelCore>(
     require.resolve("@babel/core", {
       paths: [require.resolve("babel-preset-expo")],
     }),
   );
+}
+
+/** A field of an AST node that is itself a node, or null. */
+function child(node: AstNode, key: string): AstNode | null {
+  const value = node[key];
+  return isRecord(value) ? value : null;
 }
 
 /**
@@ -116,9 +191,8 @@ function appBabel() {
  */
 function metroLayout(engine: "hermes" | undefined): string {
   const babel = appBabel();
-  const code: string = babel.transformFileSync(
-    join(__dirname, "AgentActivity.tsx"),
-    {
+  const code =
+    babel.transformFileSync(join(__dirname, "AgentActivity.tsx"), {
       configFile: join(__dirname, "../../babel.config.cjs"),
       babelrc: false,
       caller: {
@@ -128,16 +202,16 @@ function metroLayout(engine: "hermes" | undefined): string {
         engine,
         isDev: false,
       },
-    },
-  ).code;
+    }).code ?? "";
   let literal = "";
   babel.traverse(babel.parseSync(code, { configFile: false, babelrc: false }), {
-    VariableDeclarator(path: any) {
-      if (path.node.id.name === "layout")
-        literal = code.slice(path.node.init.start, path.node.init.end);
+    VariableDeclarator(path) {
+      const init = child(path.node, "init");
+      if (child(path.node, "id")?.["name"] !== "layout" || !init) return;
+      literal = code.slice(Number(init["start"]), Number(init["end"]));
     },
   });
-  return new Function(`return ${literal}`)();
+  return String(evaluate(literal));
 }
 
 /** Names the code reads without defining them. */
@@ -147,7 +221,7 @@ function freeNames(code: string): string[] {
   babel.traverse(
     babel.parseSync(`(${code})`, { configFile: false, babelrc: false }),
     {
-      Program(path: any) {
+      Program(path) {
         names = Object.keys(path.scope.globals);
       },
     },
@@ -157,7 +231,7 @@ function freeNames(code: string): string[] {
 
 describe("Agent Live Activity layout", () => {
   it("compiles into a self-contained widget function", () => {
-    expect(typeof source).toBe("string");
+    expect(typeof kept).toBe("string");
     expect(source.startsWith("function")).toBe(true);
   });
 
@@ -204,10 +278,13 @@ describe("Agent Live Activity layout", () => {
       });
       expect(header(view)).toBe(label);
       expect(glyphs(view)).toEqual([glyph]);
-      expect(find(view.minimal, "Image")[0]!.props.systemName).toBe(glyph);
-      expect(find(view.compactLeading, "Image")[0]!.props.systemName).toBe(
+      expect(findFirst(slot(view, "minimal"), "Image").props).toHaveProperty(
+        "systemName",
         glyph,
       );
+      expect(
+        findFirst(slot(view, "compactLeading"), "Image").props,
+      ).toHaveProperty("systemName", glyph);
     },
   );
 
@@ -228,18 +305,19 @@ describe("Agent Live Activity layout", () => {
       "circle.dashed",
       "checkmark.circle.fill",
     ]);
+    const banner = slot(view, "banner");
     expect(
-      find(view.banner, "Link").map((link) => link.props.destination),
+      find(banner, "Link").map((link) => link.props["destination"]),
     ).toEqual([chat("Question"), chat("Tests"), chat("Docs")]);
-    expect(view.banner.props.modifiers).toContainEqual({
+    expect(banner.props["modifiers"]).toContainEqual({
       widgetURL: chat("Question"),
     });
     // A checked-off row shows when its run finished.
-    const times = find(view.banner, "Text").filter((text) => text.props.date);
-    expect(times.map((text) => text.props.date.toISOString())).toEqual([
-      "2026-12-01T12:00:00.000Z",
+    const times = find(banner, "Text").filter((text) => text.props["date"]);
+    expect(times.map((text) => text.props["date"])).toEqual([
+      new Date("2026-12-01T12:00:00.000Z"),
     ]);
-    expect(times[0]!.props.dateStyle).toBe("time");
+    expect(times[0]?.props["dateStyle"]).toBe("time");
   });
 
   it("marks stale or undecryptable content as out of date", () => {
@@ -252,6 +330,6 @@ describe("Agent Live Activity layout", () => {
     expect(trailing(stale)).toBe("–");
     const undecryptable = layout({}, { colorScheme: "dark" });
     expect(header(undecryptable)).toBe("Status out of date");
-    expect(find(undecryptable.banner, "Link")).toEqual([]);
+    expect(find(slot(undecryptable, "banner"), "Link")).toEqual([]);
   });
 });

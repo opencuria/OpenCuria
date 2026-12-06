@@ -15,21 +15,106 @@ export function setViewedNotificationSession(id: string | null): void {
 }
 
 Notifications.setNotificationHandler({
-  async handleNotification(notification) {
+  handleNotification(notification) {
     const target = notificationTarget(notification.request.content.data);
     const visible =
       AppState.currentState === "active" && target?.sessionId === viewedSession;
-    return {
+    return Promise.resolve({
       shouldShowBanner: !visible,
       shouldShowList: !visible,
       shouldPlaySound: !visible,
       shouldSetBadge: false,
-    };
+    });
   },
 });
 
+/** A default tap on an OpenCuria notification: its target and identifier. */
+function tappedNotification(
+  value: Notifications.NotificationResponse | null,
+): { target: NotificationTarget; identifier: string } | null {
+  if (value?.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER)
+    return null;
+  const { content, identifier } = value.notification.request;
+  const target = notificationTarget(content.data);
+  return target ? { target, identifier } : null;
+}
+
+/** The response that launched the app, or null where the module lacks it. */
+function launchResponse(): Notifications.NotificationResponse | null {
+  try {
+    return Notifications.getLastNotificationResponse();
+  } catch {
+    // Unavailable in this build: there is no saved response to route.
+    return null;
+  }
+}
+
+function clearLaunchResponse(): void {
+  try {
+    Notifications.clearLastNotificationResponse();
+  } catch {
+    // Unavailable in this build: there is no saved response to clear.
+  }
+}
+
+/**
+ * Routes notification taps and notification links to one listener: live
+ * events, and the tap or link that launched the app unless a live one arrived
+ * first. Each delivered notification is routed once.
+ */
+function routeResponses(
+  listener: (target: NotificationTarget) => void,
+): () => void {
+  let active = true;
+  let liveReceived = false;
+  const delivered = new Set<string>();
+  const route = (target: NotificationTarget, live: boolean) => {
+    if (live) liveReceived = true;
+    listener(target);
+  };
+  const response = (
+    value: Notifications.NotificationResponse | null,
+    live = false,
+  ) => {
+    const tapped = tappedNotification(value);
+    if (!active || !tapped) return;
+    const { identifier } = tapped;
+    if (live) liveReceived = true;
+    if (identifier && delivered.has(identifier)) return;
+    if (identifier) delivered.add(identifier);
+    route(tapped.target, live);
+    clearLaunchResponse();
+  };
+  const link = (url: string, live = false) => {
+    const target = targetFromLink(url);
+    if (active && target) route(target, live);
+  };
+  const notifications = Notifications.addNotificationResponseReceivedListener(
+    (value) => {
+      response(value, true);
+    },
+  );
+  const links = Linking.addEventListener("url", ({ url }) => {
+    link(url, true);
+  });
+  const launch = launchResponse();
+  queueMicrotask(() => {
+    if (!liveReceived) response(launch);
+  });
+  void Linking.getInitialURL()
+    .then((url) => {
+      if (url && !liveReceived) link(url);
+    })
+    .catch(() => undefined);
+  return () => {
+    active = false;
+    notifications.remove();
+    links.remove();
+  };
+}
+
 /** RFC 8291 receiver key and auth secret, both unpadded base64url. */
-interface PushKeys {
+export interface PushKeys {
   publicKey: string;
   authSecret: string;
 }
@@ -141,65 +226,7 @@ export const nativeNotifications: NativeNotifications = {
       subscription.remove();
     };
   },
-  onResponse(listener) {
-    let active = true;
-    let liveResponseReceived = false;
-    const delivered = new Set<string>();
-    const response = (
-      value: Notifications.NotificationResponse | null,
-      fromLiveEvent = false,
-    ) => {
-      if (
-        !active ||
-        !value ||
-        value.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER
-      )
-        return;
-      const target = notificationTarget(
-        value.notification.request.content.data,
-      );
-      if (target) {
-        if (fromLiveEvent) liveResponseReceived = true;
-        const identifier = value.notification.request.identifier;
-        if (identifier && delivered.has(identifier)) return;
-        if (identifier) delivered.add(identifier);
-        listener(target);
-        void Notifications.clearLastNotificationResponseAsync().catch(
-          () => undefined,
-        );
-      }
-    };
-    const link = (url: string, fromLiveEvent = false) => {
-      const target = targetFromLink(url);
-      if (active && target) {
-        if (fromLiveEvent) liveResponseReceived = true;
-        listener(target);
-      }
-    };
-    const notifications = Notifications.addNotificationResponseReceivedListener(
-      (value) => {
-        response(value, true);
-      },
-    );
-    const links = Linking.addEventListener("url", ({ url }) => {
-      link(url, true);
-    });
-    void Notifications.getLastNotificationResponseAsync()
-      .then((value) => {
-        if (!liveResponseReceived) response(value);
-      })
-      .catch(() => undefined);
-    void Linking.getInitialURL()
-      .then((url) => {
-        if (url && !liveResponseReceived) link(url);
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-      notifications.remove();
-      links.remove();
-    };
-  },
+  onResponse: routeResponses,
   onActivity(listener) {
     const foreground = AppState.addEventListener("change", (state) => {
       if (state === "active") listener();

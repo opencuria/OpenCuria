@@ -36,21 +36,74 @@ jest.mock("expo-notifications", () => ({
   })),
   addNotificationReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
   addPushTokenListener: jest.fn(() => ({ remove: jest.fn() })),
-  getLastNotificationResponseAsync: jest.fn(),
-  clearLastNotificationResponseAsync: jest.fn().mockResolvedValue(undefined),
+  getLastNotificationResponse: jest.fn(),
+  clearLastNotificationResponse: jest.fn(),
   DEFAULT_ACTION_IDENTIFIER: "default",
   AndroidImportance: { HIGH: 4 },
   IosAuthorizationStatus: { PROVISIONAL: 3 },
 }));
 
-const handler = jest.mocked(Notifications.setNotificationHandler).mock
-  .calls[0]![0]!;
+function registeredHandler(): Notifications.NotificationHandler {
+  const handler = jest.mocked(Notifications.setNotificationHandler).mock
+    .calls[0]?.[0];
+  if (!handler) throw new Error("native.ts registered no notification handler");
+  return handler;
+}
+
+const handler = registeredHandler();
 const target = {
   deviceId: "11111111-1111-4111-8111-111111111111",
   organizationId: "22222222-2222-4222-8222-222222222222",
   workspaceId: "33333333-3333-4333-8333-333333333333",
   sessionId: "44444444-4444-4444-8444-444444444444",
 };
+
+/** A delivered OpenCuria notification carrying `data`. */
+function notification(
+  data: Record<string, unknown>,
+  identifier = "",
+): Notifications.Notification {
+  return {
+    date: 0,
+    request: {
+      identifier,
+      content: {
+        title: null,
+        subtitle: null,
+        body: null,
+        data,
+        categoryIdentifier: null,
+        sound: null,
+      },
+      trigger: { type: "unknown" },
+    },
+  };
+}
+
+/** A default tap on that notification. */
+function tap(identifier = ""): Notifications.NotificationResponse {
+  return {
+    actionIdentifier: "default",
+    notification: notification(target, identifier),
+  };
+}
+
+/** The listener native.ts registered for live notification taps. */
+function liveTapListener(): (
+  value: Notifications.NotificationResponse,
+) => void {
+  const listener = jest.mocked(
+    Notifications.addNotificationResponseReceivedListener,
+  ).mock.calls[0]?.[0];
+  if (!listener) throw new Error("no live tap listener registered");
+  return listener;
+}
+
+/** Lets queued microtasks (the launch response) run. */
+async function settle(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+}
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -60,11 +113,9 @@ beforeEach(() => {
     .mockResolvedValue("development");
   jest
     .mocked(Application.getIosApplicationReleaseTypeAsync)
-    .mockResolvedValue(3);
+    .mockResolvedValue(Application.ApplicationReleaseType.DEVELOPMENT);
   jest.spyOn(Linking, "getInitialURL").mockResolvedValue(null);
-  jest
-    .mocked(Notifications.getLastNotificationResponseAsync)
-    .mockResolvedValue(null);
+  jest.mocked(Notifications.getLastNotificationResponse).mockReturnValue(null);
   Object.defineProperty(AppState, "currentState", {
     value: "active",
     writable: true,
@@ -85,84 +136,78 @@ it("uses the native application identity and signing environment", async () => {
     .mockResolvedValue(null);
   jest
     .mocked(Application.getIosApplicationReleaseTypeAsync)
-    .mockResolvedValue(5);
+    .mockResolvedValue(Application.ApplicationReleaseType.APP_STORE);
   expect(await nativeNotifications.environment()).toBe("production");
   jest
     .mocked(Application.getIosApplicationReleaseTypeAsync)
-    .mockResolvedValue(1);
+    .mockResolvedValue(Application.ApplicationReleaseType.SIMULATOR);
   await expect(nativeNotifications.environment()).rejects.toThrow(
     /provisioned/,
   );
 });
 
 it("suppresses alerts only for the conversation visible in the foreground", async () => {
-  const notification = { request: { content: { data: target } } } as never;
+  const alert = notification(target);
   setViewedNotificationSession(target.sessionId);
-  expect(await handler.handleNotification(notification)).toMatchObject({
+  expect(await handler.handleNotification(alert)).toMatchObject({
     shouldShowBanner: false,
     shouldPlaySound: false,
   });
   setViewedNotificationSession(null);
-  expect(await handler.handleNotification(notification)).toMatchObject({
+  expect(await handler.handleNotification(alert)).toMatchObject({
     shouldShowBanner: true,
   });
 });
 
 it("consumes a cold-start response once and clears the native saved response", async () => {
-  jest
-    .mocked(Notifications.getLastNotificationResponseAsync)
-    .mockResolvedValue({
-      actionIdentifier: "default",
-      notification: { request: { content: { data: target } } },
-    } as never);
+  jest.mocked(Notifications.getLastNotificationResponse).mockReturnValue(tap());
   const listener = jest.fn();
   const dispose = nativeNotifications.onResponse(listener);
-  await Promise.resolve();
-  await Promise.resolve();
+  await settle();
   expect(listener).toHaveBeenCalledWith(target);
-  expect(
-    Notifications.clearLastNotificationResponseAsync,
-  ).toHaveBeenCalledTimes(1);
+  expect(Notifications.clearLastNotificationResponse).toHaveBeenCalledTimes(1);
   dispose();
 });
 
 it("does not replay a cold-start response when the live listener reports the same alert", async () => {
-  const value = {
-    actionIdentifier: "default",
-    notification: {
-      request: { identifier: "same", content: { data: target } },
-    },
-  } as never;
-  jest
-    .mocked(Notifications.getLastNotificationResponseAsync)
-    .mockResolvedValue(value);
+  const value = tap("same");
+  jest.mocked(Notifications.getLastNotificationResponse).mockReturnValue(value);
   const listener = jest.fn();
   const dispose = nativeNotifications.onResponse(listener);
-  await Promise.resolve();
-  const live = jest.mocked(
-    Notifications.addNotificationResponseReceivedListener,
-  ).mock.calls[0]![0];
-  live(value);
+  await settle();
+  liveTapListener()(value);
   expect(listener).toHaveBeenCalledTimes(1);
   dispose();
 });
 
 it("ignores callbacks after the notification scope is disposed", async () => {
-  let resolveSaved!: (value: Notifications.NotificationResponse) => void;
-  jest.mocked(Notifications.getLastNotificationResponseAsync).mockReturnValue(
-    new Promise((resolve) => {
-      resolveSaved = resolve;
-    }),
-  );
+  jest
+    .mocked(Notifications.getLastNotificationResponse)
+    .mockReturnValue(tap("old"));
+  jest
+    .spyOn(Linking, "getInitialURL")
+    .mockResolvedValue(
+      "opencuria:///?" + new URLSearchParams(target).toString(),
+    );
   const listener = jest.fn();
   const dispose = nativeNotifications.onResponse(listener);
   dispose();
-  resolveSaved({
-    actionIdentifier: "default",
-    notification: { request: { identifier: "old", content: { data: target } } },
-  } as never);
-  await Promise.resolve();
+  await settle();
+  liveTapListener()(tap("live"));
   expect(listener).not.toHaveBeenCalled();
+});
+
+it("routes a launch link when no notification launched the app", async () => {
+  jest
+    .spyOn(Linking, "getInitialURL")
+    .mockResolvedValue(
+      "opencuria:///?" + new URLSearchParams(target).toString(),
+    );
+  const listener = jest.fn();
+  const dispose = nativeNotifications.onResponse(listener);
+  await settle();
+  expect(listener).toHaveBeenCalledWith(target);
+  dispose();
 });
 
 it("reads the native token and explains a failed registration plainly", async () => {
@@ -187,7 +232,9 @@ it("reads the native token and explains a failed registration plainly", async ()
 });
 
 it("keeps the decryption keys in the push module", async () => {
-  const { pushKeys } = jest.requireMock("expo");
+  const { pushKeys } = jest.requireMock<{
+    pushKeys: { getKeys: jest.Mock; deleteKeys: jest.Mock };
+  }>("expo");
   const id = "11111111-1111-4111-8111-111111111111";
   await expect(nativeNotifications.keys(id)).resolves.toEqual({
     publicKey: "public",

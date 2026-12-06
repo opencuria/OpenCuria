@@ -1,10 +1,11 @@
 import type {
   AgentActivitySnapshot,
+  MobileDeviceRegistration,
   PushCapabilities,
 } from "@opencuria/client/types/account";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { NotificationPreferences } from "./storage";
-import type { NativeNotifications } from "./native";
+import type { NativeNotifications, PushKeys } from "./native";
 import type { LiveActivities, LiveActivityHandle } from "./liveActivity.types";
 import type { NotificationTarget } from "./target";
 import {
@@ -42,6 +43,28 @@ export interface PreferenceStorage {
   save(preferences: NotificationPreferences): Promise<void>;
 }
 
+/** The parts of the client a controller uses. */
+export interface NotificationClient {
+  notifications: OpenCuriaClient["notifications"];
+  realtime: Pick<OpenCuriaClient["realtime"], "on">;
+}
+
+/** What a controller works with: one account's organization on this device. */
+export interface NotificationControllerParts {
+  client: NotificationClient;
+  organizationId: string;
+  storage: PreferenceStorage;
+  native: NativeNotifications;
+  activities: LiveActivities;
+  pushProxy: PushProxy;
+}
+
+/** The destinations a sync turns on; everything else is registered off. */
+interface DestinationPlan {
+  notifications: boolean;
+  liveActivities: boolean;
+}
+
 /** Account-scoped, serialized lifecycle; stale listeners can never re-register after logout. */
 export class NotificationController {
   private state: NotificationState = {
@@ -75,15 +98,21 @@ export class NotificationController {
   private revoking = false;
   private optInFailed = false;
 
-  constructor(
-    private readonly client: OpenCuriaClient,
-    private readonly organizationId: string,
-    private readonly storage: PreferenceStorage,
-    readonly native: NativeNotifications,
-    readonly live: LiveActivities,
-    readonly proxy: PushProxy,
-  ) {
-    this.handles = new PushHandles(proxy);
+  private readonly client: NotificationClient;
+  private readonly organizationId: string;
+  private readonly storage: PreferenceStorage;
+  readonly native: NativeNotifications;
+  readonly live: LiveActivities;
+  readonly proxy: PushProxy;
+
+  constructor(parts: NotificationControllerParts) {
+    this.client = parts.client;
+    this.organizationId = parts.organizationId;
+    this.storage = parts.storage;
+    this.native = parts.native;
+    this.live = parts.activities;
+    this.proxy = parts.pushProxy;
+    this.handles = new PushHandles(parts.pushProxy);
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -114,7 +143,7 @@ export class NotificationController {
       );
       this.cleanup.push(
         this.native.onToken((token) => {
-          if (this.stopped || !token || token === this.deviceToken) return;
+          if (this.isStopped() || !token || token === this.deviceToken) return;
           const replacing = this.deviceToken !== null;
           this.deviceToken = token;
           // Native getDevicePushTokenAsync also emits this event. An unchanged
@@ -192,24 +221,19 @@ export class NotificationController {
     this.revoking = true;
     await this.queue;
     try {
-      this.preferences ??= await this.storage.load();
-      if (this.preferences) {
-        // Revoke even if local consent is off: a response lost during an opt-in
-        // or rollback must never leave a server registration behind on logout.
-        await this.client.notifications.unregisterDevice(
-          this.preferences.deviceId,
-        );
-        this.preferences = {
-          ...this.preferences,
-          notifications: false,
-          liveActivities: false,
-        };
-        await this.storage.save(this.preferences);
-        // Pushes still in flight for this account become undecryptable.
-        await this.native
-          .deleteKeys(this.preferences.deviceId)
-          .catch(() => undefined);
-      }
+      const preferences = this.preferences ?? (await this.storage.load());
+      this.preferences = preferences;
+      // Revoke even if local consent is off: a response lost during an opt-in
+      // or rollback must never leave a server registration behind on logout.
+      await this.client.notifications.unregisterDevice(preferences.deviceId);
+      this.preferences = {
+        ...preferences,
+        notifications: false,
+        liveActivities: false,
+      };
+      await this.storage.save(this.preferences);
+      // Pushes still in flight for this account become undecryptable.
+      await this.native.deleteKeys(preferences.deviceId).catch(() => undefined);
       await this.native.reset();
       await this.endActivities();
     } catch {
@@ -237,71 +261,133 @@ export class NotificationController {
     enabling?: "notifications" | "liveActivities",
   ): Promise<void> {
     const preferences = this.preferences;
-    if (!preferences || this.stopped) return;
+    if (!preferences || this.isStopped()) return;
     const capabilities = await this.client.notifications.capabilities();
-    if (this.stopped) return;
+    if (this.isStopped()) return;
     const availability = pushAvailability(capabilities, this.proxy.url);
     this.patch({ capabilities, availability });
+    const permission = await this.permission(requestPermission);
+    this.assertCanEnable(enabling, availability, capabilities);
+    const usable = availability === "available";
+    const plan = this.plan(preferences, permission && usable, usable);
+    const registration = await this.deviceRegistration(
+      preferences.deviceId,
+      plan,
+      usable ? (capabilities.server_key ?? "") : null,
+    );
+    if (this.isStopped()) return;
+    await this.registerDevice(preferences.deviceId, registration);
+    if (this.isStopped()) return;
+    await this.syncActivity(preferences.deviceId, plan.liveActivities);
+  }
+
+  /** What to turn on: what the user chose and this server and device allow. */
+  private plan(
+    preferences: NotificationPreferences,
+    notificationsAllowed: boolean,
+    usable: boolean,
+  ): DestinationPlan {
+    return {
+      notifications: preferences.notifications && notificationsAllowed,
+      liveActivities:
+        preferences.liveActivities && this.live.available && usable,
+    };
+  }
+
+  /** Whether notifications may be shown, asking the user first if requested. */
+  private async permission(request: boolean): Promise<boolean> {
     const permission = this.native.available
-      ? await this.native.permission(requestPermission)
+      ? await this.native.permission(request)
       : false;
     this.patch({ permissionGranted: permission });
-    if (requestPermission && !permission)
+    if (request && !permission)
       throw new Error(
         "Allow OpenCuria notifications in your device settings to receive agent updates.",
       );
+    return permission;
+  }
+
+  /** Refuses to turn on a destination this server or device cannot serve. */
+  private assertCanEnable(
+    enabling: "notifications" | "liveActivities" | undefined,
+    availability: PushAvailability,
+    capabilities: PushCapabilities,
+  ): void {
+    if (!enabling) return;
     const unavailable = availabilityMessage(
       availability,
       capabilities,
       this.proxy.url,
     );
-    if (enabling && unavailable) throw new Error(unavailable);
+    if (unavailable) throw new Error(unavailable);
     if (enabling === "liveActivities" && !this.live.available)
       throw new Error(
         "Live Activities are unavailable in this build or on this device.",
       );
-    const usable = availability === "available";
-    const notifications = preferences.notifications && permission && usable;
-    const liveEnabled =
-      preferences.liveActivities && this.live.available && usable;
+  }
+
+  /**
+   * The device registration for a plan: the alert handle, encryption keys and
+   * flags. `serverKey` is null when this server cannot be reached through the
+   * app's push proxy.
+   */
+  private async deviceRegistration(
+    deviceId: string,
+    plan: DestinationPlan,
+    serverKey: string | null,
+  ): Promise<MobileDeviceRegistration> {
+    const { notifications, liveActivities } = plan;
     const token = notifications ? await this.native.token() : "";
     if (notifications) this.deviceToken = token;
-    const environment =
-      notifications || liveEnabled
-        ? await this.native.environment()
-        : "production";
-    const keys =
-      notifications || liveEnabled
-        ? await this.native.keys(preferences.deviceId)
-        : null;
-    this.destination = usable
-      ? { serverKey: capabilities.server_key ?? "", environment }
-      : null;
+    const { environment, keys } = await this.pushKeys(
+      deviceId,
+      notifications || liveActivities,
+    );
+    this.destination = serverKey === null ? null : { serverKey, environment };
     const handle = notifications ? await this.handle("alert", token) : "";
-    if (this.stopped) return;
+    return {
+      platform: this.native.platform,
+      push_handle: handle,
+      encryption_key: keys?.publicKey ?? "",
+      auth_secret: keys?.authSecret ?? "",
+      notifications_enabled: notifications,
+      live_activities_enabled: liveActivities,
+    };
+  }
+
+  /** The push environment and encryption keys; none while nothing is on. */
+  private async pushKeys(
+    deviceId: string,
+    reachable: boolean,
+  ): Promise<{
+    environment: "sandbox" | "production";
+    keys: PushKeys | null;
+  }> {
+    if (!reachable) return { environment: "production", keys: null };
+    const environment = await this.native.environment();
+    return { environment, keys: await this.native.keys(deviceId) };
+  }
+
+  private async registerDevice(
+    deviceId: string,
+    registration: MobileDeviceRegistration,
+  ): Promise<void> {
     try {
-      await this.client.notifications.registerDevice(preferences.deviceId, {
-        platform: this.native.platform,
-        push_handle: handle,
-        encryption_key: keys?.publicKey ?? "",
-        auth_secret: keys?.authSecret ?? "",
-        notifications_enabled: notifications,
-        live_activities_enabled: liveEnabled,
-      });
+      await this.client.notifications.registerDevice(deviceId, registration);
     } catch (cause) {
       // A rejected registration may mean a stale handle; ask the proxy again.
       this.handles.clear();
       throw cause;
     }
-    if (this.stopped) return;
-    if (!liveEnabled) {
+  }
+
+  private async syncActivity(deviceId: string, enabled: boolean) {
+    if (!enabled) {
       await this.endActivities();
       return;
     }
-    const snapshot = await this.client.notifications.activity(
-      preferences.deviceId,
-    );
-    if (this.stopped) return;
+    const snapshot = await this.client.notifications.activity(deviceId);
+    if (this.isStopped()) return;
     await this.reconcileActivity(snapshot);
   }
 
@@ -326,67 +412,87 @@ export class NotificationController {
     snapshot: AgentActivitySnapshot,
   ): Promise<void> {
     const instances = await this.live.instances();
-    if (this.stopped) return;
-    const current =
-      instances.find((item) => item.id === this.activity?.id) ??
-      instances[0] ??
-      null;
-    for (const duplicate of instances.filter((item) => item.id !== current?.id))
-      await duplicate.end();
+    if (this.isStopped()) return;
+    const current = await this.keepOneActivity(instances);
     // Checked-off runs keep the activity up; it ends once no row is left.
     if (!snapshot.activities.length) {
       await this.endActivities();
       return;
     }
-    // Only a run in progress starts one, and only while the app is open.
-    const activity =
-      current ??
-      (snapshot.activeCount && this.native.isActive()
-        ? await this.live.start(snapshot)
-        : null);
+    const activity = current ?? (await this.startActivity(snapshot));
     if (!activity) return;
-    if (this.stopped) {
+    if (this.isStopped()) {
       await activity.end();
       return;
     }
-    if (this.activity?.id !== activity.id) {
-      this.stopToken?.();
-      this.activity = activity;
-      this.activityHandle = "";
-      this.stopToken = activity.onToken((token) => {
-        void this.enqueue("background", async () =>
-          this.registerActivityToken(activity.id, token),
-        );
-      });
-    }
+    this.follow(activity);
     await activity.update(snapshot);
     const token = await activity.token();
     if (token) await this.registerActivityToken(activity.id, token);
+  }
+
+  /** The activity to keep (the current one, else the first); ends the rest. */
+  private async keepOneActivity(
+    instances: LiveActivityHandle[],
+  ): Promise<LiveActivityHandle | null> {
+    const current =
+      instances.find((item) => this.showsActivity(item.id)) ??
+      instances[0] ??
+      null;
+    for (const duplicate of instances.filter((item) => item.id !== current?.id))
+      await duplicate.end();
+    return current;
+  }
+
+  /** Only a run in progress starts an activity, and only while the app is open. */
+  private async startActivity(
+    snapshot: AgentActivitySnapshot,
+  ): Promise<LiveActivityHandle | null> {
+    if (!snapshot.activeCount || !this.native.isActive()) return null;
+    return this.live.start(snapshot);
+  }
+
+  /** Makes an activity the current one and registers its push tokens. */
+  private follow(activity: LiveActivityHandle): void {
+    if (this.showsActivity(activity.id)) return;
+    this.stopToken?.();
+    this.activity = activity;
+    this.activityHandle = "";
+    this.stopToken = activity.onToken((token) => {
+      void this.enqueue("background", () =>
+        this.registerActivityToken(activity.id, token),
+      );
+    });
   }
 
   private async registerActivityToken(
     id: string,
     token: string,
   ): Promise<void> {
+    const preferences = this.preferences;
     if (
-      this.stopped ||
-      !this.preferences?.liveActivities ||
-      this.activity?.id !== id
+      this.isStopped() ||
+      !preferences?.liveActivities ||
+      !this.showsActivity(id)
     )
       return;
     const handle = await this.handle("activity", token);
     if (
-      this.stopped ||
-      this.activity?.id !== id ||
+      this.isStopped() ||
+      !this.showsActivity(id) ||
       handle === this.activityHandle
     )
       return;
     await this.client.notifications.registerActivity(
-      this.preferences.deviceId,
+      preferences.deviceId,
       handle,
     );
-    if (!this.disposed && this.activity?.id === id)
-      this.activityHandle = handle;
+    if (!this.disposed && this.showsActivity(id)) this.activityHandle = handle;
+  }
+
+  /** Whether the activity with this id is the current one (read after awaits). */
+  private showsActivity(id: string): boolean {
+    return this.activity?.id === id;
   }
 
   private async endActivities(): Promise<void> {
@@ -398,8 +504,11 @@ export class NotificationController {
     for (const instance of await this.live.instances()) await instance.end();
   }
 
-  /** Disposed, or revoking for sign-out: nothing may register any more. */
-  private get stopped(): boolean {
+  /**
+   * Disposed, or revoking for sign-out: nothing may register any more. A
+   * method, not a getter, so checks after an await are not narrowed away.
+   */
+  private isStopped(): boolean {
     return this.disposed || this.revoking;
   }
 
@@ -419,7 +528,7 @@ export class NotificationController {
     const keepsError = () => origin === "background" && this.optInFailed;
     const next = this.queue
       .then(async () => {
-        if (this.stopped) return;
+        if (this.isStopped()) return;
         if (keepsError()) this.patch({ busy: true });
         else {
           this.optInFailed = false;

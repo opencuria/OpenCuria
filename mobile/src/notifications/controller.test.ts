@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AgentActivitySnapshot } from "@opencuria/client/types/account";
-import type { OpenCuriaClient } from "@opencuria/client/client";
-import { NotificationController } from "./controller";
+import type { MobileDevice } from "@opencuria/client/types/account";
+import {
+  NotificationController,
+  type NotificationClient,
+  type PreferenceStorage,
+} from "./controller";
 import type { NativeNotifications } from "./native";
 import type { LiveActivityHandle } from "./liveActivity.types";
 import type { NotificationTarget } from "./target";
@@ -44,29 +48,50 @@ const empty: AgentActivitySnapshot = {
   activities: [],
 };
 
+/** A registered listener; any payload the test fires reaches it as it is. */
+interface Listener {
+  deliver(payload?: unknown): void;
+}
+
+type NotificationApi = NotificationClient["notifications"];
+
 function setup(
   preferences = { deviceId, notifications: false, liveActivities: false },
 ) {
-  const listeners: Record<string, (...args: any[]) => void> = {};
+  const listeners = new Map<string, Listener>();
   const cleanups: ReturnType<typeof vi.fn>[] = [];
-  const listen = (name: string, listener: (...args: any[]) => void) => {
-    listeners[name] = listener;
+  const listen = (name: string, deliver: (payload: never) => void) => {
+    listeners.set(name, { deliver });
     const cleanup = vi.fn();
     cleanups.push(cleanup);
     return cleanup;
   };
+  /** Calls the listener the controller registered under `name`. */
+  const fire = (name: string, payload?: unknown) => {
+    const listener = listeners.get(name);
+    if (!listener) throw new Error(`no ${name} listener`);
+    listener.deliver(payload);
+  };
   const api = {
     capabilities: vi
-      .fn()
+      .fn<NotificationApi["capabilities"]>()
       .mockResolvedValue({ proxy_url: PROXY_URL, server_key: "server-key" }),
-    registerDevice: vi.fn().mockResolvedValue({ id: deviceId }),
-    unregisterDevice: vi.fn().mockResolvedValue(undefined),
-    registerActivity: vi.fn().mockResolvedValue(undefined),
-    activity: vi.fn().mockResolvedValue(snapshot),
-  };
+    registerDevice: vi
+      .fn<NotificationApi["registerDevice"]>()
+      .mockResolvedValue(registeredDevice()),
+    unregisterDevice: vi
+      .fn<NotificationApi["unregisterDevice"]>()
+      .mockResolvedValue(undefined),
+    registerActivity: vi
+      .fn<NotificationApi["registerActivity"]>()
+      .mockResolvedValue(undefined),
+    activity: vi.fn<NotificationApi["activity"]>().mockResolvedValue(snapshot),
+  } satisfies NotificationApi;
   const storage = {
-    load: vi.fn().mockResolvedValue({ ...preferences }),
-    save: vi.fn().mockResolvedValue(undefined),
+    load: vi.fn<PreferenceStorage["load"]>().mockResolvedValue({
+      ...preferences,
+    }),
+    save: vi.fn<PreferenceStorage["save"]>().mockResolvedValue(undefined),
   };
   const native = {
     platform: "ios",
@@ -82,45 +107,54 @@ function setup(
     }),
     deleteKeys: vi.fn().mockResolvedValue(undefined),
     reset: vi.fn().mockResolvedValue(undefined),
-    onToken: vi.fn((fn) => listen("device-token", fn)),
-    onActivity: vi.fn((fn) => listen("foreground", fn)),
-    onResponse: vi.fn((fn) => listen("response", fn)),
+    onToken: vi.fn((fn: (token: string) => void) => listen("device-token", fn)),
+    onActivity: vi.fn((fn: () => void) => listen("foreground", fn)),
+    onResponse: vi.fn((fn: (target: NotificationTarget) => void) =>
+      listen("response", fn),
+    ),
   } satisfies NativeNotifications;
   const handle = {
     id: "activity-one",
     update: vi.fn().mockResolvedValue(undefined),
     end: vi.fn().mockResolvedValue(undefined),
     token: vi.fn().mockResolvedValue("activity-token-a"),
-    onToken: vi.fn((fn) => listen("activity-token", fn)),
+    onToken: vi.fn((fn: (token: string) => void) =>
+      listen("activity-token", fn),
+    ),
   } satisfies LiveActivityHandle;
   let instances: LiveActivityHandle[] = [];
   const live = {
     available: true,
-    instances: vi.fn(async () => instances),
-    start: vi.fn(async () => {
+    instances: vi.fn(() => Promise.resolve(instances)),
+    start: vi.fn(() => {
       instances = [handle];
-      return handle;
+      return Promise.resolve(handle);
     }),
   };
-  const client = {
+  const client: NotificationClient = {
     notifications: api,
-    realtime: { on: vi.fn((name, fn) => listen(name, fn)) },
-  } as unknown as OpenCuriaClient;
+    realtime: {
+      on: vi.fn((name: string, fn: (payload: never) => void) =>
+        listen(name, fn),
+      ),
+    },
+  };
   const proxy = {
     url: PROXY_URL,
-    register: vi.fn(
-      async (input: ProxyRegistration) =>
+    register: vi.fn((input: ProxyRegistration) =>
+      Promise.resolve(
         `handle-${input.kind}-${input.token}-${input.server_key}`,
+      ),
     ),
   } satisfies PushProxy;
-  const controller = new NotificationController(
+  const controller = new NotificationController({
     client,
     organizationId,
     storage,
     native,
-    live,
-    proxy,
-  );
+    activities: live,
+    pushProxy: proxy,
+  });
   return {
     controller,
     api,
@@ -129,11 +163,20 @@ function setup(
     live,
     proxy,
     handle,
-    listeners,
+    fire,
     cleanups,
     setInstances: (value: LiveActivityHandle[]) => {
       instances = value;
     },
+  };
+}
+
+/** What the server answers to a device registration. */
+function registeredDevice(): MobileDevice {
+  return {
+    id: deviceId,
+    notifications_enabled: false,
+    live_activities_enabled: false,
   };
 }
 
@@ -144,10 +187,10 @@ describe("native notification lifecycle", () => {
       notifications: true,
       liveActivities: false,
     });
-    test.native.token.mockImplementation(async () => {
+    test.native.token.mockImplementation(() => {
       if (test.native.token.mock.calls.length < 5)
-        test.listeners["device-token"]!("device-token-a");
-      return "device-token-a";
+        test.fire("device-token", "device-token-a");
+      return Promise.resolve("device-token-a");
     });
     await test.controller.start();
     await Promise.resolve();
@@ -239,7 +282,7 @@ describe("native notification lifecycle", () => {
       "handle-activity-activity-token-a-server-key",
     );
     test.handle.token.mockResolvedValue("activity-token-b");
-    test.listeners["activity-token"]!("activity-token-b");
+    test.fire("activity-token", "activity-token-b");
     await test.controller.refresh();
     expect(test.api.registerActivity).toHaveBeenLastCalledWith(
       deviceId,
@@ -265,7 +308,7 @@ describe("native notification lifecycle", () => {
     // In the background the server updates it; the app reconciles on foreground.
     test.native.isActive.mockReturnValue(false);
     test.api.activity.mockResolvedValue(checkedOff);
-    test.listeners["foreground"]!();
+    test.fire("foreground");
     await vi.waitFor(() => {
       expect(test.handle.update).toHaveBeenLastCalledWith(checkedOff);
     });
@@ -327,7 +370,7 @@ describe("native notification lifecycle", () => {
     });
     await test.controller.start();
     test.native.token.mockResolvedValue("device-token-b");
-    test.listeners["device-token"]!();
+    test.fire("device-token");
     await test.controller.refresh();
     expect(test.api.registerDevice).toHaveBeenLastCalledWith(
       deviceId,
@@ -358,10 +401,10 @@ describe("native notification lifecycle", () => {
       workspaceId: row.workspaceId,
       sessionId: row.sessionId,
     };
-    test.listeners["response"]!({ ...target, deviceId: "other" });
-    test.listeners["response"]!({ ...target, organizationId: "other" });
+    test.fire("response", { ...target, deviceId: "other" });
+    test.fire("response", { ...target, organizationId: "other" });
     expect(test.controller.getSnapshot().target).toBeNull();
-    test.listeners["response"]!(target);
+    test.fire("response", target);
     expect(test.controller.getSnapshot().target).toEqual(target);
     test.controller.consumeTarget();
     expect(test.controller.getSnapshot().target).toBeNull();
@@ -378,8 +421,8 @@ describe("native notification lifecycle", () => {
       sessionId: row.sessionId,
     };
     const latest = { ...previous, sessionId: "new-session" };
-    test.listeners["response"]!(previous);
-    test.listeners["response"]!(latest);
+    test.fire("response", previous);
+    test.fire("response", latest);
     test.controller.consumeTarget(previous);
     expect(test.controller.getSnapshot().target).toBe(latest);
     test.controller.consumeTarget(latest);
@@ -392,8 +435,8 @@ describe("native notification lifecycle", () => {
     await test.controller.start();
     await test.controller.revoke();
     const count = test.api.registerDevice.mock.calls.length;
-    test.listeners["device-token"]!();
-    test.listeners["activity-token"]!("late-token");
+    test.fire("device-token");
+    test.fire("activity-token", "late-token");
     await test.controller.refresh();
     expect(test.api.unregisterDevice).toHaveBeenCalledWith(deviceId);
     expect(test.native.deleteKeys).toHaveBeenCalledWith(deviceId);
@@ -511,7 +554,7 @@ describe("native notification lifecycle", () => {
     test.native.token.mockRejectedValue(new Error(failure));
     // Android's permission prompt sends the app to the background and back.
     const optIn = test.controller.setEnabled("notifications", true);
-    test.listeners["foreground"]!();
+    test.fire("foreground");
     await optIn;
     await vi.waitFor(() => {
       // start, the rollback and the foreground sync

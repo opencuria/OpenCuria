@@ -15,31 +15,41 @@ import type {
 
 type SystemName = NonNullable<ComponentProps<typeof Image>["systemName"]>;
 
+/** A phase's symbol and its color. */
+interface Look {
+  glyph: SystemName;
+  color: string;
+}
+
 /**
  * The device's one Live Activity: running and waiting runs, then runs checked
  * off in the last 30 minutes, each opening its chat. Pure SwiftUI layout,
  * compiled into Expo's widget extension, where only its arguments and the
  * imported components exist: every helper lives inside.
  */
+// eslint-disable-next-line max-lines-per-function -- expo-widgets compiles only this function's body into the widget extension, so its helpers must live inside it
 function layout(
-  props: AgentActivitySnapshot,
+  // Pushed updates the device cannot decrypt arrive as empty props.
+  props: Partial<AgentActivitySnapshot>,
   environment: LiveActivityEnvironment,
 ) {
   "widget";
   const rows = props.activities ?? [];
-  const active = props.activeCount;
+  const reported = props.activeCount;
+  const stale = environment.isStale === true || typeof reported !== "number";
+  // Only read while the status is current, i.e. when a count was reported.
+  const active = reported ?? 0;
   const done = props.finishedCount ?? 0;
-  // Pushed updates the device cannot decrypt arrive as empty props.
-  const stale = environment.isStale || typeof active !== "number";
   const attention = rows.find(
     (row) =>
       row.phase === "waiting_for_approval" || row.phase === "waiting_for_input",
   );
   const muted = "#A3A3AD";
+  const running: Look = { glyph: "circle.dashed", color: "#A3B6FF" };
   // No destructuring: older Babel profiles turn it into helpers the widget
   // extension lacks (AgentActivity.test.tsx checks the compiled layout).
-  const symbols: Record<string, { glyph: SystemName; color: string }> = {
-    running: { glyph: "circle.dashed", color: "#A3B6FF" },
+  const symbols: Partial<Record<string, Look>> = {
+    running,
     waiting_for_approval: {
       glyph: "exclamationmark.circle.fill",
       color: "#FBBF24",
@@ -52,34 +62,36 @@ function layout(
     error: { glyph: "xmark.circle.fill", color: "#F87171" },
     interrupted: { glyph: "stop.circle.fill", color: muted },
   };
-  const symbol = (phase?: string) => symbols[phase ?? ""] ?? symbols.running;
-  const outcomes: Record<string, string> = {
+  const symbol = (phase?: string): Look => symbols[phase ?? ""] ?? running;
+  const outcomes: Partial<Record<string, string>> = {
     completed: "Agent finished",
     error: "Agent run failed",
     interrupted: "Agent stopped",
   };
   const agents = (count: number) =>
     count === 1 ? "1 agent" : `${String(count)} agents`;
-  const working = attention
-    ? "Needs your attention"
-    : `${agents(active)} working`;
-  const label = stale
-    ? "Status out of date"
-    : active > 0
-      ? done > 0
-        ? `${working} · ${String(done)} done`
-        : working
-      : done > 1
-        ? `${agents(done)} finished`
-        : (outcomes[rows[0]?.phase ?? ""] ?? "No agents running");
-  const look: { glyph: SystemName; color: string } = stale
-    ? { glyph: "clock", color: muted }
-    : symbol(attention?.phase ?? (active > 0 ? "running" : rows[0]?.phase));
+  const working = () =>
+    attention ? "Needs your attention" : `${agents(active)} working`;
+  const headline = () => {
+    if (stale) return "Status out of date";
+    if (active > 0)
+      return done > 0 ? `${working()} · ${String(done)} done` : working();
+    if (done > 1) return `${agents(done)} finished`;
+    return outcomes[rows[0]?.phase ?? ""] ?? "No agents running";
+  };
+  const currentLook = (): Look => {
+    if (stale) return { glyph: "clock", color: muted };
+    if (attention) return symbol(attention.phase);
+    return symbol(active > 0 ? "running" : rows[0]?.phase);
+  };
+  const count = () => (stale ? "–" : String(active > 0 ? active : done));
+  const label = headline();
+  const look = currentLook();
   const glyph = look.glyph;
   const color = look.color;
   const link = (row?: AgentActivityRow) =>
     row
-      ? `opencuria:///?deviceId=${props.deviceId}&organizationId=${props.organizationId}&workspaceId=${row.workspaceId}&sessionId=${row.sessionId}`
+      ? `opencuria:///?deviceId=${props.deviceId ?? ""}&organizationId=${props.organizationId ?? ""}&workspaceId=${row.workspaceId}&sessionId=${row.sessionId}`
       : "opencuria:///";
   // Taps outside a row open the chat that needs attention, else the first.
   const opens = widgetURL(link(attention ?? rows[0]));
@@ -174,7 +186,7 @@ function layout(
           opens,
         ]}
       >
-        {stale ? "–" : `${String(active > 0 ? active : done)}`}
+        {count()}
       </Text>
     ),
     minimal: (
