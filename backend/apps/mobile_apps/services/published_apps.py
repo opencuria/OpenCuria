@@ -21,9 +21,14 @@ from apps.mobile_apps.services.export import (
     package_dependencies,
     parse_export,
 )
+from apps.mobile_apps.services.ports import (
+    ExportSource,
+    ProcessRunners,
+    process_view,
+)
 from apps.mobile_apps.services.sources import WorkspaceExportReader
 from apps.runners.enums import ProcessKind
-from apps.runners.services.composition import RunnerService, get_runner_service
+from apps.runners.services.composition import get_runner_service
 from common.exceptions import NotFoundError
 
 #: Published versions kept per app; older ones and their unshared files go.
@@ -107,8 +112,8 @@ class AppService:
     def __init__(
         self,
         repository: type[AppRepository] = AppRepository,
-        reader: WorkspaceExportReader | None = None,
-        runners: Callable[[], RunnerService] = get_runner_service,
+        reader: ExportSource | None = None,
+        runners: Callable[[], ProcessRunners] = get_runner_service,
     ) -> None:
         self.apps = repository
         self.reader = reader or WorkspaceExportReader()
@@ -149,11 +154,11 @@ class AppService:
         """Explain backends the app calls that its workspace cannot serve."""
         if not labels:
             return []
-        processes = await self._runners().process_manager.list_processes(
+        records = await self._runners().process_manager.list_processes(
             workspace_id, live=False
         )
         kinds: dict[str, set[str]] = {}
-        for process in processes:
+        for process in map(process_view, records):
             kinds.setdefault((process.name or "").lower(), set()).add(process.kind)
         warnings = []
         for label in labels:

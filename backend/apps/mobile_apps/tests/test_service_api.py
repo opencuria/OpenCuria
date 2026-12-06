@@ -101,9 +101,12 @@ def test_list_detail_manifest_and_download(app_world):
     base = f"/api/v1/apps/{published.app_id}/versions/{published.id}"
     manifest = client.get(f"{base}/manifest/?platform=android").json()
     assert manifest["bundle"]["sha256"] == sha(b"bundle-android")
-    assert manifest["bundle"]["md5"] == hashlib.md5(b"bundle-android").hexdigest()
+    assert (
+        manifest["bundle"]["md5"]
+        == hashlib.md5(b"bundle-android", usedforsecurity=False).hexdigest()
+    )
     asset = manifest["assets"][0]
-    assert asset["key"] == hashlib.md5(b"logo-png").hexdigest()
+    assert asset["key"] == hashlib.md5(b"logo-png", usedforsecurity=False).hexdigest()
     assert asset["extension"] == "png"
     assert manifest["expo_config"]["orientation"] == "portrait"
     assert manifest["icon"]["sha256"] == sha(PNG)

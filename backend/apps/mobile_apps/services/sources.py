@@ -15,7 +15,6 @@ import json
 import posixpath
 import tarfile
 import uuid
-from collections.abc import Awaitable, Callable
 from typing import Any
 
 import structlog
@@ -35,6 +34,11 @@ from apps.mobile_apps.services.export import (
     ExportFiles,
     relative_path,
 )
+from apps.mobile_apps.services.ports import (
+    BuildFiles,
+    BuildFilesFactory,
+    GuestCommands,
+)
 from apps.runners.services.composition import get_runner_service
 
 log = structlog.get_logger(__name__)
@@ -49,8 +53,6 @@ MAX_DECOMPRESSED_BYTES = MAX_UNPACKED_BYTES + MAX_ARCHIVE_MEMBERS * 2048
 #: Chunked runner transfers occasionally drop a chunk; the archive stays in
 #: place until cleanup, so one more read usually succeeds.
 READ_ATTEMPTS = 2
-
-AccessorFactory = Callable[[str], Awaitable[WorkspaceAccessor]]
 
 
 async def _runner_accessor(workspace_id: str) -> WorkspaceAccessor:
@@ -143,11 +145,11 @@ def unpack_archive(data: bytes) -> dict[str, bytes]:
 class WorkspaceExportReader:
     """Collects an Expo build from a workspace VM."""
 
-    def __init__(self, accessor_factory: AccessorFactory | None = None) -> None:
+    def __init__(self, accessor_factory: BuildFilesFactory | None = None) -> None:
         self._accessor_factory = accessor_factory or _runner_accessor
 
     @staticmethod
-    async def _read_archive(accessor: WorkspaceAccessor, path: str) -> FileContent:
+    async def _read_archive(accessor: BuildFiles, path: str) -> FileContent:
         """Transfer the archive, retrying once after an interrupted transfer."""
         for attempt in range(1, READ_ATTEMPTS + 1):
             try:
@@ -159,7 +161,7 @@ class WorkspaceExportReader:
         raise AssertionError("unreachable")
 
     @staticmethod
-    async def _guest_temp_file(accessor: WorkspaceAccessor) -> str:
+    async def _guest_temp_file(accessor: GuestCommands) -> str:
         """Return a new file in the guest's temp directory for the archive.
 
         ``mktemp`` creates it with mode 0600, so the packed project is not

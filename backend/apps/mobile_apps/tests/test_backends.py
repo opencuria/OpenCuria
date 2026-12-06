@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Awaitable
 from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
 
-from apps.harness.access.base import ExecResult
+from apps.harness.access.base import ExecResult, WorkspaceByteStream
 from apps.mobile_apps.gateway_protocol import BackendAddress
 from apps.mobile_apps.models import App
 from apps.mobile_apps.services import backends
@@ -17,7 +18,7 @@ from apps.mobile_apps.services.backends import AppBackendService, BackendError
 from apps.runners.repositories.workspaces import WorkspaceLaunchState
 from common.exceptions import ConflictError, NotFoundError
 
-from .conftest import AppWorld, build_world
+from .conftest import AppWorld, build_world, ready
 
 SS = """\
 LISTEN 0 511 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=800,fd=3))
@@ -34,7 +35,9 @@ STARTING = listening("1200 1200\n800 800\n", sockets="")
 DEAD = listening("800 800\n", sockets="")
 
 
-def process(name="api", *, kind="persistent", status="running", pid=1200):
+def process(
+    name="api", *, kind="persistent", status="running", pid: int | None = 1200
+) -> SimpleNamespace:
     return SimpleNamespace(
         id=uuid.uuid4(),
         name=name,
@@ -98,20 +101,38 @@ class FakeWorkspace:
         self.probes = 0
         self.opened: list[tuple[str, int]] = []
 
-    async def exec_wait(self, command, workdir="/workspace", env=None, timeout=None):
+    def exec_wait(
+        self, command, workdir="/workspace", env=None, timeout=None
+    ) -> Awaitable[ExecResult]:
         self.probes += 1
         output = self.outputs.pop(0) if len(self.outputs) > 1 else self.outputs[0]
-        return ExecResult(exit_code=0, stdout=output)
+        return ready(ExecResult(exit_code=0, stdout=output))
 
-    async def open_tcp(self, host, port, timeout=None):
+    def open_tcp(self, host, port, timeout=None) -> Awaitable[WorkspaceByteStream]:
         self.opened.append((host, port))
-        return SimpleNamespace(
-            workspace_id="ws", connection_id=uuid.uuid4().hex, aclose=_noop
-        )
+        return ready(IdleStream())
 
 
-async def _noop():
-    return None
+class IdleStream(WorkspaceByteStream):
+    """A stream nobody writes to; the tests only open and close it."""
+
+    def __init__(self) -> None:
+        super().__init__("ws", uuid.uuid4().hex)
+
+    async def receive(self) -> bytes:
+        return b""
+
+    async def send(self, data: bytes) -> None:
+        return None
+
+    async def send_eof(self) -> None:
+        return None
+
+    async def aclose(self) -> None:
+        return None
+
+    async def wait_closed(self) -> int | None:
+        return None
 
 
 def make_app(world: AppWorld, *, workspace=True) -> App:

@@ -24,6 +24,7 @@ from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
 from apps.mobile_apps.gateway_protocol import BackendAddress
 from apps.mobile_apps.realtime.proxy import (
     MAX_CHUNK,
+    ASGIMessage,
     GatewayError,
     Upstream,
     UpstreamError,
@@ -54,14 +55,14 @@ def upstream_for(port: int, address: BackendAddress | None = None) -> Upstream:
 async def call_http(
     upstream, method="GET", path="/", *, query=b"", headers=(), body=b""
 ):
-    inbox: asyncio.Queue = asyncio.Queue()
+    inbox: asyncio.Queue[ASGIMessage] = asyncio.Queue()
     inbox.put_nowait({"type": "http.request", "body": body, "more_body": False})
-    sent: list[dict] = []
+    sent: list[ASGIMessage] = []
 
-    async def send(message: dict) -> None:
+    async def send(message: ASGIMessage) -> None:
         sent.append(message)
 
-    scope = {
+    scope: ASGIMessage = {
         "type": "http",
         "method": method,
         "headers": list(headers),
@@ -71,7 +72,7 @@ async def call_http(
     return sent
 
 
-def body_of(sent: list[dict]) -> bytes:
+def body_of(sent: list[ASGIMessage]) -> bytes:
     return b"".join(
         m.get("body", b"") for m in sent if m["type"] == "http.response.body"
     )
@@ -128,17 +129,22 @@ async def test_redirects_and_cookies_stay_on_the_backend(workspace_process):
 
 
 async def test_app_disconnect_closes_the_event_stream(workspace_process):
-    inbox: asyncio.Queue = asyncio.Queue()
+    inbox: asyncio.Queue[ASGIMessage] = asyncio.Queue()
     inbox.put_nowait({"type": "http.request", "body": b"", "more_body": False})
     received: list[bytes] = []
 
-    async def send(message: dict) -> None:
+    async def send(message: ASGIMessage) -> None:
         if message.get("body"):
             received.append(message["body"])
             if len(received) == 3:
                 inbox.put_nowait({"type": "http.disconnect"})
 
-    scope = {"type": "http", "method": "GET", "headers": [], "query_string": b""}
+    scope: ASGIMessage = {
+        "type": "http",
+        "method": "GET",
+        "headers": [],
+        "query_string": b"",
+    }
     await asyncio.wait_for(
         forward_http(
             scope, inbox.get, send, upstream_for(workspace_process.port), "/events"
@@ -161,17 +167,17 @@ async def test_unreachable_process_raises_before_answering():
 
 
 async def test_websocket_messages_flow_both_ways(workspace_process):
-    inbox: asyncio.Queue = asyncio.Queue()
+    inbox: asyncio.Queue[ASGIMessage] = asyncio.Queue()
     inbox.put_nowait({"type": "websocket.receive", "text": "hi"})
     inbox.put_nowait({"type": "websocket.receive", "bytes": b"abc"})
-    sent: list[dict] = []
+    sent: list[ASGIMessage] = []
 
-    async def send(message: dict) -> None:
+    async def send(message: ASGIMessage) -> None:
         sent.append(message)
         if sum(m["type"] == "websocket.send" for m in sent) == 2:
             inbox.put_nowait({"type": "websocket.disconnect", "code": 1000})
 
-    scope = {
+    scope: ASGIMessage = {
         "type": "websocket",
         "headers": [(b"origin", b"http://api.opencuria.local")],
         "query_string": b"room=1",
@@ -190,7 +196,7 @@ async def test_websocket_messages_flow_both_ways(workspace_process):
     assert {"type": "websocket.send", "bytes": b"cba"} in sent
 
 
-def _ws_scope() -> dict:
+def _ws_scope() -> ASGIMessage:
     return {
         "type": "websocket",
         "headers": [],
@@ -210,9 +216,9 @@ async def test_websocket_process_without_a_handshake_is_unreachable(answer):
 
     server = await asyncio.start_server(hang_up, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
-    sent: list[dict] = []
+    sent: list[ASGIMessage] = []
 
-    async def send(message: dict) -> None:
+    async def send(message: ASGIMessage) -> None:
         sent.append(message)
 
     async with server:
@@ -237,9 +243,9 @@ async def test_websocket_without_a_close_frame_closes_as_going_away():
 
     server = await asyncio.start_server(accept_then_crash, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
-    sent: list[dict] = []
+    sent: list[ASGIMessage] = []
 
-    async def send(message: dict) -> None:
+    async def send(message: ASGIMessage) -> None:
         sent.append(message)
 
     async with server:
@@ -303,12 +309,12 @@ async def test_websocket_frames_never_interleave():
 
 
 async def test_websocket_refused_by_the_process_gets_its_status(workspace_process):
-    sent: list[dict] = []
+    sent: list[ASGIMessage] = []
 
-    async def send(message: dict) -> None:
+    async def send(message: ASGIMessage) -> None:
         sent.append(message)
 
-    scope = {
+    scope: ASGIMessage = {
         "type": "websocket",
         "headers": [],
         "query_string": b"",
@@ -342,9 +348,9 @@ def test_upstream_headers_frame_chunked_bodies():
 
 
 async def test_errors_are_json_with_retry_hints_and_websocket_denials():
-    sent: list[dict] = []
+    sent: list[ASGIMessage] = []
 
-    async def send(message: dict) -> None:
+    async def send(message: ASGIMessage) -> None:
         sent.append(message)
 
     await send_error({"type": "http"}, send, GatewayError(503, "Starting", "busy", 5))

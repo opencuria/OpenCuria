@@ -13,6 +13,7 @@ from asgiref.sync import async_to_sync
 from apps.accounts.models import APIKeyPermission
 from apps.mobile_apps.gateway_protocol import SESSION_HEADER
 from apps.mobile_apps.realtime import gateway
+from apps.mobile_apps.realtime.proxy import ASGIMessage
 from apps.mobile_apps.services.backends import (
     AppBackendService,
     BackendError,
@@ -94,16 +95,18 @@ class StubService:
         yield
 
 
-async def call_gateway(path: str, token: str = "", method: str = "GET") -> list[dict]:
-    inbox: asyncio.Queue = asyncio.Queue()
+async def call_gateway(
+    path: str, token: str = "", method: str = "GET"
+) -> list[ASGIMessage]:
+    inbox: asyncio.Queue[ASGIMessage] = asyncio.Queue()
     inbox.put_nowait({"type": "http.request", "body": b"", "more_body": False})
-    sent: list[dict] = []
+    sent: list[ASGIMessage] = []
 
-    async def send(message: dict) -> None:
+    async def send(message: ASGIMessage) -> None:
         sent.append(message)
 
     headers = [(SESSION_HEADER.encode(), token.encode())] if token else []
-    scope = {
+    scope: ASGIMessage = {
         "type": "http",
         "method": method,
         "path": path,
@@ -117,7 +120,7 @@ async def call_gateway(path: str, token: str = "", method: str = "GET") -> list[
 
 def token_for(world, app) -> str:
     return (
-        AppBackendService(runners=lambda: FakeRunners())
+        AppBackendService(runners=FakeRunners)
         .issue_session(app.id, organization_id=world.org.id, owner_id=world.owner.id)
         .token
     )

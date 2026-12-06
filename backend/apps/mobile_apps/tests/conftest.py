@@ -8,15 +8,16 @@ import io
 import json
 import tarfile
 import uuid
+from collections.abc import AsyncIterator, Awaitable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 import pytest
 from aiohttp import WSMsgType, web
-from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.accounts.tests.factories import create_user
 from apps.harness.access.base import (
     ExecResult,
     RunnerAccessorError,
@@ -31,6 +32,8 @@ from apps.runners.models.workspaces import Workspace
 from apps.runners.tests.factories import create_workspace
 from common.utils import generate_api_token, hash_token
 from common.workspace_lifecycle import WorkspaceStatus
+
+T = TypeVar("T")
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"icon-pixels"
 #: The file ``mktemp`` creates in the fake workspace (``TMPDIR`` is honoured).
@@ -89,6 +92,11 @@ def tarball(files: dict[str, bytes]) -> bytes:
     return buffer.getvalue()
 
 
+async def ready(value: T) -> T:
+    """Return *value* as an awaitable (fakes of awaitable-returning methods)."""
+    return value
+
+
 class FakeReader:
     """Stands in for the workspace: returns a prepared build."""
 
@@ -123,7 +131,12 @@ class FakeAccessor:
         self.commands: list[list[str]] = []
         self.read_paths: list[str] = []
 
-    async def exec_wait(self, command, workdir="/workspace", env=None, timeout=None):
+    def exec_wait(
+        self, command, workdir="/workspace", env=None, timeout=None
+    ) -> Awaitable[ExecResult]:
+        return ready(self._exec(command))
+
+    def _exec(self, command: list[str]) -> ExecResult:
         self.commands.append(list(command))
         if command[:3] == ["npx", "--no-install", "expo"]:
             if self.config_exit:
@@ -174,10 +187,9 @@ class AppWorld:
 
 
 def build_world() -> AppWorld:
-    user_model = get_user_model()
     org = Organization.objects.create(name="Apps", slug=f"apps-{uuid.uuid4().hex}")
-    owner = user_model.objects.create_user(email=f"owner-{uuid.uuid4().hex}@x.test")
-    stranger = user_model.objects.create_user(email=f"other-{uuid.uuid4().hex}@x.test")
+    owner = create_user(f"owner-{uuid.uuid4().hex}@x.test")
+    stranger = create_user(f"other-{uuid.uuid4().hex}@x.test")
     for user in (owner, stranger):
         Membership.objects.create(
             user=user, organization=org, role=MembershipRole.MEMBER
@@ -228,20 +240,19 @@ class SocketStream(WorkspaceByteStream):
 
 
 class Process:
-    """What the workspace process saw."""
+    """A local HTTP server standing in for a workspace process.
+
+    It records what it saw: requests, a closed event stream and its port.
+    """
 
     def __init__(self) -> None:
-        self.requests: list[dict] = []
+        self.requests: list[dict[str, Any]] = []
         self.stream_closed = asyncio.Event()
+        self.port = 0
 
-
-@pytest.fixture
-async def workspace_process():
-    seen = Process()
-
-    async def echo(request: web.Request) -> web.Response:
+    async def echo(self, request: web.Request) -> web.Response:
         body = await request.read()
-        seen.requests.append(
+        self.requests.append(
             {
                 "method": request.method,
                 "path_qs": request.path_qs,
@@ -251,7 +262,7 @@ async def workspace_process():
         )
         return web.json_response({"ok": True}, headers={"X-Upstream": "yes"})
 
-    async def events(request: web.Request) -> web.StreamResponse:
+    async def events(self, request: web.Request) -> web.StreamResponse:
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
         await response.prepare(request)
         try:
@@ -259,11 +270,12 @@ async def workspace_process():
                 await response.write(f"data: {index}\n\n".encode())
                 await asyncio.sleep(0.02)
         except (ConnectionResetError, RuntimeError):
-            seen.stream_closed.set()
+            self.stream_closed.set()
         finally:
-            seen.stream_closed.set()
+            self.stream_closed.set()
         return response
 
+    @staticmethod
     async def chunks(request: web.Request) -> web.StreamResponse:
         response = web.StreamResponse()
         await response.prepare(request)
@@ -272,12 +284,14 @@ async def workspace_process():
         await response.write_eof()
         return response
 
+    @staticmethod
     async def login(request: web.Request) -> web.Response:
         raise web.HTTPFound(
             "/home",
             headers={"Set-Cookie": "sid=42; Path=/; Domain=localhost; HttpOnly"},
         )
 
+    @staticmethod
     async def socket(request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(protocols=("chat",))
         await ws.prepare(request)
@@ -288,21 +302,27 @@ async def workspace_process():
                 await ws.send_bytes(message.data[::-1])
         return ws
 
-    app = web.Application()
-    app.add_routes(
-        [
-            web.route("*", "/echo", echo),
-            web.get("/events", events),
-            web.get("/chunks", chunks),
-            web.get("/login", login),
-            web.get("/socket", socket),
-        ]
-    )
-    runner = web.AppRunner(app)
+    def application(self) -> web.Application:
+        app = web.Application()
+        app.add_routes(
+            [
+                web.route("*", "/echo", self.echo),
+                web.get("/events", self.events),
+                web.get("/chunks", self.chunks),
+                web.get("/login", self.login),
+                web.get("/socket", self.socket),
+            ]
+        )
+        return app
+
+
+@pytest.fixture
+async def workspace_process() -> AsyncIterator[Process]:
+    seen = Process()
+    runner = web.AppRunner(seen.application())
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()
-    port = site._server.sockets[0].getsockname()[1]
-    seen.port = port
+    seen.port = runner.addresses[0][1]
     yield seen
     await runner.cleanup()

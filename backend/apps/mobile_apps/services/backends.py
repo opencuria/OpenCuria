@@ -13,10 +13,9 @@ import asyncio
 import contextlib
 import time
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from operator import attrgetter
 
 import structlog
 from asgiref.sync import sync_to_async
@@ -32,8 +31,14 @@ from apps.mobile_apps.services.listening_ports import (
     ListeningSnapshot,
     parse_listening,
 )
+from apps.mobile_apps.services.ports import (
+    GatewayRunners,
+    GatewayShellFactory,
+    ProcessView,
+    process_view,
+)
 from apps.runners.enums import ProcessKind, ProcessStatus
-from apps.runners.services.composition import RunnerService, get_runner_service
+from apps.runners.services.composition import get_runner_service
 from common.exceptions import ConflictError, NotFoundError, ServiceError
 from common.workspace_lifecycle import WorkspaceOperation
 from common.workspace_lifecycle import WorkspaceStatus as Status
@@ -87,42 +92,22 @@ def _unavailable(message: str, retry_after: int = 5) -> BackendError:
     )
 
 
-@dataclass(frozen=True)
-class BackendProcess:
-    """A workspace process as the gateway sees it (its runner record's fields)."""
-
-    id: uuid.UUID
-    name: str
-    status: str
-    pid: int | None
-    exit_code: int | None
-    log_path: str
-
-    @property
-    def running_pid(self) -> int:
-        """Return the pid of the running process; 503 while it starts."""
-        if self.pid is None:
-            raise _unavailable(f"Process '{self.name}' is starting.", 2)
-        return self.pid
-
-
-_PROCESS_FIELDS = attrgetter("id", "name", "status", "pid", "exit_code", "log_path")
-
-
-def _process(record: object) -> BackendProcess:
-    """Copy the fields the gateway reads from a runner process record."""
-    return BackendProcess(*_PROCESS_FIELDS(record))
+def _running_pid(process: ProcessView) -> int:
+    """Return the pid of the running process; 503 while it starts."""
+    if process.pid is None:
+        raise _unavailable(f"Process '{process.name}' is starting.", 2)
+    return process.pid
 
 
 class _ProcessExitedError(Exception):
     """The process ended while the gateway waited for it to listen."""
 
-    def __init__(self, process: BackendProcess) -> None:
+    def __init__(self, process: ProcessView) -> None:
         super().__init__(process.name)
         self.process = process
 
 
-def _exited(process: BackendProcess) -> BackendError:
+def _exited(process: ProcessView) -> BackendError:
     code = process.exit_code
     return BackendError(
         f"Process '{process.name}' exited"
@@ -163,9 +148,6 @@ class BackendTarget:
     pid: int
     port: int
     address: BackendAddress
-
-
-AccessorFactory = Callable[[str], Awaitable[WorkspaceAccessor]]
 
 
 async def _runner_accessor(workspace_id: str) -> WorkspaceAccessor:
@@ -213,8 +195,8 @@ class AppBackendService:
     def __init__(
         self,
         repository: type[AppRepository] = AppRepository,
-        runners: Callable[[], RunnerService] = get_runner_service,
-        accessor_factory: AccessorFactory | None = None,
+        runners: Callable[[], GatewayRunners] = get_runner_service,
+        accessor_factory: GatewayShellFactory | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.apps = repository
@@ -315,7 +297,7 @@ class AppBackendService:
             workspace_id=workspace_id,
             process_id=process.id,
             process_name=process.name,
-            pid=process.running_pid,
+            pid=_running_pid(process),
             port=port,
             address=address,
         )
@@ -474,13 +456,11 @@ class AppBackendService:
                 ) from exc
             log.info("app_backend_workspace_resumed", workspace_id=str(workspace_id))
 
-    async def _find_process(
-        self, workspace_id: uuid.UUID, label: str
-    ) -> BackendProcess:
+    async def _find_process(self, workspace_id: uuid.UUID, label: str) -> ProcessView:
         records = await self._runners().process_manager.list_processes(
             workspace_id, kinds=(ProcessKind.PERSISTENT,), live=False
         )
-        processes = [_process(record) for record in records]
+        processes = [process_view(record) for record in records]
         matches = [p for p in processes if (p.name or "").lower() == label]
         if len(matches) == 1:
             return matches[0]
@@ -502,8 +482,8 @@ class AppBackendService:
         )
 
     async def _ensure_process_running(
-        self, workspace_id: uuid.UUID, process: BackendProcess
-    ) -> BackendProcess:
+        self, workspace_id: uuid.UUID, process: ProcessView
+    ) -> ProcessView:
         if process.status == ProcessStatus.RUNNING.value and process.pid is not None:
             return process
         async with self._lock("process", str(process.id)):
@@ -526,7 +506,7 @@ class AppBackendService:
             ):
                 return current
             try:
-                started = _process(
+                started = process_view(
                     await self._runners().process_manager.restart_process(
                         workspace_id, process.id
                     )
@@ -549,11 +529,11 @@ class AppBackendService:
 
     async def _get_process(
         self, workspace_id: uuid.UUID, process_id: uuid.UUID
-    ) -> BackendProcess:
+    ) -> ProcessView:
         record = await self._runners().process_manager.get_process(
             workspace_id, process_id
         )
-        return _process(record)
+        return process_view(record)
 
     async def _snapshot(self, workspace_id: uuid.UUID, pid: int) -> ListeningSnapshot:
         accessor = await self._accessor_factory(str(workspace_id))
@@ -561,10 +541,10 @@ class AppBackendService:
         return parse_listening(result.stdout, pid)
 
     async def _port(
-        self, workspace_id: uuid.UUID, process: BackendProcess, requested: int | None
+        self, workspace_id: uuid.UUID, process: ProcessView, requested: int | None
     ) -> int:
         """Return the port to forward to, waiting while the process listens."""
-        pid = process.running_pid
+        pid = _running_pid(process)
         key = (workspace_id, pid, requested)
         cached = self._ports.get(key)
         if cached and cached[1] > self._clock():
