@@ -1,3 +1,5 @@
+"""Django admin views of runners, workspaces, tasks, images and processes."""
+
 from __future__ import annotations
 
 from django.contrib import admin
@@ -19,28 +21,36 @@ from .models.workspaces import (
 
 
 @admin.register(Runner)
-class RunnerAdmin(admin.ModelAdmin):
+class RunnerAdmin(admin.ModelAdmin[Runner]):
+    """Registered runners with their connection state."""
+
     list_display = ["id", "name", "status", "connected_at"]
     list_filter = ["status"]
     readonly_fields = ["id", "api_token_hash", "created_at", "updated_at"]
 
 
 @admin.register(Workspace)
-class WorkspaceAdmin(admin.ModelAdmin):
+class WorkspaceAdmin(admin.ModelAdmin[Workspace]):
+    """Workspaces with their runner and lifecycle status."""
+
     list_display = ["id", "name", "runner", "status", "created_at"]
     list_filter = ["status"]
     readonly_fields = ["id", "created_at", "updated_at"]
 
 
 @admin.register(Task)
-class TaskAdmin(admin.ModelAdmin):
+class TaskAdmin(admin.ModelAdmin[Task]):
+    """Lifecycle tasks sent to runners."""
+
     list_display = ["id", "runner", "type", "status", "created_at", "completed_at"]
     list_filter = ["type", "status"]
     readonly_fields = ["id", "created_at"]
 
 
 @admin.register(RunnerSystemMetrics)
-class RunnerSystemMetricsAdmin(admin.ModelAdmin):
+class RunnerSystemMetricsAdmin(admin.ModelAdmin[RunnerSystemMetrics]):
+    """Read-only metrics samples reported by runners."""
+
     list_display = [
         "runner",
         "timestamp",
@@ -63,7 +73,9 @@ class RunnerSystemMetricsAdmin(admin.ModelAdmin):
 
 
 @admin.register(ImageInstance)
-class ImageInstanceAdmin(admin.ModelAdmin):
+class ImageInstanceAdmin(admin.ModelAdmin[ImageInstance]):
+    """Image versions with their origin and runner placement."""
+
     list_display = [
         "id",
         "origin_workspace",
@@ -80,7 +92,9 @@ class ImageInstanceAdmin(admin.ModelAdmin):
 
 
 @admin.register(ImageDefinition)
-class ImageDefinitionAdmin(admin.ModelAdmin):
+class ImageDefinitionAdmin(admin.ModelAdmin[ImageDefinition]):
+    """Image recipes (global and organization-owned)."""
+
     list_display = [
         "id",
         "name",
@@ -94,7 +108,9 @@ class ImageDefinitionAdmin(admin.ModelAdmin):
 
 
 @admin.register(ImageBuildJob)
-class ImageBuildJobAdmin(admin.ModelAdmin):
+class ImageBuildJobAdmin(admin.ModelAdmin[ImageBuildJob]):
+    """Per-runner builds of image recipes."""
+
     list_display = [
         "id",
         "image_definition",
@@ -112,7 +128,9 @@ class ImageBuildJobAdmin(admin.ModelAdmin):
 
 
 @admin.register(WorkspaceProcess)
-class WorkspaceProcessAdmin(admin.ModelAdmin):
+class WorkspaceProcessAdmin(admin.ModelAdmin[WorkspaceProcess]):
+    """Background processes of workspaces."""
+
     list_display = [
         "id",
         "workspace",

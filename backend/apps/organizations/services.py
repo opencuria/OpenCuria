@@ -65,7 +65,7 @@ class OrganizationService:
 
         Generates a slug from the name. Raises ConflictError if slug exists.
         """
-        slug = self._generate_slug(name)
+        slug = self.slug_for(name)
 
         if self.organizations.get_by_slug(slug):
             raise ConflictError(f"Organization with slug '{slug}' already exists")
@@ -232,8 +232,8 @@ class OrganizationService:
         return membership
 
     @staticmethod
-    def _generate_slug(name: str) -> str:
-        """Generate a URL-safe slug from an organization name."""
+    def slug_for(name: str) -> str:
+        """Return the URL-safe slug of an organization name."""
         slug = name.lower().strip()
         slug = re.sub(r"[^\w\s-]", "", slug)
         slug = re.sub(r"[\s_]+", "-", slug)

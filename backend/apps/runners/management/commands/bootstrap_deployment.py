@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import os
 
-from django.contrib.auth import get_user_model
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import BaseCommand, CommandError, CommandParser
+from typing_extensions import override
 
+from apps.accounts.models import User
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.organizations.services import OrganizationService
 from apps.runners.models.runners import Runner
@@ -21,7 +22,9 @@ class Command(BaseCommand):
         "runner exist. install.sh passes secrets as OPENCURIA_* variables."
     )
 
-    def add_arguments(self, parser) -> None:
+    @override
+    def add_arguments(self, parser: CommandParser) -> None:
+        """Declare the admin, organization and runner options."""
         parser.add_argument(
             "--admin-email", default="", help="Email address of the admin user."
         )
@@ -49,27 +52,31 @@ class Command(BaseCommand):
             help="Create only the admin and organization; runners register later.",
         )
 
-    def handle(self, *args, **options) -> None:
-        email = options["admin_email"].strip()
-        runner_token = options["runner_token"].strip()
+    @override
+    def handle(self, *args: object, **options: object) -> None:
+        """Create or update the admin, organization and runner."""
+        email = str(options["admin_email"]).strip()
+        password = str(options["admin_password"])
+        runner_token = str(options["runner_token"]).strip()
+        with_runner = not options["no_runner"]
         if not email:
             raise CommandError("--admin-email is required")
-        if not options["no_runner"] and not runner_token:
+        if with_runner and not runner_token:
             raise CommandError("--runner-token is required")
-        user_exists = get_user_model().objects.filter(email=email).exists()
-        if not options["admin_password"] and not user_exists:
+        user_exists = User.objects.filter(email=email).exists()
+        if not password and not user_exists:
             raise CommandError("--admin-password is required for a new admin")
 
-        user = self._ensure_user(email=email, password=options["admin_password"])
+        user = self._ensure_user(email=email, password=password)
         org = self._ensure_organization(
-            name=options["organization_name"].strip(),
+            name=str(options["organization_name"]).strip(),
             user=user,
         )
         runner_name = "-"
-        if not options["no_runner"]:
+        if with_runner:
             runner_name = self._ensure_runner(
                 organization=org,
-                name=options["runner_name"].strip(),
+                name=str(options["runner_name"]).strip(),
                 runner_token=runner_token,
             ).name
 
@@ -80,9 +87,8 @@ class Command(BaseCommand):
             )
         )
 
-    def _ensure_user(self, *, email: str, password: str):
-        user_model = get_user_model()
-        user, created = user_model.objects.get_or_create(
+    def _ensure_user(self, *, email: str, password: str) -> User:
+        user, created = User.objects.get_or_create(
             email=email,
             defaults={
                 "username": email,
@@ -108,9 +114,9 @@ class Command(BaseCommand):
                 user.save(update_fields=updated_fields)
         return user
 
-    def _ensure_organization(self, *, name: str, user):
+    def _ensure_organization(self, *, name: str, user: User) -> Organization:
         org_service = OrganizationService()
-        slug = org_service._generate_slug(name)
+        slug = org_service.slug_for(name)
         org = Organization.objects.filter(slug=slug).first()
         if org is None:
             return org_service.create_organization(name=name, user=user)
@@ -126,7 +132,9 @@ class Command(BaseCommand):
         ).exclude(role=MembershipRole.ADMIN).update(role=MembershipRole.ADMIN)
         return org
 
-    def _ensure_runner(self, *, organization, name: str, runner_token: str) -> Runner:
+    def _ensure_runner(
+        self, *, organization: Organization, name: str, runner_token: str
+    ) -> Runner:
         runner, _ = Runner.objects.get_or_create(
             organization=organization,
             name=name,

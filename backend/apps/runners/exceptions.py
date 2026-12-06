@@ -1,6 +1,4 @@
-"""
-App-specific exceptions for the runners app.
-"""
+"""App-specific exceptions for the runners app."""
 
 from __future__ import annotations
 

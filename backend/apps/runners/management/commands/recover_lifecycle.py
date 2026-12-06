@@ -9,6 +9,7 @@ from asgiref.sync import sync_to_async
 from django.core.management.base import BaseCommand
 from django.db import close_old_connections
 from redis.asyncio import Redis
+from typing_extensions import override
 
 from apps.runners.services.recovery import RecoveryService
 from common.systemd import notify_systemd
@@ -17,9 +18,12 @@ logger = structlog.get_logger(__name__)
 
 
 class Command(BaseCommand):
+    """Deliver and reconcile durable lifecycle commands next to the ASGI app."""
+
     help = "Recover durable runner lifecycle commands (run alongside ASGI)"
 
-    def handle(self, *args, **options) -> None:
+    @override
+    def handle(self, *args: object, **options: object) -> None:
         """Run the independent recovery loop until shutdown."""
         asyncio.run(self.run())
 
