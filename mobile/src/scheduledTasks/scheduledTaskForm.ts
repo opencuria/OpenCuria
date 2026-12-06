@@ -143,16 +143,21 @@ function agentDefaults(
   });
 }
 
+/** An engine and mode, and whether a chosen model stays. */
+export interface AgentChoice {
+  engine: HarnessId;
+  mode: HarnessSessionMode;
+  keepModel: boolean;
+}
+
 /**
  * Change the engine or mode. Another engine starts from its defaults; a new
  * mode keeps a chosen model and otherwise follows the mode's defaults.
  */
 export function withAgent(
   form: TaskForm,
-  engine: HarnessId,
-  mode: HarnessSessionMode,
+  { engine, mode, keepModel }: AgentChoice,
   catalog: AgentCatalog,
-  keepModel: boolean,
 ): TaskForm {
   if (engine === form.harnessId && keepModel) return { ...form, mode };
   return {
@@ -292,26 +297,39 @@ export function taskFormErrors(
     weekdays: payload.weekdays,
     timezone_name: form.timezone,
   }).errors;
+  const schedule = scheduleError(task, form, base.timezone_name, now);
+  return {
+    ...(base.name ? { name: base.name } : {}),
+    ...(base.workspace_id ? { workspace: base.workspace_id } : {}),
+    ...(base.prompt ? { prompt: base.prompt } : {}),
+    ...(schedule ? { schedule } : {}),
+  };
+}
+
+/** The first problem of the schedule, or an empty string. */
+function scheduleError(
+  task: ScheduledTask | null,
+  form: TaskForm,
+  timezoneError: string | undefined,
+  now: Date,
+): string {
   const draft = validateScheduleDraft(form.schedule);
   const enabled = taskFormEnabled(task, form, now);
   const timing =
     !task || scheduleChanged(task, form) || (enabled && !task.enabled)
       ? onceScheduleError(form.schedule, form.timezone, enabled, now)
       : "";
-  const schedule =
-    draft.date ||
-    draft.weekdays ||
-    draft.times ||
-    draft.window ||
-    draft.cron_expression ||
-    base.timezone_name ||
-    timing;
-  const errors: TaskFormErrors = {};
-  if (base.name) errors.name = base.name;
-  if (base.workspace_id) errors.workspace = base.workspace_id;
-  if (base.prompt) errors.prompt = base.prompt;
-  if (schedule) errors.schedule = schedule;
-  return errors;
+  return (
+    [
+      draft.date,
+      draft.weekdays,
+      draft.times,
+      draft.window,
+      draft.cron_expression,
+      timezoneError,
+      timing,
+    ].find(Boolean) ?? ""
+  );
 }
 
 export interface TimeZoneGroup {

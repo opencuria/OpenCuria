@@ -9,7 +9,7 @@ import type {
   ScheduledTaskRun,
 } from "@opencuria/chat-core/scheduledTasks";
 import type { Workspace } from "@opencuria/client/types/workspaces";
-import { showToast } from "../ui/toast";
+import { showToast, type ToastOptions } from "../ui/toast";
 import { errorText } from "../workspaces/workspaceOperations";
 import { relativeRunTime } from "./scheduledTaskPresentation";
 
@@ -30,24 +30,7 @@ export async function runTaskNow(
     });
   try {
     const run = await client.scheduledTasks.run(task.id);
-    if (run.status === "running" || run.status === "claimed")
-      showToast({
-        title: run.status === "running" ? "Run started" : "Run queued",
-        message:
-          run.status === "running"
-            ? `${task.name} is running in a new chat.`
-            : `${task.name} starts as soon as its workspace is ready.`,
-        tone: "success",
-      });
-    else
-      showToast({
-        title: "Run skipped",
-        message:
-          run.error ||
-          (run.reason ? run.reason.replaceAll("_", " ") : "") ||
-          "The task did not start.",
-        tone: "warning",
-      });
+    showToast(runToast(task, run));
     return run;
   } catch (cause) {
     showToast({
@@ -57,6 +40,30 @@ export async function runTaskNow(
     });
     return null;
   }
+}
+
+/** What became of a run started outside the schedule. */
+function runToast(task: ScheduledTask, run: ScheduledTaskRun): ToastOptions {
+  if (run.status === "running")
+    return {
+      title: "Run started",
+      message: `${task.name} is running in a new chat.`,
+      tone: "success",
+    };
+  if (run.status === "claimed")
+    return {
+      title: "Run queued",
+      message: `${task.name} starts as soon as its workspace is ready.`,
+      tone: "success",
+    };
+  return {
+    title: "Run skipped",
+    message:
+      run.error ||
+      (run.reason ? run.reason.replaceAll("_", " ") : "") ||
+      "The task did not start.",
+    tone: "warning",
+  };
 }
 
 /** Pause or resume the schedule; resolves to the saved task, or null. */

@@ -230,18 +230,34 @@ describe("scheduled task form", () => {
 
   it("follows the mode's defaults until a model is chosen and resets them for another engine", () => {
     const form = blankTaskForm(catalog, {}, ZONE);
-    expect(withAgent(form, "native", "plan", catalog, false)).toMatchObject({
+    expect(
+      withAgent(
+        form,
+        { engine: "native", mode: "plan", keepModel: false },
+        catalog,
+      ),
+    ).toMatchObject({
       mode: "plan",
       model: "haiku",
       effort: "",
     });
     const chosen = withModel(form, "haiku", catalog);
     expect(chosen).toMatchObject({ model: "haiku", effort: "" });
-    expect(withAgent(chosen, "native", "plan", catalog, true)).toMatchObject({
+    expect(
+      withAgent(
+        chosen,
+        { engine: "native", mode: "plan", keepModel: true },
+        catalog,
+      ),
+    ).toMatchObject({
       mode: "plan",
       model: "haiku",
     });
-    const codex = withAgent(chosen, "codex", "build", catalog, true);
+    const codex = withAgent(
+      chosen,
+      { engine: "codex", mode: "build", keepModel: true },
+      catalog,
+    );
     expect(codex).toMatchObject({
       harnessId: "codex",
       model: "openai/gpt-6",

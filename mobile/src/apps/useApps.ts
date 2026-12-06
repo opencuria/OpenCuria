@@ -10,6 +10,7 @@ import { Platform } from "react-native";
 import Constants from "expo-constants";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { PublishedApp } from "@opencuria/client/types/apps";
+import { RemoteList } from "../state/remoteList";
 import { showToast, type ToastOptions } from "../ui/toast";
 import { useLatest } from "../ui/useLatest";
 import { errorText } from "../workspaces/workspaceOperations";
@@ -161,86 +162,21 @@ interface AppActionContext {
   reloadInstalled: () => Promise<void>;
 }
 
-/** The server's list as the Apps sheet shows it. */
-interface AppList {
-  published: PublishedApp[];
-  /** Fetched once for this account. */
-  loaded: boolean;
-  loading: boolean;
-  error: string | null;
-}
-
-const EMPTY_LIST: AppList = {
-  published: [],
-  loaded: false,
-  loading: false,
-  error: null,
-};
-
-/**
- * The server's app list of one account (`scope`; none while offline), read
- * by React as an external store. Answers to requests made before
- * `invalidate` drop.
- */
-class AppListStore {
-  private state = EMPTY_LIST;
-  private generation = 0;
-  private readonly listeners = new Set<() => void>();
-
-  constructor(
-    readonly scope: string,
-    private readonly server: AppsClient | null,
-  ) {}
-
-  subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  };
-
-  getSnapshot = (): AppList => this.state;
-
-  async refresh(): Promise<void> {
-    if (!this.server) return;
-    const request = ++this.generation;
-    this.set({ loading: true });
-    try {
-      const apps = await this.server.apps.list();
-      if (request !== this.generation) return;
-      this.set({ published: apps, loaded: true, error: null });
-    } catch (cause) {
-      if (request === this.generation)
-        this.set({
-          error: errorText(cause, "Check your connection and try again."),
-        });
-    } finally {
-      if (request === this.generation) this.set({ loading: false });
-    }
-  }
-
-  invalidate(): void {
-    this.generation += 1;
-  }
-
-  /** The app was deleted on the server. */
-  drop(appId: string): void {
-    this.set({
-      published: this.state.published.filter((app) => app.id !== appId),
-    });
-  }
-
-  private set(change: Partial<AppList>): void {
-    this.state = { ...this.state, ...change };
-    for (const listener of [...this.listeners]) listener();
-  }
-}
-
 /** The server's list for the signed-in account; another one starts empty. */
 function useServerList(
   server: AppsClient | null,
   scope: string,
   reloadInstalled: () => Promise<void>,
 ) {
-  const store = useMemo(() => new AppListStore(scope, server), [scope, server]);
+  const store = useMemo(
+    () =>
+      new RemoteList<PublishedApp>(
+        scope,
+        server ? () => server.apps.list() : null,
+        (cause) => errorText(cause, "Check your connection and try again."),
+      ),
+    [scope, server],
+  );
   const list = useSyncExternalStore(
     store.subscribe,
     store.getSnapshot,
@@ -420,7 +356,7 @@ function installFailedToast(
 /** Removing from the device and deleting from the server. */
 function useRemoval(
   context: AppActionContext,
-  list: Pick<AppListStore, "drop">,
+  list: Pick<RemoteList<PublishedApp>, "update">,
 ) {
   const { client, installer, latestRows, reloadInstalled } = context;
   const nameOf = useCallback(
@@ -448,7 +384,7 @@ function useRemoval(
       const name = nameOf(appId);
       try {
         await client.apps.delete(appId);
-        list.drop(appId);
+        list.update((apps) => apps.filter((app) => app.id !== appId));
         showToast({ title: `${name} deleted`, tone: "success" });
       } catch (cause) {
         showToast(failedToast("Could not delete the app", cause));
@@ -494,12 +430,12 @@ export function useApps(
   const list = useServerList(server, scope, reloadInstalled);
   const rows = useMemo(
     () =>
-      appRows(list.published, installed, {
+      appRows(list.items, installed, {
         scope,
         platform: PLATFORM,
         hostSdk: HOST_SDK,
       }),
-    [list.published, installed, scope],
+    [list.items, installed, scope],
   );
   const latestRows = useLatest(rows);
   const icons = useAppIcons(rows, server, installer, iconCache);

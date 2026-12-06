@@ -201,7 +201,11 @@ function TaskSheet({
   useEffect(() => {
     if (task || modelChosen) return;
     setForm((current) =>
-      withAgent(current, current.harnessId, current.mode, catalog, false),
+      withAgent(
+        current,
+        { engine: current.harnessId, mode: current.mode, keepModel: false },
+        catalog,
+      ),
     );
   }, [defaultsKey]);
 
@@ -656,7 +660,11 @@ function TaskSheet({
           const switched = engine !== form.harnessId;
           if (switched) setModelChosen(false);
           edit(
-            withAgent(form, engine, mode, catalog, modelChosen && !switched),
+            withAgent(
+              form,
+              { engine, mode, keepModel: modelChosen && !switched },
+              catalog,
+            ),
           );
         }}
       />

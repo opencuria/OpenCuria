@@ -1,6 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { ScheduledTask } from "@opencuria/chat-core/scheduledTasks";
+import { RemoteList } from "../state/remoteList";
 import { errorText } from "../workspaces/workspaceOperations";
 
 /** Session events precede some ledger writes; let a dispatch settle first. */
@@ -45,42 +52,29 @@ export function useScheduledTasks(
   client: OpenCuriaClient | null,
   scopeKey: string,
 ): ScheduledTasksState {
-  const [tasks, setTasks] = useState<ScheduledTask[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const generation = useRef(0);
-
-  const refresh = useCallback(async () => {
-    if (!client) return;
-    const request = ++generation.current;
-    setLoading(true);
-    try {
-      const rows = await client.scheduledTasks.list();
-      if (request !== generation.current) return;
-      setTasks(sorted(rows));
-      setLoaded(true);
-      setError(null);
-    } catch (cause) {
-      if (request === generation.current)
-        setError(errorText(cause, "Check your connection and try again."));
-    } finally {
-      if (request === generation.current) setLoading(false);
-    }
-  }, [client]);
+  const store = useMemo(
+    () =>
+      new RemoteList<ScheduledTask>(
+        scopeKey,
+        client ? () => client.scheduledTasks.list().then(sorted) : null,
+        (cause) => errorText(cause, "Check your connection and try again."),
+      ),
+    [client, scopeKey],
+  );
+  const list = useSyncExternalStore(
+    store.subscribe,
+    store.getSnapshot,
+    store.getSnapshot,
+  );
+  const refresh = useCallback(() => store.refresh(), [store]);
 
   useEffect(() => {
-    generation.current += 1;
-    setTasks([]);
-    setLoaded(false);
-    setError(null);
-    setLoading(false);
     if (!client) return;
-    void refresh();
+    void store.refresh();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const settle = () => {
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => void refresh(), EVENT_SETTLE_MS);
+      timer = setTimeout(() => void store.refresh(), EVENT_SETTLE_MS);
     };
     const detach = [
       client.realtime.on("harness.session_status", settle),
@@ -88,28 +82,35 @@ export function useScheduledTasks(
       client.realtime.onReconnect(settle),
     ];
     return () => {
-      generation.current += 1;
+      store.invalidate();
       if (timer) clearTimeout(timer);
-      detach.forEach((off) => {
-        off();
-      });
+      for (const off of detach) off();
     };
-  }, [client, scopeKey, refresh]);
+  }, [client, store]);
 
-  const upsert = useCallback((task: ScheduledTask) => {
-    // A response already in flight predates this change.
-    generation.current += 1;
-    setLoading(false);
-    setTasks((rows) =>
-      sorted([...rows.filter((row) => row.id !== task.id), task]),
-    );
-  }, []);
+  // A response already in flight predates a local change.
+  const upsert = useCallback(
+    (task: ScheduledTask) => {
+      store.supersede((rows) =>
+        sorted([...rows.filter((row) => row.id !== task.id), task]),
+      );
+    },
+    [store],
+  );
+  const remove = useCallback(
+    (taskId: string) => {
+      store.supersede((rows) => rows.filter((row) => row.id !== taskId));
+    },
+    [store],
+  );
 
-  const remove = useCallback((taskId: string) => {
-    generation.current += 1;
-    setLoading(false);
-    setTasks((rows) => rows.filter((row) => row.id !== taskId));
-  }, []);
-
-  return { tasks, loaded, loading, error, refresh, upsert, remove };
+  return {
+    tasks: list.items,
+    loaded: list.loaded,
+    loading: list.loading,
+    error: list.error,
+    refresh,
+    upsert,
+    remove,
+  };
 }

@@ -45,20 +45,19 @@ function localDay(date: Date): string {
 
 /** "Then 14:30, Wed 09:00 and Wed 14:30" for the runs after the next one. */
 function laterRuns(runs: Date[]): string {
-  const labels = runs
-    .slice(1)
-    .map((date, index) =>
-      localDay(date) === localDay(runs[index]!)
-        ? formatRunClock(date)
-        : `${new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(date)} ${formatRunClock(date)}`,
-    );
-  if (!labels.length) return "";
-  const last = labels.pop()!;
+  const labels = runs.slice(1).map((date, index) => {
+    const previous = runs[index];
+    return previous && localDay(date) === localDay(previous)
+      ? formatRunClock(date)
+      : `${new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(date)} ${formatRunClock(date)}`;
+  });
+  const last = labels.pop();
+  if (last === undefined) return "";
   return `Then ${labels.length ? `${labels.join(", ")} and ${last}` : last}.`;
 }
 
 function capitalize(text: string): string {
-  return text ? `${text[0]!.toUpperCase()}${text.slice(1)}` : text;
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
 export interface ScheduleSectionOptions {
@@ -69,28 +68,26 @@ export interface ScheduleSectionOptions {
   /** The saved task's next run, authoritative while its schedule is unchanged. */
   nextRunAt: string | null;
   /** First problem of the schedule from the form validation. */
-  error?: string;
+  error?: string | undefined;
   onSchedule: (schedule: ScheduleDraft) => void;
   onTimezone: (timezone: string) => void;
-  disabled?: boolean;
+  disabled?: boolean | undefined;
   now?: Date;
 }
 
-export function scheduleFormSection({
+/** What the rows of a repeat mode are built from. */
+interface ModeRowContext {
+  schedule: ScheduleDraft;
+  set: (next: Partial<ScheduleDraft>) => void;
+  disabled: boolean | undefined;
+}
+
+function weekdaysRow({
   schedule,
-  timezone,
-  paused,
-  nextRunAt,
-  error,
-  onSchedule,
-  onTimezone,
+  set,
   disabled,
-  now = new Date(),
-}: ScheduleSectionOptions): NativeFormSection {
-  const set = (next: Partial<ScheduleDraft>) => {
-    onSchedule({ ...schedule, ...next });
-  };
-  const weekdaysRow: NativeFormRow = {
+}: ModeRowContext): NativeFormRow {
+  return {
     kind: "weekdays",
     id: "schedule-days",
     label: "Days",
@@ -103,232 +100,284 @@ export function scheduleFormSection({
     },
     disabled,
   };
+}
 
-  const modeRows: NativeFormRow[] =
-    schedule.mode === "once"
+function onceRows({
+  schedule,
+  set,
+  disabled,
+}: ModeRowContext): NativeFormRow[] {
+  return [
+    {
+      kind: "date",
+      id: "schedule-date",
+      label: "Date",
+      mode: "date",
+      value: schedule.date,
+      onChange: (date) => {
+        set({ date });
+      },
+      disabled,
+    },
+    {
+      kind: "date",
+      id: "schedule-time",
+      label: "Time",
+      mode: "time",
+      value: schedule.times[0] ?? "09:00",
+      onChange: (time) => {
+        set({ times: [time] });
+      },
+      disabled,
+    },
+  ];
+}
+
+function timeRow(
+  { schedule, set, disabled }: ModeRowContext,
+  time: string,
+  index: number,
+): NativeFormRow {
+  const { times } = schedule;
+  return {
+    kind: "date",
+    id: `schedule-time-${String(index)}`,
+    label: times.length > 1 ? `Time ${String(index + 1)}` : "Time",
+    mode: "time",
+    value: time,
+    onChange: (value) => {
+      set({
+        times: times.map((entry, position) =>
+          position === index ? value : entry,
+        ),
+      });
+    },
+    onRemove:
+      times.length > 1
+        ? () => {
+            set({ times: times.filter((_, position) => position !== index) });
+          }
+        : undefined,
+    disabled,
+  };
+}
+
+function timesRows(context: ModeRowContext): NativeFormRow[] {
+  const { schedule, set, disabled } = context;
+  return [
+    weekdaysRow(context),
+    ...schedule.times.map((time, index) => timeRow(context, time, index)),
+    {
+      kind: "button",
+      id: "schedule-add-time",
+      title: "Add time",
+      symbol: "plus",
+      disabled:
+        Boolean(disabled) || schedule.times.length >= MAX_SCHEDULE_TIMES,
+      onPress: () => {
+        set({ times: [...schedule.times, nextScheduleTime(schedule.times)] });
+      },
+    },
+  ];
+}
+
+function hourPicker(
+  { set, disabled }: ModeRowContext,
+  row: {
+    id: string;
+    label: string;
+    value: number;
+    first: number;
+    key: "window_start" | "window_end";
+  },
+): NativeFormRow {
+  return {
+    kind: "picker",
+    id: row.id,
+    label: row.label,
+    value: String(row.value),
+    groups: [
+      {
+        options: Array.from({ length: 24 }, (_, index) => ({
+          value: String(index + row.first),
+          label: hourLabel(index + row.first),
+        })),
+      },
+    ],
+    onChange: (value: string) => {
+      set({ [row.key]: Number(value) });
+    },
+    disabled,
+  };
+}
+
+function intervalRows(context: ModeRowContext): NativeFormRow[] {
+  const { schedule, set, disabled } = context;
+  return [
+    weekdaysRow(context),
+    {
+      kind: "picker",
+      id: "schedule-interval",
+      label: "Every",
+      value: schedule.interval,
+      groups: [
+        {
+          options: INTERVAL_OPTIONS.map((option) => ({
+            value: option.value,
+            label: option.label,
+          })),
+        },
+      ],
+      onChange: (interval) => {
+        set({ interval });
+      },
+      disabled,
+    },
+    {
+      kind: "toggle",
+      id: "schedule-window",
+      label: "Only between",
+      value: schedule.window_enabled,
+      onChange: (windowEnabled) => {
+        set({ window_enabled: windowEnabled });
+      },
+      disabled,
+    },
+    ...(schedule.window_enabled
       ? [
-          {
-            kind: "date",
-            id: "schedule-date",
-            label: "Date",
-            mode: "date",
-            value: schedule.date,
-            onChange: (date) => {
-              set({ date });
-            },
-            disabled,
-          },
-          {
-            kind: "date",
-            id: "schedule-time",
-            label: "Time",
-            mode: "time",
-            value: schedule.times[0] ?? "09:00",
-            onChange: (time) => {
-              set({ times: [time] });
-            },
-            disabled,
-          },
+          hourPicker(context, {
+            id: "schedule-window-start",
+            label: "From",
+            value: schedule.window_start,
+            first: 0,
+            key: "window_start",
+          }),
+          hourPicker(context, {
+            id: "schedule-window-end",
+            label: "Until",
+            value: schedule.window_end,
+            first: 1,
+            key: "window_end",
+          }),
         ]
-      : schedule.mode === "times"
-        ? [
-            weekdaysRow,
-            ...schedule.times.map(
-              (time, index): NativeFormRow => ({
-                kind: "date",
-                id: `schedule-time-${String(index)}`,
-                label:
-                  schedule.times.length > 1
-                    ? `Time ${String(index + 1)}`
-                    : "Time",
-                mode: "time",
-                value: time,
-                onChange: (value) => {
-                  set({
-                    times: schedule.times.map((entry, position) =>
-                      position === index ? value : entry,
-                    ),
-                  });
-                },
-                onRemove:
-                  schedule.times.length > 1
-                    ? () => {
-                        set({
-                          times: schedule.times.filter(
-                            (_, position) => position !== index,
-                          ),
-                        });
-                      }
-                    : undefined,
-                disabled,
-              }),
-            ),
-            {
-              kind: "button",
-              id: "schedule-add-time",
-              title: "Add time",
-              symbol: "plus",
-              disabled: disabled || schedule.times.length >= MAX_SCHEDULE_TIMES,
-              onPress: () => {
-                set({
-                  times: [...schedule.times, nextScheduleTime(schedule.times)],
-                });
-              },
-            },
-          ]
-        : schedule.mode === "interval"
-          ? [
-              weekdaysRow,
-              {
-                kind: "picker",
-                id: "schedule-interval",
-                label: "Every",
-                value: schedule.interval,
-                groups: [
-                  {
-                    options: INTERVAL_OPTIONS.map((option) => ({
-                      value: option.value,
-                      label: option.label,
-                    })),
-                  },
-                ],
-                onChange: (interval) => {
-                  set({ interval });
-                },
-                disabled,
-              },
-              {
-                kind: "toggle",
-                id: "schedule-window",
-                label: "Only between",
-                value: schedule.window_enabled,
-                onChange: (windowEnabled) => {
-                  set({ window_enabled: windowEnabled });
-                },
-                disabled,
-              },
-              ...(schedule.window_enabled
-                ? [
-                    {
-                      kind: "picker" as const,
-                      id: "schedule-window-start",
-                      label: "From",
-                      value: String(schedule.window_start),
-                      groups: [
-                        {
-                          options: Array.from({ length: 24 }, (_, hour) => ({
-                            value: String(hour),
-                            label: hourLabel(hour),
-                          })),
-                        },
-                      ],
-                      onChange: (value: string) => {
-                        set({ window_start: Number(value) });
-                      },
-                      disabled,
-                    },
-                    {
-                      kind: "picker" as const,
-                      id: "schedule-window-end",
-                      label: "Until",
-                      value: String(schedule.window_end),
-                      groups: [
-                        {
-                          options: Array.from({ length: 24 }, (_, index) => ({
-                            value: String(index + 1),
-                            label: hourLabel(index + 1),
-                          })),
-                        },
-                      ],
-                      onChange: (value: string) => {
-                        set({ window_end: Number(value) });
-                      },
-                      disabled,
-                    },
-                  ]
-                : []),
-            ]
-          : [
-              {
-                kind: "text",
-                id: "schedule-cron",
-                label: "Cron expression",
-                placeholder: "*/30 9-17 * * 1-5",
-                value: schedule.cron_expression,
-                monospace: true,
-                onChange: (cronExpression) => {
-                  set({ cron_expression: cronExpression });
-                },
-                disabled,
-              },
-              {
-                kind: "picker",
-                id: "schedule-cron-preset",
-                label: "Preset",
-                value:
-                  CRON_PRESETS.find(
-                    (preset) =>
-                      preset.expression === schedule.cron_expression.trim(),
-                  )?.expression ?? "",
-                groups: [
-                  {
-                    options: [
-                      ...(CRON_PRESETS.some(
-                        (preset) =>
-                          preset.expression === schedule.cron_expression.trim(),
-                      )
-                        ? []
-                        : [{ value: "", label: "Custom" }]),
-                      ...CRON_PRESETS.map((preset) => ({
-                        value: preset.expression,
-                        label: preset.label,
-                      })),
-                    ],
-                  },
-                ],
-                onChange: (expression) => {
-                  if (expression) set({ cron_expression: expression });
-                },
-                disabled,
-              },
-            ];
+      : []),
+  ];
+}
 
+function cronRows({
+  schedule,
+  set,
+  disabled,
+}: ModeRowContext): NativeFormRow[] {
+  const preset = CRON_PRESETS.find(
+    (item) => item.expression === schedule.cron_expression.trim(),
+  );
+  return [
+    {
+      kind: "text",
+      id: "schedule-cron",
+      label: "Cron expression",
+      placeholder: "*/30 9-17 * * 1-5",
+      value: schedule.cron_expression,
+      monospace: true,
+      onChange: (cronExpression) => {
+        set({ cron_expression: cronExpression });
+      },
+      disabled,
+    },
+    {
+      kind: "picker",
+      id: "schedule-cron-preset",
+      label: "Preset",
+      value: preset?.expression ?? "",
+      groups: [
+        {
+          options: [
+            ...(preset ? [] : [{ value: "", label: "Custom" }]),
+            ...CRON_PRESETS.map((item) => ({
+              value: item.expression,
+              label: item.label,
+            })),
+          ],
+        },
+      ],
+      onChange: (expression) => {
+        if (expression) set({ cron_expression: expression });
+      },
+      disabled,
+    },
+  ];
+}
+
+const MODE_ROWS: Readonly<
+  Record<ScheduleMode, (context: ModeRowContext) => NativeFormRow[]>
+> = {
+  once: onceRows,
+  times: timesRows,
+  interval: intervalRows,
+  cron: cronRows,
+};
+
+/** The next run as the "Next run" row shows it. */
+function nextRunValue(
+  { error, paused }: Pick<ScheduleSectionOptions, "error" | "paused">,
+  runs: Date[],
+  now: Date,
+): { text: string; tone: NativeFormTone } {
+  if (error) return { text: "—", tone: "muted" };
+  if (paused) return { text: "Paused", tone: "muted" };
+  const [next] = runs;
+  return next
+    ? { text: capitalize(relativeRunTime(next, now)), tone: "accent" }
+    : { text: "None", tone: "muted" };
+}
+
+/** The section's footer: the error, a frequency warning, or notes. */
+function scheduleFooter(
+  { schedule, timezone, paused, error }: ScheduleSectionOptions,
+  runs: Date[],
+  now: Date,
+): { text: string; tone: NativeFormTone } {
+  if (error) return { text: error, tone: "danger" };
+  const perDay =
+    schedule.mode === "once"
+      ? 0
+      : maxRunsPerDay(scheduleDraftToCron(schedule), now);
+  if (perDay > FREQUENT_RUNS_PER_DAY)
+    return {
+      text: `Up to ${String(perDay)} runs a day. Each run starts a new chat.`,
+      tone: "warning",
+    };
+  const zoneNote =
+    timezone !== deviceTimeZone() ? `Times above are in ${timezone}.` : "";
+  return {
+    text: [
+      schedule.mode === "cron"
+        ? "Five fields: minute, hour, day, month, weekday (0 is Sunday). Separate several with “;”."
+        : "",
+      paused ? "" : laterRuns(runs),
+      zoneNote,
+    ]
+      .filter(Boolean)
+      .join(" "),
+    tone: "muted",
+  };
+}
+
+export function scheduleFormSection(
+  options: ScheduleSectionOptions,
+): NativeFormSection {
+  const { schedule, timezone, nextRunAt, error, onSchedule, disabled } =
+    options;
+  const now = options.now ?? new Date();
+  const set = (next: Partial<ScheduleDraft>) => {
+    onSchedule({ ...schedule, ...next });
+  };
   const runs = error
     ? []
     : upcomingScheduleRuns(schedule, timezone, { now, nextRunAt });
-  const perDay =
-    error || schedule.mode === "once"
-      ? 0
-      : maxRunsPerDay(scheduleDraftToCron(schedule), now);
-  const nextValue: { text: string; tone: NativeFormTone } = error
-    ? { text: "—", tone: "muted" }
-    : paused
-      ? { text: "Paused", tone: "muted" }
-      : runs[0]
-        ? { text: capitalize(relativeRunTime(runs[0], now)), tone: "accent" }
-        : { text: "None", tone: "muted" };
-  const zoneNote =
-    timezone !== deviceTimeZone() ? `Times above are in ${timezone}.` : "";
-  const footer = error
-    ? { text: error, tone: "danger" as const }
-    : perDay > FREQUENT_RUNS_PER_DAY
-      ? {
-          text: `Up to ${String(perDay)} runs a day. Each run starts a new chat.`,
-          tone: "warning" as const,
-        }
-      : {
-          text: [
-            schedule.mode === "cron"
-              ? "Five fields: minute, hour, day, month, weekday (0 is Sunday). Separate several with “;”."
-              : "",
-            paused ? "" : laterRuns(runs),
-            zoneNote,
-          ]
-            .filter(Boolean)
-            .join(" "),
-          tone: "muted" as const,
-        };
-
+  const next = nextRunValue(options, runs, now);
+  const footer = scheduleFooter(options, runs, now);
   return {
     id: "schedule",
     title: "Schedule",
@@ -351,7 +400,7 @@ export function scheduleFormSection({
         },
         disabled,
       },
-      ...modeRows,
+      ...MODE_ROWS[schedule.mode]({ schedule, set, disabled }),
       {
         kind: "picker",
         id: "schedule-timezone",
@@ -361,15 +410,15 @@ export function scheduleFormSection({
           title: group.title,
           options: group.zones.map((zone) => ({ value: zone, label: zone })),
         })),
-        onChange: onTimezone,
+        onChange: options.onTimezone,
         disabled,
       },
       {
         kind: "value",
         id: "schedule-next-run",
         label: "Next run",
-        value: nextValue.text,
-        tone: nextValue.tone,
+        value: next.text,
+        tone: next.tone,
       },
     ],
     footer: footer.text || undefined,

@@ -5,7 +5,8 @@ type ToastTone = "success" | "info" | "warning" | "error";
 
 export interface ToastOptions {
   title: string;
-  message?: string;
+  /** Callers forward optional details; absent and undefined show none. */
+  message?: string | undefined;
   tone?: ToastTone;
   /** Milliseconds until it hides on its own; defaults by tone. */
   duration?: number;
