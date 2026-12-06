@@ -31,6 +31,16 @@ function move(type: string, x = 200, y = 100): void {
   document.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, bubbles: true }))
 }
 
+/** A 1000x500 workspace image rendered at 400x200 from (100, 50). */
+function markedImage(): HTMLImageElement {
+  const image = document.createElement('img')
+  image.dataset['voiceImagePath'] = '/workspace/design.png'
+  image.dataset['voiceWorkspace'] = 'workspace-a'
+  Object.defineProperties(image, { naturalWidth: { value: 1000 }, naturalHeight: { value: 500 } })
+  image.getBoundingClientRect = () => ({ left: 100, top: 50, width: 400, height: 200 }) as DOMRect
+  return image
+}
+
 function viewer(): { iframe: HTMLIFrameElement; send: ReturnType<typeof vi.fn> } {
   const iframe = document.createElement('iframe')
   iframe.src = 'https://desktop.test/viewer'
@@ -105,11 +115,7 @@ describe('voice pointing', () => {
   })
 
   it('samples a marked workspace image, clicks and explicit leaving on the shared clock', async () => {
-    const image = document.createElement('img')
-    image.dataset['voiceImagePath'] = '/workspace/design.png'
-    image.dataset['voiceWorkspace'] = 'workspace-a'
-    Object.defineProperties(image, { naturalWidth: { value: 1000 }, naturalHeight: { value: 500 } })
-    image.getBoundingClientRect = () => ({ left: 100, top: 50, width: 400, height: 200 }) as DOMRect
+    const image = markedImage()
     hit = image
     recording = startPointing('workspace-a', recordingId, performance.now())
     move('pointermove')
@@ -234,11 +240,7 @@ describe('voice pointing', () => {
   })
 
   it('bounds click floods and reports an explicit failure instead of growing indefinitely', async () => {
-    const image = document.createElement('img')
-    image.dataset['voiceImagePath'] = '/workspace/design.png'
-    image.dataset['voiceWorkspace'] = 'workspace-a'
-    Object.defineProperties(image, { naturalWidth: { value: 1000 }, naturalHeight: { value: 500 } })
-    image.getBoundingClientRect = () => ({ left: 100, top: 50, width: 400, height: 200 }) as DOMRect
+    const image = markedImage()
     hit = image
     recording = startPointing('workspace-a', recordingId, performance.now())
     for (let index = 0; index <= VOICE_MAX_POINTERS; index++) move('pointerdown')

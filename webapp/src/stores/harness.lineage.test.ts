@@ -5,17 +5,9 @@ import { useHarnessStore } from '@/stores/harness'
 import type { HarnessSession } from '@opencuria/chat-core/harness'
 import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
 
-vi.mock('@/services/harness.api', async () => {
-  const actual =
-    await vi.importActual<typeof import('@/services/harness.api')>('@/services/harness.api')
-  return {
-    ...actual,
-    listHarnessParts: vi.fn().mockResolvedValue({ session: {}, messages: [] }),
-    listHarnessTodos: vi.fn().mockResolvedValue([]),
-    listHarnessSessions: vi.fn().mockResolvedValue([]),
-    markHarnessSessionRead: vi.fn().mockResolvedValue(undefined),
-  }
-})
+vi.mock('@/services/harness.api', async () =>
+  (await import('@/stores/harness.fixtures')).harnessApiModule(),
+)
 
 function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
   return buildHarnessSession({

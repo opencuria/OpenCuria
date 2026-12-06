@@ -17,18 +17,11 @@ import type {
 import { emptyTimeline } from '@/stores/harness.fixtures'
 import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
 
-vi.mock('@/services/harness.api', async () => {
-  const actual =
-    await vi.importActual<typeof import('@/services/harness.api')>('@/services/harness.api')
-  return {
-    ...actual,
-    listHarnessParts: vi.fn().mockResolvedValue({ session: {}, messages: [] }),
-    listHarnessTodos: vi.fn().mockResolvedValue([]),
-    listHarnessSessions: vi.fn().mockResolvedValue([]),
-    markHarnessSessionRead: vi.fn().mockResolvedValue(undefined),
+vi.mock('@/services/harness.api', async () =>
+  (await import('@/stores/harness.fixtures')).harnessApiModule({
     resolveHarnessQuestion: vi.fn().mockResolvedValue({ request_id: 'q-1', status: 'answered' }),
-  }
-})
+  }),
+)
 
 const listPartsMock = vi.mocked(listHarnessParts)
 const resolveQuestionMock = vi.mocked(resolveHarnessQuestion)

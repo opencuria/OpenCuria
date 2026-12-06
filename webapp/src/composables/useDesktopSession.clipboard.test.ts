@@ -14,20 +14,12 @@ import {
 
 const notificationMocks = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 
-vi.mock('@/stores/clipboard', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/stores/clipboard')>()),
-  copyToClipboard: vi.fn(),
-}))
-vi.mock('@/services/workspaces.api', () => ({
-  getDesktopStatus: vi.fn(),
-  startDesktop: vi.fn(),
-  stopDesktop: vi.fn(),
-  renewDesktop: vi.fn(),
-  takeDesktopControl: vi.fn(),
-  writeDesktopClipboard: vi.fn(),
-  readDesktopClipboard: vi.fn(),
-  copyDesktopSelectionDuringGesture: vi.fn(),
-}))
+vi.mock('@/stores/clipboard', async () =>
+  (await import('./desktopSessionModules.fixtures')).clipboardStoreModule(),
+)
+vi.mock('@/services/workspaces.api', async () =>
+  (await import('./desktopSessionModules.fixtures')).workspacesApiModule(),
+)
 vi.mock('@/stores/notifications', () => ({
   useNotificationStore: () => notificationMocks,
 }))

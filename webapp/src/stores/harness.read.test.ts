@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useHarnessStore } from '@/stores/harness'
 import { useHarnessConversationStore } from '@/stores/harnessConversations'
 import { markHarnessSessionRead, listHarnessSessions } from '@/services/harness.api'
-import type { HarnessSession } from '@opencuria/chat-core/harness'
+import type { HarnessConversation, HarnessSession } from '@opencuria/chat-core/harness'
 import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
@@ -20,6 +20,28 @@ vi.mock('@/services/harness.api', async () => {
 })
 
 const markReadMock = vi.mocked(markHarnessSessionRead)
+
+/** The feed row of an idle, unread session-1. */
+function unreadConversation(): HarnessConversation {
+  return {
+    harness_id: 'native',
+    manual_unread: false,
+    needs_attention: false,
+    attention_kind: '',
+    session_id: 'session-1',
+    workspace_id: 'ws-1',
+    workspace_name: 'Workspace One',
+    title: 'Chat',
+    status: 'idle',
+    mode: 'build',
+    agent_name: 'build',
+    model: 'acme/think',
+    reasoning_effort: 'high',
+    unread: true,
+    updated_at: '2026-03-29T10:00:00.000Z',
+    last_message_at: '2026-03-29T10:00:00.000Z',
+  }
+}
 
 function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
   return buildHarnessSession({
@@ -42,26 +64,7 @@ describe('harness store read tracking', () => {
     const store = useHarnessStore()
     const conversations = useHarnessConversationStore()
     store.sessions = [makeSession({ status: 'idle', unread: true })]
-    conversations.conversations = [
-      {
-        harness_id: 'native',
-        manual_unread: false,
-        needs_attention: false,
-        attention_kind: '',
-        session_id: 'session-1',
-        workspace_id: 'ws-1',
-        workspace_name: 'Workspace One',
-        title: 'Chat',
-        status: 'idle',
-        mode: 'build',
-        agent_name: 'build',
-        model: 'acme/think',
-        reasoning_effort: 'high',
-        unread: true,
-        updated_at: '2026-03-29T10:00:00.000Z',
-        last_message_at: '2026-03-29T10:00:00.000Z',
-      },
-    ]
+    conversations.conversations = [unreadConversation()]
 
     store.setViewingSession('session-1')
     await vi.waitFor(() => {
@@ -75,26 +78,7 @@ describe('harness store read tracking', () => {
     const store = useHarnessStore()
     const conversations = useHarnessConversationStore()
     store.sessions = [makeSession({ status: 'idle', unread: true })]
-    conversations.conversations = [
-      {
-        harness_id: 'native',
-        manual_unread: false,
-        needs_attention: false,
-        attention_kind: '',
-        session_id: 'session-1',
-        workspace_id: 'ws-1',
-        workspace_name: 'Workspace One',
-        title: 'Chat',
-        status: 'idle',
-        mode: 'build',
-        agent_name: 'build',
-        model: 'acme/think',
-        reasoning_effort: 'high',
-        unread: true,
-        updated_at: '2026-03-29T10:00:00.000Z',
-        last_message_at: '2026-03-29T10:00:00.000Z',
-      },
-    ]
+    conversations.conversations = [unreadConversation()]
     let resolve!: () => void
     markReadMock.mockImplementationOnce(
       () =>
@@ -167,26 +151,7 @@ describe('harness store read tracking', () => {
     const store = useHarnessStore()
     store.sessions = [makeSession({ status: 'idle', unread: true })]
     const conversations = useHarnessConversationStore()
-    conversations.conversations = [
-      {
-        harness_id: 'native',
-        manual_unread: false,
-        needs_attention: false,
-        attention_kind: '',
-        session_id: 'session-1',
-        workspace_id: 'ws-1',
-        workspace_name: 'Workspace One',
-        title: 'Chat',
-        status: 'idle',
-        mode: 'build',
-        agent_name: 'build',
-        model: 'acme/think',
-        reasoning_effort: 'high',
-        unread: true,
-        updated_at: '2026-03-29T10:00:00.000Z',
-        last_message_at: '2026-03-29T10:00:00.000Z',
-      },
-    ]
+    conversations.conversations = [unreadConversation()]
     markReadMock.mockRejectedValueOnce(new Error('offline'))
 
     await store.markSessionRead('session-1')
