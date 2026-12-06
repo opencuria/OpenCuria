@@ -21,7 +21,7 @@ export function base64ToBytes(input: string): Uint8Array {
   let buffer = 0;
   let bits = 0;
   for (let index = 0; index < input.length; index += 1) {
-    const value = LOOKUP[input.charCodeAt(index)]!;
+    const value = LOOKUP[input.charCodeAt(index)] ?? 255;
     if (value === 255) continue;
     buffer = (buffer << 6) | value;
     bits += 6;
@@ -33,31 +33,61 @@ export function base64ToBytes(input: string): Uint8Array {
   return bytes.subarray(0, length);
 }
 
+/** The base64 symbol of the six bits of `value` above `shift`. */
+function symbol(value: number, shift: number): string {
+  return ALPHABET.charAt((value >> shift) & 63);
+}
+
 /**
  * Encode bytes as standard padded base64.
  * @internal Exported for its tests.
  */
 export function bytesToBase64(bytes: Uint8Array): string {
   let output = "";
-  let index = 0;
-  for (; index + 2 < bytes.length; index += 3) {
+  for (let index = 0; index < bytes.length; index += 3) {
+    const rest = bytes.length - index;
     const value =
-      (bytes[index]! << 16) | (bytes[index + 1]! << 8) | bytes[index + 2]!;
+      ((bytes[index] ?? 0) << 16) |
+      ((bytes[index + 1] ?? 0) << 8) |
+      (bytes[index + 2] ?? 0);
     output +=
-      ALPHABET[(value >> 18) & 63]! +
-      ALPHABET[(value >> 12) & 63]! +
-      ALPHABET[(value >> 6) & 63]! +
-      ALPHABET[value & 63]!;
-  }
-  const rest = bytes.length - index;
-  if (rest === 1) {
-    const value = bytes[index]! << 16;
-    output += `${ALPHABET[(value >> 18) & 63]}${ALPHABET[(value >> 12) & 63]}==`;
-  } else if (rest === 2) {
-    const value = (bytes[index]! << 16) | (bytes[index + 1]! << 8);
-    output += `${ALPHABET[(value >> 18) & 63]}${ALPHABET[(value >> 12) & 63]}${ALPHABET[(value >> 6) & 63]}=`;
+      symbol(value, 18) +
+      symbol(value, 12) +
+      (rest > 1 ? symbol(value, 6) : "=") +
+      (rest > 2 ? symbol(value, 0) : "=");
   }
   return output;
+}
+
+/**
+ * The code point at `index` and the UTF-16 units it spans; lone surrogates
+ * become U+FFFD.
+ */
+function codePointAt(text: string, index: number): [number, number] {
+  const code = text.charCodeAt(index);
+  if (code < 0xd800 || code > 0xdfff) return [code, 1];
+  const next = text.charCodeAt(index + 1);
+  if (code <= 0xdbff && next >= 0xdc00 && next <= 0xdfff)
+    return [0x10000 + ((code - 0xd800) << 10) + (next - 0xdc00), 2];
+  return [0xfffd, 1];
+}
+
+function appendUtf8(bytes: number[], code: number): void {
+  if (code < 0x80) bytes.push(code);
+  else if (code < 0x800) bytes.push(0xc0 | (code >> 6), 0x80 | (code & 63));
+  else if (code < 0x10000)
+    bytes.push(
+      0xe0 | (code >> 12),
+      0x80 | ((code >> 6) & 63),
+      0x80 | (code & 63),
+    );
+  else
+    bytes.push(
+      0xf0 | (code >> 18),
+      0x80 | ((code >> 12) & 63),
+      0x80 | ((code >> 6) & 63),
+      0x80 | (code & 63),
+    );
 }
 
 /**
@@ -66,30 +96,10 @@ export function bytesToBase64(bytes: Uint8Array): string {
  */
 export function utf8Encode(text: string): Uint8Array {
   const bytes: number[] = [];
-  for (let index = 0; index < text.length; index += 1) {
-    let code = text.charCodeAt(index);
-    if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
-      const next = text.charCodeAt(index + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        code = 0x10000 + ((code - 0xd800) << 10) + (next - 0xdc00);
-        index += 1;
-      } else code = 0xfffd;
-    } else if (code >= 0xd800 && code <= 0xdfff) code = 0xfffd;
-    if (code < 0x80) bytes.push(code);
-    else if (code < 0x800) bytes.push(0xc0 | (code >> 6), 0x80 | (code & 63));
-    else if (code < 0x10000)
-      bytes.push(
-        0xe0 | (code >> 12),
-        0x80 | ((code >> 6) & 63),
-        0x80 | (code & 63),
-      );
-    else
-      bytes.push(
-        0xf0 | (code >> 18),
-        0x80 | ((code >> 12) & 63),
-        0x80 | ((code >> 6) & 63),
-        0x80 | (code & 63),
-      );
+  for (let index = 0; index < text.length; ) {
+    const [code, units] = codePointAt(text, index);
+    appendUtf8(bytes, code);
+    index += units;
   }
   return Uint8Array.from(bytes);
 }
@@ -106,6 +116,48 @@ function sequenceLength(lead: number): number {
   if (lead >= 0xe0 && lead <= 0xef) return 3;
   if (lead >= 0xf0 && lead <= 0xf4) return 4;
   return 0;
+}
+
+const isContinuation = (byte: number) => (byte & 0xc0) === 0x80;
+
+/** The code point of the sequence at `index`, or null if it is malformed. */
+function sequenceAt(
+  bytes: Uint8Array,
+  index: number,
+  length: number,
+): number | null {
+  let code = (bytes[index] ?? 0) & (0xff >> (length + 1));
+  for (let next = 1; next < length; next += 1) {
+    const byte = bytes[index + next];
+    if (byte === undefined || !isContinuation(byte)) return null;
+    code = (code << 6) | (byte & 63);
+  }
+  return code;
+}
+
+interface Decoded {
+  text: string;
+  /** Bytes the text came from. */
+  used: number;
+}
+
+const REPLACEMENT: Decoded = { text: "\uFFFD", used: 1 };
+
+/** The character at `index`, or null to wait for the rest of its bytes. */
+function decodeAt(bytes: Uint8Array, index: number): Decoded | null {
+  const lead = bytes[index] ?? 0;
+  const length = sequenceLength(lead);
+  if (length === 1) return { text: String.fromCharCode(lead), used: 1 };
+  if (length === 0) return REPLACEMENT;
+  // Keep a sequence split across chunks only if it is valid so far.
+  if (
+    index + length > bytes.length &&
+    bytes.subarray(index + 1).every(isContinuation)
+  )
+    return null;
+  const code = sequenceAt(bytes, index, length);
+  if (code === null) return REPLACEMENT;
+  return { text: String.fromCodePoint(code), used: length };
 }
 
 /** Streaming UTF-8 decoder: `decode(chunk)` returns the complete characters. */
@@ -126,45 +178,13 @@ export function createUtf8StreamDecoder(): {
       let output = "";
       let index = 0;
       while (index < bytes.length) {
-        const lead = bytes[index]!;
-        const length = sequenceLength(lead);
-        if (length === 1) {
-          output += String.fromCharCode(lead);
-          index += 1;
-          continue;
+        const decoded = decodeAt(bytes, index);
+        if (!decoded) {
+          pending = Array.from(bytes.subarray(index));
+          break;
         }
-        if (length === 0) {
-          output += "�";
-          index += 1;
-          continue;
-        }
-        if (index + length > bytes.length) {
-          // Keep a sequence split across chunks only if it is valid so far.
-          let valid = true;
-          for (let next = index + 1; next < bytes.length; next += 1)
-            if ((bytes[next]! & 0xc0) !== 0x80) valid = false;
-          if (valid) {
-            pending = Array.from(bytes.subarray(index));
-            break;
-          }
-        }
-        let code = lead & (0xff >> (length + 1));
-        let ok = true;
-        for (let next = 1; next < length; next += 1) {
-          const byte = bytes[index + next];
-          if (byte === undefined || (byte & 0xc0) !== 0x80) {
-            ok = false;
-            break;
-          }
-          code = (code << 6) | (byte & 63);
-        }
-        if (!ok) {
-          output += "�";
-          index += 1;
-          continue;
-        }
-        output += String.fromCodePoint(code);
-        index += length;
+        output += decoded.text;
+        index += decoded.used;
       }
       return output;
     },
