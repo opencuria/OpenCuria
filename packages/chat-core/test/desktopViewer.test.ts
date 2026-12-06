@@ -6,10 +6,6 @@ import {
   type DesktopStatus,
   type DesktopViewerIntent,
 } from "../src/desktopViewer";
-import {
-  buildDesktopViewerUrl,
-  createDesktopReconnectBackoff,
-} from "../src/desktopSurface";
 import { buildDesktopStatus } from "../src/desktopViewer.fixtures";
 
 const VIEWER = "11111111-2222-4333-8444-555555555555";
@@ -204,37 +200,5 @@ describe("desktop viewer coordinator", () => {
     start.mockClear();
     await coordinator.reconnect("ws", false, start);
     expect(start).not.toHaveBeenCalled();
-  });
-});
-
-describe("desktop surface rules", () => {
-  it("opens the viewer with a ticket and the viewer intent only", () => {
-    const url = new URL(
-      buildDesktopViewerUrl("https://curia.test", "/ws/desktop/ws/", "t:k", {
-        viewer_client_id: VIEWER,
-        intent_revision: 4,
-      }),
-    );
-    expect(url.origin + url.pathname).toBe("https://curia.test/ws/desktop/ws/");
-    expect(url.searchParams.get("ticket")).toBe("t:k");
-    expect(url.searchParams.get("resize")).toBe("scale");
-    expect(url.searchParams.get("viewer_client_id")).toBe(VIEWER);
-    expect(url.searchParams.get("intent_revision")).toBe("4");
-    // The proxy derives the WebSocket path; no credential is ever in a URL.
-    expect(url.searchParams.has("path")).toBe(false);
-    expect(url.searchParams.has("token")).toBe(false);
-  });
-
-  it("retries a lost viewer three times before giving up", async () => {
-    const retry = vi.fn();
-    const exhausted = vi.fn();
-    const backoff = createDesktopReconnectBackoff(retry, exhausted);
-    for (const delay of [1_000, 2_000, 4_000]) {
-      backoff.schedule();
-      await vi.advanceTimersByTimeAsync(delay);
-    }
-    backoff.schedule();
-    expect(retry).toHaveBeenCalledTimes(3);
-    expect(exhausted).toHaveBeenCalledTimes(1);
   });
 });

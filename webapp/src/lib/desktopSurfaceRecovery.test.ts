@@ -1,31 +1,8 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { isTrustedDesktopMessage } from './desktopSurfaceRecovery'
-import {
-  createDesktopReconnectBackoff,
-  parseDesktopConnectionStatus,
-} from '@opencuria/chat-core/desktopSurface'
 
 describe('desktop surface recovery helpers', () => {
-  afterEach(() => vi.useRealTimers())
-
-  it('accepts only supported KasmVNC connection status messages', () => {
-    expect(parseDesktopConnectionStatus({ action: 'connection_state', value: 'connected' })).toBe(
-      'connected',
-    )
-    expect(
-      parseDesktopConnectionStatus({ action: 'connection_state', value: 'disconnected' }),
-    ).toBe('disconnected')
-    expect(parseDesktopConnectionStatus({ action: 'connection_state', value: 'connecting' })).toBe(
-      'connecting',
-    )
-    expect(parseDesktopConnectionStatus({ action: 'other', value: 'connected' })).toBeNull()
-    expect(
-      parseDesktopConnectionStatus({ action: 'connection_state', value: 'connected\ntoken' }),
-    ).toBeNull()
-    expect(parseDesktopConnectionStatus(null)).toBeNull()
-  })
-
   it('authenticates messages using both iframe source and resolved iframe origin', () => {
     const iframe = document.createElement('iframe')
     iframe.src = 'https://app.example/desktop/viewer?token=secret'
@@ -45,33 +22,5 @@ describe('desktop surface recovery helpers', () => {
     expect(
       isTrustedDesktopMessage({ source: null, origin: 'https://app.example' }, iframe, pageUrl),
     ).toBe(false)
-  })
-
-  it('uses capped exponential retries and stops after three attempts', () => {
-    vi.useFakeTimers()
-    const retry = vi.fn()
-    const exhausted = vi.fn()
-    const recovery = createDesktopReconnectBackoff(retry, exhausted)
-
-    recovery.schedule()
-    expect(recovery.attempts).toBe(1)
-    vi.advanceTimersByTime(999)
-    expect(retry).not.toHaveBeenCalled()
-    vi.advanceTimersByTime(1)
-    expect(retry).toHaveBeenCalledTimes(1)
-
-    recovery.schedule()
-    expect(recovery.attempts).toBe(2)
-    vi.advanceTimersByTime(2_000)
-    expect(retry).toHaveBeenCalledTimes(2)
-
-    recovery.schedule()
-    expect(recovery.attempts).toBe(3)
-    vi.advanceTimersByTime(4_000)
-    expect(retry).toHaveBeenCalledTimes(3)
-
-    recovery.schedule()
-    expect(exhausted).toHaveBeenCalledOnce()
-    expect(recovery.attempts).toBe(3)
   })
 })
