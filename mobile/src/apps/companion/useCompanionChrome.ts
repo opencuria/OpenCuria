@@ -107,22 +107,37 @@ export function useMenuTriggers(): {
   return { value, set };
 }
 
+/** Gives the native layer the touches the companion takes. */
+function applyTouchMode(
+  sheetShown: boolean,
+  mode: "use" | "point" | null,
+  region: CompanionRegion | null,
+): void {
+  if (sheetShown) setCompanionTouchMode("all");
+  else if (mode === "point" && region) setCompanionTouchMode("all", [region]);
+  else if (mode === "use" && region) setCompanionTouchMode("regions", [region]);
+  else setCompanionTouchMode("none");
+}
+
+/** A region from its edges, when all of them are known. */
+function regionOf(edges: (number | undefined)[]): CompanionRegion | null {
+  const [x, y, width, height] = edges;
+  if (x === undefined || y === undefined) return null;
+  if (width === undefined || height === undefined) return null;
+  return [x, y, width, height];
+}
+
 /** Which touches the native layer gives the companion. */
 export function useCompanionLayer(
   sheetShown: boolean,
   recording: { mode: "use" | "point"; region: CompanionRegion } | null,
 ): void {
   const mode = recording?.mode ?? null;
-  const region = recording?.region ?? null;
-  const regionKey = region?.join(",") ?? "";
+  // The region's numbers, so a new array with the same edges changes nothing.
+  const [x, y, width, height] = recording?.region ?? [];
   useEffect(() => {
-    if (sheetShown) setCompanionTouchMode("all");
-    else if (mode === "point" && region) setCompanionTouchMode("all", [region]);
-    else if (mode === "use" && region)
-      setCompanionTouchMode("regions", [region]);
-    else setCompanionTouchMode("none");
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `regionKey` identifies `region`
-  }, [sheetShown, mode, regionKey]);
+    applyTouchMode(sheetShown, mode, regionOf([x, y, width, height]));
+  }, [sheetShown, mode, x, y, width, height]);
 }
 
 /** Android Back while the companion takes touches: `handler` returns true. */
