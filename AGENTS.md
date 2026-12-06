@@ -71,7 +71,10 @@ to the repository.
 ## Verify
 
 Add or update tests with every behavior change (happy path, auth/permission, one
-failure path). Run the checks relevant to your change:
+failure path). Tests mirror the source layout (`scripts/repo_rules`): TypeScript
+tests lie next to their module as `<Name>[.<aspect>].test.ts(x)` (packages:
+`test/` mirrors `src/`), tests of a whole workspace go to `<workspace>/test/project/`.
+Run the checks relevant to your change:
 
 ```bash
 cd backend && .venv/bin/pytest -q
