@@ -11,15 +11,25 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
+def run_program(
+    argv: list[str], root: Path = REPO_ROOT
+) -> subprocess.CompletedProcess[bytes]:
+    """Run a program the rules need (git, jscpd) in *root*; the caller checks the result."""
+    return subprocess.run(  # noqa: S603 -- fixed argv of a known program, no shell
+        argv, cwd=root, capture_output=True, check=False
+    )
+
+
 def tracked_files(root: Path = REPO_ROOT) -> list[str]:
     """Return the repository-relative POSIX paths git tracks that exist on disk."""
     git = shutil.which("git")
     if git is None:
         message = "git is required to list the tracked files"
         raise RuntimeError(message)
-    result = subprocess.run(  # noqa: S603 -- fixed argv, no shell
-        [git, "ls-files", "-z"], cwd=root, capture_output=True, check=True
-    )
+    result = run_program([git, "ls-files", "-z"], root)
+    if result.returncode != 0:
+        message = f"git ls-files failed: {result.stderr.decode('utf-8', 'replace')}"
+        raise RuntimeError(message)
     paths = [path for path in result.stdout.decode("utf-8").split("\0") if path]
     return sorted(path for path in paths if (root / path).is_file())
 

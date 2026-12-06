@@ -1,9 +1,10 @@
 """Copy/paste detection: the jscpd configuration cannot be weakened quietly.
 
-``npm run lint:dupes`` runs jscpd twice from the repository root and fails on
-the first clone: ``.jscpd.json`` checks production code with clones from 50
-tokens, ``.jscpd.tests.json`` checks the test files with clones from 100 tokens.
-This rule keeps both files to the architecture spec:
+``npm run lint:dupes`` runs ``repo_rules.clones``, which runs jscpd twice from
+the repository root and fails on any clone that is not an import list on both
+sides: ``.jscpd.json`` checks production code with clones from 50 tokens,
+``.jscpd.tests.json`` checks the test files with clones from 100 tokens.
+This rule keeps both files and the npm script to the architecture spec:
 
 * the formats are python, typescript, tsx, vue, kotlin and swift;
 * both runs skip exactly the out-of-scope list of ``scope.py`` (generated and
@@ -97,13 +98,15 @@ def config_problems(
     return problems
 
 
+#: The npm script; repo_rules.clones runs both configurations.
+NPM_COMMAND = "cd scripts && python3 -m repo_rules.clones"
+
+
 def script_problems(scripts: Mapping[str, object]) -> list[str]:
-    """Return a problem unless the npm script runs both configurations."""
-    script = scripts.get(NPM_SCRIPT)
-    configs = (PRODUCTION_CONFIG, TESTS_CONFIG)
-    if isinstance(script, str) and all(f"--config {c} " in script for c in configs):
+    """Return a problem unless the npm script runs the clone gate."""
+    if scripts.get(NPM_SCRIPT) == NPM_COMMAND:
         return []
-    return [f"package.json: {NPM_SCRIPT} must run jscpd --config with {configs}"]
+    return [f"package.json: {NPM_SCRIPT} must be {NPM_COMMAND!r}"]
 
 
 def is_scanned(path: str) -> bool:

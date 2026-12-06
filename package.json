@@ -22,7 +22,7 @@
     "lint": "npm run lint --workspaces && npm run format:check",
     "lint:deps": "depcruise --config .dependency-cruiser.cjs webapp mobile packages eslint.shared.ts",
     "lint:dead": "knip && knip --production --include exports,nsExports,types,nsTypes,duplicates,files",
-    "lint:dupes": "jscpd --config .jscpd.json . && jscpd --config .jscpd.tests.json .",
+    "lint:dupes": "cd scripts && python3 -m repo_rules.clones",
     "lint:fix": "npm run lint:fix --workspaces && npm run format",
     "generate:openapi": "node scripts/contracts/openapi_types.mjs",
     "check:openapi": "node scripts/contracts/openapi_types.mjs --check",

@@ -1,6 +1,7 @@
 import pytest
 
 from repo_rules.duplicates import (
+    NPM_COMMAND,
     TEST_FILES,
     config_problems,
     expected_production,
@@ -106,11 +107,10 @@ def test_presentation_options_are_free():
     assert config_problems(".jscpd.json", config, expected) == []
 
 
-def test_the_npm_script_runs_both_configurations():
-    script = "jscpd --config .jscpd.json . && jscpd --config .jscpd.tests.json ."
-
-    assert script_problems({"lint:dupes": script}) == []
+def test_the_npm_script_runs_the_clone_gate():
+    assert script_problems({"lint:dupes": NPM_COMMAND}) == []
     assert script_problems({"lint:dupes": "jscpd --config .jscpd.json ."}) != []
+    assert script_problems({"lint:dupes": f"{NPM_COMMAND} || true"}) != []
     assert script_problems({}) != []
 
 
