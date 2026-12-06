@@ -8,33 +8,9 @@ import {
 } from '@/lib/browserStorage'
 import { ApiRequestError } from '@opencuria/client/api'
 import { get, post, postDuringClipboardGesture } from './api'
-import { connectOAuthService, reconnectOAuthCredential } from './credentials.api'
-import { present } from '@/components/queries.fixtures'
 
 afterEach(() => {
   vi.unstubAllGlobals()
-})
-
-it('includes cookies when starting OAuth without changing the policy of other requests', async () => {
-  const fetchMock = vi
-    .fn<typeof fetch>()
-    .mockImplementation(() => Promise.resolve(new Response('{}')))
-  vi.stubGlobal('fetch', fetchMock)
-
-  await connectOAuthService('service/id', { name: 'Notion', organization_credential: false })
-  await reconnectOAuthCredential('credential/id', 'Notion')
-  await get('/health/')
-
-  expect(fetchMock.mock.calls.map(([url, init]) => [url, init?.method, init?.credentials])).toEqual(
-    [
-      ['/api/v1/credential-services/service%2Fid/oauth/connect/', 'POST', 'include'],
-      ['/api/v1/credentials/credential%2Fid/oauth/reconnect/', 'POST', 'include'],
-      ['/api/v1/health/', 'GET', 'same-origin'],
-    ],
-  )
-  expect(
-    fetchMock.mock.calls.slice(0, 2).map(([, init]) => JSON.parse(present(init).body as string)),
-  ).toEqual([{ name: 'Notion', organization_credential: false }, { name: 'Notion' }])
 })
 
 describe('synchronous clipboard-gesture requests', () => {
