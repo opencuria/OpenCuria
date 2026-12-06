@@ -18,6 +18,7 @@
     "backend/apps/mobile_apps/runtime.json",
     "backend/apps/runners/realtime/*_client.json",
     "contracts/openapi.json",
+    "contracts/push/proxy.schema.json",
     "backend/common/generated/**",
     "runner/src/generated/**",
     "packages/chat-core/src/generated/**",

@@ -18,16 +18,22 @@ from apps.notifications.proxy import (
 )
 from apps.notifications.vapid import TOKEN_LIFETIME
 
-from .conftest import PROXY_URL
+from .conftest import PROXY_URL, PUSH_REQUEST
 
 pytestmark = pytest.mark.usefixtures("push_settings")
-MESSAGE = ProxyMessage(handle="h", type="alert", payload="p")
+#: Shaped like the base64url of one aes128gcm record (contract: PushIn.payload).
+PAYLOAD = "A" * 200
+MESSAGE = ProxyMessage(handle="h", type="alert", payload=PAYLOAD)
 
 
 def send(handler, message=MESSAGE, count=2):
+    def checked(request: httpx.Request):
+        PUSH_REQUEST.validate(json.loads(request.content))
+        return handler(request)
+
     async def run():
         client = PushProxyClient(
-            httpx.AsyncClient(transport=httpx.MockTransport(handler))
+            httpx.AsyncClient(transport=httpx.MockTransport(checked))
         )
         results = [await client.send(message) for _ in range(count)]
         await client.close()
@@ -43,14 +49,14 @@ def test_client_signs_with_vapid_and_reuses_the_token():
         observed.append(request)
         return httpx.Response(200, json={"status": "sent"})
 
-    message = ProxyMessage(handle="h", type="alert", payload="p", collapse_id="c")
+    message = ProxyMessage(handle="h", type="alert", payload=PAYLOAD, collapse_id="c")
     assert [r.status for r in send(handle, message)] == ["sent", "sent"]
     request = observed[0]
     assert str(request.url) == f"{PROXY_URL}/v1/push"
     assert json.loads(request.content) == {
         "handle": "h",
         "type": "alert",
-        "payload": "p",
+        "payload": PAYLOAD,
         "ttl": 900,
         "collapse_id": "c",
     }
@@ -75,7 +81,7 @@ def test_unset_fields_stay_off_the_wire():
         observed.append(json.loads(request.content))
         return httpx.Response(200, json={"status": "sent"})
 
-    update = {"handle": "h", "type": "activity_update", "payload": "p", "ttl": 0}
+    update = {"handle": "h", "type": "activity_update", "payload": PAYLOAD, "ttl": 0}
     for urgent in (False, True):
         send(handle, ProxyMessage(**update, timestamp=1, urgent=urgent), count=1)
     routine, urgent = observed

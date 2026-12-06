@@ -20,6 +20,8 @@ and relays ciphertext only.
   `POST /v1/push` with VAPID (RFC 8292, ES256, `aud` = the proxy's origin), and
   the proxy accepts only handles bound to the signing key. A server never sees
   tokens and cannot use another server's handles.
+- The server side of the protocol is `contracts/push/proxy.schema.json`, generated
+  from `push_proxy/` by `python -m push_proxy.contract` (tests fail on drift).
 - `secrets/handle_keys` turns handles back into tokens, and the provider keys
   reach every device of the app: keep `secrets/` private and backed up.
 

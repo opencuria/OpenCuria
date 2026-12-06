@@ -181,19 +181,28 @@ def test_membership_revocation_and_expired_jobs_never_reach_the_proxy(setup, dev
     assert PushDelivery.objects.get(kind="alert").status == "expired"
 
 
-def test_a_password_change_revokes_registrations_until_the_next_sign_in(
-    setup, device, device_keys
+@pytest.mark.parametrize("revocation", ["password_change", "secret_key_rotation"])
+def test_revoked_registrations_get_nothing_until_the_app_registers_again(
+    setup, device, device_keys, settings, revocation
 ):
     org, user, _, session, _ = setup
+    service = NotificationService()
+    server_key = service.capabilities(user, org.id)["server_key"]
     queue_completion(setup)
-    # The remedy for a lost phone: it must not decrypt anything any more.
-    user.set_password("changed after the phone was lost")
-    user.save()
+    if revocation == "password_change":
+        # The remedy for a lost phone: it must not decrypt anything any more.
+        user.set_password("changed after the phone was lost")
+        user.save()
+    else:
+        # A new push identity: the proxy refuses handles of the old server key.
+        settings.SECRET_KEY = "rotated-secret-key"
     delivery = NotificationDelivery(fake_proxy())
     asyncio.run(delivery.process_one())
     assert not delivery.proxy.send.called
     assert not MobileDevice.objects.filter(id=device.id).exists()
     assert not PushDelivery.objects.exists()
+    rotated = service.capabilities(user, org.id)["server_key"] != server_key
+    assert rotated == (revocation == "secret_key_rotation")
     # Signed in again, the app registers again and receives the next run.
     NotificationService().register(user, org.id, device.id, registration(device_keys))
     message = HarnessMessage.objects.create(

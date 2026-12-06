@@ -1,0 +1,344 @@
+{
+  "$defs": {
+    "ErrorOut": {
+      "description": "Every error answer: a stable code, never request data.\n\nEmpty fields are left out of the body.",
+      "properties": {
+        "detail": {
+          "default": "",
+          "title": "Detail",
+          "type": "string"
+        },
+        "error": {
+          "enum": [
+            "invalid_request",
+            "unauthorized",
+            "request_timeout",
+            "invalid_handle",
+            "unregistered",
+            "payload_too_large",
+            "unsupported_app",
+            "wrong_handle_kind",
+            "rate_limited",
+            "internal_error",
+            "provider_rejected",
+            "provider_unavailable"
+          ],
+          "title": "Error",
+          "type": "string"
+        },
+        "provider_code": {
+          "default": "",
+          "title": "Provider Code",
+          "type": "string"
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "title": "ErrorOut",
+      "type": "object"
+    },
+    "PushIn": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "alert"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "dismissal_date": {
+                "type": "null"
+              },
+              "stale_date": {
+                "type": "null"
+              },
+              "timestamp": {
+                "type": "null"
+              },
+              "urgent": {
+                "const": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "activity_update",
+                  "activity_end"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "collapse_id": {
+                "type": "null"
+              },
+              "timestamp": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "timestamp"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "activity_update"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "dismissal_date": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ],
+      "description": "One encrypted message for one handle.",
+      "properties": {
+        "collapse_id": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Collapse Id"
+        },
+        "dismissal_date": {
+          "anyOf": [
+            {
+              "maximum": 4102444800,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dismissal Date"
+        },
+        "handle": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "title": "Handle",
+          "type": "string"
+        },
+        "payload": {
+          "maxLength": 4096,
+          "minLength": 138,
+          "pattern": "^[A-Za-z0-9_-]+$",
+          "title": "Payload",
+          "type": "string"
+        },
+        "stale_date": {
+          "anyOf": [
+            {
+              "maximum": 4102444800,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stale Date"
+        },
+        "timestamp": {
+          "anyOf": [
+            {
+              "maximum": 4102444800,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Timestamp"
+        },
+        "ttl": {
+          "default": 900,
+          "maximum": 86400,
+          "minimum": 0,
+          "title": "Ttl",
+          "type": "integer"
+        },
+        "type": {
+          "enum": [
+            "alert",
+            "activity_update",
+            "activity_end"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "urgent": {
+          "default": false,
+          "title": "Urgent",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "handle",
+        "type",
+        "payload"
+      ],
+      "title": "PushIn",
+      "type": "object"
+    },
+    "PushOut": {
+      "description": "The answer to a delivered message.",
+      "properties": {
+        "status": {
+          "const": "sent",
+          "default": "sent",
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "title": "PushOut",
+      "type": "object"
+    }
+  },
+  "$id": "https://opencuria.dev/contracts/push/proxy.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Push proxy protocol v1 between a backend and the push proxy. x-endpoints names each request body and answer; x-error-status gives the one HTTP status of every error code; x-retry-after lists the codes that always carry a Retry-After header (seconds).",
+  "title": "PushProxyProtocol",
+  "x-constants": {
+    "DELIVERY_TIMEOUT": 15,
+    "HANDLE_MAX_LENGTH": 6014,
+    "PAYLOAD_BUDGET": {
+      "activity_end": 3937,
+      "activity_update": 3962,
+      "alert": 3982
+    },
+    "PUSH_BODY_LIMIT": 16384,
+    "VAPID_MAX_HEADER_LENGTH": 2048,
+    "VAPID_MAX_TOKEN_LIFETIME": 86400
+  },
+  "x-endpoints": {
+    "POST /v1/push": {
+      "authorization": "vapid t=<ES256 JWT, aud = proxy origin>, k=<server key>",
+      "errors": {
+        "$ref": "#/$defs/ErrorOut"
+      },
+      "request": {
+        "$ref": "#/$defs/PushIn"
+      },
+      "responses": {
+        "200": {
+          "$ref": "#/$defs/PushOut"
+        }
+      }
+    }
+  },
+  "x-error-status": {
+    "internal_error": 500,
+    "invalid_handle": 410,
+    "invalid_request": 400,
+    "payload_too_large": 413,
+    "provider_rejected": 502,
+    "provider_unavailable": 503,
+    "rate_limited": 429,
+    "request_timeout": 408,
+    "unauthorized": 401,
+    "unregistered": 410,
+    "unsupported_app": 422,
+    "wrong_handle_kind": 422
+  },
+  "x-generated": "Generated from push-proxy/push_proxy by `cd push-proxy && python -m push_proxy.contract`; do not edit.",
+  "x-origins": [
+    {
+      "origin": "https://push.opencuria.dev",
+      "url": "https://push.opencuria.dev"
+    },
+    {
+      "origin": "https://push.opencuria.dev",
+      "url": "https://push.opencuria.dev/"
+    },
+    {
+      "origin": "https://push.opencuria.dev",
+      "url": "HTTPS://Push.OpenCuria.dev"
+    },
+    {
+      "origin": "https://push.example.com",
+      "url": "https://push.example.com:443"
+    },
+    {
+      "origin": "https://push.example.com:8443",
+      "url": "https://push.example.com:8443/"
+    },
+    {
+      "origin": "http://127.0.0.1:8090",
+      "url": "http://127.0.0.1:8090"
+    },
+    {
+      "origin": "http://localhost",
+      "url": "http://localhost"
+    },
+    {
+      "origin": "http://[::1]",
+      "url": "http://[::1]:80"
+    },
+    {
+      "origin": null,
+      "url": "http://push.example.com"
+    },
+    {
+      "origin": null,
+      "url": "push.example.com"
+    },
+    {
+      "origin": null,
+      "url": "https://push.example.com/v1"
+    },
+    {
+      "origin": null,
+      "url": "https://user@push.example.com"
+    },
+    {
+      "origin": null,
+      "url": "https://push.example.com:99999"
+    },
+    {
+      "origin": null,
+      "url": "https://push.example.com?x"
+    },
+    {
+      "origin": null,
+      "url": "ftp://push.example.com"
+    }
+  ],
+  "x-retry-after": [
+    "provider_unavailable",
+    "rate_limited"
+  ]
+}

@@ -69,6 +69,18 @@ class ProxyMessage:
     urgent: bool = False
 
 
+def request_body(message: ProxyMessage) -> dict[str, str | int | bool]:
+    """Return the JSON body of ``POST /v1/push`` (``PushIn`` of contracts/push).
+
+    Unset fields stay off the wire, so that only what is used must match.
+    """
+    return {
+        key: value
+        for key, value in asdict(message).items()
+        if value is not None and value is not False
+    }
+
+
 def _error_code(status: int, details: dict[str, Any]) -> str:
     error = str(details.get("error", ""))
     provider = str(details.get("provider_code", ""))
@@ -138,21 +150,15 @@ class PushProxyClient:
         """Deliver once; the outbox decides about retries."""
         if not self.settings.enabled:
             return DeliveryResult("failed", "proxy_disabled")
-        # Unset fields stay off the wire, so that only what is used must match.
-        body = {
-            key: value
-            for key, value in asdict(message).items()
-            if value is not None and value is not False
-        }
         try:
             async with asyncio.timeout(REQUEST_SECONDS):
-                return await self._post(body)
+                return await self._post(request_body(message))
         except TimeoutError:
             return DeliveryResult("retry", "proxy_timeout")
         except httpx.RequestError:
             return DeliveryResult("retry", "proxy_unreachable")
 
-    async def _post(self, body: dict[str, Any]) -> DeliveryResult:
+    async def _post(self, body: dict[str, str | int | bool]) -> DeliveryResult:
         async with self.client.stream(
             "POST",
             f"{self.settings.proxy_url}/v1/push",

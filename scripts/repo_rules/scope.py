@@ -70,6 +70,11 @@ OUT_OF_SCOPE: tuple[ScopeEntry, ...] = (
         "REST contract exported by `python manage.py export_openapi` (backend).",
     ),
     ScopeEntry(
+        "contracts/push/proxy.schema.json",
+        "generated",
+        "Push proxy contract written by `python -m push_proxy.contract` (push-proxy).",
+    ),
+    ScopeEntry(
         "backend/common/generated/**",
         "generated",
         "Realtime contract modules written by scripts/contracts/realtime.py.",

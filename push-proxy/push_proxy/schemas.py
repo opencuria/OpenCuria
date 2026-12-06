@@ -2,21 +2,67 @@
 
 from __future__ import annotations
 
+import math
 import re
+from collections.abc import Mapping
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic.config import JsonDict, JsonValue
 
 from .encoding import b64url_decode, decode_server_key
 
 _HEX = re.compile(r"^[0-9a-fA-F]+$")
-_PRINTABLE = re.compile(r"^[\x21-\x7e]+$")
-_APP_ID = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$"
+# Printable ASCII that JSON keeps as one character (no quote, no backslash):
+# a handle seals the JSON of its destination, so escapes would let the
+# longest FCM token outgrow the handle limit of PushIn.
+_FCM_TOKEN = re.compile(r"^[\x21\x23-\x5b\x5d-\x7e]+$")
+APP_ID_MAX_LENGTH = 255
+_APP_ID = rf"^[A-Za-z0-9][A-Za-z0-9._-]{{0,{APP_ID_MAX_LENGTH - 1}}}$"
+TOKEN_MAX_LENGTH = 4096
+APNS_TOKEN_MAX_LENGTH = 512
+HANDLE_LIMIT = 8192
+PAYLOAD_LIMIT = 4096
 # Live Activity dates are Unix seconds; 2100-01-01 bounds them.
-_MAX_EPOCH = 4_102_444_800
+MAX_EPOCH = 4_102_444_800
 # aes128gcm (RFC 8188) header: salt(16) + rs(4) + idlen(1) + sender key(65).
 _HEADER = 86
 _MIN_CIPHERTEXT = _HEADER + 17
+
+MessageType = Literal["alert", "activity_update", "activity_end"]
+ErrorCode = Literal[
+    "invalid_request",
+    "unauthorized",
+    "request_timeout",
+    "invalid_handle",
+    "unregistered",
+    "payload_too_large",
+    "unsupported_app",
+    "wrong_handle_kind",
+    "rate_limited",
+    "internal_error",
+    "provider_rejected",
+    "provider_unavailable",
+]
+#: The one HTTP status of every error code.
+ERROR_STATUS: Mapping[ErrorCode, int] = {
+    "invalid_request": 400,
+    "unauthorized": 401,
+    "request_timeout": 408,
+    "invalid_handle": 410,
+    "unregistered": 410,
+    "payload_too_large": 413,
+    "unsupported_app": 422,
+    "wrong_handle_kind": 422,
+    "rate_limited": 429,
+    "internal_error": 500,
+    "provider_rejected": 502,
+    "provider_unavailable": 503,
+}
+#: Error codes that always carry a Retry-After header (delay in seconds).
+RETRY_AFTER_CODES: frozenset[ErrorCode] = frozenset(
+    {"rate_limited", "provider_unavailable"}
+)
 
 
 class RegistrationIn(BaseModel):
@@ -28,7 +74,7 @@ class RegistrationIn(BaseModel):
     app_id: str = Field(pattern=_APP_ID)
     environment: Literal["production", "sandbox"] = "production"
     kind: Literal["alert", "activity"] = "alert"
-    token: str = Field(min_length=1, max_length=4096)
+    token: str = Field(min_length=1, max_length=TOKEN_MAX_LENGTH)
     server_key: str = Field(max_length=128)
 
     @field_validator("server_key")
@@ -44,9 +90,11 @@ class RegistrationIn(BaseModel):
         if self.platform == "android":
             if self.kind != "alert" or self.environment != "production":
                 raise ValueError("Android supports production notifications only")
-            if not _PRINTABLE.match(self.token):
+            if not _FCM_TOKEN.match(self.token):
                 raise ValueError("Invalid FCM token")
-        elif not (32 <= len(self.token) <= 512 and _HEX.match(self.token)):
+        elif not (
+            32 <= len(self.token) <= APNS_TOKEN_MAX_LENGTH and _HEX.match(self.token)
+        ):
             raise ValueError("Invalid APNs token")
         return self
 
@@ -57,21 +105,65 @@ class RegistrationOut(BaseModel):
     handle: str
 
 
+_NULL: JsonDict = {"type": "null"}
+
+
+def _when(
+    types: list[JsonValue], *, required: tuple[str, ...] = (), **properties: JsonValue
+) -> JsonDict:
+    """JSON Schema: messages of *types* need *required* and match *properties*."""
+    rule: JsonDict = {"properties": properties}
+    if required:
+        rule["required"] = list(required)
+    return {"if": {"properties": {"type": {"enum": types}}}, "then": rule}
+
+
+#: ``validate_activity`` in JSON Schema form, so the contract document carries
+#: it (tests/test_contract.py checks both agree on examples).
+_ACTIVITY_RULES: JsonDict = {
+    "allOf": [
+        _when(
+            ["alert"],
+            timestamp=_NULL,
+            stale_date=_NULL,
+            dismissal_date=_NULL,
+            urgent={"const": False},
+        ),
+        _when(
+            ["activity_update", "activity_end"],
+            required=("timestamp",),
+            collapse_id=_NULL,
+            timestamp={"type": "integer"},
+        ),
+        _when(["activity_update"], dismissal_date=_NULL),
+    ]
+}
+
+
 class PushIn(BaseModel):
     """One encrypted message for one handle."""
 
-    model_config = ConfigDict(extra="forbid", strict=True)
+    model_config = ConfigDict(
+        extra="forbid", strict=True, json_schema_extra=_ACTIVITY_RULES
+    )
 
-    handle: str = Field(min_length=1, max_length=8192)
-    type: Literal["alert", "activity_update", "activity_end"]
-    payload: str = Field(max_length=4096)
+    handle: str = Field(min_length=1, max_length=HANDLE_LIMIT)
+    type: MessageType
+    payload: str = Field(
+        max_length=PAYLOAD_LIMIT,
+        # Enforced by validate_payload; stated for the contract document.
+        json_schema_extra={
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "minLength": math.ceil(_MIN_CIPHERTEXT * 4 / 3),
+        },
+    )
     ttl: int = Field(default=900, ge=0, le=86_400)
     collapse_id: str | None = Field(
         default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"
     )
-    timestamp: int | None = Field(default=None, ge=0, le=_MAX_EPOCH)
-    stale_date: int | None = Field(default=None, ge=0, le=_MAX_EPOCH)
-    dismissal_date: int | None = Field(default=None, ge=0, le=_MAX_EPOCH)
+    timestamp: int | None = Field(default=None, ge=0, le=MAX_EPOCH)
+    stale_date: int | None = Field(default=None, ge=0, le=MAX_EPOCH)
+    dismissal_date: int | None = Field(default=None, ge=0, le=MAX_EPOCH)
     #: A Live Activity update the user waits for (a run finished or needs
     #: them), delivered at once instead of when it suits the device.
     urgent: bool = False
@@ -104,3 +196,21 @@ class PushIn(BaseModel):
         elif self.type == "activity_update" and self.dismissal_date is not None:
             raise ValueError("Only activity_end takes a dismissal_date")
         return self
+
+
+class PushOut(BaseModel):
+    """The answer to a delivered message."""
+
+    status: Literal["sent"] = "sent"
+
+
+class ErrorOut(BaseModel):
+    """Every error answer: a stable code, never request data.
+
+    Empty fields are left out of the body.
+    """
+
+    error: ErrorCode
+    detail: str = ""
+    #: The provider's reason, e.g. ``apns_unregistered``.
+    provider_code: str = ""

@@ -75,7 +75,7 @@ class Settings:
 def load_settings(env: Mapping[str, str]) -> Settings:
     """Read and validate all settings once at startup."""
     settings = Settings(
-        public_url=_public_url(env.get("PUSH_PROXY_PUBLIC_URL", "")),
+        public_url=public_origin(env.get("PUSH_PROXY_PUBLIC_URL", "")),
         handle_keys=_handle_keys(env.get("PUSH_PROXY_HANDLE_KEYS_FILE", "").strip()),
         apns=_apns(env),
         fcm=_fcm(env),
@@ -86,7 +86,11 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     return settings
 
 
-def _public_url(value: str) -> str:
+def public_origin(value: str) -> str:
+    """Return the origin of PUSH_PROXY_PUBLIC_URL, the VAPID audience.
+
+    Raises ConfigError unless it is a bare https origin (http on loopback).
+    """
     value = value.strip().rstrip("/")
     parts = urlsplit(value)
     try:
