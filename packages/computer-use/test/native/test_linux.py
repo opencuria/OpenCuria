@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from support import native
+from driver_fixtures import native
 
 
 class ErrorReplyTests(unittest.TestCase):

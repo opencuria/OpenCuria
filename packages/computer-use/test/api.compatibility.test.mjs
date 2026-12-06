@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { callMethod, loadCreateCua } from "./support.mjs";
+import { callMethod, loadCreateCua } from "./testUtils.mjs";
 
 const root =
   process.env["CUA_REFERENCE_ROOT"] ?? "/usr/lib/chatgpt/resources/cua_node";

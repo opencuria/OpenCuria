@@ -6,7 +6,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from support import BUS, ROOT, driver_for, form, native, tree_text
+from driver_fixtures import BUS, ROOT, driver_for, form, native, tree_text
 
 
 def ax_root(driver, metadata: dict) -> tuple[str, str] | None:

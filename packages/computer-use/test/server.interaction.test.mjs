@@ -14,7 +14,7 @@ import {
   desktopEnvironment as environment,
   hasPyQt,
   output,
-} from "./support.mjs";
+} from "./testUtils.mjs";
 
 /** @typedef {import("node:test").TestContext} TestContext */
 /** @typedef {NodeJS.ProcessEnv} Environment */

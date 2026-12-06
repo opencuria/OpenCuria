@@ -14,7 +14,7 @@ import {
   definedEnvironment,
   imageBlocks,
   output,
-} from "./support.mjs";
+} from "./testUtils.mjs";
 
 const chromePath =
   process.env["CUA_TEST_CHROME"] ?? "/opt/google/chrome/chrome";

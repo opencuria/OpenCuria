@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import AsyncMock
 
-from support import driver_for, form, native, tree_text
+from driver_fixtures import driver_for, form, native, tree_text
 
 
 class ActionTests(unittest.IsolatedAsyncioTestCase):

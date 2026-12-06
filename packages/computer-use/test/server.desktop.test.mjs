@@ -15,7 +15,7 @@ import {
   definedEnvironment,
   imageBlocks,
   output,
-} from "./support.mjs";
+} from "./testUtils.mjs";
 
 /** @typedef {(code: string, expectError?: boolean) => Promise<unknown>} Js */
 

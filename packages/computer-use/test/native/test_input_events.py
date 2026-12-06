@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from support import BUS, bits, driver_for, native
+from driver_fixtures import BUS, bits, driver_for, native
 
 
 class KeyboardTests(unittest.IsolatedAsyncioTestCase):

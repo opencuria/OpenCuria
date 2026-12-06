@@ -15,7 +15,7 @@ import {
   hasPyQt,
   imageBlocks,
   output,
-} from "./support.mjs";
+} from "./testUtils.mjs";
 
 /** @typedef {NodeJS.ProcessEnv} Environment */
 /** @typedef {(code: string) => Promise<unknown>} Js */

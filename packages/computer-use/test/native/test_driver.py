@@ -6,7 +6,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from support import driver_for
+from driver_fixtures import driver_for
 
 
 class SessionTests(unittest.TestCase):

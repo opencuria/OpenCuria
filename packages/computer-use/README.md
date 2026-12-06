@@ -19,7 +19,7 @@ or model loop.
 ## Test and build
 
 Unit tests need no desktop. The driver tests in `test/native/` (one `test_<module>.py`
-per `native/` module) run against the in-memory AT-SPI bus in `support.py`:
+per `native/` module) run against the in-memory AT-SPI bus in `driver_fixtures.py`:
 
 ```sh
 npm test -w @opencuria/computer-use
@@ -36,7 +36,7 @@ OPENCURIA_CUA_DESKTOP_TEST=1 CUA_REFERENCE_ROOT=/nonexistent node --test --test-
 ```
 
 To check installed package bytes, set `CUA_TEST_NODE` and `CUA_TEST_SERVER` to the
-installed Node and `server.js` paths for `accessibility.test.mjs`. Installed
+installed Node and `server.js` paths for `server.accessibility.test.mjs`. Installed
 runtimes reject changed bytes, so every source change needs a new version in
 `package.json`, `src/protocol.ts`, the runner's `computer_use_artifact.VERSION`
 and the backend's `bundled/computer_use.VERSION`. Then run `node build.mjs` and

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from support import native
+from driver_fixtures import native
 
 
 class FileTests(unittest.TestCase):

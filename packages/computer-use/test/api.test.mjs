@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { callMethod, loadCreateCua } from "./support.mjs";
+import { callMethod, loadCreateCua } from "./testUtils.mjs";
 
 const createCua = await loadCreateCua();
 

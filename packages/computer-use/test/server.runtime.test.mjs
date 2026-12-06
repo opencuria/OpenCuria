@@ -7,7 +7,7 @@ import {
   definedEnvironment,
   imageBlocks,
   output as text,
-} from "./support.mjs";
+} from "./testUtils.mjs";
 
 /** @param {import("node:test").TestContext} t */
 async function runtime(t) {

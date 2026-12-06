@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from types import SimpleNamespace
 
-from support import driver_for, tree_text
+from driver_fixtures import driver_for, tree_text
 
 
 class PopupTests(unittest.IsolatedAsyncioTestCase):
