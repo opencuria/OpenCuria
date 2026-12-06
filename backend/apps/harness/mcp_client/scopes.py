@@ -27,7 +27,7 @@ class DesktopScopeResources:
     """Tools available while open and recordings populated during teardown."""
 
     tools: ToolRegistry
-    recordings: list[str] = field(default_factory=list)
+    recordings: list[str] = field(default_factory=list[str])
 
 
 DesktopScopeFactory = Callable[[], AbstractAsyncContextManager[DesktopScopeResources]]

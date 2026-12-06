@@ -28,6 +28,7 @@ import mcp.types as types
 import structlog
 from mcp.client.session import ClientSession
 from mcp.shared.exceptions import McpError
+from typing_extensions import TypeIs
 
 from apps.credentials.exceptions import McpOAuthUnauthorizedError
 from apps.harness.access.base import ACCESSOR_FAILURES, WorkspaceAccessor
@@ -76,10 +77,14 @@ _CONTEXT_BINDING_KEYS = (
 )
 
 
+def _is_group(exc: BaseException) -> TypeIs[BaseExceptionGroup[BaseException]]:
+    return isinstance(exc, BaseExceptionGroup)
+
+
 def _first_leaf(exc: BaseException) -> BaseException:
     """Return the first actionable leaf of a (nested) exception group."""
-    while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
-        nested: tuple[BaseException, ...] = exc.exceptions
+    while _is_group(exc) and exc.exceptions:
+        nested = exc.exceptions
         leaves = [
             item for item in nested if not isinstance(item, asyncio.CancelledError)
         ]

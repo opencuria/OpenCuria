@@ -32,6 +32,10 @@ log = structlog.get_logger(__name__)
 _MAX_LISTED_TOOLS = 40
 
 
+def _same_name(name: str) -> str:
+    return name
+
+
 @dataclass
 class PluginChange:
     """What changed in the workspace's plugins since the last check."""
@@ -61,7 +65,7 @@ class PluginChange:
         *name_of* maps registry tool names to the names the engine's model
         calls them by (Claude Code prefixes MCP server names).
         """
-        rename = name_of or (lambda name: name)
+        rename = name_of or _same_name
         lines = ["[OpenCuria] The plugins of this workspace changed."]
         if self.error:
             lines.append(f"Plugins could not be loaded: {self.error}")
