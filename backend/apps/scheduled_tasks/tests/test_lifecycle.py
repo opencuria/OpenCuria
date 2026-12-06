@@ -155,6 +155,7 @@ async def test_scheduler_launches_due_work_supervised_without_waiting(monkeypatc
         timezone_name="UTC",
         recurrence="daily",
         weekdays=[],
+        cron_expression="",
         enabled=True,
     )
     repo = FakeRepository()

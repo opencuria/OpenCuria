@@ -9,6 +9,7 @@ from asgiref.sync import async_to_sync, sync_to_async
 from django.utils import timezone
 
 from apps.accounts.models import User
+from apps.harness.execution.commands import RemoteHarnessService
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.services import HarnessService
 from apps.organizations.models import Membership, Organization
@@ -113,6 +114,24 @@ def test_cleanup_discards_unstarted_chat_and_detaches_claim(schedule):
     run.refresh_from_db()
     assert run.session_id is None
     assert run.status == ScheduledTaskRun.Status.CLAIMED
+    notify.assert_awaited_once_with(schedule.workspace_id)
+
+
+@pytest.mark.django_db
+def test_cleanup_in_the_api_process_publishes_through_the_remote_facade(
+    schedule, monkeypatch
+):
+    """A manual run started by the API rolls back and notifies like the worker."""
+    session, run = _claimed_chat(schedule)
+    reads = HarnessService()
+    notify = AsyncMock()
+    monkeypatch.setattr(reads.conversation_events, "emit", notify)
+
+    async_to_sync(ScheduledRunLauncher()._cleanup_unstarted_session)(
+        RemoteHarnessService(reads), session, run, schedule
+    )
+
+    assert not HarnessSession.objects.filter(pk=session.pk).exists()
     notify.assert_awaited_once_with(schedule.workspace_id)
 
 

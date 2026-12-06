@@ -137,6 +137,7 @@ async def test_dispatch_skips_missed_occurrence_and_advances_without_catchup():
         timezone_name="UTC",
         recurrence="daily",
         weekdays=[],
+        cron_expression="",
         enabled=True,
     )
     repo.rows = [task]

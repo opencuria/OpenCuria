@@ -1,9 +1,39 @@
+"""Scheduled prompts, their dispatch ledger and the scheduler's lease."""
+
 from __future__ import annotations
 
 import uuid
+from datetime import date, datetime, time
+from typing import TYPE_CHECKING, Protocol
 
 from django.conf import settings
 from django.db import models
+from pydantic import JsonValue
+
+from common.models import creation_timestamp, update_timestamp, uuid_primary_key
+
+if TYPE_CHECKING:
+    from apps.accounts.models import User
+    from apps.harness.models.sessions import HarnessMessage, HarnessSession
+    from apps.organizations.models import Organization
+
+
+class ScheduledWorkspace(Protocol):
+    """The columns of the ``runners.Workspace`` a schedule runs in it reads.
+
+    Runner models stay inside the runners app, so schedules type the relation
+    by what they use.
+    """
+
+    @property
+    def id(self) -> uuid.UUID:
+        """Return the workspace id."""
+        ...
+
+    @property
+    def name(self) -> str:
+        """Return the owner-private workspace name."""
+        ...
 
 
 class ScheduledTask(models.Model):
@@ -15,37 +45,65 @@ class ScheduledTask(models.Model):
         WEEKLY = "weekly", "Weekly"
         CRON = "cron", "Cron"
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(
+    id = uuid_primary_key()
+    organization: models.ForeignKey[Organization] = models.ForeignKey(
         "organizations.Organization", on_delete=models.CASCADE
     )
-    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
-    workspace = models.ForeignKey("runners.Workspace", on_delete=models.CASCADE)
-    name = models.CharField(max_length=255)
-    prompt = models.TextField()
-    mode = models.CharField(
+    organization_id: uuid.UUID
+    owner: models.ForeignKey[User] = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE
+    )
+    owner_id: int
+    workspace: models.ForeignKey[ScheduledWorkspace] = models.ForeignKey(
+        "runners.Workspace", on_delete=models.CASCADE
+    )
+    workspace_id: uuid.UUID
+    name: models.CharField[str, str] = models.CharField(max_length=255)
+    prompt: models.TextField[str, str] = models.TextField()
+    mode: models.CharField[str, str] = models.CharField(
         max_length=16,
         choices=(("plan", "Plan"), ("build", "Build")),
         default="build",
     )
-    model = models.CharField(max_length=255, blank=True, default="")
-    reasoning_effort = models.CharField(max_length=50, blank=True, default="")
-    harness_id = models.CharField(max_length=16, default="native")
-    skill_ids = models.JSONField(default=list, blank=True)
-    recurrence = models.CharField(max_length=16, choices=Recurrence.choices)
-    weekdays = models.JSONField(default=list, blank=True)
+    model: models.CharField[str, str] = models.CharField(
+        max_length=255, blank=True, default=""
+    )
+    reasoning_effort: models.CharField[str, str] = models.CharField(
+        max_length=50, blank=True, default=""
+    )
+    harness_id: models.CharField[str, str] = models.CharField(
+        max_length=16, default="native"
+    )
+    skill_ids: models.JSONField[list[str], list[str]] = models.JSONField(
+        default=list, blank=True
+    )
+    recurrence: models.CharField[str, str] = models.CharField(
+        max_length=16, choices=Recurrence.choices
+    )
+    #: Weekly recurrence: 0 = Monday ... 6 = Sunday.
+    weekdays: models.JSONField[list[int], list[int]] = models.JSONField(
+        default=list, blank=True
+    )
     # Only used by CRON recurrence; ``;``-separated five-field expressions.
-    cron_expression = models.CharField(max_length=1000, blank=True, default="")
+    cron_expression: models.CharField[str, str] = models.CharField(
+        max_length=1000, blank=True, default=""
+    )
     # Only used by ONCE recurrence; the local date of its single occurrence.
     # The task disables itself once that occurrence is claimed or missed.
-    run_date = models.DateField(null=True, blank=True)
-    local_time = models.TimeField()
-    timezone_name = models.CharField(max_length=64, default="UTC")
-    enabled = models.BooleanField(default=True)
-    is_deleted = models.BooleanField(default=False)
-    next_run_at = models.DateTimeField(db_index=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    run_date: models.DateField[date | None, date | None] = models.DateField(
+        null=True, blank=True
+    )
+    local_time: models.TimeField[time, time] = models.TimeField()
+    timezone_name: models.CharField[str, str] = models.CharField(
+        max_length=64, default="UTC"
+    )
+    enabled: models.BooleanField[bool, bool] = models.BooleanField(default=True)
+    is_deleted: models.BooleanField[bool, bool] = models.BooleanField(default=False)
+    next_run_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
+        db_index=True
+    )
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "scheduled_tasks_task"
@@ -56,16 +114,28 @@ class ScheduledTask(models.Model):
             )
         ]
 
+    def __str__(self) -> str:
+        return self.name
+
 
 class ScheduledTaskSchedulerLease(models.Model):
     """Singleton database lease guarding the scheduler process."""
 
-    key = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
-    owner_token = models.UUIDField(null=True, blank=True)
-    expires_at = models.DateTimeField(db_index=True)
+    key: models.PositiveSmallIntegerField[int, int] = models.PositiveSmallIntegerField(
+        primary_key=True, default=1, editable=False
+    )
+    owner_token: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = (
+        models.UUIDField(null=True, blank=True)
+    )
+    expires_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
+        db_index=True
+    )
 
     class Meta:
         db_table = "scheduled_tasks_scheduler_lease"
+
+    def __str__(self) -> str:
+        return f"scheduler lease until {self.expires_at.isoformat()}"
 
 
 class ScheduledTaskRun(models.Model):
@@ -79,40 +149,55 @@ class ScheduledTaskRun(models.Model):
         SKIPPED = "skipped", "Skipped"
         INTERRUPTED = "interrupted", "Interrupted"
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    scheduled_task = models.ForeignKey(
+    id = uuid_primary_key()
+    scheduled_task: models.ForeignKey[ScheduledTask | None] = models.ForeignKey(
         ScheduledTask,
         null=True,
         blank=True,
         on_delete=models.SET_NULL,
         related_name="runs",
     )
-    scheduled_for = models.DateTimeField()
-    trigger = models.CharField(max_length=16, default="scheduled")
-    configuration_snapshot = models.JSONField(default=dict, blank=True)
-    status = models.CharField(
+    scheduled_task_id: uuid.UUID | None
+    scheduled_for: models.DateTimeField[datetime, datetime] = models.DateTimeField()
+    trigger: models.CharField[str, str] = models.CharField(
+        max_length=16, default="scheduled"
+    )
+    configuration_snapshot: models.JSONField[
+        dict[str, JsonValue], dict[str, JsonValue]
+    ] = models.JSONField(default=dict, blank=True)
+    status: models.CharField[str, str] = models.CharField(
         max_length=16, choices=Status.choices, default=Status.CLAIMED
     )
-    session = models.ForeignKey(
+    session: models.ForeignKey[HarnessSession | None] = models.ForeignKey(
         "harness.HarnessSession",
         null=True,
         blank=True,
         on_delete=models.SET_NULL,
         related_name="scheduled_task_runs",
     )
-    assistant_message = models.ForeignKey(
+    session_id: uuid.UUID | None
+    assistant_message: models.ForeignKey[HarnessMessage | None] = models.ForeignKey(
         "harness.HarnessMessage",
         null=True,
         blank=True,
         on_delete=models.SET_NULL,
         related_name="scheduled_task_runs",
     )
-    started_at = models.DateTimeField(null=True, blank=True)
-    finished_at = models.DateTimeField(null=True, blank=True)
-    completion_check_pending = models.BooleanField(default=False)
-    error = models.TextField(blank=True, default="")
-    reason = models.CharField(max_length=64, blank=True, default="")
-    created_at = models.DateTimeField(auto_now_add=True)
+    assistant_message_id: uuid.UUID | None
+    started_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(null=True, blank=True)
+    )
+    finished_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(null=True, blank=True)
+    )
+    completion_check_pending: models.BooleanField[bool, bool] = models.BooleanField(
+        default=False
+    )
+    error: models.TextField[str, str] = models.TextField(blank=True, default="")
+    reason: models.CharField[str, str] = models.CharField(
+        max_length=64, blank=True, default=""
+    )
+    created_at = creation_timestamp()
 
     class Meta:
         db_table = "scheduled_tasks_run"
@@ -128,3 +213,6 @@ class ScheduledTaskRun(models.Model):
                 fields=["status", "scheduled_for"], name="sched_run_status_next_idx"
             )
         ]
+
+    def __str__(self) -> str:
+        return f"run {self.id} ({self.status})"

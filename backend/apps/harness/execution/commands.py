@@ -388,6 +388,7 @@ class RemoteHarnessService:
         self.messages = reads.messages
         self.parts = reads.parts
         self.conversations = reads.conversations
+        self.conversation_events = reads.conversation_events
         self.session_settings = reads.session_settings
         self.workspace_admission = reads.workspace_admission
         self.metadata = reads.metadata

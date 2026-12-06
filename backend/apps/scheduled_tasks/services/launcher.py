@@ -4,18 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
-from types import SimpleNamespace
-from typing import Any
 
 import structlog
 from asgiref.sync import sync_to_async
 from django.utils import timezone
+from pydantic import JsonValue, TypeAdapter
+from typing_extensions import TypedDict
 
-from apps.harness.execution.service import get_harness_service
-from apps.harness.services import HarnessService
+from apps.harness.contracts.runs import NewSessionRequest
+from apps.harness.execution.service import HarnessFacade, get_harness_service
+from apps.harness.models.sessions import HarnessSession
 from apps.harness.sessions.conversations import ConversationService
-from apps.runners.services.composition import get_runner_service
+from apps.runners.services.composition import RunnerService, get_runner_service
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.recurrence import next_occurrence
 from apps.scheduled_tasks.repositories.tasks import ScheduledTaskRepository
@@ -25,6 +28,51 @@ from common.exceptions import ConflictError
 
 log = structlog.get_logger(__name__)
 
+#: Called with each claimed occurrence instead of dispatching it at once.
+ClaimHandler = Callable[[ScheduledTask, datetime, ScheduledTaskRun], None]
+
+
+class _Snapshot(TypedDict):
+    """The run-relevant part of a run's ``configuration_snapshot``."""
+
+    workspace_id: uuid.UUID
+    organization_id: uuid.UUID
+    prompt: str
+    name: str
+    mode: str
+    model: str
+    reasoning_effort: str
+    harness_id: str
+    skill_ids: list[str]
+
+
+_SNAPSHOT = TypeAdapter(_Snapshot)
+
+
+@dataclass(frozen=True)
+class RunConfiguration:
+    """What one occurrence runs: its task's configuration captured at claim."""
+
+    id: uuid.UUID
+    owner_id: int
+    workspace_id: uuid.UUID
+    organization_id: uuid.UUID
+    prompt: str
+    name: str
+    mode: str
+    model: str
+    reasoning_effort: str
+    harness_id: str
+    skill_ids: list[str]
+
+    @classmethod
+    def of(
+        cls, task: ScheduledTask, snapshot: dict[str, JsonValue]
+    ) -> RunConfiguration:
+        """Return the configuration a run row captured for *task*."""
+        captured = _SNAPSHOT.validate_python(snapshot)
+        return cls(id=task.id, owner_id=task.owner_id, **captured)
+
 
 class ScheduledRunLauncher:
     """Start scheduled and manual runs in the owner's workspace."""
@@ -32,8 +80,8 @@ class ScheduledRunLauncher:
     def __init__(
         self,
         repository: type[ScheduledTaskRepository] | None = None,
-        harness: HarnessService | None = None,
-        runner: Any | None = None,
+        harness: HarnessFacade | None = None,
+        runner: RunnerService | None = None,
         conversations: ConversationService | None = None,
     ) -> None:
         self.repository = repository or ScheduledTaskRepository
@@ -43,11 +91,11 @@ class ScheduledRunLauncher:
         self.tasks = ScheduledTaskService(repository=self.repository)
         self.admission = WorkspaceAdmission(runner=runner)
 
-    def harness_service(self) -> HarnessService:
+    def harness_service(self) -> HarnessFacade:
         """Return the injected harness or the process-wide one."""
         return self.harness or get_harness_service()
 
-    def runner_service(self) -> Any:
+    def runner_service(self) -> RunnerService:
         """Return the injected runner service or the process-wide one."""
         return self.runner or get_runner_service()
 
@@ -56,12 +104,10 @@ class ScheduledRunLauncher:
         run = await sync_to_async(self.repository.create_manual_run)(
             task, timezone.now()
         )
-        if run.status == ScheduledTaskRun.Status.SKIPPED:
+        if run.status == ScheduledTaskRun.Status.SKIPPED.value:
             return run
         try:
-            return await self._launch(
-                task, scheduled_for=run.scheduled_for, ledger=run
-            )
+            return await self._launch(task, scheduled_for=run.scheduled_for, ledger=run)
         except asyncio.CancelledError:
             await self._interrupt_if_claimed(run)
             raise
@@ -79,7 +125,7 @@ class ScheduledRunLauncher:
     @staticmethod
     def _next_for(task: ScheduledTask, *, after: datetime) -> datetime | None:
         """Occurrence following a due one; ``None`` ends a one-time task."""
-        if task.recurrence == ScheduledTask.Recurrence.ONCE:
+        if task.recurrence == ScheduledTask.Recurrence.ONCE.value:
             return None
         return next_occurrence(
             after=after,
@@ -87,7 +133,7 @@ class ScheduledRunLauncher:
             timezone_name=task.timezone_name,
             recurrence=task.recurrence,
             weekdays=task.weekdays,
-            cron_expression=getattr(task, "cron_expression", ""),
+            cron_expression=task.cron_expression,
         )
 
     async def dispatch_due(
@@ -95,7 +141,7 @@ class ScheduledRunLauncher:
         *,
         now: datetime | None = None,
         grace_seconds: int = 60,
-        on_claim=None,
+        on_claim: ClaimHandler | None = None,
     ) -> None:
         """Dispatch occurrences, skipping stale due occurrences without replay."""
         current = now or timezone.now()
@@ -114,7 +160,7 @@ class ScheduledRunLauncher:
             )
             if claim is None:
                 continue
-            if claim.status == ScheduledTaskRun.Status.SKIPPED:
+            if claim.status == ScheduledTaskRun.Status.SKIPPED.value:
                 continue
             if on_claim is not None:
                 on_claim(task, scheduled_for, claim)
@@ -128,11 +174,12 @@ class ScheduledRunLauncher:
         *,
         ledger: ScheduledTaskRun | None = None,
     ) -> None:
-        claim = ledger
+        """Launch a claimed occurrence; failures are recorded on its run."""
+        claim = ledger or await sync_to_async(self.repository.runs_for_occurrence)(
+            task.id, scheduled_for
+        )
         if claim is None:
-            claim = await sync_to_async(
-                lambda: self.repository.runs_for_occurrence(task.id, scheduled_for)
-            )()
+            claim = await sync_to_async(self.repository.create_run)(task, scheduled_for)
         try:
             await self._launch(task, scheduled_for=scheduled_for, ledger=claim)
         except asyncio.CancelledError:
@@ -151,10 +198,10 @@ class ScheduledRunLauncher:
 
     async def _cleanup_unstarted_session(
         self,
-        service: HarnessService,
-        session: Any,
+        service: HarnessFacade,
+        session: HarnessSession,
         run: ScheduledTaskRun,
-        task: ScheduledTask,
+        task: RunConfiguration,
     ) -> None:
         """Delete an empty scheduled chat when admission failed before a run."""
         try:
@@ -176,9 +223,9 @@ class ScheduledRunLauncher:
                 run_id=str(run.id),
             )
 
-    async def _interrupt_if_claimed(self, run: ScheduledTaskRun) -> None:
+    async def _interrupt_if_claimed(self, run: ScheduledTaskRun | None) -> None:
         """Close a cancelled launch claim without making it eligible for retry."""
-        if run is None or run.status != ScheduledTaskRun.Status.CLAIMED:
+        if run is None or run.status != ScheduledTaskRun.Status.CLAIMED.value:
             return
         await asyncio.shield(
             sync_to_async(self.repository.update_run)(
@@ -228,19 +275,19 @@ class ScheduledRunLauncher:
         run = ledger or await sync_to_async(self.repository.create_run)(
             task, scheduled_for
         )
-        task = self._task_for_run(task, run)
+        config = RunConfiguration.of(task, run.configuration_snapshot)
         try:
             skip = await self.admission.prepare_workspace(
-                workspace_id=task.workspace_id,
-                owner_id=task.owner_id,
-                organization_id=task.organization_id,
+                workspace_id=config.workspace_id,
+                owner_id=config.owner_id,
+                organization_id=config.organization_id,
             )
         except ConflictError as exc:
             return await self._skip_admission_conflict(task, run, exc)
         if skip is not None:
             return await self._skip(run, skip.reason, skip.error)
         launch = asyncio.create_task(
-            self._create_and_start_run(task, run, self.harness_service())
+            self._create_and_start_run(config, run, self.harness_service())
         )
         try:
             return await asyncio.shield(launch)
@@ -258,32 +305,13 @@ class ScheduledRunLauncher:
                 )
             raise
 
-    @staticmethod
-    def _task_for_run(task: ScheduledTask, run: ScheduledTaskRun) -> SimpleNamespace:
-        """Run the occurrence with the configuration its run row captured."""
-        snapshot = run.configuration_snapshot
-        return SimpleNamespace(
-            id=task.id,
-            owner_id=task.owner_id,
-            workspace_id=uuid.UUID(snapshot["workspace_id"]),
-            organization_id=uuid.UUID(snapshot["organization_id"]),
-            prompt=snapshot["prompt"],
-            name=snapshot["name"],
-            mode=snapshot["mode"],
-            model=snapshot["model"],
-            reasoning_effort=snapshot["reasoning_effort"],
-            harness_id=snapshot["harness_id"],
-            skill_ids=list(snapshot["skill_ids"]),
-        )
-
     async def _create_and_start_run(
-        self, task: ScheduledTask, run: ScheduledTaskRun, service: HarnessService
+        self, task: RunConfiguration, run: ScheduledTaskRun, service: HarnessFacade
     ) -> ScheduledTaskRun:
         """Create, persist, and admit a chat before exposing cancellation."""
-        harness_id = getattr(task, "harness_id", "native")
         number = await sync_to_async(self.repository.run_number)(run)
         suffix = f" #{number}"
-        session_values = {
+        request: NewSessionRequest = {
             "workspace_id": task.workspace_id,
             "organization_id": task.organization_id,
             "prompt": task.prompt,
@@ -295,9 +323,9 @@ class ScheduledRunLauncher:
             "user_id": task.owner_id,
         }
         # create_session defaults to the native engine; forward any other.
-        if harness_id != "native":
-            session_values["harness_id"] = harness_id
-        session = await sync_to_async(service.create_session)(**session_values)
+        if task.harness_id != "native":
+            request["harness_id"] = task.harness_id
+        session = await sync_to_async(service.create_session)(**request)
         run = await sync_to_async(self.repository.update_run)(run, session=session)
         try:
             assistant = await service.start_run(
@@ -310,7 +338,7 @@ class ScheduledRunLauncher:
                 scheduled=True,
             )
         except BaseException:
-            if run.status == ScheduledTaskRun.Status.CLAIMED:
+            if run.status == ScheduledTaskRun.Status.CLAIMED.value:
                 await self._cleanup_unstarted_session(service, session, run, task)
             raise
         run = await sync_to_async(self.repository.update_run)(
@@ -342,13 +370,16 @@ class ScheduledRunLauncher:
         self, task: ScheduledTask, run: ScheduledTaskRun, exc: ConflictError
     ) -> ScheduledTaskRun:
         """Skip a run whose admission lost a race (see the classification)."""
-        task = self._task_for_run(task, run)
-        skip = await self.admission.classify_workspace_conflict(task.workspace_id, exc)
+        config = RunConfiguration.of(task, run.configuration_snapshot)
+        skip = await self.admission.classify_workspace_conflict(
+            config.workspace_id, exc
+        )
         return await self._skip(run, skip.reason, skip.error)
 
     async def _skip(
         self, run: ScheduledTaskRun, reason: str, error: str
     ) -> ScheduledTaskRun:
+        """Record that *run* was skipped and why."""
         return await sync_to_async(self.repository.update_run)(
             run,
             status=ScheduledTaskRun.Status.SKIPPED,
