@@ -4,7 +4,7 @@ import functools
 
 import pytest
 
-from repo_rules import duplicates, file_size, scope, suppressions
+from repo_rules import duplicates, file_size, scope, suppressions, test_layout_ts
 from repo_rules.repository import (
     REPO_ROOT,
     count_lines,
@@ -114,3 +114,21 @@ def test_no_scanned_file_hides_code_from_the_copy_paste_detection():
     ]
 
     assert not problems, _report(problems)
+
+
+def test_every_ts_test_file_tests_the_module_it_is_named_after():
+    problems = test_layout_ts.forward_problems(_texts())
+
+    assert not problems, _report(problems)
+
+
+def test_the_ts_test_layout_lists_are_current():
+    problems = test_layout_ts.entry_problems(_texts())
+
+    assert not problems, _report(problems)
+
+
+def test_every_ts_module_with_logic_has_a_test():
+    missing = [str(item) for item in test_layout_ts.missing_tests(_texts())]
+
+    assert not missing, _report(missing)

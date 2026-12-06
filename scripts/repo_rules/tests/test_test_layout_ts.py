@@ -1,4 +1,5 @@
 from repo_rules.test_layout_ts import (
+    Elsewhere,
     Entry,
     entry_problems,
     expected_test,
@@ -305,7 +306,7 @@ def test_an_untested_entry_needs_a_known_kind_a_reason_and_an_excused_file():
         Entry("mobile/app.config.ts", "", "big"),
     )
 
-    assert entry_problems(texts, (), untested) == [
+    assert entry_problems(texts, (), untested, ()) == [
         (
             "mobile/metro.config.cjs: stale untested entry, every file it matches has a "
             "test or no logic"
@@ -322,6 +323,46 @@ def test_an_untested_entry_needs_a_known_kind_a_reason_and_an_excused_file():
 def test_a_helper_entry_that_matches_no_file_is_stale():
     helpers = (Entry("**/*.fixtures.ts", "fakes"), Entry("**/gone/**", "nothing"))
 
-    assert entry_problems({"webapp/src/a.fixtures.ts": "x"}, helpers, ()) == [
+    assert entry_problems({"webapp/src/a.fixtures.ts": "x"}, helpers, (), ()) == [
         "**/gone/**: stale helper entry, it matches no tracked file"
     ]
+
+
+def test_a_test_that_cannot_lie_next_to_its_module_is_listed_with_it():
+    module = "mobile/modules/runtime/inspector/app-inspector.js"
+    texts = {
+        module: LOGIC,
+        "mobile/src/apps/app-inspector.test.ts": (
+            'read(new URL("../../modules/runtime/inspector/app-inspector.js"));\n'
+        ),
+    }
+    moved = (Elsewhere("mobile/src/apps/app-inspector.test.ts", module, "asset dir"),)
+
+    assert forward_problems(texts, moved) == []
+    assert missing_tests(texts, (), moved) == []
+    assert forward_problems(texts, ()) == [
+        (
+            "mobile/src/apps/app-inspector.test.ts: no module 'app-inspector' in "
+            "mobile/src/apps/; name a test <Module>[.<aspect>].test.<ext> after the "
+            "module it tests"
+        )
+    ]
+
+
+def test_an_elsewhere_entry_needs_a_reason_its_test_and_its_module():
+    moved = (Elsewhere("mobile/src/a.test.ts", "mobile/src/gone.ts", ""),)
+
+    assert entry_problems({"mobile/src/b.ts": LOGIC}, (), (), moved) == [
+        "mobile/src/a.test.ts: a test placed elsewhere needs a reason",
+        "mobile/src/a.test.ts: stale elsewhere entry, no such test file",
+        "mobile/src/a.test.ts: its module mobile/src/gone.ts does not exist",
+    ]
+
+
+def test_a_test_may_load_its_module_by_name():
+    texts = {
+        "mobile/plugins/withVersions.js": LOGIC,
+        "mobile/plugins/withVersions.test.ts": 'const p = pluginModule("withVersions");\n',
+    }
+
+    assert forward_problems(texts) == []

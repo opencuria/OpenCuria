@@ -98,7 +98,71 @@ HELPERS: tuple[Entry, ...] = (
 
 KINDS = frozenset({"config", "route", "native"})
 
-UNTESTED: tuple[Entry, ...] = ()
+UNTESTED: tuple[Entry, ...] = (
+    Entry("*/eslint.config.ts", "ESLint configuration of the workspace.", "config"),
+    Entry("mobile/babel.config.cjs", "Babel configuration of the Expo app.", "config"),
+    Entry(
+        "packages/computer-use/build.mjs",
+        "esbuild configuration of the runtime bundle (its vite.config); "
+        "server.runtime.test.mjs checks the shipped artifact against the build.",
+        "config",
+    ),
+    Entry(
+        "webapp/entrypoint.sh",
+        "Container start script: writes the SPA's config.json from the environment.",
+        "config",
+    ),
+    Entry(
+        "mobile/app/*.tsx",
+        "Expo Router routes that only render a screen of src/screens "
+        "(dependency-cruiser: mobile-routes-render-screens).",
+        "route",
+    ),
+    Entry(
+        "mobile/modules/*/android/src/main/**",
+        "Kotlin, Java and JNI code of the Expo modules, run only inside the Android "
+        "app; pure classes get JVM unit tests under src/test (opencuria-push).",
+        "native",
+    ),
+    Entry(
+        "mobile/modules/*/ios/**",
+        "Swift and Objective-C of the Expo modules, run only inside the iOS app.",
+        "native",
+    ),
+    Entry(
+        "mobile/modules/opencuria-push/extension/**",
+        "The iOS notification service extension (Swift), run only on iOS.",
+        "native",
+    ),
+    Entry(
+        "mobile/modules/opencuria-highlights/cpp/*.[ch]",
+        "The C highlighter compiled into the native module for both platforms.",
+        "native",
+    ),
+    Entry(
+        "mobile/modules/opencuria-terminal/scripts/*.sh",
+        "Builds the vendored libghostty with the Android and iOS toolchains.",
+        "native",
+    ),
+)
+
+
+@dataclass(frozen=True)
+class Elsewhere:
+    """A test that cannot lie next to its module, and the module it tests."""
+
+    test: str
+    module: str
+    reason: str
+
+
+ELSEWHERE: tuple[Elsewhere, ...] = (
+    Elsewhere(
+        "mobile/src/apps/app-inspector.test.ts",
+        "mobile/modules/opencuria-app-runtime/inspector/app-inspector.js",
+        "inspector/ is an Android asset directory: every file in it ships in the app.",
+    ),
+)
 
 
 def workspace_of(path: str) -> str | None:
@@ -162,10 +226,15 @@ def _resolve(specifier: str, folder: str) -> str | None:
 class Tree:
     """The tracked files of the workspaces and what the rule derives from them."""
 
-    def __init__(self, texts: Mapping[str, str | None]) -> None:
+    def __init__(
+        self,
+        texts: Mapping[str, str | None],
+        elsewhere: tuple[Elsewhere, ...] = ELSEWHERE,
+    ) -> None:
         """Index the tracked files (``texts`` maps each path to its text)."""
         self.texts = texts
         self.paths = sorted(path for path in texts if workspace_of(path) is not None)
+        self.elsewhere = {entry.test: entry for entry in elsewhere}
 
     @cached_property
     def sources(self) -> list[str]:
@@ -203,7 +272,8 @@ class Tree:
             resolved = _resolve(literal, folder)
             if resolved is not None:
                 found.add(_normalized(resolved))
-            elif "/" not in literal and _SCRIPT.search(literal):
+            elif re.fullmatch(r"[\w.-]+", literal):
+                # A file or module name the test loads from its own folder.
                 found.add(_normalized(posixpath.join(folder, literal)))
         return found
 
@@ -276,14 +346,13 @@ def script_test_problems(tree: Tree, path: str) -> list[str]:
     if path[len(workspace) + 1 :].startswith(PROJECT_TESTS):
         return []
     folder, wrong_place = _script_test_folder(path, workspace)
-    if folder is None:
+    if folder is None and path not in tree.elsewhere:
         return [f"{path}: {wrong_place}"]
-    name = _SCRIPT_TEST.sub("", posixpath.basename(path))
-    module = _longest(name, tree.modules.get(folder, {}), ".")
-    if module is None:
+    subject = script_test_subject(tree, path)
+    if subject is None:
+        name = _SCRIPT_TEST.sub("", posixpath.basename(path))
         hint = "name a test <Module>[.<aspect>].test.<ext> after the module it tests"
         return [f"{path}: no module {name.split('.')[0]!r} in {folder}/; {hint}"]
-    subject = Subject(folder, module)
     if subject.path not in tree.references_through_helpers(path):
         return [f"{path}: does not import {subject.path}, the module it is named after"]
     return []
@@ -291,6 +360,10 @@ def script_test_problems(tree: Tree, path: str) -> list[str]:
 
 def script_test_subject(tree: Tree, path: str) -> Subject | None:
     """Return the module a well-placed TypeScript/JavaScript test is named after."""
+    if (elsewhere := tree.elsewhere.get(path)) is not None:
+        if elsewhere.module not in tree.sources:
+            return None
+        return Subject(*module_keys(elsewhere.module)[0])
     workspace = workspace_of(path) or ""
     folder, _ = _script_test_folder(path, workspace)
     if folder is None or _OTHER_TEST_NAMING.search(path):
@@ -351,9 +424,11 @@ def _in_test_folder(path: str) -> bool:
     return workspace is not None and path[len(workspace) + 1 :].startswith("test/")
 
 
-def forward_problems(texts: Mapping[str, str | None]) -> list[str]:
+def forward_problems(
+    texts: Mapping[str, str | None], elsewhere: tuple[Elsewhere, ...] = ELSEWHERE
+) -> list[str]:
     """Return every test file that maps to no module, and stray test code."""
-    tree = Tree(texts)
+    tree = Tree(texts, elsewhere)
     problems: list[str] = []
     for path in tree.paths:
         if _SCRIPT_TEST.search(path) or _OTHER_TEST_NAMING.search(path):
@@ -519,10 +594,12 @@ def _lines(text: str) -> int:
 
 
 def missing_tests(
-    texts: Mapping[str, str | None], untested: tuple[Entry, ...] = UNTESTED
+    texts: Mapping[str, str | None],
+    untested: tuple[Entry, ...] = UNTESTED,
+    elsewhere: tuple[Elsewhere, ...] = ELSEWHERE,
 ) -> list[MissingTest]:
     """Return the modules with logic that have no test file at the expected place."""
-    tree = Tree(texts)
+    tree = Tree(texts, elsewhere)
     coverage = Coverage(tree)
     uncovered: defaultdict[tuple[str, str], list[str]] = defaultdict(list)
     for path in tree.paths:
@@ -553,17 +630,31 @@ def entry_problems(
     texts: Mapping[str, str | None],
     helpers: tuple[Entry, ...] = HELPERS,
     untested: tuple[Entry, ...] = UNTESTED,
+    elsewhere: tuple[Elsewhere, ...] = ELSEWHERE,
 ) -> list[str]:
-    """Return helper and untested entries that are invalid or excuse no file."""
-    tree = Tree(texts)
+    """Return list entries that are invalid, stale or excuse no file."""
+    tree = Tree(texts, elsewhere)
     problems = [
         f"{entry.pattern}: stale helper entry, it matches no tracked file"
         for entry in helpers
         if not any(matches(path, entry.pattern) for path in tree.paths)
     ]
+    for moved in elsewhere:
+        problems.extend(_elsewhere_problems(tree, moved))
     coverage = Coverage(tree)
     for entry in untested:
         problems.extend(_untested_problems(tree, coverage, entry))
+    return problems
+
+
+def _elsewhere_problems(tree: Tree, entry: Elsewhere) -> list[str]:
+    problems: list[str] = []
+    if not entry.reason.strip():
+        problems.append(f"{entry.test}: a test placed elsewhere needs a reason")
+    if entry.test not in tree.paths:
+        problems.append(f"{entry.test}: stale elsewhere entry, no such test file")
+    if entry.module not in tree.sources:
+        problems.append(f"{entry.test}: its module {entry.module} does not exist")
     return problems
 
 
