@@ -6,11 +6,10 @@ import uuid
 from collections.abc import Iterable
 from typing import Any
 
-from django.contrib.auth import get_user_model
 from django.db.models import Max
 from django.test import Client
 
-from apps.accounts.models import APIKey, APIKeyPermission
+from apps.accounts.models import APIKey, APIKeyPermission, User
 from apps.credentials.models import (
     Credential,
     CredentialService,
@@ -38,11 +37,10 @@ def unique(prefix: str) -> str:
     return f"{prefix}-{uuid.uuid4().hex[:8]}"
 
 
-def create_user(prefix: str = "user", **fields: Any) -> Any:
+def create_user(prefix: str = "user", **fields: object) -> User:
     """A user with a unique email."""
-    return get_user_model().objects.create_user(
-        email=f"{unique(prefix)}@example.com", password="secret", **fields
-    )
+    email = f"{unique(prefix)}@example.com"
+    return User.objects.create_user(email, email, "secret", **fields)
 
 
 def create_org(prefix: str = "org") -> Organization:
@@ -100,7 +98,7 @@ def api_headers(
             for permission in (APIKeyPermission if permissions is None else permissions)
         ],
     )
-    return {"HTTP_X_API_KEY": token, "HTTP_X_ORGANIZATION_ID": str(organization.id)}
+    return {"X-API-Key": token, "X-Organization-Id": str(organization.id)}
 
 
 def api_client(
@@ -109,10 +107,12 @@ def api_client(
     permissions: Iterable[APIKeyPermission | str] | None = None,
 ) -> Client:
     """A Django test client authenticated by a new API key of ``user``."""
-    return Client(**api_headers(user, organization, permissions))
+    return Client(headers=api_headers(user, organization, permissions))
 
 
-def capture_version_fields(runner: Runner, user: Any, name: str = "capture") -> dict:
+def capture_version_fields(
+    runner: Runner, user: Any, name: str = "capture"
+) -> dict[str, object]:
     """Fields that attach a new captured version (v1) to a fresh image line."""
     line = CapturedImage.objects.create(
         organization=runner.organization, runner=runner, created_by=user, name=name
@@ -125,7 +125,7 @@ def build_version_fields(
     *,
     definition: ImageDefinition | None = None,
     build_job: ImageBuildJob | None = None,
-) -> dict:
+) -> dict[str, object]:
     """Fields of the next built version of a recipe's build line on ``runner``."""
     if build_job is None:
         definition = definition or ImageDefinition.objects.create(

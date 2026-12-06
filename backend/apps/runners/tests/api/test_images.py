@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 
 import pytest
 
@@ -28,7 +29,7 @@ pytestmark = pytest.mark.django_db
 CLONE = [APIKeyPermission.IMAGES_CLONE]
 
 
-def _post(client, url: str, payload: dict):
+def _post(client, url: str, payload: Mapping[str, object]):
     return client.post(url, data=json.dumps(payload), content_type="application/json")
 
 
@@ -60,13 +61,18 @@ def test_owners_rename_their_captured_images(runner, owner, colleague, organizat
     line, _ = make_line(runner, owner)
     rename = [APIKeyPermission.IMAGES_CREATE]
     url = f"/api/v1/captured-images/{line.id}/"
-    body = {"data": json.dumps({"name": "Renamed"}), "content_type": "application/json"}
+    body = json.dumps({"name": "Renamed"})
+    json_type = "application/json"
 
     assert (
-        api_client(colleague, organization, rename).patch(url, **body).status_code
+        api_client(colleague, organization, rename)
+        .patch(url, body, content_type=json_type)
+        .status_code
         == 404
     )
-    response = api_client(owner, organization, rename).patch(url, **body)
+    response = api_client(owner, organization, rename).patch(
+        url, body, content_type=json_type
+    )
 
     assert (response.status_code, response.json()["name"]) == (200, "Renamed")
 

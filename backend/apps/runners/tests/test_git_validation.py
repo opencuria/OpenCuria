@@ -140,8 +140,8 @@ def test_unstage_requires_head_token_and_validates_rename_source():
         "expected_head_revision": "c" * 64,
     }
     assert validate_git_args("unstage_patch", payload) == payload
-    validated = GitOperationIn(
-        operation="unstage_patch", repo_path="/workspace/repo", **payload
+    validated = GitOperationIn.model_validate(
+        {"operation": "unstage_patch", "repo_path": "/workspace/repo", **payload}
     )
     assert (
         validated.model_dump(exclude={"operation", "repo_path"}, exclude_none=True)
@@ -155,8 +155,11 @@ def test_unstage_requires_head_token_and_validates_rename_source():
         with pytest.raises(ValueError, match=message):
             validate_git_args("unstage_patch", {**payload, **changes})
         with pytest.raises(ValueError, match=message):
-            GitOperationIn(
-                operation="unstage_patch",
-                repo_path="/workspace/repo",
-                **{**payload, **changes},
+            GitOperationIn.model_validate(
+                {
+                    "operation": "unstage_patch",
+                    "repo_path": "/workspace/repo",
+                    **payload,
+                    **changes,
+                }
             )

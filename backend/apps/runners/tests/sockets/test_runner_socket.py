@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 import socketio
-from django.contrib.auth import get_user_model
 from django.utils import timezone
 
+from apps.accounts.models import User
 from apps.organizations.models import MembershipRole
 from apps.runners.enums import RunnerStatus, TaskStatus, TaskType
 from apps.runners.models.inventory import InventorySnapshot
@@ -171,8 +171,9 @@ async def test_runner_heartbeat_refreshes_liveness_before_reconciliation(
     service = sio_server.get_runner_service()
     reconcile = Mock(return_value=[])
     monkeypatch.setattr(service.heartbeat_reconciler, "handle_heartbeat", reconcile)
+    vanished = AsyncMock()
     monkeypatch.setattr(
-        service.heartbeat_reconciler, "reconcile_vanished_processes", AsyncMock()
+        service.heartbeat_reconciler, "reconcile_vanished_processes", vanished
     )
     Runner.objects.filter(pk=runner.pk).update(
         last_heartbeat_at=timezone.now() - timedelta(hours=1)
@@ -194,7 +195,7 @@ async def test_runner_heartbeat_refreshes_liveness_before_reconciliation(
     await receive(runner.sid, {**tick, "workspace_states_observed": True})
     assert reconcile.call_args.kwargs["workspaces"] == workspaces
     assert reconcile.call_args.kwargs["runner"].id == runner.id
-    service.heartbeat_reconciler.reconcile_vanished_processes.assert_awaited_once()
+    vanished.assert_awaited_once()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -253,7 +254,7 @@ async def test_runner_system_metrics_are_stored_and_old_samples_pruned(
 async def test_runner_inventory_is_recorded_for_the_current_session_only(
     runner_sio, runner
 ):
-    def scan(sequence: int, epoch: str) -> dict:
+    def scan(sequence: int, epoch: str) -> dict[str, object]:
         return {
             "schema_version": 1,
             "inventory_epoch": epoch,
@@ -266,7 +267,6 @@ async def test_runner_inventory_is_recorded_for_the_current_session_only(
                     "errors": [],
                     "resources": [],
                 }
-                for runtime in ["qemu"]
             ],
         }
 
@@ -389,9 +389,8 @@ async def test_runner_register_resolves_the_session_runner(runner_sio, runner):
 @pytest.mark.asyncio
 async def test_frontend_clients_join_their_user_room(monkeypatch):
     """Owner-scoped events reach every client of a user without subscriptions."""
-    user = get_user_model().objects.create_user(
-        email=f"sio-room-{uuid.uuid4().hex[:6]}@example.com", password="secret"
-    )
+    email = f"sio-room-{uuid.uuid4().hex[:6]}@example.com"
+    user = User.objects.create_user(email, email, "secret")
     server = socketio.AsyncServer(async_mode="asgi")
     frontend_socket.register_frontend_handlers(server)
     server.save_session = AsyncMock()

@@ -11,7 +11,9 @@ import pytest
 import socketio
 
 from apps.runners.realtime import frontend_socket
+from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.services.composition import RunnerRepositories, RunnerService
+from apps.runners.tests.support import mocked_repository
 from common import realtime
 from common.generated import realtime_frontend as frontend_events
 from common.workspace_lifecycle import WorkspaceStatus
@@ -45,10 +47,14 @@ def capture_socket(monkeypatch):
         current_task_id=uuid.uuid4(),
         runner=SimpleNamespace(id=uuid.uuid4(), is_online=True),
     )
+    workspaces = Mock()
+    workspaces.get_by_id.return_value = workspace
     service = RunnerService(
-        sio_server=server, repositories=RunnerRepositories(workspaces=Mock())
+        sio_server=server,
+        repositories=RunnerRepositories(
+            workspaces=mocked_repository(WorkspaceRepository, workspaces)
+        ),
     )
-    service.workspaces.get_by_id.return_value = workspace
     service.runner_transport.emit_to_runner = AsyncMock()
     monkeypatch.setattr("apps.runners.services.composition._root.service", service)
     monkeypatch.setattr(realtime, "get_sio_server", lambda: server)

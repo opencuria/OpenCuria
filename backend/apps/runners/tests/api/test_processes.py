@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from django.test import RequestFactory
 
+from apps.accounts.api_auth import API_KEY_ATTRIBUTE
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.runners.api import processes as process_api
 from apps.runners.enums import ProcessStatus
@@ -184,8 +185,10 @@ async def test_users_cannot_restart_or_delete_temporary_processes(
         HTTP_X_ORGANIZATION_ID=str(organization.id),
     )
     request.user = owner
-    request.api_key = APIKey(
-        user=owner, permissions=[permission.value for permission in PROCESSES]
+    setattr(
+        request,
+        API_KEY_ATTRIBUTE,
+        APIKey(user=owner, permissions=[permission.value for permission in PROCESSES]),
     )
 
     response = await getattr(process_api, f"{action}_process")(

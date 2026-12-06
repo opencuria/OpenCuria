@@ -36,7 +36,7 @@ OBSERVED_AT = datetime(2026, 10, 28, 12, tzinfo=UTC)
 READ = [APIKeyPermission.WORKSPACES_READ]
 
 
-def _read_both(workspace, client: Client) -> dict:
+def _read_both(workspace, client: Client):
     """List and detail expose the same workspace representation."""
     detail = client.get(f"/api/v1/workspaces/{workspace.id}/")
     listing = client.get("/api/v1/workspaces/")
@@ -306,7 +306,7 @@ def test_other_users_workspaces_are_not_found(
 CREATE = [APIKeyPermission.WORKSPACES_CREATE, APIKeyPermission.CREDENTIALS_READ]
 
 
-def _create(client: Client, image, credential) -> object:
+def _create(client: Client, image, credential):
     return client.post(
         "/api/v1/workspaces/",
         data=json.dumps(

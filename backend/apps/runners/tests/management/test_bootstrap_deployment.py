@@ -5,9 +5,9 @@ from __future__ import annotations
 from io import StringIO
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.core.management import CommandError, call_command
 
+from apps.accounts.models import User
 from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.models.images import (
@@ -65,7 +65,7 @@ def test_bootstrap_creates_admin_org_and_runner_without_images(db) -> None:
         stdout=out,
     )
 
-    user = get_user_model().objects.get(email="local-admin@example.com")
+    user = User.objects.get(email="local-admin@example.com")
     org = Organization.objects.get(slug="local-dev")
     runner = Runner.objects.get(name="local-runner", organization=org)
     membership = Membership.objects.get(user=user, organization=org)
@@ -130,7 +130,7 @@ def test_bootstrap_without_runner_creates_admin_and_org_only(db) -> None:
         stdout=out,
     )
 
-    user = get_user_model().objects.get(email="server-admin@example.com")
+    user = User.objects.get(email="server-admin@example.com")
     org = Organization.objects.get(slug="server-org")
 
     assert user.check_password("admin")
@@ -161,7 +161,7 @@ def test_bootstrap_reads_secrets_from_environment(db, monkeypatch) -> None:
 
     call_command("bootstrap_deployment", "--admin-email", "env@example.com")
 
-    user = get_user_model().objects.get(email="env@example.com")
+    user = User.objects.get(email="env@example.com")
     assert user.check_password("env-password")
     assert Runner.objects.get(name="local").api_token_hash == hash_token(
         "env-runner-token"
@@ -175,12 +175,10 @@ def test_bootstrap_requires_password_for_new_admin_only(db, monkeypatch) -> None
         call_command(
             "bootstrap_deployment", "--admin-email", "new@example.com", "--no-runner"
         )
-    assert not get_user_model().objects.filter(email="new@example.com").exists()
+    assert not User.objects.filter(email="new@example.com").exists()
 
     _bootstrap(email="kept@example.com", org="Kept", runner="r", token="runner-secret")
     call_command(
         "bootstrap_deployment", "--admin-email", "kept@example.com", "--no-runner"
     )
-    assert (
-        get_user_model().objects.get(email="kept@example.com").check_password("admin")
-    )
+    assert User.objects.get(email="kept@example.com").check_password("admin")

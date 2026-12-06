@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Mapping
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -59,7 +60,7 @@ def _url(workspace, suffix: str) -> str:
     return f"/api/v1/workspaces/{workspace.id}/{suffix}"
 
 
-def _post(client, url: str, payload: dict):
+def _post(client, url: str, payload: Mapping[str, object]):
     return client.post(url, data=json.dumps(payload), content_type="application/json")
 
 
@@ -154,7 +155,7 @@ def test_read_and_write_scopes_are_separate(workspace, owner, organization, git)
         {**STAGE, "operation": "list_repos"},
         {**STAGE, "operation": "working_diff"},
         {**STAGE, "author_name": "Mallory"},
-        {**STAGE, "env": {"GIT_DIR": "/tmp"}},
+        {**STAGE, "env": {"GIT_DIR": "/srv/other.git"}},
         {**STAGE, "argv": ["git", "status"]},
         {**STAGE, "unknown_field": "x"},
         {"operation": "commit", "repo_path": "/workspace/repo", "hash": "abc123"},

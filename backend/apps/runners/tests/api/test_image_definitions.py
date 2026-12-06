@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -55,11 +56,11 @@ def as_member(colleague, organization):
     return api_client(colleague, organization, PERMISSIONS)
 
 
-def _post(client, url: str, body: dict | None = None):
+def _post(client, url: str, body: Mapping[str, object] | None = None):
     return client.post(url, json.dumps(body or {}), content_type="application/json")
 
 
-def _patch(client, url: str, body: dict):
+def _patch(client, url: str, body: Mapping[str, object]):
     return client.patch(url, json.dumps(body), content_type="application/json")
 
 

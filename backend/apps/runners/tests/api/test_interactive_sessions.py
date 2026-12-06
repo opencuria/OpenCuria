@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Mapping
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -45,7 +46,9 @@ def desktop(workspace, monkeypatch):
     return service, gateway
 
 
-def _desktop(client, workspace_id, action: str, payload: dict | None = None):
+def _desktop(
+    client, workspace_id, action: str, payload: Mapping[str, object] | None = None
+):
     """Call a desktop route with its body contract (status is a GET)."""
     url = f"/api/v1/workspaces/{workspace_id}/desktop/{action}/"
     if action == "status":

@@ -134,6 +134,7 @@ class RunnerSystemMetrics(models.Model):
     range queries (e.g. "last N minutes") remain efficient.
     """
 
+    id: int
     runner: models.ForeignKey[Runner] = models.ForeignKey(
         Runner,
         on_delete=models.CASCADE,

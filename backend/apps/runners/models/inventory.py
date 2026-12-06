@@ -132,6 +132,7 @@ class InventoryResource(models.Model):
 class InventoryAlias(models.Model):
     """Another reference (path, name) under which a resource is known."""
 
+    id: int
     resource: models.ForeignKey[InventoryResource] = models.ForeignKey(
         InventoryResource, on_delete=models.CASCADE, related_name="aliases"
     )
@@ -152,6 +153,7 @@ class InventoryAlias(models.Model):
 class InventoryEdge(models.Model):
     """Missing dependency endpoints are stored as unknown resources, not discarded."""
 
+    id: int
     source: models.ForeignKey[InventoryResource] = models.ForeignKey(
         InventoryResource, on_delete=models.CASCADE, related_name="dependencies"
     )

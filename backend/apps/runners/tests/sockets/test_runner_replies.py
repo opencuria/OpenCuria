@@ -39,10 +39,10 @@ REPLIES = [
 ]
 
 
-def reply_payload(event: str, workspace_id: str) -> dict:
+def reply_payload(event: str, workspace_id: str) -> dict[str, object]:
     """Return a minimal conforming payload of reply *event*."""
     extra = next(keys for name, _, keys in REPLIES if name == event)
-    payload = {"workspace_id": workspace_id, **extra}
+    payload: dict[str, object] = {"workspace_id": workspace_id, **extra}
     if "connection_id" not in extra:
         payload["request_id"] = "request"
     return payload
@@ -56,6 +56,7 @@ def rpc_socket(monkeypatch, runner):
     server.emit = AsyncMock()
     server.get_session = AsyncMock(return_value={"runner_id": str(runner.id)})
     consumers = {method: Mock() for _, method, _ in REPLIES}
+    pace = AsyncMock()
     service = SimpleNamespace(
         runner_lifecycle=RunnerService().runner_lifecycle,
         runner_transport=SimpleNamespace(
@@ -65,12 +66,11 @@ def rpc_socket(monkeypatch, runner):
         process_rpc=SimpleNamespace(handle_reply=consumers["handle_reply"]),
         stream_transport=SimpleNamespace(
             handle_stream_reply=consumers["handle_stream_reply"],
-            pace_stream_reply=AsyncMock(),
+            pace_stream_reply=pace,
         ),
     )
     monkeypatch.setattr("apps.runners.services.composition._root.service", service)
-    server.service = service
-    return server, consumers
+    return server, consumers, pace
 
 
 @pytest.mark.django_db(transaction=True)
@@ -80,7 +80,7 @@ async def test_rpc_reply_routing(
     rpc_socket, runner, workspace, event, method, accepted
 ):
     """Route exact payloads to one consumer; only byte streams ACK acceptance."""
-    server, consumers = rpc_socket
+    server, consumers, pace = rpc_socket
     consumers[method].return_value = accepted
     data = reply_payload(event, str(workspace.id))
 
@@ -94,11 +94,9 @@ async def test_rpc_reply_routing(
     server.emit.assert_not_awaited()
     # Only accepted stream replies wait for their consumer before the ACK.
     if accepted and method == "handle_stream_reply":
-        server.service.stream_transport.pace_stream_reply.assert_awaited_once_with(
-            event, data
-        )
+        pace.assert_awaited_once_with(event, data)
     else:
-        server.service.stream_transport.pace_stream_reply.assert_not_awaited()
+        pace.assert_not_awaited()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -108,7 +106,7 @@ async def test_rpc_reply_rejects_invalid_session(
     rpc_socket, runner, event, method, rejected
 ):
     """Every reply requires the current authenticated, online runner session."""
-    server, consumers = rpc_socket
+    server, consumers, _pace = rpc_socket
     sid = runner.sid
     if rejected == "unauthenticated":
         server.get_session.return_value = {}
@@ -136,7 +134,7 @@ async def test_rpc_reply_rejects_payloads_off_contract(
     rpc_socket, runner, workspace, event, method
 ):
     """A reply missing a required key, or with a wrong type, never routes."""
-    server, consumers = rpc_socket
+    server, consumers, _pace = rpc_socket
     data = {**reply_payload(event, str(workspace.id)), "workspace_id": 7}
 
     result = await server.handlers["/"][event](runner.sid, data)
