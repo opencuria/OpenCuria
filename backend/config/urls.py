@@ -1,11 +1,9 @@
-"""
-URL configuration for opencuria backend.
-"""
+"""URL configuration for opencuria backend."""
 
 from __future__ import annotations
 
 from django.contrib import admin
-from django.http import HttpRequest
+from django.http import HttpRequest, HttpResponse
 from django.urls import path
 
 from apps.accounts.api import auth_router
@@ -59,7 +57,9 @@ api = ContractNinjaAPI(
 
 
 @api.exception_handler(ServiceUnavailableError)
-def service_unavailable(request, exc: ServiceUnavailableError):
+def service_unavailable(
+    request: HttpRequest, exc: ServiceUnavailableError
+) -> HttpResponse:
     """Report an unreachable backend process as retryable on every endpoint."""
     return api.create_response(
         request, {"detail": exc.message, "code": exc.code}, status=503
@@ -67,7 +67,7 @@ def service_unavailable(request, exc: ServiceUnavailableError):
 
 
 @api.exception_handler(InvalidRequestError)
-def invalid_request(request, exc: InvalidRequestError):
+def invalid_request(request: HttpRequest, exc: InvalidRequestError) -> HttpResponse:
     """Report missing or malformed request context as a client error."""
     return api.create_response(
         request, {"detail": exc.message, "code": exc.code}, status=400

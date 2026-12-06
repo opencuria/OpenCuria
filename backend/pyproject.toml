@@ -650,11 +650,11 @@ protected_modules = ["apps.*.api"]
 allowed_importers = ["config.urls", "apps.*.tests", "common.tests", "config.tests"]
 
 [[tool.importlinter.contracts]]
-# Socket.IO and raw ASGI entry points are mounted by the ASGI app only.
-name = "realtime adapters are mounted by config.asgi only"
+# Socket.IO and raw ASGI entry points are mounted by the ASGI router only.
+name = "realtime adapters are mounted by config.routing only"
 type = "protected"
 protected_modules = ["apps.*.realtime"]
-allowed_importers = ["config.asgi", "apps.*.tests", "common.tests", "config.tests"]
+allowed_importers = ["config.routing", "apps.*.tests", "common.tests", "config.tests"]
 
 [[tool.importlinter.contracts]]
 # Realtime adapters reach persistence through services only.

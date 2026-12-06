@@ -3,7 +3,7 @@
 Registers the runner (``/``) and frontend (``/frontend``, see
 ``frontend_socket``) handlers on the shared AsyncServer owned by
 ``common.realtime``. A thin adapter between the Socket.IO protocol and the
-runner services; only the ASGI entry point (config/asgi.py) imports it.
+runner services; only the ASGI router (config/routing.py) imports it.
 
 Every runner event comes from the catalogue in ``contracts/realtime``: a
 handler runs only for an authenticated, current runner session and only with

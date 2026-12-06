@@ -4,6 +4,7 @@ import asyncio
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from asgiref.typing import ASGIReceiveEvent, ASGISendEvent, LifespanScope
 
 from config import asgi
 
@@ -32,15 +33,19 @@ async def test_asgi_lifespan_owns_only_reply_transport(monkeypatch, startup_fail
     monkeypatch.setattr(
         "apps.notifications.services.worker.NotificationWorker", notifications
     )
-    incoming = asyncio.Queue()
-    outgoing = []
+    incoming: asyncio.Queue[ASGIReceiveEvent] = asyncio.Queue()
+    outgoing: list[ASGISendEvent] = []
     await incoming.put({"type": "lifespan.startup"})
     await incoming.put({"type": "lifespan.shutdown"})
 
-    async def send(message):
+    async def send(message: ASGISendEvent) -> None:
         outgoing.append(message)
 
-    await asgi.application({"type": "lifespan"}, incoming.get, send)
+    scope: LifespanScope = {
+        "type": "lifespan",
+        "asgi": {"version": "3.0", "spec_version": "2.0"},
+    }
+    await asgi.application(scope, incoming.get, send)
     start.assert_awaited_once()
     stop.assert_awaited_once()
     scheduler.assert_not_called()

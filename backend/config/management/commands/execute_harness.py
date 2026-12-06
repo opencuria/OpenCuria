@@ -6,6 +6,7 @@ import asyncio
 import signal
 
 from django.core.management.base import BaseCommand
+from typing_extensions import override
 
 from apps.harness.execution.service import (
     configure_execution_service,
@@ -19,7 +20,8 @@ class Command(BaseCommand):
 
     help = "Run the independent harness execution worker"
 
-    def handle(self, *args, **options) -> None:
+    @override
+    def handle(self, *args: object, **options: object) -> None:
         """Keep API lifetimes separate from agent and background-job ownership."""
         asyncio.run(self._run())
 
