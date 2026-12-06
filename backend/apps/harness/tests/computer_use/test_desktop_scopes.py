@@ -1,7 +1,7 @@
 """Exercise desktop actor lifetimes through their injected resource boundary."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 import pytest
@@ -15,7 +15,7 @@ async def test_resource_factory_runs_once_and_tears_down_in_its_opening_task() -
     closed = []
 
     @asynccontextmanager
-    async def open_runtime() -> AsyncIterator[DesktopScopeResources]:
+    async def open_runtime() -> AsyncGenerator[DesktopScopeResources, None]:
         owner = asyncio.current_task()
         opened.append(owner)
         resources = DesktopScopeResources(ToolRegistry())
@@ -50,7 +50,7 @@ async def test_failed_startup_is_reported_without_ending_other_actors() -> None:
     closed = []
 
     @asynccontextmanager
-    async def open_runtime() -> AsyncIterator[DesktopScopeResources]:
+    async def open_runtime() -> AsyncGenerator[DesktopScopeResources, None]:
         nonlocal attempts
         attempts += 1
         number = attempts
@@ -79,7 +79,7 @@ async def test_close_during_startup_joins_the_factory_cleanup() -> None:
     closed = asyncio.Event()
 
     @asynccontextmanager
-    async def open_runtime() -> AsyncIterator[DesktopScopeResources]:
+    async def open_runtime() -> AsyncGenerator[DesktopScopeResources, None]:
         owner = asyncio.current_task()
         try:
             started.set()

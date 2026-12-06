@@ -101,6 +101,7 @@ async def test_windows_runtime_skips_computer_use_and_runs_edge_playwright(
         assert opened[0].command == ["npx", *PLAYWRIGHT_MCP_WINDOWS_ARGS]
         assert "--no-sandbox" not in opened[0].command
         assert "--executable-path" not in opened[0].command
+        assert runtime.desktop is not None
         assert runtime.desktop.kind == "mcp"
         assert runtime.desktop.environment == {}
         status = await runtime.desktop.action("start")

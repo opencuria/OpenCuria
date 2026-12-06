@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 from uuid import uuid4
@@ -13,7 +13,7 @@ import anyio
 from apps.harness.access.guest import guest_of
 from apps.harness.access.shielding import cleanup_rpc
 
-from .desktop_leases import DesktopLease
+from .desktop_leases import DesktopLease, DesktopRpc
 from .recordings import is_valid_recording_path
 
 
@@ -32,7 +32,7 @@ class AgentDesktop:
 
     def __init__(
         self,
-        accessor: Any,
+        accessor: DesktopRpc,
         owner_id: str,
         on_failure: Callable[[], None] | None = None,
         *,
@@ -66,12 +66,12 @@ class AgentDesktop:
         async with self._lock:
             await self._reserve()
 
-    async def _reserve(self) -> None:
+    async def _reserve(self) -> DesktopLease:
         if self._closed:
             raise RuntimeError("Agent desktop is closed")
         if self.lease is not None:
             self.lease.check_health()
-            return
+            return self.lease
         lease = DesktopLease(
             self.accessor,
             kind=self.kind,
@@ -80,19 +80,26 @@ class AgentDesktop:
         )
         self.lease = lease
         self.binding = dict(await lease.reserve())
+        return lease
 
-    async def _start(self) -> None:
-        await self._reserve()
-        assert self.lease is not None
+    async def _start(self) -> DesktopLease:
+        lease = await self._reserve()
         # Revalidate readiness even if this run already holds the display.
-        await self.lease.hold(refresh=True)
-        self.binding.update(self.lease.binding)
+        await lease.hold(refresh=True)
+        self.binding.update(lease.binding)
+        return lease
+
+    def _reserved(self) -> DesktopLease:
+        """Return the lease of a desktop that recorded under the operation lock."""
+        if self.lease is None:
+            raise RuntimeError("Agent desktop holds no lease")
+        return self.lease
 
     async def _status(self) -> dict[str, Any]:
         if self._closed or self.lease is None:
             raise RuntimeError("Agent desktop is closed")
         result = await self.accessor.desktop_action(
-            "lease_status", {**self.lease._args(), "probe": True}
+            "lease_status", {**self.lease.claim(), "probe": True}
         )
         if not result.get("ok") or result.get("epoch") != self.binding["epoch"]:
             raise RuntimeError("Agent desktop status is unavailable or stale")
@@ -124,18 +131,16 @@ class AgentDesktop:
             return await self._status()
 
     @asynccontextmanager
-    async def operation(self, *, exclusive_input: bool) -> AsyncIterator[None]:
+    async def operation(self, *, exclusive_input: bool) -> AsyncGenerator[None, None]:
         """Keep stop and same-agent desktop calls out of an in-flight operation."""
         async with self._lock:
-            await self._start()
-            assert self.lease is not None
-            lease = self.lease
+            lease = await self._start()
             owns_input = False
             try:
                 if exclusive_input:
                     try:
                         result = await self.accessor.desktop_action(
-                            "input_acquire", lease._args()
+                            "input_acquire", lease.claim()
                         )
                     except BaseException:
                         # An uncertain acquire may arrive after cancellation.
@@ -154,7 +159,7 @@ class AgentDesktop:
                 if owns_input and not lease.closed:
                     try:
                         released = await cleanup_rpc(
-                            self.accessor.desktop_action("input_release", lease._args())
+                            self.accessor.desktop_action("input_release", lease.claim())
                         )
                         if not released.get("ok"):
                             raise RuntimeError("Desktop input release is unconfirmed")
@@ -170,8 +175,7 @@ class AgentDesktop:
                     "Recording start is unconfirmed; stop before retrying"
                 )
             return
-        assert self.lease is not None
-        lease = self.lease
+        lease = self._reserved()
         self._recording_path = (
             f"/workspace/.opencuria/computeruse/{self.recording_owner}/{uuid4()}.mp4"
         )
@@ -195,9 +199,8 @@ class AgentDesktop:
     async def _finish_recording(self) -> None:
         if not self._recording_path:
             return
-        assert self.lease is not None
         result = await self.accessor.desktop_action(
-            "record_stop", {**self.lease.owner, "run_id": self.owner_id}
+            "record_stop", {**self._reserved().owner, "run_id": self.owner_id}
         )
         if not result.get("ok"):
             raise RuntimeError("Desktop recording finalization is unconfirmed")

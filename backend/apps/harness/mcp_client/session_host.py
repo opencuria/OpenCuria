@@ -257,7 +257,7 @@ class ComputerUseSessionHost:
             return False
         try:
             status = await asyncio.wait_for(
-                self._accessor.desktop_action("lease_status", lease._args()),
+                self._accessor.desktop_action("lease_status", lease.claim()),
                 HEALTH_TIMEOUT_SECONDS,
             )
         except asyncio.CancelledError:

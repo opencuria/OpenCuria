@@ -2,6 +2,8 @@
 
 import asyncio
 import contextlib
+from collections.abc import Awaitable, Callable
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -9,12 +11,23 @@ import pytest
 from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.mcp_client.connection import McpServerConnection
 
+Reply = dict[str, Any]
+Handler = Callable[[str, dict[str, Any]], Awaitable[Reply]]
+
 
 class Accessor:
-    def __init__(self):
-        self.calls = []
+    """Records lease RPCs; a test may route them through its own ``handler``."""
 
-    async def desktop_action(self, action, args):
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.handler: Handler | None = None
+
+    async def desktop_action(self, action: str, args: dict[str, Any]) -> Reply:
+        if self.handler is not None:
+            return await self.handler(action, args)
+        return await self.answer(action, args)
+
+    async def answer(self, action: str, args: dict[str, Any]) -> Reply:
         self.calls.append((action, args))
         return {
             "ok": True,
@@ -49,7 +62,7 @@ async def test_reserve_idle_and_fresh_ownership():
 
 async def test_cancelled_reserve_compensated():
     accessor = Accessor()
-    original = accessor.desktop_action
+    original = accessor.answer
 
     async def action(name, args):
         result = await original(name, args)
@@ -57,7 +70,7 @@ async def test_cancelled_reserve_compensated():
             raise asyncio.CancelledError()
         return result
 
-    accessor.desktop_action = action
+    accessor.handler = action
     lease = DesktopLease(accessor, kind="mcp")
     with pytest.raises(asyncio.CancelledError):
         await lease.reserve()
@@ -68,18 +81,20 @@ async def test_renew_rejection_interrupts_without_recreate(monkeypatch):
     accessor = Accessor()
     failed = []
     lease = DesktopLease(accessor, kind="mcp", on_failure=lambda: failed.append(True))
-    original = accessor.desktop_action
+    original = accessor.answer
 
     async def action(name, args):
         if name == "renew":
             return {"ok": False}
         return await original(name, args)
 
-    accessor.desktop_action = action
+    accessor.handler = action
     await lease.reserve()
-    lease._renew_task.cancel()
+    renewal = lease._renew_task
+    assert renewal is not None
+    renewal.cancel()
     with contextlib.suppress(asyncio.CancelledError):
-        await lease._renew_task
+        await renewal
 
     async def sleep(_):
         return None
@@ -169,7 +184,7 @@ async def test_managed_spawn_reserved_and_bound(activation, monkeypatch):
 async def test_close_fences_gated_reserve_and_leaves_no_tasks(release_fails):
     accessor = Accessor()
     entered, resume = asyncio.Event(), asyncio.Event()
-    original = accessor.desktop_action
+    original = accessor.answer
 
     async def action(name, args):
         result = await original(name, args)
@@ -180,7 +195,7 @@ async def test_close_fences_gated_reserve_and_leaves_no_tasks(release_fails):
             raise RuntimeError("runner offline")
         return result
 
-    accessor.desktop_action = action
+    accessor.handler = action
     lease = DesktopLease(accessor, kind="mcp")
     reserve = asyncio.create_task(lease.reserve())
     await entered.wait()
@@ -192,6 +207,7 @@ async def test_close_fences_gated_reserve_and_leaves_no_tasks(release_fails):
     assert isinstance(results[0], RuntimeError)
     assert isinstance(results[1], RuntimeError) == release_fails
     assert lease._renew_task is None
+    assert lease._close_task is not None
     assert lease._close_task.done()
     assert "hold" not in [a for a, _ in accessor.calls]
 
@@ -199,7 +215,7 @@ async def test_close_fences_gated_reserve_and_leaves_no_tasks(release_fails):
 async def test_concurrent_close_joins_unknown_then_retries():
     accessor = Accessor()
     entered, resume = asyncio.Event(), asyncio.Event()
-    original = accessor.desktop_action
+    original = accessor.answer
     releases = 0
 
     async def action(name, args):
@@ -213,10 +229,11 @@ async def test_concurrent_close_joins_unknown_then_retries():
                 result["lease_state"] = "closing"
         return result
 
-    accessor.desktop_action = action
+    accessor.handler = action
     lease = DesktopLease(accessor, kind="mcp")
     await lease.reserve()
     renewal = lease._renew_task
+    assert renewal is not None
     first = asyncio.create_task(lease.aclose())
     await entered.wait()
     second = asyncio.create_task(lease.aclose())
@@ -237,7 +254,7 @@ async def test_concurrent_close_joins_unknown_then_retries():
 async def test_cancelled_attempt_release_failure_preserves_cancellation(operation):
     accessor = Accessor()
     entered = asyncio.Event()
-    original = accessor.desktop_action
+    original = accessor.answer
 
     async def action(name, args):
         result = await original(name, args)
@@ -248,7 +265,7 @@ async def test_cancelled_attempt_release_failure_preserves_cancellation(operatio
             raise RuntimeError("offline")
         return result
 
-    accessor.desktop_action = action
+    accessor.handler = action
     lease = DesktopLease(accessor, kind="mcp")
     if operation == "hold":
         await lease.reserve()
@@ -261,13 +278,14 @@ async def test_cancelled_attempt_release_failure_preserves_cancellation(operatio
         with pytest.raises(RuntimeError, match="offline"):
             await lease.aclose()
     assert lease._renew_task is None
+    assert lease._close_task is not None
     assert lease._close_task.done()
     assert accessor.calls[-1][0] == "release"
 
 
 async def test_hold_rejection_signals_owner_without_sdk_teardown():
     accessor = Accessor()
-    original = accessor.desktop_action
+    original = accessor.answer
     interrupted = []
 
     async def action(name, args):
@@ -275,7 +293,7 @@ async def test_hold_rejection_signals_owner_without_sdk_teardown():
             return {"ok": False}
         return await original(name, args)
 
-    accessor.desktop_action = action
+    accessor.handler = action
     lease = DesktopLease(
         accessor, kind="mcp", on_failure=lambda: interrupted.append(True)
     )

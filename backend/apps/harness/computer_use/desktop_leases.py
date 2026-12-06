@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Awaitable, Callable
+from typing import Any, Protocol
 from uuid import uuid4
 
 import structlog
@@ -15,12 +15,22 @@ from apps.harness.access.shielding import cleanup_rpc
 log = structlog.get_logger(__name__)
 
 
+class DesktopRpc(Protocol):
+    """Sends ``harness:desktop_action`` requests to the workspace's runner."""
+
+    def desktop_action(
+        self, action: str, args: dict[str, Any], /
+    ) -> Awaitable[dict[str, Any]]:
+        """Run *action* and return the runner result; raise on its ``error``."""
+        ...
+
+
 class DesktopLease:
     """Fresh, non-resurrectable lease for one connection or computer-use attempt."""
 
     def __init__(
         self,
-        accessor: Any,
+        accessor: DesktopRpc,
         *,
         kind: str,
         owner_id: str | None = None,
@@ -37,7 +47,7 @@ class DesktopLease:
         self.activation_revision = 0
         self.healthy = True
         self.closed = False
-        self._renew_task: asyncio.Task | None = None
+        self._renew_task: asyncio.Task[None] | None = None
         self._on_failure = on_failure
         self._lifecycle_lock = asyncio.Lock()
         self._close_task: asyncio.Task[None] | None = None
@@ -47,7 +57,8 @@ class DesktopLease:
         """Runner stream association, established before process spawn."""
         return {"lease_id": self.lease_id, "epoch": self.epoch}
 
-    def _args(self) -> dict[str, Any]:
+    def claim(self) -> dict[str, Any]:
+        """Identify this lease, its kind, owner and activation to the runner."""
         return {
             **self.owner,
             "kind": self.kind,
@@ -58,7 +69,7 @@ class DesktopLease:
 
     async def _rpc(self, action: str, args: dict[str, Any]) -> dict[str, Any]:
         result = await self.accessor.desktop_action(action, args)
-        if not isinstance(result, dict) or not result.get("ok"):
+        if not result.get("ok"):
             raise RuntimeError(f"Desktop lease {action} rejected")
         return result
 
@@ -73,7 +84,7 @@ class DesktopLease:
                 if self.closed:
                     raise RuntimeError("Desktop lease is closed")
                 self.attempted = True
-                result = await self._rpc("reserve", self._args())
+                result = await self._rpc("reserve", self.claim())
                 if (
                     result.get("epoch") != self.epoch
                     or result.get("lease_state") != "reserved"
@@ -89,7 +100,11 @@ class DesktopLease:
             try:
                 await self.aclose()
             except BaseException:
-                log.warning("desktop_lease_compensation_failed", lease_id=self.lease_id)
+                log.warning(
+                    "desktop_lease_compensation_failed",
+                    lease_id=self.lease_id,
+                    exc_info=True,
+                )
             raise
 
     async def hold(self, *, refresh: bool = False) -> None:
@@ -102,7 +117,7 @@ class DesktopLease:
                 self.activation_revision += 1
                 result = await self._rpc(
                     "hold",
-                    {**self._args(), "activation_revision": self.activation_revision},
+                    {**self.claim(), "activation_revision": self.activation_revision},
                 )
                 if (
                     result.get("epoch") != self.epoch
@@ -114,9 +129,12 @@ class DesktopLease:
                 self.held = True
         except BaseException as exc:
             self.healthy = False
-            if not self.closed and not isinstance(exc, asyncio.CancelledError):
-                if self._on_failure is not None:
-                    self._on_failure()
+            if (
+                not self.closed
+                and not isinstance(exc, asyncio.CancelledError)
+                and self._on_failure is not None
+            ):
+                self._on_failure()
             raise
 
     async def unhold(self) -> None:
@@ -126,7 +144,7 @@ class DesktopLease:
             self.activation_revision += 1
             result = await self._rpc(
                 "unhold",
-                {**self._args(), "activation_revision": self.activation_revision},
+                {**self.claim(), "activation_revision": self.activation_revision},
             )
             if (
                 result.get("epoch") != self.epoch
@@ -150,11 +168,12 @@ class DesktopLease:
                     "lease_state"
                 ) not in ("reserved", "held"):
                     raise RuntimeError("Desktop lease renewal rejected")
-        except asyncio.CancelledError:
-            raise
         except Exception:
+            # Task boundary: any renewal failure ends the lease's health.
             self.healthy = False
-            log.warning("desktop_lease_renew_failed", lease_id=self.lease_id)
+            log.warning(
+                "desktop_lease_renew_failed", lease_id=self.lease_id, exc_info=True
+            )
             if self._on_failure is not None:
                 self._on_failure()
 
@@ -178,7 +197,7 @@ class DesktopLease:
                 await task
         async with self._lifecycle_lock:
             if self.attempted:
-                result = await self._rpc("release", self._args())
+                result = await self._rpc("release", self.claim())
                 if result.get("lease_state") not in ("released", "expired"):
                     raise RuntimeError("Desktop lease closure unverified")
                 self.attempted = False

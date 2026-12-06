@@ -936,6 +936,7 @@ strict = [
   "apps/harness/api/voice.py",
   "apps/harness/apps.py",
   "apps/harness/compaction.py",
+  "apps/harness/computer_use",
   "apps/harness/constants.py",
   "apps/harness/contracts",
   "apps/harness/engines/catalog.py",

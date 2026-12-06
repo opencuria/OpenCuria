@@ -1,5 +1,8 @@
 """Validated recording references and bounded subagent output."""
 
+import posixpath
+import re
+
 
 def _video_markdown(recording_path: str) -> str:
     return f"\n\n![Computer use]({recording_path})"
@@ -8,22 +11,20 @@ def _video_markdown(recording_path: str) -> str:
 #: Canonical workspace-internal computer-use recording directory.
 _RECORDING_BASE = "/workspace/.opencuria/computeruse"
 
+_RECORDING_PREFIX = _RECORDING_BASE + "/"
+
 #: Safe runner run ids, mirroring
 #: ``runner/src/services/sessions/desktop/process.py::_RUN_ID_RE``.
-_SAFE_RUN_ID_PATTERN = None  # compiled lazily to keep import cost low
+_SAFE_RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
+#: Substrings that never occur in a canonical recording path.
+_UNSAFE_MARKERS = ("\x00", "\n", "\r", "\\", "://")
 
-def _safe_run_id_re():
-    import re
-
-    global _SAFE_RUN_ID_PATTERN
-    if _SAFE_RUN_ID_PATTERN is None:
-        _SAFE_RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-    return _SAFE_RUN_ID_PATTERN
+_RECORDING_EMBED = re.compile(r"!\[Computer use\]\(([^)]+)\)")
 
 
 def is_valid_recording_path(target: object) -> bool:
-    """True when *target* is a canonical workspace-internal recording path.
+    """Return whether *target* is a canonical workspace-internal recording path.
 
     Only absolute paths under
     ``/workspace/.opencuria/computeruse/<safe run id>/...`` ending in
@@ -31,36 +32,26 @@ def is_valid_recording_path(target: object) -> bool:
     other workspace paths, no backslashes/control chars). The runner
     always returns exactly such a path for ``record_start``/``record_stop``.
     """
-    import posixpath
-
     if not isinstance(target, str):
         return False
     candidate = target.strip()
-    if not candidate:
+    if any(marker in candidate for marker in _UNSAFE_MARKERS):
         return False
-    if "\x00" in candidate or "\n" in candidate or "\r" in candidate:
-        return False
-    if "\\" in candidate:
-        return False
-    if "://" in candidate:
-        return False
-    prefix = _RECORDING_BASE + "/"
-    if not candidate.startswith(prefix):
+    if not candidate.startswith(_RECORDING_PREFIX):
         return False
     if not candidate.lower().endswith(".mp4"):
         return False
-    rest = candidate[len(prefix) :]
-    if "/" not in rest:
-        return False
-    run_id, remainder = rest.split("/", 1)
-    if not run_id or _safe_run_id_re().match(run_id) is None:
-        return False
-    if not remainder:
-        return False
-    segments = remainder.split("/")
-    if any(seg in ("", ".", "..") for seg in segments):
+    if not _is_run_file(candidate.removeprefix(_RECORDING_PREFIX)):
         return False
     return posixpath.normpath(candidate) == candidate
+
+
+def _is_run_file(rest: str) -> bool:
+    """Return whether ``<run id>/<segments>`` names a file of a safe run id."""
+    run_id, _, remainder = rest.partition("/")
+    if not remainder or _SAFE_RUN_ID.match(run_id) is None:
+        return False
+    return all(segment not in ("", ".", "..") for segment in remainder.split("/"))
 
 
 def append_video_to_output(output: str, recording_path: str) -> str:
@@ -126,9 +117,7 @@ def extract_recording_path(output: str) -> str | None:
     paths, ``..``, wrong extensions) returns ``None`` so callers never
     preserve or forward an attacker-controlled marker.
     """
-    import re
-
-    match = re.search(r"!\[Computer use\]\(([^)]+)\)", output or "")
+    match = _RECORDING_EMBED.search(output or "")
     if match is None:
         return None
     target = match.group(1).strip()

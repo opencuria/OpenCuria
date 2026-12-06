@@ -450,7 +450,7 @@ class McpServerConnection(McpTransports):
             self._recording_path = path
         if self.tool_policy.get("exclusive_input"):
             binding = await self._accessor.desktop_action(
-                "input_acquire", lease._args()
+                "input_acquire", lease.claim()
             )
             if not binding.get("ok"):
                 raise ToolError("Workspace desktop is busy", tool=self.desc)
@@ -561,7 +561,7 @@ class McpServerConnection(McpTransports):
                 if owns_input and self.desktop_lease is not None:
                     await cleanup_rpc(
                         self._accessor.desktop_action(
-                            "input_release", self.desktop_lease._args()
+                            "input_release", self.desktop_lease.claim()
                         )
                     )
             try:

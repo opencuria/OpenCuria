@@ -197,7 +197,11 @@ async def test_tool_validation_and_run_bound_identity(desktop_workspace: Desktop
     assert not json.loads((await tool.execute({"action": "status"}, ctx)).output)[
         "own_claim"
     ]
-    for args in ({"action": "toggle"}, {"action": "start", "lease_id": "someone-else"}):
+    invalid: tuple[dict[str, object], ...] = (
+        {"action": "toggle"},
+        {"action": "start", "lease_id": "someone-else"},
+    )
+    for args in invalid:
         with pytest.raises(ValidationError):
             await tool.execute(args, ctx)
     assert json.loads((await tool.execute({"action": "start"}, ctx)).output)[
@@ -287,6 +291,7 @@ async def test_runtime_shares_binding_and_exposes_backend_tool_only_with_plugin(
         assert len(opened) == 2
         assert opened[0].desktop_lease is opened[1].desktop_lease
         assert opened[0].agent_desktop is opened[1].agent_desktop
+        assert runtime.desktop is not None
         assert not (await runtime.desktop.action("status"))["active"]
         registry = ToolRegistry()
         assert DesktopTool.name in runtime.register_tools(registry)
@@ -314,7 +319,9 @@ async def test_cancelled_cua_fences_worker_before_releasing_shared_input(
         order.append("worker_stopped")
         return CallToolResult(content=[])
 
-    cua._session.call_tool.side_effect = invoke
+    session = cua._session
+    assert isinstance(session, AsyncMock)
+    session.call_tool.side_effect = invoke
     original = desktop.accessor.desktop_action
 
     async def rpc(action, args=None):

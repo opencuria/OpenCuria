@@ -219,6 +219,7 @@ async def test_cancelled_scope_actor_finalizes_then_unwinds_its_sdk_scopes(
         workspace_id=str(world.workspace),
         accessor=world.accessor,
     )
+    resources = None
     with capture_logs() as logs:
         # Cancels the SDK scopes entered inside it, as a failing SDK task would.
         with anyio.CancelScope() as cancelled:
@@ -239,6 +240,7 @@ async def test_cancelled_scope_actor_finalizes_then_unwinds_its_sdk_scopes(
                 cancelled.cancel()
                 await anyio.sleep_forever()
     assert cancelled.cancelled_caught
+    assert resources is not None
     assert len(resources.recordings) == 1
     assert len(opened) == len(closed) == 1
     assert opened[0].close_count == 1
@@ -304,9 +306,11 @@ async def test_child_scope_opens_only_desktop_servers_with_frozen_config(
         )
         assert len(opened) == 3
         opened.clear()
-        first = await runtime.agent_scopes.tools("child-one")
-        assert await runtime.agent_scopes.tools("child-one") is first
-        second = await runtime.agent_scopes.tools("child-two")
+        scopes = runtime.agent_scopes
+        assert scopes is not None
+        first = await scopes.tools("child-one")
+        assert await scopes.tools("child-one") is first
+        second = await scopes.tools("child-two")
         assert first is not second
         assert first.names() == second.names() == ["mcp_playwright_browser_operate"]
         assert len(opened) == 2
