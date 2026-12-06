@@ -22,7 +22,7 @@ class TodoService:
 
     def replace(self, session_id: str, entries: list[TodoItem]) -> TodoList:
         """Validate and normalize every entry before replacing the stored list."""
-        items = []
+        items: list[TodoItem] = []
         for order, entry in enumerate(entries):
             if not entry.content.strip():
                 raise TodoValidationError("Todo content must not be empty")

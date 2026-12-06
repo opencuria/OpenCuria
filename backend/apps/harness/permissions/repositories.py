@@ -3,11 +3,25 @@
 from __future__ import annotations
 
 import uuid
+from typing import NotRequired, TypedDict, Unpack
 
 from django.db.models import Q
 from django.utils import timezone
 
 from . import models as perm_models
+
+
+class NewPermissionRequest(TypedDict):
+    """A pending permission request and the call that asked for it."""
+
+    organization_id: uuid.UUID
+    session_id: uuid.UUID
+    tool: str
+    pattern: str
+    workspace_id: NotRequired[uuid.UUID | None]
+    title: NotRequired[str]
+    message_id: NotRequired[uuid.UUID | None]
+    call_id: NotRequired[str]
 
 
 class PermissionRequestRepository:
@@ -17,26 +31,18 @@ class PermissionRequestRepository:
 
     @staticmethod
     def create(
-        *,
-        organization_id: uuid.UUID,
-        session_id: uuid.UUID,
-        tool: str,
-        pattern: str,
-        workspace_id: uuid.UUID | None = None,
-        title: str = "",
-        message_id: uuid.UUID | None = None,
-        call_id: str = "",
+        **request: Unpack[NewPermissionRequest],
     ) -> perm_models.PermissionRequest:
         """Create a pending permission request."""
         return perm_models.PermissionRequest.objects.create(
-            organization_id=organization_id,
-            workspace_id=workspace_id,
-            session_id=session_id,
-            message_id=message_id,
-            call_id=call_id or "",
-            tool=tool,
-            pattern=pattern,
-            title=title or "",
+            organization_id=request["organization_id"],
+            workspace_id=request.get("workspace_id"),
+            session_id=request["session_id"],
+            message_id=request.get("message_id"),
+            call_id=request.get("call_id") or "",
+            tool=request["tool"],
+            pattern=request["pattern"],
+            title=request.get("title") or "",
         )
 
     @staticmethod

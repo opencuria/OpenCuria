@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import uuid
 from dataclasses import dataclass
 
@@ -95,8 +96,6 @@ class PermissionService:
         workspace_id: uuid.UUID | None = None,
     ) -> bool:
         """Return whether a persisted grant covers this scoped tool action."""
-        import fnmatch
-
         patterns = self.allowlist.patterns_for(
             organization_id=organization_id,
             tool=tool,

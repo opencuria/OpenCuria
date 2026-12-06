@@ -22,4 +22,4 @@ class TodoList:
     """All todos of one session."""
 
     session_id: str
-    items: list[TodoItem] = field(default_factory=list)
+    items: list[TodoItem] = field(default_factory=list[TodoItem])

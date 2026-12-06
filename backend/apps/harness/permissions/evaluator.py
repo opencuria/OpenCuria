@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import structlog
+from typing_extensions import TypeIs
 
 log = structlog.get_logger(__name__)
 
@@ -75,7 +76,7 @@ class PermissionContext:
     doom_loop: bool = False
     mode: str = ""
     agent_name: str = ""
-    extra: dict[str, Any] = field(default_factory=dict)
+    extra: dict[str, Any] = field(default_factory=dict[str, Any])
 
 
 def _normalize_pattern(pattern: str) -> str:
@@ -102,12 +103,17 @@ def _validate_decision(decision: str, *, where: str) -> Decision:
     return decision
 
 
+def _is_granular(rule: object) -> TypeIs[dict[str, Any]]:
+    """Return whether a raw rule maps action patterns to decisions."""
+    return isinstance(rule, dict)
+
+
 def compile_rules(rules: dict[str, Any] | None) -> list[PermissionRule]:
     """Compile a raw rule dict into ordered PermissionRule entries."""
     compiled: list[PermissionRule] = []
     for order, (tool_pattern, raw) in enumerate((rules or {}).items()):
-        if isinstance(raw, dict):
-            granular = {
+        if _is_granular(raw):
+            granular: dict[str, Decision] = {
                 pattern: _validate_decision(
                     decision, where=f"rule '{tool_pattern}/{pattern}'"
                 )

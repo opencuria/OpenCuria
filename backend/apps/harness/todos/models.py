@@ -6,6 +6,8 @@ import uuid
 
 from django.db import models
 
+from common.models import creation_timestamp, update_timestamp, uuid_primary_key
+
 
 class TodoStatus(models.TextChoices):
     """Lifecycle states of a session todo."""
@@ -19,22 +21,28 @@ class TodoStatus(models.TextChoices):
 class Todo(models.Model):
     """One persistent todo entry of a harness session."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    session = models.ForeignKey(
+    session_id: uuid.UUID
+    id = uuid_primary_key()
+    # The session model lives in a higher harness layer than todos.
+    session: models.ForeignKey[models.Model] = models.ForeignKey(
         "harness.HarnessSession",
         on_delete=models.CASCADE,
         related_name="todos",
     )
-    content = models.TextField()
-    status = models.CharField(
+    content: models.TextField[str, str] = models.TextField()
+    status: models.CharField[str, str] = models.CharField(
         max_length=16,
         choices=TodoStatus.choices,
         default=TodoStatus.PENDING,
     )
-    priority = models.CharField(max_length=16, blank=True, default="medium")
-    order = models.PositiveIntegerField(default=0)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    priority: models.CharField[str, str] = models.CharField(
+        max_length=16, blank=True, default="medium"
+    )
+    order: models.PositiveIntegerField[int, int] = models.PositiveIntegerField(
+        default=0
+    )
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "harness_todo"
