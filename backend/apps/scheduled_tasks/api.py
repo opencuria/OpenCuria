@@ -71,6 +71,14 @@ def _scope(
     """
     if not check_api_key_permission(request, permission):
         return api_key_permission_denied(permission.value)
+    return _organization(request, member=member)
+
+
+def _organization(request: HttpRequest, *, member: bool = True) -> uuid.UUID | _Error:
+    """Return the request's organization after the API key scope check.
+
+    Async routes check the scope first themselves, then read this in a thread.
+    """
     try:
         org_id = get_organization_id(request)
         if member:
@@ -228,7 +236,9 @@ async def patch_scheduled_task(
     request: HttpRequest, task_id: uuid.UUID, payload: ScheduledTaskPatchIn
 ) -> Answer[ScheduledTaskOut]:
     """Change one of the caller's scheduled tasks."""
-    scope = await sync_to_async(_scope)(request, APIKeyPermission.HARNESS_RUN)
+    if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
+        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
+    scope = await sync_to_async(_organization)(request)
     if isinstance(scope, Status):
         return scope
     owner_id = authenticated_user(request).id
@@ -280,7 +290,9 @@ async def run_scheduled_task(
     request: HttpRequest, task_id: uuid.UUID
 ) -> Answer[ScheduledTaskRunOut]:
     """Run one of the caller's scheduled tasks now."""
-    scope = await sync_to_async(_scope)(request, APIKeyPermission.HARNESS_RUN)
+    if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
+        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
+    scope = await sync_to_async(_organization)(request)
     if isinstance(scope, Status):
         return scope
     owner_id = authenticated_user(request).id
