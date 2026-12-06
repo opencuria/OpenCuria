@@ -25,7 +25,6 @@ from .fields import (
     task_link,
 )
 from .runners import Runner
-from .workspaces import Task, Workspace
 
 if TYPE_CHECKING:
     from django.db.models.base import ModelBase
@@ -245,8 +244,9 @@ class ImageBuildJob(models.Model):
         default=Status.PENDING,
     )
     build_log = blank_text()
-    build_task: models.ForeignKey[Task | None] = models.ForeignKey(
-        Task,
+    #: Read by id only; workspaces depend on images, never the reverse.
+    build_task: models.ForeignKey[models.Model | None] = models.ForeignKey(
+        "runners.Task",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -381,8 +381,9 @@ class ImageInstance(WriteOnceRecord):
         related_name="image_instances",
     )
     origin_definition_id: uuid.UUID | None
-    origin_workspace: models.ForeignKey[Workspace | None] = models.ForeignKey(
-        Workspace,
+    #: Provenance; typed as a plain model so images never import workspaces.
+    origin_workspace: models.ForeignKey[models.Model | None] = models.ForeignKey(
+        "runners.Workspace",
         on_delete=models.SET_NULL,
         related_name="captured_image_instances",
         null=True,

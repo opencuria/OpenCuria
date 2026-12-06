@@ -16,18 +16,16 @@ from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
 
 from .fields import (
     blank_text,
-    child_task,
     counter,
     diagnostic_text,
     optional_timestamp,
 )
+from .images import ImageInstance
 from .runners import Runner
 
 if TYPE_CHECKING:
     from apps.accounts.models import User
     from apps.credentials.models import Credential
-
-    from .images import ImageInstance
 
 
 class Workspace(models.Model):
@@ -259,6 +257,11 @@ class Task(models.Model):
         return f"Task({str(self.id)[:8]}, {self.type}, {self.status})"
 
 
+def _child_task() -> models.ForeignKey[Task | None]:
+    """Return the task of a durable request's current phase (protected)."""
+    return models.ForeignKey(Task, null=True, on_delete=models.PROTECT)
+
+
 class WorkspaceProcess(models.Model):
     """
     A backend-tracked background process running inside a workspace.
@@ -435,7 +438,7 @@ class CaptureRequest(models.Model):
     resume_suppressed: models.BooleanField[bool, bool] = models.BooleanField(
         default=False
     )
-    child = child_task()
+    child = _child_task()
     child_id: uuid.UUID | None
     diagnostic = diagnostic_text()
     created_at = creation_timestamp()
@@ -469,7 +472,7 @@ class WorkspaceRecreateRequest(models.Model):
         max_length=16, default="remove"
     )
     final_running: models.BooleanField[bool, bool] = models.BooleanField(default=True)
-    child = child_task()
+    child = _child_task()
     child_id: uuid.UUID | None
     diagnostic = diagnostic_text()
     requested_by: models.ForeignKey[User | None] = models.ForeignKey(

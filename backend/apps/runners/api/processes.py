@@ -22,7 +22,7 @@ from common.exceptions import ConflictError, NotFoundError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
 
-from .common import Answer, missing_or_conflict, validation_error
+from .common import Answer, service_error, validation_error
 
 process_router = Router(tags=["workspaces"])
 
@@ -114,7 +114,7 @@ async def stop_process(
         )
         return Status(200, _process_to_out(process))
     except (NotFoundError, ConflictError) as e:
-        return missing_or_conflict(e)
+        return service_error(e)
 
 
 @process_router.post(
@@ -157,7 +157,7 @@ async def restart_process(
     except TemporaryProcessControlError as e:
         return error_status(400, e)
     except (NotFoundError, ConflictError) as e:
-        return missing_or_conflict(e)
+        return service_error(e)
     except ValueError as e:
         return validation_error(e)
 
@@ -196,4 +196,4 @@ async def delete_process(
     except TemporaryProcessControlError as e:
         return error_status(400, e)
     except (NotFoundError, ConflictError) as e:
-        return missing_or_conflict(e)
+        return service_error(e)

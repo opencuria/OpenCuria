@@ -8,13 +8,9 @@ change.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING
 
 from django.db import models
 from pydantic import JsonValue
-
-if TYPE_CHECKING:
-    from .workspaces import Task
 
 #: A JSON object column (lifecycle payloads, recipes, resource metadata).
 JsonObject = dict[str, JsonValue]
@@ -44,10 +40,12 @@ def diagnostic_text() -> models.TextField[str, str]:
     return models.TextField(blank=True)
 
 
-def task_link(db_column: str) -> models.ForeignKey[Task | None]:
-    """Return a link to the task running a lifecycle step of a row.
+def task_link(db_column: str) -> models.ForeignKey[models.Model | None]:
+    """Return a link to the task running a lifecycle step of an image row.
 
-    The task's deletion clears the link; tasks keep no reverse accessor.
+    The task's deletion clears the link; tasks keep no reverse accessor. Only
+    the id is read, so the link is typed as a plain model: image models never
+    import the task module, which depends on them.
     """
     return models.ForeignKey(
         "runners.Task",
@@ -57,8 +55,3 @@ def task_link(db_column: str) -> models.ForeignKey[Task | None]:
         related_name="+",
         db_column=db_column,
     )
-
-
-def child_task() -> models.ForeignKey[Task | None]:
-    """Return the task of a durable request's current phase (protected)."""
-    return models.ForeignKey("runners.Task", null=True, on_delete=models.PROTECT)

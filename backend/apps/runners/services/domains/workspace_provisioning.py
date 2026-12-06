@@ -24,6 +24,7 @@ from apps.runners.domain.provisioning import (
 )
 from apps.runners.enums import TaskType
 from apps.runners.exceptions import RunnerOfflineError
+from apps.runners.models.workspaces import Workspace
 from apps.runners.repositories.workspaces import NewWorkspace, QemuResources
 from apps.runners.services.infra.task_dispatch import WorkspaceDispatch
 from apps.runners.services.qemu_resources import (
@@ -48,7 +49,7 @@ if TYPE_CHECKING:
     from apps.credentials.services.credentials import ResolvedCredentials
     from apps.runners.models.images import ImageInstance
     from apps.runners.models.runners import Runner
-    from apps.runners.models.workspaces import Task, Workspace
+    from apps.runners.models.workspaces import Task
     from apps.runners.repositories.images import ImageInstanceRepository
     from apps.runners.services.infra.frontend_bus import FrontendBusService
     from apps.runners.services.infra.task_dispatch import TaskDispatchService
@@ -346,15 +347,18 @@ class WorkspaceProvisioningService:
             organization_id=organization_id,
         )
         source = image.origin_workspace
+        source = source if isinstance(source, Workspace) else None
         resources = await self._admit_guest(
             runner,
             image,
             (None, None, None),
             owner=user,
             current=(
-                getattr(source, "qemu_vcpus", None),
-                getattr(source, "qemu_memory_mb", None),
-                disk_size_for(getattr(source, "qemu_disk_size_gb", None), image),
+                None if source is None else source.qemu_vcpus,
+                None if source is None else source.qemu_memory_mb,
+                disk_size_for(
+                    None if source is None else source.qemu_disk_size_gb, image
+                ),
             ),
         )
 

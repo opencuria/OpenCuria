@@ -14,7 +14,12 @@ from apps.organizations.services import OrganizationService
 from apps.runners.models.workspaces import Workspace
 from apps.runners.services.composition import get_runner_service
 from common.api_errors import error_status
-from common.exceptions import ConflictError, NotFoundError
+from common.exceptions import (
+    AuthenticationError,
+    ConflictError,
+    NotFoundError,
+    ServiceError,
+)
 from common.schemas import ErrorOut
 
 _Body = TypeVar("_Body")
@@ -22,9 +27,20 @@ _Body = TypeVar("_Body")
 Answer = Status[_Body] | Status[ErrorOut] | Status[dict[str, str]]
 
 
-def missing_or_conflict(exc: NotFoundError | ConflictError) -> Status[ErrorOut]:
-    """Answer a missing resource with 404 and a state conflict with 409."""
-    return error_status(404 if isinstance(exc, NotFoundError) else 409, exc)
+#: The service errors routers answer with a status; each route catches its own.
+RoutedError = AuthenticationError | NotFoundError | ConflictError
+#: HTTP status of each routed error type (types are disjoint).
+_ERROR_STATUS: tuple[tuple[type[ServiceError], int], ...] = (
+    (AuthenticationError, 403),
+    (NotFoundError, 404),
+    (ConflictError, 409),
+)
+
+
+def service_error(exc: RoutedError) -> Status[ErrorOut]:
+    """Answer a refused caller with 403, a missing resource with 404, a conflict 409."""
+    status = next(code for kind, code in _ERROR_STATUS if isinstance(exc, kind))
+    return error_status(status, exc)
 
 
 def validation_error(exc: ValueError) -> Status[ErrorOut]:

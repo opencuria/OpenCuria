@@ -37,7 +37,7 @@ from common.schemas import ErrorOut
 from .common import (
     Answer,
     get_owned_workspace_async,
-    missing_or_conflict,
+    service_error,
     validation_error,
 )
 
@@ -102,7 +102,7 @@ async def start_terminal(
         )
         return Status(202, TerminalStartOut(task_id=task.id))
     except (NotFoundError, ConflictError) as e:
-        return missing_or_conflict(e)
+        return service_error(e)
 
 
 @interactive_session_router.post(
@@ -125,7 +125,7 @@ async def start_desktop(
         )
         return Status(202, DesktopStartOut(task_id=task.id))
     except (NotFoundError, ConflictError) as e:
-        return missing_or_conflict(e)
+        return service_error(e)
 
 
 @interactive_session_router.post(
@@ -170,7 +170,7 @@ async def stop_desktop(
         task = await _viewer_step(request, workspace_id, payload, sessions.stop_desktop)
         return Status(202, DesktopStopOut(task_id=task.id))
     except (NotFoundError, ConflictError) as e:
-        return missing_or_conflict(e)
+        return service_error(e)
 
 
 @interactive_session_router.post(
@@ -194,7 +194,7 @@ async def renew_desktop(
         )
         return Status(200, DesktopRenewOut.model_validate(result))
     except (NotFoundError, ConflictError) as e:
-        return missing_or_conflict(e)
+        return service_error(e)
 
 
 @interactive_session_router.post(
@@ -219,7 +219,7 @@ async def take_desktop_control(
         )
         return Status(200, DesktopTakeControlOut(aborted_session_ids=aborted_ids))
     except (NotFoundError, ConflictError) as e:
-        return missing_or_conflict(e)
+        return service_error(e)
 
 
 @interactive_session_router.get(
@@ -246,7 +246,7 @@ async def desktop_status(
         )
         return Status(200, DesktopStatusOut.model_validate(result))
     except (NotFoundError, ConflictError) as e:
-        return missing_or_conflict(e)
+        return service_error(e)
 
 
 @interactive_session_router.post(
@@ -280,7 +280,7 @@ async def desktop_clipboard_write(
         )
         return Status(200, DesktopClipboardReadOut(text=text))
     except (NotFoundError, ConflictError) as e:
-        return missing_or_conflict(e)
+        return service_error(e)
     except ValueError as e:
         return validation_error(e)
 
@@ -315,7 +315,7 @@ async def desktop_clipboard_read(
         )
         return Status(200, DesktopClipboardReadOut(text=text))
     except (NotFoundError, ConflictError) as e:
-        return missing_or_conflict(e)
+        return service_error(e)
     except (RuntimeError, TimeoutError, SocketIOTimeoutError):
         if not options.copy_selection:
             raise

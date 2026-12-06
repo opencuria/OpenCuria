@@ -46,8 +46,8 @@ from .common import (
     Answer,
     get_owned_workspace,
     get_owned_workspace_async,
-    missing_or_conflict,
     require_org_membership_async,
+    service_error,
     validation_error,
 )
 
@@ -72,7 +72,7 @@ async def _start_step(
         await get_owned_workspace_async(request, org_id, workspace_id)
         return Status(202, await step(lifecycle, workspace_id))
     except (NotFoundError, ConflictError) as e:
-        return missing_or_conflict(e)
+        return service_error(e)
 
 
 @workspace_router.get(
@@ -177,7 +177,7 @@ async def create_workspace(
     try:
         return Status(202, await _provision(request, org_id, payload))
     except (NotFoundError, ConflictError) as e:
-        return missing_or_conflict(e)
+        return service_error(e)
     except ValueError as e:
         return Status(400, ErrorOut(detail=str(e), code="invalid_credentials"))
     except RuntimeError as e:
@@ -280,7 +280,7 @@ async def update_workspace(
     try:
         return Status(200, await _apply_edit(request, org_id, workspace_id, payload))
     except (NotFoundError, ConflictError) as e:
-        return missing_or_conflict(e)
+        return service_error(e)
     except ValueError as e:
         return validation_error(e)
 
@@ -367,4 +367,4 @@ async def recreate_workspace(
     except RunnerOfflineError as e:
         return Status(409, ErrorOut(detail=str(e), code="runner_offline"))
     except (NotFoundError, ConflictError) as e:
-        return missing_or_conflict(e)
+        return service_error(e)
