@@ -6,6 +6,7 @@ import asyncio
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -21,6 +22,19 @@ from apps.harness.repositories.engine_runs import HarnessRunRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.recovery import RunRecoveryService
+from apps.harness.runs.state import ActiveRun, RunRegistry
+
+
+def _record(registry: RunRegistry, key: str) -> ActiveRun:
+    record = registry.get(key)
+    assert record is not None
+    return record
+
+
+def _current_task() -> asyncio.Task[Any]:
+    task = asyncio.current_task()
+    assert task is not None
+    return task
 
 
 @pytest.mark.django_db(transaction=True)
@@ -230,7 +244,7 @@ def test_recovery_clears_only_matching_stop_intent_and_external_projections():
     # Failed external cleanup releases heavy runtime state but retains identity
     # while the explicit stop bit still has an outstanding recovery obligation.
     registry.release_context("root")
-    assert registry.get("root").assistant_message_id == "old-root"
+    assert _record(registry, "root").assistant_message_id == "old-root"
     registry.attach_context(
         "projection",
         {
@@ -314,14 +328,14 @@ async def test_recovery_never_drops_a_matching_task_or_admission_reference():
     registry.start_execution("root", task)
     await task
     service.reconcile_recovered_run("root", "old-root")
-    assert registry.get("root").task is task
-    assert registry.get("root").abort_requested
+    assert _record(registry, "root").task is task
+    assert _record(registry, "root").abort_requested
     registry.release_task("root", task)
     registry.release_context("root")
-    registry.begin_admission("root", asyncio.current_task())
+    registry.begin_admission("root", _current_task())
     service.reconcile_recovered_run("root", "old-root")
-    assert registry.get("root").admission is asyncio.current_task()
-    assert registry.get("root").abort_requested
+    assert _record(registry, "root").admission is asyncio.current_task()
+    assert _record(registry, "root").abort_requested
 
 
 async def test_recovery_does_not_publish_stale_idle_over_local_fresh_admission(
@@ -338,7 +352,7 @@ async def test_recovery_does_not_publish_stale_idle_over_local_fresh_admission(
         uuid.uuid4(),
     )
     registry = service.run_registry
-    registry.begin_admission(str(session_id), asyncio.current_task())
+    registry.begin_admission(str(session_id), _current_task())
     registry.attach_context(str(session_id), {"message_id": str(fresh_message_id)})
     # The repository snapshot was read before the fresh local admission began.
     row = SimpleNamespace(
@@ -351,8 +365,10 @@ async def test_recovery_does_not_publish_stale_idle_over_local_fresh_admission(
     worker.runs.repository = SimpleNamespace(get_by_id=lambda _: row)
     await worker._publish_recovered(uuid.uuid4())
     service.emit_frontend.assert_not_awaited()
-    assert registry.get(str(session_id)).admission is asyncio.current_task()
-    assert registry.get(str(session_id)).assistant_message_id == str(fresh_message_id)
+    assert _record(registry, str(session_id)).admission is asyncio.current_task()
+    assert _record(registry, str(session_id)).assistant_message_id == str(
+        fresh_message_id
+    )
 
 
 @pytest.mark.parametrize("recovered", [False, True])
