@@ -36,15 +36,12 @@ describe('chatUpload', () => {
   })
 
   it('detects file drags and extracts dropped files', () => {
-    const fileDrag = { dataTransfer: { types: ['Files'] } } as unknown as DragEvent
-    const textDrag = { dataTransfer: { types: ['text/plain'] } } as unknown as DragEvent
-    expect(isFileDrag(fileDrag)).toBe(true)
-    expect(isFileDrag(textDrag)).toBe(false)
-    expect(isFileDrag({} as DragEvent)).toBe(false)
+    expect(isFileDrag({ dataTransfer: { types: ['Files'] } })).toBe(true)
+    expect(isFileDrag({ dataTransfer: { types: ['text/plain'] } })).toBe(false)
+    expect(isFileDrag({})).toBe(false)
 
     const file = new File(['x'], 'x.txt')
-    const drop = { dataTransfer: { files: [file] } } as unknown as DragEvent
-    expect(getDroppedFiles(drop)).toEqual([file])
-    expect(getDroppedFiles({} as DragEvent)).toEqual([])
+    expect(getDroppedFiles({ dataTransfer: { files: [file] } })).toEqual([file])
+    expect(getDroppedFiles({})).toEqual([])
   })
 })

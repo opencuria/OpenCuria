@@ -43,27 +43,28 @@ export function makeFileLink(
   }
 }
 
+type Api = WorkspaceFilesApi
+
 function createFake(): Mocked<WorkspaceFilesApi> {
   return {
-    link: vi.fn((_workspaceId: string, path: string) => Promise.resolve(makeFileLink(path))),
-    peekLink: vi.fn(() => undefined),
-    forget: vi.fn(),
-    createUpload: vi.fn(),
-    upload: vi.fn(
-      (_workspaceId: string, input: { directory: string; filename: string; body: Blob }) =>
-        Promise.resolve({
-          path: `${input.directory}/${input.filename}`,
-          size: input.body.size,
-        }),
+    link: vi.fn<Api['link']>((_workspaceId, path) => Promise.resolve(makeFileLink(path))),
+    peekLink: vi.fn<Api['peekLink']>(() => undefined),
+    forget: vi.fn<Api['forget']>(),
+    createUpload: vi.fn<Api['createUpload']>(),
+    upload: vi.fn<Api['upload']>((_workspaceId, input) =>
+      Promise.resolve({
+        path: `${input.directory}/${input.filename}`,
+        size: input.body.size,
+      }),
     ),
-    readBytes: vi.fn((_workspaceId: string, path: string) =>
+    readBytes: vi.fn<Api['readBytes']>((_workspaceId, path) =>
       Promise.resolve({
         link: makeFileLink(path),
         bytes: new Uint8Array(),
         truncated: false,
       }),
     ),
-  } as unknown as Mocked<WorkspaceFilesApi>
+  }
 }
 
 const fake = createFake()

@@ -49,7 +49,16 @@ describe('workspace transition state', () => {
     setActivePinia(createPinia())
     const store = useWorkspaceStore()
     store.workspaces = [makeWorkspace({ runner_online: false })]
-    vi.mocked(workspacesApi.deleteWorkspace).mockResolvedValue({ id: 'remove-task' } as never)
+    vi.mocked(workspacesApi.deleteWorkspace).mockResolvedValue({
+      id: 'remove-task',
+      runner_id: 'runner-1',
+      workspace_id: 'workspace-1',
+      type: 'remove_workspace',
+      status: 'pending',
+      error: '',
+      created_at: '2026-03-29T10:00:00.000Z',
+      completed_at: null,
+    })
     vi.mocked(workspacesApi.listWorkspaces).mockResolvedValue([
       makeWorkspace({
         runner_online: false,
@@ -98,7 +107,7 @@ describe('workspace transition state', () => {
         ? new Promise((resolve) => {
             resolveFirst = resolve
           })
-        : Promise.resolve(second as never),
+        : Promise.resolve(second),
     )
     const a = store.fetchWorkspaceDetail('workspace-1')
     const duplicate = store.fetchWorkspaceDetail('workspace-1')
@@ -258,7 +267,7 @@ describe('automatic capture fence', () => {
   it('ignores a pre-request REST null and reconciles a fresh REST completion after acceptance', async () => {
     const store = useWorkspaceStore()
     store.workspaces = [makeWorkspace()]
-    let resolveDetail!: (value: never) => void
+    let resolveDetail!: (value: Workspace) => void
     vi.mocked(workspacesApi.getWorkspace).mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -267,7 +276,7 @@ describe('automatic capture fence', () => {
     )
     const detail = store.fetchWorkspaceDetail('workspace-1')
     await store.captureImage('workspace-1', () => Promise.resolve())
-    resolveDetail(makeWorkspace() as never)
+    resolveDetail(makeWorkspace())
     await detail
     expect(store.isWorkspaceTransitioning('workspace-1')).toBe(true)
     vi.mocked(workspacesApi.getWorkspace).mockResolvedValue(makeWorkspace())

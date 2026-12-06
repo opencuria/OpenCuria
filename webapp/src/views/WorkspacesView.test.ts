@@ -15,7 +15,7 @@ const workspaceStore = {
   loading: false,
   loaded: true,
   error: null,
-  getWorkspaceTransitionLabel: () => null,
+  getWorkspaceTransitionLabel: (): string | null => null,
 }
 const runnerStore = {
   runners: [{ id: 'runner-1' }, { id: 'runner-2' }] as Runner[],
@@ -126,7 +126,7 @@ describe('WorkspacesView workspace storage', () => {
 
   it('F080 prioritizes runner offline on cards while an operation is interrupted', async () => {
     workspaceStore.workspaces = [makeWorkspace('offline', { runner_online: false })]
-    vi.spyOn(workspaceStore, 'getWorkspaceTransitionLabel').mockReturnValue('Capturing' as never)
+    vi.spyOn(workspaceStore, 'getWorkspaceTransitionLabel').mockReturnValue('Capturing')
     const wrapper = mountView()
     await flushPromises()
     expect(wrapper.getComponent(WorkspaceCard).get('[title="Runner offline"]').text()).toBe(

@@ -14,14 +14,6 @@ import { present } from '@/components/queries.fixtures'
  * `@/services/socket` itself, because vi.mock is hoisted per file.
  */
 
-type ClipboardCopyContent = string | (() => Promise<string>)
-interface ClipboardCopyOptions {
-  success?: 'toast' | 'silent'
-  signal?: AbortSignal
-  context?: Window
-  fallback?: 'dialog' | 'none'
-}
-
 const scopes: ReturnType<typeof effectScope>[] = []
 const restoreClipboardStubs: (() => void)[] = []
 
@@ -43,12 +35,8 @@ export function stubExecCommand(order: string[] = [], commandResult = true) {
   return { exec, setData }
 }
 
-export function clipboardCopyCalls(): [ClipboardCopyContent, string, ClipboardCopyOptions?][] {
-  return (
-    copyToClipboard as unknown as {
-      mock: { calls: [ClipboardCopyContent, string, ClipboardCopyOptions?][] }
-    }
-  ).mock.calls
+export function clipboardCopyCalls(): Parameters<typeof copyToClipboard>[] {
+  return vi.mocked(copyToClipboard).mock.calls
 }
 
 export function stubNavigatorClipboard(

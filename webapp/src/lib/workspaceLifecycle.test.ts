@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import type { Workspace, WorkspaceStatus } from '@opencuria/client/types/workspaces'
+import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { getWorkspaceActionAvailability } from '@opencuria/chat-core/workspaceLifecycle'
 
@@ -32,13 +33,27 @@ beforeEach(() => setActivePinia(createPinia()))
 
 describe('canonical lifecycle state/action matrix', () => {
   it.each(cases)('$id $status online=$runner_online recovery=$intervention_required', (row) => {
-    const workspace = {
-      ...row,
+    const { status, runner_online, intervention_required } = row
+    const workspace = buildWorkspace({
       id: 'workspace-matrix',
+      status,
+      runner_online,
+      intervention_required,
       active_operation: null,
       credentials_present: false,
-      base_image: { id: 'image-1' },
-    } as unknown as Workspace
+      base_image: {
+        id: 'image-1',
+        line_kind: 'captured',
+        line_id: 'line',
+        name: 'Image',
+        version: 1,
+        message: '',
+        status: 'ready',
+        latest_id: 'image-1',
+        latest_version: 1,
+        update_available: false,
+      },
+    })
     const store = useWorkspaceStore()
     store.workspaces = [workspace]
     const actions = getWorkspaceActionAvailability(

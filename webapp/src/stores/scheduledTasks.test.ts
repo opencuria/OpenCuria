@@ -6,6 +6,9 @@ import { useScheduledTaskStore } from './scheduledTasks'
 import type { ScheduledTask } from '@opencuria/chat-core/scheduledTasks'
 import { buildScheduledTask } from '@opencuria/chat-core/scheduledTasks.fixtures'
 
+/** The smallest create input the API accepts. */
+const input = { name: 'Task', workspace_id: 'ws-1', prompt: 'Run it' }
+
 const api = vi.hoisted(() => ({
   list: vi.fn(),
   create: vi.fn(),
@@ -74,7 +77,7 @@ describe('scheduled task store', () => {
     api.create.mockRejectedValueOnce(new Error('create denied'))
     api.update.mockRejectedValueOnce(new Error('update denied'))
     api.remove.mockRejectedValueOnce(new Error('delete denied'))
-    await expect(store.create({} as never)).rejects.toThrow('create denied')
+    await expect(store.create(input)).rejects.toThrow('create denied')
     await expect(store.update('existing', { name: 'changed' })).rejects.toThrow('update denied')
     await expect(store.remove('existing')).rejects.toThrow('delete denied')
     expect(store.tasks.map((item) => item.name)).toEqual(['existing'])
@@ -129,7 +132,7 @@ describe('scheduled task store', () => {
     store.tasks = [task('existing')]
     const refresh = store.refresh()
     api.create.mockResolvedValue(task('created'))
-    await store.create({} as never)
+    await store.create(input)
     resolve([task('existing')])
     await refresh
     expect(store.tasks.map((item) => item.id)).toEqual(['existing', 'created'])
