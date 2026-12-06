@@ -39,18 +39,18 @@ def headers() -> dict[str, str]:
 def test_bad_organization_header_is_a_client_error(
     client, headers, route, org_header, detail
 ):
-    del headers["HTTP_X_ORGANIZATION_ID"]
+    del headers["X-Organization-Id"]
     if org_header is not None:
-        headers["HTTP_X_ORGANIZATION_ID"] = org_header
+        headers["X-Organization-Id"] = org_header
 
-    response = client.get(route.format(workspace_id=uuid.uuid4()), **headers)
+    response = client.get(route.format(workspace_id=uuid.uuid4()), headers=headers)
 
     assert response.status_code == 400, response.content
     assert response.json() == {"detail": detail, "code": "invalid_request"}
 
 
 def test_valid_organization_header_reaches_the_route(client, headers):
-    response = client.get("/api/v1/workspaces/", **headers)
+    response = client.get("/api/v1/workspaces/", headers=headers)
 
     assert response.status_code == 200, response.content
 
