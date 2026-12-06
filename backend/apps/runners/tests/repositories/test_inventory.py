@@ -63,6 +63,15 @@ def test_malformed_snapshot_transaction_rolls_back(runner):
     assert InventorySnapshot.objects.count() == 0
 
 
+def test_scan_with_non_text_runtime_errors_is_rejected(runner):
+    """Runtime errors are stored and served as text; anything else is malformed."""
+    payload = scan()
+    payload["runtimes"][0]["errors"] = ["disk unreadable", 7]
+    assert not InventoryRepository.record(str(runner.id), runner.sid, payload)
+    assert InventorySnapshot.objects.count() == 0
+    assert InventoryRepository.record(str(runner.id), runner.sid, scan())
+
+
 def test_workspace_join_uses_actual_metadata(runner, workspace):
     payload = scan(
         resources=[
