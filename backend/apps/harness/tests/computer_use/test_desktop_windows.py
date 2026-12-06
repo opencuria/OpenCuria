@@ -3,9 +3,11 @@
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+from apps.harness.access.guest import WINDOWS_GUEST
 from apps.harness.computer_use.desktop import AgentDesktop
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.mcp_client.runtime import McpRuntime
+from apps.harness.tests.computer_use.lease_support import DesktopWorld, LedgerAccessor
 from apps.harness.tools.base import ToolRegistry
 from apps.harness.tools.desktop import DesktopTool
 from apps.plugins.services.runtime_snapshot import (
@@ -18,18 +20,9 @@ from apps.plugins.services.runtime_snapshot import (
 )
 
 
-def _windows_accessor(world):
+def _windows_accessor(world: DesktopWorld) -> LedgerAccessor:
     """The fixture's runner ledger, addressed as a Windows workspace."""
-    from apps.harness.access.guest import WINDOWS_GUEST
-
-    class WindowsAccessor:
-        workspace_id = str(world.workspace)
-        guest = WINDOWS_GUEST
-
-        async def desktop_action(self, action, args=None):
-            return await world.manager.desktop_action(world.workspace, action, args)
-
-    return WindowsAccessor()
+    return LedgerAccessor(world.runner, guest=WINDOWS_GUEST)
 
 
 def _guest_aware_plugins() -> tuple[EffectivePluginSnapshot, ...]:
@@ -118,7 +111,7 @@ async def test_windows_runtime_skips_computer_use_and_runs_edge_playwright(
         assert execution._environment == {}
     finally:
         await runtime.aclose()
-    assert not await world.store.list_unfinished(str(world.workspace))
+    assert not world.runner.unfinished()
 
 
 async def test_windows_desktop_server_connection_gets_no_x11_env(

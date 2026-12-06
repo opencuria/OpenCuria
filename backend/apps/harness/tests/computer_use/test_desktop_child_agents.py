@@ -164,7 +164,7 @@ def _scripted_computer_use(world, *, tool_policy=None):
         opened.append(process)
         return process
 
-    world.accessor.open_process = open_process
+    world.accessor.opener = open_process
     plugin = EffectivePluginSnapshot(
         id=uuid4(),
         name="Computer Use",
@@ -211,15 +211,6 @@ async def test_cancelled_scope_actor_finalizes_then_unwinds_its_sdk_scopes(
     from apps.harness.mcp_client.runtime import _open_desktop_scope
 
     world = desktop_workspace
-    runner = world.manager._get_runtime(world.workspace)
-    runner.probe_managed_token = AsyncMock(
-        return_value={"boot_id": "boot", "init_starttime": "1"}
-    )
-    runner.spawn_process = AsyncMock(return_value=object())
-    runner.process_wait = AsyncMock(return_value=0)
-    runner.close_managed_process = AsyncMock(return_value=True)
-    runner.process_close = AsyncMock(return_value=True)
-    world.manager._get_desktop_geometry = AsyncMock(return_value=(1280, 720))
     prepared, opened, closed = _scripted_computer_use(
         world, tool_policy={"desktop_kind": "computeruse"}
     )
@@ -251,7 +242,8 @@ async def test_cancelled_scope_actor_finalizes_then_unwinds_its_sdk_scopes(
     assert len(resources.recordings) == 1
     assert len(opened) == len(closed) == 1
     assert opened[0].close_count == 1
-    assert not await world.store.list_unfinished(str(world.workspace))
+    assert not world.runner.unfinished()
+    assert world.runner.actions("record_stop")
     assert not _close_failures(logs)
 
 

@@ -1,4 +1,4 @@
-"""Agent claims against the real runner ledger and desktop lifecycle manager."""
+"""Agent claims against a contract-level runner ledger."""
 
 import asyncio
 import json
@@ -10,16 +10,17 @@ import pytest
 from mcp.types import CallToolResult
 from pydantic import ValidationError
 
-from apps.harness.access.base import MissingAccessor
+from apps.harness.access.base import MissingAccessor, RunnerAccessorError
 from apps.harness.access.environment import ExecutionEnvironmentAccessor
 from apps.harness.access.process_launch import (
     BackgroundProcessLaunch,
     ProcessStreamLaunch,
 )
-from apps.harness.computer_use.desktop import AgentDesktop
+from apps.harness.computer_use.desktop import AgentDesktop, DesktopBusyError
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.mcp_client.runtime import McpRuntime
 from apps.harness.tests.computer_use.desktop_support import connection
+from apps.harness.tests.computer_use.lease_support import DesktopWorld
 from apps.harness.tools.base import ToolContext, ToolRegistry
 from apps.harness.tools.desktop import DesktopTool
 from apps.plugins.services.runtime_snapshot import (
@@ -33,7 +34,7 @@ from apps.plugins.services.runtime_snapshot import (
 
 
 async def test_status_distinguishes_other_claim_and_start_always_acquires_own(
-    desktop_workspace,
+    desktop_workspace: DesktopWorld,
 ):
     world = desktop_workspace
     viewer = {
@@ -58,20 +59,20 @@ async def test_status_distinguishes_other_claim_and_start_always_acquires_own(
     }
     await asyncio.gather(first.action("start"), second.action("start"))
     assert (await first.action("status"))["other_claim_count"] == 2
-    # Closing the viewer cannot drop either agent's claim.
     await world.accessor.desktop_action("release", viewer)
     await first.action("stop")
     assert (await second.action("status"))["own_claim"]
-    world.manager._stop_desktop_process.assert_not_awaited()
     status = await first.action("status")
     assert status["active"]
     assert not status["own_claim"]
     assert status["needs_start"]
     await second.action("stop")
-    world.manager._stop_desktop_process.assert_awaited_once()
+    assert not (await second.action("status"))["active"]
 
 
-async def test_cua_playwright_and_explicit_action_share_one_claim(desktop_workspace):
+async def test_cua_playwright_and_explicit_action_share_one_claim(
+    desktop_workspace: DesktopWorld,
+):
     world = desktop_workspace
     desktop = await world.agent()
     cua, playwright = connection(desktop), connection(desktop, "playwright")
@@ -80,14 +81,18 @@ async def test_cua_playwright_and_explicit_action_share_one_claim(desktop_worksp
     status = await desktop.action("start")
     assert status["own_claim"]
     assert status["other_claim_count"] == 0
-    assert len(await world.store.list_unfinished(str(world.workspace))) == 1
-    assert cua._request_meta()["opencuria/context"]["display"] == ":1"
+    assert len(world.runner.unfinished()) == 1
+    meta = cua._request_meta()
+    assert meta is not None
+    assert meta["opencuria/context"]["display"] == ":1"
     # Stopping does not close connections, and a later operational call reclaims.
     await desktop.action("stop")
     assert not cua._closed
     assert not playwright._closed
     # Desktop stop only cancels the worker's execution; the turn goes on.
-    cua._session.call_tool.assert_any_await(
+    session = cua._session
+    assert isinstance(session, AsyncMock)
+    session.call_tool.assert_any_await(
         "turn_ended",
         {"session_id": "", "turn_id": "", "hook_event_name": "DesktopStop"},
         meta=cua._request_meta(),
@@ -101,7 +106,7 @@ async def test_cua_playwright_and_explicit_action_share_one_claim(desktop_worksp
 
 
 async def test_stop_waits_for_operation_and_blocks_same_agent_parallel_input(
-    desktop_workspace,
+    desktop_workspace: DesktopWorld,
 ):
     desktop = await desktop_workspace.agent()
     entered, proceed = asyncio.Event(), asyncio.Event()
@@ -121,64 +126,68 @@ async def test_stop_waits_for_operation_and_blocks_same_agent_parallel_input(
     assert not (await stopping)["active"]
     async with desktop.operation(exclusive_input=True):
         other = await desktop_workspace.agent()
-        with pytest.raises(RuntimeError, match="busy"):
+        with pytest.raises(DesktopBusyError, match="busy"):
             async with other.operation(exclusive_input=True):
                 pytest.fail("Two agents got input ownership")
 
 
-async def test_unconfirmed_stop_retains_protection_and_can_be_retried(
-    desktop_workspace,
+async def test_rejected_stop_keeps_the_claim_and_a_retry_releases_it(
+    desktop_workspace: DesktopWorld,
 ):
     world = desktop_workspace
     desktop = await world.agent()
     await desktop.action("start")
-    original = world.manager._stop_desktop_process.side_effect
-    world.manager._stop_desktop_process.side_effect = RuntimeError("unconfirmed stop")
-    with pytest.raises(RuntimeError, match="unconfirmed"):
+    world.runner.fail_next("unhold", "Desktop stop is unconfirmed")
+    with pytest.raises(RunnerAccessorError, match="unconfirmed"):
         await desktop.action("stop")
-    row = await world.store.get(desktop.lease.lease_id)
-    assert row["activated"]
-    assert row["state"] == "held"
-    world.manager._stop_desktop_process.side_effect = original
+    lease = desktop.lease
+    assert lease is not None
+    assert lease.held
+    assert (await desktop.action("status"))["own_claim"]
     assert not (await desktop.action("stop"))["own_claim"]
+    revisions = [args["activation_revision"] for args in world.runner.actions("unhold")]
+    assert revisions == [2, 3]
 
 
-async def test_stale_hold_cannot_undo_stop_or_end_tombstone(desktop_workspace):
-    world = desktop_workspace
-    desktop = await world.agent()
-    await desktop.action("start")
-    old = {
-        **desktop.lease._args(),
-        "activation_revision": desktop.lease.activation_revision,
-    }
-    await desktop.action("stop")
-    with pytest.raises(ValueError, match="Stale desktop activation"):
-        await world.accessor.desktop_action("hold", old)
-    assert not (await desktop.action("status"))["active"]
-    await desktop.aclose()
-    with pytest.raises(ValueError, match="ended"):
-        await world.accessor.desktop_action("hold", {**old, "activation_revision": 999})
-
-
-async def test_display_loss_revalidated_and_runner_restart_fails_closed(
-    desktop_workspace,
+async def test_activation_revisions_fence_every_hold_and_unhold(
+    desktop_workspace: DesktopWorld,
 ):
     world = desktop_workspace
     desktop = await world.agent()
     await desktop.action("start")
-    world.manager._is_desktop_session_live.side_effect = lambda _: False
-    assert (await desktop.action("status"))["needs_start"]
-    starts = world.manager._ensure_desktop_process_locked.await_count
+    await desktop.action("stop")
     await desktop.action("start")
-    assert world.manager._ensure_desktop_process_locked.await_count == starts + 1
-    world.manager.epoch = "new-epoch"
-    with pytest.raises(RuntimeError, match="stale"):
-        await desktop.action("status")
-    with pytest.raises(ValueError, match="Stale runner epoch"):
+    await desktop.aclose()
+    sent = [
+        (request["action"], request.get("args", {}).get("activation_revision"))
+        for request in world.runner.requests
+        if request["action"] in {"hold", "unhold", "release"}
+    ]
+    assert sent == [("hold", 1), ("unhold", 2), ("hold", 3), ("release", 3)]
+    assert not world.runner.unfinished()
+    with pytest.raises(RuntimeError, match="closed"):
         await desktop.action("start")
 
 
-async def test_tool_validation_and_run_bound_identity(desktop_workspace):
+async def test_display_loss_is_revalidated_and_a_runner_restart_fails_closed(
+    desktop_workspace: DesktopWorld,
+):
+    world = desktop_workspace
+    desktop = await world.agent()
+    await desktop.action("start")
+    world.runner.display_active = False
+    assert (await desktop.action("status"))["needs_start"]
+    holds = len(world.runner.actions("hold"))
+    assert (await desktop.action("start"))["active"]
+    assert len(world.runner.actions("hold")) == holds + 1
+    world.runner.epoch = "new-epoch"
+    with pytest.raises(RuntimeError, match="stale"):
+        await desktop.action("status")
+    with pytest.raises(RunnerAccessorError, match="Stale runner epoch"):
+        await desktop.action("start")
+
+
+async def test_tool_validation_and_run_bound_identity(desktop_workspace: DesktopWorld):
     world = desktop_workspace
     desktop = await world.agent()
     tool = DesktopTool(desktop)
@@ -287,7 +296,7 @@ async def test_runtime_shares_binding_and_exposes_backend_tool_only_with_plugin(
         )
     finally:
         await runtime.aclose()
-    assert not await world.store.list_unfinished(str(world.workspace))
+    assert not world.runner.unfinished()
 
 
 async def test_cancelled_cua_fences_worker_before_releasing_shared_input(
