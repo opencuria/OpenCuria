@@ -63,8 +63,8 @@ function imagePoint(image: HTMLImageElement, point: { x: number; y: number }) {
   )
 }
 
-/** @internal Exported for its tests. */
-export interface DesktopFrame {
+/** A changed desktop frame as the viewer captured it. */
+interface DesktopFrame {
   blob: Blob
   width: number
   height: number
