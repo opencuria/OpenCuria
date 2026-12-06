@@ -70,7 +70,8 @@ function ancestorDirectories(path: string): string[] {
   return segments.map((_segment, index) => `${ROOT}/${segments.slice(0, index + 1).join('/')}`)
 }
 
-function isWorkspacePath(path: string): boolean {
+/** The workspace root itself or any path below it (not checked for `..` parts). */
+function isWithinWorkspaceRoot(path: string): boolean {
   return path === ROOT || path.startsWith(`${ROOT}/`)
 }
 
@@ -194,7 +195,7 @@ function createNavigation(tree: Tree) {
     path: string,
     options: { revealInExplorer?: boolean } = {},
   ): Promise<void> {
-    if (!isWorkspacePath(path)) return
+    if (!isWithinWorkspaceRoot(path)) return
     if (options.revealInExplorer ?? true) useSidePanelStore().open('files')
     await tree.ensureDirectoryLoaded(workspaceId, ROOT)
     for (const directory of ancestorDirectories(path)) {

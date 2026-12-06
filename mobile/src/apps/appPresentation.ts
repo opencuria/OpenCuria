@@ -141,7 +141,8 @@ export function downloadLabel(progress: number): string {
   return `Downloading… ${String(Math.round(progress * 100))}%`;
 }
 
-function versionLabel(name: string | null | undefined): string {
+/** "Version 1.2" for a published app's version name, empty without one. */
+function appVersionText(name: string | null | undefined): string {
   return name ? `Version ${name}` : "";
 }
 
@@ -160,7 +161,7 @@ const SUBTITLES: Readonly<
   // Another account's copy never updates here: where it came from matters.
   installed: ({ row }) =>
     row.otherAccount ??
-    (versionLabel(row.installed?.versionName) || "Installed"),
+    (appVersionText(row.installed?.versionName) || "Installed"),
   incompatible: ({ latest }) => {
     const sdk = sdkMajor(latest?.sdk_version);
     return `Needs Expo SDK ${sdk === null ? "?" : String(sdk)}; update OpenCuria`;
@@ -169,7 +170,7 @@ const SUBTITLES: Readonly<
     platform === "ios" ? "Not built for iPhone" : "Not built for Android",
   available: ({ latest, platform }) => {
     const size = latest?.platforms[platform];
-    return [versionLabel(latest?.version_name), size ? formatBytes(size) : ""]
+    return [appVersionText(latest?.version_name), size ? formatBytes(size) : ""]
       .filter(Boolean)
       .join(" · ");
   },
