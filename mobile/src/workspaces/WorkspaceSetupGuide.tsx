@@ -35,6 +35,144 @@ export interface WorkspaceSetupGuideProps {
   onCreated: () => Promise<void>;
 }
 
+/** A done step's check, else its number; the step to take now stands out. */
+function StepBadge({
+  done,
+  index,
+  current,
+}: {
+  done: boolean;
+  index: number;
+  current: boolean;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  if (done)
+    return (
+      <View style={[styles.badge, { backgroundColor: theme.surfaceMuted }]}>
+        <Check size={14} strokeWidth={2.5} color={theme.success} />
+      </View>
+    );
+  return (
+    <View
+      style={[
+        styles.badge,
+        {
+          borderWidth: current ? 1.5 : 1,
+          borderColor: current ? theme.primary : theme.separator,
+        },
+      ]}
+    >
+      <Text
+        style={[
+          styles.badgeText,
+          { color: current ? theme.primary : theme.mutedText },
+        ]}
+      >
+        {index + 1}
+      </Text>
+    </View>
+  );
+}
+
+/** One step: its number (or a check), title, detail and action. */
+function SetupStep({
+  step,
+  index,
+  next,
+  checked,
+  onRun,
+}: {
+  step: WorkspaceSetupStep;
+  index: number;
+  /** The step to take now. */
+  next: boolean;
+  /** The catalogs answered, so states and details are known. */
+  checked: boolean;
+  onRun: (step: WorkspaceSetupStep) => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const actionable = checked && !step.done && step.available;
+  return (
+    <View
+      style={[styles.row, { borderTopColor: theme.separator }]}
+      accessibilityLabel={`${step.title}${step.done ? ", done" : ""}`}
+      testID={`workspace-setup-step-${step.id}`}
+    >
+      <StepBadge done={step.done} index={index} current={next && checked} />
+      <View style={styles.rowText}>
+        <Text
+          style={[
+            styles.stepTitle,
+            { color: step.done ? theme.mutedText : theme.text },
+          ]}
+        >
+          {step.title}
+        </Text>
+        {checked ? (
+          <Text style={[styles.detail, { color: theme.mutedText }]}>
+            {step.detail}
+          </Text>
+        ) : null}
+      </View>
+      {actionable ? (
+        <Button
+          title={step.action}
+          variant={next ? "primary" : "outline"}
+          compact
+          shape="capsule"
+          style={styles.action}
+          onPress={() => {
+            onRun(step);
+          }}
+          testID={`workspace-setup-action-${step.id}`}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function SetupHeader({
+  progress,
+}: {
+  /** Steps done of all, once known. */
+  progress: string | null;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <View style={styles.header}>
+      <View style={styles.headerText}>
+        <Text style={[styles.title, { color: theme.text }]}>
+          Set up your first workspace
+        </Text>
+        <Text style={[styles.detail, { color: theme.mutedText }]}>
+          Agents work in isolated VMs with a terminal, desktop and Git.
+        </Text>
+      </View>
+      {progress === null ? null : (
+        <Text
+          style={[styles.progress, { color: theme.mutedText }]}
+          testID="workspace-setup-progress"
+        >
+          {progress}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+/** The catalogs the steps are judged by, kept current while shown. */
+function useSetupCatalog(client: OpenCuriaClient, refreshKey: number) {
+  const catalog = useWorkspaceCatalog(client, true);
+  // Runners connect and images build elsewhere; keep the state current.
+  usePolling(catalog.reload, 15_000);
+  useForegroundReload(catalog.reload);
+  const { reload } = catalog;
+  useEffect(() => {
+    if (refreshKey) void reload();
+  }, [refreshKey, reload]);
+  return catalog;
+}
+
 /**
  * First-run guide in place of the empty chat while the user has no
  * workspace, as on the web home screen. Steps and their state come from
@@ -50,16 +188,8 @@ export function WorkspaceSetupGuide({
   onCreated,
 }: WorkspaceSetupGuideProps): React.JSX.Element {
   const { theme } = useTheme();
-  const catalog = useWorkspaceCatalog(client, true);
+  const catalog = useSetupCatalog(client, refreshKey);
   const [creating, setCreating] = useState(false);
-  // Runners connect and images build elsewhere; keep the state current.
-  usePolling(catalog.reload, 15_000);
-  useForegroundReload(catalog.reload);
-  const { reload } = catalog;
-  useEffect(() => {
-    if (refreshKey) void reload();
-  }, [refreshKey, reload]);
-
   const checked =
     catalog.ready || catalog.error !== null || catalog.imageError !== null;
   const steps = workspaceSetupSteps({
@@ -73,7 +203,6 @@ export function WorkspaceSetupGuide({
   });
   const current = currentWorkspaceSetupStep(steps)?.id;
   const done = steps.filter((step) => step.done).length;
-
   const run = (step: WorkspaceSetupStep) => {
     const page = STEP_SETTINGS[step.id];
     if (page) onOpenSettings([page]);
@@ -88,91 +217,19 @@ export function WorkspaceSetupGuide({
       ]}
       testID="workspace-setup"
     >
-      <View style={styles.header}>
-        <View style={styles.headerText}>
-          <Text style={[styles.title, { color: theme.text }]}>
-            Set up your first workspace
-          </Text>
-          <Text style={[styles.detail, { color: theme.mutedText }]}>
-            Agents work in isolated VMs with a terminal, desktop and Git.
-          </Text>
-        </View>
-        {checked ? (
-          <Text
-            style={[styles.progress, { color: theme.mutedText }]}
-            testID="workspace-setup-progress"
-          >
-            {done} of {steps.length}
-          </Text>
-        ) : null}
-      </View>
-      {steps.map((step, index) => {
-        const next = step.id === current;
-        return (
-          <View
-            key={step.id}
-            style={[styles.row, { borderTopColor: theme.separator }]}
-            accessibilityLabel={`${step.title}${step.done ? ", done" : ""}`}
-            testID={`workspace-setup-step-${step.id}`}
-          >
-            <View
-              style={[
-                styles.badge,
-                step.done
-                  ? { backgroundColor: theme.surfaceMuted }
-                  : {
-                      borderWidth: next && checked ? 1.5 : 1,
-                      borderColor:
-                        next && checked ? theme.primary : theme.separator,
-                    },
-              ]}
-            >
-              {step.done ? (
-                <Check size={14} strokeWidth={2.5} color={theme.success} />
-              ) : (
-                <Text
-                  style={[
-                    styles.badgeText,
-                    {
-                      color: next && checked ? theme.primary : theme.mutedText,
-                    },
-                  ]}
-                >
-                  {index + 1}
-                </Text>
-              )}
-            </View>
-            <View style={styles.rowText}>
-              <Text
-                style={[
-                  styles.stepTitle,
-                  { color: step.done ? theme.mutedText : theme.text },
-                ]}
-              >
-                {step.title}
-              </Text>
-              {checked ? (
-                <Text style={[styles.detail, { color: theme.mutedText }]}>
-                  {step.detail}
-                </Text>
-              ) : null}
-            </View>
-            {checked && !step.done && step.available ? (
-              <Button
-                title={step.action}
-                variant={next ? "primary" : "outline"}
-                compact
-                shape="capsule"
-                style={styles.action}
-                onPress={() => {
-                  run(step);
-                }}
-                testID={`workspace-setup-action-${step.id}`}
-              />
-            ) : null}
-          </View>
-        );
-      })}
+      <SetupHeader
+        progress={checked ? `${String(done)} of ${String(steps.length)}` : null}
+      />
+      {steps.map((step, index) => (
+        <SetupStep
+          key={step.id}
+          step={step}
+          index={index}
+          next={step.id === current}
+          checked={checked}
+          onRun={run}
+        />
+      ))}
       <CreateWorkspaceSheet
         visible={creating}
         client={client}
