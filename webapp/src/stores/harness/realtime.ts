@@ -22,6 +22,7 @@ import {
   routeAssistantMessage,
 } from '@opencuria/chat-core/harnessReducer'
 import { sortHarnessParts } from '@opencuria/chat-core/harnessSnapshots'
+import { nonEmpty } from '@opencuria/chat-core/text'
 import { clearQuestionInputCache } from '@/lib/questionInputCache'
 import { useAuthStore } from '../auth'
 import type { HarnessActions, HarnessState } from './state'
@@ -117,35 +118,32 @@ export function createRealtime(state: HarnessState, harness: HarnessActions) {
     })
   }
 
+  /** The assistant message a status event names (else the last message), while it runs. */
+  function runningAssistant(sessionId: string, messageId?: string): HarnessMessage | undefined {
+    const messages = messagesBySession.value[sessionId]
+    const target = messageId
+      ? messages?.find((m) => m.id === messageId && m.role === 'assistant')
+      : messages?.[messages.length - 1]
+    return target?.role === 'assistant' && target.completed_at == null ? target : undefined
+  }
+
   function stampRunModel(
     sessionId: string,
     messageId?: string,
     extras?: { model?: string | undefined; reasoning_effort?: string | undefined },
   ): void {
+    const last = runningAssistant(sessionId, messageId)
+    if (!last) return
     const session = sessions.value.find((s) => s.id === sessionId)
-    const messages = messagesBySession.value[sessionId]
-    const target = messageId
-      ? messages?.find((m) => m.id === messageId && m.role === 'assistant')
-      : messages?.[messages.length - 1]
-    const last = target?.role === 'assistant' ? target : undefined
-    if (!last || last.completed_at != null) return
-    const model = extras?.model || session?.model || ''
-    const effort =
-      extras?.reasoning_effort !== undefined
-        ? extras.reasoning_effort
-        : (session?.reasoning_effort ?? '')
+    const model = nonEmpty(extras?.model) ?? nonEmpty(session?.model) ?? ''
+    const effort = extras?.reasoning_effort ?? session?.reasoning_effort ?? ''
     if (!last.model && model) last.model = model
     if (!last.reasoning_effort && effort) last.reasoning_effort = effort
   }
 
   function stampAssistantCompleted(sessionId: string, messageId?: string): void {
-    const messages = messagesBySession.value[sessionId]
-    const target = messageId
-      ? messages?.find((m) => m.id === messageId && m.role === 'assistant')
-      : messages?.[messages.length - 1]
-    const last = target?.role === 'assistant' ? target : undefined
-    if (!last || last.completed_at != null) return
-    last.completed_at = new Date().toISOString()
+    const last = runningAssistant(sessionId, messageId)
+    if (last) last.completed_at = new Date().toISOString()
   }
 
   function handleSessionStatus(
