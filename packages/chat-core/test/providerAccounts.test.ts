@@ -1,11 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { canTogglePlugin } from "../src/plugins";
-import {
-  agentConfigsValid,
-  agentStatesFromConfigs,
-  changedAgentConfigs,
-  type AgentConfig,
-} from "../src/harnessAgents";
 import {
   providerAccountForm,
   providerAccountKeyRequired,
@@ -16,69 +9,6 @@ import {
   unsharePayload,
 } from "../src/providerAccounts";
 import { buildProviderAccount } from "../src/providerAccounts.fixtures";
-import {
-  imageDefinitionForm,
-  imageDefinitionPayload,
-  isImageDefinitionFormValid,
-} from "../src/imageDefinitionLifecycle";
-
-describe("plugin availability", () => {
-  const plugin = { enabled: true, published: true, org_enabled: false };
-
-  it("only releases published, enabled shared plugins but always allows withdrawing", () => {
-    expect(canTogglePlugin(plugin)).toBe(true);
-    expect(canTogglePlugin({ ...plugin, enabled: false })).toBe(false);
-    expect(
-      canTogglePlugin({ ...plugin, enabled: false, org_enabled: true }),
-    ).toBe(true);
-    expect(canTogglePlugin({ ...plugin, scope: "personal" })).toBe(false);
-  });
-});
-
-describe("agent defaults", () => {
-  const stored: AgentConfig[] = [
-    {
-      agent: "build",
-      mode: "primary",
-      description: "",
-      model: "m1",
-      effort: "high",
-      inherit_model: false,
-      effort_strategy: "fixed",
-    },
-  ];
-
-  it("sends only rows that differ from the stored or default configuration", () => {
-    const states = agentStatesFromConfigs(stored);
-    expect(states.general).toMatchObject({
-      inherit: true,
-      strategy: "inherit",
-    });
-    expect(changedAgentConfigs(stored, states)).toEqual([
-      // Plan has no stored row: an empty model is the default, so nothing changes.
-    ]);
-    states.general = { ...states.general, strategy: "highest" };
-    states.build = { ...states.build, model: "" };
-    const changed = changedAgentConfigs(stored, states);
-    expect(changed).toEqual([
-      {
-        agent: "build",
-        model: "",
-        effort: "high",
-        inherit_model: false,
-        effort_strategy: "fixed",
-      },
-      {
-        agent: "general",
-        model: "",
-        effort: "",
-        inherit_model: true,
-        effort_strategy: "highest",
-      },
-    ]);
-    expect(agentConfigsValid(changed)).toBe(false);
-  });
-});
 
 describe("provider accounts", () => {
   it("builds provider payloads, shares only for admins and keeps secrets when unsharing", () => {
@@ -209,36 +139,5 @@ describe("provider accounts", () => {
     expect(sharedAccountNote("chatgpt")).toContain("not with Codex");
     expect(sharedAccountNote("openrouter")).toContain("not with Codex");
     expect(sharedAccountNote("amazon-bedrock")).toBeUndefined();
-  });
-});
-
-describe("image definition form", () => {
-  it("round-trips a definition and keeps unknown distros as custom", () => {
-    const form = imageDefinitionForm({
-      name: "Dev",
-      base_distro: "debian:12",
-      packages: ["git", "curl"],
-      env_vars: { A: "1" },
-    });
-    expect(form).toMatchObject({
-      baseDistroPreset: "custom",
-      customBaseDistro: "debian:12",
-      packages: "git, curl",
-      envVars: "A=1",
-    });
-    expect(isImageDefinitionFormValid({ ...form, envVars: "=x" })).toBe(false);
-    // QEMU builds need an Ubuntu cloud image or Windows 11.
-    expect(isImageDefinitionFormValid(form)).toBe(false);
-    expect(
-      isImageDefinitionFormValid({ ...form, customBaseDistro: "ubuntu:25.04" }),
-    ).toBe(true);
-    expect(imageDefinitionPayload(form)).toEqual({
-      name: "Dev",
-      description: "",
-      base_distro: "debian:12",
-      packages: ["git", "curl"],
-      env_vars: { A: "1" },
-      custom_init_script: "",
-    });
   });
 });

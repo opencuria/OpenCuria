@@ -17,7 +17,7 @@ import { describe, expect, it } from "vitest";
  * Browser globals, Hermes syntax and framework imports in chat-core are
  * ESLint (`packageConfigs` runtime "logic") and dependency-cruiser rules.
  */
-const REPO = new URL("../../../", import.meta.url);
+const REPO = new URL("../../../../", import.meta.url);
 const CORE_SOURCES = new URL("packages/chat-core/src/", REPO);
 const CLIENT_SOURCES = ["webapp/src/", "mobile/src/", "packages/client/src/"];
 
