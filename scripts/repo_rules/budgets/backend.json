@@ -1,5 +1,5 @@
 {
-  "noqa": 32,
+  "noqa": 30,
   "pyright-ignore": 8,
   "pragma-no-cover": 50
 }

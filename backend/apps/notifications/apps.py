@@ -1,3 +1,5 @@
+"""Django application of the mobile push notifications."""
+
 from django.apps import AppConfig
 
 
@@ -9,7 +11,8 @@ class NotificationsConfig(AppConfig):
 
     def ready(self) -> None:
         """Register consumers without coupling the harness to this app."""
-        from . import signals  # noqa: F401 -- registers the receivers
-        from .configuration import get_push_settings
+        from apps.notifications import signals
+        from apps.notifications.configuration import get_push_settings
 
+        signals.connect()
         get_push_settings()
