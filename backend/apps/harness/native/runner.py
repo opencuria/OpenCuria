@@ -47,7 +47,7 @@ from apps.harness.media.budget import AuthorizeRead
 from apps.harness.media.context import hydrate_image_messages
 from apps.harness.native.provider_steps import NativeProviderSteps
 from apps.harness.permissions.evaluator import PermissionEvaluator
-from apps.harness.prompts.composer import compose_system_prompt
+from apps.harness.prompts.composer import PromptInputs, compose_system_prompt
 from apps.harness.prompts.max_steps import MAX_STEPS_TOOL_ERROR
 from apps.harness.provider_accounts.resolver import ResolvedModel
 from apps.harness.providers.base import (
@@ -307,18 +307,20 @@ class HarnessRunner(NativeProviderSteps, AuthorizedToolDispatcher):
         schemas = self._filtered_schemas(agent, mode, depth=depth, max_depth=max_depth)
         catalog = opts.skill_catalog
         composed = await compose_system_prompt(
-            agent=agent,
-            mode=mode,
-            tools=schemas,
-            subagents=subagent_descriptions(),
-            accessor=self.accessor,
-            cwd=cwd,
-            skills=list(opts.skills or []),
-            skill_catalog=[
-                (entry.identifier, entry.description) for entry in catalog.entries()
-            ]
-            if catalog
-            else None,
+            PromptInputs(
+                agent=agent,
+                mode=mode,
+                tools=schemas,
+                subagents=subagent_descriptions(),
+                accessor=self.accessor,
+                cwd=cwd,
+                skills=list(opts.skills or []),
+                skill_catalog=[
+                    (entry.identifier, entry.description) for entry in catalog.entries()
+                ]
+                if catalog
+                else None,
+            )
         )
         messages: list[LLMMessage] = [
             LLMMessage(role="system", content=composed.system),

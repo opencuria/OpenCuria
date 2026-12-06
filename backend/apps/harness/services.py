@@ -29,7 +29,7 @@ from apps.harness.contracts.steering import SteerEntry
 from apps.harness.engines.connections import AuthConfiguration, EngineConnectionService
 from apps.harness.engines.runs import HarnessRunService
 from apps.harness.engines.service_runtime import default_engine_registry
-from apps.harness.interactions.service import InteractionService
+from apps.harness.interactions.service import InteractionService, InteractionStores
 from apps.harness.mcp_client.session_host import session_hosts
 from apps.harness.media.tool_media import ToolMediaStore
 from apps.harness.models.engine_runs import HarnessRunStatus
@@ -152,11 +152,13 @@ class HarnessService:
             workspace_admission=self.workspace_admission,
         )
         self.interactions = InteractionService(
-            sessions=self.sessions,
-            workspace_admission=self.workspace_admission,
-            permissions=self.permissions,
             emit=self.emit_frontend,
             is_running=self.is_running,
+            stores=InteractionStores(
+                sessions=self.sessions,
+                workspace_admission=self.workspace_admission,
+                permissions=self.permissions,
+            ),
         )
         self.scheduled_messages = ScheduledMessageService(
             conversations=self.conversations,

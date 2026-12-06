@@ -10,6 +10,7 @@ from apps.harness.access.file_types import FileContent
 from apps.harness.access.guest import LINUX_GUEST, WINDOWS_GUEST
 from apps.harness.agents.definitions import get_agent
 from apps.harness.prompts.composer import (
+    PromptInputs,
     compose_system_prompt,
     load_project_context,
 )
@@ -72,6 +73,35 @@ async def test_accessor_errors_are_guarded() -> None:
     assert files == []
 
 
+@pytest.mark.parametrize(
+    "error",
+    [FileNotFoundError("gone"), TimeoutError("slow"), ValueError("bad path")],
+)
+async def test_read_failures_skip_only_their_file(error: Exception) -> None:
+    """Missing files, timeouts and rejected paths skip the file, not the walk."""
+
+    class Failing(FakeAccessor):
+        async def read_file(self, path: str, max_size=None):
+            if path == "/workspace/sub/AGENTS.md":
+                raise error
+            return await super().read_file(path, max_size)
+
+    accessor = Failing(files={"/workspace/sub/CLAUDE.md": b"claude"})
+    files, _ = await load_project_context(accessor, "/workspace/sub")
+    assert [item.content for item in files] == ["claude"]
+
+
+async def test_programming_errors_in_the_walk_are_not_swallowed() -> None:
+    """Only accessor failures are skipped; a broken accessor fails the run."""
+
+    class Broken(FakeAccessor):
+        async def read_file(self, path: str, max_size=None):
+            raise TypeError("read_file() got an unexpected keyword argument")
+
+    with pytest.raises(TypeError):
+        await load_project_context(Broken(files={}), "/workspace")
+
+
 async def test_oversized_files_skipped_and_flagged() -> None:
     """Files above the size cap are skipped with truncated=True."""
 
@@ -104,13 +134,15 @@ async def test_composer_sections_and_metadata() -> None:
     """Composer renders agent prompt, context, env, tools, subagents."""
     accessor = FakeAccessor(files={"/workspace/AGENTS.md": b"follow the guide"})
     composed = await compose_system_prompt(
-        agent=get_agent("build"),
-        mode="build",
-        tools=_tools(),
-        subagents={"general": "Delegated subtasks."},
-        accessor=accessor,
-        cwd="/workspace",
-        now=datetime(2026, 9, 5, tzinfo=UTC),
+        PromptInputs(
+            agent=get_agent("build"),
+            mode="build",
+            tools=_tools(),
+            subagents={"general": "Delegated subtasks."},
+            accessor=accessor,
+            cwd="/workspace",
+            now=datetime(2026, 9, 5, tzinfo=UTC),
+        )
     )
     assert "senior software engineer" in composed.system
     assert "follow the guide" in composed.system
@@ -141,9 +173,11 @@ async def test_composer_restricted_agents_do_not_get_local_testing_guidance(
 ) -> None:
     """Read-only and hidden agents must not be told to mutate the workspace."""
     composed = await compose_system_prompt(
-        agent=get_agent(agent_name),
-        mode=mode,
-        native_tool_contracts=native_tool_contracts,
+        PromptInputs(
+            agent=get_agent(agent_name),
+            mode=mode,
+            native_tool_contracts=native_tool_contracts,
+        )
     )
     assert "starting development servers" not in composed.system
     assert "installing dependencies" not in composed.system
@@ -159,7 +193,9 @@ async def test_composer_restricted_agents_do_not_get_local_testing_guidance(
 async def test_shared_chat_paths_stay_workspace_relative_from_a_subdirectory() -> None:
     """Shell cwd must not change the paths advertised to the chat renderer."""
     composed = await compose_system_prompt(
-        agent=get_agent("build"), mode="build", cwd="/workspace/project/backend"
+        PromptInputs(
+            agent=get_agent("build"), mode="build", cwd="/workspace/project/backend"
+        )
     )
     assert "Working directory: /workspace/project/backend" in composed.system
     assert "Relative chat paths resolve from /workspace" in composed.system
@@ -169,12 +205,16 @@ async def test_shared_chat_paths_stay_workspace_relative_from_a_subdirectory() -
 
 async def test_composer_renders_selected_skills_only_when_provided() -> None:
     """Selected skills render only when provided (empty by default)."""
-    base = await compose_system_prompt(agent=get_agent("plan"), mode="plan")
+    base = await compose_system_prompt(
+        PromptInputs(agent=get_agent("plan"), mode="plan")
+    )
     assert "Skills" not in base.system
     extended = await compose_system_prompt(
-        agent=get_agent("plan"),
-        mode="plan",
-        skills=["python-expert"],
+        PromptInputs(
+            agent=get_agent("plan"),
+            mode="plan",
+            skills=["python-expert"],
+        )
     )
     assert "python-expert" in extended.system
 
@@ -183,9 +223,11 @@ async def test_plan_general_prompt_follows_its_own_agent_permissions() -> None:
     """Delegated general agents do not acquire the root Plan edit restriction."""
     for native_tool_contracts in (False, True):
         composed = await compose_system_prompt(
-            agent=get_agent("general"),
-            mode="plan",
-            native_tool_contracts=native_tool_contracts,
+            PromptInputs(
+                agent=get_agent("general"),
+                mode="plan",
+                native_tool_contracts=native_tool_contracts,
+            )
         )
         system = composed.system
         assert "follow the configured agent permissions" in system
@@ -197,7 +239,9 @@ async def test_plan_general_prompt_follows_its_own_agent_permissions() -> None:
 async def test_plan_explore_prompt_keeps_read_only_restrictions() -> None:
     """Plan never grants Explore the shell/process or general edit freedoms."""
     composed = await compose_system_prompt(
-        agent=get_agent("explore"), mode="plan", native_tool_contracts=True
+        PromptInputs(
+            agent=get_agent("explore"), mode="plan", native_tool_contracts=True
+        )
     )
     assert (
         "Plan mode does not relax Explore's read-only restrictions" in composed.system
@@ -211,14 +255,31 @@ async def test_composer_environment_follows_the_workspace_guest() -> None:
     """Windows workspaces get their platform and context; Linux stays as is."""
     accessor = FakeAccessor()
     linux = await compose_system_prompt(
-        agent=get_agent("build"), mode="build", accessor=accessor
+        PromptInputs(agent=get_agent("build"), mode="build", accessor=accessor)
     )
     assert "Platform: Linux" in linux.system
     accessor.guest = WINDOWS_GUEST
     windows = await compose_system_prompt(
-        agent=get_agent("build"), mode="build", accessor=accessor
+        PromptInputs(agent=get_agent("build"), mode="build", accessor=accessor)
     )
     assert "Platform: Windows 11" in windows.system
     assert "Platform: Linux" not in windows.system
     assert windows.system.count(opencuria_context(get_agent("build"), WINDOWS_GUEST))
     assert "Linux container or VM" not in windows.system
+
+
+async def test_walk_up_stops_at_the_depth_guard() -> None:
+    """A pathologically deep cwd visits at most 33 directories plus the root."""
+    read: list[str] = []
+
+    class Recording(FakeAccessor):
+        async def read_file(self, path: str, max_size=None):
+            read.append(path)
+            raise FileNotFoundError(path)
+
+    deep = "/workspace/" + "/".join(["d"] * 40)
+    files, truncated = await load_project_context(Recording(files={}), deep)
+    assert files == []
+    assert not truncated
+    assert len(read) == 2 * 34
+    assert read[-2:] == ["/workspace/AGENTS.md", "/workspace/CLAUDE.md"]

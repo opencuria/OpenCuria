@@ -96,7 +96,7 @@ class AgentDefinition:
     mode: str
     description: str
     system_prompt: str
-    permissions: dict[str, Any] = field(default_factory=dict)
+    permissions: dict[str, Any] = field(default_factory=dict[str, Any])
     model_override: str | None = None
     steps: int | None = None
 

@@ -9,6 +9,7 @@ import uuid
 import anyio
 import anyio.lowlevel
 
+from apps.harness.access.file_types import FileContent
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.plugins.services.runtime_snapshot import (
@@ -84,6 +85,10 @@ class ScriptedAccessor:
         """Supply the workspace binding required by an engine execution accessor."""
         assert action == "binding"
         return {"ok": True, "display": ":99", "xauthority": "/tmp/test.xauth"}
+
+    async def read_file(self, path: str, max_size: int | None = None) -> FileContent:
+        """Serve no workspace files (prompt context walks find none)."""
+        raise FileNotFoundError(path)
 
     async def open_process(self, launch: ProcessStreamLaunch) -> ScriptedProcess:
         process = self.processes[launch.command[0]]
