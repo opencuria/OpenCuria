@@ -1,8 +1,9 @@
 """Preview installation is safe and renders the deployed worker supervision."""
 
 import os
-import subprocess
 from pathlib import Path
+
+from apps.runners.tests.support import run_program
 
 
 def test_installer_preview_renders_watchdog_and_backend_dependency(tmp_path):
@@ -17,9 +18,9 @@ def test_installer_preview_renders_watchdog_and_backend_dependency(tmp_path):
     systemctl.chmod(0o755)
     environment = {**os.environ, "PATH": f"{executable_dir}:{os.environ['PATH']}"}
     output = tmp_path / "units"
-    subprocess.run(
+    run_program(
         [
-            "bash",
+            "/bin/bash",
             str(backend / "systemd/install-recovery-service.sh"),
             "--no-activate",
             "--restart-runner",
@@ -31,8 +32,6 @@ def test_installer_preview_renders_watchdog_and_backend_dependency(tmp_path):
         ],
         env=environment,
         check=True,
-        capture_output=True,
-        text=True,
     )
     assert not marker.exists()
     unit = (output / "opencuria-recover-lifecycle.service").read_text()
@@ -64,19 +63,16 @@ def test_installer_rejects_execution_unit_collisions_and_invalid_names(tmp_path)
         ("opencuria-backend.service", "distinct units"),
         ("../outside.service", "Invalid systemd service name"),
     ):
-        result = subprocess.run(
+        result = run_program(
             [
-                "bash",
+                "/bin/bash",
                 str(backend / "systemd/install-recovery-service.sh"),
                 "--no-activate",
                 "--execution-service",
                 name,
                 "--output-dir",
                 str(tmp_path / "units"),
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
+            ]
         )
         assert result.returncode != 0
         assert expected in result.stderr

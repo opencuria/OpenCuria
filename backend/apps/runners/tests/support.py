@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import subprocess
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from queue import Queue
 from types import FunctionType
@@ -45,6 +46,24 @@ from apps.runners.services.recreate import RecreateService
 from apps.runners.services.storage import StorageService
 from apps.runners.tests.factories import build_version_fields, capture_version_fields
 from common.generated.realtime_runner import JsonObject
+
+
+def run_program(
+    argv: Sequence[str],
+    *,
+    env: Mapping[str, str] | None = None,
+    check: bool = False,
+    timeout: float = 60,
+) -> subprocess.CompletedProcess[str]:
+    """Run a script or tool under test from an argv list (never a shell string)."""
+    return subprocess.run(  # noqa: S603 -- argv lists the tests build, no shell
+        list(argv),
+        env=None if env is None else dict(env),
+        capture_output=True,
+        text=True,
+        check=check,
+        timeout=timeout,
+    )
 
 
 def has_busy_agent(workspace_id: uuid.UUID) -> bool:

@@ -1,9 +1,11 @@
 """Desktop recipe checks for application installation and accessibility setup."""
 
-import subprocess
+import re
 from pathlib import Path
 
 import pytest
+
+from apps.runners.tests.support import run_program
 
 RECIPE = Path(__file__).parents[2] / "scripts" / "qemu_desktop_session.sh"
 
@@ -18,8 +20,11 @@ def test_repaired_desktop_install_requires_installed_package_and_binary(
         "apt-get update", 1
     )[0]
     helpers = "require_installed_package() {" + helpers
-    archive = (
-        "/tmp/kasmvnc.deb" if application == "kasmvnc" else "/tmp/google-chrome.deb"
+    # The guest path the recipe downloads the application package to.
+    archive = next(
+        path
+        for path in re.findall(r"apt-get install -y (\S+\.deb)", recipe)
+        if path.endswith(f"/{application}.deb")
     )
     install = recipe.split(f"apt-get install -y {archive}", 1)[1].split(
         f"rm -f {archive}", 1
@@ -50,11 +55,9 @@ def test_repaired_desktop_install_requires_installed_package_and_binary(
     if failure != "missing-command":
         for binary in binaries:
             executable(binary, "printf '%s\\n' 'application probe succeeded'")
-    completed = subprocess.run(
+    completed = run_program(
         ["/bin/bash", "-c", "set -euo pipefail\n" + helpers + install],
         env={"PATH": str(fake_bin)},
-        capture_output=True,
-        text=True,
     )
     if failure is None:
         assert completed.returncode == 0, completed.stderr
@@ -88,22 +91,20 @@ def test_desktop_enables_accessibility_before_starting_apps(tmp_path, failed_pro
     touch = fake_bin / "touch"
     touch.write_text('#!/bin/bash\necho accessibility-ready >>"$CALLS"\n')
     touch.chmod(0o755)
-    completed = subprocess.run(
+    completed = run_program(
         ["/bin/bash", "-c", session, "session", "--session-bus"],
         env={
             "PATH": str(fake_bin),
             "CALLS": str(calls),
             "FAILED_PROPERTY": failed_property or "",
         },
-        capture_output=True,
-        text=True,
     )
     recorded = calls.read_text().splitlines()
     expected = [
         "call --session --timeout 5 --dest org.a11y.Bus --object-path /org/a11y/bus "
         "--method org.freedesktop.DBus.Properties.Set "
-        f"org.a11y.Status {property} <true>"
-        for property in ("IsEnabled", "ScreenReaderEnabled")
+        f"org.a11y.Status {name} <true>"
+        for name in ("IsEnabled", "ScreenReaderEnabled")
     ]
     if failed_property:
         assert completed.returncode != 0
@@ -133,11 +134,9 @@ def test_desktop_launchers_inherit_toolkit_accessibility_settings(tmp_path):
     launcher.chmod(0o755)
     script = tmp_path / "session"
     script.write_text(startup)
-    completed = subprocess.run(
+    completed = run_program(
         ["/bin/bash", str(script)],
         env={"PATH": str(fake_bin), "XDG_RUNTIME_DIR": str(tmp_path / "runtime")},
-        capture_output=True,
-        text=True,
     )
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout.splitlines() == [

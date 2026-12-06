@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 
 import pytest
 
 from apps.runners.realtime.desktop_proxy import inject_kasm_idle_guard
+from apps.runners.tests.support import run_program
 
 
 def test_voice_frame_bridge_accepts_only_embedding_parent_and_its_origin():
@@ -190,9 +190,8 @@ assert.equal(cursorStyle, null);
 
 
 """
-    subprocess.run(
+    run_program(
         [node, "-e", "const SCRIPT=" + json.dumps(script) + ";" + check],
         check=True,
-        capture_output=True,
         timeout=10,
     )
