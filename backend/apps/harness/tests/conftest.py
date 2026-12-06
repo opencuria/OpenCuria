@@ -8,8 +8,8 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from django.contrib.auth import get_user_model
 
+from apps.accounts.tests.factories import create_user
 from apps.harness.models.provider_accounts import ProviderConnection
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.repositories.sessions import HarnessSessionRepository
@@ -33,13 +33,10 @@ def organization(db) -> Organization:
 @pytest.fixture
 def provider_account_user(organization: Organization) -> Any:
     """An active administrator for provider-account and catalog tests."""
-    from django.contrib.auth import get_user_model
 
     from apps.organizations.models import Membership, MembershipRole
 
-    admin = get_user_model().objects.create_user(
-        email=f"provider-admin-{uuid.uuid4().hex[:8]}@example.com", password="secret"
-    )
+    admin = create_user(f"provider-admin-{uuid.uuid4().hex[:8]}@example.com", "secret")
     Membership.objects.create(
         user=admin, organization=organization, role=MembershipRole.ADMIN
     )
@@ -79,18 +76,12 @@ def harness_workspace(db, organization):
     """A running runners.Workspace for harness persistence tests."""
     import uuid as _uuid
 
-    from django.contrib.auth import get_user_model
-
     from apps.runners.enums import RunnerStatus
     from apps.runners.models.runners import Runner
     from common.utils import hash_token
     from common.workspace_lifecycle import WorkspaceStatus
 
-    user_model = get_user_model()
-    user = user_model.objects.create_user(
-        email=f"harness-{_uuid.uuid4().hex[:8]}@example.com",
-        password="secret",
-    )
+    user = create_user(f"harness-{_uuid.uuid4().hex[:8]}@example.com", "secret")
     from apps.organizations.models import Membership, MembershipRole
 
     Membership.objects.create(
@@ -124,20 +115,13 @@ def harness_session(harness_workspace) -> HarnessSession:
 @pytest.fixture
 def org_members(db):
     """An org with a member owner and an admin, plus a non-member outsider."""
-    user_model = get_user_model()
     org = Organization.objects.create(
         name=f"ComputerUse {uuid.uuid4().hex[:6]}",
         slug=f"computer-use-{uuid.uuid4().hex[:10]}",
     )
-    owner = user_model.objects.create_user(
-        email=f"as-owner-{uuid.uuid4().hex[:6]}@example.com", password="secret"
-    )
-    admin = user_model.objects.create_user(
-        email=f"as-admin-{uuid.uuid4().hex[:6]}@example.com", password="secret"
-    )
-    outsider = user_model.objects.create_user(
-        email=f"as-out-{uuid.uuid4().hex[:6]}@example.com", password="secret"
-    )
+    owner = create_user(f"as-owner-{uuid.uuid4().hex[:6]}@example.com", "secret")
+    admin = create_user(f"as-admin-{uuid.uuid4().hex[:6]}@example.com", "secret")
+    outsider = create_user(f"as-out-{uuid.uuid4().hex[:6]}@example.com", "secret")
     Membership.objects.create(user=owner, organization=org, role=MembershipRole.MEMBER)
     Membership.objects.create(user=admin, organization=org, role=MembershipRole.ADMIN)
     return {"org": org, "owner": owner, "admin": admin, "outsider": outsider}

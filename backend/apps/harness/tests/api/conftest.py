@@ -8,9 +8,9 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
-from django.contrib.auth import get_user_model
 from typing_extensions import override
 
+from apps.accounts.tests.factories import create_user
 from apps.harness.api import common as harness_api
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.service import PermissionService
@@ -33,8 +33,8 @@ def api_setup(db) -> dict[str, Any]:
     )
     users = {}
     for role in ("owner", "stranger"):
-        users[role] = get_user_model().objects.create_user(
-            email=f"{role}-{uuid.uuid4().hex[:8]}@example.com", password="secret"
+        users[role] = create_user(
+            f"{role}-{uuid.uuid4().hex[:8]}@example.com", "secret"
         )
         Membership.objects.create(
             user=users[role], organization=org, role=MembershipRole.MEMBER

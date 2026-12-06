@@ -23,7 +23,7 @@ from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.services import HarnessService
 from apps.harness.sessions.conversations import ConversationService
-from apps.harness.tests.fakes import FakeProvider, text_step
+from apps.harness.tests.fakes import FakeProvider, drop_emit, text_step
 from apps.harness.tests.helpers import api_client
 
 pytestmark = pytest.mark.django_db
@@ -39,7 +39,7 @@ def conv_setup(api_setup):
         permissions=PermissionService(
             evaluator=PermissionEvaluator(global_rules={"*": "allow"})
         ),
-        emit=lambda *_args, **_kwargs: None,
+        emit=drop_emit,
         provider_factory=lambda _org: FakeProvider(final=text_step("done")),
     )
     return {**api_setup, "service": service}

@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from dataclasses import replace
 
 import pytest
 
 from apps.accounts.models import APIKeyPermission
+from apps.harness.access.base import MissingAccessor
 from apps.harness.api import common as harness_api
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.permissions.evaluator import PermissionEvaluator
@@ -303,7 +305,7 @@ def test_delete_session_needs_run_not_read(session_setup, fake_harness_service):
 
 async def test_task_resume_rejects_foreign_and_busy_child(harness_workspace) -> None:
     """Foreign task_id values error; busy children cannot be resumed."""
-    from apps.harness.tools.base import ToolError
+    from apps.harness.tools.base import ToolContext, ToolError
     from apps.harness.tools.subagents import TaskArgs
 
     service = HarnessService(
@@ -344,17 +346,14 @@ async def test_task_resume_rejects_foreign_and_busy_child(harness_workspace) -> 
             session_id=owner.id, role="assistant", content=""
         )
         attach_run_context(service, owner, assistant)
-    ctx = type(
-        "Ctx",
-        (),
-        {
-            "session_id": str(parent.id),
-            "workspace_id": str(harness_workspace.id),
-            "model": "big-model",
-            "depth": 0,
-            "max_depth": 1,
-        },
-    )()
+    ctx = ToolContext(
+        session_id=str(parent.id),
+        workspace_id=str(harness_workspace.id),
+        accessor=MissingAccessor(str(harness_workspace.id)),
+        model="big-model",
+        depth=0,
+        max_depth=1,
+    )
     with pytest.raises(ToolError, match="does not belong"):
         await service.run_subagent_tool(
             parent=parent,
@@ -377,9 +376,8 @@ async def test_task_resume_rejects_foreign_and_busy_child(harness_workspace) -> 
         model="big-model",
         parent_id=parent.id,
     )
-    service.run_registry.start_execution(
-        str(own.id), asyncio.get_running_loop().create_future()
-    )
+    busy = asyncio.create_task(asyncio.Event().wait())
+    service.run_registry.start_execution(str(own.id), busy)
     try:
         with pytest.raises(ToolError, match="still running"):
             await service.run_subagent_tool(
@@ -418,17 +416,7 @@ async def test_task_resume_rejects_foreign_and_busy_child(harness_workspace) -> 
     # empty model with no fallback leaves no routable model.
     parent.model = ""
     parent.save(update_fields=["model", "updated_at"])
-    no_model_ctx = type(
-        "Ctx",
-        (),
-        {
-            "session_id": str(parent.id),
-            "workspace_id": str(harness_workspace.id),
-            "model": "",
-            "depth": 0,
-            "max_depth": 1,
-        },
-    )()
+    no_model_ctx = replace(ctx, model="")
     with pytest.raises(ToolError, match=r"No model available"):
         await service.run_subagent_tool(
             parent=parent,

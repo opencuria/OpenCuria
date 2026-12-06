@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import json
+import uuid
+from dataclasses import dataclass
+from typing import Any
 
 import pytest
+from django.test import Client
 
 from apps.accounts.models import APIKeyPermission
-from apps.harness.models.sessions import HarnessMessage
+from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.repositories.interactions import QuestionRequestRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.parts import HarnessPartRepository
+from apps.harness.services import HarnessService
 from apps.harness.tests.helpers import api_client
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -61,12 +66,21 @@ def test_timeline_todos_abort_flow(api_setup, fake_harness_service):
     assert abort.status_code == 200
 
 
-@pytest.mark.parametrize("harness_id", ["native", "claude", "codex"])
-def test_timeline_projects_parts_and_detail_endpoint_is_session_scoped(
-    api_setup, fake_harness_service, harness_id
-):
-    """Timeline omits detail fields; explicit expansion loads one owned part."""
-    session = fake_harness_service.create_session(
+@dataclass(frozen=True)
+class _ProjectedParts:
+    """A session whose assistant answer has text, tool and patch parts."""
+
+    session: HarnessSession
+    assistant: HarnessMessage
+    text_part: HarnessPart
+    tool: HarnessPart
+    patch: HarnessPart
+
+
+def _seed_projected_parts(
+    service: HarnessService, api_setup: dict[str, Any], harness_id: str
+) -> _ProjectedParts:
+    session = service.create_session(
         workspace_id=api_setup["owned"].id,
         organization_id=api_setup["org"].id,
         prompt="timeline",
@@ -102,56 +116,53 @@ def test_timeline_projects_parts_and_detail_endpoint_is_session_scoped(
     )
     patch.display["_reasoning_line"] = "internal incremental state"
     patch.save(update_fields=["display"])
-    client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=READ)
-    timeline = client.get(f"/api/v1/harness/sessions/{session.id}/timeline")
-    assert timeline.status_code == 200
-    envelope = timeline.json()
-    assert envelope["session"]["harness_id"] == harness_id
-    assert {message["harness_id"] for message in envelope["messages"]} == {harness_id}
-    assert {"session", "messages", "permissions", "questions"} <= envelope.keys()
-    assistant_view = next(
-        item for item in envelope["messages"] if item["id"] == str(assistant.id)
-    )
-    # Timeline clients reconstruct assistant text exclusively from ordered parts.
-    assert assistant_view["content"] == ""
-    assert (
-        next(
-            item for item in assistant_view["parts"] if item["id"] == str(text_part.id)
-        )["output"]
-        == "answer"
-    )
-    empty_assistant = HarnessMessageRepository.create(
-        session_id=session.id,
-        role="assistant",
-        content="aggregate assistant content must not leak",
-        harness_id=harness_id,
-    )
-    empty_timeline = client.get(
-        f"/api/v1/harness/sessions/{session.id}/timeline"
-    ).json()
-    empty_view = next(
-        item
-        for item in empty_timeline["messages"]
-        if item["id"] == str(empty_assistant.id)
-    )
-    assert empty_view["content"] == ""
-    assert empty_view["parts"] == []
-    parts = assistant_view["parts"]
-    tool_view = next(item for item in parts if item["id"] == str(tool.id))
+    return _ProjectedParts(session, assistant, text_part, tool, patch)
+
+
+def _timeline(client: Client, session_id: uuid.UUID) -> dict[str, Any]:
+    response = client.get(f"/api/v1/harness/sessions/{session_id}/timeline")
+    assert response.status_code == 200
+    return response.json()
+
+
+def _by_id(items: list[dict[str, Any]], item_id: uuid.UUID) -> dict[str, Any]:
+    return next(item for item in items if item["id"] == str(item_id))
+
+
+def _assert_compact_parts(parts: list[dict[str, Any]], seed: _ProjectedParts) -> None:
+    """Tool and patch parts arrive without their detail fields."""
+    tool_view = _by_id(parts, seed.tool.id)
     assert tool_view["detail_loaded"] is False
     assert tool_view["tool"] == "read"
     assert tool_view["input"] == {"tool": "read"}
     assert tool_view["output"] == ""
     assert tool_view["meta"] == {}
-    patch_view = next(item for item in parts if item["id"] == str(patch.id))
+    patch_view = _by_id(parts, seed.patch.id)
     assert len(patch_view["display"]["preview"]) <= 4
     assert patch_view["display"]["additions"] == 1
     assert patch_view["display"]["deletions"] == 1
     assert "_reasoning_line" not in patch_view["display"]
 
-    # Newly persisted questions retain their compact question/answer preview.
+
+def _assert_empty_assistant_hides_content(
+    client: Client, seed: _ProjectedParts, harness_id: str
+) -> None:
+    empty_assistant = HarnessMessageRepository.create(
+        session_id=seed.session.id,
+        role="assistant",
+        content="aggregate assistant content must not leak",
+        harness_id=harness_id,
+    )
+    messages = _timeline(client, seed.session.id)["messages"]
+    empty_view = _by_id(messages, empty_assistant.id)
+    assert empty_view["content"] == ""
+    assert empty_view["parts"] == []
+
+
+def _assert_question_preview(client: Client, seed: _ProjectedParts) -> None:
+    """Newly persisted questions retain their compact question/answer preview."""
     question_part = HarnessPartRepository.create(
-        message_id=assistant.id,
+        message_id=seed.assistant.id,
         type="tool",
         state="completed",
         title="Which color?",
@@ -162,14 +173,9 @@ def test_timeline_projects_parts_and_detail_endpoint_is_session_scoped(
         output='{"answers":["blue"]}',
     )
     HarnessPartRepository.mark_state(question_part, "completed")
-    timeline = client.get(f"/api/v1/harness/sessions/{session.id}/timeline").json()
-    question_view = next(
-        item
-        for message_item in timeline["messages"]
-        for item in message_item["parts"]
-        if item["id"] == str(question_part.id)
-    )
-    assert question_view["display"]["question_rows"] == [
+    messages = _timeline(client, seed.session.id)["messages"]
+    parts = [part for message in messages for part in message["parts"]]
+    assert _by_id(parts, question_part.id)["display"]["question_rows"] == [
         {
             "header": "",
             "question": "Which color?",
@@ -179,27 +185,48 @@ def test_timeline_projects_parts_and_detail_endpoint_is_session_scoped(
         }
     ]
 
-    detail = client.get(f"/api/v1/harness/sessions/{session.id}/parts/{tool.id}")
+
+def _assert_part_details(client: Client, seed: _ProjectedParts) -> None:
+    """Explicit expansion loads one part with its detail fields."""
+    base = f"/api/v1/harness/sessions/{seed.session.id}/parts"
+    detail = client.get(f"{base}/{seed.tool.id}")
     assert detail.status_code == 200
     assert detail.json()["detail_loaded"] is True
     assert detail.json()["input"] == {"tool": "read", "arguments": '{"path":"a.txt"}'}
     assert detail.json()["output"] == "large tool output"
     assert "attachments" in detail.json()["meta"]
-    patch_detail = client.get(
-        f"/api/v1/harness/sessions/{session.id}/parts/{patch.id}"
-    ).json()
+    patch_detail = client.get(f"{base}/{seed.patch.id}").json()
     assert "_reasoning_line" not in patch_detail["display"]
     assert patch_detail["output"].startswith("--- a/src/a.py")
     assert not {"old_content", "new_content"} & patch_detail["meta"].keys()
+
+
+@pytest.mark.parametrize("harness_id", ["native", "claude", "codex"])
+def test_timeline_projects_parts_and_detail_endpoint_is_session_scoped(
+    api_setup, fake_harness_service, harness_id
+):
+    """Timeline omits detail fields; explicit expansion loads one owned part."""
+    seed = _seed_projected_parts(fake_harness_service, api_setup, harness_id)
+    client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=READ)
+    envelope = _timeline(client, seed.session.id)
+    assert envelope["session"]["harness_id"] == harness_id
+    assert {message["harness_id"] for message in envelope["messages"]} == {harness_id}
+    assert {"session", "messages", "permissions", "questions"} <= envelope.keys()
+    assistant_view = _by_id(envelope["messages"], seed.assistant.id)
+    # Timeline clients reconstruct assistant text exclusively from ordered parts.
+    assert assistant_view["content"] == ""
+    assert _by_id(assistant_view["parts"], seed.text_part.id)["output"] == "answer"
+    _assert_empty_assistant_hides_content(client, seed, harness_id)
+    _assert_compact_parts(assistant_view["parts"], seed)
+    _assert_question_preview(client, seed)
+    _assert_part_details(client, seed)
     other = fake_harness_service.create_session(
         workspace_id=api_setup["owned"].id,
         organization_id=api_setup["org"].id,
         prompt="other session",
     )
-    assert (
-        client.get(f"/api/v1/harness/sessions/{other.id}/parts/{tool.id}").status_code
-        == 404
-    )
+    detail = client.get(f"/api/v1/harness/sessions/{other.id}/parts/{seed.tool.id}")
+    assert detail.status_code == 404
 
 
 def test_timeline_includes_descendant_pending_gates(api_setup, fake_harness_service):

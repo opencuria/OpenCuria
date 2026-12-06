@@ -27,7 +27,7 @@ class _FailingService:
         raise self.error
 
 
-def _post(workspace: Workspace) -> object:
+def _post(workspace: Workspace):
     APIKey.objects.create(
         user=workspace.created_by,
         name="commit-message-errors",

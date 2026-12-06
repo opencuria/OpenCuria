@@ -10,10 +10,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 from asgiref.sync import sync_to_async
-from django.contrib.auth import get_user_model
 from django.test import AsyncClient
 
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.accounts.tests.factories import create_user
 from apps.harness.api import common as harness_api
 from apps.harness.engines.connections import EngineConnectionService
 from apps.harness.engines.runs import HarnessRunService
@@ -101,9 +101,17 @@ async def _fake_accessor(workspace_id: str) -> FakeAccessor:
     return FakeAccessor(workspace_id)
 
 
+class _ClaudeApiClient(AsyncClient):
+    """Async test client carrying the API-key headers of its owner."""
+
+    def __init__(self, claude_headers: dict[str, str]) -> None:
+        super().__init__()
+        self.claude_headers = claude_headers
+
+
 def _api_key(
     user, organization_id: uuid.UUID, permissions=None
-) -> tuple[AsyncClient, str]:
+) -> tuple[_ClaudeApiClient, str]:
     token = generate_api_token()
     APIKey.objects.create(
         user=user,
@@ -117,11 +125,9 @@ def _api_key(
             APIKeyPermission.HARNESS_PERMISSIONS.value,
         ],
     )
-    client = AsyncClient()
-    client._claude_headers = {
-        "X-API-Key": token,
-        "X-Organization-Id": str(organization_id),
-    }
+    client = _ClaudeApiClient(
+        {"X-API-Key": token, "X-Organization-Id": str(organization_id)}
+    )
     return client, token
 
 
@@ -138,13 +144,11 @@ def claude_api_setup(db, monkeypatch):
         name=f"Claude Harness API {uuid.uuid4().hex[:8]}",
         slug=f"claude-harness-api-{uuid.uuid4().hex[:10]}",
     )
-    owner = get_user_model().objects.create_user(
-        email=f"claude-harness-api-{uuid.uuid4().hex[:8]}@example.com",
-        password="secret",
+    owner = create_user(
+        f"claude-harness-api-{uuid.uuid4().hex[:8]}@example.com", "secret"
     )
-    stranger = get_user_model().objects.create_user(
-        email=f"claude-harness-api-other-{uuid.uuid4().hex[:8]}@example.com",
-        password="secret",
+    stranger = create_user(
+        f"claude-harness-api-other-{uuid.uuid4().hex[:8]}@example.com", "secret"
     )
     Membership.objects.create(user=owner, organization=org, role=MembershipRole.MEMBER)
     Membership.objects.create(
@@ -167,8 +171,8 @@ def claude_api_setup(db, monkeypatch):
     connections = EngineConnectionService()
     provider_accounts = ProviderAccountService()
     owner_connection = provider_accounts.save_account(
-        organization_id=data["org"].id,
-        user=data["owner"],
+        organization_id=org.id,
+        user=owner,
         provider="claude-agent",
         payload={
             "auth_type": "api_token",
@@ -185,7 +189,7 @@ def claude_api_setup(db, monkeypatch):
         run_service=HarnessRunService(),
     )
     monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: service)
-    client, _token = _api_key(data["owner"], data["org"].id)
+    client, _token = _api_key(owner, org.id)
     return {
         **data,
         "client": client,
@@ -242,7 +246,7 @@ async def test_rest_create_followup_and_read_projections_keep_claude_engine(
             }
         ),
         content_type="application/json",
-        headers=client._claude_headers,
+        headers=client.claude_headers,
     )
     assert create.status_code == 201, create.content[:500]
     created = create.json()
@@ -258,7 +262,7 @@ async def test_rest_create_followup_and_read_projections_keep_claude_engine(
 
     listed = await client.get(
         f"/api/v1/workspaces/{data['owned'].id}/harness/sessions/",
-        headers=client._claude_headers,
+        headers=client.claude_headers,
     )
     assert listed.status_code == 200, listed.content[:500]
     assert (
@@ -267,7 +271,7 @@ async def test_rest_create_followup_and_read_projections_keep_claude_engine(
     )
 
     conversations = await client.get(
-        "/api/v1/harness/conversations/", headers=client._claude_headers
+        "/api/v1/harness/conversations/", headers=client.claude_headers
     )
     assert conversations.status_code == 200, conversations.content[:500]
     conversation = next(
@@ -277,7 +281,7 @@ async def test_rest_create_followup_and_read_projections_keep_claude_engine(
 
     timeline = await client.get(
         f"/api/v1/harness/sessions/{session_id}/timeline",
-        headers=client._claude_headers,
+        headers=client.claude_headers,
     )
     assert timeline.status_code == 200, timeline.content[:500]
     first_messages = timeline.json()["messages"]
@@ -291,7 +295,7 @@ async def test_rest_create_followup_and_read_projections_keep_claude_engine(
         f"/api/v1/harness/sessions/{session_id}/message",
         data=json.dumps({"prompt": "second API turn"}),
         content_type="application/json",
-        headers=client._claude_headers,
+        headers=client.claude_headers,
     )
     assert followup.status_code == 202, followup.content[:500]
     assert followup.json()["harness_id"] == "claude"
@@ -411,7 +415,7 @@ async def test_rest_claude_gate_resolution_is_restricted_to_session_owner(
         f"/api/v1/harness/sessions/{stranger_session.id}/{route_suffix}/{gate_id}",
         data=json.dumps(payload),
         content_type="application/json",
-        headers=data["client"]._claude_headers,
+        headers=data["client"].claude_headers,
     )
     assert response.status_code == 403, response.content[:500]
     resolver.assert_not_awaited()
@@ -467,9 +471,9 @@ async def test_rest_claude_conflicts_preserve_closing_run_and_session(
 
     url = f"/api/v1/harness/sessions/{session.id}"
     if action == "delete":
-        response = await client.delete(url, headers=client._claude_headers)
+        response = await client.delete(url, headers=client.claude_headers)
     else:
-        response = await client.post(f"{url}/abort", headers=client._claude_headers)
+        response = await client.post(f"{url}/abort", headers=client.claude_headers)
 
     assert response.status_code == 409, response.content[:500]
     assert response.json()["code"] == "conflict"
@@ -489,7 +493,7 @@ async def test_rest_claude_create_rejects_invalid_engine_without_session(
         f"/api/v1/workspaces/{data['owned'].id}/harness/sessions/",
         data=json.dumps({"prompt": "unknown engine", "harness_id": "not-an-engine"}),
         content_type="application/json",
-        headers=data["client"]._claude_headers,
+        headers=data["client"].claude_headers,
     )
     assert response.status_code == 400, response.content[:500]
     assert await sync_to_async(HarnessSession.objects.count)() == count_before

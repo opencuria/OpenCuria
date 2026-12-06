@@ -11,10 +11,10 @@ import json
 import uuid
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.accounts.models import APIKeyPermission
+from apps.accounts.tests.factories import create_user
 from apps.harness.contracts.agent_settings import RecentModelUse
 from apps.harness.models.agent_settings import RecentModel
 from apps.harness.repositories.agent_settings import RecentModelRepository
@@ -32,7 +32,6 @@ BOTH = READ + RUN
 @pytest.fixture
 def recent_setup(db):
     """Org + two members + outsider (no API keys; clients built per test)."""
-    user_model = get_user_model()
     org = Organization.objects.create(
         name=f"Recent {uuid.uuid4().hex[:6]}",
         slug=f"recent-{uuid.uuid4().hex[:10]}",
@@ -41,15 +40,9 @@ def recent_setup(db):
         name=f"Recent Other {uuid.uuid4().hex[:6]}",
         slug=f"recent-other-{uuid.uuid4().hex[:10]}",
     )
-    owner = user_model.objects.create_user(
-        email=f"r-owner-{uuid.uuid4().hex[:6]}@example.com", password="secret"
-    )
-    member = user_model.objects.create_user(
-        email=f"r-member-{uuid.uuid4().hex[:6]}@example.com", password="secret"
-    )
-    outsider = user_model.objects.create_user(
-        email=f"r-outsider-{uuid.uuid4().hex[:6]}@example.com", password="secret"
-    )
+    owner = create_user(f"r-owner-{uuid.uuid4().hex[:6]}@example.com", "secret")
+    member = create_user(f"r-member-{uuid.uuid4().hex[:6]}@example.com", "secret")
+    outsider = create_user(f"r-outsider-{uuid.uuid4().hex[:6]}@example.com", "secret")
     Membership.objects.create(user=owner, organization=org, role=MembershipRole.MEMBER)
     Membership.objects.create(user=member, organization=org, role=MembershipRole.MEMBER)
     Membership.objects.create(

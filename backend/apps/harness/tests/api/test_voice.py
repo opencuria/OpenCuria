@@ -15,7 +15,7 @@ from common.utils import hash_token
 TOKEN = "voice-errors-key"
 
 
-def _get_settings_config(workspace: Workspace) -> object:
+def _get_settings_config(workspace: Workspace):
     APIKey.objects.create(
         user=workspace.created_by,
         name="voice-errors",
