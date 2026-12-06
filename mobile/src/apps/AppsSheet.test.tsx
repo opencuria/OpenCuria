@@ -10,15 +10,22 @@ import {
 import type { AppManifest, PublishedApp } from "@opencuria/client/types/apps";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ThemeProvider } from "../ui/theme";
-import type { AppInstaller, InstalledApp } from "./appInstaller";
+import type {
+  AppInstaller,
+  InstallOptions,
+  InstalledApp,
+} from "./appInstaller";
 import { appRows } from "./appPresentation";
 import { appScope } from "../state/session/accountScope";
 import { AppsSheet } from "./AppsSheet";
 import { useApps, type AppsState } from "./useApps";
+import { present } from "../platform/expectations.fixtures";
 import { actAsync } from "../ui/testing.fixtures";
 
-const mockOpenInstalledApp = jest.fn(() => Promise.resolve());
-const mockClearData = jest.fn(() => Promise.resolve());
+const mockOpenInstalledApp = jest.fn<Promise<void>, [unknown]>(() =>
+  Promise.resolve(),
+);
+const mockClearData = jest.fn<Promise<void>, [string]>(() => Promise.resolve());
 jest.mock("./appRuntime", () => ({
   isAppRuntimeAvailable: () => true,
   openInstalledApp: (request: unknown) => mockOpenInstalledApp(request),
@@ -31,6 +38,15 @@ jest.mock(
 
 const SCOPE = appScope("https://curia.test", "org", 7);
 const OTHER_SCOPE = appScope("https://other.example/api/v1", "org", 3);
+
+/** Alert stand-in that presses the destructive button. */
+function confirmDestructive(
+  _title: string,
+  _message?: string,
+  buttons?: AlertButton[],
+): void {
+  buttons?.find((button) => button.style === "destructive")?.onPress?.();
+}
 
 function published(id: string, name: string, number = 1): PublishedApp {
   return {
@@ -162,7 +178,7 @@ describe("AppsSheet", () => {
             {
               ...published("future", "Future"),
               latest_version: {
-                ...published("future", "Future").latest_version!,
+                ...present(published("future", "Future").latest_version),
                 sdk_version: "58.0.0",
               },
             },
@@ -175,17 +191,14 @@ describe("AppsSheet", () => {
     expect(screen.getByTestId("app-action-todo")).toBeTruthy();
     expect(screen.queryByTestId("app-action-future")).toBeNull();
     expect(
-      screen.getByRole("button", { name: /^Future, Needs Expo SDK 58/ }).props
-        .accessibilityState.disabled,
-    ).toBe(true);
+      screen.getByRole("button", { name: /^Future, Needs Expo SDK 58/ }),
+    ).toBeDisabled();
   });
 
   it("confirms before removing an app from the device", () => {
     const alert = jest
       .spyOn(Alert, "alert")
-      .mockImplementation((_title, _message, buttons?: AlertButton[]) => {
-        buttons?.find((button) => button.style === "destructive")?.onPress?.();
-      });
+      .mockImplementation(confirmDestructive);
     const apps = state();
     renderSheet(apps);
     fireEvent.press(screen.getByRole("button", { name: "Actions for Todo" }));
@@ -201,9 +214,7 @@ describe("AppsSheet", () => {
   it("lists other accounts' apps apart, to open or remove only", async () => {
     const alert = jest
       .spyOn(Alert, "alert")
-      .mockImplementation((_title, _message, buttons?: AlertButton[]) => {
-        buttons?.find((button) => button.style === "destructive")?.onPress?.();
-      });
+      .mockImplementation(confirmDestructive);
     const apps = state(
       {},
       appRows(
@@ -304,18 +315,19 @@ describe("useApps", () => {
     const local = [...copies];
     return {
       installed: jest.fn(() => Promise.resolve([...local])),
-      install: jest.fn(async (_manifest: AppManifest, options) => {
+      install: jest.fn((_manifest: AppManifest, options: InstallOptions) => {
         options.fileRequest("sha-1");
         options.onProgress?.({ done: 1, total: 2 });
         const copy = installed("game", "Game");
         local.push(copy);
-        return copy;
+        return Promise.resolve(copy);
       }),
-      uninstall: jest.fn(async (appId: string) => {
+      uninstall: jest.fn((appId: string) => {
         local.splice(
           local.findIndex((copy) => copy.appId === appId),
           1,
         );
+        return Promise.resolve();
       }),
       launchRequest: jest.fn((copy: InstalledApp) =>
         Promise.resolve({

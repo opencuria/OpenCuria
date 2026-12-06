@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { AppRecordingContext } from "@opencuria/chat-core/visualRecording";
 import type {
   FrameCapture,
@@ -82,7 +82,7 @@ class AppObservation {
       point: { x: event.x, y: event.y },
       mode: event.mode,
       t_ms: this.recording.time(event.t),
-      element: event.element,
+      ...(event.element ? { element: event.element } : {}),
     });
   }
 
@@ -112,7 +112,10 @@ export function useAppSurface(shown: boolean, app: AppRecordingContext): void {
   const recording = useActiveRecording();
   const live = recording?.phase === "recording" ? recording.id : null;
   const appRef = useRef(app);
-  appRef.current = app;
+  // Read by the effect below, which runs when the recording or `shown` change.
+  useLayoutEffect(() => {
+    appRef.current = app;
+  });
   useEffect(() => {
     const current = activeRecording();
     if (!live || !shown || current?.id !== live) return;

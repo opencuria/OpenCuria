@@ -56,7 +56,13 @@ const BUNDLE = "index.bundle";
 const MANIFEST = "manifest.json";
 const ICON = "icon.png";
 const PARALLEL_DOWNLOADS = 4;
-const ORIENTATIONS = new Set(["portrait", "landscape"]);
+
+/** The orientation an app's Expo config asks for; anything else rotates. */
+function launchOrientation(
+  value: unknown,
+): "portrait" | "landscape" | "default" {
+  return value === "portrait" || value === "landscape" ? value : "default";
+}
 
 /**
  * Where an app's files live below the installer root. The native runtime
@@ -181,7 +187,7 @@ export class AppInstaller {
       const registry = await this.registry();
       if (!registry.apps.some((app) => app.appId === appId)) return;
       const openedAt = this.now().toISOString();
-      await this.saveRegistry({
+      this.saveRegistry({
         ...registry,
         apps: registry.apps.map((app) =>
           app.appId === appId ? { ...app, openedAt } : app,
@@ -204,7 +210,7 @@ export class AppInstaller {
       assertSegment(appId, "app id");
       const registry = await this.registry();
       this.fs.remove(appLayout(this.fs.root, appId).app);
-      await this.saveRegistry({
+      this.saveRegistry({
         ...registry,
         apps: registry.apps.filter((app) => app.appId !== appId),
       });
@@ -227,8 +233,7 @@ export class AppInstaller {
       throw new Error(`${app.name} is incomplete; install it again.`);
     this.fs.makeDirectory(layout.data);
     const config = manifest.expo_config;
-    const orientation = String(config.orientation ?? "");
-    const background = config.backgroundColor;
+    const background = config["backgroundColor"];
     return {
       appId: app.appId,
       versionId: app.versionId,
@@ -240,9 +245,7 @@ export class AppInstaller {
           layout.asset(asset.key, asset.extension),
         ]),
       ),
-      orientation: ORIENTATIONS.has(orientation)
-        ? (orientation as "portrait" | "landscape")
-        : "default",
+      orientation: launchOrientation(config["orientation"]),
       ...(typeof background === "string" && background
         ? { backgroundColor: background }
         : {}),
@@ -275,7 +278,7 @@ export class AppInstaller {
     return { version: 2, apps: [] };
   }
 
-  private async saveRegistry(registry: Registry): Promise<void> {
+  private saveRegistry(registry: Registry): void {
     this.fs.makeDirectory(this.fs.root);
     this.fs.writeText(
       joinUri(this.fs.root, REGISTRY),
@@ -297,30 +300,7 @@ export class AppInstaller {
   ): Promise<InstalledApp> {
     assertManifest(manifest);
     const layout = appLayout(this.fs.root, manifest.app_id);
-    const versionDir = layout.version(manifest.version_id);
-    for (const dir of [layout.app, layout.assets, layout.versions, versionDir])
-      this.fs.makeDirectory(dir);
-
-    const downloads: Download[] = [
-      { ...manifest.bundle, target: layout.bundle(manifest.version_id) },
-      ...manifest.assets.map((asset) => ({
-        ...asset,
-        target: layout.asset(asset.key, asset.extension),
-      })),
-      ...(manifest.icon ? [{ ...manifest.icon, target: layout.icon }] : []),
-    ].filter((file) => !this.isComplete(file));
-    const total = downloads.reduce((sum, file) => sum + file.size, 0);
-    let done = 0;
-    options.onProgress?.({ done, total });
-    await this.downloadAll(downloads, options, (bytes) => {
-      done += bytes;
-      options.onProgress?.({ done, total });
-    });
-    this.fs.writeText(
-      layout.manifest(manifest.version_id),
-      JSON.stringify(manifest),
-    );
-
+    await this.downloadVersion(manifest, options);
     const registry = await this.registry();
     const previous = registry.apps.find((app) => app.appId === manifest.app_id);
     const now = this.now().toISOString();
@@ -340,7 +320,7 @@ export class AppInstaller {
       hasIcon: Boolean(manifest.icon) && this.fs.exists(layout.icon),
       workspaceId: options.workspaceId ?? previous?.workspaceId ?? null,
     };
-    await this.saveRegistry({
+    this.saveRegistry({
       ...registry,
       apps: [
         installed,
@@ -349,6 +329,36 @@ export class AppInstaller {
     });
     this.removeStaleFiles(manifest);
     return installed;
+  }
+
+  /** Downloads the version's missing files, then writes its manifest. */
+  private async downloadVersion(
+    manifest: AppManifest,
+    options: InstallOptions,
+  ): Promise<void> {
+    const layout = appLayout(this.fs.root, manifest.app_id);
+    const versionDir = layout.version(manifest.version_id);
+    for (const dir of [layout.app, layout.assets, layout.versions, versionDir])
+      this.fs.makeDirectory(dir);
+    const downloads: Download[] = [
+      { ...manifest.bundle, target: layout.bundle(manifest.version_id) },
+      ...manifest.assets.map((asset) => ({
+        ...asset,
+        target: layout.asset(asset.key, asset.extension),
+      })),
+      ...(manifest.icon ? [{ ...manifest.icon, target: layout.icon }] : []),
+    ].filter((file) => !this.isComplete(file));
+    const total = downloads.reduce((sum, file) => sum + file.size, 0);
+    let done = 0;
+    options.onProgress?.({ done, total });
+    await this.downloadAll(downloads, options, (bytes) => {
+      done += bytes;
+      options.onProgress?.({ done, total });
+    });
+    this.fs.writeText(
+      layout.manifest(manifest.version_id),
+      JSON.stringify(manifest),
+    );
   }
 
   /** A file already in place with the expected size and hash. */

@@ -4,7 +4,7 @@ import type { NativeAuthSession } from "../platform/storage";
 import { Button } from "../ui/controls";
 import { AppsSheet } from "./AppsSheet";
 import { appScope } from "../state/session/accountScope";
-import { useApps } from "./useApps";
+import { useApps, type AppsClient } from "./useApps";
 
 /**
  * Installed apps while the server cannot be reached: they run offline, so
@@ -15,7 +15,9 @@ export function OfflineAppsButton({
   client,
   session,
 }: {
-  client: OpenCuriaClient | null;
+  client:
+    | (AppsClient & { api: Pick<OpenCuriaClient["api"], "baseUrl"> })
+    | null;
   session: NativeAuthSession;
 }): React.JSX.Element | null {
   const apps = useApps(

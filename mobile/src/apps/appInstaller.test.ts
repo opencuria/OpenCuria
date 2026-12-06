@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppManifest } from "@opencuria/client/types/apps";
 import { AppInstaller, appLayout } from "./appInstaller";
 import type { AppFileSystem } from "./appStorage";
+import { nth, present } from "../platform/expectations.fixtures";
 
 const md5 = (text: string) => createHash("md5").update(text).digest("hex");
 const ROOT = "file:///docs/opencuria-apps";
@@ -21,10 +22,10 @@ class MemoryFileSystem implements AppFileSystem {
   exists(uri: string) {
     return this.files.has(uri) || this.directories.has(uri);
   }
-  async readText(uri: string) {
+  readText(uri: string) {
     const text = this.files.get(uri);
-    if (text === undefined) throw new Error(`missing ${uri}`);
-    return text;
+    if (text === undefined) return Promise.reject(new Error(`missing ${uri}`));
+    return Promise.resolve(text);
   }
   writeText(uri: string, text: string) {
     this.files.set(uri, text);
@@ -45,11 +46,11 @@ class MemoryFileSystem implements AppFileSystem {
     const names = new Set<string>();
     for (const key of [...this.files.keys(), ...this.directories])
       if (key.startsWith(`${uri}/`))
-        names.add(key.slice(uri.length + 1).split("/")[0]!);
+        names.add(nth(key.slice(uri.length + 1).split("/"), 0));
     return [...names];
   }
   move(from: string, to: string) {
-    this.files.set(to, this.files.get(from)!);
+    this.files.set(to, present(this.files.get(from)));
     this.files.delete(from);
   }
   size(uri: string) {
@@ -60,8 +61,8 @@ class MemoryFileSystem implements AppFileSystem {
     return text === undefined ? null : md5(text);
   }
   async download(url: string, headers: Record<string, string>, to: string) {
-    expect(headers.Authorization).toBe("Bearer token");
-    const sha = url.split("/").filter(Boolean).pop()!;
+    expect(headers["Authorization"]).toBe("Bearer token");
+    const sha = present(url.split("/").filter(Boolean).pop());
     this.downloads.push(sha);
     if (this.slow.has(sha)) await new Promise((done) => setTimeout(done, 5));
     const body = this.remote.get(sha);
@@ -101,7 +102,7 @@ function manifest(
   };
 }
 
-const options = (fs: MemoryFileSystem) => ({
+const options = () => ({
   scope: "https://curia|org|1",
   fileRequest: (sha256: string) => ({
     url: `https://curia/api/v1/apps/app-1/versions/v/files/${sha256}/`,
@@ -127,7 +128,7 @@ describe("AppInstaller", () => {
     const progress = vi.fn();
 
     const installed = await installer.install(v1, {
-      ...options(fs),
+      ...options(),
       workspaceId: "ws-1",
       onProgress: progress,
     });
@@ -154,7 +155,8 @@ describe("AppInstaller", () => {
       versionId: "v1",
       orientation: "portrait",
       localAssets: {
-        [v1.assets[0]!.key]: `${layout.assets}/${v1.assets[0]!.key}.png`,
+        [nth(v1.assets, 0).key]:
+          `${layout.assets}/${nth(v1.assets, 0).key}.png`,
       },
       // The companion over the app chats in the app's workspace.
       companion: {
@@ -178,7 +180,7 @@ describe("AppInstaller", () => {
   it("updates by downloading only changed files and removes stale ones", async () => {
     await installer.install(
       manifest(fs, { id: "v1", number: 1, bundle: "b1", assets: ["a", "b"] }),
-      options(fs),
+      options(),
     );
     fs.downloads = [];
     const v2 = manifest(fs, {
@@ -188,7 +190,7 @@ describe("AppInstaller", () => {
       assets: ["a", "c"],
     });
 
-    const installed = await installer.install(v2, options(fs));
+    const installed = await installer.install(v2, options());
 
     expect(fs.downloads.sort()).toEqual(["sha-b2", "sha-c"]);
     expect(installed.versionNumber).toBe(2);
@@ -202,11 +204,11 @@ describe("AppInstaller", () => {
 
   it("keeps the installed version when a download is damaged", async () => {
     const v1 = manifest(fs, { id: "v1", number: 1, bundle: "b1", assets: [] });
-    await installer.install(v1, options(fs));
+    await installer.install(v1, options());
     const v2 = manifest(fs, { id: "v2", number: 2, bundle: "b2", assets: [] });
     fs.corrupt.add("sha-b2");
 
-    await expect(installer.install(v2, options(fs))).rejects.toThrow(/damaged/);
+    await expect(installer.install(v2, options())).rejects.toThrow(/damaged/);
 
     const [current] = await installer.installed();
     expect(current?.versionId).toBe("v1");
@@ -224,7 +226,7 @@ describe("AppInstaller", () => {
     const onProgress = vi.fn();
 
     await expect(
-      installer.install(v1, { ...options(fs), onProgress }),
+      installer.install(v1, { ...options(), onProgress }),
     ).rejects.toThrow("404");
     const downloads = fs.downloads.length;
     const reports = onProgress.mock.calls.length;
@@ -245,7 +247,7 @@ describe("AppInstaller", () => {
       ...manifest(fs, { id: "v1", number: 1, bundle: "b", assets: [] }),
       version_id: "../../escape",
     };
-    await expect(installer.install(bad, options(fs))).rejects.toThrow(
+    await expect(installer.install(bad, options())).rejects.toThrow(
       /Invalid version id/,
     );
     expect(fs.downloads).toEqual([]);
@@ -254,11 +256,11 @@ describe("AppInstaller", () => {
   it("recovers the registry from an interrupted replacement", async () => {
     await installer.install(
       manifest(fs, { id: "v1", number: 1, bundle: "b", assets: [] }),
-      options(fs),
+      options(),
     );
     // Android removes the old file before renaming the new one into place.
     const registry = `${ROOT}/registry.json`;
-    fs.files.set(`${registry}.tmp`, fs.files.get(registry)!);
+    fs.files.set(`${registry}.tmp`, present(fs.files.get(registry)));
     fs.files.delete(registry);
 
     const [recovered] = await new AppInstaller(fs).installed();
@@ -292,19 +294,18 @@ describe("AppInstaller", () => {
         ...manifest(fs, { id: "w1", number: 1, bundle: "c", assets: [] }),
         app_id: "app-2",
       },
-      options(fs),
+      options(),
     );
-    const saved = JSON.parse(fs.files.get(registry)!);
-    expect(saved.version).toBe(2);
-    expect(
-      saved.apps.map((entry: { appId: string }) => entry.appId).sort(),
-    ).toEqual(["app-1", "app-2"]);
+    const saved: unknown = JSON.parse(present(fs.files.get(registry)));
+    expect(saved).toHaveProperty("version", 2);
+    const apps = await new AppInstaller(fs).installed();
+    expect(apps.map((entry) => entry.appId).sort()).toEqual(["app-1", "app-2"]);
   });
 
   it("never saves over a registry it could not read", async () => {
     await installer.install(
       manifest(fs, { id: "v1", number: 1, bundle: "b", assets: [] }),
-      options(fs),
+      options(),
     );
     const reloaded = new AppInstaller(fs);
     const readText = vi
@@ -318,7 +319,7 @@ describe("AppInstaller", () => {
         ...manifest(fs, { id: "w1", number: 1, bundle: "c", assets: [] }),
         app_id: "app-2",
       },
-      options(fs),
+      options(),
     );
     expect((await reloaded.installed()).map((app) => app.appId).sort()).toEqual(
       ["app-1", "app-2"],
@@ -328,7 +329,7 @@ describe("AppInstaller", () => {
   it("uninstalls an app with its data and survives a reload", async () => {
     const installed = await installer.install(
       manifest(fs, { id: "v1", number: 1, bundle: "b", assets: [] }),
-      options(fs),
+      options(),
     );
     await installer.launchRequest(installed);
     expect(fs.exists(appLayout(ROOT, "app-1").data)).toBe(true);

@@ -5,8 +5,43 @@ import { LayoutGrid } from "lucide-react-native";
 import type { PublishedAppReference } from "@opencuria/chat-core/publishedApps";
 import { Button } from "../ui/controls";
 import { useTheme } from "../ui/theme";
-import { appActionTitle, appSubtitle, downloadLabel } from "./appPresentation";
+import {
+  appActionTitle,
+  appSubtitle,
+  downloadLabel,
+  type AppRow,
+} from "./appPresentation";
 import { runPrimaryAction, type AppsState } from "./useApps";
+
+/** The line under the name: the row's subtitle, else what is known. */
+function cardSubtitle(
+  reference: PublishedAppReference,
+  apps: AppsState,
+  row: AppRow | undefined,
+): string {
+  const progress = apps.progress[reference.appId];
+  if (row) return appSubtitle(row, apps.platform, progress);
+  if (progress !== undefined) return downloadLabel(progress);
+  if (apps.loaded) return "No longer available";
+  return reference.versionName ? `Version ${reference.versionName}` : "";
+}
+
+function AppTile({ icon }: { icon: string | undefined }): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <View style={[styles.tile, { backgroundColor: theme.controlFill }]}>
+      {icon ? (
+        <Image
+          source={{ uri: icon }}
+          style={styles.icon}
+          accessibilityIgnoresInvertColors
+        />
+      ) : (
+        <LayoutGrid size={22} color={theme.text} />
+      )}
+    </View>
+  );
+}
 
 /**
  * An app the agent sent to the phone, in the transcript: its name and
@@ -21,34 +56,14 @@ export function PublishedAppCard({
 }): React.JSX.Element {
   const { theme } = useTheme();
   const row = apps.rows.find((item) => item.appId === reference.appId);
-  const progress = apps.progress[reference.appId];
-  const icon = apps.icons[reference.appId];
   const action = row && apps.supported ? appActionTitle(row.state) : null;
-  const subtitle = row
-    ? appSubtitle(row, apps.platform, progress)
-    : progress !== undefined
-      ? downloadLabel(progress)
-      : apps.loaded
-        ? "No longer available"
-        : reference.versionName
-          ? `Version ${reference.versionName}`
-          : "";
+  const subtitle = cardSubtitle(reference, apps, row);
   return (
     <View
       testID={`published-app-${reference.appId}`}
       style={[styles.card, { backgroundColor: theme.card }]}
     >
-      <View style={[styles.tile, { backgroundColor: theme.controlFill }]}>
-        {icon ? (
-          <Image
-            source={{ uri: icon }}
-            style={styles.icon}
-            accessibilityIgnoresInvertColors
-          />
-        ) : (
-          <LayoutGrid size={22} color={theme.text} />
-        )}
-      </View>
+      <AppTile icon={apps.icons[reference.appId]} />
       <View style={styles.text}>
         <Text numberOfLines={1} style={[styles.name, { color: theme.text }]}>
           {row?.name ?? reference.name}
@@ -68,7 +83,7 @@ export function PublishedAppCard({
           variant={action === "Open" ? "secondary" : "primary"}
           compact
           shape="capsule"
-          busy={progress !== undefined}
+          busy={apps.progress[reference.appId] !== undefined}
           // Sized to its label beside the name (see hugsContent).
           style={{ alignSelf: "center" }}
           onPress={() => void runPrimaryAction(apps, row)}

@@ -7,6 +7,7 @@ import {
   getByGestureTestId,
 } from "react-native-gesture-handler/jest-utils";
 import { getAnimatedStyle } from "react-native-reanimated";
+import { field } from "../../ui/testing.fixtures";
 import { ThemeProvider } from "../../ui/theme";
 import {
   CompanionSheet,
@@ -74,7 +75,7 @@ describe("CompanionSheet", () => {
     props: Partial<React.ComponentProps<typeof CompanionSheet>> = {},
   ) {
     const handlers = {
-      onDetentChange: jest.fn<void, [SheetDetent]>(),
+      onDetentChange: jest.fn<undefined, [SheetDetent]>(),
       onDismiss: jest.fn(),
       onHidden: jest.fn(),
     };
@@ -107,12 +108,15 @@ describe("CompanionSheet", () => {
     };
   }
 
-  const position = () =>
-    (
-      getAnimatedStyle(screen.getByTestId("sheet")).transform as {
-        translateY: number;
-      }[]
-    )[0]!.translateY;
+  const position = (): number => {
+    const { transform } = getAnimatedStyle(screen.getByTestId("sheet"));
+    const y = field(
+      Array.isArray(transform) ? transform[0] : null,
+      "translateY",
+    );
+    if (typeof y !== "number") throw new Error("The sheet has no offset.");
+    return y;
+  };
 
   const drag = (translationY: number, velocityY: number) => {
     act(() => {

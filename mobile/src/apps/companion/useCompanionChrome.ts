@@ -97,7 +97,9 @@ export function useMenuTriggers(): {
   const [value, set] = useState(DEFAULT_MENU_TRIGGERS);
   useEffect(() => {
     let alive = true;
-    void menuTriggers().then((loaded) => alive && set(loaded));
+    void menuTriggers().then((loaded) => {
+      if (alive) set(loaded);
+    });
     return () => {
       alive = false;
     };

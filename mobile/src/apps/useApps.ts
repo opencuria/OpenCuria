@@ -1,9 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Platform } from "react-native";
 import Constants from "expo-constants";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { PublishedApp } from "@opencuria/client/types/apps";
-import { showToast } from "../ui/toast";
+import { showToast, type ToastOptions } from "../ui/toast";
+import { useLatest } from "../ui/useLatest";
 import { errorText } from "../workspaces/workspaceOperations";
 import { AppIconCache, appIconSource } from "./appIcons";
 import { AppInstaller, type InstalledApp } from "./appInstaller";
@@ -20,6 +28,15 @@ import {
   type AppGatewayLaunch,
 } from "./appRuntime";
 import { createExpoAppFileSystem } from "./appStorage";
+
+/** The client calls the apps make: their list, files, routes and runs. */
+export interface AppsClient {
+  apps: Pick<
+    OpenCuriaClient["apps"],
+    "list" | "manifest" | "fileRequest" | "delete" | "gatewaySession"
+  >;
+  realtime: Pick<OpenCuriaClient["realtime"], "on" | "onReconnect">;
+}
 
 let sharedInstaller: AppInstaller | null = null;
 let sharedIcons: AppIconCache | null = null;
@@ -60,7 +77,7 @@ export interface AppsState {
   icons: Readonly<Record<string, string>>;
 }
 
-/** Run events arrive in bursts; refresh once they settle. */
+/** Run events arrive in bursts; the list refreshes once they settle. */
 const EVENT_SETTLE_MS = 600;
 /**
  * What a tap on an app does: open it, update and then open it, or install it
@@ -81,7 +98,7 @@ const PLATFORM: AppPlatform = Platform.OS === "ios" ? "ios" : "android";
  * server cannot be reached (installed apps still open offline).
  */
 async function appGateway(
-  client: OpenCuriaClient | null,
+  client: AppsClient | null,
   appId: string,
 ): Promise<AppGatewayLaunch | null> {
   if (!client) return null;
@@ -102,7 +119,7 @@ const opening = new Set<string>();
  * copy; a copy that fails to start shows an error.
  */
 export async function openApp(
-  client: OpenCuriaClient | null,
+  client: AppsClient | null,
   scope: string,
   appId: string,
   installer: AppInstaller = appInstaller(),
@@ -135,98 +152,146 @@ export async function openApp(
   return true;
 }
 
+/** Rows and helpers the app actions share. */
+interface AppActionContext {
+  client: AppsClient | null;
+  installer: AppInstaller;
+  scope: string;
+  latestRows: () => AppRow[];
+  reloadInstalled: () => Promise<void>;
+}
+
+/** The server's list as the Apps sheet shows it. */
+interface AppList {
+  published: PublishedApp[];
+  /** Fetched once for this account. */
+  loaded: boolean;
+  loading: boolean;
+  error: string | null;
+}
+
+const EMPTY_LIST: AppList = {
+  published: [],
+  loaded: false,
+  loading: false,
+  error: null,
+};
+
 /**
- * The apps agents published to the signed-in user, joined with the ones
- * installed on this device, including other accounts' apps, which only open
- * and uninstall. Installed apps open offline; the server list
- * refreshes on demand and whenever a run finishes. While `offline`, the
- * server is not asked and only installed apps show.
+ * The server's app list of one account (`scope`; none while offline), read
+ * by React as an external store. Answers to requests made before
+ * `invalidate` drop.
  */
-export function useApps(
-  client: OpenCuriaClient | null,
+class AppListStore {
+  private state = EMPTY_LIST;
+  private generation = 0;
+  private readonly listeners = new Set<() => void>();
+
+  constructor(
+    readonly scope: string,
+    private readonly server: AppsClient | null,
+  ) {}
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  getSnapshot = (): AppList => this.state;
+
+  async refresh(): Promise<void> {
+    if (!this.server) return;
+    const request = ++this.generation;
+    this.set({ loading: true });
+    try {
+      const apps = await this.server.apps.list();
+      if (request !== this.generation) return;
+      this.set({ published: apps, loaded: true, error: null });
+    } catch (cause) {
+      if (request === this.generation)
+        this.set({
+          error: errorText(cause, "Check your connection and try again."),
+        });
+    } finally {
+      if (request === this.generation) this.set({ loading: false });
+    }
+  }
+
+  invalidate(): void {
+    this.generation += 1;
+  }
+
+  /** The app was deleted on the server. */
+  drop(appId: string): void {
+    this.set({
+      published: this.state.published.filter((app) => app.id !== appId),
+    });
+  }
+
+  private set(change: Partial<AppList>): void {
+    this.state = { ...this.state, ...change };
+    for (const listener of [...this.listeners]) listener();
+  }
+}
+
+/** The server's list for the signed-in account; another one starts empty. */
+function useServerList(
+  server: AppsClient | null,
   scope: string,
-  installer: AppInstaller = appInstaller(),
-  {
-    offline = false,
-    icons: iconCache = appIconCache(),
-  }: {
-    offline?: boolean;
-    icons?: AppIconCache;
-  } = {},
-): AppsState {
-  const [published, setPublished] = useState<PublishedApp[]>([]);
-  const [installed, setInstalled] = useState<InstalledApp[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [progress, setProgress] = useState<Record<string, number>>({});
-  const [icons, setIcons] = useState<Record<string, string>>({});
-  const generation = useRef(0);
-  const server = offline ? null : client;
-
-  const reloadInstalled = useCallback(async () => {
-    setInstalled(await installer.installed());
-  }, [installer]);
-
+  reloadInstalled: () => Promise<void>,
+) {
+  const store = useMemo(() => new AppListStore(scope, server), [scope, server]);
+  const list = useSyncExternalStore(
+    store.subscribe,
+    store.getSnapshot,
+    store.getSnapshot,
+  );
   const refresh = useCallback(async () => {
     void reloadInstalled();
-    const client = server;
-    if (!client) return;
-    const request = ++generation.current;
-    setLoading(true);
-    try {
-      const apps = await client.apps.list();
-      if (request !== generation.current) return;
-      setPublished(apps);
-      setLoaded(true);
-      setError(null);
-    } catch (cause) {
-      if (request === generation.current)
-        setError(errorText(cause, "Check your connection and try again."));
-    } finally {
-      if (request === generation.current) setLoading(false);
-    }
-  }, [server, reloadInstalled]);
-
+    await store.refresh();
+  }, [store, reloadInstalled]);
   useEffect(() => {
-    generation.current += 1;
-    setPublished([]);
-    setLoaded(false);
-    setError(null);
     void refresh();
-    const client = server;
-    if (!client) return;
-    // Agents publish during runs; a finished run is when a new app appears.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const settle = () => {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => void refresh(), EVENT_SETTLE_MS);
-    };
-    const detach = [
-      client.realtime.on("harness.session_status", settle),
-      client.realtime.onReconnect(settle),
-    ];
+    const stop = server ? refreshAfterRuns(server, refresh) : undefined;
     return () => {
-      generation.current += 1;
-      if (timer) clearTimeout(timer);
-      detach.forEach((off) => {
-        off();
-      });
+      store.invalidate();
+      stop?.();
     };
-  }, [server, scope, refresh]);
+  }, [server, store, refresh]);
+  return { ...list, refresh, store };
+}
 
-  const rows = useMemo(
-    () =>
-      appRows(published, installed, {
-        scope,
-        platform: PLATFORM,
-        hostSdk: HOST_SDK,
-      }),
-    [published, installed, scope],
-  );
-  const rowsRef = useRef(rows);
-  rowsRef.current = rows;
+/**
+ * Agents publish during runs; a finished run is when a new app appears. Run
+ * events arrive in bursts, so the list refreshes once they settle.
+ */
+function refreshAfterRuns(
+  server: AppsClient,
+  refresh: () => Promise<void>,
+): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const settle = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => void refresh(), EVENT_SETTLE_MS);
+  };
+  const detach = [
+    server.realtime.on("harness.session_status", settle),
+    server.realtime.onReconnect(settle),
+  ];
+  return () => {
+    if (timer) clearTimeout(timer);
+    for (const off of detach) off();
+  };
+}
 
+/** Small copies of the rows' icons, once they exist. */
+function useAppIcons(
+  rows: AppRow[],
+  server: AppsClient | null,
+  installer: AppInstaller,
+  iconCache: AppIconCache,
+): Record<string, string> {
+  const [icons, setIcons] = useState<Record<string, string>>({});
   useEffect(() => {
     let current = true;
     // Icons of apps that are not installed come from the server (online only).
@@ -249,11 +314,18 @@ export function useApps(
       current = false;
     };
   }, [rows, server, installer, iconCache]);
+  return icons;
+}
 
-  // Apps with an install or open running; `progress` only shows after the
-  // next render, too late for a quick second tap.
+type Once = <T>(appId: string, idle: T, task: () => Promise<T>) => Promise<T>;
+
+/**
+ * Runs one install or open per app at a time; `progress` only shows after
+ * the next render, too late for a quick second tap.
+ */
+function useOnce(): Once {
   const pending = useRef(new Set<string>());
-  const once = useCallback(
+  return useCallback(
     async <T>(appId: string, idle: T, task: () => Promise<T>): Promise<T> => {
       if (pending.current.has(appId)) return idle;
       pending.current.add(appId);
@@ -265,16 +337,34 @@ export function useApps(
     },
     [],
   );
+}
 
+/** `record` without `key`. */
+function without(
+  record: Record<string, number>,
+  key: string,
+): Record<string, number> {
+  return Object.fromEntries(
+    Object.entries(record).filter(([name]) => name !== key),
+  );
+}
+
+/** Installs and updates with their download progress per app. */
+function useInstall(context: AppActionContext, once: Once) {
+  const { client, installer, scope, latestRows, reloadInstalled } = context;
+  const [progress, setProgress] = useState<Record<string, number>>({});
   const install = useCallback(
     (appId: string): Promise<boolean> =>
       once(appId, false, async () => {
-        const row = rowsRef.current.find((item) => item.appId === appId);
+        const row = latestRows().find((item) => item.appId === appId);
         const app = row?.published;
         const version = app?.latest_version;
         if (!client || !app || !version) return false;
-        const updating = Boolean(row?.installed);
-        setProgress((current) => ({ ...current, [appId]: 0 }));
+        const updating = Boolean(row.installed);
+        const report = (share: number) => {
+          setProgress((current) => ({ ...current, [appId]: share }));
+        };
+        report(0);
         try {
           const manifest = await client.apps.manifest(
             app.id,
@@ -287,39 +377,140 @@ export function useApps(
             fileRequest: (sha256) =>
               client.apps.fileRequest(app.id, version.id, sha256),
             onProgress: ({ done, total }) => {
-              setProgress((current) => ({
-                ...current,
-                [appId]: total ? done / total : 1,
-              }));
+              report(total ? done / total : 1);
             },
           });
           await reloadInstalled();
-          showToast({
-            title: updating ? `${app.name} updated` : `${app.name} installed`,
-            message: updating ? undefined : "Open it from Apps.",
-            tone: "success",
-          });
+          showToast(installedToast(app.name, updating));
           return true;
         } catch (cause) {
-          showToast({
-            title: updating
-              ? `Could not update ${app.name}`
-              : `Could not install ${app.name}`,
-            message: errorText(cause, "Check the connection and try again."),
-            tone: "error",
-          });
+          showToast(installFailedToast(app.name, updating, cause));
           return false;
         } finally {
-          setProgress(({ [appId]: _done, ...rest }) => rest);
+          setProgress((current) => without(current, appId));
         }
       }),
-    [client, installer, once, reloadInstalled, scope],
+    [client, installer, latestRows, once, reloadInstalled, scope],
   );
+  return { install, progress };
+}
 
+function installedToast(name: string, updating: boolean): ToastOptions {
+  return updating
+    ? { title: `${name} updated`, tone: "success" }
+    : {
+        title: `${name} installed`,
+        message: "Open it from Apps.",
+        tone: "success",
+      };
+}
+
+function installFailedToast(
+  name: string,
+  updating: boolean,
+  cause: unknown,
+): ToastOptions {
+  return {
+    title: updating ? `Could not update ${name}` : `Could not install ${name}`,
+    message: errorText(cause, "Check the connection and try again."),
+    tone: "error",
+  };
+}
+
+/** Removing from the device and deleting from the server. */
+function useRemoval(
+  context: AppActionContext,
+  list: Pick<AppListStore, "drop">,
+) {
+  const { client, installer, latestRows, reloadInstalled } = context;
+  const nameOf = useCallback(
+    (appId: string) =>
+      latestRows().find((row) => row.appId === appId)?.name ?? "App",
+    [latestRows],
+  );
+  const uninstall = useCallback(
+    async (appId: string) => {
+      const name = nameOf(appId);
+      try {
+        await installer.uninstall(appId);
+        await clearAppRuntimeData(appId);
+        await reloadInstalled();
+        showToast({ title: `${name} removed`, tone: "success" });
+      } catch (cause) {
+        showToast(failedToast("Could not remove the app", cause));
+      }
+    },
+    [installer, nameOf, reloadInstalled],
+  );
+  const remove = useCallback(
+    async (appId: string) => {
+      if (!client) return;
+      const name = nameOf(appId);
+      try {
+        await client.apps.delete(appId);
+        list.drop(appId);
+        showToast({ title: `${name} deleted`, tone: "success" });
+      } catch (cause) {
+        showToast(failedToast("Could not delete the app", cause));
+      }
+    },
+    [client, list, nameOf],
+  );
+  return { uninstall, remove };
+}
+
+function failedToast(title: string, cause: unknown): ToastOptions {
+  return {
+    title,
+    message: errorText(cause, "Please try again."),
+    tone: "error",
+  };
+}
+
+/**
+ * The apps agents published to the signed-in user, joined with the ones
+ * installed on this device, including other accounts' apps, which only open
+ * and uninstall. Installed apps open offline; the server list
+ * refreshes on demand and whenever a run finishes. While `offline`, the
+ * server is not asked and only installed apps show.
+ */
+export function useApps(
+  client: AppsClient | null,
+  scope: string,
+  installer: AppInstaller = appInstaller(),
+  {
+    offline = false,
+    icons: iconCache = appIconCache(),
+  }: {
+    offline?: boolean;
+    icons?: AppIconCache;
+  } = {},
+): AppsState {
+  const [installed, setInstalled] = useState<InstalledApp[]>([]);
+  const server = offline ? null : client;
+  const reloadInstalled = useCallback(async () => {
+    setInstalled(await installer.installed());
+  }, [installer]);
+  const list = useServerList(server, scope, reloadInstalled);
+  const rows = useMemo(
+    () =>
+      appRows(list.published, installed, {
+        scope,
+        platform: PLATFORM,
+        hostSdk: HOST_SDK,
+      }),
+    [list.published, installed, scope],
+  );
+  const latestRows = useLatest(rows);
+  const icons = useAppIcons(rows, server, installer, iconCache);
+  const once = useOnce();
+  const context = { client, installer, scope, latestRows, reloadInstalled };
+  const { install, progress } = useInstall(context, once);
+  const { uninstall, remove } = useRemoval(context, list.store);
   const open = useCallback(
     (appId: string): Promise<void> =>
       once(appId, undefined, async () => {
-        const row = rowsRef.current.find((item) => item.appId === appId);
+        const row = latestRows().find((item) => item.appId === appId);
         // Another account's app opens without a route: its server is not
         // signed in, so it runs as if offline.
         if (row?.installed && row.otherAccount !== null) {
@@ -329,57 +520,19 @@ export function useApps(
         // Offline, the app opens at once instead of waiting for a route.
         await openApp(server, scope, appId, installer);
       }),
-    [server, installer, once, scope],
-  );
-
-  const uninstall = useCallback(
-    async (appId: string) => {
-      const name = rowsRef.current.find((row) => row.appId === appId)?.name;
-      try {
-        await installer.uninstall(appId);
-        await clearAppRuntimeData(appId);
-        await reloadInstalled();
-        showToast({ title: `${name ?? "App"} removed`, tone: "success" });
-      } catch (cause) {
-        showToast({
-          title: "Could not remove the app",
-          message: errorText(cause, "Please try again."),
-          tone: "error",
-        });
-      }
-    },
-    [installer, reloadInstalled],
-  );
-
-  const remove = useCallback(
-    async (appId: string) => {
-      if (!client) return;
-      const name = rowsRef.current.find((row) => row.appId === appId)?.name;
-      try {
-        await client.apps.delete(appId);
-        setPublished((apps) => apps.filter((app) => app.id !== appId));
-        showToast({ title: `${name ?? "App"} deleted`, tone: "success" });
-      } catch (cause) {
-        showToast({
-          title: "Could not delete the app",
-          message: errorText(cause, "Please try again."),
-          tone: "error",
-        });
-      }
-    },
-    [client],
+    [server, installer, latestRows, once, scope],
   );
 
   return {
     rows,
-    loaded,
-    loading,
-    error,
+    loaded: list.loaded,
+    loading: list.loading,
+    error: list.error,
     progress,
     supported: isAppRuntimeAvailable(),
     offline,
     platform: PLATFORM,
-    refresh,
+    refresh: list.refresh,
     install,
     open,
     uninstall,

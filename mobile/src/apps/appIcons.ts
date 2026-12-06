@@ -128,28 +128,38 @@ export class AppIconCache {
   ): Promise<string | null> {
     if (!this.directory.exists)
       this.directory.create({ intermediates: true, idempotent: true });
-    let original = "file" in source ? source.file : null;
     const download = new File(this.directory, `${name}.download`);
     try {
-      if (!original) {
-        if (!("request" in source)) return null;
-        await this.download(source.request(), download);
-        original = download.uri;
-      }
-      if (!(await this.shrink(original, target))) return null;
+      const original = await this.original(source, download);
+      if (!original || !(await this.shrink(original, target))) return null;
     } catch {
       return null;
     } finally {
       if (download.exists) download.delete();
     }
-    // The app's previous icon is no longer shown anywhere.
+    this.removeOthers(source.appId, name);
+    return target.uri;
+  }
+
+  /** The full-size icon: the installed file, else downloaded to `download`. */
+  private async original(
+    source: AppIconSource,
+    download: File,
+  ): Promise<string | null> {
+    if ("file" in source) return source.file;
+    if (!("request" in source)) return null;
+    await this.download(source.request(), download);
+    return download.uri;
+  }
+
+  /** The app's previous icon is no longer shown anywhere. */
+  private removeOthers(appId: string, name: string): void {
     for (const entry of this.directory.list())
       if (
         entry instanceof File &&
         entry.name !== name &&
-        entry.name.startsWith(`${source.appId}.`)
+        entry.name.startsWith(`${appId}.`)
       )
         entry.delete();
-    return target.uri;
   }
 }

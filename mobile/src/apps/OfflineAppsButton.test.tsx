@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
-import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { NativeAuthSession } from "../platform/storage";
 import { ThemeProvider } from "../ui/theme";
 import type { InstalledApp } from "./appInstaller";
 import { appRows } from "./appPresentation";
@@ -7,9 +7,9 @@ import { appScope } from "../state/session/accountScope";
 import { OfflineAppsButton } from "./OfflineAppsButton";
 import type { AppsState } from "./useApps";
 
-const mockUseApps = jest.fn();
+const mockUseApps = jest.fn<AppsState, unknown[]>();
 jest.mock("./useApps", () => ({
-  ...jest.requireActual("./useApps"),
+  ...jest.requireActual<typeof import("./useApps")>("./useApps"),
   useApps: (...args: unknown[]) => mockUseApps(...args),
 }));
 jest.mock(
@@ -18,8 +18,18 @@ jest.mock(
 );
 
 const SCOPE = appScope("https://curia.test", "org", 7);
-const client = { api: { baseUrl: "https://curia.test" } } as OpenCuriaClient;
-const session = {
+const client = {
+  api: { baseUrl: "https://curia.test" },
+  apps: {
+    list: jest.fn(),
+    manifest: jest.fn(),
+    fileRequest: jest.fn(),
+    delete: jest.fn(),
+    gatewaySession: jest.fn(),
+  },
+  realtime: { on: jest.fn(), onReconnect: jest.fn() },
+};
+const session: NativeAuthSession = {
   accessToken: "a",
   refreshToken: "r",
   serverUrl: "https://curia.test",
@@ -67,7 +77,7 @@ function apps(installed: InstalledApp[]): AppsState {
   };
 }
 
-function renderButton(value = session) {
+function renderButton(value: NativeAuthSession = session) {
   return render(
     <ThemeProvider initialMode="light">
       <OfflineAppsButton client={client} session={value} />
@@ -94,8 +104,8 @@ describe("OfflineAppsButton", () => {
     expect(screen.queryByTestId("session-apps")).toBeNull();
 
     mockUseApps.mockReturnValue(apps([copy()]));
-    const { userId: _unknown, ...withoutAccount } = session;
-    renderButton(withoutAccount);
+    const { accessToken, refreshToken, serverUrl, organizationId } = session;
+    renderButton({ accessToken, refreshToken, serverUrl, organizationId });
     expect(screen.queryByTestId("session-apps")).toBeNull();
   });
 });

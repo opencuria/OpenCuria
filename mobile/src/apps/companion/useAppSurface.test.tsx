@@ -1,16 +1,21 @@
 import { act, renderHook, waitFor } from "@testing-library/react-native";
-import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { ChatInputScope } from "@opencuria/chat-core/chatInputCache";
+import { activeRecording, startRecording } from "../../voice/voiceRecording";
 import {
-  activeRecording,
-  startRecording,
-  type VoiceRecording,
-} from "../../voice/voiceRecording";
+  recordingTarget,
+  voiceSetupClient,
+} from "../../voice/voiceRecording.fixtures";
+import { nth, present } from "../../platform/expectations.fixtures";
 import type { AppEventRecord, AppTouchEvent } from "./companionNative";
 import { useAppSurface } from "./useAppSurface";
 import { actAsync } from "../../ui/testing.fixtures";
 
 const RECORDING = "6a1d0f6e-6f8a-4c5e-9a0b-3d2f1e4c5b6a";
-const SCOPE = { workspaceId: "ws-1", sessionId: "chat-1", harnessId: "native" };
+const SCOPE: ChatInputScope = {
+  workspaceId: "ws-1",
+  sessionId: "chat-1",
+  harnessId: "native",
+};
 const APP = {
   app_id: "app-1",
   name: "Todo Demo",
@@ -74,18 +79,18 @@ jest.mock("./companionNative", () => ({
   stopAppObservation: () => mockNative.stop(),
   recentAppEvents: () => mockNative.recent(),
   captureAppFrame: jest.fn(
-    async (_id: string, index: number, previous: string | null) => {
+    (_id: string, index: number, previous: string | null) => {
       if (previous === mockNative.screen)
-        return { unchanged: true, capturedAt: Date.now() };
+        return Promise.resolve({ unchanged: true, capturedAt: Date.now() });
       mockNative.frames += 1;
-      return {
+      return Promise.resolve({
         uri: `file:///cache/opencuria-app-recordings/${String(index)}.jpg`,
         width: 540,
         height: 1200,
         frameId: mockNative.screen,
         capturedAt: Date.now(),
         texts: ["Todos", "Add"],
-      };
+      });
     },
   ),
   onAppTouch: (listener: (event: AppTouchEvent) => void) => {
@@ -98,48 +103,21 @@ jest.mock("./companionNative", () => ({
   },
 }));
 
-function shared() {
-  return {
-    files: {
-      adopt: jest.fn(() => Promise.resolve(3000)),
-      adoptVisual: jest.fn(() => Promise.resolve()),
-      remove: jest.fn(() => Promise.resolve()),
-    },
-    queue: { add: jest.fn(() => Promise.resolve()) },
-  };
-}
-
-function client(available = true) {
-  return {
-    voice: {
-      config: jest.fn(() =>
-        Promise.resolve({
-          available,
-          reason: available ? "" : "Connect a speech provider",
-          models: [],
-          default_model: "",
-          cleanup_model: "",
-          max_duration_ms: 600_000,
-          max_audio_bytes: 8_000_000,
-        }),
-      ),
-    },
-  } as unknown as OpenCuriaClient;
-}
-
-async function record(files = shared(), connection = client()) {
+async function record(
+  files = recordingTarget(),
+  connection = voiceSetupClient(),
+) {
   const notify = jest.fn();
-  let recording: VoiceRecording | null = null;
-  await act(async () => {
-    recording = await startRecording({
+  const recording = await act(() =>
+    startRecording({
       owner: Symbol("test"),
       scope: SCOPE,
-      shared: files as never,
+      shared: files,
       client: connection,
       notify,
-    });
-  });
-  return { recording: recording as VoiceRecording | null, files, notify };
+    }),
+  );
+  return { recording, files, notify };
 }
 
 beforeEach(() => {
@@ -164,7 +142,7 @@ describe("useAppSurface", () => {
     const { recording, files } = await record();
     expect(recording?.id).toBe(RECORDING);
     const view = renderHook(
-      ({ shown }) => {
+      ({ shown }: { shown: boolean }) => {
         useAppSurface(shown, APP);
       },
       {
@@ -225,7 +203,7 @@ describe("useAppSurface", () => {
       expect(mockNative.frames).toBe(2);
     });
     await act(async () => {
-      await recording!.finish();
+      await present(recording).finish();
     });
 
     expect(files.queue.add).toHaveBeenCalledWith(
@@ -236,48 +214,52 @@ describe("useAppSurface", () => {
         visual: { kind: "app", recordingId: RECORDING },
       }),
     );
-    const [id, json, frames] = files.files.adoptVisual.mock.calls[0]!;
+    const [id, json, frames] = nth(files.files.adoptVisual.mock.calls, 0);
     expect(id).toBe("clip-1");
     expect(frames).toEqual([
       "file:///cache/opencuria-app-recordings/0.jpg",
       "file:///cache/opencuria-app-recordings/1.jpg",
     ]);
-    const timeline = JSON.parse(json as string);
-    const presses = timeline.pointers.filter(
-      (pointer: { event: string }) => pointer.event === "down",
+    const timeline: unknown = JSON.parse(json);
+    const earlierLog: unknown = expect.stringMatching(
+      /^\(3\.\d s before recording\) Slow start$/,
     );
-    expect(presses).toHaveLength(1);
-    expect(presses[0]).toMatchObject({
-      x: 270,
-      y: 600,
-      mode: "point",
-      target: {
-        kind: "app",
-        path: `/workspace/.opencuria/recordings/${RECORDING}/frames/000000.jpg`,
-        width: 540,
-        height: 1200,
-      },
-      element: {
-        role: "button",
-        test_id: "add-button",
-        bounds: [0, 540, 540, 120],
-      },
+    expect(timeline).toMatchObject({
+      // One press: the sheet covered the app at the second one.
+      pointers: [
+        {
+          event: "down",
+          x: 270,
+          y: 600,
+          mode: "point",
+          target: {
+            kind: "app",
+            path: `/workspace/.opencuria/recordings/${RECORDING}/frames/000000.jpg`,
+            width: 540,
+            height: 1200,
+          },
+          element: {
+            role: "button",
+            test_id: "add-button",
+            bounds: [0, 540, 540, 120],
+          },
+        },
+        { event: "up" },
+      ],
+      frames: [{ texts: ["Todos", "Add"] }, expect.anything()],
+      events: [
+        {
+          kind: "log",
+          message: earlierLog,
+        },
+        {
+          kind: "network",
+          url: "http://api.opencuria.local:8080/todos?key=…",
+          status: 500,
+        },
+      ],
+      app: APP,
     });
-    expect(timeline.frames[0].texts).toEqual(["Todos", "Add"]);
-    expect(timeline.events).toEqual([
-      expect.objectContaining({
-        kind: "log",
-        message: expect.stringMatching(
-          /^\(3\.\d s before recording\) Slow start$/,
-        ),
-      }),
-      expect.objectContaining({
-        kind: "network",
-        url: "http://api.opencuria.local:8080/todos?key=…",
-        status: 500,
-      }),
-    ]);
-    expect(timeline.app).toEqual(APP);
     // One observation for the whole recording, stopped as it ends.
     expect(mockNative.start).toHaveBeenCalledTimes(1);
     expect(mockNative.stop).toHaveBeenCalled();
@@ -293,7 +275,7 @@ describe("useAppSurface", () => {
       expect(mockNative.frames).toBe(1);
     });
     await actAsync(() => {
-      recording!.cancel();
+      present(recording).cancel();
     });
     expect(mockCapture.cancel).toHaveBeenCalled();
     await waitFor(() => {

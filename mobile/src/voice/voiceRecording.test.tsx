@@ -4,7 +4,6 @@ import type {
   VisualSurface,
   VisualSurfaceSpec,
 } from "@opencuria/chat-core/visualRecorder";
-import { buildVoiceSettings } from "@opencuria/client/types/voice.fixtures";
 import { useRecordingSurface } from "./useRecordingSurface";
 import {
   activeRecording,
@@ -14,13 +13,10 @@ import {
   startRecording,
   useActiveRecording,
   usePointMode,
-  type StartRecordingOptions,
 } from "./voiceRecording";
+import { recordingTarget, voiceSetupClient } from "./voiceRecording.fixtures";
 import { nth, present } from "../platform/expectations.fixtures";
 import { actAsync } from "../ui/testing.fixtures";
-
-type Target = StartRecordingOptions["shared"];
-type Files = Target["files"];
 
 const RECORDING = "6a1d0f6e-6f8a-4c5e-9a0b-3d2f1e4c5b6a";
 const SCOPE: ChatInputScope = {
@@ -56,46 +52,10 @@ jest.mock("expo-file-system", () => ({
   },
 }));
 
-function shared() {
-  return {
-    files: {
-      adopt: jest.fn<ReturnType<Files["adopt"]>, Parameters<Files["adopt"]>>(
-        () => Promise.resolve(3000),
-      ),
-      adoptVisual: jest.fn<
-        ReturnType<Files["adoptVisual"]>,
-        Parameters<Files["adoptVisual"]>
-      >(() => Promise.resolve()),
-      remove: jest.fn<ReturnType<Files["remove"]>, Parameters<Files["remove"]>>(
-        () => Promise.resolve(),
-      ),
-    },
-    queue: {
-      add: jest.fn<
-        ReturnType<Target["queue"]["add"]>,
-        Parameters<Target["queue"]["add"]>
-      >(() => Promise.resolve()),
-    },
-  };
-}
-
-function client(available = true) {
-  return {
-    voice: {
-      config: jest.fn(() =>
-        Promise.resolve(
-          buildVoiceSettings({
-            available,
-            reason: available ? "" : "Connect a speech provider",
-            max_audio_bytes: 8_000_000,
-          }),
-        ),
-      ),
-    },
-  };
-}
-
-async function record(files = shared(), connection = client()) {
+async function record(
+  files = recordingTarget(),
+  connection = voiceSetupClient(),
+) {
   const notify = jest.fn();
   let started = false;
   await act(async () => {
@@ -252,7 +212,7 @@ describe("voice recordings", () => {
   });
 
   it("stops at once and says why when voice input is not set up", async () => {
-    const { notify } = await record(shared(), client(false));
+    const { notify } = await record(recordingTarget(), voiceSetupClient(false));
     await actAsync(() => undefined);
     expect(activeRecording()).toBeNull();
     expect(notify).toHaveBeenCalledWith(

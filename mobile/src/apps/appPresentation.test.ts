@@ -9,6 +9,7 @@ import {
   pendingAppCount,
 } from "./appPresentation";
 import { appScope } from "../state/session/accountScope";
+import { nth } from "../platform/expectations.fixtures";
 
 const SCOPE = appScope("https://curia", "org", 1);
 
@@ -119,7 +120,7 @@ describe("appRows", () => {
       ["notes", "http://10.0.2.2:8000"],
     ]);
     expect(other.every((row) => row.state === "installed")).toBe(true);
-    expect(appSubtitle(other[0]!, "android")).toBe("other.example");
+    expect(appSubtitle(nth(other, 0), "android")).toBe("other.example");
     expect(appSections(rows).installed.map((row) => row.appId)).toEqual([
       "mine",
     ]);
@@ -149,7 +150,9 @@ describe("appSubtitle", () => {
       "Version 1.0.0",
     ]);
     const update = appRows([published("c", "C")], [installed("c", 1)], options);
-    expect(appSubtitle(update[0]!, "android")).toBe("Version 1.0.0 → 1.1.0");
+    expect(appSubtitle(nth(update, 0), "android")).toBe(
+      "Version 1.0.0 → 1.1.0",
+    );
   });
 });
 

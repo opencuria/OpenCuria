@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import {
   Platform,
   Pressable,
@@ -6,7 +6,11 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import {
+  Gesture,
+  GestureDetector,
+  type PanGesture,
+} from "react-native-gesture-handler";
 import Animated, {
   Easing,
   interpolate,
@@ -15,11 +19,13 @@ import Animated, {
   useSharedValue,
   withSpring,
   withTiming,
+  type SharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { runOnJS } from "react-native-worklets";
 import { HiddenBottomContext } from "../../ui/chromeInset";
 import { useTheme } from "../../ui/theme";
+import { useLatest } from "../../ui/useLatest";
 
 export type SheetDetent = "half" | "full";
 
@@ -148,6 +154,246 @@ export interface CompanionSheetProps {
   testID?: string;
 }
 
+/** Reports of the sheet to the screen and what the motion remembers. */
+function useSheetReports({
+  onDetentChange,
+  onDismiss,
+  onHidden,
+}: Pick<CompanionSheetProps, "onDetentChange" | "onDismiss" | "onHidden">) {
+  const latest = useLatest({ onDetentChange, onDismiss, onHidden });
+  /** The sheet rests below the screen: before its first opening, or hidden. */
+  const awayRef = useRef(true);
+  /** A drag already carries the sheet away; closing must not restart it. */
+  const draggedAwayRef = useRef(false);
+  const hiddenNow = useCallback(() => {
+    awayRef.current = true;
+    latest().onHidden();
+  }, [latest]);
+  const dismissByDrag = useCallback(() => {
+    draggedAwayRef.current = true;
+    latest().onDismiss();
+  }, [latest]);
+  const changeDetent = useCallback(
+    (next: SheetDetent) => {
+      latest().onDetentChange(next);
+    },
+    [latest],
+  );
+  return { awayRef, draggedAwayRef, hiddenNow, dismissByDrag, changeDetent };
+}
+
+type SheetReports = ReturnType<typeof useSheetReports>;
+
+/** The sheet's offset and where it can rest. */
+interface SheetTrack {
+  offset: SharedValue<number>;
+  geometry: SheetGeometry;
+  /** Offset of the half detent. */
+  restHalf: number;
+  /** Offset below the screen. */
+  hidden: number;
+}
+
+/**
+ * Opening slides in from below and closing slides away and reports it; a
+ * new rest while open (a detent the screen chose, a rotated screen) springs.
+ */
+function useOpenMotion(
+  open: boolean,
+  rest: number,
+  { offset, hidden }: SheetTrack,
+  { awayRef, draggedAwayRef, hiddenNow }: SheetReports,
+): void {
+  const shown = useRef({ open: false, rest });
+  useEffect(() => {
+    const previous = shown.current;
+    shown.current = { open, rest };
+    if (open && !previous.open) {
+      draggedAwayRef.current = false;
+      if (awayRef.current) offset.set(hidden);
+      awayRef.current = false;
+      offset.set(
+        withTiming(rest, {
+          duration: OPEN_MS,
+          easing: Easing.out(Easing.cubic),
+        }),
+      );
+    } else if (open && rest !== previous.rest) {
+      // After a drag this joins the release spring and keeps its speed.
+      offset.set(withSpring(rest, SPRING));
+    } else if (!open && previous.open && !draggedAwayRef.current) {
+      offset.set(
+        withTiming(
+          hidden,
+          { duration: CLOSE_MS, easing: Easing.in(Easing.cubic) },
+          (finished) => {
+            if (finished) runOnJS(hiddenNow)();
+          },
+        ),
+      );
+    }
+  }, [open, rest, offset, hidden, awayRef, draggedAwayRef, hiddenNow]);
+}
+
+/**
+ * Only touches that start in the top `dragZone` (the grabber and the
+ * navigation bar) may drag; their buttons keep their taps, sideways moves go
+ * to the content.
+ */
+function withDragZone(
+  gesture: PanGesture,
+  dragZone: number,
+  touchStart: SharedValue<{ x: number; y: number }>,
+): PanGesture {
+  return gesture
+    .manualActivation(true)
+    .onTouchesDown((event, manager) => {
+      "worklet";
+      const touch = event.allTouches[0];
+      if (!touch || event.numberOfTouches > 1 || touch.y > dragZone) {
+        manager.fail();
+        return;
+      }
+      touchStart.set({ x: touch.absoluteX, y: touch.absoluteY });
+    })
+    .onTouchesMove((event, manager) => {
+      "worklet";
+      const touch = event.allTouches[0];
+      if (!touch) return;
+      const dx = Math.abs(touch.absoluteX - touchStart.get().x);
+      const dy = Math.abs(touch.absoluteY - touchStart.get().y);
+      if (dx > DRAG_SLOP * 2 && dx > dy) manager.fail();
+      else if (dy > DRAG_SLOP) manager.activate();
+    });
+}
+
+/** The drag moves the sheet; the release picks a detent or dismisses. */
+function withSheetDrag(
+  gesture: PanGesture,
+  track: SheetTrack & { start: SharedValue<number> },
+  reports: Pick<SheetReports, "hiddenNow" | "dismissByDrag" | "changeDetent">,
+): PanGesture {
+  const { offset, start, geometry, hidden, restHalf } = track;
+  const { hiddenNow, dismissByDrag, changeDetent } = reports;
+  return gesture
+    .onStart(() => {
+      "worklet";
+      start.set(offset.get());
+    })
+    .onUpdate((event) => {
+      "worklet";
+      const next = start.get() + event.translationY;
+      // A little give above full height, none past the screen's bottom.
+      offset.set(
+        next < 0 ? Math.max(-TOP_GAP, next / 4) : Math.min(next, hidden),
+      );
+    })
+    .onEnd((event) => {
+      "worklet";
+      // The sheet keeps the finger's speed on its way, like UIKit's
+      // sheets, instead of stopping and starting over.
+      const velocity = event.velocityY;
+      const target = sheetReleaseTarget(
+        start.get(),
+        offset.get(),
+        velocity,
+        geometry,
+      );
+      if (target === "dismiss") {
+        // Leaves right away on the UI thread; the screen only learns it.
+        offset.set(
+          withSpring(hidden, { ...LEAVE_SPRING, velocity }, (finished) => {
+            if (finished) runOnJS(hiddenNow)();
+          }),
+        );
+        runOnJS(dismissByDrag)();
+        return;
+      }
+      offset.set(
+        withSpring(target === "full" ? 0 : restHalf, { ...SPRING, velocity }),
+      );
+      runOnJS(changeDetent)(target);
+    });
+}
+
+/** The pan of the grabber and navigation bar; a closing sheet ignores it. */
+function useSheetPan(
+  open: boolean,
+  dragZone: number,
+  track: SheetTrack,
+  reports: SheetReports,
+): PanGesture {
+  const start = useSharedValue(0);
+  const touchStart = useSharedValue({ x: 0, y: 0 });
+  const { offset, geometry, hidden, restHalf } = track;
+  const { hiddenNow, dismissByDrag, changeDetent } = reports;
+  return useMemo(
+    () =>
+      withSheetDrag(
+        withDragZone(
+          Gesture.Pan()
+            .withTestId("companion-sheet-drag")
+            // A closing sheet is on its way out; grabbing it would strand it.
+            .enabled(open),
+          dragZone,
+          touchStart,
+        ),
+        { offset, start, geometry, hidden, restHalf },
+        { hiddenNow, dismissByDrag, changeDetent },
+      ),
+    [
+      open,
+      dragZone,
+      touchStart,
+      offset,
+      start,
+      geometry,
+      hidden,
+      restHalf,
+      hiddenNow,
+      dismissByDrag,
+      changeDetent,
+    ],
+  );
+}
+
+/** Dims the app behind the sheet; a tap beside the sheet closes it. */
+function SheetScrim({
+  open,
+  track,
+  onDismiss,
+  testID,
+}: {
+  open: boolean;
+  track: SheetTrack;
+  onDismiss: () => void;
+  testID: string | undefined;
+}): React.JSX.Element {
+  const { offset, restHalf, hidden } = track;
+  const scrimStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(
+      offset.get(),
+      [0, restHalf, hidden],
+      [0.42, 0.22, 0],
+      "clamp",
+    ),
+  }));
+  return (
+    <Animated.View
+      pointerEvents={open ? "auto" : "none"}
+      style={[StyleSheet.absoluteFill, styles.scrim, scrimStyle]}
+    >
+      <Pressable
+        style={StyleSheet.absoluteFill}
+        accessibilityRole="button"
+        accessibilityLabel="Close"
+        onPress={onDismiss}
+        testID={testID ? `${testID}-scrim` : undefined}
+      />
+    </Animated.View>
+  );
+}
+
 /**
  * A bottom sheet over an open app in two heights: half, with the app visible
  * above, and full. The grabber and the content's navigation bar drag it. The
@@ -155,16 +401,8 @@ export interface CompanionSheetProps {
  * lower part rests below the screen (`HiddenBottomContext`), so the docked
  * composer stays put while the sheet grows or shrinks.
  */
-export function CompanionSheet({
-  open,
-  detent,
-  onDetentChange,
-  onDismiss,
-  onHidden,
-  barHeight,
-  children,
-  testID,
-}: CompanionSheetProps): React.JSX.Element {
+export function CompanionSheet(props: CompanionSheetProps): React.JSX.Element {
+  const { open, detent, barHeight, children, testID } = props;
   const { theme } = useTheme();
   const { height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -174,161 +412,27 @@ export function CompanionSheet({
   );
   const restHalf = geometry.full - geometry.half;
   const hidden = geometry.full + 24;
-  const rest = detent === "full" ? 0 : restHalf;
   const offset = useSharedValue(hidden);
-  const start = useSharedValue(0);
-  const latest = useRef({ onDetentChange, onDismiss, onHidden });
-  latest.current = { onDetentChange, onDismiss, onHidden };
-  /** The sheet rests below the screen: before its first opening, or hidden. */
-  const away = useRef(true);
-  /** A drag already carries the sheet away; closing must not restart it. */
-  const draggedAway = useRef(false);
-  const changeDetent = (next: SheetDetent) => {
-    latest.current.onDetentChange(next);
-  };
-  const dismissByDrag = () => {
-    draggedAway.current = true;
-    latest.current.onDismiss();
-  };
-  const hiddenNow = () => {
-    away.current = true;
-    latest.current.onHidden();
-  };
+  const track: SheetTrack = { offset, geometry, restHalf, hidden };
+  const reports = useSheetReports(props);
+  useOpenMotion(open, detent === "full" ? 0 : restHalf, track, reports);
+  const pan = useSheetPan(open, GRABBER_STRIP + barHeight, track, reports);
   const hiddenBottom = useDerivedValue(
-    () => sheetHiddenBottom(offset.value, geometry),
+    () => sheetHiddenBottom(offset.get(), geometry),
     [geometry],
   );
-
-  // Opening slides in from below and closing slides away and reports it; a
-  // new rest while open (a detent the screen chose, a rotated screen) springs.
-  const shown = useRef({ open: false, rest });
-  useEffect(() => {
-    const previous = shown.current;
-    shown.current = { open, rest };
-    if (open && !previous.open) {
-      draggedAway.current = false;
-      if (away.current) offset.value = hidden;
-      away.current = false;
-      offset.value = withTiming(rest, {
-        duration: OPEN_MS,
-        easing: Easing.out(Easing.cubic),
-      });
-    } else if (open && rest !== previous.rest) {
-      // After a drag this joins the release spring and keeps its speed.
-      offset.value = withSpring(rest, SPRING);
-    } else if (!open && previous.open && !draggedAway.current) {
-      offset.value = withTiming(
-        hidden,
-        { duration: CLOSE_MS, easing: Easing.in(Easing.cubic) },
-        (finished) => {
-          if (finished) runOnJS(hiddenNow)();
-        },
-      );
-    }
-    // `hiddenNow` reads the latest props.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `hidden` counts only on open/close
-  }, [open, rest, offset]);
-
-  // Only the grabber and the navigation bar drag the sheet; their buttons
-  // keep their taps, and touches below go to the content.
-  const dragZone = GRABBER_STRIP + barHeight;
-  const touchStart = useSharedValue({ x: 0, y: 0 });
-  const pan = useMemo(
-    () =>
-      Gesture.Pan()
-        .withTestId("companion-sheet-drag")
-        // A closing sheet is on its way out; grabbing it would strand it.
-        .enabled(open)
-        .manualActivation(true)
-        .onTouchesDown((event, manager) => {
-          "worklet";
-          const touch = event.allTouches[0];
-          if (!touch || event.numberOfTouches > 1 || touch.y > dragZone) {
-            manager.fail();
-            return;
-          }
-          touchStart.value = { x: touch.absoluteX, y: touch.absoluteY };
-        })
-        .onTouchesMove((event, manager) => {
-          "worklet";
-          const touch = event.allTouches[0];
-          if (!touch) return;
-          const dx = Math.abs(touch.absoluteX - touchStart.value.x);
-          const dy = Math.abs(touch.absoluteY - touchStart.value.y);
-          if (dx > DRAG_SLOP * 2 && dx > dy) manager.fail();
-          else if (dy > DRAG_SLOP) manager.activate();
-        })
-        .onStart(() => {
-          "worklet";
-          start.value = offset.value;
-        })
-        .onUpdate((event) => {
-          "worklet";
-          const next = start.value + event.translationY;
-          // A little give above full height, none past the screen's bottom.
-          offset.value =
-            next < 0 ? Math.max(-TOP_GAP, next / 4) : Math.min(next, hidden);
-        })
-        .onEnd((event) => {
-          "worklet";
-          // The sheet keeps the finger's speed on its way, like UIKit's
-          // sheets, instead of stopping and starting over.
-          const velocity = event.velocityY;
-          const target = sheetReleaseTarget(
-            start.value,
-            offset.value,
-            velocity,
-            geometry,
-          );
-          if (target === "dismiss") {
-            // Leaves right away on the UI thread; the screen only learns it.
-            offset.value = withSpring(
-              hidden,
-              { ...LEAVE_SPRING, velocity },
-              (finished) => {
-                if (finished) runOnJS(hiddenNow)();
-              },
-            );
-            runOnJS(dismissByDrag)();
-            return;
-          }
-          offset.value = withSpring(target === "full" ? 0 : restHalf, {
-            ...SPRING,
-            velocity,
-          });
-          runOnJS(changeDetent)(target);
-        }),
-    // Callbacks read the latest props through a ref.
-
-    [open, dragZone, geometry, hidden, restHalf, offset, start, touchStart],
-  );
-
   const sheetStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: offset.value }],
-  }));
-  const scrimStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(
-      offset.value,
-      [0, restHalf, hidden],
-      [0.42, 0.22, 0],
-      "clamp",
-    ),
+    transform: [{ translateY: offset.get() }],
   }));
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-      <Animated.View
-        pointerEvents={open ? "auto" : "none"}
-        style={[StyleSheet.absoluteFill, styles.scrim, scrimStyle]}
-      >
-        <Pressable
-          style={StyleSheet.absoluteFill}
-          accessibilityRole="button"
-          accessibilityLabel="Close"
-          onPress={onDismiss}
-          testID={testID ? `${testID}-scrim` : undefined}
-        />
-      </Animated.View>
+      <SheetScrim
+        open={open}
+        track={track}
+        onDismiss={props.onDismiss}
+        testID={testID}
+      />
       <Animated.View
         testID={testID}
         style={[
