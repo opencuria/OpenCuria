@@ -2,16 +2,18 @@
 
 The projects are ``backend``, ``runner`` and ``push-proxy``. Each keeps its
 tests in ``<project>/tests/`` and its sources in the roots of ``PROJECTS``
-(backend: ``apps``, ``common``, ``config``, ``manage.py``; runner: ``src``;
-push-proxy: ``push_proxy``).
+(backend: ``apps``, ``common``, ``config``, the deployment files
+``systemd`` and ``entrypoint.sh``, ``manage.py``; runner: ``src``; push-proxy:
+``push_proxy``).
 
 Forward rule, every test file maps to an existing module or package:
 
 * ``<project>/tests/<path>/test_<module>[_<aspect>].py`` tests the module
   ``<module>`` (a Python module, a script or data file it ships, or a package)
   of the source folder ``<path>`` mirrors: ``backend/<path>``,
-  ``runner/src/<path>``, ``push-proxy/push_proxy/<path>``; the longest module
-  name that ``<module>[_<aspect>]`` equals or starts with (then ``_``) wins;
+  ``runner/src/<path>``, ``push-proxy/push_proxy/<path>`` (a script
+  ``install-x.sh`` is the module ``install_x``); the longest module name that
+  ``<module>[_<aspect>]`` equals or starts with (then ``_``) wins;
 * tests of a property of a whole project (architecture, contracts, guest
   Python compatibility, generated-code drift) live in
   ``<project>/tests/project/`` and nowhere else;
@@ -78,7 +80,11 @@ class Project:
 
 
 PROJECTS: tuple[Project, ...] = (
-    Project("backend", ("apps", "common", "config", "manage.py"), ""),
+    Project(
+        "backend",
+        ("apps", "common", "config", "systemd", "entrypoint.sh", "manage.py"),
+        "",
+    ),
     Project("runner", ("src",), "src"),
     Project("push-proxy", ("push_proxy",), "push_proxy"),
 )
@@ -101,6 +107,11 @@ HELPERS: tuple[Entry, ...] = (
 )
 
 ENTRY_POINTS: tuple[Entry, ...] = ()
+
+
+def module_name(file_name: str) -> str:
+    """Return the name a test uses for a file (``install-x.sh`` is ``install_x``)."""
+    return file_name.split(".", 1)[0].replace("-", "_")
 
 
 def project_of(path: str) -> Project | None:
@@ -167,7 +178,7 @@ class Tree:
         found: defaultdict[str, set[str]] = defaultdict(set)
         for path in self.sources:
             folder, name = posixpath.split(path)
-            found[folder].add(name.split(".", 1)[0])
+            found[folder].add(module_name(name))
             if path.endswith(".py"):
                 while (parent := posixpath.dirname(folder)) and parent != folder:
                     found[parent].add(posixpath.basename(folder))
@@ -361,7 +372,7 @@ class Coverage:
     def covers(self, path: str) -> bool:
         """Return whether a test is named after the module of a file."""
         folder, name = posixpath.split(path)
-        return (folder, name.split(".", 1)[0]) in self.subjects
+        return (folder, module_name(name)) in self.subjects
 
 
 def _candidates(tree: Tree) -> list[str]:

@@ -45,6 +45,10 @@ def test_a_test_may_be_named_after_a_package_or_a_shipped_script():
         "backend/tests/apps/harness/test_sessions_reads.py": "x = 1\n",
         "backend/apps/runners/scripts/qemu_desktop_session.sh": "echo hi\n",
         "backend/tests/apps/runners/scripts/test_qemu_desktop_session.py": "x = 1\n",
+        "backend/systemd/install-recovery-service.sh": "echo hi\n",
+        "backend/tests/systemd/test_install_recovery_service.py": "x = 1\n",
+        "backend/entrypoint.sh": "exec uvicorn\n",
+        "backend/tests/test_entrypoint.py": "x = 1\n",
     }
 
     assert forward_problems(texts) == []
