@@ -35,7 +35,9 @@ def http_boundary(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     constructor = MagicMock(side_effect=make_client)
     monkeypatch.setattr(transport.httpx, "Client", constructor)
     monkeypatch.setattr(
-        transport.httpx, "HTTPTransport", lambda **kwargs: httpx.MockTransport(handler)
+        transport,
+        "pinned_transport",
+        lambda *args, **kwargs: httpx.MockTransport(handler),
     )
     handler.constructor = constructor
     return handler
