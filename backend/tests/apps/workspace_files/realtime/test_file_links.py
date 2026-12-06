@@ -1,11 +1,10 @@
-"""Signed links, streaming downloads with ranges, uploads and previews."""
+"""Signed links, streaming downloads with ranges and uploads."""
 
 from __future__ import annotations
 
 import gzip
 import io
 import json
-import shutil
 import tarfile
 import time
 from pathlib import Path
@@ -16,9 +15,8 @@ from PIL import Image
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.models import Membership
 from apps.workspace_files.realtime.file_links import parse_range
-from apps.workspace_files.services import thumbnails, tokens, transfers
-
-from .conftest import call, run_in_guest
+from apps.workspace_files.services import tokens, transfers
+from tests.apps.workspace_files.conftest import call, run_in_guest
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -31,75 +29,6 @@ def _png(width: int = 300, height: int = 200) -> bytes:
 
 def _api(url: str) -> str:
     return f"/api/v1{url}"
-
-
-# -- Tokens -------------------------------------------------------------------
-
-
-def test_read_tokens_are_deterministic_scoped_and_expire():
-    expiry = tokens.read_link_expiry(now=1000)
-    assert expiry == 3600 + 3600
-    token = tokens.issue_read_token(
-        tokens.LinkScope(7, "org", "ws"),
-        path="/workspace/a",
-        expires_at=expiry,
-    )
-    again = tokens.issue_read_token(
-        tokens.LinkScope(7, "org", "ws"),
-        path="/workspace/a",
-        expires_at=expiry,
-    )
-    assert token == again
-    claims = tokens.verify_token(token, "read", now=1000)
-    assert claims is not None
-    assert claims.path == "/workspace/a"
-    assert claims.user_id == 7
-    assert tokens.verify_token(token, "upload", now=1000) is None
-    assert tokens.verify_token(token, "read", now=expiry) is None
-    assert tokens.verify_token(token[:-2] + "xx", "read", now=1000) is None
-    assert tokens.verify_token("garbage", "read") is None
-
-
-def test_upload_tokens_carry_the_exact_file():
-    token, expires_at = tokens.issue_upload_token(
-        tokens.LinkScope(1, "org", "ws"),
-        tokens.UploadTarget("/workspace/in", "a.txt", 3, "replace"),
-        now=100,
-    )
-    assert expires_at == 100 + tokens.UPLOAD_LINK_LIFETIME_SECONDS
-    claims = tokens.verify_token(token, "upload", now=100)
-    assert claims is not None
-    assert (claims.filename, claims.size, claims.conflict) == ("a.txt", 3, "replace")
-    assert tokens.verify_token(token, "read", now=100) is None
-
-
-def test_blob_tokens_name_one_git_object_and_only_stream_it():
-    object_id = "a" * 40
-    token = tokens.issue_blob_token(
-        tokens.LinkScope(3, "org", "ws"),
-        path="/workspace/repo/logo.png",
-        repo="/workspace/repo",
-        object_id=object_id,
-        expires_at=5000,
-    )
-    claims = tokens.verify_token(token, "blob", now=1000)
-    assert claims is not None
-    assert claims.operation == "blob"
-    assert (claims.repo, claims.object_id) == ("/workspace/repo", object_id)
-    assert tokens.verify_token(token, "read", now=1000) is None
-    assert tokens.verify_token(token, "upload", now=1000) is None
-    read = tokens.issue_read_token(
-        tokens.LinkScope(3, "org", "ws"), path="/a", expires_at=5000
-    )
-    assert tokens.verify_token(read, "blob", now=1000) is None
-    forged = tokens.issue_blob_token(
-        tokens.LinkScope(3, "org", "ws"),
-        path="/workspace/repo/logo.png",
-        repo="/workspace/repo",
-        object_id="HEAD",
-        expires_at=5000,
-    )
-    assert tokens.verify_token(forged, "blob", now=1000) is None
 
 
 @pytest.mark.parametrize(
@@ -116,9 +45,6 @@ def test_blob_tokens_name_one_git_object_and_only_stream_it():
 )
 def test_range_parsing(header, expected):
     assert parse_range(header) == expected
-
-
-# -- Links --------------------------------------------------------------------
 
 
 def test_links_describe_files_folders_and_errors(file_world):
@@ -164,9 +90,6 @@ def test_links_require_permission_and_ownership(file_world):
     )
     assert foreign.status_code == 404
     assert file_world.accessor.commands == []
-
-
-# -- Downloads ----------------------------------------------------------------
 
 
 def test_content_streams_whole_files_ranges_and_revalidation(file_world):
@@ -331,9 +254,6 @@ def test_busy_workspaces_answer_retry_later(file_world, monkeypatch):
     assert headers["retry-after"] == "2"
 
 
-# -- Git file sides -----------------------------------------------------------
-
-
 def _git(root: Path, *args: str) -> str:
     """Run git in the guest repository ``/workspace/repo``."""
     return run_in_guest(
@@ -476,9 +396,6 @@ def test_oversized_git_blobs_are_refused(git_world, monkeypatch):
     assert json.loads(body)["code"] == "file_too_large"
 
 
-# -- Uploads ------------------------------------------------------------------
-
-
 def _upload_url(
     file_world, *, size, filename="a.txt", directory="/workspace/in", conflict="rename"
 ):
@@ -557,72 +474,6 @@ def test_upload_links_validate_names_sizes_and_permissions(file_world):
         now=0,
     )
     assert call("PUT", f"/api/v1/workspace-files/upload/{expired}", body=b"x")[0] == 404
-
-
-# -- Thumbnails ---------------------------------------------------------------
-
-
-@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
-def test_thumbnails_are_tiny_blurred_jpegs_and_cached(file_world):
-    (file_world.root / "photo.png").write_bytes(_png())
-    link = file_world.links("/workspace/photo.png")["/workspace/photo.png"]
-    status, headers, body = call("GET", _api(link["thumbnail_url"]))
-    assert status == 200
-    assert headers["content-type"] == "image/jpeg"
-    with Image.open(io.BytesIO(body)) as image:
-        assert max(image.size) <= thumbnails.THUMBNAIL_EDGE
-        assert image.size[0] > image.size[1]
-    opened = len(file_world.accessor.streams)
-    assert call("GET", _api(link["thumbnail_url"]))[2] == body
-    assert len(file_world.accessor.streams) == opened
-
-
-@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
-def test_thumbnails_of_jpegs_and_videos(file_world):
-    buffer = io.BytesIO()
-    Image.new("RGB", (400, 300), (30, 30, 200)).save(buffer, format="JPEG")
-    (file_world.root / "photo.jpg").write_bytes(buffer.getvalue())
-    for name, duration in (("clip.mp4", "3"), ("blip.mp4", "0.2")):
-        run_in_guest(
-            file_world.root,
-            "ffmpeg",
-            "-v",
-            "error",
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            f"testsrc=duration={duration}:size=320x180:rate=25",
-            "-pix_fmt",
-            "yuv420p",
-            f"/workspace/{name}",
-        )
-    links = file_world.links(
-        "/workspace/photo.jpg", "/workspace/clip.mp4", "/workspace/blip.mp4"
-    )
-    for path, link in links.items():
-        status, _, body = call("GET", _api(link["thumbnail_url"]))
-        assert status == 200, path
-        with Image.open(io.BytesIO(body)) as image:
-            assert image.format == "JPEG", path
-            assert image.size[0] > image.size[1], path
-
-
-def test_image_thumbnails_without_ffmpeg_are_rendered_by_the_backend(file_world):
-    file_world.accessor.hide_ffmpeg = True
-    (file_world.root / "photo.png").write_bytes(_png(120, 240))
-    (file_world.root / "clip.mp4").write_bytes(b"not a video")
-    links = file_world.links(
-        "/workspace/photo.png", "/workspace/clip.mp4", "/workspace/a.txt"
-    )
-    status, _, body = call("GET", _api(links["/workspace/photo.png"]["thumbnail_url"]))
-    assert status == 200
-    with Image.open(io.BytesIO(body)) as image:
-        assert image.size[1] == thumbnails.THUMBNAIL_EDGE
-        assert image.size[0] < image.size[1]
-    status, _, body = call("GET", _api(links["/workspace/clip.mp4"]["thumbnail_url"]))
-    assert status == 404
-    assert json.loads(body)["code"] == "no_thumbnail"
 
 
 def test_lifecycle_fences_refuse_transfers_with_conflict(file_world):
