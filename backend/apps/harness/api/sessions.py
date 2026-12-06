@@ -8,7 +8,7 @@ from asgiref.sync import sync_to_async
 from django.http import HttpRequest
 from ninja import Router, Status
 
-from apps.accounts.api_auth import authenticated_user
+from apps.accounts.api_auth import authenticated_user, check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.harness.contracts.steering import SteerEntry
 from apps.harness.execution.service import HarnessFacade
@@ -28,6 +28,7 @@ from apps.harness.schemas import (
 from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.settings import SessionSettingsService
+from common.api_errors import api_key_permission_denied
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.request_context import get_organization_id
 
@@ -58,8 +59,8 @@ def list_harness_sessions(
     request: HttpRequest, workspace_id: uuid.UUID
 ) -> Answer[list[HarnessSessionOut]]:
     """Return all harness sessions of a workspace (owner-scoped)."""
-    if denied := common.scope_denied(request, APIKeyPermission.HARNESS_READ):
-        return denied
+    if not check_api_key_permission(request, APIKeyPermission.HARNESS_READ):
+        return api_key_permission_denied(APIKeyPermission.HARNESS_READ.value)
     org_id = get_organization_id(request)
     try:
         common.owned_workspace_id(request, org_id, workspace_id)
@@ -144,8 +145,8 @@ async def create_harness_session(
     request: HttpRequest, workspace_id: uuid.UUID, payload: HarnessSessionCreateIn
 ) -> Answer[HarnessSessionOut]:
     """Create a session and dispatch the first prompt as a background run."""
-    if denied := common.scope_denied(request, _RUN):
-        return denied
+    if not check_api_key_permission(request, _RUN):
+        return api_key_permission_denied(_RUN.value)
     try:
         service = common.resolve_harness_service()
         session = await sync_to_async(_create_session)(
@@ -209,11 +210,13 @@ async def send_harness_message(
     request: HttpRequest, session_id: uuid.UUID, payload: HarnessMessageIn
 ) -> Answer[HarnessSessionOut]:
     """Start a follow-up run on an idle session (409 when busy)."""
+    if not check_api_key_permission(request, _RUN):
+        return api_key_permission_denied(_RUN.value)
 
     async def send(call: common.SessionRequest) -> Status[HarnessSessionOut]:
         return Status(202, await _send_message(call, payload))
 
-    return await common.owner_action(request, session_id, _RUN, send, _RUN_ERRORS)
+    return await common.owner_action(request, session_id, send, _RUN_ERRORS)
 
 
 async def _engine_request(
@@ -239,8 +242,8 @@ async def steer_harness_session(
     send the message as a regular prompt. A message still queued when the
     run settles automatically starts a follow-up run.
     """
-    if denied := common.scope_denied(request, _RUN):
-        return denied
+    if not check_api_key_permission(request, _RUN):
+        return api_key_permission_denied(_RUN.value)
     caller = await common.async_member(request)
     try:
         call = await _engine_request(request, caller, session_id)
@@ -261,8 +264,8 @@ async def withdraw_harness_steer(
     request: HttpRequest, session_id: uuid.UUID, steer_id: uuid.UUID
 ) -> Answer[HarnessSteerOut]:
     """Remove a queued message; 404 ``not_found`` once the run consumed it."""
-    if denied := common.scope_denied(request, _RUN):
-        return denied
+    if not check_api_key_permission(request, _RUN):
+        return api_key_permission_denied(_RUN.value)
     caller = await common.async_member(request)
     try:
         call = await _engine_request(request, caller, session_id)
@@ -281,8 +284,8 @@ async def fork_harness_session(
     request: HttpRequest, session_id: uuid.UUID, payload: HarnessForkIn
 ) -> Answer[HarnessSessionOut]:
     """Fork a session through the selected assistant answer."""
-    if denied := common.scope_denied(request, _RUN):
-        return denied
+    if not check_api_key_permission(request, _RUN):
+        return api_key_permission_denied(_RUN.value)
     caller = await common.async_member(request)
     try:
         session = await sync_to_async(common.owned_session)(
@@ -335,11 +338,13 @@ async def edit_harness_message(
     payload: HarnessMessageEditIn,
 ) -> Answer[HarnessSessionOut]:
     """Edit a user message, drop the suffix, and start a rerun (409 busy)."""
+    if not check_api_key_permission(request, _RUN):
+        return api_key_permission_denied(_RUN.value)
 
     async def edit(call: common.SessionRequest) -> Status[HarnessSessionOut]:
         return Status(202, await _edit_message(call, message_id, payload))
 
-    return await common.owner_action(request, session_id, _RUN, edit, _RUN_ERRORS)
+    return await common.owner_action(request, session_id, edit, _RUN_ERRORS)
 
 
 def _rename(
@@ -361,8 +366,8 @@ async def patch_harness_session(
     request: HttpRequest, session_id: uuid.UUID, payload: HarnessSessionPatchIn
 ) -> Answer[HarnessSessionOut]:
     """Rename a harness session (owner-scoped)."""
-    if denied := common.scope_denied(request, _RUN):
-        return denied
+    if not check_api_key_permission(request, _RUN):
+        return api_key_permission_denied(_RUN.value)
     caller = await common.async_member(request)
     try:
         out = await sync_to_async(_rename)(request, caller, session_id, payload.title)
@@ -380,8 +385,8 @@ async def delete_harness_session(
     request: HttpRequest, session_id: uuid.UUID
 ) -> Answer[None]:
     """Delete a session, aborting any active run first (owner-scoped)."""
-    if denied := common.scope_denied(request, _RUN):
-        return denied
+    if not check_api_key_permission(request, _RUN):
+        return api_key_permission_denied(_RUN.value)
     caller = await common.async_member(request)
     try:
         call = await common.session_request(request, caller, session_id)
@@ -409,8 +414,8 @@ async def set_harness_session_mode(
     request: HttpRequest, session_id: uuid.UUID, payload: HarnessModeIn
 ) -> Answer[HarnessSessionOut]:
     """Switch mode on an idle session (409 when a run is active)."""
-    if denied := common.scope_denied(request, _RUN):
-        return denied
+    if not check_api_key_permission(request, _RUN):
+        return api_key_permission_denied(_RUN.value)
     caller = await common.async_member(request)
     try:
         call = await common.session_request(request, caller, session_id)
@@ -431,8 +436,8 @@ async def abort_harness_session(
     request: HttpRequest, session_id: uuid.UUID
 ) -> Answer[HarnessSessionOut]:
     """Cancel the active run task and mark message/parts aborted."""
-    if denied := common.scope_denied(request, _RUN):
-        return denied
+    if not check_api_key_permission(request, _RUN):
+        return api_key_permission_denied(_RUN.value)
     caller = await common.async_member(request)
     try:
         call = await common.session_request(request, caller, session_id)

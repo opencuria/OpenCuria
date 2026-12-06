@@ -11,6 +11,7 @@ from django.http import HttpRequest
 from ninja import Query, Router, Status
 from pydantic import JsonValue
 
+from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.harness.presenters import (
     TimelineBounds,
@@ -28,6 +29,7 @@ from apps.harness.schemas import (
     TimelineWindowIn,
 )
 from apps.harness.sessions.conversations import ConversationService
+from common.api_errors import api_key_permission_denied
 from common.exceptions import AuthenticationError, NotFoundError
 
 from . import common
@@ -73,8 +75,8 @@ def list_harness_conversations(
     request: HttpRequest,
 ) -> Answer[list[HarnessConversationOut]]:
     """Return root sessions across the caller's workspaces in the org."""
-    if denied := common.scope_denied(request, _READ):
-        return denied
+    if not check_api_key_permission(request, _READ):
+        return api_key_permission_denied(_READ.value)
     caller = common.member(request)
     workspaces = common.runner_service().runner_lifecycle.list_workspaces(
         organization_id=caller.org_id,
@@ -100,8 +102,8 @@ def _session_flag(
     flag: Callable[[ConversationService, uuid.UUID], None],
 ) -> Answer[None]:
     """Set one per-user flag on an owned session (204, 404 when not owned)."""
-    if denied := common.scope_denied(request, _READ):
-        return denied
+    if not check_api_key_permission(request, _READ):
+        return api_key_permission_denied(_READ.value)
     caller = common.member(request)
     try:
         session = common.owned_session(request, caller.org_id, session_id)
@@ -189,8 +191,8 @@ def get_harness_timeline(
     from ``since`` (inclusive) up to ``before`` (exclusive), both message
     positions; ``older_count`` is how many messages precede the returned ones.
     """
-    if denied := common.scope_denied(request, _READ):
-        return denied
+    if not check_api_key_permission(request, _READ):
+        return api_key_permission_denied(_READ.value)
     caller = common.member(request)
     try:
         return Status(200, _timeline(request, caller, session_id, window))
@@ -207,8 +209,8 @@ def get_harness_part(
     request: HttpRequest, session_id: uuid.UUID, part_id: uuid.UUID
 ) -> Answer[dict[str, Any]]:
     """Return full detail for one part in an owned session."""
-    if denied := common.scope_denied(request, _READ):
-        return denied
+    if not check_api_key_permission(request, _READ):
+        return api_key_permission_denied(_READ.value)
     caller = common.member(request)
     try:
         session = common.owned_session(request, caller.org_id, session_id)
@@ -227,8 +229,8 @@ def list_harness_todos(
     request: HttpRequest, session_id: uuid.UUID
 ) -> Answer[list[HarnessTodoOut]]:
     """Return persisted todos of a session (owner-scoped)."""
-    if denied := common.scope_denied(request, _READ):
-        return denied
+    if not check_api_key_permission(request, _READ):
+        return api_key_permission_denied(_READ.value)
     caller = common.member(request)
     try:
         session = common.owned_session(request, caller.org_id, session_id)
@@ -262,6 +264,8 @@ async def resolve_harness_permission(
     payload: HarnessPermissionResolveIn,
 ) -> Answer[HarnessPermissionOut]:
     """Resolve a pending permission request (once|always|reject)."""
+    if not check_api_key_permission(request, _GATES):
+        return api_key_permission_denied(_GATES.value)
 
     async def resolve(call: common.SessionRequest) -> Status[HarnessPermissionOut]:
         outcome = await call.service.interactions.resolve_permission(
@@ -276,7 +280,7 @@ async def resolve_harness_permission(
             ),
         )
 
-    return await common.owner_action(request, session_id, _GATES, resolve, _GATE_ERRORS)
+    return await common.owner_action(request, session_id, resolve, _GATE_ERRORS)
 
 
 def _json_answers(answers: Sequence[str | Sequence[str]]) -> list[JsonValue]:
@@ -303,6 +307,8 @@ async def resolve_harness_question(
     payload: HarnessQuestionResolveIn,
 ) -> Answer[HarnessQuestionOut]:
     """Submit answers for a pending question request (resumes the tool)."""
+    if not check_api_key_permission(request, _GATES):
+        return api_key_permission_denied(_GATES.value)
 
     async def answer(call: common.SessionRequest) -> Status[HarnessQuestionOut]:
         outcome = await call.service.interactions.resolve_question(
@@ -320,4 +326,4 @@ async def resolve_harness_question(
             ),
         )
 
-    return await common.owner_action(request, session_id, _GATES, answer, _GATE_ERRORS)
+    return await common.owner_action(request, session_id, answer, _GATE_ERRORS)

@@ -9,6 +9,7 @@ from typing import Literal, TypeVar
 from django.http import HttpRequest
 from ninja import Router, Status
 
+from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.harness.agent_settings.service import (
     AgentConfigInput,
@@ -34,6 +35,7 @@ from apps.harness.schemas import (
     SubagentConfigIn,
     SubagentConfigOut,
 )
+from common.api_errors import api_key_permission_denied
 from common.exceptions import AuthenticationError, NotFoundError
 from common.request_context import get_organization_id
 
@@ -58,8 +60,6 @@ def _member_read(
     request: HttpRequest, read: Callable[[common.Member], _Body]
 ) -> Answer[_Body]:
     """Answer a read of the caller's organization settings (members)."""
-    if denied := common.scope_denied(request, _READ):
-        return denied
     try:
         return Status(200, read(common.member(request)))
     except _READ_ERRORS as exc:
@@ -70,8 +70,6 @@ def _admin_write(
     request: HttpRequest, write: Callable[[uuid.UUID], _Body]
 ) -> Answer[_Body]:
     """Answer a change of organization-wide settings (admins only)."""
-    if denied := common.scope_denied(request, _RUN):
-        return denied
     try:
         org_id = get_organization_id(request)
         if denied := common.org_admin_denied(request, org_id):
@@ -121,6 +119,8 @@ def _recent_model_to_out(row: RecentModel) -> RecentModelOut:
 )
 def list_recent_models(request: HttpRequest) -> Answer[list[RecentModelOut]]:
     """Return the user's recent models (newest first, capped server-side)."""
+    if not check_api_key_permission(request, _READ):
+        return api_key_permission_denied(_READ.value)
 
     def read(caller: common.Member) -> list[RecentModelOut]:
         rows = RecentModelService().list_for_user(caller.org_id, caller.user.id)
@@ -160,8 +160,8 @@ def save_recent_model(
     request: HttpRequest, payload: RecentModelSaveIn
 ) -> Answer[RecentModelOut]:
     """Upsert one recent-model row (LRU); called after a successful send."""
-    if denied := common.scope_denied(request, _RUN):
-        return denied
+    if not check_api_key_permission(request, _RUN):
+        return api_key_permission_denied(_RUN.value)
     try:
         return _record_recent_model(common.member(request), payload)
     except _WRITE_ERRORS as exc:
@@ -175,6 +175,8 @@ def save_recent_model(
 )
 def list_org_agent_configs(request: HttpRequest) -> Answer[list[AgentConfigOut]]:
     """Return one row per configurable agent (defaults when unstored)."""
+    if not check_api_key_permission(request, _READ):
+        return api_key_permission_denied(_READ.value)
 
     def read(caller: common.Member) -> list[AgentConfigOut]:
         rows = AgentConfigService().list_configs(caller.org_id)
@@ -192,6 +194,8 @@ def save_org_agent_configs(
     request: HttpRequest, payload: AgentConfigSaveIn
 ) -> Answer[list[AgentConfigOut]]:
     """Validate and upsert per-agent configs (organization admins only)."""
+    if not check_api_key_permission(request, _RUN):
+        return api_key_permission_denied(_RUN.value)
 
     def write(org_id: uuid.UUID) -> list[AgentConfigOut]:
         rows = AgentConfigService().save_configs(
@@ -219,6 +223,8 @@ def save_org_agent_configs(
 )
 def get_org_subagent_config(request: HttpRequest) -> Answer[SubagentConfigOut]:
     """Return the org subagent config (defaults when unstored)."""
+    if not check_api_key_permission(request, _READ):
+        return api_key_permission_denied(_READ.value)
 
     def read(caller: common.Member) -> SubagentConfigOut:
         return SubagentConfigOut(
@@ -237,6 +243,8 @@ def save_org_subagent_config(
     request: HttpRequest, payload: SubagentConfigIn
 ) -> Answer[SubagentConfigOut]:
     """Validate and upsert the org subagent config (organization admins only)."""
+    if not check_api_key_permission(request, _RUN):
+        return api_key_permission_denied(_RUN.value)
 
     def write(org_id: uuid.UUID) -> SubagentConfigOut:
         settings = SubagentConfigService().save_config(org_id, payload.max_depth)
@@ -254,6 +262,8 @@ def get_org_computer_use_config(
     request: HttpRequest,
 ) -> Answer[ComputerUseConfigOut]:
     """Return the org computer-use config (defaults when unstored)."""
+    if not check_api_key_permission(request, _READ):
+        return api_key_permission_denied(_READ.value)
 
     def read(caller: common.Member) -> ComputerUseConfigOut:
         settings = ComputerUseConfigService().get_or_default(caller.org_id)
@@ -271,6 +281,8 @@ def save_org_computer_use_config(
     request: HttpRequest, payload: ComputerUseConfigIn
 ) -> Answer[ComputerUseConfigOut]:
     """Validate and upsert the org computer-use config (organization admins only)."""
+    if not check_api_key_permission(request, _RUN):
+        return api_key_permission_denied(_RUN.value)
 
     def write(org_id: uuid.UUID) -> ComputerUseConfigOut:
         # Partial payloads merge: only explicitly sent fields are updated.
@@ -289,6 +301,8 @@ def save_org_computer_use_config(
 )
 def get_org_provider_config(request: HttpRequest) -> Answer[ProviderConfigOut]:
     """Return the organization's helper-model and voice defaults."""
+    if not check_api_key_permission(request, _READ):
+        return api_key_permission_denied(_READ.value)
 
     def read(caller: common.Member) -> ProviderConfigOut:
         return provider_config_to_out(
@@ -310,6 +324,8 @@ def save_org_provider_config(
 
     Agent models belong to AgentConfig.
     """
+    if not check_api_key_permission(request, _RUN):
+        return api_key_permission_denied(_RUN.value)
 
     def write(org_id: uuid.UUID) -> ProviderConfigOut:
         config = ProviderConfigService().save_config(

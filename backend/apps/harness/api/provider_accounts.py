@@ -14,7 +14,7 @@ from asgiref.sync import sync_to_async
 from django.http import HttpRequest
 from ninja import Router, Status
 
-from apps.accounts.api_auth import authenticated_user
+from apps.accounts.api_auth import authenticated_user, check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.harness.provider_accounts.management import ProviderAccountManagementService
 from apps.harness.provider_accounts.oauth import ProviderOAuthService
@@ -29,6 +29,7 @@ from apps.harness.schemas import (
     ProviderAccountOut,
     ProviderSelectionIn,
 )
+from common.api_errors import api_key_permission_denied
 from common.exceptions import AuthenticationError, NotFoundError
 from common.request_context import get_organization_id
 
@@ -62,8 +63,6 @@ def _as_member(
     errors: tuple[type[Exception], ...],
 ) -> Answer[_Body]:
     """Run an account action for an active member, answering *errors*."""
-    if denied := common.scope_denied(request, _PROVIDERS):
-        return denied
     try:
         return act(common.member(request))
     except errors as exc:
@@ -77,6 +76,8 @@ def _as_member(
 )
 def list_provider_accounts(request: HttpRequest) -> Answer[list[ProviderAccountOut]]:
     """List connected private/shared accounts visible to the current user."""
+    if not check_api_key_permission(request, _PROVIDERS):
+        return api_key_permission_denied(_PROVIDERS.value)
 
     def act(caller: common.Member) -> Status[list[ProviderAccountOut]]:
         rows = ProviderAccountManagementService().list_connected_accounts(
@@ -96,6 +97,8 @@ def create_provider_account(
     request: HttpRequest, provider: str, payload: ProviderAccountIn
 ) -> Answer[ProviderAccountOut]:
     """Create one private account or an admin-created org-shared account."""
+    if not check_api_key_permission(request, _PROVIDERS):
+        return api_key_permission_denied(_PROVIDERS.value)
 
     def act(caller: common.Member) -> Status[ProviderAccountOut]:
         row = ProviderAccountManagementService().create_account(
@@ -121,6 +124,8 @@ def update_provider_account(
     payload: ProviderAccountIn,
 ) -> Answer[ProviderAccountOut]:
     """Update an exact visible account after verifying its provider."""
+    if not check_api_key_permission(request, _PROVIDERS):
+        return api_key_permission_denied(_PROVIDERS.value)
 
     def act(caller: common.Member) -> Status[ProviderAccountOut]:
         row = ProviderAccountManagementService().update_account(
@@ -144,6 +149,8 @@ def delete_provider_account(
     request: HttpRequest, provider: str, account_id: uuid.UUID
 ) -> Answer[None]:
     """Delete only the exact account when visible and manageable."""
+    if not check_api_key_permission(request, _PROVIDERS):
+        return api_key_permission_denied(_PROVIDERS.value)
 
     def act(caller: common.Member) -> Status[None]:
         ProviderAccountManagementService().delete_account(
@@ -163,6 +170,8 @@ def select_provider_account(
     request: HttpRequest, provider: str, payload: ProviderSelectionIn
 ) -> Answer[None]:
     """Select one visible account or explicitly select no account."""
+    if not check_api_key_permission(request, _PROVIDERS):
+        return api_key_permission_denied(_PROVIDERS.value)
 
     def act(caller: common.Member) -> Status[None]:
         ProviderAccountService().select_account(
@@ -189,8 +198,8 @@ async def start_chatgpt_oauth(
     request: HttpRequest, payload: ChatGPTOAuthStartIn
 ) -> Answer[ChatGPTOAuthStartOut]:
     """Start an isolated durable ChatGPT flow for the current user."""
-    if denied := common.scope_denied(request, _PROVIDERS):
-        return denied
+    if not check_api_key_permission(request, _PROVIDERS):
+        return api_key_permission_denied(_PROVIDERS.value)
     try:
         result = await ProviderOAuthService().start(
             organization_id=get_organization_id(request),
@@ -235,8 +244,8 @@ async def poll_chatgpt_oauth_status(
     request: HttpRequest, flow_id: uuid.UUID
 ) -> Answer[ChatGPTOAuthStatusOut]:
     """Poll one user's flow once; flow IDs are private to their creator."""
-    if denied := common.scope_denied(request, _PROVIDERS):
-        return denied
+    if not check_api_key_permission(request, _PROVIDERS):
+        return api_key_permission_denied(_PROVIDERS.value)
     try:
         result = await ProviderOAuthService().status(
             organization_id=get_organization_id(request),
@@ -259,8 +268,8 @@ async def cancel_chatgpt_oauth(
     request: HttpRequest, payload: ChatGPTOAuthCancelIn
 ) -> Answer[None]:
     """Cancel the caller's explicitly identified OAuth flow."""
-    if denied := common.scope_denied(request, _PROVIDERS):
-        return denied
+    if not check_api_key_permission(request, _PROVIDERS):
+        return api_key_permission_denied(_PROVIDERS.value)
     try:
         cancelled = await sync_to_async(ProviderOAuthService().cancel)(
             organization_id=get_organization_id(request),

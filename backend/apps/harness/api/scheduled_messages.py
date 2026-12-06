@@ -9,7 +9,7 @@ from asgiref.sync import sync_to_async
 from django.http import HttpRequest
 from ninja import Router, Status
 
-from apps.accounts.api_auth import authenticated_user
+from apps.accounts.api_auth import authenticated_user, check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.harness.models.scheduled_messages import HarnessScheduledMessage
 from apps.harness.models.sessions import HarnessSession
@@ -23,6 +23,7 @@ from apps.harness.schemas import (
     HarnessScheduledMessagePatchIn,
     HarnessSessionOut,
 )
+from common.api_errors import api_key_permission_denied
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.generated.realtime_frontend import (
     HarnessScheduledMessage as ScheduledMessagePayload,
@@ -90,8 +91,8 @@ async def schedule_harness_message(
     At that time it starts a turn like ``/message``, or steers the running turn
     like ``/steer`` while the agent is working.
     """
-    if denied := common.scope_denied(request, _RUN):
-        return denied
+    if not check_api_key_permission(request, _RUN):
+        return api_key_permission_denied(_RUN.value)
 
     def create(
         service: ScheduledMessageService, session: HarnessSession
@@ -131,8 +132,8 @@ async def reschedule_harness_message(
     payload: HarnessScheduledMessagePatchIn,
 ) -> Answer[ScheduledMessagePayload]:
     """Change ``send_at``; a failed message becomes pending again."""
-    if denied := common.scope_denied(request, _RUN):
-        return denied
+    if not check_api_key_permission(request, _RUN):
+        return api_key_permission_denied(_RUN.value)
 
     def reschedule(
         service: ScheduledMessageService, session: HarnessSession
@@ -154,8 +155,8 @@ async def withdraw_harness_scheduled_message(
     request: HttpRequest, session_id: uuid.UUID, message_id: uuid.UUID
 ) -> Answer[ScheduledMessagePayload]:
     """Delete the message and return it, e.g. to edit it in the composer."""
-    if denied := common.scope_denied(request, _RUN):
-        return denied
+    if not check_api_key_permission(request, _RUN):
+        return api_key_permission_denied(_RUN.value)
 
     def withdraw(
         service: ScheduledMessageService, session: HarnessSession
@@ -187,8 +188,8 @@ async def send_harness_scheduled_message(
     A failed delivery keeps the message with its reason and answers with the
     error, so the client can show it next to the message.
     """
-    if denied := common.scope_denied(request, _RUN):
-        return denied
+    if not check_api_key_permission(request, _RUN):
+        return api_key_permission_denied(_RUN.value)
     try:
         session = await _scheduling_session(request, session_id)
         await common.scheduled_message_service().send_now(

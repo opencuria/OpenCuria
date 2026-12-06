@@ -5,6 +5,7 @@ from __future__ import annotations
 from django.http import HttpRequest
 from ninja import Router, Status
 
+from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.harness.engines.schemas import EngineModelOut, HarnessEngineOut
 from apps.harness.engines.service import EngineCatalogService
@@ -14,6 +15,7 @@ from apps.harness.providers.base import (
     ProviderResponseError,
     ProviderTimeoutError,
 )
+from common.api_errors import api_key_permission_denied
 from common.exceptions import AuthenticationError, NotFoundError
 
 from . import common
@@ -46,8 +48,8 @@ def _catalog_unavailable() -> Status[ErrorBody]:
 )
 def list_harness_engines(request: HttpRequest) -> Answer[list[HarnessEngineOut]]:
     """Return available harnesses for the active organization and user."""
-    if denied := common.scope_denied(request, _READ):
-        return denied
+    if not check_api_key_permission(request, _READ):
+        return api_key_permission_denied(_READ.value)
     try:
         caller = common.member(request)
         rows = EngineCatalogService().list_engines(caller.org_id, caller.user.id)
@@ -72,8 +74,8 @@ def list_engine_models(
     request: HttpRequest, engine_id: str
 ) -> Answer[list[EngineModelOut]]:
     """Return the selected-account-scoped engine catalog (also used by MCP)."""
-    if denied := common.scope_denied(request, _READ):
-        return denied
+    if not check_api_key_permission(request, _READ):
+        return api_key_permission_denied(_READ.value)
     try:
         caller = common.member(request)
         models = EngineCatalogService().list_models(

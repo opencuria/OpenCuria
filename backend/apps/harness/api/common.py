@@ -15,8 +15,8 @@ from asgiref.sync import sync_to_async
 from django.http import HttpRequest
 from ninja import Status
 
-from apps.accounts.api_auth import authenticated_user, check_api_key_permission
-from apps.accounts.models import APIKeyPermission, User
+from apps.accounts.api_auth import authenticated_user
+from apps.accounts.models import User
 from apps.harness.execution.service import HarnessFacade, get_harness_service
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.presenters import session_to_out_with_unread
@@ -26,7 +26,6 @@ from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService
 from apps.organizations.services import OrganizationService
 from apps.runners.services.composition import RunnerService, get_runner_service
-from common.api_errors import api_key_permission_denied
 from common.exceptions import (
     AuthenticationError,
     ConflictError,
@@ -85,15 +84,6 @@ def non_empty(value: str) -> str | None:
     """Return the stripped string or None when blank (edit no-op)."""
     stripped = (value or "").strip()
     return stripped or None
-
-
-def scope_denied(
-    request: HttpRequest, permission: APIKeyPermission
-) -> Status[ErrorBody] | None:
-    """Return the 403 answer when the request's API key lacks *permission*."""
-    if check_api_key_permission(request, permission):
-        return None
-    return api_key_permission_denied(permission.value)
 
 
 def error_answer(exc: Exception, *, auth_status: int = 403) -> Status[ErrorBody]:
@@ -205,18 +195,15 @@ def fresh_session_out(session_id: uuid.UUID) -> HarnessSessionOut:
 async def owner_action(
     request: HttpRequest,
     session_id: uuid.UUID,
-    permission: APIKeyPermission,
     action: Callable[[SessionRequest], Awaitable[Status[_Body]]],
     errors: tuple[type[Exception], ...],
 ) -> Answer[_Body]:
     """Run *action* on an owned session whose engine the caller may drive.
 
-    The API key needs *permission*; a caller who may not use the session's
-    personal engine account gets 403 ``permission_denied``; *errors* are
-    answered instead of raised.
+    Routes check the API key scope first. A caller who may not use the
+    session's personal engine account gets 403 ``permission_denied``;
+    *errors* are answered instead of raised.
     """
-    if denied := scope_denied(request, permission):
-        return denied
     caller = await async_member(request)
     try:
         call = await session_request(request, caller, session_id)
