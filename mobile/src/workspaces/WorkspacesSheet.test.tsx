@@ -1,6 +1,5 @@
 import { Alert, type AlertButton } from "react-native";
 import {
-  act,
   fireEvent,
   render,
   screen,
@@ -12,6 +11,7 @@ import type { Workspace } from "@opencuria/client/types/workspaces";
 import { ThemeProvider } from "../ui/theme";
 import { WorkspacesSheet } from "./WorkspacesSheet";
 import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
+import { present } from "../platform/expectations.fixtures";
 import { actAsync } from "../ui/testing.fixtures";
 
 jest.mock(
@@ -192,9 +192,12 @@ function renderSheet(
 }
 
 /** Press the button of the alert currently shown. */
-function alertButton(alert: jest.SpyInstance, text: string): AlertButton {
-  const buttons = alert.mock.calls.at(-1)?.[2] as AlertButton[];
-  return buttons.find((button) => button.text === text)!;
+function alertButton(
+  alert: jest.SpyInstance<void, Parameters<typeof Alert.alert>>,
+  text: string,
+): AlertButton {
+  const buttons = alert.mock.calls.at(-1)?.[2];
+  return present(buttons?.find((button) => button.text === text));
 }
 
 afterEach(() => jest.restoreAllMocks());
@@ -210,7 +213,7 @@ it("lists workspaces by status, searches and opens a workspace's chats", async (
   const row = screen.getByRole("button", {
     name: /^api, Running · node-dev · v3/,
   });
-  expect(row.props.accessibilityState.selected).toBe(true);
+  expect(row).toBeSelected();
   expect(within(row).getByText("Update")).toBeTruthy();
 
   fireEvent.changeText(screen.getByLabelText("Search workspaces"), "doc");
@@ -265,7 +268,9 @@ it("starts, stops and removes workspaces from their row menu", async () => {
   fireEvent.press(screen.getByRole("button", { name: "Remove workspace" }));
   expect(alert.mock.calls.at(-1)?.[0]).toBe("Remove workspace?");
   expect(client.workspaces.delete).not.toHaveBeenCalled();
-  await act(async () => alertButton(alert, "Remove").onPress?.());
+  await actAsync(() => {
+    alertButton(alert, "Remove").onPress?.();
+  });
   expect(client.workspaces.delete).toHaveBeenCalledWith("ws-api");
   tree.unmount();
 });
@@ -278,7 +283,9 @@ it("resets or updates a workspace only after confirming the data loss", async ()
   fireEvent.press(screen.getByRole("button", { name: "Update to v4" }));
   expect(alert.mock.calls.at(-1)?.[1]).toContain("permanently deleted");
   expect(alert.mock.calls.at(-1)?.[1]).toContain("https://github.com/acme/api");
-  await act(async () => alertButton(alert, "Update to v4").onPress?.());
+  await actAsync(() => {
+    alertButton(alert, "Update to v4").onPress?.();
+  });
   expect(client.workspaces.recreate).toHaveBeenCalledWith(
     "ws-api",
     "version-4",
@@ -304,9 +311,8 @@ it("edits plugins and credentials on the pushed Plugins & Credentials page", asy
     "requirement-plugin-github-requirement",
   );
   expect(
-    within(picker).getByRole("button", { name: "Personal GitHub" }).props
-      .accessibilityState.selected,
-  ).toBe(true);
+    within(picker).getByRole("button", { name: "Personal GitHub" }),
+  ).toBeSelected();
   expect(
     within(page).getByText("GitHub token · Personal · Used by GitHub"),
   ).toBeTruthy();
@@ -321,9 +327,7 @@ it("edits plugins and credentials on the pushed Plugins & Credentials page", asy
       name: "Plugins & Credentials, Missing GitHub token credential",
     }),
   ).toBeTruthy();
-  expect(
-    screen.getByTestId("workspace-save").props.accessibilityState.disabled,
-  ).toBe(true);
+  expect(screen.getByTestId("workspace-save")).toBeDisabled();
 
   // Choosing it in the plugin's picker unblocks saving.
   fireEvent.press(
@@ -385,9 +389,7 @@ it("attaches plugin credentials and blocks creation without them", async () => {
   expect(
     within(sheet).getByText("Choose a credential for GitHub token"),
   ).toBeTruthy();
-  expect(
-    screen.getByTestId("workspace-create").props.accessibilityState.disabled,
-  ).toBe(true);
+  expect(screen.getByTestId("workspace-create")).toBeDisabled();
 
   fireEvent.press(
     within(sheet).getByRole("switch", { name: "Personal GitHub" }),
