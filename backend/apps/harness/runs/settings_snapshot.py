@@ -5,10 +5,15 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
+from apps.harness.json_types import is_array, is_object
 from common.exceptions import ConflictError
 
 if TYPE_CHECKING:
     from apps.harness.models.sessions import HarnessSession
+
+
+#: The engine settings a snapshot fences, all strings.
+_TEXT_FIELDS = ("mode", "agent_name", "model", "reasoning_effort", "harness_id")
 
 
 @dataclass(frozen=True)
@@ -43,19 +48,24 @@ class RunSettingsSnapshot:
     @classmethod
     def from_payload(cls, payload: object) -> RunSettingsSnapshot:
         """Validate the stored DTO before comparing it with current configuration."""
-        fields = {"mode", "agent_name", "model", "reasoning_effort", "harness_id"}
-        if (
-            not isinstance(payload, dict)
-            or set(payload) != fields | {"skill_ids"}
-            or any(not isinstance(payload[field], str) for field in fields)
-            or not isinstance(payload["skill_ids"], list)
-            or any(not isinstance(value, str) for value in payload["skill_ids"])
-        ):
-            raise ValueError("Invalid run settings snapshot")
-        return cls(
-            **{field: payload[field] for field in fields},
-            skill_ids=tuple(payload["skill_ids"]),
-        )
+        invalid = ValueError("Invalid run settings snapshot")
+        if not is_object(payload):
+            raise invalid
+        data = payload
+        if set(data) != {*_TEXT_FIELDS, "skill_ids"}:
+            raise invalid
+        texts = {
+            field: value
+            for field in _TEXT_FIELDS
+            if isinstance(value := data[field], str)
+        }
+        skill_ids = data["skill_ids"]
+        if len(texts) != len(_TEXT_FIELDS) or not is_array(skill_ids):
+            raise invalid
+        skills = tuple(value for value in skill_ids if isinstance(value, str))
+        if len(skills) != len(skill_ids):
+            raise invalid
+        return cls(**texts, skill_ids=skills)
 
     def require_current(self, session: HarnessSession) -> None:
         """Refuse a queued prompt whose options changed after it was submitted."""

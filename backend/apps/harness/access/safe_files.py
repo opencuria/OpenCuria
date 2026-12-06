@@ -11,6 +11,7 @@ from collections.abc import Awaitable
 from typing import Protocol
 
 import structlog
+from typing_extensions import TypeIs
 
 from .file_types import FileContent, guess_mime_type
 from .process_launch import ProcessStreamLaunch
@@ -233,10 +234,14 @@ def _consistent(length: int, *, size: int, truncated: bool, limit: int) -> bool:
     return size == length
 
 
+def _is_object(value: object) -> TypeIs[dict[str, object]]:
+    return isinstance(value, dict)
+
+
 def _reader_result(raw: bytes, limit: int, path: str) -> FileContent:
     """Validate the reader's JSON result; any inconsistency fails closed."""
     result: object = json.loads(raw.decode("ascii"))
-    if not isinstance(result, dict) or result.get("ok") is not True:
+    if not _is_object(result) or result.get("ok") is not True:
         raise SafeFileReadError("Safe file read failed")
     encoded = result.get("content")
     size = result.get("size")

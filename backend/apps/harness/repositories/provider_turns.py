@@ -69,7 +69,7 @@ class ProviderTurnRepository:
         token = str(account_id)
         used = list(turn.used_account_ids or [])
         dependencies = list(turn.dependency_account_ids or [])
-        changed = []
+        changed: list[str] = []
         if token not in used:
             turn.used_account_ids = [*used, token]
             changed.append("used_account_ids")
@@ -140,10 +140,9 @@ class ProviderTurnRepository:
             )
             account_ids: set[uuid.UUID] = set()
             for turn in turns:
-                references = [
-                    *list((turn["account_ids"] or {}).values()),
-                    *list(turn["dependency_account_ids"] or []),
-                ]
+                account_map: dict[str, str] = turn["account_ids"] or {}
+                dependencies: list[str] = turn["dependency_account_ids"] or []
+                references = [*account_map.values(), *dependencies]
                 parsed_references: list[uuid.UUID] = []
                 for reference in references:
                     try:

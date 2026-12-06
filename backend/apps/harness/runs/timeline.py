@@ -408,7 +408,7 @@ class RunTimeline:
     ) -> None:
         """Account usage, close the step's parts and persist the step-finish part."""
         step = event.get("step")
-        tokens = event.get("tokens", {}) or {}
+        tokens: dict[str, Any] = event.get("tokens") or {}
         context = (
             {"context": event["context"]}
             if isinstance(event.get("context"), dict)
@@ -521,7 +521,7 @@ class RunTimeline:
         Returns the persisted ``part_id`` when a text/reasoning delta was
         stored (so live events carry it), else ``None``.
         """
-        delta = event.get("delta", {}) or {}
+        delta: dict[str, Any] = event.get("delta") or {}
         text = str(delta.get("text", "") or "")
         reasoning = str(delta.get("reasoning", "") or "")
         step = event.get("step")
@@ -529,7 +529,8 @@ class RunTimeline:
         run_ctx = self._run_context(key)
         touched_id: str | None = None
         if isinstance(delta.get("context"), dict):
-            part_id = run_ctx.get("step_parts", {}).get(str(step))
+            step_parts: dict[str, Any] = run_ctx.get("step_parts", {})
+            part_id = step_parts.get(str(step))
             part = (
                 await sync_to_async(self.parts.get_by_id)(part_id)
                 if part_id is not None

@@ -15,6 +15,7 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.json_types import dict_items
 from apps.harness.media.attachments import select_persisted_tool_attachments
 from apps.harness.media.tool_media import ToolMediaStore
 from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
@@ -25,10 +26,7 @@ log = structlog.get_logger(__name__)
 
 def _event_tool_attachments(event: dict[str, Any]) -> list[dict[str, Any]]:
     """Return sanitizable attachment dicts from a tool_completed event."""
-    attachments = event.get("attachments", [])
-    if not isinstance(attachments, list):
-        return []
-    return [item for item in attachments if isinstance(item, dict)]
+    return dict_items(event.get("attachments", []))
 
 
 class ToolCallParts:
@@ -178,7 +176,8 @@ class ToolCallParts:
     ) -> HarnessPart | None:
         """Return the tool part for *call_id* (run ctx first, then DB)."""
         part = None
-        part_id = (run_ctx.get("tool_parts", {}) or {}).get(call_id)
+        tool_parts: dict[str, Any] = run_ctx.get("tool_parts") or {}
+        part_id = tool_parts.get(call_id)
         if part_id is not None:
             part = await sync_to_async(self.parts.get_by_id)(part_id)
         if part is None and call_id:

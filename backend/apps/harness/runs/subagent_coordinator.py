@@ -248,8 +248,10 @@ class SubagentCoordinator:
                 parent.created_by_id,
                 account_ids=context.get("account_ids"),
             )
+            no_efforts: list[str] = []
             efforts = next(
-                (list(m.reasoning_efforts) for m in models if m.id == route.model), []
+                (list(m.reasoning_efforts) for m in models if m.id == route.model),
+                no_efforts,
             )
         else:
             efforts = self.ports.catalog_efforts_for_model(

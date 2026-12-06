@@ -6,6 +6,8 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
+from typing_extensions import TypeIs
+
 _CREDENTIAL_NAME = (
     r"(?:[A-Za-z_][A-Za-z0-9_-]*?(?:api[_-]?key|access[_-]?token|"
     r"token|secret|password|passwd|credential|private[_-]?key)"
@@ -87,48 +89,64 @@ def redact_text(value: str, secrets: Iterable[str] = ()) -> str:
     return text
 
 
+#: Usage counters are public numeric metadata, not credentials.
+_COUNTER_KEYS = frozenset(
+    {
+        "tokens",
+        "prompttokens",
+        "completiontokens",
+        "totaltokens",
+        "inputtokens",
+        "outputtokens",
+        "maxoutputtokens",
+        "cachereadinputtokens",
+        "cachecreationinputtokens",
+    }
+)
+
+
+def _is_count(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _is_mapping(value: object) -> TypeIs[dict[object, object]]:
+    return isinstance(value, dict)
+
+
+def _is_sequence(value: object) -> TypeIs[list[object] | tuple[object, ...]]:
+    return isinstance(value, (list, tuple))
+
+
+def _numeric_counts(value: object) -> bool:
+    """Return whether *value* is a number or a mapping of numbers."""
+    if _is_mapping(value):
+        return all(_is_count(count) for count in value.values())
+    return _is_count(value)
+
+
+def _redact_mapping(mapping: dict[object, object], secrets: Iterable[str]) -> object:
+    safe: dict[str, object] = {}
+    for key, nested in mapping.items():
+        name = str(key)
+        normalized = re.sub(r"[^a-z0-9]", "", name.lower())
+        private = any(part in normalized for part in _SENSITIVE_KEY_PARTS)
+        if normalized in _COUNTER_KEYS and _numeric_counts(nested):
+            private = False
+        safe[name] = (
+            "[redacted]"
+            if private or normalized in {"env", "environment", "environmentvariables"}
+            else redact_value(nested, secrets)
+        )
+    return safe
+
+
 def redact_value(value: object, secrets: Iterable[str] = ()) -> object:
     """Recursively sanitize user-visible event payload values."""
-    if isinstance(value, dict):
-        safe: dict[str, object] = {}
-        for key, nested in value.items():
-            name = str(key)
-            normalized = re.sub(r"[^a-z0-9]", "", name.lower())
-            private = any(part in normalized for part in _SENSITIVE_KEY_PARTS)
-            # Usage counters are public numeric metadata, not credentials.
-            counter_keys = {
-                "tokens",
-                "prompttokens",
-                "completiontokens",
-                "totaltokens",
-                "inputtokens",
-                "outputtokens",
-                "maxoutputtokens",
-                "cachereadinputtokens",
-                "cachecreationinputtokens",
-            }
-            numeric_counts = (
-                isinstance(nested, (int, float)) and not isinstance(nested, bool)
-            ) or (
-                isinstance(nested, dict)
-                and all(
-                    isinstance(count, (int, float)) and not isinstance(count, bool)
-                    for count in nested.values()
-                )
-            )
-            if normalized in counter_keys and numeric_counts:
-                private = False
-            safe[name] = (
-                "[redacted]"
-                if private
-                or normalized in {"env", "environment", "environmentvariables"}
-                else redact_value(nested, secrets)
-            )
-        return safe
-    if isinstance(value, list):
-        return [redact_value(item, secrets) for item in value]
-    if isinstance(value, tuple):
-        return tuple(redact_value(item, secrets) for item in value)
+    if _is_mapping(value):
+        return _redact_mapping(value, secrets)
+    if _is_sequence(value):
+        redacted = [redact_value(item, secrets) for item in value]
+        return redacted if isinstance(value, list) else tuple(redacted)
     if isinstance(value, str):
         return redact_text(value, secrets)
     return value
@@ -139,7 +157,11 @@ def redact_arguments(
 ) -> dict[str, Any]:
     """Return tool arguments with credential values removed recursively."""
     result = redact_value(arguments, secrets)
-    return result if isinstance(result, dict) else {}
+    return (
+        {str(key): value for key, value in result.items()}
+        if _is_mapping(result)
+        else {}
+    )
 
 
 def redact_action(value: str, secrets: Iterable[str] = ()) -> str:

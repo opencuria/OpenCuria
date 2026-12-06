@@ -16,6 +16,7 @@ from typing import Any
 from asgiref.sync import sync_to_async
 
 from apps.harness.compaction import CHECKPOINT_PREFIX
+from apps.harness.json_types import dict_items, is_object
 from apps.harness.media.attachments import (
     build_tool_message_content,
     stored_tool_attachments,
@@ -32,13 +33,10 @@ HISTORY_PART_BATCH_SIZE = 8
 
 def _tool_part_attachments(part: HarnessPart) -> list[dict[str, Any]]:
     """Return persisted attachment dicts from a tool ``HarnessPart``."""
-    meta = getattr(part, "meta", None) or {}
-    if not isinstance(meta, dict):
+    meta: object = getattr(part, "meta", None) or {}
+    if not is_object(meta):
         return []
-    attachments = meta.get("attachments", [])
-    if not isinstance(attachments, list):
-        return []
-    return [item for item in attachments if isinstance(item, dict)]
+    return dict_items(meta.get("attachments", []))
 
 
 @dataclass(frozen=True)

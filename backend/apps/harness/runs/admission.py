@@ -59,12 +59,12 @@ class RunAdmissionPorts:
     finish_provider_hold: Callable[..., Any]
     forget_run: Callable[..., Any]
     monitor_provider_turn: Callable[..., Any]
-    on_run_task_done: Callable[..., Any]
+    on_run_task_done: Callable[[asyncio.Task[None], str], None]
     provider_turn_roots: dict[str, dict[str, Any]]
     provider_turn_service: ProviderTurnService
     run_service_for_engine: Callable[..., Any]
     session_status_payload: Callable[..., Any]
-    spawn_background: Callable[..., Any]
+    spawn_background: Callable[[Awaitable[None]], asyncio.Task[None]]
     user_abort_requested: Callable[..., Any]
     watch_provider_followup: Callable[..., Any]
     history: ProviderHistoryService
@@ -540,7 +540,7 @@ class _Admission:
         self.ports.run_registry.start_execution(key, spawned)
         self.ports.run_registry.release_admission(key)
 
-        def run_done(task: asyncio.Task[object]) -> None:
+        def run_done(task: asyncio.Task[None]) -> None:
             # A cancelled task may never execute its first instruction, so
             # neither the run's except nor finally would finalize its shell.
             if task.cancelled() and not active_run.execution_started:

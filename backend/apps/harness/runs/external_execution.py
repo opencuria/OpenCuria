@@ -46,10 +46,12 @@ from apps.harness.runs.turn_setup import (
     base_tools,
     close_mcp,
     connect_mcp,
+    gate_callbacks,
     plugin_reloader,
     turn_scope,
 )
-from apps.harness.tools.base import ToolRegistry
+from apps.harness.tools.base import ToolContext, ToolRegistry, ToolResult
+from apps.harness.tools.subagents import TaskArgs
 from apps.plugins.services.runtime_snapshot import PreparedPluginRuntime
 from apps.plugins.services.skills import PluginSkillService
 from apps.runners.services.workspace_plugin_runtime import WorkspacePluginRuntimeService
@@ -60,8 +62,7 @@ log = structlog.get_logger("apps.harness.services")
 
 def _cli_total_cost_update(result: RunResult) -> dict[str, float] | None:
     """Return the cumulative CLI cost to persist as the next run's baseline."""
-    metadata = getattr(result, "metadata", None)
-    value = metadata.get(CLI_TOTAL_COST_KEY) if isinstance(metadata, dict) else None
+    value = result.metadata.get(CLI_TOTAL_COST_KEY)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     if not math.isfinite(value) or value < 0:
@@ -285,6 +286,19 @@ class _ExternalRun:
     ) -> RunOptions:
         session, assistant, ports = self.session, self.assistant, self.ports
         reloader = self.plugin_reloader
+        gates = gate_callbacks(ports.interactions, session, assistant)
+
+        async def run_subagent(
+            args: TaskArgs, ctx: ToolContext, subtask_id: str
+        ) -> ToolResult:
+            return await ports.run_subagent_tool(
+                parent=session,
+                args=args,
+                ctx=ctx,
+                subtask_id=subtask_id,
+                organization_id=self.organization_id,
+            )
+
         options = RunOptions(
             **turn_scope(self.turn, session.agent_name, computer_options),
             current_user_message_id=str(self.context.get("user_message_id", "")),
@@ -292,21 +306,11 @@ class _ExternalRun:
                 self.context.get("skill_bodies", []),
                 mcp_snapshot.snapshot.plugin_skills,
             ),
-            on_permission=lambda **kw: ports.interactions.request_permission(
-                session, assistant, **kw
-            ),
-            on_question=lambda **kw: ports.interactions.ask_question(
-                session, assistant, **kw
-            ),
+            on_permission=gates.on_permission,
+            on_question=gates.on_question,
             steering=self.context.get("steering"),
             refresh_plugins=reloader.check if reloader is not None else None,
-            run_subagent=lambda args, ctx, subtask_id: ports.run_subagent_tool(
-                parent=session,
-                args=args,
-                ctx=ctx,
-                subtask_id=subtask_id,
-                organization_id=self.organization_id,
-            ),
+            run_subagent=run_subagent,
         )
         options.authorize_file_read = lambda path: (
             ports.interactions.authorize_file_read(session, assistant, path)

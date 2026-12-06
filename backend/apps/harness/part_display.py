@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol, TypedDict, Unpack
 
+from apps.harness.json_types import is_array, is_object
 from apps.harness.tool_names import mcp_tool_name
 
 #: Part types whose full text travels with the lightweight timeline.
@@ -36,16 +37,24 @@ def _short(value: object, limit: int = DISPLAY_TEXT_LIMIT) -> str:
     return text[:limit]
 
 
+def _as_object(value: object) -> dict[str, Any]:
+    """Return *value* if it is a mapping (JSON object), else an empty one."""
+    return value if is_object(value) else {}
+
+
+def _as_list(value: object) -> list[Any]:
+    """Return *value* if it is a list (JSON array), else an empty one."""
+    return value if is_array(value) else []
+
+
 def _json_object(value: object) -> dict[str, Any]:
-    if isinstance(value, dict):
-        return value
     if isinstance(value, str) and value:
         try:
-            parsed = json.loads(value)
+            parsed: object = json.loads(value)
         except (ValueError, TypeError):
             return {}
-        return parsed if isinstance(parsed, dict) else {}
-    return {}
+        return _as_object(parsed)
+    return _as_object(value)
 
 
 def _published_app(output: object) -> dict[str, Any] | None:
@@ -63,42 +72,35 @@ def _published_app(output: object) -> dict[str, Any] | None:
     }
 
 
+def _question_option(option: object) -> dict[str, str] | None:
+    """Bound one answer option (an object with label/description or a label)."""
+    if isinstance(option, str):
+        return {"label": _short(option, QUESTION_TEXT_LIMIT), "description": ""}
+    if is_object(option):
+        fields = option
+        return {
+            "label": _short(fields.get("label", ""), QUESTION_TEXT_LIMIT),
+            "description": _short(fields.get("description", ""), QUESTION_TEXT_LIMIT),
+        }
+    return None
+
+
 def project_question_definitions(source: object) -> list[dict[str, Any]]:
     """Bound structured question fields for compact timeline/gate responses."""
-    if not isinstance(source, list):
-        return []
-    rows = []
-    for item in source[:8]:
-        if not isinstance(item, dict):
+    rows: list[dict[str, Any]] = []
+    for item in _as_list(source)[:8]:
+        if not is_object(item):
             continue
-        options = item.get("options", [])
-        safe_options = []
-        if isinstance(options, list):
-            for option in options[:8]:
-                if isinstance(option, dict):
-                    safe_options.append(
-                        {
-                            "label": _short(
-                                option.get("label", ""), QUESTION_TEXT_LIMIT
-                            ),
-                            "description": _short(
-                                option.get("description", ""), QUESTION_TEXT_LIMIT
-                            ),
-                        }
-                    )
-                elif isinstance(option, str):
-                    safe_options.append(
-                        {
-                            "label": _short(option, QUESTION_TEXT_LIMIT),
-                            "description": "",
-                        }
-                    )
+        question = item
+        options = [
+            _question_option(option) for option in _as_list(question.get("options"))[:8]
+        ]
         rows.append(
             {
-                "header": _short(item.get("header", ""), QUESTION_TEXT_LIMIT),
-                "question": _short(item.get("question", ""), QUESTION_TEXT_LIMIT),
-                "options": safe_options,
-                "multiple": bool(item.get("multiple", False)),
+                "header": _short(question.get("header", ""), QUESTION_TEXT_LIMIT),
+                "question": _short(question.get("question", ""), QUESTION_TEXT_LIMIT),
+                "options": [option for option in options if option is not None],
+                "multiple": bool(question.get("multiple", False)),
             }
         )
     return rows
@@ -112,11 +114,8 @@ def _question_rows(
     source = meta.get("questions") or arguments.get("questions")
     definitions = project_question_definitions(source)
     result = _json_object(output)
-    answers = meta.get("answers")
-    if not isinstance(answers, list):
-        answers = result.get("answers")
-    if not isinstance(answers, list):
-        answers = []
+    stored = meta.get("answers")
+    answers = stored if is_array(stored) else _as_list(result.get("answers"))
 
     rows: list[dict[str, Any]] = []
     for index, definition in enumerate(definitions):
@@ -354,9 +353,9 @@ def build_part_display(
         _Fields(
             title=title,
             call_id=fields.get("call_id", ""),
-            args=input_data if isinstance(input_data, dict) else {},
+            args=_as_object(input_data),
             output=fields.get("output") or "",
-            meta=meta_data if isinstance(meta_data, dict) else {},
+            meta=_as_object(meta_data),
         )
     )
 
@@ -365,7 +364,7 @@ def append_part_display(
     display: object, *, part_type: str, delta: str
 ) -> dict[str, Any]:
     """Update the stream summary from the new delta, not the growing body."""
-    result = dict(display) if isinstance(display, dict) else {}
+    result = dict(_as_object(display))
     if part_type == "reasoning":
         previous_summary = str(result.get("summary", "") or "")
         previous_line = str(result.get("_reasoning_line", "") or "")

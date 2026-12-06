@@ -59,8 +59,8 @@ class SteeringChannel:
     """
 
     deliver: DeliverFn
-    _pending: list[SteerEntry] = field(default_factory=list)
-    _reserved: set[str] = field(default_factory=set)
+    _pending: list[SteerEntry] = field(default_factory=list[SteerEntry])
+    _reserved: set[str] = field(default_factory=set[str])
     _closed: bool = False
     _feed_ended: bool = False
     _wakeup: asyncio.Event = field(default_factory=asyncio.Event)

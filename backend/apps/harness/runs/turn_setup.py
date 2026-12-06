@@ -10,7 +10,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import partial
-from typing import TypedDict
+from typing import Any, TypedDict
 
 import structlog
 from asgiref.sync import sync_to_async
@@ -22,8 +22,10 @@ from apps.harness.agent_settings.service import (
     ComputerUseConfigService,
     ComputerUseSettings,
 )
+from apps.harness.interactions.service import InteractionService
 from apps.harness.mcp_client.reload import PluginReloader
 from apps.harness.mcp_client.runtime import McpRuntime
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.providers.base import LLMMessage
 from apps.harness.runs.state import AdmittedTurn
 from apps.harness.tools.base import ToolRegistry
@@ -32,6 +34,30 @@ from apps.plugins.services.runtime_snapshot import PreparedPluginRuntime
 from apps.runners.services.workspace_plugin_runtime import WorkspacePluginRuntimeService
 
 log = structlog.get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class GateCallbacks:
+    """The permission and question gates a turn's engine awaits."""
+
+    on_permission: Callable[..., Awaitable[str]]
+    on_question: Callable[..., Awaitable[list[Any]]]
+
+
+def gate_callbacks(
+    interactions: InteractionService,
+    session: HarnessSession,
+    assistant: HarnessMessage,
+) -> GateCallbacks:
+    """Bind the user gates of *assistant*'s turn to the interaction service."""
+
+    async def on_permission(**request: object) -> str:
+        return await interactions.request_permission(session, assistant, **request)
+
+    async def on_question(**request: object) -> list[Any]:
+        return await interactions.ask_question(session, assistant, **request)
+
+    return GateCallbacks(on_permission=on_permission, on_question=on_question)
 
 
 class TurnScope(TypedDict):

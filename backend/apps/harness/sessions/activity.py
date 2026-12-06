@@ -137,7 +137,7 @@ class ConversationActivityService:
         roots = self._root_ids(permission_ids | question_ids)
         permission_roots = {roots[session_id] for session_id in permission_ids}
         question_roots = {roots[session_id] for session_id in question_ids}
-        result = []
+        result: list[ActivityRow] = []
         for session in sessions:
             if session.latest_assistant_completed_at is not None:
                 continue
@@ -189,7 +189,7 @@ class ConversationActivityService:
 
     def recent_attention_events(self) -> list[tuple[str, dict[str, str]]]:
         """Reconstruct fresh unanswered gate events from durable harness state."""
-        result = []
+        result: list[tuple[str, dict[str, str]]] = []
         for permissions, event in (
             (True, frontend_events.HARNESS_PERMISSION_REQUIRED),
             (False, frontend_events.HARNESS_QUESTION_REQUIRED),

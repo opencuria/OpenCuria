@@ -13,6 +13,7 @@ import structlog
 from asgiref.sync import sync_to_async
 
 from apps.harness.interactions.service import InteractionService
+from apps.harness.models.engine_runs import HarnessRun
 from apps.harness.models.sessions import HarnessSession, HarnessSessionStatus
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.conversations import ConversationService
@@ -262,7 +263,7 @@ class RunCancellation:
                 continue
         rows = await sync_to_async(self.ports.sessions.list_by_ids)(ids)
         fresh = session
-        unresolved = (
+        unresolved: list[HarnessRun] = (
             await sync_to_async(
                 self.ports.run_service_for_engine().repository.list_open_for_sessions,
                 thread_sensitive=True,

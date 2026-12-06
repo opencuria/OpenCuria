@@ -25,13 +25,13 @@ class RunOptions:
     """Per-turn settings shared by all harness engines."""
 
     max_steps: int | None = None
-    history: list[LLMMessage] = field(default_factory=list)
+    history: list[LLMMessage] = field(default_factory=list[LLMMessage])
     session_id: str = ""
     workspace_id: str = ""
     organization_id: str = ""
     cwd: str = HARNESS_WORKSPACE_ROOT
     small_model: str = ""
-    skills: list[str] = field(default_factory=list)
+    skills: list[str] = field(default_factory=list[str])
     permission_timeout: float | None = None
     question_timeout: float | None = None
     auto_approve: bool = False
@@ -48,7 +48,7 @@ class RunOptions:
     # through the allowlist/service; this set only suppresses repeat
     # ``once`` callbacks for identical calls in one run (never shared
     # across runs, even when RunOptions is reused).
-    once_approved: set[tuple[str, str]] = field(default_factory=set)
+    once_approved: set[tuple[str, str]] = field(default_factory=set[tuple[str, str]])
     context_length: int = 0
     max_output_tokens: int = 0
     auto_compact: bool = True
@@ -75,7 +75,7 @@ class RunResult:
     usage: Usage
     cost: float
     finish_reason: str
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict[str, Any])
 
 
 class HarnessEngine(Protocol):

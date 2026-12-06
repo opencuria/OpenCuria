@@ -36,11 +36,13 @@ from apps.harness.runs.turn_setup import (
     base_tools,
     close_mcp,
     connect_mcp,
+    gate_callbacks,
     plugin_reloader,
     turn_scope,
 )
-from apps.harness.tools.base import ToolRegistry
+from apps.harness.tools.base import ToolContext, ToolRegistry, ToolResult
 from apps.harness.tools.skill import SkillCatalog, SkillTool
+from apps.harness.tools.subagents import TaskArgs
 from apps.plugins.services.runtime_snapshot import PreparedPluginRuntime
 from apps.runners.services.workspace_plugin_runtime import WorkspacePluginRuntimeService
 from common.exceptions import AuthenticationError, NotFoundError
@@ -108,7 +110,9 @@ class _Models:
 
     resolve: ModelResolver
     small_model: str = ""
-    agent_configs: dict[str, dict[str, Any]] = field(default_factory=dict)
+    agent_configs: dict[str, dict[str, Any]] = field(
+        default_factory=dict[str, dict[str, Any]]
+    )
 
 
 @dataclass(frozen=True)
@@ -316,10 +320,23 @@ class _NativeRun:
     ) -> RunOptions:
         """Build the loop options: limits, history, skills, gates and subagents."""
         context = self.ports.run_registry.get_context(self.key)
-        session, assistant = self.session, self.assistant
-        interactions = self.ports.interactions
+        session = self.session
+        gates = gate_callbacks(self.ports.interactions, session, self.assistant)
         reloader = self.plugin_reloader
         agent_configs = dict(models.agent_configs)
+
+        async def run_subagent(
+            args: TaskArgs, ctx: ToolContext, subtask_id: str
+        ) -> ToolResult:
+            return await self.ports.run_subagent_tool(
+                parent=session,
+                args=args,
+                ctx=ctx,
+                subtask_id=subtask_id,
+                organization_id=self.organization_id,
+                agent_configs=agent_configs,
+            )
+
         return RunOptions(
             **turn_scope(self.turn, self.agent_key, bench.computer_options),
             small_model=models.small_model,
@@ -339,20 +356,9 @@ class _NativeRun:
             last_step_prompt_tokens=limits.last_prompt_tokens,
             last_step_completion_tokens=limits.last_completion_tokens,
             last_step_total_tokens=limits.last_total_tokens,
-            on_permission=lambda **kw: interactions.request_permission(
-                session, assistant, **kw
-            ),
-            on_question=lambda **kw: interactions.ask_question(
-                session, assistant, **kw
-            ),
-            run_subagent=lambda args, ctx, subtask_id: self.ports.run_subagent_tool(
-                parent=session,
-                args=args,
-                ctx=ctx,
-                subtask_id=subtask_id,
-                organization_id=self.organization_id,
-                agent_configs=agent_configs,
-            ),
+            on_permission=gates.on_permission,
+            on_question=gates.on_question,
+            run_subagent=run_subagent,
         )
 
     async def _store(self, result: RunResult) -> None:

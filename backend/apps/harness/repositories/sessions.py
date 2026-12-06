@@ -37,7 +37,7 @@ class EditedRunOptions:
     model: str
     reasoning_effort: str
     #: State an external engine restarts from (Codex keeps its provider).
-    engine_state: dict[str, Any] = field(default_factory=dict)
+    engine_state: dict[str, Any] = field(default_factory=dict[str, Any])
 
 
 class ForkFields(TypedDict):

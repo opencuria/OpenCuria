@@ -14,7 +14,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import F, Max
 from django.utils import timezone
 
-from apps.harness.json_types import JsonObject, parse_object
+from apps.harness.json_types import JsonObject, is_object, parse_object
 from apps.harness.models.engine_runs import (
     HarnessRun,
     HarnessRunStatus,
@@ -180,7 +180,7 @@ def _append_tail(message_id: uuid.UUID, text: str) -> None:
 
 def _entry_object(entry: object) -> JsonObject:
     """Accept only JSON objects as transcript entries."""
-    if isinstance(entry, dict):
+    if is_object(entry):
         return entry
     raise ValueError("transcript entry must be an object")
 

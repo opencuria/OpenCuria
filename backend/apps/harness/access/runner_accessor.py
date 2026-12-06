@@ -338,12 +338,14 @@ class RunnerWorkspaceAccessor(RunnerFileTransfer, RunnerProcessControl):
         )
         raise_for_error(result, runner_events.HARNESS_LIST)
         entries: list[DirEntry] = []
-        raw_entries = result.get("entries", [])
+        raw_entries: object = result.get("entries", [])
         if not isinstance(raw_entries, list):
             raise RunnerAccessorError("harness:list failed: invalid entries")
-        for entry in raw_entries:
-            if not isinstance(entry, dict):
+        listed: list[object] = raw_entries
+        for item in listed:
+            if not isinstance(item, dict):
                 continue
+            entry: dict[str, Any] = item
             is_dir = entry.get("is_dir", entry.get("type") == "directory")
             entries.append(
                 DirEntry(
@@ -441,6 +443,14 @@ class RunnerWorkspaceAccessor(RunnerFileTransfer, RunnerProcessControl):
 _T = TypeVar("_T")
 
 
+def _requests_release(payload: object) -> bool:
+    """Whether a desktop action payload releases the desktop lease."""
+    if not isinstance(payload, dict):
+        return False
+    fields: dict[str, Any] = payload
+    return fields.get("action") == "release"
+
+
 def _require_found(event: str, workspace_id: str, current: _T | None) -> _T:
     if current is None:
         raise RunnerAccessorError(f"{event} failed: workspace {workspace_id} not found")
@@ -483,8 +493,7 @@ class _RunnerLink:
         cleanup_release = (
             self.allow_lease_cleanup
             and event == runner_events.HARNESS_DESKTOP_ACTION
-            and isinstance(payload, dict)
-            and payload.get("action") == "release"
+            and _requests_release(payload)
         )
         current = _require_found(
             event,
