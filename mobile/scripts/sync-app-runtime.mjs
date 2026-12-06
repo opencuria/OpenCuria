@@ -30,7 +30,20 @@ export const PRIVATE = [
   /^expo-image$/,
 ];
 
-/** Installed directory of a dependency, as Node would resolve it. */
+/**
+ * The native runtime that apps published by agents can rely on.
+ * @typedef {{
+ *   sdk_version: string;
+ *   react_native_version: string;
+ *   packages: Record<string, string>;
+ * }} AppRuntime
+ */
+
+/**
+ * Installed directory of a dependency, as Node would resolve it.
+ * @param {string} name
+ * @returns {string}
+ */
 export function packageDir(name) {
   for (const base of require.resolve.paths(name) ?? []) {
     const dir = join(base, name);
@@ -39,19 +52,23 @@ export function packageDir(name) {
   throw new Error(`${name} is not installed; run npm ci first.`);
 }
 
+/** @param {string} dir */
 function hasNativeCode(dir) {
   return ["android", "ios", "apple", "expo-module.config.json"].some((entry) =>
     existsSync(join(dir, entry)),
   );
 }
 
+/** @returns {AppRuntime} */
 export function computeAppRuntime() {
   const manifest = JSON.parse(
     readFileSync(join(mobileRoot, "package.json"), "utf8"),
   );
+  /** @type {(name: string) => string} */
   const version = (name) =>
     JSON.parse(readFileSync(join(packageDir(name), "package.json"), "utf8"))
       .version;
+  /** @type {Record<string, string>} */
   const packages = {};
   for (const name of Object.keys(manifest.dependencies).sort()) {
     if (PRIVATE.some((pattern) => pattern.test(name))) continue;
@@ -67,6 +84,10 @@ export function computeAppRuntime() {
   };
 }
 
+/**
+ * @param {AppRuntime} runtime
+ * @returns {string}
+ */
 export function serializeAppRuntime(runtime) {
   return `${JSON.stringify(runtime, null, 2)}\n`;
 }

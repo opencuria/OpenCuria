@@ -2,10 +2,13 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 
-// Not next to the script: inspector/ is an Android asset directory, so every
-// file in it ships inside the app.
+// The script published apps run; not tested next to it because inspector/ is
+// an Android asset directory, so every file in it ships inside the app.
 const SCRIPT = readFileSync(
-  new URL("./inspector/app-inspector.js", import.meta.url),
+  new URL(
+    "../../modules/opencuria-app-runtime/inspector/app-inspector.js",
+    import.meta.url,
+  ),
   "utf8",
 );
 

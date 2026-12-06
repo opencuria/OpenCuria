@@ -12,7 +12,6 @@
     "plugins/**/*.test.ts",
     "plugins/**/*.fixtures.ts",
     "plugins/**/*.d.ts",
-    "modules/**/*.test.ts",
     "expo-env.d.ts",
     ".expo/types/**/*.ts"
   ],
