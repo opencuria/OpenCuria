@@ -59,39 +59,39 @@ export function parseDesktopViewerMessage(
   }
   if (!message || typeof message !== "object") return null;
   const value = message as Record<string, unknown>;
-  if (value.type === "state") {
-    return value.state === "connecting" ||
-      value.state === "connected" ||
-      value.state === "disconnecting" ||
-      value.state === "disconnected"
-      ? { type: "state", state: value.state }
+  if (value["type"] === "state") {
+    return value["state"] === "connecting" ||
+      value["state"] === "connected" ||
+      value["state"] === "disconnecting" ||
+      value["state"] === "disconnected"
+      ? { type: "state", state: value["state"] }
       : null;
   }
-  if (value.type === "framebuffer") {
-    const width = Number(value.width);
-    const height = Number(value.height);
+  if (value["type"] === "framebuffer") {
+    const width = Number(value["width"]);
+    const height = Number(value["height"]);
     return width > 0 && height > 0
       ? { type: "framebuffer", width, height }
       : null;
   }
-  if (value.type === "cursor") {
-    if (value.image === null) return { type: "cursor", image: null };
+  if (value["type"] === "cursor") {
+    if (value["image"] === null) return { type: "cursor", image: null };
     if (
-      typeof value.image !== "string" ||
-      !value.image.startsWith("data:image/png;base64,") ||
-      value.image.length > 200_000
+      typeof value["image"] !== "string" ||
+      !value["image"].startsWith("data:image/png;base64,") ||
+      value["image"].length > 200_000
     )
       return null;
-    const width = Number(value.width);
-    const height = Number(value.height);
+    const width = Number(value["width"]);
+    const height = Number(value["height"]);
     if (!(width > 0 && height > 0)) return null;
     return {
       type: "cursor",
-      image: value.image,
+      image: value["image"],
       width,
       height,
-      hotX: Math.max(0, Number(value.hotX) || 0),
-      hotY: Math.max(0, Number(value.hotY) || 0),
+      hotX: Math.max(0, Number(value["hotX"]) || 0),
+      hotY: Math.max(0, Number(value["hotY"]) || 0),
     };
   }
   return null;
