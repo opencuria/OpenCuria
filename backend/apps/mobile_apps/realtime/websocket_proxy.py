@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import AsyncIterator
-from typing import Any
 
 import structlog
 from wsproto import ConnectionType, WSConnection
@@ -13,6 +12,7 @@ from wsproto.events import (
     AcceptConnection,
     BytesMessage,
     CloseConnection,
+    Event,
     Ping,
     RejectConnection,
     RejectData,
@@ -25,6 +25,7 @@ from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
 from apps.mobile_apps.realtime.proxy import (
     HEAD_TIMEOUT,
     MAX_CHUNK,
+    ASGIMessage,
     ASGIReceive,
     ASGISend,
     Upstream,
@@ -46,13 +47,14 @@ class _UpstreamSocket:
         # must not interleave with another frame's.
         self._sending = asyncio.Lock()
 
-    async def send(self, event: Any) -> None:
+    async def send(self, event: Event) -> None:
+        """Send one protocol event; a frame's chunks never interleave."""
         async with self._sending:
             data = self.ws.send(event)
             for start in range(0, len(data), MAX_CHUNK):
                 await self.stream.send(data[start : start + MAX_CHUNK])
 
-    async def events(self) -> AsyncIterator[Any]:
+    async def events(self) -> AsyncIterator[Event]:
         """Protocol events until the stream ends."""
         while True:
             chunk = await self.stream.receive()
@@ -72,7 +74,11 @@ def _handshake_headers(
 
 
 async def forward_websocket(
-    scope: dict, receive: ASGIReceive, send: ASGISend, upstream: Upstream, path: str
+    scope: ASGIMessage,
+    receive: ASGIReceive,
+    send: ASGISend,
+    upstream: Upstream,
+    path: str,
 ) -> None:
     """Bridge an app WebSocket to the process's WebSocket endpoint.
 
@@ -114,7 +120,7 @@ async def forward_websocket(
 
 
 async def _handshake(
-    events: AsyncIterator[Any], send: ASGISend, scope: dict, upstream: Upstream
+    events: AsyncIterator[Event], send: ASGISend, scope: ASGIMessage, upstream: Upstream
 ) -> bool:
     """Complete the handshake toward the app with the process's answer."""
     reject: RejectConnection | None = None
@@ -159,52 +165,70 @@ async def _handshake(
     return False
 
 
+async def _relay_from_app(socket: _UpstreamSocket, receive: ASGIReceive) -> None:
+    """Send the app's messages to the process until the app disconnects."""
+    while True:
+        message = await receive()
+        if message["type"] == "websocket.disconnect":
+            with contextlib.suppress(Exception):
+                await socket.send(CloseConnection(code=message.get("code", 1000)))
+            return
+        if message.get("text") is not None:
+            await socket.send(TextMessage(data=message["text"]))
+        elif message.get("bytes") is not None:
+            await socket.send(BytesMessage(data=message["bytes"]))
+
+
+class _ProcessRelay:
+    """Send the process's messages to the app; remember how it closed."""
+
+    def __init__(self, socket: _UpstreamSocket, send: ASGISend) -> None:
+        self.socket = socket
+        self.send = send
+        # Without a close frame the process went away (e.g. it was restarted).
+        self.close_code = 1001
+        self._text: list[str] = []
+        self._data: list[bytes] = []
+
+    async def run(self, events: AsyncIterator[Event]) -> None:
+        """Relay until the process closes or its stream ends."""
+        async for event in events:
+            if isinstance(event, CloseConnection):
+                self.close_code = event.code
+                with contextlib.suppress(Exception):
+                    await self.socket.send(event.response())
+                return
+            await self._relay(event)
+
+    async def _relay(self, event: Event) -> None:
+        if isinstance(event, TextMessage):
+            self._text.append(event.data)
+            if event.message_finished:
+                await self.send({"type": "websocket.send", "text": "".join(self._text)})
+                self._text.clear()
+        elif isinstance(event, BytesMessage):
+            self._data.append(bytes(event.data))
+            if event.message_finished:
+                await self.send(
+                    {"type": "websocket.send", "bytes": b"".join(self._data)}
+                )
+                self._data.clear()
+        elif isinstance(event, Ping):
+            await self.socket.send(event.response())
+
+
 async def _bridge(
     socket: _UpstreamSocket,
-    events: AsyncIterator[Any],
+    events: AsyncIterator[Event],
     receive: ASGIReceive,
     send: ASGISend,
 ) -> None:
     """Relay messages both ways until either side closes."""
-    # Without a close frame the process went away (e.g. it was restarted).
-    close_code = 1001
-
-    async def from_app() -> None:
-        while True:
-            message = await receive()
-            if message["type"] == "websocket.disconnect":
-                with contextlib.suppress(Exception):
-                    await socket.send(CloseConnection(code=message.get("code", 1000)))
-                return
-            if message.get("text") is not None:
-                await socket.send(TextMessage(data=message["text"]))
-            elif message.get("bytes") is not None:
-                await socket.send(BytesMessage(data=message["bytes"]))
-
-    async def from_process() -> None:
-        nonlocal close_code
-        text: list[str] = []
-        data: list[bytes] = []
-        async for event in events:
-            if isinstance(event, TextMessage):
-                text.append(event.data)
-                if event.message_finished:
-                    await send({"type": "websocket.send", "text": "".join(text)})
-                    text.clear()
-            elif isinstance(event, BytesMessage):
-                data.append(bytes(event.data))
-                if event.message_finished:
-                    await send({"type": "websocket.send", "bytes": b"".join(data)})
-                    data.clear()
-            elif isinstance(event, Ping):
-                await socket.send(event.response())
-            elif isinstance(event, CloseConnection):
-                close_code = event.code
-                with contextlib.suppress(Exception):
-                    await socket.send(event.response())
-                return
-
-    tasks = {asyncio.create_task(from_app()), asyncio.create_task(from_process())}
+    process = _ProcessRelay(socket, send)
+    tasks = {
+        asyncio.create_task(_relay_from_app(socket, receive)),
+        asyncio.create_task(process.run(events)),
+    }
     try:
         await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     finally:
@@ -213,6 +237,6 @@ async def _bridge(
         await asyncio.gather(*tasks, return_exceptions=True)
     # 1005 (a close frame without code) and 1006 (no close frame: the process
     # went away, e.g. it was restarted) cannot be sent.
-    code = {1005: 1000, 1006: 1001}.get(close_code, close_code)
+    code = {1005: 1000, 1006: 1001}.get(process.close_code, process.close_code)
     with contextlib.suppress(Exception):
         await send({"type": "websocket.close", "code": code})

@@ -14,7 +14,7 @@ from apps.mcp_app.results import compact, paginate
 from apps.mcp_app.schema import OFFSET, limit, obj, string
 from apps.mobile_apps.runtime import app_runtime
 from apps.mobile_apps.services.export import MAX_NOTES_CHARS, ExportError
-from apps.mobile_apps.services.published_apps import AppService
+from apps.mobile_apps.services.published_apps import AppService, PublishRequest
 from common.exceptions import ServiceError
 
 TOOLS: list[ToolSpec] = []
@@ -80,12 +80,14 @@ def _platforms(sizes: dict[str, int]) -> list[str]:
 async def app_publish(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     try:
         result = await AppService().publish(
-            owner_id=ctx.user.id,
-            organization_id=ctx.organization_id,
-            workspace_id=ctx.workspace_id,
-            project_path=args["project_path"],
-            output_dir=args.get("output_dir") or "dist",
-            notes=args.get("notes") or "",
+            PublishRequest(
+                owner_id=ctx.user.id,
+                organization_id=ctx.organization_id,
+                workspace_id=ctx.workspace_id,
+                project_path=args["project_path"],
+                output_dir=args.get("output_dir") or "dist",
+                notes=args.get("notes") or "",
+            )
         )
     except ExportError as exc:
         raise ToolError(str(exc)) from exc

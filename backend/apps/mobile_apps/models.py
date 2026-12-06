@@ -8,9 +8,37 @@ so unchanged bundles and assets are stored once across versions and apps.
 from __future__ import annotations
 
 import uuid
+from typing import TYPE_CHECKING, Protocol
 
 from django.conf import settings
 from django.db import models
+from pydantic import JsonValue
+
+from common.models import creation_timestamp, update_timestamp, uuid_primary_key
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
+
+    from apps.accounts.models import User
+    from apps.organizations.models import Organization
+
+
+class PublishingWorkspace(Protocol):
+    """The columns of the ``runners.Workspace`` an app was published from.
+
+    Runner models stay inside the runners app, so apps type the relation by
+    what they read.
+    """
+
+    @property
+    def id(self) -> uuid.UUID:
+        """Return the workspace id."""
+        ...
+
+    @property
+    def name(self) -> str:
+        """Return the owner-private workspace name."""
+        ...
 
 
 def blob_upload_to(instance: AppBlob, _filename: str) -> str:
@@ -21,34 +49,48 @@ def blob_upload_to(instance: AppBlob, _filename: str) -> str:
 class AppBlob(models.Model):
     """One immutable file (JS bundle, asset or icon) keyed by its SHA-256."""
 
-    sha256 = models.CharField(primary_key=True, max_length=64)
-    md5 = models.CharField(max_length=32)
-    size = models.PositiveBigIntegerField()
+    sha256: models.CharField[str, str] = models.CharField(
+        primary_key=True, max_length=64
+    )
+    md5: models.CharField[str, str] = models.CharField(max_length=32)
+    size: models.PositiveBigIntegerField[int, int] = models.PositiveBigIntegerField()
     file = models.FileField(upload_to=blob_upload_to, max_length=255)
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = creation_timestamp()
 
     class Meta:
         db_table = "mobile_apps_blob"
+
+    def __str__(self) -> str:
+        return self.sha256
 
 
 class App(models.Model):
     """An Expo app published to one user, identified by its Expo slug."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(
+    id = uuid_primary_key()
+    organization: models.ForeignKey[Organization] = models.ForeignKey(
         "organizations.Organization", on_delete=models.CASCADE
     )
-    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    organization_id: uuid.UUID
+    owner: models.ForeignKey[User] = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE
+    )
+    owner_id: int
     # The workspace that last published the app; kept when it is deleted.
-    workspace = models.ForeignKey(
+    workspace: models.ForeignKey[PublishingWorkspace | None] = models.ForeignKey(
         "runners.Workspace", null=True, blank=True, on_delete=models.SET_NULL
     )
-    slug = models.CharField(max_length=255)
-    name = models.CharField(max_length=255)
+    workspace_id: uuid.UUID | None
+    slug: models.CharField[str, str] = models.CharField(max_length=255)
+    name: models.CharField[str, str] = models.CharField(max_length=255)
     # Expo project directory in the workspace, so later chats find the source.
-    project_path = models.CharField(max_length=1024, blank=True, default="")
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    project_path: models.CharField[str, str] = models.CharField(
+        max_length=1024, blank=True, default=""
+    )
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
+    if TYPE_CHECKING:
+        versions: RelatedManager[AppVersion]
 
     class Meta:
         db_table = "mobile_apps_app"
@@ -60,29 +102,40 @@ class App(models.Model):
             )
         ]
 
+    def __str__(self) -> str:
+        return self.slug
+
 
 class AppVersion(models.Model):
     """One immutable published build of an app."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    app = models.ForeignKey(App, on_delete=models.CASCADE, related_name="versions")
+    id = uuid_primary_key()
+    app: models.ForeignKey[App] = models.ForeignKey(
+        App, on_delete=models.CASCADE, related_name="versions"
+    )
+    app_id: uuid.UUID
     # Sequential per app, starting at 1; the newest version is the one offered.
-    number = models.PositiveIntegerField()
+    number: models.PositiveIntegerField[int, int] = models.PositiveIntegerField()
     # The Expo config ``version`` (e.g. "1.2.0"), shown to the user.
-    version_name = models.CharField(max_length=64)
-    sdk_version = models.CharField(max_length=32)
-    notes = models.TextField(blank=True, default="")
+    version_name: models.CharField[str, str] = models.CharField(max_length=64)
+    sdk_version: models.CharField[str, str] = models.CharField(max_length=32)
+    notes: models.TextField[str, str] = models.TextField(blank=True, default="")
     # Public Expo config (``expo config --type public``) the app reads as
     # ``Constants.expoConfig``.
-    expo_config = models.JSONField(default=dict)
-    icon = models.ForeignKey(
+    expo_config: models.JSONField[dict[str, JsonValue], dict[str, JsonValue]] = (
+        models.JSONField(default=dict)
+    )
+    icon: models.ForeignKey[AppBlob | None] = models.ForeignKey(
         AppBlob,
         null=True,
         blank=True,
         on_delete=models.PROTECT,
         related_name="+",
     )
-    created_at = models.DateTimeField(auto_now_add=True)
+    icon_id: str | None
+    created_at = creation_timestamp()
+    if TYPE_CHECKING:
+        files: RelatedManager[AppFile]
 
     class Meta:
         db_table = "mobile_apps_version"
@@ -92,6 +145,9 @@ class AppVersion(models.Model):
                 fields=["app", "number"], name="mobile_apps_unique_version_number"
             )
         ]
+
+    def __str__(self) -> str:
+        return f"{self.version_name} (#{self.number})"
 
 
 class AppFile(models.Model):
@@ -105,15 +161,27 @@ class AppFile(models.Model):
         BUNDLE = "bundle", "Bundle"
         ASSET = "asset", "Asset"
 
-    version = models.ForeignKey(
+    version: models.ForeignKey[AppVersion] = models.ForeignKey(
         AppVersion, on_delete=models.CASCADE, related_name="files"
     )
-    platform = models.CharField(max_length=16, choices=Platform.choices)
-    kind = models.CharField(max_length=16, choices=Kind.choices)
+    version_id: uuid.UUID
+    platform: models.CharField[str, str] = models.CharField(
+        max_length=16, choices=Platform.choices
+    )
+    kind: models.CharField[str, str] = models.CharField(
+        max_length=16, choices=Kind.choices
+    )
     # Metro asset hash the bundle references (empty for the bundle itself).
-    key = models.CharField(max_length=64, blank=True, default="")
-    extension = models.CharField(max_length=16, blank=True, default="")
-    blob = models.ForeignKey(AppBlob, on_delete=models.PROTECT, related_name="+")
+    key: models.CharField[str, str] = models.CharField(
+        max_length=64, blank=True, default=""
+    )
+    extension: models.CharField[str, str] = models.CharField(
+        max_length=16, blank=True, default=""
+    )
+    blob: models.ForeignKey[AppBlob] = models.ForeignKey(
+        AppBlob, on_delete=models.PROTECT, related_name="+"
+    )
+    blob_id: str
 
     class Meta:
         db_table = "mobile_apps_file"
@@ -126,3 +194,6 @@ class AppFile(models.Model):
         indexes = [
             models.Index(fields=["version", "platform"], name="mobile_apps_file_vp_idx")
         ]
+
+    def __str__(self) -> str:
+        return f"{self.platform} {self.kind} {self.key}".rstrip()

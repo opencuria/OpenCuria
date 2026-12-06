@@ -17,7 +17,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable
+import ssl
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -36,8 +37,10 @@ from apps.mobile_apps.gateway_protocol import (
 
 log = structlog.get_logger(__name__)
 
-ASGIReceive = Callable[[], Awaitable[dict]]
-ASGISend = Callable[[dict], Awaitable[None]]
+#: An ASGI scope or event, as servers deliver them.
+ASGIMessage = dict[str, Any]
+ASGIReceive = Callable[[], Awaitable[ASGIMessage]]
+ASGISend = Callable[[ASGIMessage], Awaitable[None]]
 StreamOpener = Callable[[], Awaitable[WorkspaceByteStream]]
 
 #: Connection-level headers never forwarded in either direction.
@@ -64,7 +67,14 @@ _REQUEST_DROPPED = HOP_BY_HOP | {
     b"x-forwarded-proto",
     SESSION_HEADER.encode(),
 }
-_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
+_LOOPBACK_HOSTS = frozenset(
+    {
+        "localhost",
+        "127.0.0.1",
+        "::1",
+        "0.0.0.0",  # noqa: S104 -- a redirect host to map, never a bind address
+    }
+)
 MAX_CHUNK = WorkspaceByteStream.MAX_CHUNK_SIZE
 #: Read timeout while waiting for the response head or a WebSocket handshake.
 HEAD_TIMEOUT = 300.0
@@ -130,15 +140,21 @@ def rewrite_location(value: str, upstream: Upstream) -> str:
         return value
     rest = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
     rest += f"#{parts.fragment}" if parts.fragment else ""
-    default = 443 if parts.scheme in ("https", "wss") else 80
+    target_port = port or (443 if parts.scheme in ("https", "wss") else 80)
+    gateway = _gateway_path(host, target_port, upstream)
+    return value if gateway is None else gateway + rest
+
+
+def _gateway_path(host: str, port: int, upstream: Upstream) -> str | None:
+    """Return the gateway path of a backend address; None for other hosts."""
     if host in _LOOPBACK_HOSTS:
-        if (port or default) == upstream.port:
-            return upstream.base_path + rest
-        return f"{upstream.app_path}/{upstream.address.label}/{port or default}{rest}"
+        if port == upstream.port:
+            return upstream.base_path
+        return f"{upstream.app_path}/{upstream.address.label}/{port}"
     suffix = f".{BACKEND_DOMAIN}"
     if host.endswith(suffix) and is_label(host[: -len(suffix)]):
-        return f"{upstream.app_path}/{host[: -len(suffix)]}/{port or default}{rest}"
-    return value
+        return f"{upstream.app_path}/{host[: -len(suffix)]}/{port}"
+    return None
 
 
 def rewrite_set_cookie(value: str, upstream: Upstream) -> str:
@@ -158,6 +174,13 @@ def rewrite_set_cookie(value: str, upstream: Upstream) -> str:
     return "; ".join([name_value.strip(), *kept, f"Path={upstream.base_path}{path}"])
 
 
+#: Response headers whose value points into the workspace.
+_RESPONSE_REWRITES: dict[bytes, Callable[[str, Upstream], str]] = {
+    b"location": rewrite_location,
+    b"set-cookie": rewrite_set_cookie,
+}
+
+
 def downstream_headers(
     headers: list[tuple[bytes, bytes]], upstream: Upstream
 ) -> list[tuple[bytes, bytes]]:
@@ -171,15 +194,13 @@ def downstream_headers(
         lower = name.lower()
         if lower in HOP_BY_HOP:
             continue
-        if lower == b"location":
-            value = rewrite_location(value.decode("latin-1"), upstream).encode(
-                "latin-1"
-            )
-        elif lower == b"set-cookie":
-            value = rewrite_set_cookie(value.decode("latin-1"), upstream).encode(
-                "latin-1"
-            )
-        out.append((lower, value))
+        rewrite = _RESPONSE_REWRITES.get(lower)
+        mapped = (
+            rewrite(value.decode("latin-1"), upstream).encode("latin-1")
+            if rewrite is not None
+            else value
+        )
+        out.append((lower, mapped))
     if all(name != b"x-accel-buffering" for name, _ in out):
         out.append((b"x-accel-buffering", b"no"))
     return out
@@ -190,27 +211,30 @@ def error_body(message: str, code: str) -> bytes:
     return json.dumps({"detail": message, "code": code}).encode()
 
 
-async def send_error(
-    scope: dict,
-    send: ASGISend,
-    status: int,
-    message: str,
-    code: str,
-    *,
-    retry_after: int | None = None,
-) -> None:
+@dataclass(frozen=True)
+class GatewayError:
+    """A refusal: HTTP status, ``{detail, code}`` body and a retry hint."""
+
+    status: int
+    message: str
+    code: str
+    retry_after: int | None = None
+
+
+async def send_error(scope: ASGIMessage, send: ASGISend, error: GatewayError) -> None:
     """Refuse an HTTP request or WebSocket handshake with a gateway error.
 
     WebSockets get the same HTTP answer when the server supports denial
     responses, otherwise a close code (1013 "try again later" for 503).
     """
+    status, message, code = error.status, error.message, error.code
     headers = [
         (b"content-type", b"application/json"),
         (b"cache-control", b"no-store"),
         (b"x-opencuria-error", code.encode()),
     ]
-    if retry_after is not None:
-        headers.append((b"retry-after", str(retry_after).encode()))
+    if error.retry_after is not None:
+        headers.append((b"retry-after", str(error.retry_after).encode()))
     if scope["type"] == "http":
         prefix = "http.response"
     elif "websocket.http.response" in scope.get("extensions", {}):
@@ -233,6 +257,7 @@ class _StreamConnection(httpcore.AsyncNetworkStream):
         self._pending = b""
         self._eof = False
 
+    @override
     async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
         if not self._pending and not self._eof:
             try:
@@ -247,6 +272,7 @@ class _StreamConnection(httpcore.AsyncNetworkStream):
         data, self._pending = self._pending[:max_bytes], self._pending[max_bytes:]
         return data
 
+    @override
     async def write(self, buffer: bytes, timeout: float | None = None) -> None:
         for start in range(0, len(buffer), MAX_CHUNK):
             try:
@@ -259,14 +285,22 @@ class _StreamConnection(httpcore.AsyncNetworkStream):
             except StreamClosedError as exc:
                 raise httpcore.WriteError(str(exc)) from exc
 
+    @override
     async def aclose(self) -> None:
         with contextlib.suppress(Exception):
             await self._stream.aclose()
 
-    async def start_tls(self, *args: Any, **kwargs: Any) -> httpcore.AsyncNetworkStream:
+    @override
+    async def start_tls(
+        self,
+        ssl_context: ssl.SSLContext,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> httpcore.AsyncNetworkStream:
         raise NotImplementedError("Workspace streams carry plain HTTP only.")
 
-    def get_extra_info(self, info: str) -> Any:
+    @override
+    def get_extra_info(self, info: str) -> object:
         return None
 
 
@@ -283,7 +317,7 @@ class _WorkspaceBackend(httpcore.AsyncNetworkBackend):
         port: int,
         timeout: float | None = None,
         local_address: str | None = None,
-        socket_options: Any = None,
+        socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
     ) -> httpcore.AsyncNetworkStream:
         try:
             stream = await asyncio.wait_for(self._open_stream(), timeout)
@@ -296,7 +330,12 @@ class _WorkspaceBackend(httpcore.AsyncNetworkBackend):
         return _StreamConnection(stream)
 
     @override
-    async def connect_unix_socket(self, *args: Any, **kwargs: Any) -> Any:
+    async def connect_unix_socket(
+        self,
+        path: str,
+        timeout: float | None = None,
+        socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
+    ) -> httpcore.AsyncNetworkStream:
         raise NotImplementedError("Workspace streams are TCP only.")
 
     @override
@@ -314,7 +353,11 @@ async def _await_disconnect(receive: ASGIReceive) -> None:
 
 
 async def forward_http(
-    scope: dict, receive: ASGIReceive, send: ASGISend, upstream: Upstream, path: str
+    scope: ASGIMessage,
+    receive: ASGIReceive,
+    send: ASGISend,
+    upstream: Upstream,
+    path: str,
 ) -> None:
     """Forward one HTTP request and stream the response back.
 
@@ -382,7 +425,7 @@ async def forward_http(
 
 
 async def _response_head(
-    requesting: asyncio.Task, watching: asyncio.Task
+    requesting: asyncio.Task[httpcore.Response], watching: asyncio.Task[None]
 ) -> httpcore.Response | None:
     """Wait for the response head, a client disconnect or the head timeout."""
     done, _ = await asyncio.wait(
@@ -410,7 +453,7 @@ async def _stream_response(
     response: httpcore.Response,
     send: ASGISend,
     upstream: Upstream,
-    watching: asyncio.Task,
+    watching: asyncio.Task[None],
 ) -> None:
     """Send the response to the app until it is complete or the app leaves."""
     await send(

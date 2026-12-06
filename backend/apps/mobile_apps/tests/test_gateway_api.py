@@ -19,7 +19,7 @@ from apps.mobile_apps.services.backends import (
     BackendTarget,
 )
 from apps.mobile_apps.services.export import backend_labels
-from apps.mobile_apps.services.published_apps import AppService
+from apps.mobile_apps.services.published_apps import AppService, PublishRequest
 
 from .conftest import FakeReader, SocketStream, build_files
 from .test_backends import FakeRunners, make_app, process
@@ -202,10 +202,12 @@ def test_publish_warns_about_backends_the_workspace_lacks(app_world):
     result = async_to_sync(
         AppService(reader=FakeReader(files, package), runners=lambda: runners).publish
     )(
-        owner_id=app_world.owner.id,
-        organization_id=app_world.org.id,
-        workspace_id=app_world.workspace.id,
-        project_path="/workspace/todo",
+        PublishRequest(
+            owner_id=app_world.owner.id,
+            organization_id=app_world.org.id,
+            workspace_id=app_world.workspace.id,
+            project_path="/workspace/todo",
+        )
     )
     warnings = " ".join(result.warnings)
     assert "api.opencuria.local" not in warnings

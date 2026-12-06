@@ -10,12 +10,13 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from typing import IO, TypeVar
 
-from django.core.files import File
 from django.http import HttpRequest, StreamingHttpResponse
 from ninja import Router, Status
 
-from apps.accounts.api_auth import check_api_key_permission
+from apps.accounts.api_auth import authenticated_user, check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.mobile_apps.services.backends import get_app_backend_service
 from apps.mobile_apps.services.published_apps import AppListing, AppManifest, AppService
@@ -45,7 +46,7 @@ IMMUTABLE_CACHE = "private, max-age=31536000, immutable"
 FILE_CHUNK_BYTES = 256 * 1024
 
 
-async def _file_chunks(handle: File) -> AsyncIterator[bytes]:
+async def _file_chunks(handle: IO[bytes]) -> AsyncIterator[bytes]:
     """Stream an open file without blocking the event loop.
 
     Under ASGI Django buffers a synchronous iterator (such as a
@@ -62,11 +63,31 @@ def _service() -> AppService:
     return AppService()
 
 
-def _scope(request: HttpRequest) -> uuid.UUID:
-    """The request's organization after checking membership."""
-    org_id = get_organization_id(request)
-    OrganizationService().require_membership(request.user, org_id)
-    return org_id
+_Body = TypeVar("_Body")
+#: A refused request: missing API key permission or no membership.
+Refusal = Status[dict[str, str]] | Status[ErrorOut]
+Answer = Status[_Body] | Refusal
+
+
+@dataclass(frozen=True)
+class _Owner:
+    """The organization and member a request acts for."""
+
+    organization_id: uuid.UUID
+    user_id: int
+
+
+def _owner(request: HttpRequest, permission: APIKeyPermission) -> _Owner | Refusal:
+    """Return who the request acts for, or the answer that refuses it."""
+    if not check_api_key_permission(request, permission):
+        return api_key_permission_denied(permission.value)
+    user = authenticated_user(request)
+    try:
+        org_id = get_organization_id(request)
+        OrganizationService().require_membership(user, org_id)
+    except NotFoundError as exc:
+        return error_status(404, exc)
+    return _Owner(org_id, user.id)
 
 
 def _version_out(listing: AppListing, version: AppVersion) -> AppVersionOut:
@@ -82,7 +103,7 @@ def _version_out(listing: AppListing, version: AppVersion) -> AppVersionOut:
     )
 
 
-def _app_fields(listing: AppListing) -> dict:
+def _app_fields(listing: AppListing) -> dict[str, object]:
     app, latest = listing.app, listing.latest
     return {
         "id": app.id,
@@ -120,49 +141,49 @@ def _manifest_out(manifest: AppManifest) -> AppManifestOut:
 
 
 @app_router.get("/", response={200: list[AppOut], 403: ErrorOut, 404: ErrorOut})
-def list_apps(request: HttpRequest):
+def list_apps(request: HttpRequest) -> Answer[list[AppOut]]:
     """Apps agents published to the signed-in user, newest activity first."""
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_READ):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_READ.value)
-    try:
-        org_id = _scope(request)
-    except NotFoundError as exc:
-        return error_status(404, exc)
-    listings = _service().list_apps(organization_id=org_id, owner_id=request.user.id)
-    return Status(200, [AppOut(**_app_fields(listing)) for listing in listings])
+    owner = _owner(request, APIKeyPermission.HARNESS_READ)
+    if isinstance(owner, Status):
+        return owner
+    listings = _service().list_apps(
+        organization_id=owner.organization_id, owner_id=owner.user_id
+    )
+    return Status(
+        200, [AppOut.model_validate(_app_fields(listing)) for listing in listings]
+    )
 
 
 @app_router.get(
     "/{app_id}/", response={200: AppDetailOut, 403: ErrorOut, 404: ErrorOut}
 )
-def get_app(request: HttpRequest, app_id: uuid.UUID):
+def get_app(request: HttpRequest, app_id: uuid.UUID) -> Answer[AppDetailOut]:
     """One app with its retained versions."""
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_READ):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_READ.value)
+    owner = _owner(request, APIKeyPermission.HARNESS_READ)
+    if isinstance(owner, Status):
+        return owner
     try:
-        org_id = _scope(request)
         listing = _service().app_detail(
-            app_id, organization_id=org_id, owner_id=request.user.id
+            app_id, organization_id=owner.organization_id, owner_id=owner.user_id
         )
     except NotFoundError as exc:
         return error_status(404, exc)
+    versions = [_version_out(listing, version) for version in listing.versions]
     return Status(
-        200,
-        AppDetailOut(
-            **_app_fields(listing),
-            versions=[_version_out(listing, version) for version in listing.versions],
-        ),
+        200, AppDetailOut.model_validate({**_app_fields(listing), "versions": versions})
     )
 
 
 @app_router.delete("/{app_id}/", response={204: None, 403: ErrorOut, 404: ErrorOut})
-def delete_app(request: HttpRequest, app_id: uuid.UUID):
+def delete_app(request: HttpRequest, app_id: uuid.UUID) -> Answer[None]:
     """Delete an app from the server; installed copies stay on devices."""
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
+    owner = _owner(request, APIKeyPermission.HARNESS_RUN)
+    if isinstance(owner, Status):
+        return owner
     try:
-        org_id = _scope(request)
-        _service().delete_app(app_id, organization_id=org_id, owner_id=request.user.id)
+        _service().delete_app(
+            app_id, organization_id=owner.organization_id, owner_id=owner.user_id
+        )
     except NotFoundError as exc:
         return error_status(404, exc)
     return Status(204, None)
@@ -172,20 +193,21 @@ def delete_app(request: HttpRequest, app_id: uuid.UUID):
     "/{app_id}/gateway-session/",
     response={200: AppGatewaySessionOut, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
 )
-def create_gateway_session(request: HttpRequest, app_id: uuid.UUID):
+def create_gateway_session(
+    request: HttpRequest, app_id: uuid.UUID
+) -> Answer[AppGatewaySessionOut]:
     """Token that lets the running app reach processes of its workspace.
 
     The app calls ``http://<process>.opencuria.local``; the OpenCuria app
     forwards those requests through the gateway with this token. Opening a
     backend can start its process and resume a stopped workspace.
     """
-    permission = APIKeyPermission.WORKSPACES_PROCESSES_RUN
-    if not check_api_key_permission(request, permission):
-        return api_key_permission_denied(permission.value)
+    owner = _owner(request, APIKeyPermission.WORKSPACES_PROCESSES_RUN)
+    if isinstance(owner, Status):
+        return owner
     try:
-        org_id = _scope(request)
         session = get_app_backend_service().issue_session(
-            app_id, organization_id=org_id, owner_id=request.user.id
+            app_id, organization_id=owner.organization_id, owner_id=owner.user_id
         )
     except NotFoundError as exc:
         return error_status(404, exc)
@@ -208,18 +230,18 @@ def create_gateway_session(request: HttpRequest, app_id: uuid.UUID):
 )
 def get_manifest(
     request: HttpRequest, app_id: uuid.UUID, version_id: uuid.UUID, platform: str
-):
+) -> Answer[AppManifestOut]:
     """Install manifest of a version for ``platform`` (``android`` or ``ios``)."""
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_READ):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_READ.value)
+    owner = _owner(request, APIKeyPermission.HARNESS_READ)
+    if isinstance(owner, Status):
+        return owner
     try:
-        org_id = _scope(request)
         manifest = _service().manifest(
             app_id,
             version_id,
             platform,
-            organization_id=org_id,
-            owner_id=request.user.id,
+            organization_id=owner.organization_id,
+            owner_id=owner.user_id,
         )
     except NotFoundError as exc:
         return error_status(404, exc)
@@ -234,18 +256,18 @@ def get_manifest(
 )
 def download_file(
     request: HttpRequest, app_id: uuid.UUID, version_id: uuid.UUID, sha256: str
-):
+) -> StreamingHttpResponse | Refusal:
     """Download a bundle, asset or icon of a version by its SHA-256."""
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_READ):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_READ.value)
+    owner = _owner(request, APIKeyPermission.HARNESS_READ)
+    if isinstance(owner, Status):
+        return owner
     try:
-        org_id = _scope(request)
         blob = _service().open_file(
             app_id,
             version_id,
             sha256.lower(),
-            organization_id=org_id,
-            owner_id=request.user.id,
+            organization_id=owner.organization_id,
+            owner_id=owner.user_id,
         )
         handle = blob.file.open("rb")
     except NotFoundError as exc:

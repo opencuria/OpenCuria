@@ -11,12 +11,13 @@ from dataclasses import dataclass
 from asgiref.sync import sync_to_async
 
 from apps.mobile_apps.models import App, AppBlob, AppFile, AppVersion
-from apps.mobile_apps.repositories import AppRepository
+from apps.mobile_apps.repositories import AppRepository, NewVersion, VersionFile
 from apps.mobile_apps.runtime import app_runtime
 from apps.mobile_apps.services.export import (
     MAX_NOTES_CHARS,
-    PLATFORMS,
     AppExport,
+    Platform,
+    is_platform,
     package_dependencies,
     parse_export,
 )
@@ -74,12 +75,24 @@ class ManifestAsset(ManifestFile):
 
 
 @dataclass(frozen=True)
+class PublishRequest:
+    """An exported Expo build in a workspace to publish to its owner."""
+
+    owner_id: int
+    organization_id: uuid.UUID
+    workspace_id: uuid.UUID
+    project_path: str
+    output_dir: str = "dist"
+    notes: str = ""
+
+
+@dataclass(frozen=True)
 class AppManifest:
     """Everything a device needs to install one version on one platform."""
 
     app: App
     version: AppVersion
-    platform: str
+    platform: Platform
     bundle: ManifestFile
     assets: list[ManifestAsset]
 
@@ -103,16 +116,7 @@ class AppService:
 
     # -- Publishing -------------------------------------------------------
 
-    async def publish(
-        self,
-        *,
-        owner_id: int,
-        organization_id: uuid.UUID,
-        workspace_id: uuid.UUID,
-        project_path: str,
-        output_dir: str = "dist",
-        notes: str = "",
-    ) -> PublishResult:
+    async def publish(self, request: PublishRequest) -> PublishResult:
         """Read an exported Expo build from the workspace and add a version.
 
         The app is matched by its Expo slug for this owner; a new slug creates
@@ -123,7 +127,7 @@ class AppService:
             ServiceError: When the workspace or its runner is unavailable.
         """
         files, package_json = await self.reader.read(
-            workspace_id, project_path, output_dir
+            request.workspace_id, request.project_path, request.output_dir
         )
         export = await asyncio.to_thread(
             parse_export,
@@ -131,15 +135,10 @@ class AppService:
             app_runtime(),
             package_dependencies(package_json),
         )
-        version = await sync_to_async(self._store)(
-            export,
-            owner_id=owner_id,
-            organization_id=organization_id,
-            workspace_id=workspace_id,
-            project_path=project_path,
-            notes=notes.strip()[:MAX_NOTES_CHARS],
+        version = await sync_to_async(self._store)(export, request)
+        backend_warnings = await self._backend_warnings(
+            request.workspace_id, export.backends
         )
-        backend_warnings = await self._backend_warnings(workspace_id, export.backends)
         return PublishResult(
             version=version, warnings=(*export.warnings, *backend_warnings)
         )
@@ -178,17 +177,8 @@ class AppService:
             content,
         )
 
-    def _store(
-        self,
-        export: AppExport,
-        *,
-        owner_id: int,
-        organization_id: uuid.UUID,
-        workspace_id: uuid.UUID,
-        project_path: str,
-        notes: str,
-    ) -> AppVersion:
-        rows: list[tuple[str, str, str, str, AppBlob]] = []
+    def _store(self, export: AppExport, request: PublishRequest) -> AppVersion:
+        rows: list[VersionFile] = []
         for platform, build in export.platforms.items():
             rows.append(
                 (platform, AppFile.Kind.BUNDLE, "", "", self._blob(build.bundle))
@@ -204,18 +194,20 @@ class AppService:
                 for asset in build.assets
             )
         version = self.apps.create_version(
-            organization_id=organization_id,
-            owner_id=owner_id,
-            workspace_id=workspace_id,
-            slug=export.slug,
-            name=export.name,
-            project_path=project_path,
-            version_name=export.version_name,
-            sdk_version=export.sdk_version,
-            notes=notes,
-            expo_config=export.config,
-            icon=self._blob(export.icon) if export.icon else None,
-            files=rows,
+            NewVersion(
+                organization_id=request.organization_id,
+                owner_id=request.owner_id,
+                workspace_id=request.workspace_id,
+                slug=export.slug,
+                name=export.name,
+                project_path=request.project_path,
+                version_name=export.version_name,
+                sdk_version=export.sdk_version,
+                notes=request.notes.strip()[:MAX_NOTES_CHARS],
+                expo_config=export.config,
+                icon=self._blob(export.icon) if export.icon else None,
+                files=rows,
+            )
         )
         if self.apps.delete_versions_beyond(version.app_id, VERSION_RETENTION):
             self.apps.delete_unreferenced_blobs()
@@ -238,7 +230,7 @@ class AppService:
     def list_apps(
         self, *, organization_id: uuid.UUID, owner_id: int
     ) -> list[AppListing]:
-        """The user's apps with their newest version, recently published first."""
+        """Return the user's apps with their newest version, newest first."""
         apps = self.apps.list_owned(organization_id, owner_id)
         return self._listings(apps, latest_only=True)
 
@@ -289,19 +281,19 @@ class AppService:
         organization_id: uuid.UUID,
         owner_id: int,
     ) -> AppManifest:
-        """The files a device downloads to install a version.
+        """Return the files a device downloads to install a version.
 
         Raises:
             NotFoundError: For foreign apps or a platform the build lacks.
             ValueError: For an unknown platform.
         """
-        if platform not in PLATFORMS:
+        if not is_platform(platform):
             raise ValueError(f"Unknown platform '{platform}'.")
         app, version = self._version(
             app_id, version_id, organization_id=organization_id, owner_id=owner_id
         )
         files = self.apps.version_files(version.id, platform)
-        bundle = next((f for f in files if f.kind == AppFile.Kind.BUNDLE), None)
+        bundle = next((f for f in files if f.kind == AppFile.Kind.BUNDLE.value), None)
         if bundle is None:
             raise NotFoundError(f"{platform} build of version {version.number}")
         assets = [
@@ -313,7 +305,7 @@ class AppService:
                 extension=f.extension,
             )
             for f in files
-            if f.kind == AppFile.Kind.ASSET
+            if f.kind == AppFile.Kind.ASSET.value
         ]
         return AppManifest(
             app=app,
@@ -332,7 +324,7 @@ class AppService:
         organization_id: uuid.UUID,
         owner_id: int,
     ) -> AppBlob:
-        """A file of one of the user's versions (bundle, asset or icon)."""
+        """Return a file of one of the user's versions (bundle, asset or icon)."""
         _app, version = self._version(
             app_id, version_id, organization_id=organization_id, owner_id=owner_id
         )

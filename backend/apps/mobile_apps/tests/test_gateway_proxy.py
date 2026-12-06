@@ -24,6 +24,7 @@ from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
 from apps.mobile_apps.gateway_protocol import BackendAddress
 from apps.mobile_apps.realtime.proxy import (
     MAX_CHUNK,
+    GatewayError,
     Upstream,
     UpstreamError,
     forward_http,
@@ -346,11 +347,13 @@ async def test_errors_are_json_with_retry_hints_and_websocket_denials():
     async def send(message: dict) -> None:
         sent.append(message)
 
-    await send_error({"type": "http"}, send, 503, "Starting", "busy", retry_after=5)
+    await send_error({"type": "http"}, send, GatewayError(503, "Starting", "busy", 5))
     assert sent[0]["status"] == 503
     assert (b"retry-after", b"5") in sent[0]["headers"]
     assert json.loads(sent[1]["body"]) == {"detail": "Starting", "code": "busy"}
 
     sent.clear()
-    await send_error({"type": "websocket", "extensions": {}}, send, 503, "x", "busy")
+    await send_error(
+        {"type": "websocket", "extensions": {}}, send, GatewayError(503, "x", "busy")
+    )
     assert sent == [{"type": "websocket.close", "code": 1013}]

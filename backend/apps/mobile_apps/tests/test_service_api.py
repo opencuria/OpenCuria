@@ -9,7 +9,11 @@ from asgiref.sync import async_to_sync
 
 from apps.accounts.models import APIKeyPermission
 from apps.mobile_apps.models import App, AppBlob, AppVersion
-from apps.mobile_apps.services.published_apps import VERSION_RETENTION, AppService
+from apps.mobile_apps.services.published_apps import (
+    VERSION_RETENTION,
+    AppService,
+    PublishRequest,
+)
 
 from .conftest import PNG, AppWorld, FakeReader, build_files
 
@@ -18,11 +22,13 @@ def publish(world: AppWorld, owner=None, notes: str = "", **build):
     files, package = build_files(**build)
     reader = FakeReader(files, package)
     result = async_to_sync(AppService(reader=reader).publish)(
-        owner_id=(owner or world.owner).id,
-        organization_id=world.org.id,
-        workspace_id=world.workspace.id,
-        project_path="/workspace/todo",
-        notes=notes,
+        PublishRequest(
+            owner_id=(owner or world.owner).id,
+            organization_id=world.org.id,
+            workspace_id=world.workspace.id,
+            project_path="/workspace/todo",
+            notes=notes,
+        )
     )
     assert reader.calls == [(world.workspace.id, "/workspace/todo", "dist")]
     return result

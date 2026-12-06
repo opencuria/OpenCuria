@@ -11,13 +11,23 @@ import posixpath
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
+
+from typing_extensions import TypeIs
 
 from apps.mobile_apps.gateway_protocol import BACKEND_DOMAIN
 from apps.mobile_apps.runtime import AppRuntime, dependency_warnings
 
-PLATFORMS = ("android", "ios")
+Platform = Literal["android", "ios"]
+PLATFORMS: tuple[Platform, ...] = ("android", "ios")
 LABELS = {"android": "Android", "ios": "iOS"}
+
+
+def is_platform(value: str) -> TypeIs[Platform]:
+    """Whether *value* names a platform apps are built for."""
+    return value in PLATFORMS
+
+
 #: Upper bound for one published version (all platforms, bundles and assets).
 MAX_VERSION_BYTES = 100 * 1024 * 1024
 MAX_ASSETS_PER_PLATFORM = 4000

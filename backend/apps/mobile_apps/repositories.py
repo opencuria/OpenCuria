@@ -4,12 +4,35 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
 from django.db.models import Max, ProtectedError, Q, QuerySet
+from pydantic import JsonValue
 
 from .models import App, AppBlob, AppFile, AppVersion
+
+#: One file of a version: ``(platform, kind, key, extension, blob)``.
+VersionFile = tuple[str, str, str, str, AppBlob]
+
+
+@dataclass(frozen=True)
+class NewVersion:
+    """A published build: its app's identity and the version's content."""
+
+    organization_id: uuid.UUID
+    owner_id: int
+    workspace_id: uuid.UUID | None
+    slug: str
+    name: str
+    project_path: str
+    version_name: str
+    sdk_version: str
+    notes: str
+    expo_config: dict[str, JsonValue]
+    icon: AppBlob | None
+    files: list[VersionFile]
 
 
 class AppRepository:
@@ -120,25 +143,14 @@ class AppRepository:
 
     @staticmethod
     @transaction.atomic
-    def create_version(
-        *,
-        organization_id: uuid.UUID,
-        owner_id: int,
-        workspace_id: uuid.UUID | None,
-        slug: str,
-        name: str,
-        project_path: str,
-        version_name: str,
-        sdk_version: str,
-        notes: str,
-        expo_config: dict,
-        icon: AppBlob | None,
-        files: list[tuple[str, str, str, str, AppBlob]],
-    ) -> AppVersion:
-        """Create the app if needed and append the next version atomically.
-
-        ``files`` holds ``(platform, kind, key, extension, blob)`` rows.
-        """
+    def create_version(new: NewVersion) -> AppVersion:
+        """Create the app if needed and append the next version atomically."""
+        organization_id, owner_id, workspace_id = (
+            new.organization_id,
+            new.owner_id,
+            new.workspace_id,
+        )
+        slug, name, project_path = new.slug, new.name, new.project_path
         app, created = App.objects.select_for_update().get_or_create(
             organization_id=organization_id,
             owner_id=owner_id,
@@ -158,11 +170,11 @@ class AppRepository:
         version = AppVersion.objects.create(
             app=app,
             number=number,
-            version_name=version_name,
-            sdk_version=sdk_version,
-            notes=notes,
-            expo_config=expo_config,
-            icon=icon,
+            version_name=new.version_name,
+            sdk_version=new.sdk_version,
+            notes=new.notes,
+            expo_config=new.expo_config,
+            icon=new.icon,
         )
         AppFile.objects.bulk_create(
             AppFile(
@@ -173,7 +185,7 @@ class AppRepository:
                 extension=extension,
                 blob=blob,
             )
-            for platform, kind, key, extension, blob in files
+            for platform, kind, key, extension, blob in new.files
         )
         return version
 
