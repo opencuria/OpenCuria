@@ -26,84 +26,195 @@ import { clearQuestionInputCaches } from '@/lib/questionInputCache'
 import { notifyProviderCatalogContextChanged } from '@/services/providerCatalog'
 import { useEditorStore } from '@/stores/editor'
 
-function loadStoredJson<T>(key: StoredKey): T | null {
-  const rawValue = readStored(key)
-  if (!rawValue) {
-    return null
-  }
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
 
+function isStoredUser(value: unknown): value is User {
+  return (
+    isRecord(value) &&
+    typeof value['id'] === 'number' &&
+    ['email', 'first_name', 'last_name'].every((field) => typeof value[field] === 'string')
+  )
+}
+
+function isStoredOrganization(value: unknown): value is Organization {
+  return (
+    isRecord(value) &&
+    ['id', 'name', 'slug', 'role', 'created_at'].every((field) => typeof value[field] === 'string')
+  )
+}
+
+function isStoredOrganizationList(value: unknown): value is Organization[] {
+  return Array.isArray(value) && value.every(isStoredOrganization)
+}
+
+/** The stored profile value if it has the expected shape; a corrupt one is removed. */
+function loadStoredProfile<T>(key: StoredKey, valid: (value: unknown) => value is T): T | null {
+  const rawValue = readStored(key)
+  if (!rawValue) return null
   try {
-    return JSON.parse(rawValue) as T
+    const value: unknown = JSON.parse(rawValue)
+    if (valid(value)) return value
   } catch {
-    removeStored(key)
-    return null
+    // Unparsable: removed below like a value of the wrong shape.
+  }
+  removeStored(key)
+  return null
+}
+
+/**
+ * True if the JWT access token is expired or expires within 30 seconds (so it
+ * does not expire mid-request); unreadable tokens count as expired.
+ */
+function isTokenExpired(token: string): boolean {
+  try {
+    const parts = token.split('.')
+    if (parts.length !== 3) return true
+    const encodedPayload = parts[1]
+    if (!encodedPayload) return true
+    const payload: unknown = JSON.parse(atob(encodedPayload.replace(/-/g, '+').replace(/_/g, '/')))
+    if (payload === null) return true
+    const exp = isRecord(payload) ? payload['exp'] : undefined
+    if (!exp) return false
+    return Date.now() / 1000 >= Number(exp) - 30
+  } catch {
+    return true
   }
 }
 
-export const useAuthStore = defineStore('auth', () => {
-  // --- State ---
+/** Data that belongs to one user or organization: editor tabs, drafts, unsent answers. */
+function forgetUserData(): void {
+  useEditorStore().reset()
+  clearWorkspaceDrafts()
+  clearQuestionInputCaches()
+}
+
+/** Tokens, profile and active organization, mirrored to browser storage. */
+function createSessionState() {
   const accessToken = ref<string | null>(storedAccessToken())
   const refreshToken = ref<string | null>(storedRefreshToken())
-  const user = ref<User | null>(loadStoredJson<User>(STORED.user))
+  const user = ref<User | null>(loadStoredProfile(STORED.user, isStoredUser))
   const organizations = ref<Organization[]>(
-    loadStoredJson<Organization[]>(STORED.organizations) ?? [],
+    loadStoredProfile(STORED.organizations, isStoredOrganizationList) ?? [],
   )
   const activeOrganizationId = ref<string | null>(storedOrganizationId())
-  const loading = ref(false)
-  const initialized = ref(false)
-  let initializePromise: Promise<void> | null = null
 
-  // --- Getters ---
-  const isAuthenticated = computed(() => !!accessToken.value)
-
-  const activeOrganization = computed(
-    () => organizations.value.find((o) => o.id === activeOrganizationId.value) ?? null,
-  )
-
-  const isAdmin = computed(() => activeOrganization.value?.role === 'admin')
-
-  const hasOrganizations = computed(() => organizations.value.length > 0)
-
-  // --- Internal helpers ---
-
-  function _saveTokens(tokens: TokenPair): void {
+  function saveTokens(tokens: TokenPair): void {
     accessToken.value = tokens.access_token
     refreshToken.value = tokens.refresh_token
     storeTokens(tokens)
   }
 
-  function _saveProfile(userData: User | null, organizationData: Organization[]): void {
+  /** Take over tokens the API client refreshed in browser storage meanwhile. */
+  function syncStoredTokens(): void {
+    const storedToken = storedAccessToken()
+    if (storedToken && storedToken !== accessToken.value) accessToken.value = storedToken
+    const storedRefresh = storedRefreshToken()
+    if (storedRefresh && storedRefresh !== refreshToken.value) refreshToken.value = storedRefresh
+  }
+
+  function saveProfile(userData: User | null, organizationData: Organization[]): void {
     user.value = userData
     organizations.value = organizationData
-
-    if (userData) {
-      writeStored(STORED.user, JSON.stringify(userData))
-    } else {
-      removeStored(STORED.user)
-    }
-
+    if (userData) writeStored(STORED.user, JSON.stringify(userData))
+    else removeStored(STORED.user)
     writeStored(STORED.organizations, JSON.stringify(organizationData))
   }
 
-  function _clearAuth(): void {
+  function storeActiveOrganization(orgId: string | null): void {
+    activeOrganizationId.value = orgId
+    if (orgId === null) removeStored(STORED.activeOrganization)
+    else writeStored(STORED.activeOrganization, orgId)
+  }
+
+  function clearAuth(): void {
     useEditorStore().reset()
     clearQuestionInputCaches()
     clearWorkspaceDrafts()
     accessToken.value = null
     refreshToken.value = null
-    _saveProfile(null, [])
+    saveProfile(null, [])
     activeOrganizationId.value = null
     clearStoredAuth()
   }
 
-  // --- Actions ---
+  return {
+    accessToken,
+    refreshToken,
+    user,
+    organizations,
+    activeOrganizationId,
+    saveTokens,
+    syncStoredTokens,
+    saveProfile,
+    storeActiveOrganization,
+    clearAuth,
+  }
+}
+
+type SessionState = ReturnType<typeof createSessionState>
+
+/** Load the signed-in user's profile and keep the active organization one of theirs. */
+function createProfileSync(session: SessionState) {
+  const { user, activeOrganizationId } = session
+
+  /** Pick the first organization when none or a foreign one is active; true if it changed. */
+  function ensureActiveOrganization(organizations: Organization[]): boolean {
+    const current = activeOrganizationId.value
+    if (current && organizations.some((o) => o.id === current)) return false
+    const first = organizations[0]
+    session.storeActiveOrganization(first ? first.id : null)
+    return first ? current !== first.id : Boolean(current)
+  }
+
+  async function fetchMe(): Promise<void> {
+    try {
+      const data = await authApi.getMe()
+      const userChanged = Boolean(user.value && user.value.id !== data.id)
+      if (userChanged) forgetUserData()
+      const { id, email, first_name, last_name, organizations } = data
+      session.saveProfile({ id, email, first_name, last_name }, organizations)
+      session.syncStoredTokens()
+      const organizationChanged = ensureActiveOrganization(organizations)
+      if (organizationChanged) useEditorStore().reset()
+      if (userChanged || organizationChanged) notifyProviderCatalogContextChanged()
+    } catch (e) {
+      // Only clear auth state on confirmed auth failures (401 after failed refresh).
+      // api.ts already handles 401 by clearing the stored session and redirecting to /login.
+      // For network errors or server errors (5xx), keep tokens so the user stays
+      // logged in and can retry — don't force logout on transient failures.
+      if (e instanceof ApiRequestError && e.status === 401) {
+        session.clearAuth()
+      }
+    }
+  }
+
+  function setActiveOrganization(orgId: string): void {
+    const changed = Boolean(activeOrganizationId.value && activeOrganizationId.value !== orgId)
+    if (changed) {
+      clearWorkspaceDrafts()
+      useEditorStore().reset()
+    }
+    session.storeActiveOrganization(orgId)
+    if (changed) notifyProviderCatalogContextChanged()
+  }
+
+  return { fetchMe, setActiveOrganization }
+}
+
+/** Password and SSO sign-in, token refresh and the one-time start-up check. */
+function createSignIn(session: SessionState, fetchMe: () => Promise<void>) {
+  const { accessToken, refreshToken } = session
+  const loading = ref(false)
+  const initialized = ref(false)
+  let initializePromise: Promise<void> | null = null
 
   /** Sign in with a password; resolves `null` on success, else why it failed. */
   async function login(email: string, password: string): Promise<string | null> {
     loading.value = true
     try {
-      const tokens = await authApi.login({ email, password })
-      _saveTokens(tokens)
+      session.saveTokens(await authApi.login({ email, password }))
       await fetchMe()
       return null
     } catch (e: unknown) {
@@ -117,119 +228,92 @@ export const useAuthStore = defineStore('auth', () => {
     const notifications = useNotificationStore()
     loading.value = true
     try {
-      _saveTokens(tokens)
+      session.saveTokens(tokens)
       await fetchMe()
       return true
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Login failed'
       notifications.error('Login failed', msg)
-      _clearAuth()
+      session.clearAuth()
       return false
     } finally {
       loading.value = false
     }
   }
 
-  function logout(): void {
-    _clearAuth()
-  }
-
   async function refreshAccessToken(): Promise<boolean> {
     if (!refreshToken.value) return false
     try {
-      const tokens = await authApi.refresh({ refresh_token: refreshToken.value })
-      _saveTokens(tokens)
+      session.saveTokens(await authApi.refresh({ refresh_token: refreshToken.value }))
       return true
     } catch {
-      _clearAuth()
+      session.clearAuth()
       return false
     }
   }
 
-  async function fetchMe(): Promise<void> {
+  /** Refresh an expiring access token first, then load the profile with whatever token is stored. */
+  async function restoreSession(): Promise<void> {
+    if (accessToken.value) {
+      if (isTokenExpired(accessToken.value) && !(await refreshAccessToken())) {
+        // Both tokens are invalid: clear any stale state, the router guard redirects to /login.
+        session.clearAuth()
+        initialized.value = true
+        return
+      }
+      await fetchMe()
+    }
+    initialized.value = true
+  }
+
+  /** Initialize auth state on app start (once, concurrent callers share the run). */
+  async function initialize(): Promise<void> {
+    if (initialized.value) return
+    if (initializePromise) {
+      await initializePromise
+      return
+    }
+    initializePromise = restoreSession()
     try {
-      const data = await authApi.getMe()
-      const userChanged = Boolean(user.value && user.value.id !== data.id)
-      if (userChanged) {
-        useEditorStore().reset()
-        clearWorkspaceDrafts()
-        clearQuestionInputCaches()
-      }
-      const nextUser: User = {
-        id: data.id,
-        email: data.email,
-        first_name: data.first_name,
-        last_name: data.last_name,
-      }
-      _saveProfile(nextUser, data.organizations)
-
-      // Sync token state from browser storage in case api.ts refreshed it
-      const storedToken = storedAccessToken()
-      if (storedToken && storedToken !== accessToken.value) {
-        accessToken.value = storedToken
-      }
-      const storedRefresh = storedRefreshToken()
-      if (storedRefresh && storedRefresh !== refreshToken.value) {
-        refreshToken.value = storedRefresh
-      }
-
-      // Set active org if not set or invalid
-      let organizationChanged = false
-      if (
-        !activeOrganizationId.value ||
-        !data.organizations.find((o) => o.id === activeOrganizationId.value)
-      ) {
-        const firstOrganization = data.organizations[0]
-        if (firstOrganization) {
-          organizationChanged = activeOrganizationId.value !== firstOrganization.id
-          activeOrganizationId.value = firstOrganization.id
-          writeStored(STORED.activeOrganization, firstOrganization.id)
-        } else {
-          organizationChanged = Boolean(activeOrganizationId.value)
-          activeOrganizationId.value = null
-          removeStored(STORED.activeOrganization)
-        }
-      }
-      if (organizationChanged) useEditorStore().reset()
-      if (userChanged || organizationChanged) notifyProviderCatalogContextChanged()
-    } catch (e) {
-      // Only clear auth state on confirmed auth failures (401 after failed refresh).
-      // api.ts already handles 401 by clearing the stored session and redirecting to /login.
-      // For network errors or server errors (5xx), keep tokens so the user stays
-      // logged in and can retry — don't force logout on transient failures.
-      if (e instanceof ApiRequestError && e.status === 401) {
-        _clearAuth()
-      }
+      await initializePromise
+    } finally {
+      initializePromise = null
     }
   }
 
-  function setActiveOrganization(orgId: string): void {
-    const changed = Boolean(activeOrganizationId.value && activeOrganizationId.value !== orgId)
-    if (changed) {
-      clearWorkspaceDrafts()
-      useEditorStore().reset()
-    }
-    activeOrganizationId.value = orgId
-    writeStored(STORED.activeOrganization, orgId)
-    if (changed) notifyProviderCatalogContextChanged()
+  return {
+    loading,
+    initialized,
+    login,
+    loginWithTokens,
+    logout: session.clearAuth,
+    refreshAccessToken,
+    initialize,
   }
+}
+
+export const useAuthStore = defineStore('auth', () => {
+  const session = createSessionState()
+  const { user, organizations, activeOrganizationId } = session
+  const profile = createProfileSync(session)
+
+  const isAuthenticated = computed(() => !!session.accessToken.value)
+  const activeOrganization = computed(
+    () => organizations.value.find((o) => o.id === activeOrganizationId.value) ?? null,
+  )
+  const isAdmin = computed(() => activeOrganization.value?.role === 'admin')
+  const hasOrganizations = computed(() => organizations.value.length > 0)
 
   async function createOrganization(name: string): Promise<boolean> {
     const notifications = useNotificationStore()
     try {
       const org = await orgApi.createOrganization(name)
-      const nextOrganizations = [
+      const { id, name: orgName, slug, role, created_at } = org
+      session.saveProfile(user.value, [
         ...organizations.value,
-        {
-          id: org.id,
-          name: org.name,
-          slug: org.slug,
-          role: org.role,
-          created_at: org.created_at,
-        },
-      ]
-      _saveProfile(user.value, nextOrganizations)
-      setActiveOrganization(org.id)
+        { id, name: orgName, slug, role, created_at },
+      ])
+      profile.setActiveOrganization(org.id)
       notifications.success('Organization created', `"${org.name}" is ready.`)
       return true
     } catch (e: unknown) {
@@ -239,85 +323,18 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  /**
-   * Returns true if the given JWT access token is expired or will expire
-   * within the next 30 seconds (to avoid using a token that expires mid-request).
-   */
-  function _isTokenExpired(token: string): boolean {
-    try {
-      const parts = token.split('.')
-      if (parts.length !== 3) return true
-      const encodedPayload = parts[1]
-      if (!encodedPayload) return true
-      const payload = JSON.parse(atob(encodedPayload.replace(/-/g, '+').replace(/_/g, '/')))
-      const exp = payload.exp
-      if (!exp) return false
-      return Date.now() / 1000 >= exp - 30
-    } catch {
-      return true
-    }
-  }
-
-  /**
-   * Initialize auth state on app start.
-   * If we have a token, try to fetch the user profile.
-   * Proactively refreshes the access token if it is expired or about to expire.
-   */
-  async function initialize(): Promise<void> {
-    if (initialized.value) return
-    if (initializePromise) {
-      await initializePromise
-      return
-    }
-
-    initializePromise = (async () => {
-      if (accessToken.value) {
-        // Proactively refresh if the access token is expired/expiring soon
-        if (_isTokenExpired(accessToken.value)) {
-          const refreshed = await refreshAccessToken()
-          if (!refreshed) {
-            // Both tokens are invalid — clear any stale state,
-            // the router guard will redirect to /login
-            _clearAuth()
-            initialized.value = true
-            return
-          }
-        }
-        // fetchMe uses whatever token is stored (possibly freshly refreshed)
-        await fetchMe()
-      }
-      initialized.value = true
-    })()
-
-    try {
-      await initializePromise
-    } finally {
-      initializePromise = null
-    }
-  }
-
   return {
-    // State
-    accessToken,
-    refreshToken,
+    accessToken: session.accessToken,
+    refreshToken: session.refreshToken,
     user,
     organizations,
     activeOrganizationId,
-    loading,
-    initialized,
-    // Getters
     isAuthenticated,
     activeOrganization,
     isAdmin,
     hasOrganizations,
-    // Actions
-    login,
-    loginWithTokens,
-    logout,
-    refreshAccessToken,
-    fetchMe,
-    setActiveOrganization,
+    ...profile,
+    ...createSignIn(session, profile.fetchMe),
     createOrganization,
-    initialize,
   }
 })

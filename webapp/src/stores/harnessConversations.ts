@@ -9,7 +9,7 @@
  */
 
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, type Ref } from 'vue'
 
 import type {
   HarnessAttentionKind,
@@ -29,72 +29,123 @@ function organizationContext(): string {
   return activeOrganizationId() ?? ''
 }
 
-export const useHarnessConversationStore = defineStore('harnessConversations', () => {
+const byLastMessage = (a: HarnessConversation, b: HarnessConversation) =>
+  new Date(b.last_message_at).getTime() - new Date(a.last_message_at).getTime()
+
+interface FeedState {
+  /** Changes with every list request and organization switch. */
+  generation: number
+  /** Organization the listed conversations belong to. */
+  context: string
+  /** Organization whose request currently drives `loading`. */
+  activeFetchContext: string | null
+  attentionRefreshTimer: ReturnType<typeof setTimeout> | null
+}
+
+/**
+ * Root conversations of the active organization. One list request per
+ * organization is in flight at a time; `generation` changes with every new
+ * request or organization, so older responses are dropped.
+ */
+function createConversationFeed() {
   const conversations = ref<HarnessConversation[]>([])
   const loading = ref(false)
   const error = ref<string | null>(null)
-  let attentionRefreshTimer: ReturnType<typeof setTimeout> | null = null
-  let conversationsGeneration = 0
-  let conversationsContext = organizationContext()
-  let activeFetchContext: string | null = null
+  const feed: FeedState = {
+    generation: 0,
+    context: organizationContext(),
+    activeFetchContext: null,
+    attentionRefreshTimer: null,
+  }
   const fetchFlights = new Map<string, Promise<HarnessConversation[]>>()
-  const markReadFlights = new Map<string, Promise<boolean>>()
-  const markUnreadFlights = new Map<string, Promise<void>>()
 
-  const uniqueWorkspaceIds = computed(() => {
-    const ids = new Set<string>()
-    for (const conv of conversations.value) {
-      ids.add(conv.workspace_id)
-    }
-    return [...ids]
-  })
+  /** Another organization: forget its list and the requests for the previous one. */
+  function followContext(context: string): void {
+    if (context === feed.context) return
+    feed.context = context
+    feed.generation += 1
+    fetchFlights.clear()
+    conversations.value = []
+  }
 
-  const attentionCount = computed(
-    () => conversations.value.filter((row) => row.needs_attention).length,
-  )
+  function flightFor(context: string): Promise<HarnessConversation[]> {
+    const existing = fetchFlights.get(context)
+    if (existing) return existing
+    const generation = ++feed.generation
+    const flight = listHarnessConversations()
+      .then((raw) => {
+        if (generation === feed.generation && context === organizationContext())
+          conversations.value = raw.sort(byLastMessage)
+        return raw
+      })
+      .finally(() => {
+        if (fetchFlights.get(context) === flight) fetchFlights.delete(context)
+      })
+    fetchFlights.set(context, flight)
+    return flight
+  }
 
   async function fetchConversations(): Promise<void> {
     const context = organizationContext()
-    if (context !== conversationsContext) {
-      conversationsContext = context
-      conversationsGeneration += 1
-      fetchFlights.clear()
-      conversations.value = []
-    }
-    let flight = fetchFlights.get(context)
-    if (!flight) {
-      const generation = ++conversationsGeneration
-      flight = listHarnessConversations()
-        .then((raw) => {
-          if (generation === conversationsGeneration && context === organizationContext()) {
-            conversations.value = raw.sort(
-              (a, b) =>
-                new Date(b.last_message_at).getTime() - new Date(a.last_message_at).getTime(),
-            )
-          }
-          return raw
-        })
-        .finally(() => {
-          if (fetchFlights.get(context) === flight) fetchFlights.delete(context)
-        })
-      fetchFlights.set(context, flight)
-    }
-    const generation = conversationsGeneration
-    activeFetchContext = context
+    followContext(context)
+    const flight = flightFor(context)
+    const generation = feed.generation
+    feed.activeFetchContext = context
     loading.value = true
     error.value = null
     try {
       await flight
     } catch (e: unknown) {
-      if (generation === conversationsGeneration && context === organizationContext()) {
+      if (generation === feed.generation && context === organizationContext())
         error.value = e instanceof Error ? e.message : 'Failed to load conversations'
-      }
     } finally {
-      if (generation === conversationsGeneration && activeFetchContext === context) {
+      if (generation === feed.generation && feed.activeFetchContext === context) {
         loading.value = false
-        activeFetchContext = null
+        feed.activeFetchContext = null
       }
     }
+  }
+
+  function scheduleAttentionRefresh(): void {
+    if (feed.attentionRefreshTimer) clearTimeout(feed.attentionRefreshTimer)
+    feed.attentionRefreshTimer = setTimeout(async () => {
+      feed.attentionRefreshTimer = null
+      const context = organizationContext()
+      const generation = feed.generation
+      const pending = fetchFlights.get(context)
+      // A pre-invalidation response cannot satisfy this refresh, even if it fails.
+      if (pending) await pending.catch(() => undefined)
+      if (context === organizationContext() && generation === feed.generation) {
+        void fetchConversations()
+      }
+    }, ATTENTION_REFRESH_MS)
+  }
+
+  return { conversations, loading, error, fetchConversations, scheduleAttentionRefresh }
+}
+
+type ConversationRow = Pick<HarnessConversation, 'unread' | 'manual_unread'>
+
+/** Read and unread marks apply at once and roll back when the server refuses them. */
+function createReadMarks(conversations: Ref<HarnessConversation[]>) {
+  const markReadFlights = new Map<string, Promise<boolean>>()
+  const markUnreadFlights = new Map<string, Promise<void>>()
+
+  /** Set both marks on the listed row and return a rollback to the previous marks. */
+  function mark(sessionId: string, unread: boolean) {
+    const conv = conversations.value.find((row) => row.session_id === sessionId)
+    const previous: ConversationRow = {
+      unread: conv?.unread ?? false,
+      manual_unread: conv?.manual_unread ?? false,
+    }
+    if (conv) {
+      conv.unread = unread
+      conv.manual_unread = unread
+    }
+    const rollback = () => {
+      if (conv && conversations.value.includes(conv)) Object.assign(conv, previous)
+    }
+    return { previous, rollback }
   }
 
   async function markAsRead(sessionId: string, force = false): Promise<boolean> {
@@ -103,21 +154,12 @@ export const useHarnessConversationStore = defineStore('harnessConversations', (
       if (!force) return existing
       return existing.then((persisted) => persisted || markAsRead(sessionId, true))
     }
-    const conv = conversations.value.find((row) => row.session_id === sessionId)
-    const previousUnread = conv?.unread ?? false
-    const previousManual = conv?.manual_unread ?? false
-    if (conv) {
-      conv.unread = false
-      conv.manual_unread = false
-    }
-    if (!force && !previousUnread && !previousManual) return true
+    const { previous, rollback } = mark(sessionId, false)
+    if (!force && !previous.unread && !previous.manual_unread) return true
     const flight = markHarnessSessionRead(sessionId)
       .then(() => true)
       .catch(() => {
-        if (conv && conversations.value.includes(conv)) {
-          conv.unread = previousUnread
-          conv.manual_unread = previousManual
-        }
+        rollback()
         return false
       })
       .finally(() => {
@@ -130,27 +172,30 @@ export const useHarnessConversationStore = defineStore('harnessConversations', (
   async function markAsUnread(sessionId: string): Promise<void> {
     const existing = markUnreadFlights.get(sessionId)
     if (existing) return existing
-    const conv = conversations.value.find((row) => row.session_id === sessionId)
-    const previousUnread = conv?.unread ?? false
-    const previousManual = conv?.manual_unread ?? false
-    if (conv) {
-      conv.unread = true
-      conv.manual_unread = true
-    }
-
+    const { rollback } = mark(sessionId, true)
     const flight = markHarnessSessionUnread(sessionId)
-      .catch(() => {
-        if (conv && conversations.value.includes(conv)) {
-          conv.unread = previousUnread
-          conv.manual_unread = previousManual
-        }
-      })
+      .catch(rollback)
       .finally(() => {
         if (markUnreadFlights.get(sessionId) === flight) markUnreadFlights.delete(sessionId)
       })
     markUnreadFlights.set(sessionId, flight)
     return flight
   }
+
+  return { markAsRead, markAsUnread }
+}
+
+export const useHarnessConversationStore = defineStore('harnessConversations', () => {
+  const feed = createConversationFeed()
+  const { conversations, fetchConversations, scheduleAttentionRefresh } = feed
+
+  const uniqueWorkspaceIds = computed(() => [
+    ...new Set(conversations.value.map((conv) => conv.workspace_id)),
+  ])
+
+  const attentionCount = computed(
+    () => conversations.value.filter((row) => row.needs_attention).length,
+  )
 
   function updateSessionStatus(
     sessionId: string,
@@ -162,13 +207,7 @@ export const useHarnessConversationStore = defineStore('harnessConversations', (
     if (!conv) return
     if (conv.status !== status) scheduleAttentionRefresh()
     conv.status = status
-    if (!conv.manual_unread) {
-      if (status === 'idle') {
-        conv.unread = !viewed
-      } else {
-        conv.unread = false
-      }
-    }
+    if (!conv.manual_unread) conv.unread = status === 'idle' && !viewed
   }
 
   function setAttention(sessionId: string, kind: 'permission' | 'question'): void {
@@ -189,34 +228,14 @@ export const useHarnessConversationStore = defineStore('harnessConversations', (
     conv.attention_kind = ''
   }
 
-  function scheduleAttentionRefresh(): void {
-    if (attentionRefreshTimer) clearTimeout(attentionRefreshTimer)
-    attentionRefreshTimer = setTimeout(async () => {
-      attentionRefreshTimer = null
-      const context = organizationContext()
-      const generation = conversationsGeneration
-      const pending = fetchFlights.get(context)
-      // A pre-invalidation response cannot satisfy this refresh, even if it fails.
-      if (pending) await pending.catch(() => undefined)
-      if (context === organizationContext() && generation === conversationsGeneration) {
-        void fetchConversations()
-      }
-    }, ATTENTION_REFRESH_MS)
-  }
-
   return {
-    conversations,
-    loading,
-    error,
+    ...feed,
     uniqueWorkspaceIds,
     attentionCount,
-    fetchConversations,
-    markAsRead,
-    markAsUnread,
+    ...createReadMarks(conversations),
     updateSessionStatus,
     setAttention,
     clearAttention,
-    scheduleAttentionRefresh,
   }
 })
 
