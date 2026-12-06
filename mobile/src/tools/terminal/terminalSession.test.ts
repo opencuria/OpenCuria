@@ -42,9 +42,17 @@ function fakeClient() {
     client,
     terminal,
     emit: (event: string, data: unknown) =>
-      handlers.get(event)?.forEach((handler) => handler(data)),
-    reconnect: () => reconnect.forEach((callback) => callback()),
-    resolveStart: (taskId: string) => resolveStart({ task_id: taskId }),
+      handlers.get(event)?.forEach((handler) => {
+        handler(data);
+      }),
+    reconnect: () => {
+      reconnect.forEach((callback) => {
+        callback();
+      });
+    },
+    resolveStart: (taskId: string) => {
+      resolveStart({ task_id: taskId });
+    },
   };
 }
 

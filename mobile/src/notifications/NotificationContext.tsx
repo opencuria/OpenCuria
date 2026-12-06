@@ -69,7 +69,9 @@ export function NotificationProvider({
   useEffect(() => {
     if (!controller) return;
     mounts.current.set(controller, (mounts.current.get(controller) ?? 0) + 1);
-    const unregisterResource = registerResource(() => controller.dispose());
+    const unregisterResource = registerResource(() => {
+      controller.dispose();
+    });
     const unregisterCleanup = registerSignOutCleanup(() => controller.revoke());
     void controller.start();
     return () => {

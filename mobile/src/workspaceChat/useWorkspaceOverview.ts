@@ -305,8 +305,12 @@ export function useWorkspaceOverview({
     ];
     return () => {
       if (timer) clearTimeout(timer);
-      detach.forEach((off) => off());
-      releases.forEach((release) => release());
+      detach.forEach((off) => {
+        off();
+      });
+      releases.forEach((release) => {
+        release();
+      });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `setError` and the refs are stable
   }, [client, workspaceScopeKey]);

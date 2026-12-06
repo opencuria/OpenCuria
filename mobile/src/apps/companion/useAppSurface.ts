@@ -42,8 +42,12 @@ class AppObservation {
     this.ready = startAppObservation(recording.id)
       .then(async (size) => {
         const subscriptions = [
-          onAppTouch((event) => this.touch(event)),
-          onAppEvent((event) => this.event(event)),
+          onAppTouch((event) => {
+            this.touch(event);
+          }),
+          onAppEvent((event) => {
+            this.event(event);
+          }),
         ];
         recording.onEnd(async () => {
           for (const subscription of subscriptions) subscription.remove();

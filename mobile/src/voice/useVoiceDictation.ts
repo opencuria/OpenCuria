@@ -95,7 +95,9 @@ export function useVoiceDictation(
       editDraft: (target, update) =>
         optionsRef.current.editDraft(target, update),
       flushDrafts: () => optionsRef.current.flushDrafts(),
-      notify: (next) => setNotice(next),
+      notify: (next) => {
+        setNotice(next);
+      },
     }),
     [],
   );
@@ -163,7 +165,9 @@ export function useVoiceDictation(
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "background") void activeRecording()?.finish(false);
     });
-    return () => subscription.remove();
+    return () => {
+      subscription.remove();
+    };
   }, []);
   // A recording never outlives the root that started it.
   useEffect(
@@ -188,7 +192,9 @@ export function useVoiceDictation(
     (id: string) => void queueRef.current?.discard(id),
     [],
   );
-  const dismissNotice = useCallback(() => setNotice(null), []);
+  const dismissNotice = useCallback(() => {
+    setNotice(null);
+  }, []);
   const startDictation = useCallback(() => void record(), [record]);
 
   const clips = useMemo(

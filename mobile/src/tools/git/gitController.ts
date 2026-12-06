@@ -54,5 +54,7 @@ export function gitControllerFor(
 export function releaseGitControllers(client: OpenCuriaClient): void {
   const byWorkspace = controllers.get(client);
   controllers.delete(client);
-  byWorkspace?.forEach((controller) => controller.dispose());
+  byWorkspace?.forEach((controller) => {
+    controller.dispose();
+  });
 }

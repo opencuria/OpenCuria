@@ -149,7 +149,9 @@ export function ScheduledTasksSheet({
         ? leadingClock(new Date(task.next_run_at))
         : taskSymbol(state)),
       busy: state === "running",
-      onPress: () => setDetailId(task.id),
+      onPress: () => {
+        setDetailId(task.id);
+      },
       actions,
       leadingSwipe: [
         { id: "run", title: "Run now", symbol: "play.fill", tone: "success" },
@@ -158,7 +160,9 @@ export function ScheduledTasksSheet({
         { id: "delete", title: "Delete", symbol: "trash", destructive: true },
         ...toggle,
       ],
-      onAction: (id) => act(task, id),
+      onAction: (id) => {
+        act(task, id);
+      },
     };
   };
 
@@ -205,7 +209,9 @@ export function ScheduledTasksSheet({
           symbol: "calendar.badge.clock",
           action: {
             title: "Show ended tasks",
-            onPress: () => setShowEnded(true),
+            onPress: () => {
+              setShowEnded(true);
+            },
             testID: "scheduled-tasks-show-ended",
           },
         }
@@ -217,7 +223,9 @@ export function ScheduledTasksSheet({
           action: {
             title: "New scheduled task",
             symbol: "plus",
-            onPress: () => setCreating(true),
+            onPress: () => {
+              setCreating(true);
+            },
             testID: "scheduled-tasks-empty-new",
           },
         };
@@ -236,7 +244,9 @@ export function ScheduledTasksSheet({
       primaryAction={{
         title: "New scheduled task",
         symbol: "plus",
-        onPress: () => setCreating(true),
+        onPress: () => {
+          setCreating(true);
+        },
         testID: "new-scheduled-task",
       }}
       actions={
@@ -264,7 +274,9 @@ export function ScheduledTasksSheet({
         workspaces={workspaces}
         skills={skills}
         catalog={catalog}
-        onClose={() => setDetailId(null)}
+        onClose={() => {
+          setDetailId(null);
+        }}
         onSaved={schedules.upsert}
         onDeleted={schedules.remove}
         onOpenChat={(workspaceId, sessionId) => {
@@ -282,7 +294,9 @@ export function ScheduledTasksSheet({
         prefill={
           defaultWorkspaceId ? { workspaceId: defaultWorkspaceId } : undefined
         }
-        onClose={() => setCreating(false)}
+        onClose={() => {
+          setCreating(false);
+        }}
         onSaved={created}
         onDeleted={schedules.remove}
         onOpenChat={onOpenChat}

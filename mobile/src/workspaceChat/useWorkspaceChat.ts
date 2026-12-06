@@ -344,7 +344,9 @@ export function useWorkspaceChat(options: WorkspaceChatOptions = {}) {
 
   useEffect(() => {
     if (!controller) return;
-    const dispose = () => controller.dispose();
+    const dispose = () => {
+      controller.dispose();
+    };
     const unregister = registerResource(dispose);
     return () => {
       unregister();
@@ -560,8 +562,9 @@ export function useWorkspaceChat(options: WorkspaceChatOptions = {}) {
     void KeyboardController.dismiss().catch(() => undefined);
     setSheet(name);
   };
-  const closeSheet = (name: string) =>
+  const closeSheet = (name: string) => {
     setSheet((current) => (current === name ? null : current));
+  };
   const insertIntoChat = chatUnavailable
     ? undefined
     : (text: string) => {

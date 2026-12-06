@@ -113,7 +113,9 @@ export function useViewerPage({
         setRecoveryError(false);
         void reconnect();
       },
-      () => setRecoveryError(true),
+      () => {
+        setRecoveryError(true);
+      },
     );
     return { timeout, backoff, startTimeout, markDisconnected };
   }, [coordinator, setStatus, workspaceId]);
@@ -146,7 +148,9 @@ export function useViewerPage({
       .catch(() => {
         if (!controller.signal.aborted) recovery.markDisconnected();
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the ticket is issued with the remount key
   }, [viewerKey]);
 
@@ -167,7 +171,9 @@ export function useViewerPage({
         recovery.backoff.pause();
       }
     });
-    return () => subscription.remove();
+    return () => {
+      subscription.remove();
+    };
   }, [recovery]);
 
   const screenRef = useRef<DesktopScreenHandle>(null);

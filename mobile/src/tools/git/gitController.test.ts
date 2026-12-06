@@ -23,7 +23,9 @@ function fakeClient(
   return { api, git } as unknown as OpenCuriaClient;
 }
 
-beforeEach(() => __values.clear());
+beforeEach(() => {
+  __values.clear();
+});
 
 describe("createGitController", () => {
   it.each([

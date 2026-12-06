@@ -86,7 +86,11 @@ export function GitDiffSheet({
         .loadImage()
         .then((pinned) => {
           if (!live) return pinned?.release();
-          release = pinned ? () => pinned.release() : undefined;
+          release = pinned
+            ? () => {
+                pinned.release();
+              }
+            : undefined;
           setState({ phase: "image", uri: pinned?.uri ?? null });
         })
         .catch(fail);
@@ -189,7 +193,9 @@ export function GitDiffSheet({
           <Button
             title="Try again"
             compact
-            onPress={() => setAttempt((value) => value + 1)}
+            onPress={() => {
+              setAttempt((value) => value + 1);
+            }}
             style={{ alignSelf: "center" }}
           />
         </View>

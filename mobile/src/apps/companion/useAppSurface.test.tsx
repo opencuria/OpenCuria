@@ -156,10 +156,17 @@ describe("useAppSurface", () => {
     ]);
     const { recording, files } = await record();
     expect(recording?.id).toBe(RECORDING);
-    const view = renderHook(({ shown }) => useAppSurface(shown, APP), {
-      initialProps: { shown: true },
+    const view = renderHook(
+      ({ shown }) => {
+        useAppSurface(shown, APP);
+      },
+      {
+        initialProps: { shown: true },
+      },
+    );
+    await waitFor(() => {
+      expect(mockNative.frames).toBe(1);
     });
-    await waitFor(() => expect(mockNative.frames).toBe(1));
     await act(async () => {
       mockNative.touch?.({
         t: Date.now(),
@@ -207,7 +214,9 @@ describe("useAppSurface", () => {
     // Back on the app, its screen is captured again; it changed meanwhile.
     mockNative.screen = "details";
     view.rerender({ shown: true });
-    await waitFor(() => expect(mockNative.frames).toBe(2));
+    await waitFor(() => {
+      expect(mockNative.frames).toBe(2);
+    });
     await act(async () => {
       await recording!.finish();
     });
@@ -270,11 +279,19 @@ describe("useAppSurface", () => {
 
   it("deletes the frames of a discarded recording", async () => {
     const { recording, files } = await record();
-    renderHook(() => useAppSurface(true, APP));
-    await waitFor(() => expect(mockNative.frames).toBe(1));
-    await act(async () => recording!.cancel());
+    renderHook(() => {
+      useAppSurface(true, APP);
+    });
+    await waitFor(() => {
+      expect(mockNative.frames).toBe(1);
+    });
+    await act(async () => {
+      recording!.cancel();
+    });
     expect(mockCapture.cancel).toHaveBeenCalled();
-    await waitFor(() => expect(mockNative.stop).toHaveBeenCalled());
+    await waitFor(() => {
+      expect(mockNative.stop).toHaveBeenCalled();
+    });
     expect(mockDeleted).toEqual([
       "file:///cache/opencuria-app-recordings/0.jpg",
     ]);
@@ -282,7 +299,9 @@ describe("useAppSurface", () => {
   });
 
   it("observes nothing while no recording runs", () => {
-    renderHook(() => useAppSurface(true, APP));
+    renderHook(() => {
+      useAppSurface(true, APP);
+    });
     expect(mockNative.start).not.toHaveBeenCalled();
   });
 });

@@ -77,7 +77,13 @@ export function confirmRemoveWorkspace(
         : "Remove workspace?",
       `“${workspace.name}” and everything stored only inside it will be removed. This cannot be undone.`,
       [
-        { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+        {
+          text: "Cancel",
+          style: "cancel",
+          onPress: () => {
+            resolve(false);
+          },
+        },
         {
           text: "Remove",
           style: "destructive",
@@ -99,7 +105,12 @@ export function confirmRemoveWorkspace(
           },
         },
       ],
-      { cancelable: true, onDismiss: () => resolve(false) },
+      {
+        cancelable: true,
+        onDismiss: () => {
+          resolve(false);
+        },
+      },
     );
   });
 }
@@ -119,7 +130,12 @@ export function confirmRecreateWorkspace(
   return new Promise((resolve) => {
     if (blocker) {
       Alert.alert("Cannot reset workspace", blocker, [
-        { text: "OK", onPress: () => resolve(false) },
+        {
+          text: "OK",
+          onPress: () => {
+            resolve(false);
+          },
+        },
       ]);
       return;
     }
@@ -132,7 +148,13 @@ export function confirmRecreateWorkspace(
         : "Reset workspace?",
       `Recreates “${workspace.name}” from ${recreateBase(workspace)?.name ?? "its image"}. Files, installed packages, uncommitted changes and running processes are permanently deleted. Chats, settings, credentials and schedules are kept.${repos}`,
       [
-        { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+        {
+          text: "Cancel",
+          style: "cancel",
+          onPress: () => {
+            resolve(false);
+          },
+        },
         ...options.map((option) => ({
           text:
             option.kind === "update"
@@ -154,7 +176,12 @@ export function confirmRecreateWorkspace(
           },
         })),
       ],
-      { cancelable: true, onDismiss: () => resolve(false) },
+      {
+        cancelable: true,
+        onDismiss: () => {
+          resolve(false);
+        },
+      },
     );
   });
 }

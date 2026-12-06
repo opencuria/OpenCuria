@@ -337,9 +337,9 @@ export const DesktopScreen = forwardRef<
               }
               injectedJavaScriptBeforeContentLoaded={DESKTOP_VIEWER_BRIDGE}
               injectedJavaScript={DESKTOP_VIEWER_BRIDGE}
-              onMessage={(event: WebViewMessageEvent) =>
-                onMessage(event.nativeEvent.data)
-              }
+              onMessage={(event: WebViewMessageEvent) => {
+                onMessage(event.nativeEvent.data);
+              }}
               onLoadEnd={onLoadEnd}
               onError={onLoadError}
               onHttpError={onLoadError}

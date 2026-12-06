@@ -183,8 +183,9 @@ export function CompanionSheet({
   const away = useRef(true);
   /** A drag already carries the sheet away; closing must not restart it. */
   const draggedAway = useRef(false);
-  const changeDetent = (next: SheetDetent) =>
+  const changeDetent = (next: SheetDetent) => {
     latest.current.onDetentChange(next);
+  };
   const dismissByDrag = () => {
     draggedAway.current = true;
     latest.current.onDismiss();

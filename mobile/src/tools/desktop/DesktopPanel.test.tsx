@@ -54,8 +54,9 @@ jest.mock("react-native-webview", () => {
           mockPageLoads += 1;
         }, []);
         mockIncognito = props.incognito;
-        mockPageMessage = (data: string) =>
+        mockPageMessage = (data: string) => {
           props.onMessage({ nativeEvent: { data } });
+        };
         return (
           <View testID="mock-webview" accessibilityHint={props.source.uri} />
         );
@@ -120,7 +121,9 @@ function fakeClient() {
     },
   } as unknown as OpenCuriaClient;
   const emit = (event: string, data: Record<string, unknown>) =>
-    handlers.get(event)?.forEach((handler) => handler(data));
+    handlers.get(event)?.forEach((handler) => {
+      handler(data);
+    });
   return { client, desktop, emit };
 }
 
@@ -142,7 +145,9 @@ const initialWindow = Dimensions.get("window");
 const initialScreen = Dimensions.get("screen");
 /** Turn the device: the window takes this size. */
 function setWindow(width: number, height: number) {
-  act(() => Dimensions.set({ window: { ...initialWindow, width, height } }));
+  act(() => {
+    Dimensions.set({ window: { ...initialWindow, width, height } });
+  });
 }
 
 async function renderConnected({

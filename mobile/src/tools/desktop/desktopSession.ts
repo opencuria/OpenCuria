@@ -118,7 +118,11 @@ export function useDesktopViewer(
           void coordinator.refresh(workspaceId, true);
       }),
     ];
-    return () => cleanups.forEach((cleanup) => cleanup());
+    return () => {
+      cleanups.forEach((cleanup) => {
+        cleanup();
+      });
+    };
   }, [client, coordinator, workspaceId]);
 
   // Timers pause in the background; the lease may have expired meanwhile.
@@ -127,7 +131,9 @@ export function useDesktopViewer(
       if (state === "active" && coordinator.session(workspaceId).wanted)
         void coordinator.refresh(workspaceId, true);
     });
-    return () => subscription.remove();
+    return () => {
+      subscription.remove();
+    };
   }, [coordinator, workspaceId]);
 
   const takeControl = async () => {

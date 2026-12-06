@@ -98,7 +98,12 @@ export function GitPanel({
   useEffect(() => {
     controller.setVisible(active);
   }, [active, controller]);
-  useEffect(() => () => controller.setVisible(false), [controller]);
+  useEffect(
+    () => () => {
+      controller.setVisible(false);
+    },
+    [controller],
+  );
 
   const repo = selectedGitRepo(state);
   const branch = currentGitBranch(repo);
@@ -283,9 +288,9 @@ export function GitPanel({
             open={open}
             count={count}
             busy={busy}
-            onToggle={() =>
-              isStaged ? setStagedOpen(!open) : setChangesOpen(!open)
-            }
+            onToggle={() => {
+              isStaged ? setStagedOpen(!open) : setChangesOpen(!open);
+            }}
             onUnstageAll={
               isStaged && staged.length
                 ? () => void controller.unstageAll()
@@ -293,7 +298,9 @@ export function GitPanel({
             }
             onDiscardAll={
               !isStaged && bulkPaths.length
-                ? () => confirmDiscard([...bulkPaths])
+                ? () => {
+                    confirmDiscard([...bulkPaths]);
+                  }
                 : undefined
             }
             onStageAll={
@@ -311,10 +318,14 @@ export function GitPanel({
             side={item.side}
             width={listWidth}
             busy={busy}
-            onOpen={() => openWorkingDiff(item.change, item.side)}
+            onOpen={() => {
+              openWorkingDiff(item.change, item.side);
+            }}
             onStage={() => void controller.stage(item.change.path)}
             onUnstage={() => void controller.unstage(item.change.path)}
-            onDiscard={() => confirmDiscard([item.change.path])}
+            onDiscard={() => {
+              confirmDiscard([item.change.path]);
+            }}
           />
         );
       case "empty":
@@ -330,13 +341,13 @@ export function GitPanel({
             activeFilter={activeFilter}
             onFilter={setFilter}
             createDisabled={isUnborn || busy}
-            onCreateBranch={() =>
+            onCreateBranch={() => {
               setBranchForm({
                 mode: "create",
                 fromHash: repo?.headHash ?? "",
                 baseLabel: repo?.currentBranch ?? "HEAD",
-              })
-            }
+              });
+            }}
           />
         );
       case "graph-empty":
@@ -371,8 +382,12 @@ export function GitPanel({
             actions={commitActions(row)}
             branchActions={branchActions}
             onBranchAction={onBranchAction}
-            onAction={(id) => onCommitAction(row, id)}
-            onPress={() => openCommit(row.hash)}
+            onAction={(id) => {
+              onCommitAction(row, id);
+            }}
+            onPress={() => {
+              openCommit(row.hash);
+            }}
           />
         );
       }
@@ -423,7 +438,9 @@ export function GitPanel({
         ahead={ahead}
         behind={behind}
         loading={refreshing || busy}
-        onSelectRepo={(id) => controller.selectRepo(id)}
+        onSelectRepo={(id) => {
+          controller.selectRepo(id);
+        }}
         onRefresh={() => void refresh()}
       />
 
@@ -450,7 +467,9 @@ export function GitPanel({
   return (
     <View
       style={styles.root}
-      onLayout={({ nativeEvent }) => setListWidth(nativeEvent.layout.width)}
+      onLayout={({ nativeEvent }) => {
+        setListWidth(nativeEvent.layout.width);
+      }}
       testID="side-panel-git"
     >
       <FlatList
@@ -481,7 +500,12 @@ export function GitPanel({
         windowSize={11}
         testID="git-list"
       />
-      <GitDiffSheet target={diff} onClose={() => setDiff(null)} />
+      <GitDiffSheet
+        target={diff}
+        onClose={() => {
+          setDiff(null);
+        }}
+      />
       <GitCommitSheet
         commit={sheetCommit}
         details={sheetKey ? (state.commitDetails[sheetKey] ?? null) : null}
@@ -504,12 +528,16 @@ export function GitPanel({
             controller.commitDiff(row.hash, file.newPath, file.oldPath),
           loadImage: () => pinNewImage(file.newPath, { hash: row.hash }),
         })}
-        onClose={() => controller.closeCommitDetails()}
+        onClose={() => {
+          controller.closeCommitDetails();
+        }}
       />
       <GitBranchSheet
         form={branchForm}
         busy={busy}
-        onClose={() => setBranchForm(null)}
+        onClose={() => {
+          setBranchForm(null);
+        }}
         onSubmit={(name, checkout) => {
           const form = branchForm;
           if (!form) return Promise.resolve(false);

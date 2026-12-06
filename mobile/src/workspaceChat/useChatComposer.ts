@@ -134,7 +134,10 @@ export function useChatComposer({
   }, [activeEdit, editing]);
   /** Text typed into the composer: the edit on screen or the chat's draft. */
   const setComposerText = (update: string | ((current: string) => string)) => {
-    if (!activeEdit) return setDraft(update);
+    if (!activeEdit) {
+      setDraft(update);
+      return;
+    }
     setEditing(
       (current) =>
         current && {
@@ -144,7 +147,10 @@ export function useChatComposer({
     );
   };
   const setComposerAttachments = (files: ComposerAttachment[]) => {
-    if (!activeEdit) return setAttachments(files);
+    if (!activeEdit) {
+      setAttachments(files);
+      return;
+    }
     setEditing((current) => current && { ...current, attachments: files });
   };
 
@@ -319,12 +325,13 @@ export function useChatComposer({
       throw new Error(
         "Choose an available, running workspace before editing a message.",
       );
-    const markSending = (sending: boolean) =>
+    const markSending = (sending: boolean) => {
       setEditing((current) =>
         current?.messageId === target.messageId
           ? { ...current, sending }
           : current,
       );
+    };
     markSending(true);
     try {
       const ownerGeneration = generation.current;

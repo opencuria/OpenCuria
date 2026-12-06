@@ -165,7 +165,9 @@ const FallbackTerminalSurface = memo(function FallbackTerminalSurface({
           accessibilityRole="button"
           accessibilityLabel="Send Ctrl-C"
           disabled={!props.isRunning}
-          onPress={() => props.onInput("\u0003")}
+          onPress={() => {
+            props.onInput("\u0003");
+          }}
           style={({ pressed }) => [
             styles.ctrlC,
             {
@@ -214,7 +216,9 @@ export const TerminalSurface = memo(function TerminalSurface(
         .catch(() => undefined);
     };
     write(session.getHistory(), true);
-    const stop = session.onOutput((data) => write(data, false));
+    const stop = session.onOutput((data) => {
+      write(data, false);
+    });
     return () => {
       live = false;
       stop();

@@ -85,14 +85,18 @@ export function WorkspaceChatView({
         composer={
           <ChatComposer
             draft={activeEdit ? activeEdit.text : chat.draft}
-            onDraftChange={(value) => chat.setComposerText(value)}
+            onDraftChange={(value) => {
+              chat.setComposerText(value);
+            }}
             onSend={activeEdit ? chat.submitEdit : chat.send}
             onSchedule={offline || activeEdit ? undefined : chat.scheduleDraft}
             editing={
               activeEdit && !activeEdit.sending
                 ? {
                     id: activeEdit.messageId,
-                    onCancel: () => chat.setEditing(null),
+                    onCancel: () => {
+                      chat.setEditing(null);
+                    },
                   }
                 : undefined
             }
@@ -122,7 +126,13 @@ export function WorkspaceChatView({
                     effort: chat.effort ? formatEffort(chat.effort) : "",
                   }
             }
-            onSettings={offline ? undefined : () => chat.openSheet("settings")}
+            onSettings={
+              offline
+                ? undefined
+                : () => {
+                    chat.openSheet("settings");
+                  }
+            }
             skills={chat.skills.map((item) => ({
               id: item.id,
               name: item.name,
@@ -179,7 +189,9 @@ export function WorkspaceChatView({
                     reconnecting || !onRetryConnection ? undefined : "Retry"
                   }
                   onAction={onRetryConnection}
-                  onDismiss={() => chat.setOfflineNoticeHidden(true)}
+                  onDismiss={() => {
+                    chat.setOfflineNoticeHidden(true);
+                  }}
                   testID="offline-notice"
                 />
               </View>
@@ -246,7 +258,13 @@ export function WorkspaceChatView({
               ? Promise.reject(new Error("Details need a connection."))
               : controller!.requestPartDetail(sessionId, partId)
           }
-          onOpenFile={offline ? undefined : (path) => chat.openFile(path)}
+          onOpenFile={
+            offline
+              ? undefined
+              : (path) => {
+                  chat.openFile(path);
+                }
+          }
           onPullUpAtEnd={onPullUpAtEnd}
           pullUpLabel={pullUpLabel}
           renderPublishedApp={renderPublishedApp}
@@ -275,7 +293,9 @@ export function WorkspaceChatSheets({
     <>
       <ModelSheet
         visible={chat.sheet === "settings"}
-        onClose={() => chat.closeSheet("settings")}
+        onClose={() => {
+          chat.closeSheet("settings");
+        }}
         models={chat.modelsForEngine}
         recentModelIds={chat.recentModels.map((row) => row.model)}
         model={chat.model}
@@ -288,7 +308,11 @@ export function WorkspaceChatSheets({
           `${harnessEngineLabel(chat.harness, chat.engines)} models unavailable. Check the provider account in Settings.`
         }
         onUnavailablePress={
-          onOpenSettings ? () => onOpenSettings(["providers"]) : undefined
+          onOpenSettings
+            ? () => {
+                onOpenSettings(["providers"]);
+              }
+            : undefined
         }
         onModelChange={chat.selectModel}
         onEffortChange={chat.selectEffort}
@@ -297,7 +321,9 @@ export function WorkspaceChatSheets({
 
       <NativeModal
         visible={chat.sheet === "rename"}
-        onClose={() => chat.setSheet(null)}
+        onClose={() => {
+          chat.setSheet(null);
+        }}
         title="Rename conversation"
         testID="rename-session-sheet"
         primaryAction={{
@@ -360,7 +386,9 @@ function ChromeOverlay({
   return (
     <View
       pointerEvents="box-none"
-      onLayout={(event) => onHeightChange(event.nativeEvent.layout.height)}
+      onLayout={(event) => {
+        onHeightChange(event.nativeEvent.layout.height);
+      }}
       style={[styles.overlay, { top }]}
     >
       {children}

@@ -134,8 +134,12 @@ function DetailSheet({
     organizationId,
     pluginIds: form.pluginIds,
     credentialIds: form.credentialIds,
-    onPluginIds: (pluginIds) => edit({ pluginIds }),
-    onCredentialIds: (credentialIds) => edit({ credentialIds }),
+    onPluginIds: (pluginIds) => {
+      edit({ pluginIds });
+    },
+    onCredentialIds: (credentialIds) => {
+      edit({ credentialIds });
+    },
     disabled: !editable,
   });
   const valid =
@@ -208,13 +212,20 @@ function DetailSheet({
   }, [dirty, onClose]);
   const navigation = useMemo<SettingsNavigation>(
     () => ({
-      push: (next) =>
+      push: (next) => {
         setPath((current) =>
           current[current.length - 1] === next ? current : [...current, next],
-        ),
-      pop: () => setPath((current) => current.slice(0, -1)),
-      replace: (next) => setPath((current) => [...current.slice(0, -1), next]),
-      popToRoot: () => setPath([]),
+        );
+      },
+      pop: () => {
+        setPath((current) => current.slice(0, -1));
+      },
+      replace: (next) => {
+        setPath((current) => [...current.slice(0, -1), next]);
+      },
+      popToRoot: () => {
+        setPath([]);
+      },
       close,
       choose: () => undefined,
       present: () => undefined,
@@ -392,7 +403,9 @@ function DetailSheet({
           label: "Name",
           placeholder: "Name, e.g. billing-service",
           value: form.name,
-          onChange: (name) => edit({ name }),
+          onChange: (name) => {
+            edit({ name });
+          },
           disabled: !editable,
         },
       ],
@@ -424,14 +437,17 @@ function DetailSheet({
         ...resourceRows({
           resources: form,
           limits,
-          onChange: (resources) => edit(resources),
+          onChange: (resources) => {
+            edit(resources);
+          },
           disabled: !editable,
         }),
         desktopSizeRow({
           width: form.desktopWidth,
           height: form.desktopHeight,
-          onChange: (desktopWidth, desktopHeight) =>
-            edit({ desktopWidth, desktopHeight }),
+          onChange: (desktopWidth, desktopHeight) => {
+            edit({ desktopWidth, desktopHeight });
+          },
           disabled: !editable,
         }),
       ],
@@ -484,9 +500,9 @@ function DetailSheet({
       // Unsaved changes keep the sheet until the close button confirms.
       allowSwipeDismissal={!dirty}
       // Back pops the sub page on Android before it closes the sheet.
-      onRequestClose={() =>
-        Platform.OS === "android" && path.length ? navigation.pop() : close()
-      }
+      onRequestClose={() => {
+        Platform.OS === "android" && path.length ? navigation.pop() : close();
+      }}
     >
       <SettingsNavigationContext.Provider value={navigation}>
         <View
@@ -522,7 +538,9 @@ function DetailSheet({
           workspace={capturing ? workspace : null}
           client={client}
           catalog={catalog}
-          onClose={() => setCapturing(false)}
+          onClose={() => {
+            setCapturing(false);
+          }}
           onCaptured={async () => {
             await Promise.allSettled([onChanged(), catalog.reload()]);
           }}

@@ -137,7 +137,9 @@ export const nativeNotifications: NativeNotifications = {
     const subscription = Notifications.addPushTokenListener((token) => {
       if (typeof token.data === "string" && token.data) listener(token.data);
     });
-    return () => subscription.remove();
+    return () => {
+      subscription.remove();
+    };
   },
   onResponse(listener) {
     let active = true;

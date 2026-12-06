@@ -67,11 +67,11 @@ const FileTreeRow = memo(function FileTreeRow({
         selected,
         expanded: directory ? expanded : undefined,
       }}
-      onPress={() =>
+      onPress={() => {
         directory
           ? onPressDirectory(node.path, !expanded)
-          : onPressFile(node.path)
-      }
+          : onPressFile(node.path);
+      }}
       android_ripple={{ color: theme.controlFill }}
       style={({ pressed }) => [
         styles.row,

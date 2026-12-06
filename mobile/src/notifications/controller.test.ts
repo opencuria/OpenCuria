@@ -266,9 +266,9 @@ describe("native notification lifecycle", () => {
     test.native.isActive.mockReturnValue(false);
     test.api.activity.mockResolvedValue(checkedOff);
     test.listeners["foreground"]!();
-    await vi.waitFor(() =>
-      expect(test.handle.update).toHaveBeenLastCalledWith(checkedOff),
-    );
+    await vi.waitFor(() => {
+      expect(test.handle.update).toHaveBeenLastCalledWith(checkedOff);
+    });
     expect(test.handle.end).not.toHaveBeenCalled();
     test.api.activity.mockResolvedValue(empty);
     await test.controller.refresh();

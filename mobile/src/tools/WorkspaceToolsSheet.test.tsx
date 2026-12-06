@@ -20,8 +20,9 @@ jest.mock("@expo/ui/community/segmented-control", () => ({
       nativeEvent: { selectedSegmentIndex: number };
     }) => void;
   }) => {
-    mockSegmentChange = (index) =>
+    mockSegmentChange = (index) => {
       props.onChange({ nativeEvent: { selectedSegmentIndex: index } });
+    };
     const { Text: NativeText } = require("react-native");
     return (
       <NativeText testID="sections">{`${props.values.join("|")}@${props.selectedIndex}`}</NativeText>

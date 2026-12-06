@@ -69,7 +69,9 @@ export function DesktopTrackpad({
   /** 0 idle, 1 touched, 2 left button held. */
   const pressed = useSharedValue(0);
   const [hint, setHint] = useState(true);
-  const used = () => setHint(false);
+  const used = () => {
+    setHint(false);
+  };
 
   const move = (deltaX: number, deltaY: number, speed: number) => {
     "worklet";

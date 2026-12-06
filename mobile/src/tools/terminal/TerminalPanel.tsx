@@ -306,7 +306,9 @@ export function TerminalPanel({
             title="Try again"
             variant="secondary"
             compact
-            onPress={() => session.start()}
+            onPress={() => {
+              session.start();
+            }}
             style={{ alignSelf: "center" }}
             testID="terminal-retry"
           />
@@ -348,7 +350,9 @@ export function TerminalPanel({
               onInsertIntoChat?.(`\`\`\`text\n${text.trimEnd()}\n\`\`\`\n`);
             }}
             onInput={writeModified}
-            onResize={(grid) => session.resize(grid)}
+            onResize={(grid) => {
+              session.resize(grid);
+            }}
             style={styles.fill}
           />
         </View>
@@ -372,7 +376,9 @@ export function TerminalPanel({
             title="Start new shell"
             variant="secondary"
             compact
-            onPress={() => session.start()}
+            onPress={() => {
+              session.start();
+            }}
             testID="terminal-start"
           />
         </View>

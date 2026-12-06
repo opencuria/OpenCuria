@@ -104,7 +104,9 @@ export function ImagePreview({
     [natural, shownRect, surface],
   );
   const pointed = useCallback<PointerOverlayEvent>(
-    (event, x, y) => pointAt(event, x, y, "point"),
+    (event, x, y) => {
+      pointAt(event, x, y, "point");
+    },
     [pointAt],
   );
   // One stable gesture; it only records while a recording runs in Use mode.
@@ -187,7 +189,9 @@ export function SvgPreview({ xml }: { xml: string }): React.JSX.Element {
       xml={xml}
       width="90%"
       height="70%"
-      onError={() => setFailed(true)}
+      onError={() => {
+        setFailed(true);
+      }}
     />
   );
 }

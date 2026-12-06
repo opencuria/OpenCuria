@@ -187,7 +187,9 @@ export abstract class ChatStore {
       load: (sessionId, range) => this.loadTimeline(sessionId, range),
       tailLimit: TAIL_MESSAGES,
       pageLimit: EARLIER_PAGE_MESSAGES,
-      onChange: () => this.publish(),
+      onChange: () => {
+        this.publish();
+      },
       loadDetail: (sessionId, partId) =>
         this.client.harness.getPart(sessionId, partId),
       read: (sessionId) => this.messagesBySession.get(sessionId),
@@ -195,7 +197,9 @@ export abstract class ChatStore {
         this.messagesBySession.set(sessionId, freezeMessages(messages)),
       sessions: () => this.sessions,
       retainedSessionIds: () => this.retainedTranscriptSessionIds(),
-      forget: (sessionId) => this.forgetSession(sessionId),
+      forget: (sessionId) => {
+        this.forgetSession(sessionId);
+      },
     });
     this.connected = client.realtime.isConnected;
     this.snapshot = this.buildSnapshot();

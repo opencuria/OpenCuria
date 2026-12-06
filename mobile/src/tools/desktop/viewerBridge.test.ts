@@ -103,9 +103,9 @@ describe("KasmVNC page bridge", () => {
     expect(css).toContain("canvas{max-width:100%!important");
     expect(navigator.platform).toBe("Linux x86_64");
     document.documentElement.className = "noVNC_connected";
-    await vi.waitFor(() =>
-      expect(posted).toContainEqual({ type: "state", state: "connected" }),
-    );
+    await vi.waitFor(() => {
+      expect(posted).toContainEqual({ type: "state", state: "connected" });
+    });
     expect(posted).toContainEqual({
       type: "framebuffer",
       width: 1920,

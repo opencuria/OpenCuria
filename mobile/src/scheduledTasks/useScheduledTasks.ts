@@ -22,8 +22,12 @@ export interface ScheduledTasksState {
 export function useNow(intervalMs = 30_000): Date {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), intervalMs);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => {
+      setNow(new Date());
+    }, intervalMs);
+    return () => {
+      clearInterval(timer);
+    };
   }, [intervalMs]);
   return now;
 }
@@ -86,7 +90,9 @@ export function useScheduledTasks(
     return () => {
       generation.current += 1;
       if (timer) clearTimeout(timer);
-      detach.forEach((off) => off());
+      detach.forEach((off) => {
+        off();
+      });
     };
   }, [client, scopeKey, refresh]);
 

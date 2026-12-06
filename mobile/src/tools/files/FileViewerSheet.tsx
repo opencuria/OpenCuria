@@ -160,8 +160,13 @@ export function FileViewerSheet({
       media
         .resolvePinned(path)
         .then((pinned) => {
-          if (!live) return pinned.release();
-          release = () => pinned.release();
+          if (!live) {
+            pinned.release();
+            return;
+          }
+          release = () => {
+            pinned.release();
+          };
           setContent({ phase, uri: pinned.uri });
         })
         .catch((error: unknown) => {
@@ -238,7 +243,9 @@ export function FileViewerSheet({
             ? null
             : "source";
   const [imageSize, setImageSize] = useState<Size | null>(null);
-  useEffect(() => setImageSize(null), [path]);
+  useEffect(() => {
+    setImageSize(null);
+  }, [path]);
   const spec = useMemo<VisualSurfaceSpec | null>(() => {
     if (!path) return null;
     if (lines && shows)
@@ -372,7 +379,9 @@ export function FileViewerSheet({
           <Button
             title="Try again"
             compact
-            onPress={() => setAttempt((value) => value + 1)}
+            onPress={() => {
+              setAttempt((value) => value + 1);
+            }}
             style={{ alignSelf: "center" }}
           />
         )}
@@ -385,9 +394,9 @@ export function FileViewerSheet({
         uri={content.uri}
         name={name}
         bottomInset={bottomInset}
-        onError={(message) =>
-          setContent({ phase: "error", message, shareable: true })
-        }
+        onError={(message) => {
+          setContent({ phase: "error", message, shareable: true });
+        }}
       />
     );
   else if (content.phase === "image")
@@ -478,7 +487,9 @@ export function FileViewerSheet({
 }
 
 function VideoPreview({ uri }: { uri: string }): React.JSX.Element {
-  const player = useVideoPlayer(uri, (instance) => instance.play());
+  const player = useVideoPlayer(uri, (instance) => {
+    instance.play();
+  });
   return (
     <VideoView
       player={player}

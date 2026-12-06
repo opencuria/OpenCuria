@@ -74,7 +74,9 @@ jest.mock("./PdfPreview", () => {
       <Pressable
         testID="file-pdf"
         accessibilityLabel={`${name} ${uri}`}
-        onPress={() => onError("This PDF is password-protected.")}
+        onPress={() => {
+          onError("This PDF is password-protected.");
+        }}
       />
     ),
   };
@@ -243,7 +245,9 @@ it("releases a media request that finishes after closing", async () => {
   );
   rerender(element("/workspace/late.png"));
   rerender(element(null));
-  await act(async () => resolve({ uri: "file:///late", release }));
+  await act(async () => {
+    resolve({ uri: "file:///late", release });
+  });
   expect(release).toHaveBeenCalledTimes(1);
   expect(screen.queryByTestId("file-viewer")).toBeNull();
 });
@@ -270,12 +274,12 @@ it("offers sharing for binary files without displaying them as text", async () =
   expect(screen.queryByRole("button", { name: "Word wrap" })).toBeNull();
   // One Share button in the body, one action in the header.
   fireEvent.press(screen.getAllByRole("button", { name: "Share" })[0]!);
-  await waitFor(() =>
+  await waitFor(() => {
     expect(Sharing.shareAsync).toHaveBeenCalledWith("file:///download", {
       mimeType: "application/zip",
       dialogTitle: "archive.zip",
-    }),
-  );
+    });
+  });
   expect(media.openFile).toHaveBeenCalledWith("/workspace/archive.zip");
 });
 
@@ -287,12 +291,12 @@ it("shows workspace PDFs in the native document view and shares the same file", 
   expect(screen.queryByRole("button", { name: "Word wrap" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Copy contents" })).toBeNull();
   fireEvent.press(screen.getByRole("button", { name: "Share" }));
-  await waitFor(() =>
+  await waitFor(() => {
     expect(Sharing.shareAsync).toHaveBeenCalledWith("file:///download", {
       mimeType: "application/pdf",
       dialogTitle: "report.pdf",
-    }),
-  );
+    });
+  });
   expect(media.openFile).toHaveBeenCalledTimes(1);
 });
 
@@ -368,23 +372,25 @@ describe("while a recording runs", () => {
       }),
     );
     // Use: a tap marks the line under it (rows are 19 points, 8 above).
-    await act(async () =>
+    await act(async () => {
       fireGestureHandler(getByGestureTestId("file-source-tap"), [
         { state: State.BEGAN, x: 40, y: 50 },
         { state: State.ACTIVE, x: 40, y: 50 },
         { state: State.END, x: 40, y: 50 },
-      ]),
-    );
+      ]);
+    });
     // Point: the laser shows lines without scrolling.
-    act(() => setRecordingMode("point"));
+    act(() => {
+      setRecordingMode("point");
+    });
     await screen.findByTestId("file-source-pointer");
-    await act(async () =>
+    await act(async () => {
       fireGestureHandler(getByGestureTestId("file-source-pointer"), [
         { state: State.BEGAN, x: 40, y: 65 },
         { state: State.ACTIVE, x: 40, y: 70 },
         { state: State.END, x: 40, y: 70 },
-      ]),
-    );
+      ]);
+    });
     await act(async () => activeRecording()!.finish());
     const timeline = JSON.parse(
       files.files.adoptVisual.mock.calls[0]![1] as string,

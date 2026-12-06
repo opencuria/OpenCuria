@@ -222,7 +222,9 @@ afterEach(() => {
 
 it("lists an agenda led by run times and opens a task with its runs", async () => {
   const { client, onOpenChat, tree } = renderSheet();
-  await waitFor(() => expect(screen.getByText("Running now")).toBeTruthy());
+  await waitFor(() => {
+    expect(screen.getByText("Running now")).toBeTruthy();
+  });
   expect(screen.getByText("Today")).toBeTruthy();
   expect(screen.getByText("Paused")).toBeTruthy();
   const time = formatRunClock(new Date(deps.next_run_at));
@@ -233,15 +235,15 @@ it("lists an agenda led by run times and opens a task with its runs", async () =
     }),
   );
 
-  await waitFor(() =>
-    expect(client.scheduledTasks.runs).toHaveBeenCalledWith(deps.id),
-  );
+  await waitFor(() => {
+    expect(client.scheduledTasks.runs).toHaveBeenCalledWith(deps.id);
+  });
   expect(screen.getByText("Scheduled task")).toBeTruthy();
-  await waitFor(() =>
+  await waitFor(() => {
     expect(
       screen.getByText(`Last run failed · Next run today at ${time}`),
-    ).toBeTruthy(),
-  );
+    ).toBeTruthy();
+  });
   expect(screen.getByText("Failed")).toBeTruthy();
   fireEvent.press(screen.getByRole("button", { name: /^Failed, / }));
   // The chat lives in the workspace the run used, not the task's current one.
@@ -251,7 +253,9 @@ it("lists an agenda led by run times and opens a task with its runs", async () =
 
 it("creates a task from native schedule controls", async () => {
   const { client, tree } = renderSheet();
-  await waitFor(() => expect(screen.getByText("Today")).toBeTruthy());
+  await waitFor(() => {
+    expect(screen.getByText("Today")).toBeTruthy();
+  });
   fireEvent.press(screen.getByTestId("new-scheduled-task"));
   expect(screen.getByTestId("scheduled-task-sheet")).toBeTruthy();
   const save = screen.getByTestId("scheduled-task-save");
@@ -271,9 +275,9 @@ it("creates a task from native schedule controls", async () => {
   );
   expect(screen.getByText("Weekdays")).toBeTruthy();
 
-  await act(async () =>
-    fireEvent.press(screen.getByTestId("scheduled-task-save")),
-  );
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("scheduled-task-save"));
+  });
   expect(client.scheduledTasks.create).toHaveBeenCalledWith(
     expect.objectContaining({
       name: "Morning brief",
@@ -290,7 +294,9 @@ it("creates a task from native schedule controls", async () => {
       enabled: true,
     }),
   );
-  await waitFor(() => expect(screen.getByText("Morning brief")).toBeTruthy());
+  await waitFor(() => {
+    expect(screen.getByText("Morning brief")).toBeTruthy();
+  });
   expect(screen.queryByTestId("scheduled-task-sheet")).toBeNull();
   tree.unmount();
 });
@@ -298,27 +304,31 @@ it("creates a task from native schedule controls", async () => {
 it("runs, pauses and deletes a task from its row menu", async () => {
   const alert = jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
   const { client, tree } = renderSheet();
-  await waitFor(() => expect(screen.getByText("Today")).toBeTruthy());
+  await waitFor(() => {
+    expect(screen.getByText("Today")).toBeTruthy();
+  });
 
   fireEvent.press(
     screen.getByRole("button", { name: "Actions for Dependency review" }),
   );
   fireEvent.press(screen.getByRole("button", { name: "Run now" }));
-  await waitFor(() =>
-    expect(client.scheduledTasks.run).toHaveBeenCalledWith(deps.id),
-  );
+  await waitFor(() => {
+    expect(client.scheduledTasks.run).toHaveBeenCalledWith(deps.id);
+  });
 
   fireEvent.press(
     screen.getByRole("button", { name: "Actions for Dependency review" }),
   );
   fireEvent.press(screen.getByRole("button", { name: "Pause" }));
-  await waitFor(() =>
+  await waitFor(() => {
     expect(client.scheduledTasks.update).toHaveBeenCalledWith(deps.id, {
       enabled: false,
-    }),
-  );
+    });
+  });
   // The paused task moves out of today's agenda.
-  await waitFor(() => expect(screen.queryByText("Today")).toBeNull());
+  await waitFor(() => {
+    expect(screen.queryByText("Today")).toBeNull();
+  });
 
   fireEvent.press(
     screen.getByRole("button", { name: "Actions for Flaky test triage" }),
@@ -328,18 +338,22 @@ it("runs, pauses and deletes a task from its row menu", async () => {
   expect(client.scheduledTasks.delete).not.toHaveBeenCalled();
   await act(async () => alertButton(alert, "Delete").onPress?.());
   expect(client.scheduledTasks.delete).toHaveBeenCalledWith(flaky.id);
-  await waitFor(() =>
-    expect(screen.queryByText("Flaky test triage")).toBeNull(),
-  );
+  await waitFor(() => {
+    expect(screen.queryByText("Flaky test triage")).toBeNull();
+  });
   tree.unmount();
 });
 
 it("saves only changed fields and asks before discarding edits", async () => {
   const alert = jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
   const { client, tree } = renderSheet();
-  await waitFor(() => expect(screen.getByText("Today")).toBeTruthy());
+  await waitFor(() => {
+    expect(screen.getByText("Today")).toBeTruthy();
+  });
   fireEvent.press(screen.getByRole("button", { name: /Dependency review, / }));
-  await waitFor(() => expect(screen.getByText("Scheduled task")).toBeTruthy());
+  await waitFor(() => {
+    expect(screen.getByText("Scheduled task")).toBeTruthy();
+  });
   const save = () => screen.getByTestId("scheduled-task-save");
   expect(save().props.accessibilityState.disabled).toBe(true);
 
@@ -352,11 +366,15 @@ it("saves only changed fields and asks before discarding edits", async () => {
   fireEvent.press(close);
   expect(alert.mock.calls.at(-1)?.[0]).toBe("Discard changes?");
 
-  await act(async () => fireEvent.press(save()));
+  await act(async () => {
+    fireEvent.press(save());
+  });
   expect(client.scheduledTasks.update).toHaveBeenCalledWith(deps.id, {
     name: "Deps",
   });
-  await waitFor(() => expect(screen.queryByText("Scheduled task")).toBeNull());
+  await waitFor(() => {
+    expect(screen.queryByText("Scheduled task")).toBeNull();
+  });
   expect(screen.getByText("Deps")).toBeTruthy();
   tree.unmount();
 });
@@ -367,15 +385,15 @@ it("explains a failed load and retries", async () => {
     .mockRejectedValueOnce(new Error("Server unavailable"))
     .mockResolvedValueOnce([deps]);
   const { tree } = renderSheet(client);
-  await waitFor(() =>
-    expect(screen.getByText("Couldn’t load scheduled tasks")).toBeTruthy(),
-  );
+  await waitFor(() => {
+    expect(screen.getByText("Couldn’t load scheduled tasks")).toBeTruthy();
+  });
   expect(screen.getByText("Server unavailable")).toBeTruthy();
-  await act(async () =>
-    fireEvent.press(screen.getByRole("button", { name: "Retry" })),
-  );
-  await waitFor(() =>
-    expect(screen.getByText("Dependency review")).toBeTruthy(),
-  );
+  await act(async () => {
+    fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+  });
+  await waitFor(() => {
+    expect(screen.getByText("Dependency review")).toBeTruthy();
+  });
   tree.unmount();
 });

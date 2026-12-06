@@ -63,7 +63,9 @@ export function GitCommitSheet({
   const { theme } = useTheme();
   const [diff, setDiff] = useState<GitDiffTarget | null>(null);
   const hash = commit?.hash;
-  useEffect(() => setDiff(null), [hash]);
+  useEffect(() => {
+    setDiff(null);
+  }, [hash]);
   const last = useRef<GitCommitDetails | null>(null);
   if (loadedDetails) last.current = loadedDetails;
   const details =
@@ -164,7 +166,9 @@ export function GitCommitSheet({
               key={`${file.oldPath}->${file.newPath}`}
               accessibilityRole="button"
               accessibilityLabel={`Show changes in ${file.newPath}`}
-              onPress={() => setDiff(fileDiff(commit, file))}
+              onPress={() => {
+                setDiff(fileDiff(commit, file));
+              }}
               android_ripple={{ color: theme.controlFill }}
               style={({ pressed }) => [
                 styles.file,
@@ -211,7 +215,12 @@ export function GitCommitSheet({
           ))
         )}
       </ScrollView>
-      <GitDiffSheet target={diff} onClose={() => setDiff(null)} />
+      <GitDiffSheet
+        target={diff}
+        onClose={() => {
+          setDiff(null);
+        }}
+      />
     </ToolDetailSheet>
   );
 }

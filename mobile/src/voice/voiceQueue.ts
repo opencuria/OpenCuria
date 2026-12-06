@@ -6,7 +6,6 @@ import {
 import {
   appendDictation,
   voiceRecordingDuration,
-  type DictationRecordingKind,
 } from "@opencuria/chat-core/voiceInput";
 import {
   VoiceTranscriptionQueue,
@@ -134,7 +133,7 @@ export class SharedVoiceQueue {
     const recording = transcript.recording_path
       ? {
           path: transcript.recording_path,
-          kind: (clip.visual?.kind ?? "pointing") as DictationRecordingKind,
+          kind: clip.visual?.kind ?? "pointing",
         }
       : undefined;
     const composer = showing.find((port) => port.receiver());

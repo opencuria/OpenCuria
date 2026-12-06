@@ -328,10 +328,11 @@ function CreateSheet({
                       destructive: true,
                     },
                   ],
-                  onAction: () =>
+                  onAction: () => {
                     setRepos((current) =>
                       current.filter((entry) => entry !== repo),
-                    ),
+                    );
+                  },
                 }),
               ),
               {

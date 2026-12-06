@@ -87,8 +87,9 @@ export function scheduleFormSection({
   disabled,
   now = new Date(),
 }: ScheduleSectionOptions): NativeFormSection {
-  const set = (next: Partial<ScheduleDraft>) =>
+  const set = (next: Partial<ScheduleDraft>) => {
     onSchedule({ ...schedule, ...next });
+  };
   const weekdaysRow: NativeFormRow = {
     kind: "weekdays",
     id: "schedule-days",
@@ -97,7 +98,9 @@ export function scheduleFormSection({
       ? describeScheduleWeekdays(schedule.weekdays)
       : "None",
     value: schedule.weekdays,
-    onChange: (weekdays) => set({ weekdays }),
+    onChange: (weekdays) => {
+      set({ weekdays });
+    },
     disabled,
   };
 
@@ -110,7 +113,9 @@ export function scheduleFormSection({
             label: "Date",
             mode: "date",
             value: schedule.date,
-            onChange: (date) => set({ date }),
+            onChange: (date) => {
+              set({ date });
+            },
             disabled,
           },
           {
@@ -119,7 +124,9 @@ export function scheduleFormSection({
             label: "Time",
             mode: "time",
             value: schedule.times[0] ?? "09:00",
-            onChange: (time) => set({ times: [time] }),
+            onChange: (time) => {
+              set({ times: [time] });
+            },
             disabled,
           },
         ]
@@ -133,20 +140,22 @@ export function scheduleFormSection({
                 label: schedule.times.length > 1 ? `Time ${index + 1}` : "Time",
                 mode: "time",
                 value: time,
-                onChange: (value) =>
+                onChange: (value) => {
                   set({
                     times: schedule.times.map((entry, position) =>
                       position === index ? value : entry,
                     ),
-                  }),
+                  });
+                },
                 onRemove:
                   schedule.times.length > 1
-                    ? () =>
+                    ? () => {
                         set({
                           times: schedule.times.filter(
                             (_, position) => position !== index,
                           ),
-                        })
+                        });
+                      }
                     : undefined,
                 disabled,
               }),
@@ -157,10 +166,11 @@ export function scheduleFormSection({
               title: "Add time",
               symbol: "plus",
               disabled: disabled || schedule.times.length >= MAX_SCHEDULE_TIMES,
-              onPress: () =>
+              onPress: () => {
                 set({
                   times: [...schedule.times, nextScheduleTime(schedule.times)],
-                }),
+                });
+              },
             },
           ]
         : schedule.mode === "interval"
@@ -179,7 +189,9 @@ export function scheduleFormSection({
                     })),
                   },
                 ],
-                onChange: (interval) => set({ interval }),
+                onChange: (interval) => {
+                  set({ interval });
+                },
                 disabled,
               },
               {
@@ -187,8 +199,9 @@ export function scheduleFormSection({
                 id: "schedule-window",
                 label: "Only between",
                 value: schedule.window_enabled,
-                onChange: (windowEnabled) =>
-                  set({ window_enabled: windowEnabled }),
+                onChange: (windowEnabled) => {
+                  set({ window_enabled: windowEnabled });
+                },
                 disabled,
               },
               ...(schedule.window_enabled
@@ -206,8 +219,9 @@ export function scheduleFormSection({
                           })),
                         },
                       ],
-                      onChange: (value: string) =>
-                        set({ window_start: Number(value) }),
+                      onChange: (value: string) => {
+                        set({ window_start: Number(value) });
+                      },
                       disabled,
                     },
                     {
@@ -223,8 +237,9 @@ export function scheduleFormSection({
                           })),
                         },
                       ],
-                      onChange: (value: string) =>
-                        set({ window_end: Number(value) }),
+                      onChange: (value: string) => {
+                        set({ window_end: Number(value) });
+                      },
                       disabled,
                     },
                   ]
@@ -238,8 +253,9 @@ export function scheduleFormSection({
                 placeholder: "*/30 9-17 * * 1-5",
                 value: schedule.cron_expression,
                 monospace: true,
-                onChange: (cronExpression) =>
-                  set({ cron_expression: cronExpression }),
+                onChange: (cronExpression) => {
+                  set({ cron_expression: cronExpression });
+                },
                 disabled,
               },
               {
@@ -320,7 +336,7 @@ export function scheduleFormSection({
         label: "Repeat",
         value: schedule.mode,
         options: MODES,
-        onChange: (mode) =>
+        onChange: (mode) => {
           onSchedule(
             scheduleDraftWithMode(
               schedule,
@@ -328,7 +344,8 @@ export function scheduleFormSection({
               timezone,
               now,
             ),
-          ),
+          );
+        },
         disabled,
       },
       ...modeRows,

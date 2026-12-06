@@ -229,7 +229,9 @@ describe("SavedChatWriter", () => {
       getSnapshot: () => snapshot,
       update(next: Partial<ChatControllerSnapshot>) {
         snapshot = { ...snapshot, ...next };
-        listeners.forEach((listener) => listener());
+        listeners.forEach((listener) => {
+          listener();
+        });
       },
     };
   }

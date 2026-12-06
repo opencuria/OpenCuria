@@ -81,7 +81,9 @@ export function useGitActions({
         else if (id === "stage")
           void controller.stage(change.path).then((ok) => ok && setDiff(null));
         else if (id === "discard")
-          confirmDiscard([change.path], () => setDiff(null));
+          confirmDiscard([change.path], () => {
+            setDiff(null);
+          });
       },
     });
   };

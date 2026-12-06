@@ -58,7 +58,9 @@ export function useConnectivity({
       }
     };
     const subscription = AppState.addEventListener("change", handleAppState);
-    return () => subscription.remove();
+    return () => {
+      subscription.remove();
+    };
   }, []);
 
   // Offline: reconnect after a while, as soon as the network returns or the
@@ -139,7 +141,9 @@ export function useConnectivity({
     return () => {
       if (timer) clearTimeout(timer);
       stopNetwork();
-      detach.forEach((off) => off());
+      detach.forEach((off) => {
+        off();
+      });
     };
   }, [offline, client, setOffline]);
 }

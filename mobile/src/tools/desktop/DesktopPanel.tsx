@@ -71,7 +71,9 @@ export function DesktopPanel({
   useEffect(() => {
     if (!fullscreen || !onFullscreenChange) return;
     onFullscreenChange(true);
-    return () => onFullscreenChange(false);
+    return () => {
+      onFullscreenChange(false);
+    };
   }, [fullscreen, onFullscreenChange]);
 
   // --- Framebuffer size: workspace setting until the viewer reports it ---
@@ -80,9 +82,13 @@ export function DesktopPanel({
     const controller = new AbortController();
     client.workspaces
       .get(workspaceId, controller.signal)
-      .then((workspace) => setFb(workspaceDesktopSize(workspace)))
+      .then((workspace) => {
+        setFb(workspaceDesktopSize(workspace));
+      })
       .catch(() => undefined);
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+    };
   }, [client, workspaceId]);
   const viewport = useDesktopViewport(fb);
   // JS mirror of the pointer: shared values written here are applied on the
@@ -527,12 +533,16 @@ export function DesktopPanel({
         ref={inputRef}
         defaultValue={KEYBOARD_SENTINEL}
         onChangeText={onChangeText}
-        onKeyPress={(event) => onKeyPress(event.nativeEvent.key)}
+        onKeyPress={(event) => {
+          onKeyPress(event.nativeEvent.key);
+        }}
         onSubmitEditing={() => {
           if (canControl) sendKey(DESKTOP_KEYS.enter);
         }}
         submitBehavior="submit"
-        onFocus={() => setInputFocused(true)}
+        onFocus={() => {
+          setInputFocused(true);
+        }}
         onBlur={onInputBlur}
         autoCorrect={false}
         spellCheck={false}

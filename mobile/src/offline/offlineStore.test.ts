@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { File, __directories, __files } from "expo-file-system";
 import type {
-  HarnessMessage,
   HarnessSession,
   HarnessConversation,
 } from "@opencuria/chat-core/harness";
@@ -38,7 +37,7 @@ const user: AuthUser = {
   first_name: "Ada",
   last_name: "Lovelace",
   organizations: [],
-} as unknown as AuthUser;
+};
 
 function session(id: string, parentId: string | null = null): HarnessSession {
   return buildHarnessSession({
@@ -64,7 +63,7 @@ function transcript(
         role: "assistant",
         content: "",
         parts: [],
-      } as HarnessMessage,
+      },
     ],
     todos: [],
   };

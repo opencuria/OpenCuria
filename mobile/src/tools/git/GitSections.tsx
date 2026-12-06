@@ -139,7 +139,9 @@ export function GraphHeader({
             selected: activeFilter === b.name,
           })),
         ]}
-        onSelect={(id) => onFilter(id || null)}
+        onSelect={(id) => {
+          onFilter(id || null);
+        }}
         style={styles.filterMenu}
         testID="git-graph-filter"
       >

@@ -123,18 +123,18 @@ describe("AppsSheet", () => {
     expect(screen.getByRole("button", { name: "Install Game" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Open Todo" })).toBeTruthy();
 
-    await act(async () =>
+    await act(async () => {
       fireEvent.press(
         screen.getByRole("button", { name: "Todo, Version 1.1.0" }),
-      ),
-    );
+      );
+    });
     expect(apps.open).toHaveBeenCalledWith("todo");
 
-    await act(async () =>
+    await act(async () => {
       fireEvent.press(
         screen.getByRole("button", { name: "Game, Version 1.1.0 · 1.9 MB" }),
-      ),
-    );
+      );
+    });
     expect(apps.install).toHaveBeenCalledWith("game");
     expect(apps.open).not.toHaveBeenCalledWith("game");
   });
@@ -142,11 +142,11 @@ describe("AppsSheet", () => {
   it("updates an outdated app before opening it", async () => {
     const apps = state();
     renderSheet(apps);
-    await act(async () =>
+    await act(async () => {
       fireEvent.press(
         screen.getByRole("button", { name: "Tip, Version 1.1.0 → 1.2.0" }),
-      ),
-    );
+      );
+    });
     expect(apps.install).toHaveBeenCalledWith("tip");
     expect(apps.open).toHaveBeenCalledWith("tip");
   });
@@ -221,9 +221,9 @@ describe("AppsSheet", () => {
     ).toBeTruthy();
     expect(screen.getByText("other.example")).toBeTruthy();
 
-    await act(async () =>
-      fireEvent.press(screen.getByRole("button", { name: "Open Chess" })),
-    );
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Open Chess" }));
+    });
     expect(apps.open).toHaveBeenCalledWith("chess");
 
     fireEvent.press(screen.getByRole("button", { name: "Actions for Chess" }));
@@ -262,9 +262,9 @@ describe("AppsSheet", () => {
     expect(screen.getByText("Couldn’t load apps")).toBeTruthy();
     expect(screen.getByText("Network request failed")).toBeTruthy();
     expect(apps.refresh).toHaveBeenCalledTimes(1);
-    await act(async () =>
-      fireEvent.press(screen.getByRole("button", { name: "Retry" })),
-    );
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+    });
     expect(apps.refresh).toHaveBeenCalledTimes(2);
   });
 });
@@ -331,7 +331,9 @@ describe("useApps", () => {
         local as unknown as AppInstaller,
       ),
     );
-    await waitFor(() => expect(result.current.loaded).toBe(true));
+    await waitFor(() => {
+      expect(result.current.loaded).toBe(true);
+    });
     expect(result.current.rows[0]?.state).toBe("available");
 
     await act(async () => {
@@ -381,7 +383,9 @@ describe("useApps", () => {
         local as unknown as AppInstaller,
       ),
     );
-    await waitFor(() => expect(result.current.loaded).toBe(true));
+    await waitFor(() => {
+      expect(result.current.loaded).toBe(true);
+    });
 
     await act(async () => {
       const results = await Promise.all([
@@ -415,7 +419,9 @@ describe("useApps", () => {
         local as unknown as AppInstaller,
       ),
     );
-    await waitFor(() => expect(result.current.rows).toHaveLength(1));
+    await waitFor(() => {
+      expect(result.current.rows).toHaveLength(1);
+    });
 
     await act(async () => result.current.open("game"));
 
@@ -434,7 +440,9 @@ describe("useApps", () => {
         local as unknown as AppInstaller,
       ),
     );
-    await waitFor(() => expect(result.current.loaded).toBe(true));
+    await waitFor(() => {
+      expect(result.current.loaded).toBe(true);
+    });
     expect(result.current.rows[0]).toMatchObject({
       appId: "chess",
       state: "installed",
@@ -466,7 +474,9 @@ describe("useApps", () => {
         local as unknown as AppInstaller,
       ),
     );
-    await waitFor(() => expect(result.current.loaded).toBe(true));
+    await waitFor(() => {
+      expect(result.current.loaded).toBe(true);
+    });
     await act(async () => {
       expect(await result.current.install("game")).toBe(false);
     });

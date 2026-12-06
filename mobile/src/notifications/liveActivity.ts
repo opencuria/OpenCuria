@@ -17,7 +17,9 @@ function wrap(
       const subscription = instance.addPushTokenListener(({ pushToken }) => {
         if (pushToken) listener(pushToken);
       });
-      return () => subscription.remove();
+      return () => {
+        subscription.remove();
+      };
     },
   };
 }

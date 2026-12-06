@@ -23,9 +23,9 @@ describe("ChatController", () => {
     // The run finished while the app was in the background.
     rows.set("root", session("root", { status: "idle", unread: true }));
     realtime.reconnect!();
-    await vi.waitFor(() =>
-      expect(client.harness.markRead).toHaveBeenCalledWith("root"),
-    );
+    await vi.waitFor(() => {
+      expect(client.harness.markRead).toHaveBeenCalledWith("root");
+    });
     expect(controller.getSnapshot().sessions[0]).toMatchObject({
       status: "idle",
       unread: false,
@@ -49,21 +49,21 @@ describe("ChatController", () => {
       session_id: "root",
       status: "idle",
     });
-    await vi.waitFor(() =>
+    await vi.waitFor(() => {
       expect(controller.getSnapshot().sessions[0]).toMatchObject({
         status: "idle",
         unread: true,
-      }),
-    );
+      });
+    });
     expect(client.harness.markRead).not.toHaveBeenCalled();
 
     // Back in the foreground, the refresh reads the chat on screen.
     visible = true;
     rows.set("root", session("root", { status: "idle", unread: true }));
     await controller.refresh();
-    await vi.waitFor(() =>
-      expect(client.harness.markRead).toHaveBeenCalledWith("root"),
-    );
+    await vi.waitFor(() => {
+      expect(client.harness.markRead).toHaveBeenCalledWith("root");
+    });
     controller.dispose();
   });
 

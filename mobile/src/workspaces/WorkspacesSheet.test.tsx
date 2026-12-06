@@ -233,9 +233,9 @@ it("offers a retry when workspaces could not load", async () => {
   expect(screen.queryByText("No workspaces yet")).toBeNull();
   // Retry is not the same action, so creating stays available.
   expect(screen.getByTestId("new-workspace")).toBeTruthy();
-  await act(async () =>
-    fireEvent.press(screen.getByRole("button", { name: "Retry" })),
-  );
+  await act(async () => {
+    fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+  });
   expect(onRefresh).toHaveBeenCalledTimes(1);
   tree.unmount();
 });
@@ -247,16 +247,18 @@ it("starts, stops and removes workspaces from their row menu", async () => {
 
   fireEvent.press(screen.getByRole("button", { name: "Actions for docs" }));
   fireEvent.press(screen.getByRole("button", { name: "Start" }));
-  await waitFor(() =>
-    expect(client.workspaces.resume).toHaveBeenCalledWith("ws-docs"),
-  );
-  await waitFor(() => expect(onRefresh).toHaveBeenCalled());
+  await waitFor(() => {
+    expect(client.workspaces.resume).toHaveBeenCalledWith("ws-docs");
+  });
+  await waitFor(() => {
+    expect(onRefresh).toHaveBeenCalled();
+  });
 
   fireEvent.press(screen.getByRole("button", { name: "Actions for api" }));
   fireEvent.press(screen.getByRole("button", { name: "Stop" }));
-  await waitFor(() =>
-    expect(client.workspaces.stop).toHaveBeenCalledWith("ws-api"),
-  );
+  await waitFor(() => {
+    expect(client.workspaces.stop).toHaveBeenCalledWith("ws-api");
+  });
 
   fireEvent.press(screen.getByRole("button", { name: "Actions for api" }));
   fireEvent.press(screen.getByRole("button", { name: "Remove workspace" }));
@@ -341,13 +343,13 @@ it("edits plugins and credentials on the pushed Plugins & Credentials page", asy
     }),
   ).toBeTruthy();
   fireEvent.press(screen.getByTestId("workspace-save"));
-  await waitFor(() =>
+  await waitFor(() => {
     expect(client.workspaces.update).toHaveBeenCalledWith("ws-api", {
       name: "api",
       credential_ids: ["credential-github"],
       plugin_ids: ["plugin-github"],
-    }),
-  );
+    });
+  });
   tree.unmount();
 });
 
@@ -356,9 +358,9 @@ it("attaches plugin credentials and blocks creation without them", async () => {
   await screen.findByTestId("form-section-running");
   fireEvent.press(screen.getByRole("button", { name: "New workspace" }));
   const sheet = await screen.findByTestId("create-workspace-sheet");
-  await waitFor(() =>
-    expect(within(sheet).getByRole("switch", { name: "GitHub" })).toBeTruthy(),
-  );
+  await waitFor(() => {
+    expect(within(sheet).getByRole("switch", { name: "GitHub" })).toBeTruthy();
+  });
 
   fireEvent.changeText(within(sheet).getByLabelText("Name"), "billing");
   fireEvent.changeText(
@@ -391,7 +393,7 @@ it("attaches plugin credentials and blocks creation without them", async () => {
   );
   fireEvent.press(within(sheet).getByRole("button", { name: "Increase CPU" }));
   fireEvent.press(screen.getByTestId("workspace-create"));
-  await waitFor(() =>
+  await waitFor(() => {
     expect(client.workspaces.create).toHaveBeenCalledWith({
       name: "billing",
       image_id: "instance-ubuntu",
@@ -402,9 +404,11 @@ it("attaches plugin credentials and blocks creation without them", async () => {
       qemu_vcpus: 3,
       qemu_memory_mb: 4096,
       qemu_disk_size_gb: 50,
-    }),
-  );
-  await waitFor(() => expect(onRefresh).toHaveBeenCalled());
+    });
+  });
+  await waitFor(() => {
+    expect(onRefresh).toHaveBeenCalled();
+  });
   expect(screen.queryByTestId("create-workspace-sheet")).toBeNull();
   tree.unmount();
 });
@@ -425,15 +429,15 @@ it("creates Windows workspaces with at least the image minimums", async () => {
   await screen.findByTestId("form-section-running");
   fireEvent.press(screen.getByRole("button", { name: "New workspace" }));
   const sheet = await screen.findByTestId("create-workspace-sheet");
-  await waitFor(() =>
+  await waitFor(() => {
     expect(
       within(sheet).getByRole("button", { name: "Windows 11 · Windows" }),
-    ).toBeTruthy(),
-  );
+    ).toBeTruthy();
+  });
 
   fireEvent.changeText(within(sheet).getByLabelText("Name"), "windows");
   fireEvent.press(screen.getByTestId("workspace-create"));
-  await waitFor(() =>
+  await waitFor(() => {
     expect(client.workspaces.create).toHaveBeenCalledWith(
       expect.objectContaining({
         image_id: "instance-ubuntu",
@@ -441,7 +445,7 @@ it("creates Windows workspaces with at least the image minimums", async () => {
         qemu_memory_mb: 8192,
         qemu_disk_size_gb: 64,
       }),
-    ),
-  );
+    );
+  });
   tree.unmount();
 });

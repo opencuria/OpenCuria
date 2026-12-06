@@ -74,7 +74,9 @@ export function GitBranchSheet({
           label="Check out new branch"
           selected={checkout}
           multiple
-          onPress={() => setCheckout((value) => !value)}
+          onPress={() => {
+            setCheckout((value) => !value);
+          }}
         />
       ) : null}
       <Button

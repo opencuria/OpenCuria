@@ -151,7 +151,9 @@ describe("ChatController steering and scheduled messages", () => {
       user_message_id: "user-9",
     });
 
-    await vi.waitFor(() => expect(timelineKept(client, "root")).toBe(true));
+    await vi.waitFor(() => {
+      expect(timelineKept(client, "root")).toBe(true);
+    });
     controller.dispose();
   });
 });

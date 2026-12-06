@@ -151,7 +151,7 @@ export function GitCommitBox({
     if (generated) setMessage(generated);
   };
 
-  const confirmMergeAbort = () =>
+  const confirmMergeAbort = () => {
     Alert.alert(
       "Abort merge?",
       "This discards the in-progress merge and restores the working tree to its state before the merge. Local merge changes will be lost.",
@@ -164,6 +164,7 @@ export function GitCommitBox({
         },
       ],
     );
+  };
 
   return (
     <View style={styles.commitBox}>

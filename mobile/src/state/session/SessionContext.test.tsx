@@ -84,7 +84,9 @@ function Harness({
   onValue: (value: ReturnType<typeof useSession>) => void;
 }): React.JSX.Element {
   const value = useSession();
-  React.useEffect(() => onValue(value), [value, onValue]);
+  React.useEffect(() => {
+    onValue(value);
+  }, [value, onValue]);
   return <></>;
 }
 
@@ -140,7 +142,9 @@ describe("SessionProvider", () => {
         <Harness onValue={current} />
       </SessionProvider>,
     );
-    await waitFor(() => expect(current.mock.lastCall?.[0].booting).toBe(false));
+    await waitFor(() => {
+      expect(current.mock.lastCall?.[0].booting).toBe(false);
+    });
 
     await act(async () => {
       await current.mock.lastCall![0].login(
@@ -200,7 +204,9 @@ describe("SessionProvider", () => {
         <Harness onValue={current} />
       </SessionProvider>,
     );
-    await waitFor(() => expect(current.mock.lastCall?.[0].booting).toBe(false));
+    await waitFor(() => {
+      expect(current.mock.lastCall?.[0].booting).toBe(false);
+    });
     expect(current.mock.lastCall?.[0].signingIn).toBe(false);
 
     let signIn!: Promise<void>;
@@ -255,7 +261,9 @@ describe("SessionProvider", () => {
         <Harness onValue={current} />
       </SessionProvider>,
     );
-    await waitFor(() => expect(current.mock.lastCall?.[0].booting).toBe(false));
+    await waitFor(() => {
+      expect(current.mock.lastCall?.[0].booting).toBe(false);
+    });
     expect(current.mock.lastCall?.[0].session?.refreshToken).toBe("r");
     expect(current.mock.lastCall?.[0].sessionExpired).toBe(false);
     expect(current.mock.lastCall?.[0].error).toMatch(/retry/i);
@@ -280,7 +288,9 @@ describe("SessionProvider", () => {
         <Harness onValue={current} />
       </SessionProvider>,
     );
-    await waitFor(() => expect(client.auth.me).toHaveBeenCalled());
+    await waitFor(() => {
+      expect(client.auth.me).toHaveBeenCalled();
+    });
     await act(async () => {
       await current.mock.lastCall![0].signOut();
     });
@@ -317,7 +327,9 @@ describe("SessionProvider", () => {
         <Harness onValue={current} />
       </SessionProvider>,
     );
-    await waitFor(() => expect(current.mock.lastCall?.[0].booting).toBe(false));
+    await waitFor(() => {
+      expect(current.mock.lastCall?.[0].booting).toBe(false);
+    });
     expect(current.mock.lastCall?.[0].sessionExpired).toBe(true);
     expect(current.mock.lastCall?.[0].session).toBeNull();
     expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith(
@@ -337,7 +349,9 @@ describe("SessionProvider", () => {
         <Harness onValue={current} />
       </SessionProvider>,
     );
-    await waitFor(() => expect(current.mock.lastCall?.[0].booting).toBe(false));
+    await waitFor(() => {
+      expect(current.mock.lastCall?.[0].booting).toBe(false);
+    });
     await act(async () => {
       await current.mock.lastCall![0].login(
         "https://curia.example",
@@ -401,7 +415,9 @@ describe("SessionProvider", () => {
         <Harness onValue={current} />
       </SessionProvider>,
     );
-    await waitFor(() => expect(current.mock.lastCall?.[0].booting).toBe(false));
+    await waitFor(() => {
+      expect(current.mock.lastCall?.[0].booting).toBe(false);
+    });
     expect(mockStore.account).toHaveBeenCalledWith(
       "https://curia.example/api/v1|org-a|7",
     );
@@ -414,9 +430,13 @@ describe("SessionProvider", () => {
 
     // The network returns: the server answers again and takes over.
     await act(async () => {
-      mockNetwork.forEach((listener) => listener(true));
+      mockNetwork.forEach((listener) => {
+        listener(true);
+      });
     });
-    await waitFor(() => expect(current.mock.lastCall?.[0].offline).toBe(false));
+    await waitFor(() => {
+      expect(current.mock.lastCall?.[0].offline).toBe(false);
+    });
     expect(current.mock.lastCall?.[0].user.first_name).toBe("User");
     expect(client.realtime.connect).toHaveBeenCalled();
   });
@@ -430,7 +450,9 @@ describe("SessionProvider", () => {
         <Harness onValue={current} />
       </SessionProvider>,
     );
-    await waitFor(() => expect(current.mock.lastCall?.[0].booting).toBe(false));
+    await waitFor(() => {
+      expect(current.mock.lastCall?.[0].booting).toBe(false);
+    });
     await act(async () => {
       await current.mock.lastCall![0].login(
         "https://curia.example",
@@ -444,7 +466,9 @@ describe("SessionProvider", () => {
     expect(mockSaved.saveProfile).toHaveBeenCalledWith(profile, [orgA, orgB]);
 
     await act(async () => {
-      mockNetwork.forEach((listener) => listener(false));
+      mockNetwork.forEach((listener) => {
+        listener(false);
+      });
     });
     expect(current.mock.lastCall?.[0]).toMatchObject({
       offline: true,
@@ -473,7 +497,9 @@ describe("SessionProvider", () => {
         <Harness onValue={main} />
       </SessionScope>,
     );
-    await waitFor(() => expect(main.mock.lastCall?.[0].booting).toBe(false));
+    await waitFor(() => {
+      expect(main.mock.lastCall?.[0].booting).toBe(false);
+    });
     await act(async () => {
       await main.mock.lastCall![0].login(
         "https://curia.example",
@@ -487,9 +513,9 @@ describe("SessionProvider", () => {
         <Harness onValue={companion} />
       </SessionScope>,
     );
-    await waitFor(() =>
-      expect(companion.mock.lastCall?.[0].client).toBe(client),
-    );
+    await waitFor(() => {
+      expect(companion.mock.lastCall?.[0].client).toBe(client);
+    });
     expect(companion.mock.lastCall?.[0].user.email).toBe("user@example.test");
     expect(mockCreateClient).toHaveBeenCalledTimes(1);
 
@@ -500,13 +526,13 @@ describe("SessionProvider", () => {
         jest.mocked(SecureStore.setItemAsync).mock.lastCall![1],
       );
     mainRoot.unmount();
-    await waitFor(() =>
-      expect(companion.mock.lastCall?.[0].client).toBe(successor),
-    );
-    await waitFor(() =>
+    await waitFor(() => {
+      expect(companion.mock.lastCall?.[0].client).toBe(successor);
+    });
+    await waitFor(() => {
       expect(companion.mock.lastCall?.[0].user?.email).toBe(
         "user@example.test",
-      ),
-    );
+      );
+    });
   });
 });

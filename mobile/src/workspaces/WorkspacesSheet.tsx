@@ -95,7 +95,9 @@ export function WorkspacesSheet({
   };
   const retry = () => {
     setRetrying(true);
-    void onRefresh().finally(() => setRetrying(false));
+    void onRefresh().finally(() => {
+      setRetrying(false);
+    });
   };
   const changed = (ok: boolean) => {
     if (ok) void onRefresh();
@@ -169,18 +171,26 @@ export function WorkspacesSheet({
       // An update cannot start while the workspace is busy.
       badge: update && !state.busy ? "Update" : undefined,
       disabled: !canOpen(workspace),
-      onPress: canOpen(workspace) ? () => open(workspace) : undefined,
+      onPress: canOpen(workspace)
+        ? () => {
+            open(workspace);
+          }
+        : undefined,
       onInfo:
         workspace.status === "deleted"
           ? undefined
-          : () => setDetailId(workspace.id),
+          : () => {
+              setDetailId(workspace.id);
+            },
       infoLabel: `Details for ${workspace.name}`,
       actions: workspaceMenuActions(workspace, state, {
         canOpenChat: canOpen(workspace),
       }),
       leadingSwipe: leading,
       trailingSwipe: trailing,
-      onAction: (id) => act(workspace, id),
+      onAction: (id) => {
+        act(workspace, id);
+      },
     };
   };
 
@@ -210,7 +220,9 @@ export function WorkspacesSheet({
       primaryAction={{
         title: "New workspace",
         symbol: "plus",
-        onPress: () => setCreating(true),
+        onPress: () => {
+          setCreating(true);
+        },
         testID: "new-workspace",
       }}
       actions={
@@ -251,7 +263,9 @@ export function WorkspacesSheet({
                   action: {
                     title: "New workspace",
                     symbol: "plus",
-                    onPress: () => setCreating(true),
+                    onPress: () => {
+                      setCreating(true);
+                    },
                     testID: "empty-new-workspace",
                   },
                 },
@@ -265,7 +279,9 @@ export function WorkspacesSheet({
         catalog={catalog}
         organizationId={organizationId}
         canOpenChat={Boolean(detail && canOpen(detail))}
-        onClose={() => setDetailId(null)}
+        onClose={() => {
+          setDetailId(null);
+        }}
         onOpenChat={(workspace) => {
           setDetailId(null);
           open(workspace);
@@ -277,7 +293,9 @@ export function WorkspacesSheet({
         client={client}
         catalog={catalog}
         organizationId={organizationId}
-        onClose={() => setCreating(false)}
+        onClose={() => {
+          setCreating(false);
+        }}
         onCreated={async () => {
           setCreating(false);
           await onRefresh();
@@ -287,7 +305,9 @@ export function WorkspacesSheet({
         workspace={capturing}
         client={client}
         catalog={catalog}
-        onClose={() => setCaptureId(null)}
+        onClose={() => {
+          setCaptureId(null);
+        }}
         onCaptured={async () => {
           await Promise.allSettled([onRefresh(), catalog.reload()]);
         }}

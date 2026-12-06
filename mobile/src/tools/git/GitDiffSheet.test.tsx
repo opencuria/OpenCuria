@@ -80,7 +80,9 @@ it("releases an image that arrives after the sheet closed", async () => {
     loadImage: () => new Promise((done) => (resolve = done)),
   });
   unmount();
-  await act(async () => resolve(cached));
+  await act(async () => {
+    resolve(cached);
+  });
   expect(release).toHaveBeenCalledTimes(1);
 });
 

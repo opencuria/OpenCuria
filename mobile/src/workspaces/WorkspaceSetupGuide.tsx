@@ -164,7 +164,9 @@ export function WorkspaceSetupGuide({
                 compact
                 shape="capsule"
                 style={styles.action}
-                onPress={() => run(step)}
+                onPress={() => {
+                  run(step);
+                }}
                 testID={`workspace-setup-action-${step.id}`}
               />
             ) : null}
@@ -176,7 +178,9 @@ export function WorkspaceSetupGuide({
         client={client}
         catalog={catalog}
         organizationId={organizationId}
-        onClose={() => setCreating(false)}
+        onClose={() => {
+          setCreating(false);
+        }}
         onCreated={async () => {
           setCreating(false);
           await onCreated();

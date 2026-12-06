@@ -209,7 +209,9 @@ export function useApps(
     return () => {
       generation.current += 1;
       if (timer) clearTimeout(timer);
-      detach.forEach((off) => off());
+      detach.forEach((off) => {
+        off();
+      });
     };
   }, [server, scope, refresh]);
 
@@ -284,11 +286,12 @@ export function useApps(
             workspaceId: app.workspace_id,
             fileRequest: (sha256) =>
               client.apps.fileRequest(app.id, version.id, sha256),
-            onProgress: ({ done, total }) =>
+            onProgress: ({ done, total }) => {
               setProgress((current) => ({
                 ...current,
                 [appId]: total ? done / total : 1,
-              })),
+              }));
+            },
           });
           await reloadInstalled();
           showToast({

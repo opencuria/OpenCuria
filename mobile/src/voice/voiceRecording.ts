@@ -221,7 +221,9 @@ export class VoiceRecording {
       this.capture = capture;
       this.origin = Date.now();
       this.stopInterrupted = capture.onInterrupted(() => void this.finish());
-      this.timer = setInterval(() => this.tick(), VOICE_LEVEL_INTERVAL_MS);
+      this.timer = setInterval(() => {
+        this.tick();
+      }, VOICE_LEVEL_INTERVAL_MS);
       this.update({ phase: "recording" });
       return true;
     } catch {
@@ -237,7 +239,10 @@ export class VoiceRecording {
    * once ready. What was shown becomes the visual timeline beside the audio.
    */
   async finish(send = false): Promise<void> {
-    if (this.phase === "starting") return this.cancel();
+    if (this.phase === "starting") {
+      this.cancel();
+      return;
+    }
     if (this.phase !== "recording" || !this.capture || this.ended) return;
     this.update({ phase: "finishing" });
     if (this.timer) clearInterval(this.timer);

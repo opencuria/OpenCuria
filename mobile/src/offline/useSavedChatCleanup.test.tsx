@@ -33,17 +33,31 @@ describe("useSavedChatCleanup", () => {
     const store = {
       cleanUp: jest.fn().mockResolvedValue(undefined),
     } as unknown as OfflineStore;
-    const { unmount } = renderHook(() => useSavedChatCleanup(SCOPE, store));
+    const { unmount } = renderHook(() => {
+      useSavedChatCleanup(SCOPE, store);
+    });
 
     expect(store.cleanUp).not.toHaveBeenCalled();
-    act(() => jest.advanceTimersByTime(CLEANUP_DELAY_MS));
+    act(() => {
+      jest.advanceTimersByTime(CLEANUP_DELAY_MS);
+    });
     expect(store.cleanUp).toHaveBeenCalledWith(SCOPE);
 
     // Coming back soon does not clean up again; hours later it does.
-    act(() => changes.forEach((change) => change("active")));
+    act(() => {
+      changes.forEach((change) => {
+        change("active");
+      });
+    });
     expect(store.cleanUp).toHaveBeenCalledTimes(1);
-    act(() => jest.setSystemTime(Date.now() + CLEANUP_INTERVAL_MS));
-    act(() => changes.forEach((change) => change("active")));
+    act(() => {
+      jest.setSystemTime(Date.now() + CLEANUP_INTERVAL_MS);
+    });
+    act(() => {
+      changes.forEach((change) => {
+        change("active");
+      });
+    });
     expect(store.cleanUp).toHaveBeenCalledTimes(2);
 
     unmount();
@@ -52,8 +66,12 @@ describe("useSavedChatCleanup", () => {
 
   it("waits for an account", () => {
     const store = { cleanUp: jest.fn() } as unknown as OfflineStore;
-    renderHook(() => useSavedChatCleanup(null, store));
-    act(() => jest.advanceTimersByTime(CLEANUP_DELAY_MS));
+    renderHook(() => {
+      useSavedChatCleanup(null, store);
+    });
+    act(() => {
+      jest.advanceTimersByTime(CLEANUP_DELAY_MS);
+    });
     expect(store.cleanUp).not.toHaveBeenCalled();
   });
 });

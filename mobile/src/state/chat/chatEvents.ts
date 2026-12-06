@@ -63,26 +63,42 @@ export abstract class ChatEvents extends ChatSync {
   private bindRealtime(): void {
     const on = this.client.realtime.on.bind(this.client.realtime);
     this.detachRealtime.push(
-      on("connect", () => this.setConnected(true)),
-      on("disconnect", () => this.setConnected(false)),
+      on("connect", () => {
+        this.setConnected(true);
+      }),
+      on("disconnect", () => {
+        this.setConnected(false);
+      }),
       this.client.realtime.onReconnect(() => {
         void this.refresh().catch(() => undefined);
       }),
-      on("harness.part_updated", (event) => this.onPartUpdated(event)),
-      on("harness.todo_updated", (event) => this.onTodoUpdated(event)),
-      on("harness.subtask_started", (event) => this.onSubtaskStarted(event)),
-      on("harness.subtask_finished", (event) => this.onSubtaskFinished(event)),
-      on("harness.session_status", (event) => this.onSessionStatus(event)),
-      on("harness.permission_required", (event) =>
-        this.onPermissionRequired(event),
-      ),
-      on("harness.question_required", (event) =>
-        this.onQuestionRequired(event),
-      ),
-      on("harness.steer_queue", (event) => this.onSteerQueue(event)),
-      on("harness.scheduled_messages", (event) =>
-        this.onScheduledMessages(event),
-      ),
+      on("harness.part_updated", (event) => {
+        this.onPartUpdated(event);
+      }),
+      on("harness.todo_updated", (event) => {
+        this.onTodoUpdated(event);
+      }),
+      on("harness.subtask_started", (event) => {
+        this.onSubtaskStarted(event);
+      }),
+      on("harness.subtask_finished", (event) => {
+        this.onSubtaskFinished(event);
+      }),
+      on("harness.session_status", (event) => {
+        this.onSessionStatus(event);
+      }),
+      on("harness.permission_required", (event) => {
+        this.onPermissionRequired(event);
+      }),
+      on("harness.question_required", (event) => {
+        this.onQuestionRequired(event);
+      }),
+      on("harness.steer_queue", (event) => {
+        this.onSteerQueue(event);
+      }),
+      on("harness.scheduled_messages", (event) => {
+        this.onScheduledMessages(event);
+      }),
       on("harness.conversations_changed", (event) => {
         if (event.workspace_id === this.workspaceId)
           void this.refresh().catch(() => undefined);

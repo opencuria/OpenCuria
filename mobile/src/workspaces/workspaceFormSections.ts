@@ -254,7 +254,9 @@ export function pluginCredentialSections({
           subtitle: subtitle.text,
           subtitleTone: subtitle.tone,
           value: selected,
-          onChange: () => togglePlugin(plugin.id),
+          onChange: () => {
+            togglePlugin(plugin.id);
+          },
           disabled,
         },
         ...(selected
@@ -276,7 +278,9 @@ export function pluginCredentialSections({
         subtitle: "Turn off to save",
         subtitleTone: "danger",
         value: true,
-        onChange: () => togglePlugin(id),
+        onChange: () => {
+          togglePlugin(id);
+        },
         disabled,
       }),
     ),
@@ -305,14 +309,15 @@ export function pluginCredentialSections({
         subtitleTone: connected ? "muted" : "warning",
         value: selected,
         disabled: disabled || (!connected && !selected),
-        onChange: () =>
+        onChange: () => {
           onCredentialIds(
             toggleWorkspaceCredentialSelection(
               credentialIds,
               credential,
               catalog.credentials,
             ),
-          ),
+          );
+        },
       };
     }),
     ...selection.unavailableCredentialIds.map(
@@ -323,8 +328,9 @@ export function pluginCredentialSections({
         subtitle: "Turn off to save",
         subtitleTone: "danger",
         value: true,
-        onChange: () =>
-          onCredentialIds(credentialIds.filter((entry) => entry !== id)),
+        onChange: () => {
+          onCredentialIds(credentialIds.filter((entry) => entry !== id));
+        },
         disabled,
       }),
     ),
@@ -386,7 +392,9 @@ export function resourceRows({
       max: limits.maxVcpus,
       step: 1,
       format: formatVcpus,
-      onChange: (vcpus) => onChange({ ...resources, vcpus }),
+      onChange: (vcpus) => {
+        onChange({ ...resources, vcpus });
+      },
       disabled,
     },
     {
@@ -398,7 +406,9 @@ export function resourceRows({
       max: limits.maxMemoryMb,
       step: memoryStep(resources.memoryMb),
       format: formatMemory,
-      onChange: (memoryMb) => onChange({ ...resources, memoryMb }),
+      onChange: (memoryMb) => {
+        onChange({ ...resources, memoryMb });
+      },
       disabled,
     },
     {
@@ -410,7 +420,9 @@ export function resourceRows({
       max: limits.maxDiskSizeGb,
       step: diskStep(resources.diskSizeGb),
       format: formatDisk,
-      onChange: (diskSizeGb) => onChange({ ...resources, diskSizeGb }),
+      onChange: (diskSizeGb) => {
+        onChange({ ...resources, diskSizeGb });
+      },
       disabled,
     },
   ];

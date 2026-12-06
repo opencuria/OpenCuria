@@ -132,7 +132,9 @@ export function WorkspaceToolsSheet({
                     value: item.id,
                     label: item.label,
                   }))}
-                  onChange={(value) => setTool(value as WorkspaceToolId)}
+                  onChange={(value) => {
+                    setTool(value as WorkspaceToolId);
+                  }}
                   testID="workspace-tools-sections"
                 />
               </View>
@@ -141,9 +143,9 @@ export function WorkspaceToolsSheet({
                 values={TOOLS.map((item) => item.label)}
                 selectedIndex={TOOLS.findIndex((item) => item.id === tool)}
                 appearance={theme.scheme}
-                onChange={({ nativeEvent }) =>
-                  select(nativeEvent.selectedSegmentIndex)
-                }
+                onChange={({ nativeEvent }) => {
+                  select(nativeEvent.selectedSegmentIndex);
+                }}
                 style={styles.segments}
                 testID="workspace-tools-sections"
               />

@@ -85,7 +85,9 @@ export function PdfPreview({
       useNativeDriver: true,
     });
     fade.start();
-    return () => fade.stop();
+    return () => {
+      fade.stop();
+    };
   }, [counter, page]);
 
   if (!NativePdfView) return null;
@@ -97,14 +99,18 @@ export function PdfPreview({
         source={uri}
         contentInsetBottom={Platform.OS === "android" ? bottomInset : undefined}
         style={StyleSheet.absoluteFill}
-        onLoad={() => setLoaded(true)}
-        onError={(event) => onError(event.nativeEvent.message)}
-        onPageChange={(event) =>
+        onLoad={() => {
+          setLoaded(true);
+        }}
+        onError={(event) => {
+          onError(event.nativeEvent.message);
+        }}
+        onPageChange={(event) => {
           setPage({
             page: event.nativeEvent.page,
             count: event.nativeEvent.pageCount,
-          })
-        }
+          });
+        }}
       />
       {!loaded ? (
         <View style={styles.center} pointerEvents="none">

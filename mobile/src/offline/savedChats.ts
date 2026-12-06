@@ -298,7 +298,9 @@ export class SavedChatWriter {
 
   /** Follow the live chat; returns the stop function, which saves what is pending. */
   start(): () => void {
-    const unsubscribe = this.source.subscribe(() => this.observe());
+    const unsubscribe = this.source.subscribe(() => {
+      this.observe();
+    });
     this.observe();
     return () => {
       unsubscribe();
@@ -347,7 +349,9 @@ export class SavedChatWriter {
       this.pending = { ...this.pending, transcript, conversation };
       if (!chat.busy) {
         clearTimeout(this.pending.timer);
-        this.pending.timer = setTimeout(() => this.flush(), SAVE_DELAY_MS);
+        this.pending.timer = setTimeout(() => {
+          this.flush();
+        }, SAVE_DELAY_MS);
       }
       return;
     }
@@ -356,7 +360,9 @@ export class SavedChatWriter {
       conversation,
       // A chat just opened is saved soon even while its reply streams.
       timer: setTimeout(
-        () => this.flush(),
+        () => {
+          this.flush();
+        },
         chat.busy && !opened ? STREAMING_SAVE_DELAY_MS : SAVE_DELAY_MS,
       ),
     };

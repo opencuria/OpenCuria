@@ -133,7 +133,9 @@ function useTaskRuns(
   useEffect(() => {
     if (!active) return;
     const timer = setInterval(() => void reload(), ACTIVE_RUN_POLL_MS);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+    };
   }, [active, reload]);
   useEffect(
     () => () => {
@@ -296,7 +298,9 @@ function TaskSheet({
               ],
             },
           ],
-          onChange: (workspaceId) => edit({ ...form, workspaceId }),
+          onChange: (workspaceId) => {
+            edit({ ...form, workspaceId });
+          },
           disabled: busy,
         },
       ]
@@ -311,13 +315,14 @@ function TaskSheet({
       ];
 
   const knownSkills = new Set(skills.map((skill) => skill.id));
-  const toggleSkill = (id: string) =>
+  const toggleSkill = (id: string) => {
     edit({
       ...form,
       skillIds: form.skillIds.includes(id)
         ? form.skillIds.filter((entry) => entry !== id)
         : [...form.skillIds, id],
     });
+  };
   const skillRows: NativeFormRow[] = [
     ...skills.map(
       (skill): NativeFormRow => ({
@@ -326,7 +331,9 @@ function TaskSheet({
         label: skill.name,
         subtitle: skill.plugin_name || undefined,
         value: form.skillIds.includes(skill.id),
-        onChange: () => toggleSkill(skill.id),
+        onChange: () => {
+          toggleSkill(skill.id);
+        },
         disabled: busy,
       }),
     ),
@@ -340,7 +347,9 @@ function TaskSheet({
           subtitle: "Turn off to save",
           subtitleTone: "danger",
           value: true,
-          onChange: () => toggleSkill(id),
+          onChange: () => {
+            toggleSkill(id);
+          },
           disabled: busy,
         }),
       ),
@@ -360,7 +369,9 @@ function TaskSheet({
           placeholder: "Name, e.g. Weekly dependency review",
           value: form.name,
           prose: true,
-          onChange: (name) => edit({ ...form, name }),
+          onChange: (name) => {
+            edit({ ...form, name });
+          },
           disabled: busy,
         },
         ...workspaceRows,
@@ -383,7 +394,9 @@ function TaskSheet({
           multiline: true,
           lines: [3, 12],
           prose: true,
-          onChange: (prompt) => edit({ ...form, prompt }),
+          onChange: (prompt) => {
+            edit({ ...form, prompt });
+          },
           disabled: busy,
         },
         {
@@ -391,7 +404,9 @@ function TaskSheet({
           id: "task-model",
           label: "Model",
           value: agentSummary(form, catalog),
-          onPress: () => setModelSheet(true),
+          onPress: () => {
+            setModelSheet(true);
+          },
           disabled: busy,
         },
       ],
@@ -403,8 +418,12 @@ function TaskSheet({
       paused: !enabledAfterSave,
       nextRunAt: task && !dirty && task.enabled ? task.next_run_at : null,
       error: errors.schedule,
-      onSchedule: (schedule) => edit({ ...form, schedule }),
-      onTimezone: (timezone) => edit({ ...form, timezone }),
+      onSchedule: (schedule) => {
+        edit({ ...form, schedule });
+      },
+      onTimezone: (timezone) => {
+        edit({ ...form, timezone });
+      },
       disabled: busy,
       now,
     }),
@@ -540,11 +559,12 @@ function TaskSheet({
                     symbolStatus: view.symbolStatus,
                     busy: view.busy,
                     onPress: sessionId
-                      ? () =>
+                      ? () => {
                           onOpenChat(
                             scheduleRunWorkspaceId(run, current),
                             sessionId,
-                          )
+                          );
+                        }
                       : undefined,
                   };
                 }),
@@ -554,7 +574,9 @@ function TaskSheet({
                         kind: "button" as const,
                         id: "runs-all",
                         title: `Show all ${runs.runs.length} runs`,
-                        onPress: () => setAllRuns(true),
+                        onPress: () => {
+                          setAllRuns(true);
+                        },
                       },
                     ]
                   : []),
@@ -608,7 +630,9 @@ function TaskSheet({
     >
       <ModelSheet
         visible={modelSheet}
-        onClose={() => setModelSheet(false)}
+        onClose={() => {
+          setModelSheet(false);
+        }}
         models={models}
         recentModelIds={catalog.recentModelIds}
         model={form.model}

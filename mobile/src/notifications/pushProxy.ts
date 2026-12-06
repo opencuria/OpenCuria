@@ -83,7 +83,9 @@ export function createPushProxy(
       if (!origin)
         throw new Error("This app build has no valid push service URL.");
       const abort = new AbortController();
-      const timer = setTimeout(() => abort.abort(), timeoutMs);
+      const timer = setTimeout(() => {
+        abort.abort();
+      }, timeoutMs);
       let response: Response;
       try {
         response = await fetchImpl(`${origin}/v1/registrations`, {

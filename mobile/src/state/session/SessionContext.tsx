@@ -91,7 +91,9 @@ export function SessionProvider({
   });
 
   const { setError } = handles;
-  const clearError = useCallback(() => setError(null), [setError]);
+  const clearError = useCallback(() => {
+    setError(null);
+  }, [setError]);
   const value = useMemo<SessionContextValue>(
     () => ({
       booting,

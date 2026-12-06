@@ -172,7 +172,11 @@ function renderPanel(client: OpenCuriaClient, media: MediaCache | null = null) {
   );
 }
 
-afterEach(() => act(() => dismissToast()));
+afterEach(() => {
+  act(() => {
+    dismissToast();
+  });
+});
 
 it("shows repository, branch and outgoing commits in one row and commits like VS Code", async () => {
   const { client, git } = fakeClient();
@@ -192,13 +196,13 @@ it("shows repository, branch and outgoing commits in one row and commits like VS
 
   fireEvent.changeText(screen.getByTestId("git-commit-message"), "Ship it");
   fireEvent.press(action);
-  await waitFor(() =>
+  await waitFor(() => {
     expect(git.operation).toHaveBeenCalledWith("ws", {
       operation: "commit",
       message: "Ship it",
       repo_path: "/workspace/app",
-    }),
-  );
+    });
+  });
   expect(await screen.findByLabelText("Committed on main")).toBeTruthy();
 });
 
@@ -212,7 +216,9 @@ it("shows the empty state instead of loading forever without repositories", asyn
   expect(screen.queryByTestId("git-loading")).toBeNull();
 
   fireEvent.press(screen.getByTestId("git-retry"));
-  await waitFor(() => expect(git.repos).toHaveBeenCalledTimes(2));
+  await waitFor(() => {
+    expect(git.repos).toHaveBeenCalledTimes(2);
+  });
   expect(await screen.findByTestId("git-empty")).toBeTruthy();
 });
 
@@ -250,12 +256,12 @@ it("opens the other actions on hold without committing, then runs Pull", async (
   expect(git.operation).toHaveBeenCalledTimes(operationsBeforeHold);
   expect(screen.getByRole("button", { name: "Commit & Push" })).toBeTruthy();
   fireEvent.press(screen.getByRole("button", { name: "Pull" }));
-  await waitFor(() =>
+  await waitFor(() => {
     expect(git.operation).toHaveBeenCalledWith("ws", {
       operation: "pull",
       repo_path: "/workspace/app",
-    }),
-  );
+    });
+  });
   expect(screen.getByTestId("git-commit-message")).toHaveDisplayValue(
     "Keep draft",
   );
@@ -266,11 +272,11 @@ it("generates a subject from the composer button and preserves it after a failed
   const { client, git } = fakeClient();
   renderPanel(client);
   fireEvent.press(await screen.findByTestId("git-generate-message"));
-  await waitFor(() =>
+  await waitFor(() => {
     expect(screen.getByTestId("git-commit-message")).toHaveDisplayValue(
       "Subject",
-    ),
-  );
+    );
+  });
   git.operation.mockRejectedValueOnce(new Error("Cannot commit"));
   fireEvent.press(screen.getByTestId("git-action"));
   expect(
@@ -289,19 +295,21 @@ it("keeps a commit's files after a checkout and opens a file's diff above it", a
 
   fireEvent.press(screen.getByLabelText("Actions for aaaaaaaa"));
   fireEvent.press(screen.getByLabelText("Checkout Commit"));
-  await waitFor(() => expect(git.commitDetails).toHaveBeenCalledTimes(2));
+  await waitFor(() => {
+    expect(git.commitDetails).toHaveBeenCalledTimes(2);
+  });
   expect(screen.getByText("1 FILE CHANGED")).toBeTruthy();
   expect(screen.queryByText("0 FILES CHANGED")).toBeNull();
 
   fireEvent.press(screen.getByTestId("git-commit-file"));
   expect(await screen.findByTestId("git-diff-sheet")).toBeTruthy();
-  await waitFor(() =>
+  await waitFor(() => {
     expect(git.fileContent).toHaveBeenCalledWith("ws", {
       repoPath: "/workspace/app",
       path: "src/a.ts",
       revision: "aaaaaaaa11",
-    }),
-  );
+    });
+  });
 });
 
 it("streams the staged version of a changed image into the media cache", async () => {

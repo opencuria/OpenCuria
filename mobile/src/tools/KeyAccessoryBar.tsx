@@ -67,7 +67,9 @@ export function KeyAccessoryBar({
               accessibilityRole="button"
               accessibilityLabel={key.label}
               accessibilityState={{ selected: Boolean(key.selected) }}
-              onPress={() => onPress(key.id)}
+              onPress={() => {
+                onPress(key.id);
+              }}
               testID={`${testIDPrefix}-key-${key.id}`}
               android_ripple={{ color: theme.controlFill, borderless: false }}
               style={({ pressed }) => [

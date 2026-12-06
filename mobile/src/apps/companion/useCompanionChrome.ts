@@ -52,7 +52,9 @@ export function useCompanionSheet(initiallyOpen: boolean) {
       setShown(true);
       setOpen(true);
     });
-    return () => subscription.remove();
+    return () => {
+      subscription.remove();
+    };
   }, []);
   const show = useCallback(() => {
     setShown(true);
@@ -62,7 +64,9 @@ export function useCompanionSheet(initiallyOpen: boolean) {
     void KeyboardController.dismiss().catch(() => undefined);
     setOpen(false);
   }, []);
-  const hidden = useCallback(() => setShown(false), []);
+  const hidden = useCallback(() => {
+    setShown(false);
+  }, []);
   /** The user dragged the sheet; the keyboard needs its full height. */
   const dragged = useCallback((next: SheetDetent) => {
     if (next === "half")
@@ -127,7 +131,9 @@ export function useBackClose(handler: (() => boolean) | null): void {
       "hardwareBackPress",
       handler,
     );
-    return () => subscription.remove();
+    return () => {
+      subscription.remove();
+    };
   }, [handler]);
 }
 

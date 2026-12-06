@@ -139,8 +139,12 @@ describe("voice recordings", () => {
     const picture = renderHook(() => useRecordingSurface(IMAGE));
     expect(state.result.current.recording?.surface?.kind).toBe("image");
     // Like the viewer: the whole picture shows.
-    act(() => picture.result.current!.view());
-    act(() => setRecordingMode("point"));
+    act(() => {
+      picture.result.current!.view();
+    });
+    act(() => {
+      setRecordingMode("point");
+    });
     expect(state.result.current.pointing).toBe(true);
     act(() => {
       picture.result.current!.pointer({
@@ -156,7 +160,9 @@ describe("voice recordings", () => {
     });
     picture.unmount();
     expect(state.result.current.recording?.surface?.kind).toBe("file");
-    await act(async () => finishRecording());
+    await act(async () => {
+      finishRecording();
+    });
 
     const [id, json, frames] = files.files.adoptVisual.mock.calls[0]!;
     expect(id).toBe("clip-1");
@@ -206,7 +212,9 @@ describe("voice recordings", () => {
     const second = await record();
     expect(first.started).toBe(true);
     expect(second.started).toBe(false);
-    act(() => cancelRecording());
+    act(() => {
+      cancelRecording();
+    });
     expect(mockCapture.cancel).toHaveBeenCalled();
     expect(activeRecording()).toBeNull();
     expect(first.files.queue.add).not.toHaveBeenCalled();
@@ -231,7 +239,9 @@ describe("voice recordings", () => {
       durationMs: 600_087.4,
     });
     const { files } = await record();
-    await act(async () => finishRecording());
+    await act(async () => {
+      finishRecording();
+    });
     expect(files.queue.add).toHaveBeenCalledWith(
       expect.objectContaining({ durationMs: 600_000 }),
     );
@@ -243,7 +253,9 @@ describe("voice recordings", () => {
       durationMs: 150,
     });
     const { files, notify } = await record();
-    await act(async () => finishRecording());
+    await act(async () => {
+      finishRecording();
+    });
     expect(files.files.remove).toHaveBeenCalledWith({ id: "clip-1" });
     expect(files.queue.add).not.toHaveBeenCalled();
     expect(notify).toHaveBeenCalledWith(

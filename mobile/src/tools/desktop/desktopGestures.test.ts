@@ -246,12 +246,15 @@ function screen() {
   const touches = (list: [number, number, number][]) =>
     list.map(([id, x, y]) => ({ id, x, y }));
   return {
-    down: (now: number, ...list: [number, number, number][]) =>
-      record(screenDown(state, touches(list), now)),
-    move: (now: number, ...list: [number, number, number][]) =>
-      record(screenMove(state, touches(list), now)),
-    up: (now: number, ...list: [number, number, number][]) =>
-      record(screenUp(state, touches(list), now)),
+    down: (now: number, ...list: [number, number, number][]) => {
+      record(screenDown(state, touches(list), now));
+    },
+    move: (now: number, ...list: [number, number, number][]) => {
+      record(screenMove(state, touches(list), now));
+    },
+    up: (now: number, ...list: [number, number, number][]) => {
+      record(screenUp(state, touches(list), now));
+    },
     take() {
       const taken = actions;
       actions = [];

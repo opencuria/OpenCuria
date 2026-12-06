@@ -143,7 +143,9 @@ function CaptureSheet({
           placeholder: "Optional, e.g. Installed Playwright browsers",
           value: message,
           multiline: true,
-          onChange: (value) => setMessage(value.slice(0, MESSAGE_LIMIT)),
+          onChange: (value) => {
+            setMessage(value.slice(0, MESSAGE_LIMIT));
+          },
           disabled: submitting,
         },
       ],

@@ -62,7 +62,9 @@ export function FilesPanel({
               accessibilityRole="button"
               accessibilityLabel="Clear file search"
               hitSlop={8}
-              onPress={() => setQuery("")}
+              onPress={() => {
+                setQuery("");
+              }}
             >
               <CircleX size={16} color={theme.subtleText} />
             </Pressable>
@@ -85,7 +87,9 @@ export function FilesPanel({
         file={openPath}
         bottomInset={bottomInset}
         onInsertIntoChat={onInsertIntoChat}
-        onClose={() => setOpenPath(null)}
+        onClose={() => {
+          setOpenPath(null);
+        }}
       />
     </View>
   );

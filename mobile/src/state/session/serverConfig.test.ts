@@ -74,12 +74,14 @@ describe("isLocalNetworkHost", () => {
     "172.31.255.255",
     "[fd12:3456::1]",
     "[fe80::1]",
-  ])("treats %s as local", (host) =>
-    expect(isLocalNetworkHost(host)).toBe(true),
-  );
+  ])("treats %s as local", (host) => {
+    expect(isLocalNetworkHost(host)).toBe(true);
+  });
   it.each(["example.test", "1.1.1.1", "172.15.0.1", "[2001:db8::1]"])(
     "treats %s as public",
-    (host) => expect(isLocalNetworkHost(host)).toBe(false),
+    (host) => {
+      expect(isLocalNetworkHost(host)).toBe(false);
+    },
   );
 });
 

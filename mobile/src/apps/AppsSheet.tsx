@@ -142,7 +142,9 @@ export function AppsSheet({
       onPress: action ? run : undefined,
       actions: busy ? [] : actions,
       trailingSwipe: busy ? [] : swipe,
-      onAction: (id) => act(row, id),
+      onAction: (id) => {
+        act(row, id);
+      },
     };
   };
 

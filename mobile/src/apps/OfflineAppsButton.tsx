@@ -30,12 +30,16 @@ export function OfflineAppsButton({
       <Button
         title="Installed apps"
         variant="outline"
-        onPress={() => setVisible(true)}
+        onPress={() => {
+          setVisible(true);
+        }}
         testID="session-apps"
       />
       <AppsSheet
         visible={visible}
-        onClose={() => setVisible(false)}
+        onClose={() => {
+          setVisible(false);
+        }}
         apps={apps}
       />
     </>

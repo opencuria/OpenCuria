@@ -102,7 +102,13 @@ export function confirmDeleteTask(
       `Delete “${task.name}”?`,
       "The schedule is removed. Chats from earlier runs stay.",
       [
-        { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+        {
+          text: "Cancel",
+          style: "cancel",
+          onPress: () => {
+            resolve(false);
+          },
+        },
         {
           text: "Delete",
           style: "destructive",
@@ -125,7 +131,12 @@ export function confirmDeleteTask(
           },
         },
       ],
-      { cancelable: true, onDismiss: () => resolve(false) },
+      {
+        cancelable: true,
+        onDismiss: () => {
+          resolve(false);
+        },
+      },
     );
   });
 }

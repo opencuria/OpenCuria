@@ -120,9 +120,15 @@ export class File {
     if (destination.exists && !options?.idempotent)
       throw new Error("DestinationAlreadyExists");
     const aborted = new Promise<never>((_, reject) =>
-      options?.signal?.addEventListener("abort", () => reject(abortError()), {
-        once: true,
-      }),
+      options?.signal?.addEventListener(
+        "abort",
+        () => {
+          reject(abortError());
+        },
+        {
+          once: true,
+        },
+      ),
     );
     const body = await Promise.race([
       Promise.resolve().then(() => download(url, destination.uri)),

@@ -135,10 +135,12 @@ function setup(overrides: Partial<VoiceDictationOptions> = {}) {
 }
 
 async function record(view: ReturnType<typeof setup>["view"]) {
-  await act(async () => view.result.current!.start());
-  await waitFor(() =>
-    expect(view.result.current!.recording?.phase).toBe("recording"),
-  );
+  await act(async () => {
+    view.result.current!.start();
+  });
+  await waitFor(() => {
+    expect(view.result.current!.recording?.phase).toBe("recording");
+  });
 }
 
 beforeEach(() => {
@@ -171,8 +173,12 @@ it("records, saves the file and puts the text into the draft on screen", async (
   expect(meter.elapsedMs).toBe(1500);
   expect(meter.levels.length).toBe(3);
 
-  await act(async () => view.result.current!.finish(false));
-  await waitFor(() => expect(received).toEqual([["Fix the login.", false]]));
+  await act(async () => {
+    view.result.current!.finish(false);
+  });
+  await waitFor(() => {
+    expect(received).toEqual([["Fix the login.", false]]);
+  });
   expect(api.voice.transcribe).toHaveBeenCalledWith(
     "ws-1",
     {
@@ -184,7 +190,9 @@ it("records, saves the file and puts the text into the draft on screen", async (
   );
   expect(flushDrafts).toHaveBeenCalled();
   expect(view.result.current!.recording).toBeNull();
-  await waitFor(() => expect(view.result.current!.clips).toEqual([]));
+  await waitFor(() => {
+    expect(view.result.current!.clips).toEqual([]);
+  });
   expect(mockSaved.clips).toEqual([]);
   expect(mockSaved.audio.size).toBe(0);
 });
@@ -193,27 +201,37 @@ it("keeps an offline recording and transcribes it once the connection is back", 
   mockNetwork.online = false;
   const { view, api, received } = setup({ offline: true });
   await record(view);
-  await act(async () => view.result.current!.finish(true));
-  await waitFor(() =>
+  await act(async () => {
+    view.result.current!.finish(true);
+  });
+  await waitFor(() => {
     expect(view.result.current!.clips[0]?.status).toMatchObject({
       kind: "waiting",
       failure: { kind: "offline" },
-    }),
-  );
+    });
+  });
   expect(mockSaved.clips.map((clip) => clip.id)).toEqual(["id-2"]);
   expect(api.voice.transcribe).not.toHaveBeenCalled();
 
-  act(() => mockNetwork.set(true));
+  act(() => {
+    mockNetwork.set(true);
+  });
   // "Stop and send" still sends: its chat is on screen.
-  await waitFor(() => expect(received).toEqual([["Fix the login.", true]]));
-  await waitFor(() => expect(view.result.current!.clips).toEqual([]));
+  await waitFor(() => {
+    expect(received).toEqual([["Fix the login.", true]]);
+  });
+  await waitFor(() => {
+    expect(view.result.current!.clips).toEqual([]);
+  });
 });
 
 it("finishes a recording when its chat is left and gives the text to that chat's draft", async () => {
   const { view, editDraft, received } = setup();
   await record(view);
   view.rerender({ scope: chatB });
-  await waitFor(() => expect(editDraft).toHaveBeenCalledTimes(1));
+  await waitFor(() => {
+    expect(editDraft).toHaveBeenCalledTimes(1);
+  });
   expect(mockCapture.stop).toHaveBeenCalledTimes(1);
   expect(mockCapture.cancel).not.toHaveBeenCalled();
   expect(received).toEqual([]);
@@ -240,14 +258,18 @@ it("brings recordings saved before a restart back to their chat", async () => {
   ];
   mockNetwork.online = false;
   const { view, editDraft } = setup({ scope: chatB });
-  await waitFor(() =>
+  await waitFor(() => {
     expect(view.result.current!.clips.map((clip) => clip.id)).toEqual([
       "saved",
-    ]),
-  );
+    ]);
+  });
   view.rerender({ scope: chatA });
   expect(view.result.current!.clips).toEqual([]);
-  act(() => mockNetwork.set(true));
+  act(() => {
+    mockNetwork.set(true);
+  });
   // A restored recording never sends; its text waits in the chat's draft.
-  await waitFor(() => expect(editDraft).toHaveBeenCalledTimes(1));
+  await waitFor(() => {
+    expect(editDraft).toHaveBeenCalledTimes(1);
+  });
 });

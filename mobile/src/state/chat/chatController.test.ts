@@ -237,9 +237,9 @@ describe("ChatController", () => {
     vi.mocked(client.harness.listSessions).mockReturnValueOnce(pending.promise);
 
     const notification = controller.openWorkspace("workspace-a", target.id);
-    await vi.waitFor(() =>
-      expect(client.harness.listSessions).toHaveBeenCalledTimes(2),
-    );
+    await vi.waitFor(() => {
+      expect(client.harness.listSessions).toHaveBeenCalledTimes(2);
+    });
     await controller.newChat("workspace-a");
     pending.resolve([old, target]);
     await notification;
@@ -389,7 +389,9 @@ describe("ChatController", () => {
     const controller = new ChatController(client);
     await openRoot(controller);
 
-    await vi.waitFor(() => expect(timelineKept(client, "child")).toBe(true));
+    await vi.waitFor(() => {
+      expect(timelineKept(client, "child")).toBe(true);
+    });
     expect(
       controller.getSnapshot().activeSessionLineage.map((row) => row.id),
     ).toEqual(["root"]);
@@ -566,9 +568,9 @@ describe("ChatController", () => {
     expect(vi.mocked(client.harness.timeline).mock.calls[0]?.[2]).toEqual({
       limit: 30,
     });
-    await vi.waitFor(() =>
-      expect(controller.getSnapshot().messages).toHaveLength(75),
-    );
+    await vi.waitFor(() => {
+      expect(controller.getSnapshot().messages).toHaveLength(75);
+    });
     expect(controller.getSnapshot()).toMatchObject({ partial: false });
     expect(controller.getSnapshot().messages.map((row) => row.content)).toEqual(
       rows.map((row) => row.content),
@@ -602,14 +604,14 @@ describe("ChatController", () => {
     });
     first.resolve(timeline(root));
     await opening;
-    await vi.waitFor(() =>
-      expect(client.harness.timeline).toHaveBeenCalledTimes(2),
-    );
-    await vi.waitFor(() =>
+    await vi.waitFor(() => {
+      expect(client.harness.timeline).toHaveBeenCalledTimes(2);
+    });
+    await vi.waitFor(() => {
       expect(controller.getSnapshot().messages[0]?.content).toBe(
         "final answer",
-      ),
-    );
+      );
+    });
     controller.dispose();
   });
 
@@ -622,11 +624,11 @@ describe("ChatController", () => {
       session("root", { title: "Updated title" }),
     ]);
     realtime.reconnect?.();
-    await vi.waitFor(() =>
+    await vi.waitFor(() => {
       expect(controller.getSnapshot().activeSession?.title).toBe(
         "Updated title",
-      ),
-    );
+      );
+    });
     expect(client.harness.timeline).toHaveBeenCalledTimes(2);
     controller.dispose();
   });
