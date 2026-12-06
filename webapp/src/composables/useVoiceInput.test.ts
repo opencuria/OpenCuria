@@ -66,7 +66,7 @@ function makeStream() {
   const stream = {
     getTracks: () => [track],
     getAudioTracks: () => [track],
-  } as unknown as MediaStream
+  }
   return { stream, track }
 }
 const transcript: VoiceTranscript = buildVoiceTranscript({

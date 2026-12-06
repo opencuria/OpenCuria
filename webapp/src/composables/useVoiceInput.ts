@@ -1,5 +1,5 @@
 /** Bounded, cancellable microphone lifecycle shared by the voice composer UI. */
-import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, type Ref, type ShallowRef } from 'vue'
 import {
   VOICE_BITS_PER_SECOND,
   VOICE_LEVEL_INTERVAL_MS,
@@ -23,13 +23,73 @@ import { startPointing } from '@/services/voicePointing'
 import { saveVoiceRecording, transcribeVoice } from '@/services/voice.api'
 import type { VoiceTranscript } from '@opencuria/client/types/voice'
 
+type VoiceState = 'idle' | 'requesting' | 'recording' | 'processing' | 'error'
+type VoicePointing = ReturnType<typeof startPointing>
+
+/** The reactive state the voice composer shows. */
+interface VoiceView {
+  state: Ref<VoiceState>
+  error: Ref<string>
+  warning: Ref<string>
+  elapsedMs: Ref<number>
+  audioLevel: Ref<number>
+  audioLevels: ShallowRef<readonly number[]>
+  audio: ShallowRef<Blob | null>
+  pointingFailed: Ref<boolean>
+  /** Processing waits for the connection; the recording stays in memory. */
+  waiting: Ref<boolean>
+}
+
+interface VoiceStartOptions {
+  workspaceId: string
+  maxDurationMs?: number
+  maxAudioBytes?: number
+}
+
+/** What a stopped recording hands to processing. */
+interface StoppedRecording {
+  visual: VoicePointing | null
+  result: PointingResult | null | undefined
+  mime: string
+  hasSignal: boolean | null
+}
+
+/**
+ * The browser parts voice input reads. Insecure origins have no `mediaDevices`
+ * (the DOM types claim otherwise), so every part is optional here.
+ */
+interface VoiceBrowser {
+  navigator?: { onLine?: boolean; mediaDevices?: { getUserMedia?: unknown } }
+  isSecureContext?: boolean
+}
+
+const browser: VoiceBrowser = globalThis
+
 // The meter scales RMS by 12; ignore low background energy when pacing visuals.
 const VISUAL_AUDIO_ACTIVITY_LEVEL = 0.03
+const FINALIZE_TIMEOUT_MS = 10_000
+const RECORDER_MIME_TYPES = [
+  'audio/webm;codecs=opus',
+  'audio/mp4',
+  'audio/ogg;codecs=opus',
+  'audio/webm',
+]
+const MICROPHONE_CONSTRAINTS: MediaStreamConstraints = {
+  audio: {
+    channelCount: 1,
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true,
+  },
+}
+const APPROXIMATE_TIMING =
+  'The speech model returned no phrase timestamps. The pointing recording has only approximate speech timing.'
+
 let microphoneOwner: symbol | null = null
 
 /** The browser's network state; a recording waits for it instead of failing. */
 const browserConnectivity: VoiceConnectivity = {
-  online: () => globalThis.navigator?.onLine !== false,
+  online: () => browser.navigator?.onLine !== false,
   watch(listener) {
     const online = () => {
       listener(true)
@@ -37,415 +97,508 @@ const browserConnectivity: VoiceConnectivity = {
     const offline = () => {
       listener(false)
     }
-    globalThis.addEventListener?.('online', online)
-    globalThis.addEventListener?.('offline', offline)
+    globalThis.addEventListener('online', online)
+    globalThis.addEventListener('offline', offline)
     return () => {
-      globalThis.removeEventListener?.('online', online)
-      globalThis.removeEventListener?.('offline', offline)
+      globalThis.removeEventListener('online', online)
+      globalThis.removeEventListener('offline', offline)
     }
   },
 }
 
+function canGetUserMedia(): boolean {
+  return typeof browser.navigator?.mediaDevices?.getUserMedia === 'function'
+}
+
 export function voiceSupported(): boolean {
-  return (
-    typeof globalThis.navigator?.mediaDevices?.getUserMedia === 'function' &&
-    typeof MediaRecorder !== 'undefined'
-  )
+  return canGetUserMedia() && typeof MediaRecorder !== 'undefined'
 }
 
 /** Explain browser capabilities without imposing a protocol restriction in the app. */
 export function voiceUnavailableReason(): string {
   if (voiceSupported()) return ''
-  if (
-    globalThis.isSecureContext === false &&
-    typeof globalThis.navigator?.mediaDevices?.getUserMedia !== 'function'
-  ) {
+  if (browser.isSecureContext === false && !canGetUserMedia()) {
     return 'Your browser blocks microphone access at this HTTP address. Open OpenCuria via http://localhost or allow this origin in your browser settings.'
   }
   return 'This browser does not provide microphone recording. Use a browser with getUserMedia and MediaRecorder support.'
 }
 
-export function useVoiceInput(onResult: (text: string, path?: string) => void) {
-  const state = ref<'idle' | 'requesting' | 'recording' | 'processing' | 'error'>('idle')
-  const error = ref('')
-  const warning = ref('')
-  const elapsedMs = ref(0)
-  const audioLevel = ref(0)
-  const audioLevels = shallowRef<readonly number[]>([])
-  const audio = shallowRef<Blob | null>(null)
-  const pointingFailed = ref(false)
-  /** Processing waits for the connection; the recording stays in memory. */
-  const waiting = ref(false)
-  let visualError: Error | null = null
-  const busy = computed(() => state.value !== 'idle')
-  const owner = Symbol('voice')
-  let generation = 0
-  let stream: MediaStream | null = null
-  let audioMonitor: VoiceAudioMonitor | null = null
-  let recorder: MediaRecorder | null = null
-  let timer: ReturnType<typeof setInterval> | null = null
-  let controller: AbortController | null = null
-  let pointing: ReturnType<typeof startPointing> | null = null
-  let pointingResult: PointingResult | null = null
-  let transcript: VoiceTranscript | null = null
-  let workspaceId = ''
-  let recordingId = ''
-  let origin = 0
-  let durationMs = 0
-  let limitDuration = VOICE_MAX_DURATION_MS
-  let limitBytes = VOICE_MAX_AUDIO_BYTES
-  let chunks: Blob[] = []
-  let bytes = 0
-  let stopped: Promise<void> | null = null
-  let resolveStopped: (() => void) | null = null
+function createRecorder(stream: MediaStream): MediaRecorder {
+  const mimeType = RECORDER_MIME_TYPES.find((mime) => MediaRecorder.isTypeSupported(mime))
+  return new MediaRecorder(stream, {
+    ...(mimeType ? { mimeType } : {}),
+    audioBitsPerSecond: VOICE_BITS_PER_SECOND,
+  })
+}
 
-  function releaseMicrophone(): void {
-    if (timer) clearInterval(timer)
-    timer = null
-    document.removeEventListener('visibilitychange', onVisibility)
-    stream?.getTracks().forEach((track) => {
+function stopTracks(stream: MediaStream): void {
+  stream.getTracks().forEach((track) => {
+    track.stop()
+  })
+}
+
+function microphoneError(cause: unknown): string {
+  return cause instanceof DOMException && cause.name === 'NotAllowedError'
+    ? 'Microphone access was denied. Allow it in your browser settings and try again.'
+    : 'The microphone could not be opened. Check that it is connected and available.'
+}
+
+function processingError(cause: unknown): string {
+  if (cause instanceof VoiceTranscriptionError) return cause.failure.message
+  return cause instanceof Error
+    ? cause.message
+    : 'Voice input could not be processed. Retry or discard the recording.'
+}
+
+function stopError(cause: unknown): string {
+  return cause instanceof Error
+    ? cause.message
+    : 'The pointing recording could not be saved. Please try again.'
+}
+
+function cleanupWarning(transcript: VoiceTranscript, pointing: PointingResult | null): string {
+  const timing = pointing && transcript.timing === 'approximate' ? APPROXIMATE_TIMING : ''
+  return [transcript.cleanup_warning, timing].filter(Boolean).join(' ')
+}
+
+/** `promise`, rejected with `message` after `ms`; `clear` stops the timer. */
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  message: string,
+): { promise: Promise<T>; clear: () => void } {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(message))
+    }, ms)
+  })
+  return {
+    promise: Promise.race([promise, timeout]),
+    clear: () => {
+      clearTimeout(timer)
+    },
+  }
+}
+
+function createVoiceView(): VoiceView {
+  return {
+    state: ref<VoiceState>('idle'),
+    error: ref(''),
+    warning: ref(''),
+    elapsedMs: ref(0),
+    audioLevel: ref(0),
+    audioLevels: shallowRef<readonly number[]>([]),
+    audio: shallowRef<Blob | null>(null),
+    pointingFailed: ref(false),
+    waiting: ref(false),
+  }
+}
+
+/** One composer's microphone: at most one recording, processed into a transcript. */
+class VoiceSession {
+  private readonly owner = Symbol('voice')
+  /** Bumped by cancel(); work of an older generation stops touching the state. */
+  private generation = 0
+  private stream: MediaStream | null = null
+  private audioMonitor: VoiceAudioMonitor | null = null
+  private recorder: MediaRecorder | null = null
+  private timer: ReturnType<typeof setInterval> | null = null
+  private controller: AbortController | null = null
+  private pointing: VoicePointing | null = null
+  private pointingResult: PointingResult | null = null
+  private transcript: VoiceTranscript | null = null
+  private visualError: Error | null = null
+  private workspaceId = ''
+  private recordingId = ''
+  private origin = 0
+  private durationMs = 0
+  private limitDuration = VOICE_MAX_DURATION_MS
+  private limitBytes = VOICE_MAX_AUDIO_BYTES
+  private chunks: Blob[] = []
+  private bytes = 0
+  private stopped: Promise<void> | null = null
+  private resolveStopped: (() => void) | null = null
+
+  constructor(
+    private readonly view: VoiceView,
+    private readonly onResult: (text: string, path?: string) => void,
+  ) {}
+
+  private readonly onVisibility = (): void => {
+    // Hidden tabs throttle pointer/frame timers. Finish at the actual boundary.
+    if (document.visibilityState === 'hidden' && this.view.state.value === 'recording')
+      void this.stop()
+  }
+
+  private releaseMicrophone(): void {
+    if (this.timer) clearInterval(this.timer)
+    this.timer = null
+    document.removeEventListener('visibilitychange', this.onVisibility)
+    this.stream?.getTracks().forEach((track) => {
       track.onended = null
       track.stop()
     })
-    stream = null
-    audioMonitor?.close()
-    audioMonitor = null
-    audioLevel.value = 0
+    this.stream = null
+    this.audioMonitor?.close()
+    this.audioMonitor = null
+    this.view.audioLevel.value = 0
   }
 
-  function sampleAudio(): void {
-    audioLevel.value = audioMonitor?.sample() ?? 0
-    audioLevels.value = appendVoiceLevel(audioLevels.value, audioLevel.value)
+  private sampleAudio(): void {
+    const level = this.audioMonitor?.sample() ?? 0
+    this.view.audioLevel.value = level
+    this.view.audioLevels.value = appendVoiceLevel(this.view.audioLevels.value, level)
     // Unknown audio must not be interpreted as silence. This only controls
     // screenshot cadence; the complete microphone waveform is always retained.
-    if (
-      !audioMonitor ||
-      audioMonitor.hasSignal() === null ||
-      audioLevel.value >= VISUAL_AUDIO_ACTIVITY_LEVEL
-    )
-      pointing?.audioActivity()
+    const signal = this.audioMonitor?.hasSignal() ?? null
+    if (signal === null || level >= VISUAL_AUDIO_ACTIVITY_LEVEL) this.pointing?.audioActivity()
   }
 
-  function cancel(): void {
-    generation++
-    controller?.abort()
-    controller = null
-    pointing?.cancel()
-    pointing = null
+  private detachRecorder(): void {
+    const recorder = this.recorder
     if (recorder) {
       recorder.ondataavailable = null
       recorder.onstop = null
       recorder.onerror = null
       if (recorder.state !== 'inactive') recorder.stop()
     }
-    resolveStopped?.()
-    resolveStopped = null
-    recorder = null
-    releaseMicrophone()
-    if (microphoneOwner === owner) microphoneOwner = null
-    chunks = []
-    bytes = 0
-    audio.value = null
-    audioLevels.value = []
-    transcript = null
-    pointingResult = null
-    visualError = null
-    pointingFailed.value = false
-    waiting.value = false
-    state.value = 'idle'
-    error.value = ''
-    warning.value = ''
+    this.resolveStopped?.()
+    this.resolveStopped = null
+    this.recorder = null
   }
 
-  function onVisibility(): void {
-    // Hidden tabs throttle pointer/frame timers. Finish at the actual boundary.
-    if (document.visibilityState === 'hidden' && state.value === 'recording') void stop()
+  private resetView(): void {
+    this.view.audio.value = null
+    this.view.audioLevels.value = []
+    this.view.pointingFailed.value = false
+    this.view.waiting.value = false
+    this.view.state.value = 'idle'
+    this.view.error.value = ''
+    this.view.warning.value = ''
   }
 
-  async function start(options: {
-    workspaceId: string
-    maxDurationMs?: number
-    maxAudioBytes?: number
-  }): Promise<void> {
-    if (state.value !== 'idle') return
+  cancel(): void {
+    this.generation++
+    this.controller?.abort()
+    this.controller = null
+    this.pointing?.cancel()
+    this.pointing = null
+    this.detachRecorder()
+    this.releaseMicrophone()
+    if (microphoneOwner === this.owner) microphoneOwner = null
+    this.chunks = []
+    this.bytes = 0
+    this.transcript = null
+    this.pointingResult = null
+    this.visualError = null
+    this.resetView()
+  }
+
+  /** The new recording's ID, or null (with the reason shown) when none can start. */
+  private admit(): string | null {
+    if (this.view.state.value !== 'idle') return null
     if (microphoneOwner) {
-      error.value = 'Another voice recording is already active.'
-      return
+      this.view.error.value = 'Another voice recording is already active.'
+      return null
     }
     if (!voiceSupported()) {
-      error.value = voiceUnavailableReason()
-      return
+      this.view.error.value = voiceUnavailableReason()
+      return null
     }
-    cancel()
+    this.cancel()
     const id = createSecureUuid()
-    if (!id) {
-      error.value = 'Secure voice recording IDs are unavailable in this browser.'
-      return
-    }
-    const current = generation
-    microphoneOwner = owner
-    workspaceId = options.workspaceId
+    if (!id) this.view.error.value = 'Secure voice recording IDs are unavailable in this browser.'
+    return id
+  }
+
+  private applyLimits(options: VoiceStartOptions): void {
     const limits = voiceRecordingLimits(
       definedProps({
         max_duration_ms: options.maxDurationMs,
         max_audio_bytes: options.maxAudioBytes,
       }),
     )
-    limitDuration = limits.maxDurationMs
-    limitBytes = limits.maxAudioBytes
-    state.value = 'requesting'
+    this.limitDuration = limits.maxDurationMs
+    this.limitBytes = limits.maxAudioBytes
+  }
+
+  async start(options: VoiceStartOptions): Promise<void> {
+    const id = this.admit()
+    if (!id) return
+    const current = this.generation
+    microphoneOwner = this.owner
+    this.workspaceId = options.workspaceId
+    this.applyLimits(options)
+    this.view.state.value = 'requesting'
     try {
-      const acquired = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      })
-      if (current !== generation) {
-        acquired.getTracks().forEach((track) => {
-          track.stop()
-        })
+      const acquired = await navigator.mediaDevices.getUserMedia(MICROPHONE_CONSTRAINTS)
+      if (current !== this.generation) {
+        stopTracks(acquired)
         return
       }
-      stream = acquired
-      audioMonitor = monitorVoiceAudio(acquired)
-      const mimeType = [
-        'audio/webm;codecs=opus',
-        'audio/mp4',
-        'audio/ogg;codecs=opus',
-        'audio/webm',
-      ].find((mime) => MediaRecorder.isTypeSupported(mime))
-      recorder = new MediaRecorder(acquired, {
-        ...(mimeType ? { mimeType } : {}),
-        audioBitsPerSecond: VOICE_BITS_PER_SECOND,
-      })
-      recordingId = id
-      origin = performance.now()
-      durationMs = 0
-      elapsedMs.value = 0
-      stopped = new Promise<void>((resolve) => {
-        resolveStopped = resolve
-      })
-      recorder.ondataavailable = (event) => {
-        if (current !== generation || !event.data.size) return
-        bytes += event.data.size
-        if (bytes > limitBytes) {
-          cancel()
-          error.value =
-            'The recording exceeded the audio size limit. Please record a shorter message.'
-          return
-        }
-        chunks.push(event.data)
-        if (bytes >= limitBytes * 0.9 && state.value === 'recording') void stop()
-      }
-      recorder.onstop = () => {
-        resolveStopped?.()
-        resolveStopped = null
-      }
-      recorder.onerror = () => {
-        cancel()
-        error.value = 'The microphone recording failed. Please try again.'
-      }
-      try {
-        // Passive until the speaker points at an image or desktop; never blocks dictation.
-        pointing = startPointing(workspaceId, recordingId, origin)
-      } catch {
-        pointing = null
-      }
-      recorder.start(1000)
-      state.value = 'recording'
-      acquired.getAudioTracks().forEach((track) => {
-        track.onended = () => {
-          if (state.value === 'recording') void stop()
-        }
-      })
-      document.addEventListener('visibilitychange', onVisibility)
-      timer = setInterval(() => {
-        sampleAudio()
-        elapsedMs.value = Math.min(Math.round(performance.now() - origin), limitDuration)
-        if (elapsedMs.value >= limitDuration) void stop()
-      }, VOICE_LEVEL_INTERVAL_MS)
+      this.record(acquired, id, current)
     } catch (cause) {
-      if (current !== generation) return
-      cancel()
-      error.value =
-        cause instanceof DOMException && cause.name === 'NotAllowedError'
-          ? 'Microphone access was denied. Allow it in your browser settings and try again.'
-          : 'The microphone could not be opened. Check that it is connected and available.'
+      if (current !== this.generation) return
+      this.cancel()
+      this.view.error.value = microphoneError(cause)
     }
   }
 
-  async function process(): Promise<void> {
-    if (!audio.value || !workspaceId) return
-    const current = generation
-    state.value = 'processing'
-    error.value = ''
-    const request = new AbortController()
-    controller = request
+  private record(acquired: MediaStream, id: string, current: number): void {
+    this.stream = acquired
+    this.audioMonitor = monitorVoiceAudio(acquired)
+    const recorder = createRecorder(acquired)
+    this.recorder = recorder
+    this.recordingId = id
+    this.origin = performance.now()
+    this.durationMs = 0
+    this.view.elapsedMs.value = 0
+    this.stopped = new Promise<void>((resolve) => {
+      this.resolveStopped = resolve
+    })
+    this.wireRecorder(recorder, current)
+    this.pointing = this.beginPointing()
+    recorder.start(1000)
+    this.view.state.value = 'recording'
+    this.watchMicrophone(acquired)
+  }
+
+  private wireRecorder(recorder: MediaRecorder, current: number): void {
+    recorder.ondataavailable = (event) => {
+      this.collect(event.data, current)
+    }
+    recorder.onstop = () => {
+      this.resolveStopped?.()
+      this.resolveStopped = null
+    }
+    recorder.onerror = () => {
+      this.cancel()
+      this.view.error.value = 'The microphone recording failed. Please try again.'
+    }
+  }
+
+  private collect(data: Blob, current: number): void {
+    if (current !== this.generation || !data.size) return
+    this.bytes += data.size
+    if (this.bytes > this.limitBytes) {
+      this.cancel()
+      this.view.error.value =
+        'The recording exceeded the audio size limit. Please record a shorter message.'
+      return
+    }
+    this.chunks.push(data)
+    if (this.bytes >= this.limitBytes * 0.9 && this.view.state.value === 'recording')
+      void this.stop()
+  }
+
+  private beginPointing(): VoicePointing | null {
     try {
-      if (!transcript) {
-        const recording = audio.value
-        const encoded = await fileToBase64(
-          new File([recording], 'dictation', { type: recording.type }),
-        )
-        if (current !== generation) return
-        // Lost connections are retried once the browser is online again.
-        const result = await runVoiceTranscription({
-          transcribe: (signal) =>
-            transcribeVoice(
-              workspaceId,
-              {
-                audio_base64: encoded,
-                mime_type: recording.type,
-                duration_ms: durationMs,
-              },
-              signal,
-            ),
-          signal: request.signal,
-          connectivity: browserConnectivity,
-          onWait: (wait) => {
-            if (current === generation) waiting.value = Boolean(wait)
-          },
-        })
-        if (current !== generation) return
-        transcript = result
-      }
-      if (current !== generation) return
-      if (visualError) throw visualError
-      let path: string | undefined
-      if (pointingResult) {
-        const saved = await saveVoiceRecording(
-          workspaceId,
-          {
-            ...transcript,
-            ...pointingResult,
-            recording_id: recordingId,
-            duration_ms: durationMs,
-          },
-          request.signal,
-        )
-        path = saved.path
-      }
-      if (current !== generation) return
-      const text = transcript.text
-      const cleanupWarning = [
-        transcript.cleanup_warning,
-        pointingResult && transcript.timing === 'approximate'
-          ? 'The speech model returned no phrase timestamps. The pointing recording has only approximate speech timing.'
-          : '',
-      ]
-        .filter(Boolean)
-        .join(' ')
-      cancel()
-      warning.value = cleanupWarning
-      onResult(text, path)
-    } catch (cause) {
-      if (current !== generation) return
-      state.value = 'error'
-      waiting.value = false
-      error.value =
-        cause instanceof VoiceTranscriptionError
-          ? cause.failure.message
-          : cause instanceof Error
-            ? cause.message
-            : 'Voice input could not be processed. Retry or discard the recording.'
+      // Passive until the speaker points at an image or desktop; never blocks dictation.
+      return startPointing(this.workspaceId, this.recordingId, this.origin)
+    } catch {
+      return null
     }
   }
 
-  async function stop(): Promise<void> {
-    if (state.value !== 'recording' || !recorder) return
-    const current = generation
-    state.value = 'processing'
-    audioMonitor?.sample()
-    const hasAudioSignal = audioMonitor?.hasSignal()
-    const mime = recorder.mimeType
-    // Freeze visual input before waiting for MediaRecorder's final asynchronous data.
-    const visual = pointing
-    const points = visual?.stop().catch((cause: unknown) => {
-      if (current !== generation) return undefined
-      visualError =
+  private watchMicrophone(acquired: MediaStream): void {
+    acquired.getAudioTracks().forEach((track) => {
+      track.onended = () => {
+        if (this.view.state.value === 'recording') void this.stop()
+      }
+    })
+    document.addEventListener('visibilitychange', this.onVisibility)
+    this.timer = setInterval(() => {
+      this.tick()
+    }, VOICE_LEVEL_INTERVAL_MS)
+  }
+
+  private tick(): void {
+    this.sampleAudio()
+    const elapsed = Math.min(Math.round(performance.now() - this.origin), this.limitDuration)
+    this.view.elapsedMs.value = elapsed
+    if (elapsed >= this.limitDuration) void this.stop()
+  }
+
+  /** The transcript of `recording`, or null when the recording was cancelled meanwhile. */
+  private async transcribe(
+    recording: Blob,
+    current: number,
+    signal: AbortSignal,
+  ): Promise<VoiceTranscript | null> {
+    const file = new File([recording], 'dictation', { type: recording.type })
+    const encoded = await fileToBase64(file)
+    if (current !== this.generation) return null
+    // Lost connections are retried once the browser is online again.
+    const result = await runVoiceTranscription({
+      transcribe: (requestSignal) =>
+        transcribeVoice(
+          this.workspaceId,
+          { audio_base64: encoded, mime_type: recording.type, duration_ms: this.durationMs },
+          requestSignal,
+        ),
+      signal,
+      connectivity: browserConnectivity,
+      onWait: (wait) => {
+        if (current === this.generation) this.view.waiting.value = Boolean(wait)
+      },
+    })
+    return current === this.generation ? result : null
+  }
+
+  /** Saves the pointing recording next to the transcript; its manifest path, if any. */
+  private async savePointing(
+    transcript: VoiceTranscript,
+    signal: AbortSignal,
+  ): Promise<string | undefined> {
+    if (!this.pointingResult) return undefined
+    const saved = await saveVoiceRecording(
+      this.workspaceId,
+      {
+        ...transcript,
+        ...this.pointingResult,
+        recording_id: this.recordingId,
+        duration_ms: this.durationMs,
+      },
+      signal,
+    )
+    return saved.path
+  }
+
+  private async deliver(recording: Blob, current: number, signal: AbortSignal): Promise<void> {
+    const transcript = this.transcript ?? (await this.transcribe(recording, current, signal))
+    if (!transcript || current !== this.generation) return
+    this.transcript = transcript
+    if (this.visualError) throw this.visualError
+    const path = await this.savePointing(transcript, signal)
+    if (current !== this.generation) return
+    const warning = cleanupWarning(transcript, this.pointingResult)
+    this.cancel()
+    this.view.warning.value = warning
+    this.onResult(transcript.text, path)
+  }
+
+  private async process(): Promise<void> {
+    const recording = this.view.audio.value
+    if (!recording || !this.workspaceId) return
+    const current = this.generation
+    this.view.state.value = 'processing'
+    this.view.error.value = ''
+    const request = new AbortController()
+    this.controller = request
+    try {
+      await this.deliver(recording, current, request.signal)
+    } catch (cause) {
+      if (current !== this.generation) return
+      this.view.state.value = 'error'
+      this.view.waiting.value = false
+      this.view.error.value = processingError(cause)
+    }
+  }
+
+  /** Whether the microphone heard anything, sampled once more at the end. */
+  private finalSignal(): boolean | null {
+    this.audioMonitor?.sample()
+    return this.audioMonitor?.hasSignal() ?? null
+  }
+
+  private stopPointing(
+    visual: VoicePointing,
+    current: number,
+  ): Promise<PointingResult | null | undefined> {
+    return visual.stop().catch((cause: unknown) => {
+      if (current !== this.generation) return undefined
+      this.visualError =
         cause instanceof Error ? cause : new Error('The visual recording could not be saved.')
-      pointingFailed.value = true
+      this.view.pointingFailed.value = true
       return undefined
     })
-    durationMs = Math.min(Math.round(performance.now() - origin), limitDuration)
-    elapsedMs.value = durationMs
-    let finalizeTimer: ReturnType<typeof setTimeout> | undefined
-    const finalized = Promise.race([
-      stopped,
-      new Promise<never>((_, reject) => {
-        finalizeTimer = setTimeout(() => {
-          reject(new Error('The browser could not finish the recording. Please try again.'))
-        }, 10_000)
-      }),
-    ])
+  }
+
+  private async finishRecording(stopped: StoppedRecording): Promise<void> {
+    if (this.pointing === stopped.visual) this.pointing = null
+    this.pointingResult = stopped.result ?? null
+    const audio = new Blob(this.chunks, { type: stopped.mime })
+    this.view.audio.value = audio
+    this.chunks = []
+    this.recorder = null
+    const problem = voiceRecordingProblem({
+      durationMs: this.durationMs,
+      bytes: audio.size,
+      hasSignal: stopped.hasSignal,
+      maxAudioBytes: this.limitBytes,
+    })
+    if (problem) {
+      this.cancel()
+      this.view.error.value = problem
+      return
+    }
+    await this.process()
+  }
+
+  async stop(): Promise<void> {
+    const recorder = this.recorder
+    if (this.view.state.value !== 'recording' || !recorder) return
+    const current = this.generation
+    this.view.state.value = 'processing'
+    const hasSignal = this.finalSignal()
+    const mime = recorder.mimeType
+    // Freeze visual input before waiting for MediaRecorder's final asynchronous data.
+    const visual = this.pointing
+    const points = visual ? this.stopPointing(visual, current) : undefined
+    this.durationMs = Math.min(Math.round(performance.now() - this.origin), this.limitDuration)
+    this.view.elapsedMs.value = this.durationMs
+    const finalized = withTimeout(
+      this.stopped ?? Promise.resolve(),
+      FINALIZE_TIMEOUT_MS,
+      'The browser could not finish the recording. Please try again.',
+    )
     try {
       recorder.stop()
-      releaseMicrophone()
-      const [, result] = await Promise.all([finalized, points])
-      clearTimeout(finalizeTimer)
-      if (current !== generation) return
-      if (pointing === visual) pointing = null
-      pointingResult = result ?? null
-      audio.value = new Blob(chunks, { type: mime })
-      chunks = []
-      recorder = null
-      const problem = voiceRecordingProblem({
-        durationMs,
-        bytes: audio.value.size,
-        hasSignal: hasAudioSignal ?? null,
-        maxAudioBytes: limitBytes,
-      })
-      if (problem) {
-        cancel()
-        error.value = problem
-        return
-      }
-      await process()
+      this.releaseMicrophone()
+      const [, result] = await Promise.all([finalized.promise, points])
+      finalized.clear()
+      if (current !== this.generation) return
+      await this.finishRecording({ visual, result, mime, hasSignal })
     } catch (cause) {
-      if (current !== generation) return
+      if (current !== this.generation) return
       // A partial pointing capture must never be presented as a complete one.
-      cancel()
-      error.value =
-        cause instanceof Error
-          ? cause.message
-          : 'The pointing recording could not be saved. Please try again.'
+      this.cancel()
+      this.view.error.value = stopError(cause)
     } finally {
-      clearTimeout(finalizeTimer)
+      finalized.clear()
     }
   }
 
-  async function useDictationOnly(): Promise<void> {
-    if (!pointingFailed.value || state.value !== 'error') return
-    visualError = null
-    pointingResult = null
-    pointingFailed.value = false
-    await process()
+  async useDictationOnly(): Promise<void> {
+    if (!this.view.pointingFailed.value || this.view.state.value !== 'error') return
+    this.visualError = null
+    this.pointingResult = null
+    this.view.pointingFailed.value = false
+    await this.process()
   }
 
-  async function retry(): Promise<void> {
-    if (state.value !== 'error' || pointingFailed.value) return
-    await process()
+  async retry(): Promise<void> {
+    if (this.view.state.value !== 'error' || this.view.pointingFailed.value) return
+    await this.process()
   }
+}
 
-  onBeforeUnmount(cancel)
+export function useVoiceInput(onResult: (text: string, path?: string) => void) {
+  const view = createVoiceView()
+  const session = new VoiceSession(view, onResult)
+  onBeforeUnmount(() => {
+    session.cancel()
+  })
   return {
-    state,
-    error,
-    warning,
-    elapsedMs,
-    audioLevel,
-    audioLevels,
-    audio,
-    busy,
-    pointingFailed,
-    waiting,
-    start,
-    stop,
-    retry,
-    useDictationOnly,
-    cancel,
+    ...view,
+    busy: computed(() => view.state.value !== 'idle'),
+    start: (options: VoiceStartOptions) => session.start(options),
+    stop: () => session.stop(),
+    retry: () => session.retry(),
+    useDictationOnly: () => session.useDictationOnly(),
+    cancel: () => {
+      session.cancel()
+    },
   }
 }
