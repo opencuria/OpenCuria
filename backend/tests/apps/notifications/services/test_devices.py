@@ -15,8 +15,7 @@ from apps.notifications.services.devices import NotificationService
 from apps.organizations.models import Membership, Organization
 from common.utils import decrypt_value
 from tests.apps.accounts.factories import create_user
-
-from .conftest import registration
+from tests.apps.notifications.conftest import registration
 
 pytestmark = pytest.mark.django_db
 

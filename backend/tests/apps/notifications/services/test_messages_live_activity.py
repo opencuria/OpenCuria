@@ -33,8 +33,7 @@ from apps.notifications.services.messages import (
 from apps.notifications.services.outbox import NotificationOutbox
 from common import realtime
 from common.utils import encrypt_value
-
-from .conftest import drain, fake_proxy, finish, sent
+from tests.apps.notifications.conftest import drain, fake_proxy, finish, sent
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

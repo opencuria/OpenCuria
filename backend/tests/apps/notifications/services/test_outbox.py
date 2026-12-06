@@ -22,8 +22,7 @@ from apps.notifications.services.outbox import NotificationOutbox
 from apps.organizations.models import Organization
 from common.generated import realtime_frontend as frontend_events
 from tests.apps.accounts.factories import create_user
-
-from .conftest import fake_proxy, finish, registration
+from tests.apps.notifications.conftest import fake_proxy, finish, registration
 
 pytestmark = pytest.mark.django_db
 

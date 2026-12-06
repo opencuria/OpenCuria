@@ -18,8 +18,7 @@ from apps.notifications.services.delivery import NotificationDelivery
 from apps.notifications.services.devices import NotificationService
 from apps.notifications.services.outbox import NotificationOutbox
 from apps.organizations.models import Membership
-
-from .conftest import fake_proxy, finish, registration, sent
+from tests.apps.notifications.conftest import fake_proxy, finish, registration, sent
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
