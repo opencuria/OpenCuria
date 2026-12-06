@@ -4,6 +4,9 @@
     "types": ["react", "react-native", "jest", "node"]
   },
   "include": [
+    "*.test.ts",
+    "scripts/**/*.test.ts",
+    "test/project/**/*.test.ts",
     "src/**/*.test.ts",
     "src/**/*.test.tsx",
     "src/**/*.fixtures.ts",

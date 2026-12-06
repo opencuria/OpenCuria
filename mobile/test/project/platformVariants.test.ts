@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
  * ESLint bans re-exports and export lists, so a module's exports are its
  * `export <declaration>` statements.
  */
-const SOURCES = new URL("./", import.meta.url);
+const SOURCES = new URL("../../src/", import.meta.url);
 const VARIANT = /^(.+)\.(ios|android)\.(tsx?)$/;
 const VALUE_EXPORT =
   /^export\s+(?:default\s+)?(?:async\s+)?(?:function\*?|const|let|class)\s+([\w$]+)/gm;

@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
-import { ChatMessages } from "./messages/ChatMessages";
-import { ThemeProvider } from "../ui/theme";
+import { ChatMessages } from "./ChatMessages";
+import { ThemeProvider } from "../../ui/theme";
 
-type Fixtures = typeof import("../ui/testing.fixtures");
+type Fixtures = typeof import("../../ui/testing.fixtures");
 
 const mockImpact = jest
   .fn<Promise<void>, unknown[]>()
@@ -14,19 +14,19 @@ jest.mock("expo-haptics", () => ({
   AndroidHaptics: { Confirm: "confirm" },
 }));
 jest.mock("lucide-react-native", () =>
-  jest.requireActual<Fixtures>("../ui/testing.fixtures").lucideIconViews(),
+  jest.requireActual<Fixtures>("../../ui/testing.fixtures").lucideIconViews(),
 );
 jest.mock(
   "remend",
   () =>
-    jest.requireActual<Fixtures>("../ui/testing.fixtures").remendUnchanged(),
+    jest.requireActual<Fixtures>("../../ui/testing.fixtures").remendUnchanged(),
   { virtual: true },
 );
 jest.mock("react-native-enriched-markdown", () => ({
   EnrichedMarkdownText: () => null,
 }));
 jest.mock("react-native-safe-area-context", () =>
-  jest.requireActual<Fixtures>("../ui/testing.fixtures").noSafeAreaInsets(),
+  jest.requireActual<Fixtures>("../../ui/testing.fixtures").noSafeAreaInsets(),
 );
 
 /** iOS scroll metrics of a short transcript: its end is offset 0. */

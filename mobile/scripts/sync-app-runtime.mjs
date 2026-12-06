@@ -3,7 +3,7 @@
  * Writes the native runtime that apps published by agents can rely on to
  * backend/apps/mobile_apps/runtime.json: the Expo SDK, React Native and every
  * native package of this app with its installed version. The backend checks
- * published builds against it; `src/apps/appRuntimeSpec.test.ts` keeps it in sync.
+ * published builds against it; `sync-app-runtime.test.ts` keeps it in sync.
  *
  * Usage: node mobile/scripts/sync-app-runtime.mjs [--check]
  */
@@ -18,7 +18,7 @@ const require = createRequire(join(mobileRoot, "package.json"));
 
 /**
  * Host-only packages that apps must not depend on. The app runtime hides
- * their native modules from apps (`src/apps/appRuntimeHostModules.test.ts`):
+ * their native modules from apps (`sync-app-runtime.hostModules.test.ts`):
  * OpenCuria's own modules and tooling, its notifications, and expo-image,
  * which loads any path and shares OpenCuria's image cache.
  */

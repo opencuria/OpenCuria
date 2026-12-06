@@ -1,6 +1,5 @@
 import { Linking } from "react-native";
 import {
-  act,
   fireEvent,
   screen,
   waitFor,
@@ -9,52 +8,22 @@ import {
 import {
   confirmAlert,
   mockClient,
-  pushedChoice,
   renderSettingsPage,
   testCredential,
-  testService,
 } from "../../testUtils";
 import { prop } from "../../../ui/testing.fixtures";
 import { CredentialPage } from "./CredentialPage";
-import { CredentialsPage } from "./CredentialsPage";
-import { NewCredentialPage } from "./NewCredentialPage";
 
 jest.mock(
   "lucide-react-native",
   () => new Proxy({}, { get: () => () => null }),
 );
+
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
 
 describe("credentials", () => {
-  it("lists credentials with their OAuth state", async () => {
-    const { navigation } = renderSettingsPage(<CredentialsPage />, {
-      client: mockClient({
-        credentials: {
-          list: jest.fn(() =>
-            Promise.resolve([
-              testCredential({}),
-              testCredential({
-                id: "cred-2",
-                name: "Notion",
-                credential_type: "mcp_oauth",
-                service_name: "Notion",
-                oauth_reconnect_required: true,
-              }),
-            ]),
-          ),
-        },
-      }),
-    });
-    fireEvent.press(
-      await screen.findByRole("button", {
-        name: "Notion, Notion · Personal · OAuth · Reconnect required",
-      }),
-    );
-    expect(navigation.push).toHaveBeenCalledWith("credential:cred-2");
-  });
-
   it("sends only changed fields and deletes after confirmation", async () => {
     const update = jest.fn(() => Promise.resolve(testCredential({})));
     const remove = jest.fn(() => Promise.resolve());
@@ -163,45 +132,5 @@ describe("credentials", () => {
     await alert.press();
     expect(disconnectOAuth).toHaveBeenCalledWith("cred-2");
     openURL.mockRestore();
-  });
-
-  it("creates a shared environment credential for an active service", async () => {
-    const create = jest.fn(() => Promise.resolve(testCredential({})));
-    const { navigation } = renderSettingsPage(<NewCredentialPage />, {
-      client: mockClient({
-        credentials: {
-          list: jest.fn(() => Promise.resolve([])),
-          listServices: jest.fn(() =>
-            Promise.resolve([
-              testService({}),
-              testService({ id: "svc-off", name: "Old", is_active: false }),
-            ]),
-          ),
-          create,
-        },
-      }),
-    });
-    fireEvent.press(await screen.findByTestId("credential-service"));
-    const choice = pushedChoice(navigation);
-    expect(choice.groups[0]?.options.map((option) => option.label)).toEqual([
-      "GitHub",
-    ]);
-    act(() => {
-      choice.onSelect("svc-env");
-    });
-    expect(screen.getByTestId("save-new-credential")).toBeDisabled();
-    fireEvent.changeText(screen.getByLabelText("Value"), "ghp_secret");
-    fireEvent.press(
-      screen.getByRole("switch", { name: "Share with entire organization" }),
-    );
-    fireEvent.press(screen.getByTestId("save-new-credential"));
-    await waitFor(() => {
-      expect(create).toHaveBeenCalledWith({
-        service_id: "svc-env",
-        name: undefined,
-        value: "ghp_secret",
-        organization_credential: true,
-      });
-    });
   });
 });

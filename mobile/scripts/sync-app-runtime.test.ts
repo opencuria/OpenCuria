@@ -1,12 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import {
-  computeAppRuntime,
-  serializeAppRuntime,
-} from "../../scripts/sync-app-runtime.mjs";
+import { computeAppRuntime, serializeAppRuntime } from "./sync-app-runtime.mjs";
 
 const RUNTIME = new URL(
-  "../../../backend/apps/mobile_apps/runtime.json",
+  "../../backend/apps/mobile_apps/runtime.json",
   import.meta.url,
 );
 

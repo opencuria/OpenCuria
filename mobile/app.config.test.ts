@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import appConfig from "../../app.config";
+import appConfig from "./app.config";
 import type { ConfigContext } from "expo/config";
 
 afterEach(() => vi.unstubAllEnvs());

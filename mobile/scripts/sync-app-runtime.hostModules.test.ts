@@ -3,9 +3,9 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { isRecord } from "@opencuria/chat-core/records";
-import { packageDir, PRIVATE } from "../../scripts/sync-app-runtime.mjs";
+import { packageDir, PRIVATE } from "./sync-app-runtime.mjs";
 
-const MOBILE = fileURLToPath(new URL("../../", import.meta.url));
+const MOBILE = fileURLToPath(new URL("../", import.meta.url));
 const RUNTIME = join(MOBILE, "modules/opencuria-app-runtime");
 const PUSH = join(MOBILE, "modules/opencuria-push");
 
