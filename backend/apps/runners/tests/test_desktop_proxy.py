@@ -274,8 +274,10 @@ async def test_proxy_serves_only_verified_pinned_files_with_own_headers(
         _runner_answer(b"/* kasm bundle */", status=404),
         {"error": "Desktop connection unavailable"},
         None,
+        # The contract's body is text; byte lists are never decoded.
+        {"status": 200, "headers": [], "body": list(b"/* kasm bundle */")},
     ],
-    ids=["tampered", "redirect", "missing", "error", "no-answer"],
+    ids=["tampered", "redirect", "missing", "error", "no-answer", "non-text-body"],
 )
 async def test_proxy_refuses_workspace_bytes_other_than_the_pinned_file(
     monkeypatch, pinned_client, answer
