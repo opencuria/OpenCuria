@@ -228,7 +228,7 @@ def test_restart_rolls_back_ledger_and_harness_writes_on_failure(recovery_schedu
         meta={"child_session_id": "invalid"},
     )
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="badly formed"):
         ScheduledTaskRecoveryService().recover_backend_restart()
 
     run.refresh_from_db()

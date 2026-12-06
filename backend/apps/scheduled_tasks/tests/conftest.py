@@ -3,7 +3,6 @@
 import uuid
 
 import pytest
-from django.contrib.auth import get_user_model
 
 from apps.accounts.tests.factories import create_user
 from apps.harness.provider_accounts.service import ProviderAccountService
@@ -20,7 +19,6 @@ def scheduled_run_setup(db):
     org = Organization.objects.create(
         name="Scheduled run", slug=f"scheduled-run-{uuid.uuid4().hex}"
     )
-    user_model = get_user_model()
     owner = create_user(
         f"scheduled-run-{uuid.uuid4().hex}@example.com", password="secret"
     )

@@ -3,7 +3,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
@@ -19,7 +18,6 @@ from common.workspace_lifecycle import WorkspaceStatus
 
 @pytest.fixture
 def schedule_api_setup(db):
-    user_model = get_user_model()
     org = Organization.objects.create(
         name="Scheduled API", slug=f"scheduled-api-{uuid.uuid4().hex}"
     )

@@ -313,7 +313,7 @@ def test_unauthorized_history_cannot_repair_completed_run(scheduled_run_setup, a
 
 @pytest.mark.django_db
 def test_create_validates_the_owners_personal_provider_account(scheduled_run_setup):
-    from datetime import date, timedelta
+    from datetime import timedelta
 
     org, owner, outsider, workspace, _ = scheduled_run_setup
     owner_workspace = workspace
@@ -322,7 +322,7 @@ def test_create_validates_the_owners_personal_provider_account(scheduled_run_set
         "prompt": "Review this workspace",
         "model": "openrouter/openai/gpt-test",
         "recurrence": "once",
-        "run_date": (date.today() + timedelta(days=2)).isoformat(),
+        "run_date": (timezone.now().date() + timedelta(days=2)).isoformat(),
         "local_time": "09:00",
     }
     created = ScheduledTaskService().create(

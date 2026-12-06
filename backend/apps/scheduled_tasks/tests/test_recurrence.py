@@ -135,7 +135,7 @@ def test_cron_leap_day_and_invalid_expressions():
         "5-1 * * * *",
         "0 0 * FOO *",
     ]:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match=r"(?i)\bcron\b"):
             normalize_cron_expression(bad)
     with pytest.raises(ValueError, match="never matches"):
         normalize_cron_expression("0 0 30 2 *")

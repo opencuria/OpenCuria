@@ -3,10 +3,12 @@ from datetime import UTC, date, datetime, time, timedelta
 from types import SimpleNamespace
 
 import pytest
+from django.utils import timezone
 
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.provider_accounts.service import WorkspaceAccountRequiredError
 from apps.scheduled_tasks.services.tasks import (
+    InvalidTaskError,
     ScheduledTaskService,
     _validate_skill_ids,
     validate_schedule,
@@ -24,7 +26,7 @@ CODEX_VALIDATE = (
     [[True], ["1"], [1.0], "1", {1}],
 )
 def test_weekdays_reject_non_integer_values(weekdays):
-    with pytest.raises(ValueError):
+    with pytest.raises(InvalidTaskError, match="weekdays"):
         validate_schedule(
             {
                 "recurrence": "weekly",
@@ -37,7 +39,7 @@ def test_weekdays_reject_non_integer_values(weekdays):
 
 @pytest.mark.parametrize("skills", [[1], [None], ["not-a-uuid"]])
 def test_skill_ids_must_be_uuid_strings(skills):
-    with pytest.raises(ValueError):
+    with pytest.raises(InvalidTaskError, match="skill_id"):
         _validate_skill_ids(skills)
 
 
@@ -176,7 +178,7 @@ def test_once_update_requires_future_time_only_while_enabled():
     assert service.update(task, {"name": "renamed"}).next_run_at == past
     with pytest.raises(ValueError, match="must be in the future"):
         service.update(task, {"enabled": True})
-    future = date.today() + timedelta(days=30)
+    future = timezone.now().date() + timedelta(days=30)
     updated = service.update(task, {"run_date": future.isoformat(), "enabled": True})
     assert updated.enabled is True
     assert updated.next_run_at == datetime.combine(future, time(9), tzinfo=UTC)
@@ -184,7 +186,7 @@ def test_once_update_requires_future_time_only_while_enabled():
 
 @pytest.mark.parametrize("expression", [None, "", "61 * * * *", 5])
 def test_cron_schedule_rejects_missing_or_invalid_expression(expression):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"(?i)\bcron"):
         validate_schedule({"recurrence": "cron", "cron_expression": expression})
 
 

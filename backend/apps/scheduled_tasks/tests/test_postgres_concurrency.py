@@ -208,10 +208,10 @@ def test_auto_stop_and_scheduled_admission_serialize_on_workspace(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_manual_reservation_is_allowed_after_scheduled_and_blocks_later_schedule(
+def test_manual_reservation_is_allowed_after_a_scheduled_one(
     schedule_graph: tuple[Organization, User, Workspace],
 ) -> None:
-    organization, owner, workspace = schedule_graph
+    organization, _owner, workspace = schedule_graph
     scheduled_session = _create_root_session(workspace, organization)
     manual_session = _create_root_session(workspace, organization)
 
@@ -226,7 +226,13 @@ def test_manual_reservation_is_allowed_after_scheduled_and_blocks_later_schedule
     assert scheduled_reserved is True
     assert manual_reserved is True
 
-    # A fresh workspace isolates the reverse ordering: user activity wins admission.
+
+@pytest.mark.django_db(transaction=True)
+def test_a_manual_reservation_blocks_a_later_scheduled_one(
+    schedule_graph: tuple[Organization, User, Workspace],
+) -> None:
+    """User activity wins admission over a schedule (fresh workspace)."""
+    organization, owner, workspace = schedule_graph
     manual_first_workspace = create_workspace(
         runner=workspace.runner,
         created_by=owner,
