@@ -16,7 +16,7 @@ from apps.harness.engines.runs import HarnessRunService
 from apps.harness.execution.recovery_worker import HarnessRecoveryWorker
 from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.provider_turns import ProviderTurn
-from apps.harness.models.sessions import HarnessPart
+from apps.harness.models.sessions import HarnessPart, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.repositories.engine_runs import HarnessRunRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
@@ -131,15 +131,19 @@ async def test_worker_is_singleton_and_survives_failed_sweeps(monkeypatch):
     monkeypatch.setattr(RunRecoveryService, "recover_backend_restart", restart)
     recovered = asyncio.Event()
 
+    sweep_stale = AsyncMock()
+
     async def sweep(_accessor, **_kwargs):
-        if worker.runs.sweep_stale.await_count == 1:
+        if sweep_stale.await_count == 1:
             raise RuntimeError("temporary database outage")
         recovered.set()
 
+    sweep_stale.side_effect = sweep
     worker = HarnessRecoveryWorker(AsyncMock(), interval=0.001)
-    worker.runs.sweep_stale = AsyncMock(side_effect=sweep)
+    worker.runs.sweep_stale = sweep_stale
     await worker.start()
     first = worker._task
+    assert first is not None
     await worker.start()
     try:
         await asyncio.wait_for(recovered.wait(), timeout=2)
@@ -186,6 +190,7 @@ async def test_external_projections_wait_for_ancestor_lease_but_keep_independent
     projection_message.refresh_from_db()
     assert native_message.finish == "aborted"
     assert projection_message.completed_at is None
+    assert owner is not None
     HarnessRunRepository.model.objects.filter(id=owner.run_id).update(
         heartbeat_at=timezone.now() - timedelta(minutes=10)
     )
@@ -227,7 +232,7 @@ async def test_recovery_publication_preserves_a_newly_admitted_turn(
         assistant_message=SimpleNamespace(id=uuid.uuid4()),
     )
     worker = HarnessRecoveryWorker(service)
-    worker.runs.repository = SimpleNamespace(get_by_id=lambda _identity: row)
+    monkeypatch.setattr(worker.runs.repository, "get_by_id", lambda _identity: row)
     await worker._publish_recovered(uuid.uuid4())
     reconcile.assert_called_once_with(row.session.id, row.assistant_message.id)
     assert emit_frontend.await_count == (1 if status == "idle" else 0)
@@ -267,8 +272,8 @@ def test_recovery_clears_only_matching_stop_intent_and_external_projections():
             "external_parent_message_id": "new-root",
         },
     )
-    native = registry.get("native-child")
-    other = registry.get("other-projection")
+    native = _record(registry, "native-child")
+    other = _record(registry, "other-projection")
     service.reconcile_recovered_run("root", "old-root")
     assert not registry.is_aborted("root")
     assert registry.get("projection") is None
@@ -277,7 +282,7 @@ def test_recovery_clears_only_matching_stop_intent_and_external_projections():
     assert native.is_running
     assert other.is_running
     assert not service.user_abort_requested(
-        SimpleNamespace(id="future", parent_id="root")
+        HarnessSession(id="future", parent_id="root")
     )
 
 
@@ -302,7 +307,7 @@ async def test_recovery_preserves_new_admission_and_only_drops_old_projections()
     registry.attach_context("resumed-child", {"message_id": "fresh-child"})
     registry.link_parent("resumed-child", "root")
     independent = registry.get("resumed-child")
-    root = registry.get("root")
+    root = _record(registry, "root")
     try:
         service.reconcile_recovered_run("root", "old-root")
         assert registry.get("root") is root
@@ -362,7 +367,7 @@ async def test_recovery_does_not_publish_stale_idle_over_local_fresh_admission(
         assistant_message=SimpleNamespace(id=recovered_message_id),
     )
     worker = HarnessRecoveryWorker(service)
-    worker.runs.repository = SimpleNamespace(get_by_id=lambda _: row)
+    monkeypatch.setattr(worker.runs.repository, "get_by_id", lambda _identity: row)
     await worker._publish_recovered(uuid.uuid4())
     service.emit_frontend.assert_not_awaited()
     assert _record(registry, str(session_id)).admission is asyncio.current_task()
@@ -381,25 +386,23 @@ async def test_explicit_attempt_cleanup_reconciles_only_after_confirmation(recov
         status="closing",
         assistant_message_id=uuid.uuid4(),
     )
-    run_service = SimpleNamespace(
+    run_service = Mock(
         repository=SimpleNamespace(get_open_for_session=lambda _: attempt),
         prepare_session=AsyncMock(return_value=True),
     )
     if not recovered:
         run_service.prepare_session.side_effect = ConflictError("cleanup pending")
     service = HarnessService(run_service=run_service)
-    service.reconcile_recovered_run = Mock()
-    session = SimpleNamespace(id=uuid.uuid4(), harness_id="codex")
+    reconcile = Mock()
+    service.reconcile_recovered_run = reconcile
+    session = HarnessSession(id=uuid.uuid4(), harness_id="codex")
     if recovered:
         assert await service.ensure_external_attempt_reconciled(session, force=True)
-        service.reconcile_recovered_run.assert_called_once_with(
-            session.id,
-            attempt.assistant_message_id,
-        )
+        reconcile.assert_called_once_with(session.id, attempt.assistant_message_id)
     else:
         with pytest.raises(ConflictError, match="cleanup pending"):
             await service.ensure_external_attempt_reconciled(session, force=True)
-        service.reconcile_recovered_run.assert_not_called()
+        reconcile.assert_not_called()
 
 
 @pytest.mark.parametrize("recovered", [False, True])
@@ -410,14 +413,18 @@ async def test_startup_recovery_uses_same_local_reconciliation_port(recovered):
     from common.exceptions import ConflictError
 
     attempt = SimpleNamespace(lease_id=None, assistant_message_id=uuid.uuid4())
-    run_service = SimpleNamespace(
+    run_service = Mock(
         repository=SimpleNamespace(get_open_for_session=lambda _: attempt),
         prepare_session=AsyncMock(return_value=True),
     )
     if not recovered:
         run_service.prepare_session.side_effect = ConflictError("cleanup pending")
-    dependencies = {field.name: Mock() for field in fields(RunPreparationPorts)}
+    reconcile = Mock()
+    dependencies: dict[str, Any] = {
+        field.name: Mock() for field in fields(RunPreparationPorts)
+    }
     dependencies.update(
+        reconcile_recovered_run=reconcile,
         accessor_factory=None,
         provider_turn_context=Mock(return_value={}),
         user_abort_requested=Mock(return_value=False),
@@ -427,7 +434,7 @@ async def test_startup_recovery_uses_same_local_reconciliation_port(recovered):
     )
     ports = RunPreparationPorts(**dependencies)
     preparation = RunPreparation(ports)
-    session = SimpleNamespace(
+    session = HarnessSession(
         id=uuid.uuid4(),
         workspace_id=uuid.uuid4(),
         organization_id=uuid.uuid4(),
@@ -450,10 +457,7 @@ async def test_startup_recovery_uses_same_local_reconciliation_port(recovered):
             max_depth=3,
         )
         assert prepared.session is session
-        ports.reconcile_recovered_run.assert_called_once_with(
-            session.id,
-            attempt.assistant_message_id,
-        )
+        reconcile.assert_called_once_with(session.id, attempt.assistant_message_id)
     else:
         with pytest.raises(ConflictError, match="cleanup pending"):
             await preparation.prepare(
@@ -463,4 +467,4 @@ async def test_startup_recovery_uses_same_local_reconciliation_port(recovered):
                 account_ids={},
                 max_depth=3,
             )
-        ports.reconcile_recovered_run.assert_not_called()
+        reconcile.assert_not_called()
