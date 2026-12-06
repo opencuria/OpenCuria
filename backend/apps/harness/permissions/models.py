@@ -8,15 +8,19 @@ pattern in ``PermissionAllowlist`` (org + optional workspace scope).
 
 from __future__ import annotations
 
-import uuid
-from typing import TYPE_CHECKING
-
 from django.db import models
 
-from common.models import creation_timestamp, uuid_primary_key
+from common.models import (
+    blank_char,
+    creation_timestamp,
+    optional_timestamp,
+    optional_uuid_reference,
+    uuid_primary_key,
+    uuid_reference,
+)
 
-if TYPE_CHECKING:
-    from datetime import datetime
+#: Help text of the organization column (no FK, so permissions stay standalone).
+_ORGANIZATION_HELP = "Owning organization (scoping, no FK to avoid cycles)."
 
 
 class PermissionRequestStatus(models.TextChoices):
@@ -38,33 +42,17 @@ class PermissionRequest(models.Model):
     """A tool invocation waiting for (or resolved by) user approval."""
 
     id = uuid_primary_key()
-    organization_id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        help_text="Owning organization (scoping, no FK to avoid cycles).",
-    )
-    workspace_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = (
-        models.UUIDField(
-            null=True,
-            blank=True,
-            help_text="Workspace UUID.",
-        )
-    )
-    session_id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        help_text="Harness session UUID.",
-    )
-    message_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = models.UUIDField(
-        null=True, blank=True
-    )
-    call_id: models.CharField[str, str] = models.CharField(
-        max_length=255, blank=True, default=""
-    )
+    organization_id = uuid_reference(help_text=_ORGANIZATION_HELP)
+    workspace_id = optional_uuid_reference(help_text="Workspace UUID.")
+    session_id = uuid_reference(help_text="Harness session UUID.")
+    message_id = optional_uuid_reference()
+    call_id = blank_char(255)
     tool: models.CharField[str, str] = models.CharField(max_length=64)
     pattern: models.CharField[str, str] = models.CharField(
         max_length=1024,
         help_text="Action/pattern the user approves (path or command).",
     )
-    title: models.CharField[str, str] = models.CharField(
-        max_length=512, blank=True, default=""
-    )
+    title = blank_char(512)
     status: models.CharField[str, str] = models.CharField(
         max_length=16,
         choices=PermissionRequestStatus.choices,
@@ -76,9 +64,7 @@ class PermissionRequest(models.Model):
         default=PermissionRemember.ONCE,
     )
     created_at = creation_timestamp()
-    resolved_at: models.DateTimeField[datetime | None, datetime | None] = (
-        models.DateTimeField(null=True, blank=True)
-    )
+    resolved_at = optional_timestamp()
 
     class Meta:
         db_table = "harness_permission_request"
@@ -99,12 +85,8 @@ class PermissionAllowlist(models.Model):
     """Persisted ``always`` approvals: tool + pattern grants."""
 
     id = uuid_primary_key()
-    organization_id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        help_text="Owning organization (scoping, no FK to avoid cycles).",
-    )
-    workspace_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = (
-        models.UUIDField(null=True, blank=True)
-    )
+    organization_id = uuid_reference(help_text=_ORGANIZATION_HELP)
+    workspace_id = optional_uuid_reference()
     tool: models.CharField[str, str] = models.CharField(max_length=64)
     pattern: models.CharField[str, str] = models.CharField(max_length=1024)
     created_at = creation_timestamp()

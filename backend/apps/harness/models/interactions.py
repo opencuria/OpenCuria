@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
-import uuid
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from django.db import models
 
-from common.models import creation_timestamp, uuid_primary_key
-
-if TYPE_CHECKING:
-    from datetime import datetime
+from common.models import (
+    blank_char,
+    creation_timestamp,
+    optional_timestamp,
+    optional_uuid_reference,
+    uuid_primary_key,
+    uuid_reference,
+)
 
 
 class QuestionRequestStatus(models.TextChoices):
@@ -26,21 +29,13 @@ class QuestionRequest(models.Model):
     """A structured question waiting for (or resolved by) user answers."""
 
     id = uuid_primary_key()
-    organization_id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        help_text="Owning organization (scoping, no FK to avoid cycles).",
+    organization_id = uuid_reference(
+        help_text="Owning organization (scoping, no FK to avoid cycles)."
     )
-    workspace_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = (
-        models.UUIDField(null=True, blank=True)
-    )
-    session_id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
-        help_text="Harness session UUID."
-    )
-    message_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = models.UUIDField(
-        null=True, blank=True
-    )
-    call_id: models.CharField[str, str] = models.CharField(
-        max_length=255, blank=True, default=""
-    )
+    workspace_id = optional_uuid_reference()
+    session_id = uuid_reference(help_text="Harness session UUID.")
+    message_id = optional_uuid_reference()
+    call_id = blank_char(255)
     questions: models.JSONField[list[dict[str, Any]], list[dict[str, Any]]] = (
         models.JSONField(
             default=list,
@@ -58,9 +53,7 @@ class QuestionRequest(models.Model):
         default=QuestionRequestStatus.PENDING,
     )
     created_at = creation_timestamp()
-    resolved_at: models.DateTimeField[datetime | None, datetime | None] = (
-        models.DateTimeField(null=True, blank=True)
-    )
+    resolved_at = optional_timestamp()
 
     class Meta:
         db_table = "harness_question_request"
