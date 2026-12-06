@@ -181,8 +181,24 @@ export function restrictedSyntax(
 }
 
 /**
- * Bans imports of the given app packages, deep imports into package internals
- * and relative paths into another workspace.
+ * VueUse composables that persist state in browser storage. They would bypass
+ * webapp/src/lib/browserStorage.ts, the single owner of browser storage, which
+ * itself needs none of them.
+ */
+const STORAGE_COMPOSABLES = {
+  name: "@vueuse/core",
+  importNames: [
+    "useLocalStorage",
+    "useSessionStorage",
+    "useStorage",
+    "useStorageAsync",
+  ],
+  message: RESTRICTED_GLOBALS.localStorage,
+};
+
+/**
+ * Bans imports of the given app packages, deep imports into package internals,
+ * relative paths into another workspace and VueUse's storage composables.
  */
 function restrictedImports(foreignApps: readonly string[]): Linter.RulesRecord {
   const appMessage =
@@ -191,7 +207,10 @@ function restrictedImports(foreignApps: readonly string[]): Linter.RulesRecord {
     "no-restricted-imports": [
       "error",
       {
-        paths: foreignApps.map((name) => ({ name, message: appMessage })),
+        paths: [
+          ...foreignApps.map((name) => ({ name, message: appMessage })),
+          STORAGE_COMPOSABLES,
+        ],
         patterns: [
           ...(foreignApps.length > 0
             ? [
