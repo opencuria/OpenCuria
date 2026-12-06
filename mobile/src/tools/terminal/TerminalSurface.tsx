@@ -40,7 +40,7 @@ export interface TerminalSurfaceHandle {
   readonly focusKeyboard: () => void;
 }
 
-export interface TerminalSurfaceProps {
+interface TerminalSurfaceProps {
   readonly ref?: Ref<TerminalSurfaceHandle>;
   readonly session: TerminalSession;
   readonly terminalKey: string;

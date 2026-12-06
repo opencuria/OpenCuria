@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { TEXT_PREVIEW_MAX_BYTES } from "@opencuria/chat-core/workspaceFiles";
+import { buildWorkspaceFileLink } from "@opencuria/chat-core/workspaceFiles.fixtures";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import {
   BinaryFileError,
@@ -9,16 +10,17 @@ import {
   readWorkspaceText,
 } from "./fileContent";
 
+type ReadBytes = OpenCuriaClient["files"]["readBytes"];
+
 const clientReturning = (content: Buffer, size = content.length) => {
-  const readBytes = vi.fn(async () => ({
-    link: { size },
-    bytes: new Uint8Array(content),
-    truncated: size > content.length,
-  }));
-  return {
-    client: { files: { readBytes } } as unknown as OpenCuriaClient,
-    readBytes,
-  };
+  const readBytes = vi.fn<ReadBytes>(() =>
+    Promise.resolve({
+      link: buildWorkspaceFileLink({ size }),
+      bytes: new Uint8Array(content),
+      truncated: size > content.length,
+    }),
+  );
+  return { client: { files: { readBytes } }, readBytes };
 };
 
 it("recognizes workspace videos while keeping TypeScript files as source", () => {

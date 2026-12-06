@@ -3,6 +3,8 @@ import { TEXT_PREVIEW_MAX_BYTES } from "@opencuria/chat-core/workspaceFiles";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { createUtf8StreamDecoder } from "../utf8";
 
+/** U+FEFF: a byte order mark some editors write at the start of UTF-8 files. */
+const BYTE_ORDER_MARK = "\uFEFF";
 export interface WorkspaceText {
   text: string;
   truncated: boolean;
@@ -26,7 +28,7 @@ function looksBinary(bytes: Uint8Array): boolean {
 
 /** Read the beginning of a workspace file as UTF-8 text (like t3code). */
 export async function readWorkspaceText(
-  client: Pick<OpenCuriaClient, "files">,
+  client: { files: Pick<OpenCuriaClient["files"], "readBytes"> },
   workspaceId: string,
   path: string,
 ): Promise<WorkspaceText> {
@@ -38,10 +40,69 @@ export async function readWorkspaceText(
   if (looksBinary(bytes)) throw new BinaryFileError();
   const text = createUtf8StreamDecoder().decode(bytes);
   return {
-    text: text.replace(/^﻿/, ""),
+    text: text.startsWith(BYTE_ORDER_MARK) ? text.slice(1) : text,
     truncated,
     size: link.size,
   };
+}
+
+/** Parser state of the table preview. */
+class DelimitedParser {
+  readonly rows: string[][] = [];
+  private row: string[] = [];
+  private cell = "";
+  private quoted = false;
+
+  constructor(
+    private readonly text: string,
+    private readonly delimiter: string,
+  ) {}
+
+  /** Consumes the character at `index`; returns the next index. */
+  step(index: number): number {
+    const char = this.text.charAt(index);
+    if (this.quoted) return this.quotedStep(char, index);
+    if (char === '"' && this.cell === "") this.quoted = true;
+    else if (char === this.delimiter) this.endCell();
+    else if (char === "\n" || char === "\r") return this.endRow(char, index);
+    else this.cell += char;
+    return index + 1;
+  }
+
+  /** The last row, if the text does not end with a line break. */
+  finish(): string[][] {
+    if (this.cell !== "" || this.row.length) {
+      this.endCell();
+      this.rows.push(this.row);
+    }
+    return this.rows;
+  }
+
+  private quotedStep(char: string, index: number): number {
+    if (char !== '"') {
+      this.cell += char;
+      return index + 1;
+    }
+    if (this.text.charAt(index + 1) === '"') {
+      this.cell += '"';
+      return index + 2;
+    }
+    this.quoted = false;
+    return index + 1;
+  }
+
+  private endCell(): void {
+    this.row.push(this.cell);
+    this.cell = "";
+  }
+
+  private endRow(char: string, index: number): number {
+    const crlf = char === "\r" && this.text.charAt(index + 1) === "\n";
+    this.endCell();
+    this.rows.push(this.row);
+    this.row = [];
+    return index + (crlf ? 2 : 1);
+  }
 }
 
 /** Minimal RFC 4180 parser for the table preview (quotes, escaped quotes, CRLF). */
@@ -50,39 +111,12 @@ export function parseDelimited(
   delimiter: string,
   maxRows = 2000,
 ): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let cell = "";
-  let quoted = false;
-  for (let index = 0; index < text.length; index += 1) {
-    const char = text[index]!;
-    if (quoted) {
-      if (char === '"') {
-        if (text[index + 1] === '"') {
-          cell += '"';
-          index += 1;
-        } else quoted = false;
-      } else cell += char;
-      continue;
-    }
-    if (char === '"' && cell === "") quoted = true;
-    else if (char === delimiter) {
-      row.push(cell);
-      cell = "";
-    } else if (char === "\n" || char === "\r") {
-      if (char === "\r" && text[index + 1] === "\n") index += 1;
-      row.push(cell);
-      rows.push(row);
-      row = [];
-      cell = "";
-      if (rows.length >= maxRows) return rows;
-    } else cell += char;
+  const parser = new DelimitedParser(text, delimiter);
+  for (let index = 0; index < text.length; ) {
+    index = parser.step(index);
+    if (parser.rows.length >= maxRows) return parser.rows;
   }
-  if (cell !== "" || row.length) {
-    row.push(cell);
-    rows.push(row);
-  }
-  return rows;
+  return parser.finish();
 }
 
 export function delimiterFor(path: string): string | null {

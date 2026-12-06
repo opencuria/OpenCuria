@@ -50,7 +50,7 @@ const NAME_LANGUAGES: Readonly<Record<string, string>> = {
 /** The native lexer ID for a @pierre/highlights language name, or 0 (plain text). */
 export function highlightLanguageId(language: string): number {
   return Object.hasOwn(HIGHLIGHTS_LANGUAGE_IDS, language)
-    ? HIGHLIGHTS_LANGUAGE_IDS[language]!
+    ? (HIGHLIGHTS_LANGUAGE_IDS[language] ?? 0)
     : 0;
 }
 

@@ -14,7 +14,7 @@ import { actAsync } from "../../ui/testing.fixtures";
 import { ThemeProvider } from "../../ui/theme";
 import { ToastHost } from "../../ui/ToastHost";
 import { dismissToast } from "../../ui/toast";
-import type { WorkspaceFileLink } from "@opencuria/chat-core/workspaceFiles";
+import { buildWorkspaceFileLink } from "@opencuria/chat-core/workspaceFiles.fixtures";
 import type { GitClient } from "./gitController";
 import { GitPanel } from "./GitPanel";
 import type { GitMedia } from "./useGitActions";
@@ -158,20 +158,15 @@ function fakeClient(repo: RawGitRepoSnapshot = snapshot()) {
       }),
     ),
     fileLink: jest.fn(() =>
-      Promise.resolve<WorkspaceFileLink>({
-        path: "/workspace/app/assets/logo.png",
-        name: "logo.png",
-        type: "file",
-        size: 2048,
-        modifiedAt: 0,
-        kind: "image",
-        mimeType: "image/png",
-        contentUrl: "https://server.test/files/logo.png",
-        downloadUrl: "https://server.test/files/logo.png?download",
-        thumbnailUrl: "",
-        objectId: "b".repeat(40),
-        expiresAt: 0,
-      }),
+      Promise.resolve(
+        buildWorkspaceFileLink({
+          path: "/workspace/app/assets/logo.png",
+          kind: "image",
+          mimeType: "image/png",
+          size: 2048,
+          objectId: "b".repeat(40),
+        }),
+      ),
     ),
   };
   const api = {

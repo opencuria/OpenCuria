@@ -34,12 +34,10 @@ export interface TokenizedCode {
   ) => readonly HighlightedToken[] | undefined;
 }
 
-/** Keep native records compact; expand only lines a client will display. */
-export function tokenizeCode(code: string, language: string): TokenizedCode {
-  const id = highlightLanguageId(language);
-  const buffer =
-    id === 0 ? null : (nativeHighlights?.tokenize(code, id) ?? null);
-  const records = buffer ? new Uint32Array(buffer) : null;
+const PLAIN_STYLE: readonly [string | null, number | null] = [null, null];
+
+/** Index of each line's first record (native) or character (plain). */
+function lineStartsOf(code: string, records: Uint32Array | null): Uint32Array {
   const offsets = [0];
   if (records) {
     for (let record = 0; record < records.length; record += 2) {
@@ -53,41 +51,77 @@ export function tokenizeCode(code: string, language: string): TokenizedCode {
     )
       offsets.push(at + 1);
   }
-  const lineStarts = Uint32Array.from(offsets);
+  return Uint32Array.from(offsets);
+}
+
+/** A line without native records: one plain token, without its line break. */
+function plainLine(
+  code: string,
+  first: number,
+  next: number | undefined,
+): HighlightedToken[] {
+  const end =
+    next === undefined ? code.length : next - (code[next - 2] === "\r" ? 2 : 1);
+  const content = code.slice(first, end);
+  return content ? [{ content, color: null, fontStyle: null }] : [];
+}
+
+interface NativeLine {
+  code: string;
+  records: Uint32Array;
+  /** First and past-the-last record of the line. */
+  first: number;
+  last: number;
+}
+
+/** The color and font style of a style index; the first style otherwise. */
+function styleOf(
+  styles: readonly (readonly [string, number])[],
+  index: number | undefined,
+): readonly [string | null, number | null] {
+  return styles[index ?? 0] ?? styles[0] ?? PLAIN_STYLE;
+}
+
+/** The tokens of a line from its native records (end offset, style index). */
+function nativeLine(
+  { code, records, first, last }: NativeLine,
+  scheme: HighlightScheme,
+): HighlightedToken[] {
+  let start = first === 0 ? 0 : (records[first - 2] ?? 0);
+  const end = last === first ? start : (records[last - 2] ?? start);
+  if (end - start > MAX_HIGHLIGHTED_LINE_LENGTH) {
+    return [{ content: code.slice(start, end), color: null, fontStyle: null }];
+  }
+  const styles = HIGHLIGHTS_THEME_STYLES[scheme];
+  const line: HighlightedToken[] = [];
+  for (let at = first; at < last; at += 2) {
+    const tokenEnd = records[at] ?? start;
+    if (tokenEnd <= start) continue;
+    const [color, fontStyle] = styleOf(styles, records[at + 1]);
+    line.push({ content: code.slice(start, tokenEnd), color, fontStyle });
+    start = tokenEnd;
+  }
+  return line;
+}
+
+/** Keep native records compact; expand only lines a client will display. */
+export function tokenizeCode(code: string, language: string): TokenizedCode {
+  const id = highlightLanguageId(language);
+  const buffer =
+    id === 0 ? null : (nativeHighlights?.tokenize(code, id) ?? null);
+  const records = buffer ? new Uint32Array(buffer) : null;
+  const lineStarts = lineStartsOf(code, records);
   return {
     byteLength:
       code.length * 2 + (records?.byteLength ?? 0) + lineStarts.byteLength,
     lineCount: lineStarts.length,
     highlightLine(index, scheme) {
-      if (index < 0 || index >= lineStarts.length) return undefined;
-      const first = lineStarts[index]!;
+      const first = lineStarts[index];
+      if (index < 0 || first === undefined) return undefined;
       const next = lineStarts[index + 1];
-      if (!records) {
-        const end =
-          next === undefined
-            ? code.length
-            : next - (code[next - 2] === "\r" ? 2 : 1);
-        const content = code.slice(first, end);
-        return content ? [{ content, color: null, fontStyle: null }] : [];
-      }
-      let start = first === 0 ? 0 : records[first - 2]!;
+      if (!records) return plainLine(code, first, next);
       const last = next === undefined ? records.length : next - 2;
-      const end = last === first ? start : records[last - 2]!;
-      if (end - start > MAX_HIGHLIGHTED_LINE_LENGTH) {
-        return [
-          { content: code.slice(start, end), color: null, fontStyle: null },
-        ];
-      }
-      const styles = HIGHLIGHTS_THEME_STYLES[scheme];
-      const line: HighlightedToken[] = [];
-      for (let at = first; at < last; at += 2) {
-        const tokenEnd = records[at]!;
-        if (tokenEnd <= start) continue;
-        const [color, fontStyle] = styles[records[at + 1]!] ?? styles[0]!;
-        line.push({ content: code.slice(start, tokenEnd), color, fontStyle });
-        start = tokenEnd;
-      }
-      return line;
+      return nativeLine({ code, records, first, last }, scheme);
     },
   };
 }
