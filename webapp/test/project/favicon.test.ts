@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
-const webappRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
+const webappRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const html = readFileSync(resolve(webappRoot, 'index.html'), 'utf8')
 
 /** Hrefs of the `<link>` tags with the given rel. */

@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
-import { stripWorkerFallbacks as transform } from '../../build/monacoWorkers'
+import { stripWorkerFallbacks as transform } from './monacoWorkers'
 
 const require = createRequire(import.meta.url)
 

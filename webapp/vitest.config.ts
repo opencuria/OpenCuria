@@ -13,7 +13,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
-    include: ['src/**/*.{test,spec}.ts'],
+    include: ['src/**/*.{test,spec}.ts', 'build/**/*.test.ts', 'test/project/**/*.test.ts'],
     setupFiles: ['test/setup.ts'],
     coverage: {
       provider: 'v8',

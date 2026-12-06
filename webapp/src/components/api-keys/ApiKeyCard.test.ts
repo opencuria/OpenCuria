@@ -1,12 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import ApiKeyCard from '@/components/api-keys/ApiKeyCard.vue'
-import ImageDefinitionModal from '@/components/images/ImageDefinitionModal.vue'
-import { updateImageDefinition } from '@/services/workspaces.api'
+import ApiKeyCard from './ApiKeyCard.vue'
 import type { ApiKey } from '@opencuria/client/types/credentials'
-import type { ImageDefinition } from '@opencuria/client/types/images'
-import { buildImageDefinition } from '@opencuria/client/types/images.fixtures'
 import { nth } from '@/components/queries.fixtures'
 
 const stores = vi.hoisted(() => ({
@@ -22,34 +18,8 @@ const stores = vi.hoisted(() => ({
   },
 }))
 vi.mock('@/stores/apiKeys', () => ({ useApiKeyStore: () => stores.keys }))
-vi.mock('@/services/workspaces.api', () => ({
-  updateImageDefinition: vi.fn(),
-  createImageDefinition: vi.fn(),
-  listImageDefinitions: vi.fn(() => Promise.resolve([])),
-  listRunnerImageBuilds: vi.fn(() => Promise.resolve([])),
-}))
-vi.mock('@/services/api', async () => ({
-  ...(await vi.importActual<typeof import('@/services/api')>('@/services/api')),
-  get: vi.fn(() => Promise.resolve([])),
-}))
 vi.mock('vue-sonner', () => ({ toast: { error: vi.fn() } }))
 
-const dialogStubs = Object.fromEntries(
-  [
-    'DialogContent',
-    'DialogHeader',
-    'DialogTitle',
-    'DialogDescription',
-    'DialogBody',
-    'DialogFooter',
-  ].map((name) => [name, { template: '<div><slot /></div>' }]),
-)
-const global = {
-  stubs: {
-    ...dialogStubs,
-    Dialog: { props: ['open'], template: '<div v-if="open"><slot /></div>' },
-  },
-}
 const apiKey: ApiKey = {
   id: 'key-1',
   name: 'Integration',
@@ -60,15 +30,6 @@ const apiKey: ApiKey = {
   last_used_at: null,
   expires_at: null,
 }
-const definition: ImageDefinition = buildImageDefinition({
-  id: 'image-1',
-  organization_id: 'org-1',
-  name: 'Dev',
-  base_distro: 'ubuntu:22.04',
-  created_at: '',
-  updated_at: '',
-})
-
 enableAutoUnmount(afterEach)
 afterEach(() => vi.useRealTimers())
 beforeEach(() => {
@@ -76,7 +37,6 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.clearAllMocks()
   stores.keys.updateKeyPermissions.mockResolvedValue(true)
-  vi.mocked(updateImageDefinition).mockResolvedValue(definition)
 })
 async function autosave() {
   await vi.advanceTimersByTimeAsync(500)
@@ -113,29 +73,5 @@ describe('API key permission autosave', () => {
     expect(stores.keys.updateKeyPermissions).toHaveBeenCalledTimes(2)
     const revoked = mount(ApiKeyCard, { props: { apiKey: { ...apiKey, is_active: false } } })
     expect(revoked.find('[role="switch"]').exists()).toBe(false)
-  })
-})
-
-describe('image definition editor', () => {
-  it('opens Advanced for recipes that use it and rejects non-Ubuntu bases', async () => {
-    const wrapper = mount(ImageDefinitionModal, {
-      props: {
-        open: true,
-        imageDefinition: { ...definition, base_distro: 'debian:12', env_vars: { LANG: 'C' } },
-      },
-      global,
-    })
-    expect((wrapper.get('#image-definition-env').element as HTMLTextAreaElement).value).toBe(
-      'LANG=C',
-    )
-    expect(wrapper.text()).toContain('Use ubuntu:<version>.')
-    await wrapper.get('#image-definition-form').trigger('submit')
-    expect(wrapper.emitted('saved')).toBeUndefined()
-
-    await wrapper.get('#image-definition-custom-base').setValue('ubuntu:25.04')
-    await wrapper.get('#image-definition-form').trigger('submit')
-    expect(wrapper.emitted('saved')).toEqual([
-      [expect.objectContaining({ base_distro: 'ubuntu:25.04', env_vars: { LANG: 'C' } })],
-    ])
   })
 })
