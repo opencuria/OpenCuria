@@ -14,7 +14,13 @@ from apps.runners.enums import ProcessStatus, TaskStatus, TaskType
 from common.models import creation_timestamp, update_timestamp, uuid_primary_key
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
 
-from .fields import blank_text, counter, optional_timestamp
+from .fields import (
+    blank_text,
+    child_task,
+    counter,
+    diagnostic_text,
+    optional_timestamp,
+)
 from .runners import Runner
 
 if TYPE_CHECKING:
@@ -429,11 +435,9 @@ class CaptureRequest(models.Model):
     resume_suppressed: models.BooleanField[bool, bool] = models.BooleanField(
         default=False
     )
-    child: models.ForeignKey[Task | None] = models.ForeignKey(
-        Task, null=True, on_delete=models.PROTECT
-    )
+    child = child_task()
     child_id: uuid.UUID | None
-    diagnostic: models.TextField[str, str] = models.TextField(blank=True)
+    diagnostic = diagnostic_text()
     created_at = creation_timestamp()
 
     def __str__(self) -> str:
@@ -465,11 +469,9 @@ class WorkspaceRecreateRequest(models.Model):
         max_length=16, default="remove"
     )
     final_running: models.BooleanField[bool, bool] = models.BooleanField(default=True)
-    child: models.ForeignKey[Task | None] = models.ForeignKey(
-        Task, null=True, on_delete=models.PROTECT
-    )
+    child = child_task()
     child_id: uuid.UUID | None
-    diagnostic: models.TextField[str, str] = models.TextField(blank=True)
+    diagnostic = diagnostic_text()
     requested_by: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL
     )

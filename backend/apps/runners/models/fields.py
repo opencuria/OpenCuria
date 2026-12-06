@@ -8,9 +8,13 @@ change.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from django.db import models
 from pydantic import JsonValue
+
+if TYPE_CHECKING:
+    from .workspaces import Task
 
 #: A JSON object column (lifecycle payloads, recipes, resource metadata).
 JsonObject = dict[str, JsonValue]
@@ -33,3 +37,28 @@ def blank_text(help_text: str = "") -> models.TextField[str, str]:
 def counter(help_text: str = "") -> models.PositiveIntegerField[int, int]:
     """Return a non-negative count column, zero by default."""
     return models.PositiveIntegerField(default=0, help_text=help_text)
+
+
+def diagnostic_text() -> models.TextField[str, str]:
+    """Return the operator-facing reason a durable request stopped or failed."""
+    return models.TextField(blank=True)
+
+
+def task_link(db_column: str) -> models.ForeignKey[Task | None]:
+    """Return a link to the task running a lifecycle step of a row.
+
+    The task's deletion clears the link; tasks keep no reverse accessor.
+    """
+    return models.ForeignKey(
+        "runners.Task",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        db_column=db_column,
+    )
+
+
+def child_task() -> models.ForeignKey[Task | None]:
+    """Return the task of a durable request's current phase (protected)."""
+    return models.ForeignKey("runners.Task", null=True, on_delete=models.PROTECT)

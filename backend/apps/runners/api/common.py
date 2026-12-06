@@ -3,19 +3,40 @@
 from __future__ import annotations
 
 import uuid
+from typing import TypeVar
 
 from asgiref.sync import sync_to_async
 from django.http import HttpRequest
+from ninja import Status
 
+from apps.accounts.api_auth import authenticated_user
 from apps.organizations.services import OrganizationService
 from apps.runners.models.workspaces import Workspace
 from apps.runners.services.composition import get_runner_service
-from common.exceptions import NotFoundError
+from common.api_errors import error_status
+from common.exceptions import ConflictError, NotFoundError
+from common.schemas import ErrorOut
+
+_Body = TypeVar("_Body")
+#: A runners answer: the body, a service error or the missing API key scope.
+Answer = Status[_Body] | Status[ErrorOut] | Status[dict[str, str]]
+
+
+def missing_or_conflict(exc: NotFoundError | ConflictError) -> Status[ErrorOut]:
+    """Answer a missing resource with 404 and a state conflict with 409."""
+    return error_status(404 if isinstance(exc, NotFoundError) else 409, exc)
+
+
+def validation_error(exc: ValueError) -> Status[ErrorOut]:
+    """Answer input a service refused with 400 and the refusal's message."""
+    return Status(400, ErrorOut(detail=str(exc), code="validation_error"))
 
 
 async def require_org_membership_async(request: HttpRequest, org_id: uuid.UUID) -> None:
     """Validate organization membership for async endpoints."""
-    await sync_to_async(OrganizationService().require_membership)(request.user, org_id)
+    await sync_to_async(OrganizationService().require_membership)(
+        authenticated_user(request), org_id
+    )
 
 
 def get_owned_workspace(
@@ -25,11 +46,11 @@ def get_owned_workspace(
     try:
         return get_runner_service().workspace_access.get_workspace_for_user(
             workspace_id,
-            user=request.user,
+            user=authenticated_user(request),
             organization_id=org_id,
         )
     except NotFoundError:
-        raise NotFoundError("Workspace", str(workspace_id))
+        raise NotFoundError("Workspace", str(workspace_id)) from None
 
 
 async def get_owned_workspace_async(

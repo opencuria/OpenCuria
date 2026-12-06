@@ -7,8 +7,10 @@ import uuid
 from django.http import HttpRequest
 from ninja import Router, Status
 
-from apps.accounts.api_auth import check_api_key_permission
+from apps.accounts.api_auth import authenticated_user, check_api_key_permission
 from apps.accounts.models import APIKeyPermission
+from apps.runners.enums import ProcessKind, ProcessStatus
+from apps.runners.models.workspaces import WorkspaceProcess
 from apps.runners.schemas.workspaces import ProcessOut
 from apps.runners.services.composition import get_runner_service
 from apps.runners.services.process_controls import (
@@ -20,23 +22,25 @@ from common.exceptions import ConflictError, NotFoundError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
 
+from .common import Answer, missing_or_conflict, validation_error
+
 process_router = Router(tags=["workspaces"])
 
 
-def _process_to_out(process) -> ProcessOut:
+def _process_to_out(process: WorkspaceProcess) -> ProcessOut:
     """Map a WorkspaceProcess ORM instance to ProcessOut."""
     return ProcessOut(
         id=process.id,
         workspace_id=process.workspace_id,
-        name=process.name or "",
+        name=process.name,
         command=process.command,
         workdir=process.workdir,
         pid=process.pid,
-        log_path=process.log_path or "",
-        status=process.status,
+        log_path=process.log_path,
+        status=ProcessStatus(process.status),
         exit_code=process.exit_code,
-        run_count=int(getattr(process, "run_count", 0) or 0),
-        kind=str(getattr(process, "kind", "") or "persistent"),
+        run_count=process.run_count,
+        kind=ProcessKind(process.kind or ProcessKind.PERSISTENT),
         started_at=process.started_at,
         ended_at=process.ended_at,
         updated_at=process.updated_at,
@@ -49,8 +53,8 @@ def _process_to_out(process) -> ProcessOut:
     summary="List background processes",
 )
 async def list_processes(
-    request: HttpRequest, workspace_id: uuid.UUID, live: bool = False
-):
+    request: HttpRequest, workspace_id: uuid.UUID, *, live: bool = False
+) -> Answer[list[ProcessOut]]:
     """List background processes, using heartbeat-reconciled DB state by default.
 
     The runner heartbeat updates process state every 15 seconds, so a normal
@@ -69,7 +73,10 @@ async def list_processes(
     service = ProcessControlService(get_runner_service())
     try:
         processes = await service.list_processes(
-            workspace_id, user=request.user, organization_id=org_id, live=live
+            workspace_id,
+            user=authenticated_user(request),
+            organization_id=org_id,
+            live=live,
         )
         return Status(200, [_process_to_out(process) for process in processes])
     except NotFoundError as e:
@@ -85,7 +92,7 @@ async def stop_process(
     request: HttpRequest,
     workspace_id: uuid.UUID,
     process_id: str,
-):
+) -> Answer[ProcessOut]:
     """Stop a background process (SIGTERM, then SIGKILL after grace).
 
     ``process_id`` accepts a process UUID or the exact process name.
@@ -102,14 +109,12 @@ async def stop_process(
         process = await service.stop_process(
             workspace_id,
             process_id,
-            user=request.user,
+            user=authenticated_user(request),
             organization_id=org_id,
         )
         return Status(200, _process_to_out(process))
-    except NotFoundError as e:
-        return error_status(404, e)
-    except ConflictError as e:
-        return error_status(409, e)
+    except (NotFoundError, ConflictError) as e:
+        return missing_or_conflict(e)
 
 
 @process_router.post(
@@ -127,7 +132,7 @@ async def restart_process(
     request: HttpRequest,
     workspace_id: uuid.UUID,
     process_id: str,
-):
+) -> Answer[ProcessOut]:
     """Restart a background process on the same row (stable id, new log).
 
     Reuses the stored command/workdir; ``process_id`` accepts a process
@@ -145,18 +150,16 @@ async def restart_process(
         process = await service.restart_process(
             workspace_id,
             process_id,
-            user=request.user,
+            user=authenticated_user(request),
             organization_id=org_id,
         )
         return Status(200, _process_to_out(process))
     except TemporaryProcessControlError as e:
         return error_status(400, e)
-    except NotFoundError as e:
-        return error_status(404, e)
-    except ConflictError as e:
-        return error_status(409, e)
+    except (NotFoundError, ConflictError) as e:
+        return missing_or_conflict(e)
     except ValueError as e:
-        return Status(400, ErrorOut(detail=str(e), code="validation_error"))
+        return validation_error(e)
 
 
 @process_router.delete(
@@ -168,7 +171,7 @@ async def delete_process(
     request: HttpRequest,
     workspace_id: uuid.UUID,
     process_id: str,
-):
+) -> Answer[None]:
     """Delete a background process row (stops it first if running).
 
     ``process_id`` accepts a process UUID or the exact process name.
@@ -184,12 +187,13 @@ async def delete_process(
     service = ProcessControlService(get_runner_service())
     try:
         await service.delete_process(
-            workspace_id, process_id, user=request.user, organization_id=org_id
+            workspace_id,
+            process_id,
+            user=authenticated_user(request),
+            organization_id=org_id,
         )
         return Status(204, None)
     except TemporaryProcessControlError as e:
         return error_status(400, e)
-    except NotFoundError as e:
-        return error_status(404, e)
-    except ConflictError as e:
-        return error_status(409, e)
+    except (NotFoundError, ConflictError) as e:
+        return missing_or_conflict(e)

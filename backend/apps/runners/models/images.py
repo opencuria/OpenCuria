@@ -16,7 +16,14 @@ from common.exceptions import ConflictError
 from common.guest_os import LINUX, WINDOWS
 from common.models import creation_timestamp, update_timestamp, uuid_primary_key
 
-from .fields import JsonObject, blank_text, counter, optional_timestamp
+from .fields import (
+    JsonObject,
+    blank_text,
+    counter,
+    diagnostic_text,
+    optional_timestamp,
+    task_link,
+)
 from .runners import Runner
 from .workspaces import Task, Workspace
 
@@ -246,14 +253,7 @@ class ImageBuildJob(models.Model):
         related_name="build_jobs",
     )
     build_task_id: uuid.UUID | None
-    deleting_task: models.ForeignKey[Task | None] = models.ForeignKey(
-        Task,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="+",
-        db_column="deleting_task_id",
-    )
+    deleting_task = task_link("deleting_task_id")
     deleting_task_id: uuid.UUID | None
     delete_requested_at = optional_timestamp()
     delete_started_at = optional_timestamp()
@@ -482,23 +482,9 @@ class ImageInstance(WriteOnceRecord):
         default=Status.READY,
         help_text="Lifecycle status of the image instance.",
     )
-    creating_task: models.ForeignKey[Task | None] = models.ForeignKey(
-        Task,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="+",
-        db_column="creating_task_id",
-    )
+    creating_task = task_link("creating_task_id")
     creating_task_id: uuid.UUID | None
-    deleting_task: models.ForeignKey[Task | None] = models.ForeignKey(
-        Task,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="+",
-        db_column="deleting_task_id",
-    )
+    deleting_task = task_link("deleting_task_id")
     deleting_task_id: uuid.UUID | None
     delete_requested_at = optional_timestamp(
         help_text="When deletion was first requested."
@@ -602,7 +588,7 @@ class ImageDeletionRequest(models.Model):
     phase: models.CharField[str, str] = models.CharField(
         max_length=32, default="waiting_inventory"
     )
-    diagnostic: models.TextField[str, str] = models.TextField(blank=True)
+    diagnostic = diagnostic_text()
     fingerprint: models.CharField[str, str] = models.CharField(
         max_length=64, blank=True
     )
