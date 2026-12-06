@@ -3,29 +3,40 @@
 Browser frames are bounded so every relayed ``desktop:proxy_ws_send`` event
 fits one Socket.IO frame; a lifecycle hold or a lost viewer lease closes the
 tunnel.
+
+Failures are logged by exception type only: exception text and tracebacks
+can carry proxied desktop traffic (typed keys, URLs with tokens).
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
-import logging
 import uuid
+from collections.abc import Awaitable, Callable, Coroutine, Iterable
+from dataclasses import dataclass
+from typing import Literal, NotRequired, TypeAlias, TypedDict
 from urllib.parse import parse_qs
 
+import structlog
 from asgiref.sync import sync_to_async
-from socketio.exceptions import TimeoutError as SocketIOTimeoutError
+from django.db import DatabaseError
+from redis.exceptions import RedisError
+from socketio.exceptions import SocketIOError
 
 from apps.runners.services.composition import get_runner_service
 from apps.runners.services.infra.desktop_tunnels import (
+    TunnelFrame,
     register_ws_tunnel,
     unregister_ws_tunnel,
 )
 from common import realtime
+from common.exceptions import ServiceError
 from common.generated import realtime_runner as runner_events
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 #: Room for the event name and fields around a relayed browser frame.
 _FRAME_ENVELOPE_BYTES = 64 * 1024
@@ -34,9 +45,120 @@ _FRAME_ENVELOPE_BYTES = 64 * 1024
 _MAX_ENCODED_FRAME_BYTES = realtime.SOCKETIO_MAX_FRAME_BYTES - _FRAME_ENVELOPE_BYTES
 #: Largest binary browser frame (about 12 MiB); base64 grows it by 4/3.
 MAX_BROWSER_FRAME_BYTES = _MAX_ENCODED_FRAME_BYTES * 3 // 4
+#: How often an open tunnel re-reads the workspace's lifecycle hold.
+_LIFECYCLE_POLL_SECONDS = 0.1
+#: Close code: the workspace became unavailable (lifecycle hold, lost lease).
+CLOSE_UNAVAILABLE = 4009
+#: Failures of a runner emit: Socket.IO, its Redis manager, the network.
+_EMIT_ERRORS = (SocketIOError, RedisError, OSError)
+#: Failures of a send to a browser that already went away.
+_GONE_CLIENT_ERRORS = (OSError, RuntimeError)
+#: Failures of a viewer lease renewal that end the tunnel.
+_RENEW_ERRORS = (ServiceError, DatabaseError, ValueError, RuntimeError)
 
 
-def viewer_query(query_string: str | bytes) -> dict:
+class DesktopScope(TypedDict):
+    """The ASGI scope fields the desktop proxy reads."""
+
+    type: str
+    path: NotRequired[str]
+    #: Present in real scopes; never trusted (the cookie follows settings).
+    scheme: NotRequired[str]
+    method: NotRequired[str]
+    query_string: NotRequired[bytes]
+    headers: NotRequired[Iterable[tuple[bytes, bytes]]]
+    subprotocols: NotRequired[Iterable[str | bytes]]
+
+
+class ClientMessage(TypedDict):
+    """An ASGI WebSocket event from the browser (receive, disconnect)."""
+
+    type: str
+    bytes: NotRequired[bytes | None]
+    text: NotRequired[str | None]
+    code: NotRequired[int]
+
+
+class WebSocketAccept(TypedDict):
+    """Accept the browser's WebSocket, optionally with a subprotocol."""
+
+    type: Literal["websocket.accept"]
+    subprotocol: NotRequired[str]
+
+
+class WebSocketClose(TypedDict):
+    """Close the browser's WebSocket."""
+
+    type: Literal["websocket.close"]
+    code: int
+
+
+class WebSocketFrame(TypedDict):
+    """A desktop frame for the browser (binary or text)."""
+
+    type: Literal["websocket.send"]
+    bytes: NotRequired[bytes]
+    text: NotRequired[str]
+
+
+class ResponseStart(TypedDict):
+    """Start an HTTP response."""
+
+    type: Literal["http.response.start"]
+    status: int
+    headers: list[list[bytes]]
+
+
+class ResponseBody(TypedDict):
+    """The body of an HTTP response."""
+
+    type: Literal["http.response.body"]
+    body: bytes
+
+
+#: An ASGI event the desktop proxy sends.
+ServerEvent: TypeAlias = (
+    WebSocketAccept | WebSocketClose | WebSocketFrame | ResponseStart | ResponseBody
+)
+Receive = Callable[[], Awaitable[ClientMessage]]
+Send = Callable[[ServerEvent], Awaitable[None]]
+
+
+class ViewerAssociation(TypedDict):
+    """The manual viewer (browser tab) a desktop connection renews for."""
+
+    viewer_client_id: str
+    intent_revision: int
+
+
+@dataclass(frozen=True)
+class DesktopTunnel:
+    """The runner side of one desktop WebSocket and whom it serves.
+
+    ``workspace_id`` enables the lifecycle gate; ``user_id`` and a viewer
+    association in ``query_string`` enable lease renewal.
+    """
+
+    tunnel_id: str
+    runner_sid: str
+    queue: asyncio.Queue[TunnelFrame]
+    workspace_id: str | None = None
+    query_string: str = ""
+    user_id: str | None = None
+
+
+@dataclass(frozen=True)
+class DesktopTarget:
+    """A connected runner serving an authorized viewer's desktop."""
+
+    workspace_id: str
+    runner_sid: str
+    runner_id: str
+    query_string: str
+    user_id: str | None = None
+
+
+def viewer_query(query_string: str | bytes) -> ViewerAssociation | None:
     """Extract a validated manual-viewer association; observers have none."""
     query = parse_qs(
         query_string.decode() if isinstance(query_string, bytes) else query_string
@@ -44,11 +166,11 @@ def viewer_query(query_string: str | bytes) -> dict:
     try:
         client = str(uuid.UUID(query["viewer_client_id"][0]))
         revision = int(query["intent_revision"][0])
-        if revision < 1:
-            return {}
-        return {"viewer_client_id": client, "intent_revision": revision}
-    except (KeyError, ValueError, TypeError, IndexError):
-        return {}
+    except (KeyError, ValueError, IndexError):
+        return None
+    if revision < 1:
+        return None
+    return {"viewer_client_id": client, "intent_revision": revision}
 
 
 @sync_to_async
@@ -59,110 +181,119 @@ def desktop_workspace_available(workspace_id: str) -> bool:
     )
 
 
-async def reject_unavailable_desktop(scope, send) -> None:
-    """Reject live desktop traffic while a lifecycle hold owns the workspace."""
+async def reject(
+    scope: DesktopScope, send: Send, *, close_code: int, status: int, body: bytes
+) -> None:
+    """Refuse a request: close a WebSocket, answer HTTP with a plain status."""
     if scope["type"] == "websocket":
-        await send({"type": "websocket.close", "code": 4009})
-    else:
-        await send({"type": "http.response.start", "status": 409, "headers": []})
-        await send({"type": "http.response.body", "body": b"Workspace unavailable"})
+        await send({"type": "websocket.close", "code": close_code})
+        return
+    await send({"type": "http.response.start", "status": status, "headers": []})
+    await send({"type": "http.response.body", "body": body})
+
+
+async def reject_unavailable_desktop(scope: DesktopScope, send: Send) -> None:
+    """Reject live desktop traffic while a lifecycle hold owns the workspace."""
+    await reject(
+        scope,
+        send,
+        close_code=CLOSE_UNAVAILABLE,
+        status=409,
+        body=b"Workspace unavailable",
+    )
+
+
+async def _close_quietly(send: Send, code: int) -> None:
+    """Close the browser's WebSocket; a browser that already left needs none."""
+    with contextlib.suppress(*_GONE_CLIENT_ERRORS):
+        await send({"type": "websocket.close", "code": code})
+
+
+async def _open_tunnel(
+    scope: DesktopScope, send: Send, target: DesktopTarget, tunnel_id: str
+) -> bool:
+    """Ask the runner to open the tunnel and accept the browser's WebSocket."""
+    # Negotiate the subprotocol: KasmVNC uses "binary".
+    subprotocols = scope.get("subprotocols", [])
+    request: runner_events.DesktopProxyWsOpen = {
+        "workspace_id": target.workspace_id,
+        "tunnel_id": tunnel_id,
+        "subprotocols": [
+            p.decode() if isinstance(p, bytes) else p for p in subprotocols
+        ],
+    }
+    response = await realtime.get_sio_server().call(
+        runner_events.DESKTOP_PROXY_WS_OPEN, request, to=target.runner_sid, timeout=15
+    )
+    if not isinstance(response, dict) or response.get("ok") is not True:
+        await send({"type": "websocket.close", "code": 1011})
+        return False
+    accept: WebSocketAccept = {"type": "websocket.accept"}
+    chosen = response.get("subprotocol")
+    if isinstance(chosen, str) and chosen:
+        accept["subprotocol"] = chosen
+    await send(accept)
+    return True
 
 
 async def proxy_websocket(
-    scope,
-    receive,
-    send,
-    workspace_id,
-    runner_sid,
-    runner_id,
-    query_string,
-    user_id=None,
+    scope: DesktopScope, receive: Receive, send: Send, target: DesktopTarget
 ) -> None:
     """Reverse-proxy WebSocket connections to KasmVNC through the runner."""
-    if not await desktop_workspace_available(workspace_id):
+    if not await desktop_workspace_available(target.workspace_id):
         await reject_unavailable_desktop(scope, send)
         return
-
-    # Negotiate subprotocol — KasmVNC uses "binary"
-    client_protocols = [
-        p.decode() if isinstance(p, bytes) else p for p in scope.get("subprotocols", [])
-    ]
     tunnel_id = uuid.uuid4().hex
     queue = register_ws_tunnel(
-        tunnel_id, workspace_id, runner_id, runner_sid=runner_sid
+        tunnel_id, target.workspace_id, target.runner_id, runner_sid=target.runner_sid
     )
     loop_owns_cleanup = False
-
     try:
-        request: runner_events.DesktopProxyWsOpen = {
-            "workspace_id": workspace_id,
-            "tunnel_id": tunnel_id,
-            "subprotocols": client_protocols,
-        }
-        response = await realtime.get_sio_server().call(
-            runner_events.DESKTOP_PROXY_WS_OPEN, request, to=runner_sid, timeout=15
-        )
-
-        if not isinstance(response, dict) or response.get("ok") is not True:
-            await send({"type": "websocket.close", "code": 1011})
+        if not await _open_tunnel(scope, send, target, tunnel_id):
             return
-
-        accept_msg = {"type": "websocket.accept"}
-        chosen_protocol = response.get("subprotocol")
-        if chosen_protocol:
-            accept_msg["subprotocol"] = chosen_protocol
-        await send(accept_msg)
         loop_owns_cleanup = True
         await ws_proxy_loop(
             receive,
             send,
-            tunnel_id=tunnel_id,
-            runner_sid=runner_sid,
-            queue=queue,
-            workspace_id=workspace_id,
-            query_string=query_string,
-            user_id=user_id,
+            DesktopTunnel(
+                tunnel_id=tunnel_id,
+                runner_sid=target.runner_sid,
+                queue=queue,
+                workspace_id=target.workspace_id,
+                query_string=target.query_string,
+                user_id=target.user_id,
+            ),
         )
-    except SocketIOTimeoutError:
-        logger.error("Desktop WebSocket proxy via runner timed out")
-        try:
-            await send({"type": "websocket.close", "code": 1011})
-        except Exception:
-            pass
-    except Exception:
-        # Do not include upstream exception text or tracebacks: they can contain
-        # request details from the proxied desktop session.
-        logger.error("Desktop WebSocket proxy unexpected error")
-        try:
-            await send({"type": "websocket.close", "code": 1011})
-        except Exception:
-            pass
+    except (*_EMIT_ERRORS, RuntimeError, ValueError) as exc:
+        logger.warning("desktop_websocket_proxy_failed", error_type=type(exc).__name__)
+        await _close_quietly(send, 1011)
     finally:
         unregister_ws_tunnel(tunnel_id)
         if not loop_owns_cleanup:
             # A timed-out open may still complete on the runner. Retire its ID
             # even if no ACK arrived or the browser vanished before accept.
             cleanup_task = asyncio.create_task(
-                retire_runner_tunnel(runner_sid, tunnel_id)
+                retire_runner_tunnel(target.runner_sid, tunnel_id)
             )
             await asyncio.shield(cleanup_task)
 
 
 async def retire_runner_tunnel(runner_sid: str, tunnel_id: str) -> None:
-    """Retire a runner tunnel without exposing upstream request details."""
+    """Retire a runner tunnel; a failed emit is logged by type only."""
+    close: runner_events.DesktopProxyWsClose = {"tunnel_id": tunnel_id}
     try:
-        close: runner_events.DesktopProxyWsClose = {"tunnel_id": tunnel_id}
         await realtime.get_sio_server().emit(
             runner_events.DESKTOP_PROXY_WS_CLOSE, close, to=runner_sid
         )
-    except Exception:
-        logger.error("Desktop WebSocket runner tunnel close failed")
+    except (*_EMIT_ERRORS, RuntimeError) as exc:
+        logger.warning("desktop_tunnel_close_failed", error_type=type(exc).__name__)
 
 
-def browser_frame_fits(message: dict) -> bool:
+def browser_frame_fits(message: ClientMessage) -> bool:
     """Whether a browser frame fits one Socket.IO frame once encoded."""
-    if message.get("bytes"):
-        return len(message["bytes"]) <= MAX_BROWSER_FRAME_BYTES
+    data = message.get("bytes")
+    if data:
+        return len(data) <= MAX_BROWSER_FRAME_BYTES
     text = message.get("text") or ""
     # JSON escaping grows one character to at most 12 bytes.
     if 12 * len(text) <= _MAX_ENCODED_FRAME_BYTES:
@@ -170,131 +301,130 @@ def browser_frame_fits(message: dict) -> bool:
     return len(json.dumps(text)) <= _MAX_ENCODED_FRAME_BYTES
 
 
-def sanitize_websocket_close_code(value) -> int:
+def sanitize_websocket_close_code(value: object) -> int:
     """Return a close code that is valid to send in an ASGI WebSocket frame."""
+    if not isinstance(value, (int, str)):
+        return 1011
     try:
         code = int(value)
-    except (OverflowError, TypeError, ValueError):
+    except ValueError:
         return 1011
     if code < 1000 or code >= 5000 or code in {1004, 1005, 1006, 1015}:
         return 1011
     return code
 
 
-async def ws_proxy_loop(
-    receive,
-    send,
-    *,
-    tunnel_id,
-    runner_sid,
-    queue,
-    workspace_id=None,
-    query_string="",
-    user_id=None,
-) -> None:
-    """Bidirectional proxy between client ASGI WebSocket and the runner tunnel."""
-    runner_close_task: asyncio.Task | None = None
-    client_close_sent = False
+def _runner_frame(
+    tunnel_id: str, message: ClientMessage
+) -> runner_events.DesktopProxyWsSend | None:
+    """Return the runner event that relays a browser frame (none if empty)."""
+    data = message.get("bytes")
+    if data:
+        return {
+            "tunnel_id": tunnel_id,
+            "data": base64.b64encode(data).decode("ascii"),
+            "encoding": "base64",
+        }
+    text = message.get("text")
+    if text:
+        return {"tunnel_id": tunnel_id, "text": text}
+    return None
 
-    async def close_runner_tunnel() -> None:
-        nonlocal runner_close_task
-        if runner_close_task is None:
-            runner_close_task = asyncio.create_task(
-                retire_runner_tunnel(runner_sid, tunnel_id)
+
+def _client_event(frame: TunnelFrame) -> WebSocketFrame | WebSocketClose:
+    """Return the browser event of a frame the runner relayed."""
+    if frame["type"] == "binary":
+        return {"type": "websocket.send", "bytes": frame["data"]}
+    if frame["type"] == "text":
+        return {"type": "websocket.send", "text": frame["data"]}
+    return {
+        "type": "websocket.close",
+        "code": sanitize_websocket_close_code(frame.get("code", 1000)),
+    }
+
+
+class _ProxyLoop:
+    """Both directions of one tunnel plus its lifecycle gate and lease renewal."""
+
+    def __init__(self, receive: Receive, send: Send, tunnel: DesktopTunnel) -> None:
+        self.receive = receive
+        self.send = send
+        self.tunnel = tunnel
+        self._runner_close: asyncio.Task[None] | None = None
+        self._client_closed = False
+
+    async def close_runner_tunnel(self) -> None:
+        """Retire the runner tunnel once, shielded from either side's cancel."""
+        if self._runner_close is None:
+            self._runner_close = asyncio.create_task(
+                retire_runner_tunnel(self.tunnel.runner_sid, self.tunnel.tunnel_id)
             )
-        # Shield the close emit from cancellation of either forwarding task.
-        await asyncio.shield(runner_close_task)
+        await asyncio.shield(self._runner_close)
 
-    async def close_client(code: int = 4009) -> None:
-        """Close the browser once; 4009 means the workspace became unavailable."""
-        nonlocal client_close_sent
-        if not client_close_sent:
-            client_close_sent = True
-            await send({"type": "websocket.close", "code": code})
+    async def close_client(self, code: int = CLOSE_UNAVAILABLE) -> None:
+        """Close the browser once (4009: the workspace became unavailable)."""
+        if not self._client_closed:
+            self._client_closed = True
+            await self.send({"type": "websocket.close", "code": code})
 
-    async def client_to_upstream() -> None:
+    async def _relay_browser_frame(self, message: ClientMessage) -> bool:
+        """Relay one browser frame; False once the tunnel must end."""
+        workspace_id = self.tunnel.workspace_id
+        if workspace_id is not None and not await desktop_workspace_available(
+            workspace_id
+        ):
+            await self.close_client()
+            return False
+        if not browser_frame_fits(message):
+            logger.warning("desktop_websocket_frame_too_large")
+            await self.close_client(1009)
+            return False
+        frame = _runner_frame(self.tunnel.tunnel_id, message)
+        if frame is not None:
+            await realtime.get_sio_server().emit(
+                runner_events.DESKTOP_PROXY_WS_SEND, frame, to=self.tunnel.runner_sid
+            )
+        return True
+
+    async def client_to_upstream(self) -> None:
         """Forward messages from the browser to KasmVNC."""
-        try:
-            while True:
-                message = await receive()
-                msg_type = message.get("type", "")
-
-                if msg_type == "websocket.receive":
-                    if (
-                        workspace_id is not None
-                        and not await desktop_workspace_available(workspace_id)
-                    ):
-                        await close_client()
-                        return
-                    if not browser_frame_fits(message):
-                        logger.warning(
-                            "Desktop WebSocket frame exceeds the relay limit"
-                        )
-                        await close_client(1009)
-                        return
-                    frame: runner_events.DesktopProxyWsSend | None = None
-                    if message.get("bytes"):
-                        frame = {
-                            "tunnel_id": tunnel_id,
-                            "data": base64.b64encode(message["bytes"]).decode("ascii"),
-                            "encoding": "base64",
-                        }
-                    elif message.get("text"):
-                        frame = {"tunnel_id": tunnel_id, "text": message["text"]}
-                    if frame is not None:
-                        await realtime.get_sio_server().emit(
-                            runner_events.DESKTOP_PROXY_WS_SEND, frame, to=runner_sid
-                        )
-                elif msg_type == "websocket.disconnect":
-                    await close_runner_tunnel()
+        while True:
+            message = await self.receive()
+            kind = message.get("type", "")
+            if kind == "websocket.receive":
+                if not await self._relay_browser_frame(message):
                     return
-        except Exception:
-            logger.error("Desktop WebSocket client-to-runner proxy failed")
+            elif kind == "websocket.disconnect":
+                await self.close_runner_tunnel()
+                return
 
-    async def upstream_to_client() -> None:
+    async def upstream_to_client(self) -> None:
         """Forward messages from KasmVNC to the browser."""
-        try:
-            while True:
-                msg = await queue.get()
-                if msg["type"] == "binary":
-                    await send(
-                        {
-                            "type": "websocket.send",
-                            "bytes": msg["data"],
-                        }
-                    )
-                elif msg["type"] == "text":
-                    await send(
-                        {
-                            "type": "websocket.send",
-                            "text": msg["data"],
-                        }
-                    )
-                elif msg["type"] == "close":
-                    try:
-                        await close_runner_tunnel()
-                    except Exception:
-                        logger.error("Desktop WebSocket runner tunnel close failed")
-                    code = sanitize_websocket_close_code(msg.get("code", 1000))
-                    await send({"type": "websocket.close", "code": code})
-                    break
-        except Exception:
-            logger.error("Desktop WebSocket runner-to-client proxy failed")
+        while True:
+            event = _client_event(await self.tunnel.queue.get())
+            if event["type"] == "websocket.close":
+                await self.close_runner_tunnel()
+                await self.send(event)
+                return
+            await self.send(event)
 
-    async def monitor_workspace() -> None:
+    async def monitor_workspace(self, workspace_id: str) -> None:
         """Retire an idle tunnel promptly when Capture acquires the workspace."""
         try:
-            while await desktop_workspace_available(workspace_id):
-                await asyncio.sleep(0.1)
-        except Exception:
+            # The hold is database state of other processes: poll it.
+            while True:
+                if not await desktop_workspace_available(workspace_id):
+                    break
+                await asyncio.sleep(_LIFECYCLE_POLL_SECONDS)
+        except DatabaseError:
             # A failed lifecycle check must never leave an input tunnel usable.
-            logger.error("Desktop WebSocket lifecycle check failed")
-        await close_client()
+            logger.warning("desktop_websocket_lifecycle_check_failed")
+        await self.close_client()
 
-    async def renew_viewer() -> None:
+    async def renew_viewer(self, workspace_id: str, user_id: str) -> None:
         """Tunnel liveness extends existing ownership, independent of tab visibility."""
-        association = viewer_query(query_string)
-        if not association or not user_id:
+        association = viewer_query(self.tunnel.query_string)
+        if association is None:
             return
         service = get_runner_service()
         try:
@@ -310,42 +440,52 @@ async def ws_proxy_loop(
                     intent_revision=association["intent_revision"],
                 )
                 await asyncio.sleep(45)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
+        except _RENEW_ERRORS:
             # Failure closes only this tunnel; never acquire or release here.
-            await close_client()
+            await self.close_client()
 
-    # Run both directions concurrently and always await/cancel the other side.
-    tasks = [
-        asyncio.create_task(client_to_upstream()),
-        asyncio.create_task(upstream_to_client()),
-    ]
-    if workspace_id is not None:
-        tasks.append(asyncio.create_task(monitor_workspace()))
+    def tasks(self) -> list[asyncio.Task[None]]:
+        """Start both directions, the lifecycle gate and the lease renewal."""
+        jobs: list[Coroutine[object, object, None]] = [
+            self.client_to_upstream(),
+            self.upstream_to_client(),
+        ]
+        workspace_id, user_id = self.tunnel.workspace_id, self.tunnel.user_id
+        if workspace_id is not None:
+            jobs.append(self.monitor_workspace(workspace_id))
+            if user_id and viewer_query(self.tunnel.query_string) is not None:
+                jobs.append(self.renew_viewer(workspace_id, user_id))
+        return [asyncio.create_task(job) for job in jobs]
 
-    if user_id and viewer_query(query_string):
-        tasks.append(asyncio.create_task(renew_viewer()))
-
-    async def cleanup() -> None:
+    async def cleanup(self, tasks: list[asyncio.Task[None]]) -> None:
+        """Stop every task, report failures by type and retire the runner side."""
         for task in tasks:
             if not task.done():
                 task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        outcomes = await asyncio.gather(*tasks, return_exceptions=True)
+        for outcome in outcomes:
+            if isinstance(outcome, Exception):
+                logger.warning(
+                    "desktop_websocket_proxy_task_failed",
+                    error_type=type(outcome).__name__,
+                )
         # A forwarding task may have failed before initiating the close.
-        await close_runner_tunnel()
+        await self.close_runner_tunnel()
 
+
+async def ws_proxy_loop(receive: Receive, send: Send, tunnel: DesktopTunnel) -> None:
+    """Bidirectional proxy between client ASGI WebSocket and the runner tunnel."""
+    loop = _ProxyLoop(receive, send, tunnel)
+    tasks = loop.tasks()
     try:
         await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     finally:
-        cleanup_task = asyncio.create_task(cleanup())
+        cleanup_task = asyncio.create_task(loop.cleanup(tasks))
         try:
             await asyncio.shield(cleanup_task)
         except asyncio.CancelledError:
             # Preserve cleanup if this proxy task is cancelled during teardown.
-            try:
+            # A second cancellation must not cancel the close emit either.
+            with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.shield(cleanup_task)
-            except asyncio.CancelledError:
-                # A second cancellation must not cancel the close emit either.
-                pass
             raise

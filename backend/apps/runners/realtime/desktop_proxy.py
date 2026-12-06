@@ -15,23 +15,31 @@ tokens are never accepted in URLs, and query strings never reach the guest.
 from __future__ import annotations
 
 import base64
-import logging
 import re
+from collections.abc import Iterable
+from dataclasses import dataclass
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs, urlencode
 
+import structlog
 from asgiref.sync import sync_to_async
 from django.conf import settings
+from django.db import DatabaseError
+from socketio.exceptions import SocketIOError
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
 from apps.runners.realtime.desktop_stream import (
+    DesktopScope,
+    DesktopTarget,
+    Receive,
+    Send,
     desktop_workspace_available,
     proxy_websocket,
+    reject,
     reject_unavailable_desktop,
     viewer_query,
 )
 from apps.runners.realtime.kasmvnc_client import (
-    KASMVNC,
     ClientFile,
     accept_client_file,
     cached_client_file,
@@ -46,10 +54,11 @@ from apps.runners.services.desktop_tickets import (
     read_desktop_cookie,
     redeem_desktop_ticket,
 )
+from apps.runners.services.domains.desktop_sessions import DesktopProxyTarget
 from common import realtime
 from common.generated import realtime_runner as runner_events
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # Match /ws/desktop/<uuid>/<rest>
 _PATH_RE = re.compile(r"^/ws/desktop/(?P<workspace_id>[0-9a-f\-]{36})(?P<rest>/.*)$")
@@ -97,7 +106,7 @@ def build_vnc_redirect_url(
     ``UI.rfb``.
     """
     ws_path = f"ws/desktop/{workspace_id}/"
-    association = {}
+    association: dict[str, str | int] = {}
     if viewer_client_id is not None and intent_revision is not None:
         association = {
             "viewer_client_id": viewer_client_id,
@@ -153,7 +162,9 @@ def inject_kasm_idle_guard(html: bytes) -> bytes:
     return _KASM_IDLE_GUARD_SCRIPT + html
 
 
-def client_file_response(file: ClientFile, body: bytes) -> tuple[list, bytes]:
+def client_file_response(
+    file: ClientFile, body: bytes
+) -> tuple[list[list[bytes]], bytes]:
     """Return headers and body for a verified client file, never upstream's.
 
     Only vnc.html is patched (idle guard and voice bridge) and never cached,
@@ -173,6 +184,31 @@ def client_file_response(file: ClientFile, body: bytes) -> tuple[list, bytes]:
     return headers, body
 
 
+#: Failures of a client file read through the runner (besides its timeout).
+_FETCH_ERRORS = (SocketIOError, OSError, ValueError, TypeError)
+
+
+@dataclass(frozen=True)
+class _Viewer:
+    """An authenticated desktop viewer; ``fresh`` when a ticket was redeemed."""
+
+    user_id: str
+    fresh: bool
+
+
+@dataclass(frozen=True)
+class _ClientRequest:
+    """An HTTP request of the desktop client, after authorization."""
+
+    scope: DesktopScope
+    workspace_id: str
+    rest_path: str
+    query_string: str
+    runner_sid: str
+    cookie_header: str | None
+    viewer_client: str
+
+
 @sync_to_async
 def _user_can_access_workspace(user_id: str, workspace_id: str) -> bool:
     """Return whether the user owns the workspace as an active member."""
@@ -181,127 +217,111 @@ def _user_can_access_workspace(user_id: str, workspace_id: str) -> bool:
     )
 
 
-async def desktop_proxy_app(scope, receive, send) -> None:
-    """ASGI application that proxies HTTP and WebSocket traffic to KasmVNC."""
-    path = scope.get("path", "")
-    match = _PATH_RE.match(path)
-    if not match:
-        if scope["type"] == "websocket":
-            await send({"type": "websocket.close", "code": 4004})
-        else:
-            await send({"type": "http.response.start", "status": 404, "headers": []})
-            await send({"type": "http.response.body", "body": b"Not Found"})
-        return
-
-    workspace_id = match.group("workspace_id")
-    rest_path = match.group("rest")
-
-    # --- Authenticate via a single-use ticket (entry page) OR signed cookie ---
-    query_string = scope.get("query_string", b"").decode("utf-8", errors="replace")
-    params = parse_qs(query_string)
-    ticket = (params.get("ticket") or [None])[0]
-
-    user_id_str = ""
-    set_cookie = False  # Whether we need to set the auth cookie
-
+async def _authenticate(
+    scope: DesktopScope, workspace_id: str, rest_path: str, query_string: str
+) -> _Viewer | None:
+    """Return the viewer of a single-use ticket (entry page) or signed cookie."""
+    ticket = (parse_qs(query_string).get("ticket") or [None])[0]
     if ticket and scope["type"] == "http" and rest_path == "/":
         user_id = await _redeem_ticket(ticket, workspace_id)
         if user_id is not None:
-            user_id_str = str(user_id)
-            set_cookie = True
-    if not user_id_str:
-        # A reloaded entry page keeps working while its cookie is valid.
-        cookie_value = _get_cookie_from_scope(scope, _COOKIE_NAME)
-        if cookie_value:
-            cookie_user_id = read_desktop_cookie(cookie_value, workspace_id)
-            if cookie_user_id is not None:
-                user_id_str = str(cookie_user_id)
+            return _Viewer(str(user_id), fresh=True)
+    # A reloaded entry page keeps working while its cookie is valid.
+    cookie_value = _get_cookie_from_scope(scope, _COOKIE_NAME)
+    if cookie_value:
+        cookie_user_id = read_desktop_cookie(cookie_value, workspace_id)
+        if cookie_user_id is not None:
+            return _Viewer(str(cookie_user_id), fresh=False)
+    return None
 
-    if not user_id_str:
-        if scope["type"] == "websocket":
-            await send({"type": "websocket.close", "code": 4001})
-        else:
-            await send({"type": "http.response.start", "status": 401, "headers": []})
-            await send({"type": "http.response.body", "body": b"Unauthorized"})
-        return
 
-    # --- Check workspace access and desktop availability ---
-    if not await _user_can_access_workspace(user_id_str, workspace_id):
+def _auth_cookie(workspace_id: str, user_id: str) -> str:
+    """Return the path-scoped HttpOnly cookie that authenticates later requests."""
+    cookie_value = issue_desktop_cookie(workspace_id, int(user_id))
+    # The proxy in front decides the scheme, not this request's scope.
+    secure = "; Secure" if settings.DESKTOP_COOKIE_SECURE else ""
+    return (
+        f"{_COOKIE_NAME}={cookie_value}; "
+        f"Path=/ws/desktop/{workspace_id}/; "
+        f"Max-Age={DESKTOP_COOKIE_MAX_AGE_SECONDS}; "
+        f"HttpOnly; SameSite=Lax{secure}"
+    )
+
+
+async def _authorized_target(
+    scope: DesktopScope, send: Send, workspace_id: str, viewer: _Viewer
+) -> DesktopProxyTarget | None:
+    """Return the runner serving the viewer's desktop, or answer why not."""
+    if not await _user_can_access_workspace(viewer.user_id, workspace_id):
         logger.warning(
-            "Desktop proxy denied workspace access (user=%s, workspace=%s)",
-            user_id_str,
-            workspace_id,
+            "desktop_proxy_access_denied",
+            user_id=viewer.user_id,
+            workspace_id=workspace_id,
         )
-        if scope["type"] == "websocket":
-            await send({"type": "websocket.close", "code": 4004})
-        else:
-            await send({"type": "http.response.start", "status": 404, "headers": []})
-            await send({"type": "http.response.body", "body": b"Not Found"})
-        return
-
+        await reject(scope, send, close_code=4004, status=404, body=b"Not Found")
+        return None
     if not await desktop_workspace_available(workspace_id):
         await reject_unavailable_desktop(scope, send)
-        return
-
-    proxy_target = await _get_desktop_proxy_target(workspace_id)
-    if proxy_target is None:
-        logger.warning(
-            "Desktop proxy: no active session for workspace %s", workspace_id
+        return None
+    target = await _get_desktop_proxy_target(workspace_id)
+    if target is None:
+        logger.warning("desktop_proxy_no_session", workspace_id=workspace_id)
+        await reject(
+            scope, send, close_code=4004, status=404, body=b"No active desktop session"
         )
-        if scope["type"] == "websocket":
-            await send({"type": "websocket.close", "code": 4004})
-        else:
-            await send({"type": "http.response.start", "status": 404, "headers": []})
-            await send(
-                {
-                    "type": "http.response.body",
-                    "body": b"No active desktop session",
-                }
-            )
+    return target
+
+
+async def desktop_proxy_app(scope: DesktopScope, receive: Receive, send: Send) -> None:
+    """ASGI application that proxies HTTP and WebSocket traffic to KasmVNC."""
+    match = _PATH_RE.match(scope.get("path", ""))
+    if not match:
+        await reject(scope, send, close_code=4004, status=404, body=b"Not Found")
         return
-
-    cookie_header = None
-    if set_cookie:
-        cookie_value = issue_desktop_cookie(workspace_id, int(user_id_str))
-        cookie_path = f"/ws/desktop/{workspace_id}/"
-        # The proxy in front decides the scheme, not this request's scope.
-        secure = "; Secure" if settings.DESKTOP_COOKIE_SECURE else ""
-        cookie_header = (
-            f"{_COOKIE_NAME}={cookie_value}; "
-            f"Path={cookie_path}; "
-            f"Max-Age={DESKTOP_COOKIE_MAX_AGE_SECONDS}; "
-            f"HttpOnly; SameSite=Lax{secure}"
-        )
-
+    workspace_id = match.group("workspace_id")
+    rest_path = match.group("rest")
+    query_string = scope.get("query_string", b"").decode("utf-8", errors="replace")
+    viewer = await _authenticate(scope, workspace_id, rest_path, query_string)
+    if viewer is None:
+        await reject(scope, send, close_code=4001, status=401, body=b"Unauthorized")
+        return
+    target = await _authorized_target(scope, send, workspace_id, viewer)
+    if target is None:
+        return
     if scope["type"] == "websocket":
         await proxy_websocket(
             scope,
             receive,
             send,
-            workspace_id,
-            proxy_target["runner_sid"],
-            proxy_target["runner_id"],
-            query_string,
-            user_id=user_id_str,
+            DesktopTarget(
+                workspace_id=workspace_id,
+                runner_sid=target["runner_sid"],
+                runner_id=target["runner_id"],
+                query_string=query_string,
+                user_id=viewer.user_id,
+            ),
         )
     elif scope["type"] == "http":
         await _proxy_http(
-            scope,
-            receive,
+            _ClientRequest(
+                scope=scope,
+                workspace_id=workspace_id,
+                rest_path=rest_path,
+                query_string=query_string,
+                runner_sid=target["runner_sid"],
+                cookie_header=(
+                    _auth_cookie(workspace_id, viewer.user_id) if viewer.fresh else None
+                ),
+                viewer_client=client_for_guest(target.get("guest_os")),
+            ),
             send,
-            proxy_target["runner_sid"],
-            rest_path,
-            workspace_id,
-            query_string,
-            cookie_header,
-            client_for_guest(proxy_target.get("guest_os")),
         )
     else:
         await send({"type": "http.response.start", "status": 400, "headers": []})
         await send({"type": "http.response.body", "body": b"Bad Request"})
 
 
-async def _send_plain(send, status: int, body: bytes) -> None:
+async def _send_plain(send: Send, status: int, body: bytes) -> None:
     """Send a short text response."""
     await send(
         {
@@ -313,75 +333,84 @@ async def _send_plain(send, status: int, body: bytes) -> None:
     await send({"type": "http.response.body", "body": body})
 
 
-async def _proxy_http(
-    scope,
-    receive,
-    send,
-    runner_sid,
-    rest_path,
-    workspace_id,
-    query_string,
-    cookie_header,
-    viewer_client=KASMVNC,
-) -> None:
-    """Serve the entry redirect and the pinned desktop client files."""
-    if not await desktop_workspace_available(workspace_id):
-        await reject_unavailable_desktop(scope, send)
-        return
+async def _redirect_to_client(request: _ClientRequest, send: Send) -> None:
+    """Send the entry redirect to vnc.html (and the auth cookie of a ticket).
 
-    # If rest_path is just "/" redirect to the vnc.html page
-    if rest_path == "/":
-        # Always scale locally. ``resize=remote`` asks KasmVNC to send
-        # SetDesktopSize and would shrink/grow the real X11 framebuffer
-        # when switching between the chat mini viewer and fullscreen.
-        association = viewer_query(query_string)
-        redirect_url = build_vnc_redirect_url(workspace_id, **association)
-        resp_headers = [[b"location", redirect_url.encode()]]
-        if cookie_header:
-            resp_headers.append([b"set-cookie", cookie_header.encode()])
-        await send(
-            {
-                "type": "http.response.start",
-                "status": 302,
-                "headers": resp_headers,
-            }
+    Always scale locally: ``resize=remote`` asks KasmVNC to send
+    SetDesktopSize and would shrink/grow the real X11 framebuffer when
+    switching between the chat mini viewer and fullscreen.
+    """
+    association = viewer_query(request.query_string)
+    redirect_url = (
+        build_vnc_redirect_url(request.workspace_id)
+        if association is None
+        else build_vnc_redirect_url(
+            request.workspace_id,
+            association["viewer_client_id"],
+            association["intent_revision"],
         )
-        await send({"type": "http.response.body", "body": b""})
-        return
+    )
+    headers = [[b"location", redirect_url.encode()]]
+    if request.cookie_header:
+        headers.append([b"set-cookie", request.cookie_header.encode()])
+    await send({"type": "http.response.start", "status": 302, "headers": headers})
+    await send({"type": "http.response.body", "body": b""})
 
-    if scope.get("method", "GET") != "GET":
+
+async def _client_file_body(request: _ClientRequest, file: ClientFile) -> bytes | int:
+    """Return a pinned client file's bytes, or the gateway status of a failure.
+
+    Failures are logged by type only: they may carry proxied request details.
+    """
+    body = cached_client_file(file)
+    if body is not None:
+        return body
+    try:
+        fetched = await _fetch_client_file(
+            request.runner_sid, request.workspace_id, file
+        )
+    except SocketIOTimeoutError:
+        logger.warning("desktop_http_proxy_timed_out")
+        return 504
+    except _FETCH_ERRORS as exc:
+        logger.warning("desktop_http_proxy_failed", error_type=type(exc).__name__)
+        return 502
+    if fetched is None:
+        logger.warning(
+            "desktop_client_file_integrity_failed",
+            workspace_id=request.workspace_id,
+            file=file.path,
+        )
+        return 502
+    return fetched
+
+
+async def _proxy_http(request: _ClientRequest, send: Send) -> None:
+    """Serve the entry redirect and the pinned desktop client files."""
+    if not await desktop_workspace_available(request.workspace_id):
+        await reject_unavailable_desktop(request.scope, send)
+        return
+    if request.rest_path == "/":
+        await _redirect_to_client(request, send)
+        return
+    if request.scope.get("method", "GET") != "GET":
         await _send_plain(send, 405, b"Method Not Allowed")
         return
-    file = lookup_client_file(rest_path, viewer_client)
+    file = lookup_client_file(request.rest_path, request.viewer_client)
     if file is None:
         await _send_plain(send, 404, b"Not Found")
         return
-
-    body = cached_client_file(file)
-    if body is None:
-        try:
-            body = await _fetch_client_file(runner_sid, workspace_id, file)
-        except SocketIOTimeoutError:
-            logger.error("Desktop HTTP proxy via runner timed out")
-            await _send_plain(send, 504, b"Gateway Timeout")
-            return
-        except Exception:
-            logger.error("Desktop HTTP proxy via runner failed")
-            await _send_plain(send, 502, b"Bad Gateway")
-            return
-        if body is None:
-            logger.warning(
-                "Desktop viewer file failed its integrity check "
-                "(workspace=%s, file=%s)",
-                workspace_id,
-                file.path,
-            )
-            await _send_plain(send, 502, b"Bad Gateway")
-            return
-
+    body = await _client_file_body(request, file)
+    if isinstance(body, int):
+        await _send_plain(send, body, _GATEWAY_BODIES[body])
+        return
     headers, body = client_file_response(file, body)
     await send({"type": "http.response.start", "status": 200, "headers": headers})
     await send({"type": "http.response.body", "body": body})
+
+
+#: Bodies of the gateway failures a client file read answers.
+_GATEWAY_BODIES = {502: b"Bad Gateway", 504: b"Gateway Timeout"}
 
 
 async def _fetch_client_file(
@@ -407,11 +436,12 @@ async def _fetch_client_file(
     return body_bytes if accept_client_file(file, body_bytes) else None
 
 
-def _get_cookie_from_scope(scope: dict, name: str) -> str | None:
+def _get_cookie_from_scope(scope: DesktopScope, name: str) -> str | None:
     """Extract a cookie value from ASGI scope headers."""
-    for header_name, header_value in scope.get("headers", []):
+    headers: Iterable[tuple[bytes, bytes]] = scope.get("headers", [])
+    for header_name, header_value in headers:
         if header_name == b"cookie":
-            cookie = SimpleCookie()
+            cookie: SimpleCookie = SimpleCookie()
             cookie.load(header_value.decode("utf-8", errors="replace"))
             if name in cookie:
                 return cookie[name].value
@@ -425,11 +455,14 @@ def _redeem_ticket(ticket: str, workspace_id: str) -> int | None:
 
 
 @sync_to_async
-def _get_desktop_proxy_target(workspace_id: str) -> dict | None:
-    """Resolve the active desktop state and online runner socket for a workspace."""
+def _get_desktop_proxy_target(workspace_id: str) -> DesktopProxyTarget | None:
+    """Resolve the active desktop state and online runner socket for a workspace.
+
+    An invalid workspace id or a failed database read means no session.
+    """
     try:
         return get_runner_service().desktop_sessions.get_desktop_proxy_target(
             workspace_id
         )
-    except Exception:
+    except (ValueError, DatabaseError):
         return None

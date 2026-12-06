@@ -12,6 +12,11 @@ import pytest
 
 from apps.runners.realtime.desktop_stream import (
     MAX_BROWSER_FRAME_BYTES,
+    ClientMessage,
+    DesktopScope,
+    DesktopTarget,
+    DesktopTunnel,
+    ServerEvent,
     proxy_websocket,
     ws_proxy_loop,
 )
@@ -23,6 +28,9 @@ from apps.runners.services.infra.desktop_tunnels import (
     unregister_ws_tunnel,
 )
 from common import realtime
+
+#: A browser WebSocket without subprotocols.
+WEBSOCKET_SCOPE: DesktopScope = {"type": "websocket", "subprotocols": []}
 
 
 @pytest.fixture(autouse=True)
@@ -101,18 +109,17 @@ async def test_upstream_close_closes_runner_tunnel_and_sanitizes_code(
     await queue.put({"type": "close", "code": upstream_code})
     sent = []
 
-    async def receive():
+    async def receive() -> ClientMessage:
         await asyncio.Event().wait()
+        raise AssertionError("the browser never sends")
 
-    async def send(message):
+    async def send(message: ServerEvent) -> None:
         sent.append(message)
 
     await ws_proxy_loop(
         receive,
         send,
-        tunnel_id=tunnel_id,
-        runner_sid="runner-sid",
-        queue=queue,
+        DesktopTunnel(tunnel_id=tunnel_id, runner_sid="runner-sid", queue=queue),
     )
 
     sio.emit.assert_awaited_once_with(
@@ -136,17 +143,17 @@ async def test_proxy_loop_endings_close_runner_tunnel_once_without_reserved_code
     if failure_side == "send":
         await queue.put({"type": "binary", "data": b"desktop-frame"})
 
-    async def receive():
+    async def receive() -> ClientMessage:
         if failure_side == "receive":
             raise RuntimeError("https://desktop.example/?token=secret-token")
         if failure_side == "client_disconnect":
             return {"type": "websocket.disconnect", "code": 1001}
         await asyncio.Event().wait()
-        return None
+        raise AssertionError("the browser never sends")
 
     sent = []
 
-    async def send(message):
+    async def send(message: ServerEvent) -> None:
         sent.append(message)
         if failure_side == "send":
             raise RuntimeError("https://desktop.example/?token=secret-token")
@@ -154,9 +161,7 @@ async def test_proxy_loop_endings_close_runner_tunnel_once_without_reserved_code
     await ws_proxy_loop(
         receive,
         send,
-        tunnel_id=tunnel_id,
-        runner_sid="runner-sid",
-        queue=queue,
+        DesktopTunnel(tunnel_id=tunnel_id, runner_sid="runner-sid", queue=queue),
     )
 
     sio.emit.assert_awaited_once_with(
@@ -169,29 +174,33 @@ async def test_proxy_loop_endings_close_runner_tunnel_once_without_reserved_code
     assert "desktop.example" not in caplog.text
 
 
-async def _relay_one_browser_frame(monkeypatch, frame: dict) -> tuple[AsyncMock, list]:
+async def _relay_one_browser_frame(
+    monkeypatch, frame: ClientMessage
+) -> tuple[AsyncMock, list[ServerEvent]]:
     sio = AsyncMock()
     monkeypatch.setattr("common.realtime.get_sio_server", lambda: sio)
-    messages = iter(
-        [{"type": "websocket.receive", **frame}, {"type": "websocket.disconnect"}]
-    )
-    sent: list[dict] = []
+    received: ClientMessage = {**frame, "type": "websocket.receive"}
+    messages = iter([received, ClientMessage(type="websocket.disconnect")])
+    sent: list[ServerEvent] = []
 
-    async def receive():
+    async def receive() -> ClientMessage:
         return next(messages)
 
-    async def send(message):
+    async def send(message: ServerEvent) -> None:
         sent.append(message)
 
     await ws_proxy_loop(
-        receive, send, tunnel_id="t", runner_sid="runner-sid", queue=asyncio.Queue()
+        receive,
+        send,
+        DesktopTunnel(tunnel_id="t", runner_sid="runner-sid", queue=asyncio.Queue()),
     )
     return sio, sent
 
 
 async def test_largest_browser_frame_fits_one_socketio_frame(monkeypatch):
     sio, sent = await _relay_one_browser_frame(
-        monkeypatch, {"bytes": b"\xff" * MAX_BROWSER_FRAME_BYTES}
+        monkeypatch,
+        {"type": "websocket.receive", "bytes": b"\xff" * MAX_BROWSER_FRAME_BYTES},
     )
 
     event, payload = sio.emit.await_args_list[0].args
@@ -231,17 +240,19 @@ async def test_proxy_websocket_unregisters_tunnel_after_loop(monkeypatch):
     sent = []
     registered_before = set(_WS_TUNNELS)
 
-    async def send(message):
+    async def send(message: ServerEvent) -> None:
         sent.append(message)
 
     await proxy_websocket(
-        {"subprotocols": []},
+        WEBSOCKET_SCOPE,
         AsyncMock(),
         send,
-        workspace_id=str(uuid.uuid4()),
-        runner_sid="runner-sid",
-        runner_id="runner-id",
-        query_string="",
+        DesktopTarget(
+            workspace_id=str(uuid.uuid4()),
+            runner_sid="runner-sid",
+            runner_id="runner-id",
+            query_string="",
+        ),
     )
 
     assert sent == [{"type": "websocket.accept"}]
@@ -256,13 +267,15 @@ async def test_runner_rejected_handshake_never_accepts_browser(monkeypatch, resp
     monkeypatch.setattr("common.realtime.get_sio_server", lambda: sio)
     send = AsyncMock()
     await proxy_websocket(
-        {"subprotocols": []},
+        WEBSOCKET_SCOPE,
         AsyncMock(),
         send,
-        workspace_id=str(uuid.uuid4()),
-        runner_sid="runner-sid",
-        runner_id="runner-id",
-        query_string="",
+        DesktopTarget(
+            workspace_id=str(uuid.uuid4()),
+            runner_sid="runner-sid",
+            runner_id="runner-id",
+            query_string="",
+        ),
     )
     send.assert_awaited_once_with({"type": "websocket.close", "code": 1011})
     assert sio.emit.await_args.args[0] == "desktop:proxy_ws_close"
@@ -290,19 +303,21 @@ async def test_incomplete_websocket_handshake_closes_runner_tunnel(
     sent = []
     registered_before = set(_WS_TUNNELS)
 
-    async def send(message):
+    async def send(message: ServerEvent) -> None:
         if failure == "accept" and message["type"] == "websocket.accept":
             raise OSError("browser disconnected")
         sent.append(message)
 
     pending = proxy_websocket(
-        {"subprotocols": []},
+        WEBSOCKET_SCOPE,
         AsyncMock(),
         send,
-        workspace_id=str(uuid.uuid4()),
-        runner_sid="runner-sid",
-        runner_id="runner-id",
-        query_string="token=secret-token",
+        DesktopTarget(
+            workspace_id=str(uuid.uuid4()),
+            runner_sid="runner-sid",
+            runner_id="runner-id",
+            query_string="token=secret-token",
+        ),
     )
     if failure == "cancel":
         with pytest.raises(asyncio.CancelledError):
@@ -347,7 +362,7 @@ async def test_manual_tunnel_renews_existing_lease_and_closes_without_release(
     sio = SimpleNamespace(emit=AsyncMock())
     monkeypatch.setattr("common.realtime.get_sio_server", lambda: sio)
 
-    async def receive():
+    async def receive() -> ClientMessage:
         await renewed.wait()
         return {"type": "websocket.disconnect"}
 
@@ -355,12 +370,14 @@ async def test_manual_tunnel_renews_existing_lease_and_closes_without_release(
         ws_proxy_loop(
             receive,
             AsyncMock(),
-            tunnel_id="renew-tunnel",
-            runner_sid="sid",
-            queue=asyncio.Queue(),
-            workspace_id=workspace_id,
-            user_id="1",
-            query_string=f"viewer_client_id={client_id}&intent_revision=3",
+            DesktopTunnel(
+                tunnel_id="renew-tunnel",
+                runner_sid="sid",
+                queue=asyncio.Queue(),
+                workspace_id=workspace_id,
+                user_id="1",
+                query_string=f"viewer_client_id={client_id}&intent_revision=3",
+            ),
         ),
         2,
     )
@@ -386,19 +403,22 @@ async def test_renew_lookup_failure_explicitly_closes_browser(monkeypatch):
     monkeypatch.setattr("common.realtime.get_sio_server", lambda: sio)
     send = AsyncMock()
 
-    async def receive():
+    async def receive() -> ClientMessage:
         await asyncio.Event().wait()
+        raise AssertionError("the browser never sends")
 
     await asyncio.wait_for(
         ws_proxy_loop(
             receive,
             send,
-            tunnel_id="failed-renew",
-            runner_sid="sid",
-            queue=asyncio.Queue(),
-            workspace_id=str(uuid.uuid4()),
-            user_id="1",
-            query_string=f"viewer_client_id={uuid.uuid4()}&intent_revision=1",
+            DesktopTunnel(
+                tunnel_id="failed-renew",
+                runner_sid="sid",
+                queue=asyncio.Queue(),
+                workspace_id=str(uuid.uuid4()),
+                user_id="1",
+                query_string=f"viewer_client_id={uuid.uuid4()}&intent_revision=1",
+            ),
         ),
         2,
     )

@@ -223,18 +223,21 @@ async def test_existing_tunnel_retires_during_capture(monkeypatch, idle):
     receive = AsyncMock(return_value={"type": "websocket.receive", "bytes": b"input"})
     if idle:
 
-        async def receive():
+        async def receive() -> desktop_stream.ClientMessage:
             await asyncio.Event().wait()
+            raise AssertionError("the browser never sends")
 
     send = AsyncMock()
     await asyncio.wait_for(
         desktop_stream.ws_proxy_loop(
             receive,
             send,
-            tunnel_id="tunnel",
-            runner_sid="runner",
-            queue=asyncio.Queue(),
-            workspace_id=str(uuid.uuid4()),
+            desktop_stream.DesktopTunnel(
+                tunnel_id="tunnel",
+                runner_sid="runner",
+                queue=asyncio.Queue(),
+                workspace_id=str(uuid.uuid4()),
+            ),
         ),
         timeout=1,
     )
@@ -282,18 +285,21 @@ async def test_idle_tunnel_detects_capture_acquired_after_connection(monkeypatch
     availability = AsyncMock(side_effect=[True, False])
     monkeypatch.setattr(desktop_stream, "desktop_workspace_available", availability)
 
-    async def receive():
+    async def receive() -> desktop_stream.ClientMessage:
         await asyncio.Event().wait()
+        raise AssertionError("the browser never sends")
 
     send = AsyncMock()
     await asyncio.wait_for(
         desktop_stream.ws_proxy_loop(
             receive,
             send,
-            tunnel_id="tunnel",
-            runner_sid="runner",
-            queue=asyncio.Queue(),
-            workspace_id=str(uuid.uuid4()),
+            desktop_stream.DesktopTunnel(
+                tunnel_id="tunnel",
+                runner_sid="runner",
+                queue=asyncio.Queue(),
+                workspace_id=str(uuid.uuid4()),
+            ),
         ),
         timeout=1,
     )

@@ -5,7 +5,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import uuid
-from unittest.mock import AsyncMock
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from unittest.mock import AsyncMock, Mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -20,6 +22,7 @@ from apps.runners.realtime.desktop_proxy import (
     desktop_proxy_app,
     inject_kasm_idle_guard,
 )
+from apps.runners.realtime.desktop_stream import DesktopScope, ServerEvent
 from apps.runners.services.desktop_tickets import (
     issue_desktop_cookie,
     issue_desktop_ticket,
@@ -83,7 +86,9 @@ def _runner_sio(monkeypatch, answer) -> AsyncMock:
     return sio
 
 
-def _runner_answer(body: bytes, status: int = 200, headers=()) -> dict:
+def _runner_answer(
+    body: bytes, status: int = 200, headers: Sequence[tuple[str, str]] = ()
+) -> dict[str, object]:
     return {
         "status": status,
         "headers": [list(header) for header in headers],
@@ -100,8 +105,8 @@ def _scope(
     cookie: bool = True,
     method: str = "GET",
     kind: str = "http",
-) -> dict:
-    headers = []
+) -> DesktopScope:
+    headers: list[tuple[bytes, bytes]] = []
     if cookie:
         value = issue_desktop_cookie(workspace_id, 1)
         headers.append((b"cookie", f"desktop_auth={value}".encode()))
@@ -115,23 +120,33 @@ def _scope(
     }
 
 
-async def _call_http(scope: dict) -> list[dict]:
-    """Execute the proxy app for a single HTTP request and collect ASGI events."""
-    events: list[dict] = []
-    received = False
+@dataclass(frozen=True)
+class HttpAnswer:
+    """The response an HTTP request of the proxy received."""
 
-    async def receive():
-        nonlocal received
-        if received:
-            return {"type": "http.disconnect"}
-        received = True
-        return {"type": "http.request", "body": b"", "more_body": False}
+    kind: str
+    status: int
+    headers: dict[bytes, bytes]
+    body: bytes
 
-    async def send(message: dict):
+
+async def _call_http(scope: DesktopScope) -> HttpAnswer:
+    """Execute the proxy app for a single HTTP request and collect its response."""
+    events: list[ServerEvent] = []
+
+    async def send(message: ServerEvent) -> None:
         events.append(message)
 
-    await desktop_proxy_app(scope, receive, send)
-    return events
+    await desktop_proxy_app(scope, AsyncMock(), send)
+    start, body = events
+    assert start["type"] == "http.response.start"
+    assert body["type"] == "http.response.body"
+    return HttpAnswer(
+        start["type"],
+        start["status"],
+        dict(start["headers"]),
+        body["body"],
+    )
 
 
 @pytest.mark.django_db(transaction=True)
@@ -162,13 +177,10 @@ async def test_proxy_access_is_limited_to_the_workspace_owner(
     ticket = issue_desktop_ticket(workspace.id, member.id)
 
     events = await _call_http(
-        {
-            **_scope(workspace_id, "/", cookie=False),
-            "query_string": f"ticket={ticket}".encode(),
-        }
+        _scope(workspace_id, "/", cookie=False, query=f"ticket={ticket}".encode())
     )
 
-    assert (events[0]["status"], events[1]["body"]) == (404, b"Not Found")
+    assert (events.status, events.body) == (404, b"Not Found")
     proxy_http.assert_not_awaited()
 
 
@@ -194,6 +206,21 @@ async def test_proxy_target_needs_an_active_desktop_and_a_connected_runner(
     Runner.objects.filter(pk=workspace.runner_id).update(sid="")
     assert await _get_desktop_proxy_target(workspace_id) is None
     assert await _get_desktop_proxy_target("not-a-uuid") is None
+
+
+async def test_proxy_target_lookup_bugs_are_not_reported_as_missing_sessions(
+    monkeypatch,
+):
+    """Only invalid ids and database failures mean "no session"; bugs surface."""
+    from apps.runners.services.composition import get_runner_service
+
+    monkeypatch.setattr(
+        get_runner_service().desktop_sessions,
+        "get_desktop_proxy_target",
+        Mock(side_effect=KeyError("desktop_info")),
+    )
+    with pytest.raises(KeyError):
+        await _get_desktop_proxy_target(str(uuid.uuid4()))
 
 
 async def test_proxy_serves_only_verified_pinned_files_with_own_headers(
@@ -225,17 +252,17 @@ async def test_proxy_serves_only_verified_pinned_files_with_own_headers(
         to="runner-sid",
         timeout=15,
     )
-    assert events[0]["status"] == 200
-    headers = dict(events[0]["headers"])
+    assert events.status == 200
+    headers = events.headers
     assert headers[b"content-type"] == b"text/javascript; charset=utf-8"
     assert headers[b"x-content-type-options"] == b"nosniff"
     assert headers[b"content-length"] == str(len(bundle)).encode()
     assert not {b"set-cookie", b"location"} & headers.keys()
-    assert events[1]["body"] == bundle
+    assert events.body == bundle
 
     # Verified bytes are cached by digest; other viewers never read them again.
     other = await _call_http(_scope(str(uuid.uuid4()), "/dist/main.bundle.js"))
-    assert (other[0]["status"], other[1]["body"]) == (200, bundle)
+    assert (other.status, other.body) == (200, bundle)
     sio.call.assert_awaited_once()
 
 
@@ -258,8 +285,8 @@ async def test_proxy_refuses_workspace_bytes_other_than_the_pinned_file(
 
     events = await _call_http(_scope(str(uuid.uuid4()), "/dist/main.bundle.js"))
 
-    assert events[0]["status"] == 502
-    assert events[1]["body"] == b"Bad Gateway"
+    assert events.status == 502
+    assert events.body == b"Bad Gateway"
     assert kasmvnc_client._VERIFIED == {}
 
 
@@ -280,7 +307,7 @@ async def test_proxy_never_asks_the_workspace_for_unpinned_requests(
 
     events = await _call_http(_scope(str(uuid.uuid4()), rest, method=method))
 
-    assert events[0]["status"] == status
+    assert events.status == status
     sio.call.assert_not_awaited()
 
 
@@ -306,9 +333,9 @@ async def test_proxy_entry_redeems_ticket_into_cookie_and_credential_free_redire
 
     events = await _call_http(scope)
 
-    assert events[0]["type"] == "http.response.start"
-    assert events[0]["status"] == 302
-    headers = dict(events[0]["headers"])
+    assert events.kind == "http.response.start"
+    assert events.status == 302
+    headers = events.headers
     location = headers[b"location"].decode()
     assert "vnc.html" in location
     assert "ticket" not in location
@@ -333,7 +360,7 @@ async def test_proxy_entry_redeems_ticket_into_cookie_and_credential_free_redire
     assert "Secure" in cookie
 
     replay = await _call_http(scope)
-    assert replay[0]["status"] == 401
+    assert replay.status == 401
 
 
 @pytest.mark.parametrize(("secure", "scheme"), [(True, "http"), (False, "https")])
@@ -351,7 +378,7 @@ async def test_cookie_secure_flag_follows_the_public_url_not_the_request(
 
     events = await _call_http(scope)
 
-    cookie = dict(events[0]["headers"])[b"set-cookie"].decode()
+    cookie = events.headers[b"set-cookie"].decode()
     assert ("Secure" in cookie) is secure
 
 
@@ -376,9 +403,9 @@ async def test_urls_carry_only_a_ticket_and_only_to_the_entry_page(
     else:
         user = request.getfixturevalue("user")
         query = f"token={get_auth_backend().generate_tokens(user).access_token}"
-    sent = []
+    sent: list[Mapping[str, object]] = []
 
-    async def send(message):
+    async def send(message: ServerEvent) -> None:
         sent.append(message)
 
     await desktop_proxy_app(
@@ -417,9 +444,9 @@ async def test_proxy_vnc_html_injects_idle_guard(monkeypatch, pinned_client):
 
     events = await _call_http(_scope(str(uuid.uuid4()), "/vnc.html"))
 
-    body = events[1]["body"]
-    header_map = dict(events[0]["headers"])
-    assert events[0]["status"] == 200
+    body = events.body
+    header_map = events.headers
+    assert events.status == 200
     assert b"data-opencuria-kasm-idle-guard" in body
     assert header_map[b"content-length"] == str(len(body)).encode()
     assert header_map[b"content-type"] == b"text/html; charset=utf-8"
@@ -450,9 +477,9 @@ async def test_windows_desktops_serve_only_the_pinned_novnc_client(monkeypatch):
     sio = _runner_sio(monkeypatch, _runner_answer(novnc["core/rfb.js"]))
 
     events = await _call_http(_scope(str(uuid.uuid4()), "/core/rfb.js"))
-    assert (events[0]["status"], events[1]["body"]) == (200, novnc["core/rfb.js"])
+    assert (events.status, events.body) == (200, novnc["core/rfb.js"])
 
     sio.call.reset_mock()
     refused = await _call_http(_scope(str(uuid.uuid4()), "/dist/main.bundle.js"))
-    assert refused[0]["status"] == 404
+    assert refused.status == 404
     sio.call.assert_not_awaited()

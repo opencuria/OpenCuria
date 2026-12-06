@@ -398,8 +398,8 @@ def test_the_proxy_reads_the_viewer_back_from_the_nested_socket_path():
     assert "token" not in outer
     assert "token" not in nested
     assert viewer_query(nested) == {"viewer_client_id": client, "intent_revision": 7}
-    assert viewer_query("token=jwt") == {}
-    assert viewer_query("viewer_client_id=bad&intent_revision=1") == {}
+    assert viewer_query("token=jwt") is None
+    assert viewer_query("viewer_client_id=bad&intent_revision=1") is None
 
 
 class _Viewer(TypedDict):
