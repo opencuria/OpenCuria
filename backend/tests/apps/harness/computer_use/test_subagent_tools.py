@@ -1,0 +1,55 @@
+"""Computer Use uses ordinary subagent tools and the shared permission gates."""
+
+from __future__ import annotations
+
+import pytest
+
+from apps.harness.agents.definitions import get_agent
+from apps.harness.permissions.evaluator import PermissionEvaluator
+from apps.harness.tools import default_tool_registry
+from apps.harness.tools.base import ToolContext, ToolError
+from apps.harness.tools.invocation import AuthorizedToolDispatcher
+from apps.harness.tools.subagents import TaskTool
+from tests.apps.harness.mcp_client.support import StubToolConnection, mcp_tool
+
+
+async def test_task_accepts_computeruse_subagent(fake_accessor) -> None:
+    """task(subagent_type=computeruse) passes agent validation."""
+    ctx = ToolContext(
+        session_id="sess-parent",
+        workspace_id="ws-1",
+        accessor=fake_accessor,
+        model="parent-model",
+        registry=default_tool_registry(),
+        depth=1,
+        max_depth=1,
+    )
+    with pytest.raises(ToolError, match="depth limit"):
+        await TaskTool().execute(
+            {
+                "description": "desktop",
+                "prompt": "click save",
+                "subagent_type": "computeruse",
+            },
+            ctx,
+        )
+
+
+def test_computer_use_schemas_and_permission_gates(fake_accessor) -> None:
+    """Specialist gets only its MCP surface; plan asks and explore denies."""
+    registry = default_tool_registry()
+    connection = StubToolConnection(tool_policy={"execution_tools": ["js", "js_reset"]})
+    name = "mcp_computer-use_cua_repl_js"
+    registry.register(mcp_tool(name, "js", connection))
+    dispatcher = AuthorizedToolDispatcher(
+        tools=registry,
+        accessor=fake_accessor,
+        evaluator=PermissionEvaluator(global_rules={"*": "allow"}),
+    )
+    specialist = dispatcher._filtered_schemas(
+        get_agent("computeruse"), "build", depth=1, max_depth=1
+    )
+    assert [tool.name for tool in specialist] == [name]
+    assert dispatcher._decide(get_agent("build"), name, "js", "build") == "allow"
+    assert dispatcher._decide(get_agent("plan"), name, "js", "plan") == "ask"
+    assert dispatcher._decide(get_agent("explore"), name, "js", "build") == "deny"

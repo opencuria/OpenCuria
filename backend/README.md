@@ -16,9 +16,13 @@ and runner orchestration. Setup, processes and operation: [root README](../READM
 - `common/`: app-neutral helpers (errors, egress pinning, realtime transport).
 
 Each app keeps `api` (routing, validation) → services → repositories (ORM only);
-`common/tests/test_boundaries.py` enforces the layering and security boundaries.
+the import-linter contracts (`pyproject.toml`) and `tests/common/test_boundaries.py`
+enforce the layering and security boundaries.
 
 ## Tests
+
+Tests live in `tests/`, mirroring the source tree (`tests/apps/<app>/`,
+`tests/common/`, `tests/config/`).
 
 ```bash
 .venv/bin/pytest -q -p no:cacheprovider
@@ -27,7 +31,7 @@ Each app keeps `api` (routing, validation) → services → repositories (ORM on
 ```
 
 The REST contract `../contracts/openapi.json` is generated from the Ninja API and
-checked by `config/tests/test_openapi.py`; after changing an endpoint or schema run
+checked by `tests/config/test_openapi.py`; after changing an endpoint or schema run
 `.venv/bin/python manage.py export_openapi`, then `npm run generate:openapi` at the
 repository root for the client types.
 
@@ -36,5 +40,5 @@ pinned runtime (Linux, from the repository root) skip without its artifacts:
 
 ```bash
 python3 scripts/fetch-codex-test-runtime.py
-(cd backend && .venv/bin/pytest -q apps/harness/tests/engines/codex)
+(cd backend && .venv/bin/pytest -q tests/apps/harness/engines/codex)
 ```

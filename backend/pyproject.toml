@@ -4,17 +4,15 @@ target-version = "py311"
 extend-exclude = ["*/migrations/*"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["config", "apps", "common"]
+known-first-party = ["config", "apps", "common", "tests"]
 
 [tool.importlinter]
 # Architecture contracts, checked with `lint-imports` (import-linter). They
-# govern production code. Tests live inside the packages they test and may
-# import across bounded contexts to exercise them together, so the contracts
-# whose scope spans contexts ignore imports made by test packages (and only
-# those); "production never imports tests" keeps that from hiding a
-# production dependency.
+# govern production code. The tests live outside the root packages, in
+# tests/ mirroring the source tree, so no contract needs an exception for them.
 root_packages = ["apps", "common", "config"]
-# External packages are nodes too, so forbidden contracts can name them.
+# External packages are nodes too, so forbidden contracts can name them (the
+# tests package as well: it is not a root package).
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
@@ -23,7 +21,6 @@ include_external_packages = true
 name = "config > apps > common"
 type = "layers"
 layers = ["config", "apps", "common"]
-ignore_imports = ["common.tests.** -> apps.**"]
 
 [[tool.importlinter.contracts]]
 # Bounded contexts depend in one direction: the MCP adapter on the product
@@ -44,25 +41,23 @@ layers = [
   "organizations",
   "accounts",
 ]
-ignore_imports = ["apps.*.tests.** -> apps.**"]
 
 [[tool.importlinter.contracts]]
-# Production code never imports test code (fixtures, fakes, factories): only
-# tests import tests.
+# Production code never imports test code (fixtures, fakes, factories) from
+# tests/: only tests import tests.
 name = "production never imports tests"
-type = "protected"
-protected_modules = ["apps.*.tests", "common.tests", "config.tests"]
-allowed_importers = ["apps.*.tests", "common.tests", "config.tests"]
+type = "forbidden"
+source_modules = ["apps", "common", "config"]
+forbidden_modules = ["tests"]
 
 [[tool.importlinter.contracts]]
 # No import cycles between sibling packages or modules, at any depth.
 name = "no import cycles"
 type = "acyclic_siblings"
 ancestors = ["apps", "common", "config"]
-ignore_imports = ["apps.*.tests.** -> apps.**", "common.tests.** -> apps.**"]
 
 # Per-app layers. Every module of an app belongs to exactly one layer
-# (exhaustive; tests and migrations excepted). Higher layers may import lower
+# (exhaustive; migrations excepted). Higher layers may import lower
 # ones only; "a | b" are independent siblings. The shared vocabulary:
 #   apps (AppConfig wiring) > adapters (admin, api, management, realtime ASGI
 #   and Socket.IO entry points, signals) > services > schemas (API DTOs) >
@@ -75,7 +70,7 @@ name = "accounts layers"
 type = "layers"
 containers = ["apps.accounts"]
 exhaustive = true
-exhaustive_ignores = ["migrations", "tests"]
+exhaustive_ignores = ["migrations"]
 layers = [
   "apps",
   "admin | api",
@@ -93,7 +88,7 @@ name = "organizations layers"
 type = "layers"
 containers = ["apps.organizations"]
 exhaustive = true
-exhaustive_ignores = ["migrations", "tests"]
+exhaustive_ignores = ["migrations"]
 layers = [
   "apps",
   "admin | api",
@@ -110,7 +105,7 @@ name = "credentials layers"
 type = "layers"
 containers = ["apps.credentials"]
 exhaustive = true
-exhaustive_ignores = ["migrations", "tests"]
+exhaustive_ignores = ["migrations"]
 layers = [
   "apps",
   "admin | api | signals",
@@ -143,7 +138,7 @@ name = "plugins layers"
 type = "layers"
 containers = ["apps.plugins"]
 exhaustive = true
-exhaustive_ignores = ["migrations", "tests"]
+exhaustive_ignores = ["migrations"]
 layers = [
   "apps",
   "admin | api",
@@ -159,7 +154,7 @@ name = "licensing layers"
 type = "layers"
 containers = ["apps.licensing"]
 exhaustive = true
-exhaustive_ignores = ["migrations", "tests"]
+exhaustive_ignores = ["migrations"]
 layers = [
   "apps",
   "api",
@@ -177,7 +172,7 @@ name = "notifications layers"
 type = "layers"
 containers = ["apps.notifications"]
 exhaustive = true
-exhaustive_ignores = ["migrations", "tests"]
+exhaustive_ignores = ["migrations"]
 layers = [
   "apps",
   "api | signals",
@@ -196,7 +191,7 @@ name = "scheduled tasks layers"
 type = "layers"
 containers = ["apps.scheduled_tasks"]
 exhaustive = true
-exhaustive_ignores = ["migrations", "tests"]
+exhaustive_ignores = ["migrations"]
 layers = [
   "apps",
   "api | signals",
@@ -213,7 +208,6 @@ name = "workspace files layers"
 type = "layers"
 containers = ["apps.workspace_files"]
 exhaustive = true
-exhaustive_ignores = ["tests"]
 layers = [
   "apps",
   "api | realtime",
@@ -229,7 +223,7 @@ name = "mobile apps layers"
 type = "layers"
 containers = ["apps.mobile_apps"]
 exhaustive = true
-exhaustive_ignores = ["migrations", "tests"]
+exhaustive_ignores = ["migrations"]
 layers = [
   "apps",
   "api | realtime",
@@ -248,7 +242,6 @@ name = "mcp app layers"
 type = "layers"
 containers = ["apps.mcp_app"]
 exhaustive = true
-exhaustive_ignores = ["tests"]
 layers = [
   "apps",
   "inprocess",
@@ -266,7 +259,7 @@ name = "runners layers"
 type = "layers"
 containers = ["apps.runners"]
 exhaustive = true
-exhaustive_ignores = ["migrations", "tests"]
+exhaustive_ignores = ["migrations"]
 layers = [
   "apps",
   "admin | api | management | realtime | signals",
@@ -289,7 +282,7 @@ name = "harness layers"
 type = "layers"
 containers = ["apps.harness"]
 exhaustive = true
-exhaustive_ignores = ["migrations", "tests"]
+exhaustive_ignores = ["migrations"]
 layers = [
   "apps",
   "api | runner_gateway | signals",
@@ -648,14 +641,14 @@ allow_indirect_imports = true
 name = "routers are mounted by config.urls only"
 type = "protected"
 protected_modules = ["apps.*.api"]
-allowed_importers = ["config.urls", "apps.*.tests", "common.tests", "config.tests"]
+allowed_importers = ["config.urls"]
 
 [[tool.importlinter.contracts]]
 # Socket.IO and raw ASGI entry points are mounted by the ASGI router only.
 name = "realtime adapters are mounted by config.routing only"
 type = "protected"
 protected_modules = ["apps.*.realtime"]
-allowed_importers = ["config.routing", "apps.*.tests", "common.tests", "config.tests"]
+allowed_importers = ["config.routing"]
 
 [[tool.importlinter.contracts]]
 # Realtime adapters reach persistence through services only.
@@ -676,7 +669,6 @@ protected_modules = ["apps.accounts.repositories"]
 allowed_importers = [
   "apps.accounts.auth_backends",
   "apps.accounts.services",
-  "apps.*.tests", "common.tests", "config.tests",
 ]
 
 [[tool.importlinter.contracts]]
@@ -685,7 +677,6 @@ type = "protected"
 protected_modules = ["apps.organizations.repositories"]
 allowed_importers = [
   "apps.organizations.services",
-  "apps.*.tests", "common.tests", "config.tests",
 ]
 
 [[tool.importlinter.contracts]]
@@ -696,7 +687,6 @@ protected_modules = ["apps.credentials.repositories", "apps.credentials.oauth.re
 allowed_importers = [
   "apps.credentials.oauth",
   "apps.credentials.services",
-  "apps.*.tests", "common.tests", "config.tests",
 ]
 
 [[tool.importlinter.contracts]]
@@ -705,7 +695,6 @@ type = "protected"
 protected_modules = ["apps.plugins.repositories"]
 allowed_importers = [
   "apps.plugins.services",
-  "apps.*.tests", "common.tests", "config.tests",
 ]
 
 [[tool.importlinter.contracts]]
@@ -717,7 +706,6 @@ protected_modules = ["apps.licensing.repositories"]
 allowed_importers = [
   "apps.licensing.services",
   "apps.runners.repositories.workspaces",
-  "apps.*.tests", "common.tests", "config.tests",
 ]
 
 [[tool.importlinter.contracts]]
@@ -726,7 +714,6 @@ type = "protected"
 protected_modules = ["apps.notifications.repositories"]
 allowed_importers = [
   "apps.notifications.services",
-  "apps.*.tests", "common.tests", "config.tests",
 ]
 
 [[tool.importlinter.contracts]]
@@ -735,7 +722,6 @@ type = "protected"
 protected_modules = ["apps.scheduled_tasks.repositories"]
 allowed_importers = [
   "apps.scheduled_tasks.services",
-  "apps.*.tests", "common.tests", "config.tests",
 ]
 
 [[tool.importlinter.contracts]]
@@ -744,7 +730,6 @@ type = "protected"
 protected_modules = ["apps.mobile_apps.repositories"]
 allowed_importers = [
   "apps.mobile_apps.services",
-  "apps.*.tests", "common.tests", "config.tests",
 ]
 
 [[tool.importlinter.contracts]]
@@ -753,7 +738,6 @@ type = "protected"
 protected_modules = ["apps.runners.repositories"]
 allowed_importers = [
   "apps.runners.services",
-  "apps.*.tests", "common.tests", "config.tests",
 ]
 
 [[tool.importlinter.contracts]]
@@ -763,7 +747,6 @@ type = "protected"
 protected_modules = ["apps.runners.models"]
 allowed_importers = [
   "apps.runners",
-  "apps.*.tests", "common.tests", "config.tests",
 ]
 
 [[tool.importlinter.contracts]]
@@ -786,23 +769,19 @@ allowed_importers = [
   "apps.harness.sessions",
   "apps.harness.todos",
   "apps.harness.voice",
-  "apps.*.tests", "common.tests", "config.tests",
 ]
 
 [[tool.importlinter.contracts]]
-# Underscore modules are private to their package. Tests are white-box and
-# may exercise them.
+# Underscore modules are private to their package.
 name = "private modules stay in their package"
 type = "private_modules"
-ignore_imports = ["apps.*.tests.** -> apps.**"]
 
 [tool.vulture]
-# Dead code in production modules; tests are excluded, so code only tests use
-# is reported. Declarative modules that frameworks read by name are excluded:
+# Dead code in production modules; tests/ is not scanned, so code only tests
+# use is reported. Declarative modules that frameworks read by name are excluded:
 # ORM models, API schemas, admin registrations, settings and migrations.
 paths = ["apps", "common", "config", "manage.py"]
 exclude = [
-  "*/tests/*",
   "*/migrations/*",
   "*/generated/*",
   "*/models.py",
@@ -858,7 +837,7 @@ ignore_names = [
 requirements_files = ["requirements.txt"]
 requirements_files_dev = ["requirements-dev.txt"]
 known_first_party = ["apps", "common", "config"]
-extend_exclude = ["media", "systemd", ".*/tests/.*", "conftest\\.py"]
+extend_exclude = ["media", "systemd", "tests", "conftest\\.py"]
 
 [tool.deptry.per_rule_ignores]
 # Runtime dependencies loaded by name instead of imported: the ASGI server and
@@ -868,6 +847,7 @@ extend_exclude = ["media", "systemd", ".*/tests/.*", "conftest\\.py"]
 DEP002 = ["psycopg2-binary", "uvicorn", "websockets", "whitenoise"]
 
 [tool.pytest.ini_options]
+testpaths = ["tests"]
 DJANGO_SETTINGS_MODULE = "config.settings.development"
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
@@ -878,7 +858,7 @@ asyncio_mode = "auto"
 # Pyright resolves imports through an interpreter; pass the one whose
 # environment has requirements-dev.txt installed, e.g.
 #   .venv/bin/pyright --pythonpath .venv/bin/python
-include = ["apps", "common", "config", "conftest.py", "manage.py"]
+include = ["apps", "common", "config", "tests", "conftest.py", "manage.py"]
 exclude = ["**/migrations", "**/__pycache__", "**/node_modules", "**/.*", "media"]
 pythonVersion = "3.11"
 # Ratchet: packages and modules checked in strict mode; only ever add.
@@ -1129,20 +1109,12 @@ reportMatchNotExhaustive = "error"
 reportMissingTypeStubs = "error"
 # Tests: fixtures are injected by name and white-box assertions read internals,
 # matching the Ruff test ignores (ANN, SLF001); every other rule applies.
+# One environment per top-level tree of tests/: Pyright resolves imports from
+# an environment's root first, so a root of tests/ would resolve `apps`,
+# `common` and `config` to the mirrored test packages.
 executionEnvironments = [
-  { root = "apps/accounts/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
-  { root = "apps/credentials/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
-  { root = "apps/harness/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
-  { root = "apps/licensing/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
-  { root = "apps/mcp_app/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
-  { root = "apps/mobile_apps/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
-  { root = "apps/notifications/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
-  { root = "apps/organizations/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
-  { root = "apps/plugins/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
-  { root = "apps/runners/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
-  { root = "apps/scheduled_tasks/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
-  { root = "apps/workspace_files/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
-  { root = "common/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
-  { root = "config/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "tests/apps", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "tests/common", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "tests/config", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
   { root = "." },
 ]
