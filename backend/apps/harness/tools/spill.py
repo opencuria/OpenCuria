@@ -39,6 +39,7 @@ class SpillResult(Protocol):
     truncated: bool
     metadata: dict[str, Any]
 
+
 #: Workspace-absolute directory for spilled full tool outputs.
 SPILL_DIR = "/workspace/.opencuria/tool-output"
 
