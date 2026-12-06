@@ -76,13 +76,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const current = existsSync(target) ? readFileSync(target, "utf8") : "";
   if (process.argv.includes("--check")) {
     if (current !== next) {
-      console.error(
-        "runtime.json is stale; run node mobile/scripts/sync-app-runtime.mjs",
+      process.stderr.write(
+        "runtime.json is stale; run node mobile/scripts/sync-app-runtime.mjs\n",
       );
       process.exit(1);
     }
   } else if (current !== next) {
     writeFileSync(target, next);
-    console.log(`Updated ${target}`);
+    process.stdout.write(`Updated ${target}\n`);
   }
 }
