@@ -1,70 +1,87 @@
 import asyncio
 import uuid
-from datetime import UTC, date, datetime, time, timedelta
-from types import SimpleNamespace
+from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from typing_extensions import Unpack, override
 
-from apps.scheduled_tasks.models import ScheduledTaskRun
+from apps.harness.contracts.runs import NewSessionRequest, StartRunOptions
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
+from apps.scheduled_tasks.services.ports import LaunchState
 from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceOperation
 
-#: Occurrence fields a claimed run snapshots, with the defaults of a new task.
-DEFAULTS = {
-    "name": "",
-    "workspace_id": None,
-    "organization_id": None,
-    "prompt": "",
-    "mode": "build",
-    "model": "",
-    "reasoning_effort": "",
-    "harness_id": "native",
-    "skill_ids": [],
-}
+from .launch_support import (
+    ChatsStub,
+    HarnessStub,
+    RunnerStub,
+    StartingHarness,
+    StoreStub,
+    make_task,
+)
 
 
-def snapshot(task) -> dict:
+def snapshot(task: ScheduledTask) -> dict[str, object]:
     """The configuration snapshot the repository writes when a run is claimed."""
-    values = {key: getattr(task, key, default) for key, default in DEFAULTS.items()}
-    for key in ("workspace_id", "organization_id"):
-        values[key] = str(values[key])
-    return values
+    return {
+        "name": task.name,
+        "workspace_id": str(task.workspace_id),
+        "organization_id": str(task.organization_id),
+        "prompt": task.prompt,
+        "mode": task.mode,
+        "model": task.model,
+        "reasoning_effort": task.reasoning_effort,
+        "harness_id": task.harness_id,
+        "skill_ids": list(task.skill_ids),
+    }
 
 
-class FakeRepository:
+def claimed_run(
+    task: ScheduledTask, scheduled_for: datetime, **fields: object
+) -> ScheduledTaskRun:
+    """Return an unsaved claimed run of *task* with its snapshot."""
+    values: dict[str, object] = {
+        "status": ScheduledTaskRun.Status.CLAIMED,
+        "configuration_snapshot": snapshot(task),
+        **fields,
+    }
+    return ScheduledTaskRun(
+        id=uuid.uuid4(), scheduled_task=task, scheduled_for=scheduled_for, **values
+    )
+
+
+class FakeRepository(StoreStub):
+    def __init__(self) -> None:
+        self.rows: list[ScheduledTask] = []
+        self.advanced: list[datetime | None] = []
+        self.skipped: list[str] = []
+
+    @override
     def run_number(self, run):
         return 1
 
-    def __init__(self):
-        self.rows = []
-        self.advanced = []
-        self.skipped = []
-
+    @override
     def due(self, now):
         return self.rows
 
+    @override
     def active_runs(self, *, task_id=None, message_id=None):
         return []
 
-    def claim(self, task, *, scheduled_for):
-        return SimpleNamespace(
-            id=uuid.uuid4(),
-            scheduled_task=task,
-            scheduled_for=scheduled_for,
-            status="claimed",
-            configuration_snapshot=snapshot(task),
-        )
+    @override
+    def claim(self, task, *, scheduled_for, next_run_at):
+        return claimed_run(task, scheduled_for)
 
-    def advance(self, task_id, *, expected, next_run_at):
-        self.advanced.append(next_run_at)
-        return True
-
+    @override
     def mark_missed(self, task, *, scheduled_for, next_run_at):
         self.advanced.append(next_run_at)
         self.skipped.append("missed_occurrence")
 
+    @override
     def update_run(self, run, **fields):
         for key, value in fields.items():
             setattr(run, key, value)
@@ -72,56 +89,80 @@ class FakeRepository:
             self.skipped.append(run.reason)
         return run
 
+    @override
     def update(self, task, **fields):
         for key, value in fields.items():
             setattr(task, key, value)
         return task
 
+    @override
     def release_unstarted_claim(self, run_id, session_id, *, task_id):
         return True
 
+    @override
     def create_run(self, task, scheduled_for):
-        return SimpleNamespace(
-            id=uuid.uuid4(),
-            scheduled_task=task,
-            scheduled_for=scheduled_for,
-            status=ScheduledTaskRun.Status.CLAIMED,
-            configuration_snapshot=snapshot(task),
-        )
+        return claimed_run(task, scheduled_for)
 
-    create_manual_run = create_run
+    @override
+    def create_manual_run(self, task, scheduled_for):
+        return claimed_run(task, scheduled_for)
 
 
-class FakeRunner:
+def running(status: str = "running") -> LaunchState:
+    """Return the launch state of an idle workspace with an online runner."""
+    return status, None, "online", True, None
+
+
+class FakeRunner(RunnerStub):
     """Runner service double for the workspace facts a launch reads."""
 
-    def __init__(self, status="running"):
+    def __init__(self, status: str = "running") -> None:
         self.status = status
-        # The scheduler reaches several runner domain services; one fake serves all.
-        self.workspace_lifecycle = self.workspace_access = self
-        self.heartbeat_reconciler = self
+        #: The launch state reads; tests replace it to script them.
+        self.states: Callable[[], LaunchState] = lambda: running(self.status)
 
-    def get_workspace_launch_state(self, workspace_id):
-        return self.status, None, "online", True, None
+    @override
+    def get_workspace_launch_state(self, workspace_id, /):
+        return self.states()
 
-    def is_active_workspace_owner(self, user_id, workspace_id, *, organization_id):
+    @override
+    def is_active_workspace_owner(self, user_id, workspace_id, /, *, organization_id):
         return True
 
-    async def touch_workspace_activity(self, workspace_id):
+    @override
+    async def touch_workspace_activity(self, workspace_id, /):
         return None
 
 
-class FakeConversations:
-    def discard_unstarted(self, session_id, *, workspace_id, organization_id, release):
-        return release()
+class ResumingRunner(FakeRunner):
+    @override
+    async def resume_workspace(self, workspace_id, /):
+        self.status = "running"
 
 
-def make_service(repo, *, runner=None, harness=None):
+class UnexpectedHarness(HarnessStub):
+    """A harness no run may reach."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__()
+        self.reason = reason
+
+    @override
+    def create_session(self, **request: Unpack[NewSessionRequest]) -> HarnessSession:
+        pytest.fail(self.reason)
+
+
+def make_service(
+    repo: StoreStub,
+    *,
+    runner: RunnerStub | None = None,
+    harness: HarnessStub | None = None,
+) -> ScheduledRunLauncher:
     return ScheduledRunLauncher(
         repository=repo,
         runner=runner or FakeRunner(),
         harness=harness,
-        conversations=FakeConversations(),
+        conversations=ChatsStub(),
     )
 
 
@@ -129,20 +170,7 @@ def make_service(repo, *, runner=None, harness=None):
 async def test_dispatch_skips_missed_occurrence_and_advances_without_catchup():
     repo = FakeRepository()
     due = datetime(2025, 1, 1, 9, tzinfo=UTC)
-    task = SimpleNamespace(
-        name="Daily review",
-        id=uuid.uuid4(),
-        next_run_at=due,
-        local_time=time(9),
-        timezone_name="UTC",
-        harness_id="native",
-        run_date=None,
-        recurrence="daily",
-        weekdays=[],
-        cron_expression="",
-        enabled=True,
-    )
-    repo.rows = [task]
+    repo.rows = [make_task(next_run_at=due)]
     service = ScheduledRunLauncher(repository=repo)
     await service.dispatch_due(now=datetime(2025, 1, 3, 12, tzinfo=UTC))
     assert repo.advanced == [datetime(2025, 1, 4, 9, tzinfo=UTC)]
@@ -153,36 +181,20 @@ async def test_dispatch_skips_missed_occurrence_and_advances_without_catchup():
 async def test_stopped_workspace_resumes_then_starts_a_new_root_session():
     repo = FakeRepository()
 
-    class ResumingRunner(FakeRunner):
-        async def resume_workspace(self, workspace_id):
-            self.status = "running"
+    class RootChecking(StartingHarness):
+        @override
+        async def start_run(
+            self,
+            session: HarnessSession,
+            prompt: str,
+            **options: Unpack[StartRunOptions],
+        ) -> HarnessMessage:
+            assert session.parent_id is None
+            return await super().start_run(session, prompt, **options)
 
-    class FakeHarness:
-        def create_session(self, **values):
-            return SimpleNamespace(id=uuid.uuid4(), **values)
-
-        async def start_run(self, session, prompt, **values):
-            assert session.parent_id is None if hasattr(session, "parent_id") else True
-            return SimpleNamespace(id=uuid.uuid4())
-
-        async def delete_session(self, session_id):
-            return None
-
-    task = SimpleNamespace(
-        name="Daily review",
-        id=uuid.uuid4(),
-        workspace_id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
-        owner_id=1,
-        next_run_at=datetime(2025, 1, 4, 9, tzinfo=UTC),
-        prompt="Review changes",
-        mode="build",
-        model="",
-        reasoning_effort="",
-        skill_ids=[],
-    )
+    task = make_task(prompt="Review changes")
     runner = ResumingRunner(status="stopped")
-    service = make_service(repo, harness=FakeHarness(), runner=runner)
+    service = make_service(repo, harness=RootChecking(), runner=runner)
     run = await service.run_now(task)
     assert run.status == ScheduledTaskRun.Status.RUNNING
     assert run.session is not None
@@ -194,47 +206,28 @@ async def test_stopped_workspace_resumes_then_starts_a_new_root_session():
 async def test_heartbeat_running_status_does_not_end_own_resume_wait(monkeypatch):
     """A heartbeat may report running before the runner confirms the resume."""
     repo = FakeRepository()
-    state = {"value": ("stopped", None, "online", True, None)}
+    state: dict[str, LaunchState] = {"value": running("stopped")}
 
-    class ResumingRunner(FakeRunner):
-        def get_workspace_launch_state(self, workspace_id):
-            return state["value"]
-
-        async def resume_workspace(self, workspace_id):
+    class HeartbeatRunner(FakeRunner):
+        @override
+        async def resume_workspace(self, workspace_id, /):
             # The resume operation is allocated, then a heartbeat sees the VM.
             state["value"] = (
                 "running",
-                WorkspaceOperation.STARTING,
+                WorkspaceOperation.STARTING.value,
                 "online",
                 True,
                 uuid.uuid4(),
             )
 
-    class FakeHarness:
-        def create_session(self, **values):
-            return SimpleNamespace(id=uuid.uuid4(), **values)
-
-        async def start_run(self, session, prompt, **values):
-            return SimpleNamespace(id=uuid.uuid4())
-
     async def runner_confirms_resume(_):
-        state["value"] = ("running", None, "online", True, None)
+        state["value"] = running()
 
     monkeypatch.setattr(asyncio, "sleep", runner_confirms_resume)
-    task = SimpleNamespace(
-        name="Daily review",
-        id=uuid.uuid4(),
-        workspace_id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
-        owner_id=1,
-        next_run_at=datetime.now(UTC),
-        prompt="Review",
-        mode="build",
-        model="",
-        reasoning_effort="",
-        skill_ids=[],
-    )
-    service = make_service(repo, harness=FakeHarness(), runner=ResumingRunner())
+    task = make_task(next_run_at=datetime.now(UTC))
+    runner = HeartbeatRunner()
+    runner.states = lambda: state["value"]
+    service = make_service(repo, harness=StartingHarness(), runner=runner)
     run = await service._launch(task, scheduled_for=task.next_run_at)
     assert run.status == ScheduledTaskRun.Status.RUNNING
     assert run.assistant_message is not None
@@ -245,39 +238,17 @@ async def test_heartbeat_running_status_does_not_end_own_resume_wait(monkeypatch
     "state",
     [
         ("running", None, "offline"),
-        ("running", WorkspaceOperation.STOPPING, "online"),
+        ("running", WorkspaceOperation.STOPPING.value, "online"),
     ],
 )
 async def test_running_workspace_is_skipped_when_runner_unavailable_or_busy(state):
     repo = FakeRepository()
     status, operation, runner_status = state
     runner = FakeRunner()
-    runner.get_workspace_launch_state = lambda workspace_id: (
-        status,
-        operation,
-        runner_status,
-        True,
-        None,
-    )
-    task = SimpleNamespace(
-        name="Daily review",
-        id=uuid.uuid4(),
-        workspace_id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
-        owner_id=1,
-        next_run_at=datetime.now(UTC),
-        prompt="Review",
-        mode="build",
-        model="",
-        reasoning_effort="",
-        skill_ids=[],
-    )
-
-    class UnexpectedHarness:
-        def create_session(self, **values):
-            pytest.fail("an unsafe workspace cannot start a harness run")
-
-    service = make_service(repo, runner=runner, harness=UnexpectedHarness())
+    runner.states = lambda: (status, operation, runner_status, True, None)
+    task = make_task(next_run_at=datetime.now(UTC))
+    harness = UnexpectedHarness("an unsafe workspace cannot start a harness run")
+    service = make_service(repo, runner=runner, harness=harness)
     run = await service._launch(task, scheduled_for=task.next_run_at)
     assert run.status == ScheduledTaskRun.Status.SKIPPED
     assert run.reason == "workspace_operation_active"
@@ -288,37 +259,21 @@ async def test_resume_revalidates_state_before_start(monkeypatch):
     repo = FakeRepository()
     state_reads = iter(
         [
-            ("stopped", WorkspaceOperation.STARTING, "online", True, None),
-            ("running", None, "online", True, None),
-            ("running", WorkspaceOperation.STOPPING, "online", True, None),
+            ("stopped", WorkspaceOperation.STARTING.value, "online", True, None),
+            running(),
+            ("running", WorkspaceOperation.STOPPING.value, "online", True, None),
         ]
     )
     runner = FakeRunner()
-    runner.get_workspace_launch_state = lambda workspace_id: next(state_reads)
-
-    class UnexpectedHarness:
-        def create_session(self, **values):
-            pytest.fail("state changed during resume; do not start a run")
-
-    service = make_service(repo, runner=runner, harness=UnexpectedHarness())
+    runner.states = lambda: next(state_reads)
+    harness = UnexpectedHarness("state changed during resume; do not start a run")
+    service = make_service(repo, runner=runner, harness=harness)
 
     async def no_sleep(_):
         return None
 
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
-    task = SimpleNamespace(
-        name="Daily review",
-        id=uuid.uuid4(),
-        workspace_id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
-        owner_id=1,
-        next_run_at=datetime.now(UTC),
-        prompt="Review",
-        mode="build",
-        model="",
-        reasoning_effort="",
-        skill_ids=[],
-    )
+    task = make_task(next_run_at=datetime.now(UTC))
     run = await service._launch(task, scheduled_for=task.next_run_at)
     assert run.status == ScheduledTaskRun.Status.SKIPPED
     assert run.reason == "workspace_operation_active"
@@ -328,12 +283,12 @@ async def test_resume_revalidates_state_before_start(monkeypatch):
 async def test_resume_waits_when_status_is_resuming(monkeypatch):
     states = iter(
         [
-            ("resuming", WorkspaceOperation.STARTING, "online", True, None),
-            ("running", None, "online", True, None),
+            ("resuming", WorkspaceOperation.STARTING.value, "online", True, None),
+            running(),
         ]
     )
     runner = FakeRunner()
-    runner.get_workspace_launch_state = lambda workspace_id: next(states)
+    runner.states = lambda: next(states)
     service = make_service(FakeRepository(), runner=runner)
 
     async def no_sleep(_):
@@ -348,22 +303,25 @@ async def test_resume_waits_when_status_is_resuming(monkeypatch):
 @pytest.mark.asyncio
 async def test_cancelled_launch_is_interrupted_not_left_claimed():
     repo = FakeRepository()
-    run = repo.create_run(SimpleNamespace(id=uuid.uuid4()), datetime.now(UTC))
-    service = ScheduledRunLauncher(repository=repo)
+    task = make_task()
+    run = repo.create_run(task, datetime.now(UTC))
     started = asyncio.Event()
 
-    async def launch(*args, **kwargs):
-        started.set()
-        await asyncio.Event().wait()
+    class HangingLauncher(ScheduledRunLauncher):
+        @override
+        async def _launch(self, task, *, scheduled_for, ledger=None):
+            started.set()
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
 
-    service._launch = launch
-    task = asyncio.create_task(
-        service.dispatch_claimed(run.scheduled_task, run.scheduled_for, ledger=run)
+    service = HangingLauncher(repository=repo)
+    dispatch = asyncio.create_task(
+        service.dispatch_claimed(task, run.scheduled_for, ledger=run)
     )
     await started.wait()
-    task.cancel()
+    dispatch.cancel()
     with pytest.raises(asyncio.CancelledError):
-        await task
+        await dispatch
     assert run.status == ScheduledTaskRun.Status.INTERRUPTED
     assert run.reason == "scheduler_stopped"
 
@@ -372,26 +330,7 @@ async def test_cancelled_launch_is_interrupted_not_left_claimed():
 async def test_editing_task_does_not_move_imminent_occurrence():
     repo = FakeRepository()
     due = datetime.now(UTC) + timedelta(minutes=1)
-    task = SimpleNamespace(
-        name="Daily review",
-        prompt="Old prompt",
-        mode="build",
-        model="",
-        reasoning_effort="",
-        skill_ids=[],
-        harness_id="native",
-        cron_expression="",
-        run_date=None,
-        recurrence="daily",
-        weekdays=[],
-        local_time=time(9),
-        timezone_name="UTC",
-        enabled=True,
-        next_run_at=due,
-        workspace_id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
-        owner_id=1,
-    )
+    task = make_task(prompt="Old prompt", next_run_at=due)
     service = ScheduledTaskService(repository=repo)
     updated = service.update(task, {"prompt": "New prompt", "name": "Renamed"})
     assert updated.next_run_at == due
@@ -399,48 +338,23 @@ async def test_editing_task_does_not_move_imminent_occurrence():
 
 @pytest.mark.asyncio
 async def test_second_manual_run_of_same_task_is_skipped():
-    repo = FakeRepository()
-    task = SimpleNamespace(
-        name="Daily review",
-        id=uuid.uuid4(),
-        workspace_id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
-        owner_id=1,
-        next_run_at=datetime(2025, 1, 4, 9, tzinfo=UTC),
-        prompt="Review",
-        mode="build",
-        model="",
-        reasoning_effort="",
-        skill_ids=[],
-    )
-    active = False
+    class OneActiveRun(FakeRepository):
+        active = False
 
-    def create_manual_run(task, scheduled_for):
-        nonlocal active
-        if active:
-            return SimpleNamespace(
-                id=uuid.uuid4(),
-                scheduled_task=task,
-                scheduled_for=scheduled_for,
-                status=ScheduledTaskRun.Status.SKIPPED,
-                reason="task_already_active",
-            )
-        active = True
-        return repo.create_run(task, scheduled_for)
+        @override
+        def create_manual_run(self, task, scheduled_for):
+            if self.active:
+                return claimed_run(
+                    task,
+                    scheduled_for,
+                    status=ScheduledTaskRun.Status.SKIPPED,
+                    reason="task_already_active",
+                )
+            self.active = True
+            return self.create_run(task, scheduled_for)
 
-    repo.create_manual_run = create_manual_run
-
-    class FakeHarness:
-        def create_session(self, **values):
-            return SimpleNamespace(id=uuid.uuid4(), **values)
-
-        async def start_run(self, session, prompt, **values):
-            return SimpleNamespace(id=uuid.uuid4())
-
-        async def delete_session(self, session_id):
-            return None
-
-    service = make_service(repo, harness=FakeHarness())
+    task = make_task()
+    service = make_service(OneActiveRun(), harness=StartingHarness())
     first = await service.run_now(task)
     second = await service.run_now(task)
     assert first.status == ScheduledTaskRun.Status.RUNNING
@@ -452,69 +366,43 @@ async def test_second_manual_run_of_same_task_is_skipped():
 async def test_manual_run_skips_busy_workspace_without_changing_schedule():
     repo = FakeRepository()
     scheduled = datetime(2025, 1, 4, 9, tzinfo=UTC)
-    task = SimpleNamespace(
-        name="Daily review",
-        id=uuid.uuid4(),
-        workspace_id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
-        owner_id=1,
-        next_run_at=scheduled,
-        prompt="Review changes",
-        mode="build",
-        model="",
-        reasoning_effort="",
-        skill_ids=[],
-    )
+    task = make_task(prompt="Review changes", next_run_at=scheduled)
 
-    class FakeHarness:
-        def create_session(self, **values):
-            return SimpleNamespace(id=uuid.uuid4(), **values)
-
-        async def start_run(self, session, prompt, **values):
+    class BusyHarness(StartingHarness):
+        @override
+        async def start_run(
+            self,
+            session: HarnessSession,
+            prompt: str,
+            **options: Unpack[StartRunOptions],
+        ) -> HarnessMessage:
             raise ConflictError("Another chat is already active in this workspace")
 
-        async def delete_session(self, session_id):
-            return None
-
-    service = make_service(repo, harness=FakeHarness())
+    service = make_service(repo, harness=BusyHarness())
     run = await service.run_now(task)
     assert run.status == ScheduledTaskRun.Status.SKIPPED
     assert run.reason == "other_chat_active"
     assert task.next_run_at == scheduled
 
 
-def lifecycle_task():
-    return SimpleNamespace(
-        name="Daily review",
-        id=uuid.uuid4(),
-        workspace_id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
-        owner_id=1,
-        next_run_at=datetime.now(UTC),
-        prompt="Review",
-        mode="build",
-        model="",
-        reasoning_effort="",
-        skill_ids=[],
-    )
+def lifecycle_task() -> ScheduledTask:
+    return make_task(next_run_at=datetime.now(UTC))
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["running", "stopped"])
 async def test_intervention_fence_skips_before_chat_creation_or_resume(status):
-    class UnexpectedHarness:
-        def create_session(self, **values):
-            pytest.fail("intervention must block chat creation")
-
     class UnexpectedRunner(FakeRunner):
-        def get_workspace_launch_state(self, workspace_id):
-            return status, None, "online", True, uuid.uuid4()
-
-        async def resume_workspace(self, workspace_id):
+        @override
+        async def resume_workspace(self, workspace_id, /):
             pytest.fail("intervention must block resume")
 
+    runner = UnexpectedRunner()
+    runner.states = lambda: (status, None, "online", True, uuid.uuid4())
     service = make_service(
-        FakeRepository(), harness=UnexpectedHarness(), runner=UnexpectedRunner()
+        FakeRepository(),
+        harness=UnexpectedHarness("intervention must block chat creation"),
+        runner=runner,
     )
     run = await service.run_now(lifecycle_task())
     assert run.status == ScheduledTaskRun.Status.SKIPPED
@@ -529,7 +417,7 @@ async def test_intervention_fence_skips_before_chat_creation_or_resume(status):
     ("operation", "current_task", "reason"),
     [
         (
-            WorkspaceOperation.CAPTURING_IMAGE,
+            WorkspaceOperation.CAPTURING_IMAGE.value,
             uuid.uuid4(),
             "workspace_operation_active",
         ),
@@ -543,34 +431,32 @@ async def test_admission_conflict_uses_fresh_lifecycle_state(
     repo = FakeRepository()
     runner = FakeRunner()
     task = lifecycle_task()
-    cleaned = []
 
-    def conflict():
-        runner.get_workspace_launch_state = lambda _: (
-            "running",
-            operation,
-            "online",
-            True,
-            current_task,
-        )
+    def conflict() -> ConflictError:
+        runner.states = lambda: ("running", operation, "online", True, current_task)
         # Deliberately unrelated wording: persisted state determines the reason.
-        raise ConflictError("Admission denied")
+        return ConflictError("Admission denied")
 
-    async def notify(workspace_id):
-        cleaned.append(workspace_id)
-
-    class Harness:
-        conversation_events = SimpleNamespace(emit=notify)
-
-        def create_session(self, **values):
+    class Harness(StartingHarness):
+        @override
+        def create_session(
+            self, **request: Unpack[NewSessionRequest]
+        ) -> HarnessSession:
             if admission == "create":
-                conflict()
-            return SimpleNamespace(id=uuid.uuid4(), **values)
+                raise conflict()
+            return super().create_session(**request)
 
-        async def start_run(self, session, prompt, **values):
-            conflict()
+        @override
+        async def start_run(
+            self,
+            session: HarnessSession,
+            prompt: str,
+            **options: Unpack[StartRunOptions],
+        ) -> HarnessMessage:
+            raise conflict()
 
-    service = make_service(repo, runner=runner, harness=Harness())
+    harness = Harness()
+    service = make_service(repo, runner=runner, harness=harness)
     if manual:
         run = await service.run_now(task)
     else:
@@ -579,7 +465,7 @@ async def test_admission_conflict_uses_fresh_lifecycle_state(
     assert run.status == ScheduledTaskRun.Status.SKIPPED
     assert run.reason == reason
     assert run.error == "Admission denied"
-    assert len(cleaned) == (admission == "start")
+    assert len(harness.events.emitted) == (admission == "start")
     if admission == "start":
         assert run.session is None
 
@@ -594,32 +480,21 @@ async def test_admission_conflict_uses_fresh_lifecycle_state(
 )
 async def test_one_time_task_claims_or_misses_its_only_occurrence(now, expected):
     due = datetime(2025, 1, 1, 9, tzinfo=UTC)
-    task = SimpleNamespace(
-        name="Daily review",
-        id=uuid.uuid4(),
-        next_run_at=due,
-        local_time=time(9),
-        timezone_name="UTC",
-        harness_id="native",
-        cron_expression="",
-        recurrence="once",
-        run_date=date(2025, 1, 1),
-        weekdays=[],
-        enabled=True,
-    )
-    repo = FakeRepository()
+    task = make_task(next_run_at=due, recurrence="once", run_date=date(2025, 1, 1))
+    outcomes: list[tuple[str, datetime | None]] = []
+
+    class Outcomes(FakeRepository):
+        @override
+        def claim(self, task, *, scheduled_for, next_run_at):
+            outcomes.append(("claimed", next_run_at))
+            return claimed_run(task, scheduled_for)
+
+        @override
+        def mark_missed(self, task, *, scheduled_for, next_run_at):
+            outcomes.append(("missed_occurrence", next_run_at))
+
+    repo = Outcomes()
     repo.rows = [task]
-    outcomes = []
-
-    def claim(task, *, scheduled_for, next_run_at):
-        outcomes.append(("claimed", next_run_at))
-        return SimpleNamespace(status="claimed")
-
-    def mark_missed(task, *, scheduled_for, next_run_at):
-        outcomes.append(("missed_occurrence", next_run_at))
-
-    repo.claim = claim
-    repo.mark_missed = mark_missed
     service = ScheduledRunLauncher(repository=repo)
     await service.dispatch_due(now=now, on_claim=lambda *_args: None)
     # No following occurrence: the repository disables the finished task.

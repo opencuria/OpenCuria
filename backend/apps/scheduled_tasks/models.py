@@ -13,6 +13,8 @@ from apps.organizations.models import owning_organization, owning_user
 from common.models import creation_timestamp, update_timestamp, uuid_primary_key
 
 if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
+
     from apps.harness.models.sessions import HarnessMessage, HarnessSession
 
 
@@ -43,6 +45,8 @@ class ScheduledTask(models.Model):
         WEEKLY = "weekly", "Weekly"
         CRON = "cron", "Cron"
 
+    #: The task's run ledger (``ScheduledTaskRun.scheduled_task``).
+    runs: RelatedManager[ScheduledTaskRun]
     id = uuid_primary_key()
     organization = owning_organization()
     organization_id: uuid.UUID
