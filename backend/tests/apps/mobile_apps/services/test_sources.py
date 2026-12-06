@@ -9,8 +9,12 @@ import pytest
 from apps.harness.access.base import ExecResult
 from apps.mobile_apps.services.export import ExportError
 from apps.mobile_apps.services.sources import WorkspaceExportReader, unpack_archive
-
-from .conftest import GUEST_TEMP_FILE, FakeAccessor, build_files, tarball
+from tests.apps.mobile_apps.conftest import (
+    GUEST_TEMP_FILE,
+    FakeAccessor,
+    build_files,
+    tarball,
+)
 
 WORKSPACE = uuid.uuid4()
 

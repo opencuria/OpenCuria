@@ -17,8 +17,7 @@ from apps.mobile_apps.services import backends
 from apps.mobile_apps.services.backends import AppBackendService, BackendError
 from apps.runners.repositories.workspaces import WorkspaceLaunchState
 from common.exceptions import ConflictError, NotFoundError
-
-from .conftest import AppWorld, build_world, ready
+from tests.apps.mobile_apps.conftest import AppWorld, build_world, ready
 
 SS = """\
 LISTEN 0 511 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=800,fd=3))

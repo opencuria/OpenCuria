@@ -14,8 +14,7 @@ from apps.mobile_apps.services.published_apps import (
     AppService,
     PublishRequest,
 )
-
-from .conftest import PNG, AppWorld, FakeReader, build_files
+from tests.apps.mobile_apps.conftest import PNG, AppWorld, FakeReader, build_files
 
 
 def publish(world: AppWorld, owner=None, notes: str = "", **build):

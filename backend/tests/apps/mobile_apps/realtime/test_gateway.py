@@ -21,9 +21,8 @@ from apps.mobile_apps.services.backends import (
 )
 from apps.mobile_apps.services.export import backend_labels
 from apps.mobile_apps.services.published_apps import AppService, PublishRequest
-
-from .conftest import FakeReader, SocketStream, build_files
-from .test_backends import FakeRunners, make_app, process
+from tests.apps.mobile_apps.conftest import FakeReader, SocketStream, build_files
+from tests.apps.mobile_apps.services.test_backends import FakeRunners, make_app, process
 
 RUN = APIKeyPermission.WORKSPACES_PROCESSES_RUN.value
 
@@ -130,7 +129,7 @@ def token_for(world, app) -> str:
 async def test_gateway_forwards_authorized_requests(workspace_process, monkeypatch):
     from asgiref.sync import sync_to_async
 
-    from .conftest import build_world
+    from tests.apps.mobile_apps.conftest import build_world
 
     world = await sync_to_async(build_world)()
     app = await sync_to_async(make_app)(world)
@@ -155,7 +154,7 @@ async def test_gateway_forwards_authorized_requests(workspace_process, monkeypat
 async def test_gateway_reports_backend_errors_and_unreachable_ports(monkeypatch):
     from asgiref.sync import sync_to_async
 
-    from .conftest import build_world
+    from tests.apps.mobile_apps.conftest import build_world
 
     world = await sync_to_async(build_world)()
     app = await sync_to_async(make_app)(world)

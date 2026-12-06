@@ -35,8 +35,7 @@ from apps.mobile_apps.realtime.proxy import (
     upstream_headers,
 )
 from apps.mobile_apps.realtime.websocket_proxy import _UpstreamSocket, forward_websocket
-
-from .conftest import SocketStream
+from tests.apps.mobile_apps.conftest import SocketStream
 
 APP = "/ws/app-backends/7b0c4f1e-3c39-4d4e-8f1e-111111111111"
 

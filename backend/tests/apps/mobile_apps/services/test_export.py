@@ -18,8 +18,7 @@ from apps.mobile_apps.services.export import (
     parse_export,
     relative_path,
 )
-
-from .conftest import PNG, build_files
+from tests.apps.mobile_apps.conftest import PNG, build_files
 
 RUNTIME = AppRuntime(
     sdk_version="57.0.0",
