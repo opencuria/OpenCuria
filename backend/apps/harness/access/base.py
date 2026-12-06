@@ -23,6 +23,9 @@ from .safe_files import read_file_no_follow
 
 ProcessProfile = Literal["agent", "helper"]
 
+#: Extra environment variables of a workspace command (``None``: none).
+CommandEnv = dict[str, str] | None
+
 
 class ProcessScope(TypedDict, total=False):
     """Owner scope of a background process (``process_start`` keywords)."""
@@ -263,7 +266,7 @@ class WorkspaceAccessor(abc.ABC):
         self,
         command: list[str] | str,
         workdir: str = HARNESS_WORKSPACE_ROOT,
-        env: dict[str, str] | None = None,
+        env: CommandEnv = None,
         timeout: float | None = None,
     ) -> Awaitable[ExecResult]:
         """Execute a command and return the buffered result."""
@@ -325,7 +328,7 @@ class WorkspaceAccessor(abc.ABC):
         self,
         command: str,
         workdir: str = HARNESS_WORKSPACE_ROOT,
-        env: dict[str, str] | None = None,
+        env: CommandEnv = None,
         name: str = "",
         **scope: Unpack[ProcessScope],
     ) -> dict[str, Any]:
@@ -405,7 +408,7 @@ class WorkspaceAccessor(abc.ABC):
         self,
         command: list[str],
         workdir: str = HARNESS_WORKSPACE_ROOT,
-        env: dict[str, str] | None = None,
+        env: CommandEnv = None,
         timeout: float | None = None,
         **options: Unpack[OpenProcessOptions],
     ) -> Awaitable[WorkspaceByteStream]:

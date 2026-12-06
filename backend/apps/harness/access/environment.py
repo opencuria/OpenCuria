@@ -8,6 +8,7 @@ from typing_extensions import override
 
 from . import file_types
 from .base import (
+    CommandEnv,
     ExecResult,
     OpenProcessOptions,
     ProcessScope,
@@ -41,7 +42,7 @@ class ExecutionEnvironmentAccessor(WorkspaceAccessor):
         self,
         command: list[str] | str,
         workdir: str = HARNESS_WORKSPACE_ROOT,
-        env: dict[str, str] | None = None,
+        env: CommandEnv = None,
         timeout: float | None = None,
     ) -> ExecResult:
         """Supply the binding to ordinary shell commands."""
@@ -54,7 +55,7 @@ class ExecutionEnvironmentAccessor(WorkspaceAccessor):
         self,
         command: str,
         workdir: str = HARNESS_WORKSPACE_ROOT,
-        env: dict[str, str] | None = None,
+        env: CommandEnv = None,
         name: str = "",
         **scope: Unpack[ProcessScope],
     ) -> dict[str, Any]:
@@ -68,7 +69,7 @@ class ExecutionEnvironmentAccessor(WorkspaceAccessor):
         self,
         command: list[str],
         workdir: str = HARNESS_WORKSPACE_ROOT,
-        env: dict[str, str] | None = None,
+        env: CommandEnv = None,
         timeout: float | None = None,
         **options: Unpack[OpenProcessOptions],
     ) -> WorkspaceByteStream:

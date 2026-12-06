@@ -262,26 +262,21 @@ async def resolve_harness_permission(
     payload: HarnessPermissionResolveIn,
 ) -> Answer[HarnessPermissionOut]:
     """Resolve a pending permission request (once|always|reject)."""
-    if denied := common.scope_denied(request, _GATES):
-        return denied
-    caller = await common.async_member(request)
-    try:
-        call = await common.session_request(request, caller, session_id)
-        if denied := common.owner_denied(call.session, caller.user):
-            return denied
+
+    async def resolve(call: common.SessionRequest) -> Status[HarnessPermissionOut]:
         outcome = await call.service.interactions.resolve_permission(
             session=call.session, request_id=request_id, response=payload.response
         )
-    except _GATE_ERRORS as exc:
-        return common.error_answer(exc)
-    return Status(
-        200,
-        HarnessPermissionOut(
-            request_id=request_id,
-            decision=outcome["decision"],
-            remember=outcome["remember"],
-        ),
-    )
+        return Status(
+            200,
+            HarnessPermissionOut(
+                request_id=request_id,
+                decision=outcome["decision"],
+                remember=outcome["remember"],
+            ),
+        )
+
+    return await common.owner_action(request, session_id, _GATES, resolve, _GATE_ERRORS)
 
 
 def _json_answers(answers: Sequence[str | Sequence[str]]) -> list[JsonValue]:
@@ -308,26 +303,21 @@ async def resolve_harness_question(
     payload: HarnessQuestionResolveIn,
 ) -> Answer[HarnessQuestionOut]:
     """Submit answers for a pending question request (resumes the tool)."""
-    if denied := common.scope_denied(request, _GATES):
-        return denied
-    caller = await common.async_member(request)
-    try:
-        call = await common.session_request(request, caller, session_id)
-        if denied := common.owner_denied(call.session, caller.user):
-            return denied
+
+    async def answer(call: common.SessionRequest) -> Status[HarnessQuestionOut]:
         outcome = await call.service.interactions.resolve_question(
             session=call.session,
             question_id=question_id,
             answers=_json_answers(payload.answers),
             reject=payload.reject,
         )
-    except _GATE_ERRORS as exc:
-        return common.error_answer(exc)
-    return Status(
-        200,
-        HarnessQuestionOut(
-            request_id=question_id,
-            status=outcome["status"],
-            resumed=bool(outcome.get("resumed", True)),
-        ),
-    )
+        return Status(
+            200,
+            HarnessQuestionOut(
+                request_id=question_id,
+                status=outcome["status"],
+                resumed=bool(outcome.get("resumed", True)),
+            ),
+        )
+
+    return await common.owner_action(request, session_id, _GATES, answer, _GATE_ERRORS)

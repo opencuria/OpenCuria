@@ -58,6 +58,9 @@ from .finalization import ProcessCleanup, RunFinalization, RunFinalizationPorts
 from .preparation import RunPreparation, RunPreparationPorts
 from .subagent_coordinator import SubagentCoordinator, SubagentCoordinatorPorts
 
+#: Builds the provider adapter of an organization (tests inject fakes).
+ProviderFactory = Callable[[uuid.UUID], ProviderAdapter]
+
 
 class ComposedHarness(Protocol):
     """State and operations of :class:`HarnessService` its run collaborators use."""
@@ -80,7 +83,7 @@ class ComposedHarness(Protocol):
     accessor_factory: AccessorFactory | None
     background: BackgroundTaskSupervisor
     process_cleanup: ProcessCleanup | None
-    provider_factory: Callable[[uuid.UUID], ProviderAdapter] | None
+    provider_factory: ProviderFactory | None
     provider_turn_roots: dict[str, dict[str, Any]]
     runner_factory: Callable[..., HarnessRunner] | None
 

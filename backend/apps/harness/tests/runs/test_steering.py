@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
@@ -254,10 +255,22 @@ async def _start(service: HarnessService, session, workspace) -> None:
     )
 
 
-@pytest.mark.django_db(transaction=True)
-async def test_steer_is_persisted_in_order_and_seen_by_the_model(
-    harness_workspace,
-) -> None:
+@dataclass
+class _HeldRun:
+    """A started run whose first model call waits for ``gate``."""
+
+    service: HarnessService
+    events: list[dict[str, Any]]
+    provider: ScriptedProvider
+    session: Any
+    gate: asyncio.Event
+
+    async def finish(self) -> None:
+        self.gate.set()
+        await self.service.run_registry.get_task(str(self.session.id))
+
+
+async def _start_held_run(workspace) -> _HeldRun:
     gate = asyncio.Event()
     started = asyncio.Event()
 
@@ -270,9 +283,18 @@ async def test_steer_is_persisted_in_order_and_seen_by_the_model(
         [_read_step(), _answer_step("finished")], before_call=hold_first_call
     )
     service, events = _service(provider)
-    session = _new_session(harness_workspace)
-    await _start(service, session, harness_workspace)
+    session = _new_session(workspace)
+    await _start(service, session, workspace)
     await asyncio.wait_for(started.wait(), timeout=2)
+    return _HeldRun(service, events, provider, session, gate)
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_steer_is_persisted_in_order_and_seen_by_the_model(
+    harness_workspace,
+) -> None:
+    run = await _start_held_run(harness_workspace)
+    service, session, provider = run.service, run.session, run.provider
 
     entry = await service.steer_run(
         session, "  prefer tabs  ", user_id=harness_workspace.created_by_id
@@ -281,8 +303,7 @@ async def test_steer_is_persisted_in_order_and_seen_by_the_model(
     assert [item.content for item in service.list_pending_steers(session.id)] == [
         "prefer tabs"
     ]
-    gate.set()
-    await service.run_registry.get_task(str(session.id))
+    await run.finish()
 
     # The model saw it after the tool result, before its next answer.
     assert provider.seen[1][-1].role == "user"
@@ -303,14 +324,14 @@ async def test_steer_is_persisted_in_order_and_seen_by_the_model(
 
     delivered = [
         event
-        for event in events
+        for event in run.events
         if event["event"] == FRONTEND_EVENT_PART
         and event["delta"].get("steer") == "prefer tabs"
     ]
     assert len(delivered) == 1
     assert delivered[0]["delta"]["steer_id"] == entry.id
     assert delivered[0]["part_id"] == str(steer_part.id)
-    assert _queue_snapshots(events) == [["prefer tabs"], []]
+    assert _queue_snapshots(run.events) == [["prefer tabs"], []]
 
     # Replay for the next turn keeps the interjection between the answers.
     history = await service.history.build(session)
@@ -349,21 +370,8 @@ async def test_steer_requires_an_active_run_and_a_root_session(
 
 @pytest.mark.django_db(transaction=True)
 async def test_withdrawn_steer_never_reaches_the_model(harness_workspace) -> None:
-    gate = asyncio.Event()
-    started = asyncio.Event()
-
-    async def hold_first_call(index: int) -> None:
-        if index == 0:
-            started.set()
-            await gate.wait()
-
-    provider = ScriptedProvider(
-        [_read_step(), _answer_step("finished")], before_call=hold_first_call
-    )
-    service, events = _service(provider)
-    session = _new_session(harness_workspace)
-    await _start(service, session, harness_workspace)
-    await asyncio.wait_for(started.wait(), timeout=2)
+    run = await _start_held_run(harness_workspace)
+    service, session, provider = run.service, run.session, run.provider
 
     entry = await service.steer_run(
         session, "never mind", user_id=harness_workspace.created_by_id
@@ -372,12 +380,11 @@ async def test_withdrawn_steer_never_reaches_the_model(harness_workspace) -> Non
     assert withdrawn.content == "never mind"
     with pytest.raises(NotFoundError):
         await service.withdraw_steer(session, entry.id)
-    gate.set()
-    await service.run_registry.get_task(str(session.id))
+    await run.finish()
 
     assert all(message.content != "never mind" for message in provider.seen[1])
     assert not [part for part in parts_for_session(session.id) if part.type == "steer"]
-    assert _queue_snapshots(events) == [["never mind"], []]
+    assert _queue_snapshots(run.events) == [["never mind"], []]
 
 
 @pytest.mark.django_db(transaction=True)

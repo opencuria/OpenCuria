@@ -119,6 +119,25 @@ class RunFinalization:
     def __init__(self, ports: RunFinalizationPorts) -> None:
         self.ports = ports
 
+    async def _publish_idle(
+        self, session: HarnessSession, assistant: HarnessMessage
+    ) -> bool:
+        """Publish the idle status; return whether *session* is a root chat.
+
+        Root chats also refresh the conversations feed.
+        """
+        await self.ports.emit_frontend(
+            FRONTEND_EVENT_STATUS,
+            self.ports.session_status_payload(
+                session, "idle", model=assistant.model or "", assistant=assistant
+            ),
+            str(session.workspace_id),
+        )
+        if session.parent_id is not None:
+            return False
+        await self.ports.conversation_events.emit(session.workspace_id)
+        return True
+
     async def finalize_owned_engine_error(
         self, session: HarnessSession, assistant: HarnessMessage
     ) -> None:
@@ -127,18 +146,7 @@ class RunFinalization:
         try:
             with anyio.CancelScope(shield=True):
                 await publish_assistant_run_finished(assistant.id, session_id=key)
-                await self.ports.emit_frontend(
-                    FRONTEND_EVENT_STATUS,
-                    self.ports.session_status_payload(
-                        session,
-                        "idle",
-                        model=assistant.model or "",
-                        assistant=assistant,
-                    ),
-                    str(session.workspace_id),
-                )
-                if session.parent_id is None:
-                    await self.ports.conversation_events.emit(session.workspace_id)
+                if await self._publish_idle(session, assistant):
                     await self.schedule_summary(session, assistant)
         finally:
             context = self.ports.run_registry.get_context(key)
@@ -241,18 +249,7 @@ class RunFinalization:
                     if state is None or not state.active:
                         root = self.ports.provider_turn_roots.get(str(turn_id), context)
                         await self.ports.maybe_finish_provider_monitor(root)
-                await self.ports.emit_frontend(
-                    FRONTEND_EVENT_STATUS,
-                    self.ports.session_status_payload(
-                        session,
-                        "idle",
-                        model=assistant.model or "",
-                        assistant=assistant,
-                    ),
-                    str(session.workspace_id),
-                )
-                if session.parent_id is None:
-                    await self.ports.conversation_events.emit(session.workspace_id)
+                await self._publish_idle(session, assistant)
         finally:
             leftovers = self.ports.close_steering(key)
             followup = bool(leftovers) and not self.ports.user_abort_requested(session)

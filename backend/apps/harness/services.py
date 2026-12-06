@@ -40,12 +40,11 @@ from apps.harness.provider_turns.service import (
     ProviderAccountRevokedError,
     ProviderTurnService,
 )
-from apps.harness.providers.base import ProviderAdapter
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.parts import HarnessPartRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.background_tasks import BackgroundTaskSupervisor
-from apps.harness.runs.composition import HarnessCollaborators
+from apps.harness.runs.composition import HarnessCollaborators, ProviderFactory
 from apps.harness.runs.events import (
     FRONTEND_EVENT_STATUS,
     publish_session_activity,
@@ -104,7 +103,7 @@ class HarnessSeams(TypedDict, total=False):
     plugin_runtime: WorkspacePluginRuntimeService
     emit: EmitFn | None
     runner_factory: Callable[..., HarnessRunner] | None
-    provider_factory: Callable[[uuid.UUID], ProviderAdapter] | None
+    provider_factory: ProviderFactory | None
     accessor_factory: AccessorFactory | None
     process_cleanup: ProcessCleanup | None
     engine_registry: EngineRegistry | None

@@ -22,7 +22,7 @@ from apps.harness.compaction import (
     strip_media,
     usable,
 )
-from apps.harness.contracts.engine import RunOptions
+from apps.harness.contracts.engine import EmitCallback, RunOptions, RunResult
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.providers.base import (
@@ -320,6 +320,35 @@ async def _follow_up(runner: HarnessRunner, *, last_step_tokens: int = 0) -> Any
     )
 
 
+async def _run_at_context_limit(
+    provider: ProviderAdapter, emit: EmitCallback
+) -> RunResult:
+    """Run a follow-up whose previous step filled the context window."""
+    runner = HarnessRunner(
+        model_resolver=StaticModelResolver(provider).resolve,
+        tools=default_tool_registry(),
+        emit=emit,
+    )
+    return await runner.run(
+        "follow-up",
+        "build",
+        "session-model",
+        "build",
+        RunOptions(
+            auto_approve=True,
+            context_length=1_000,
+            max_output_tokens=100,
+            last_step_prompt_tokens=500,
+            last_step_completion_tokens=500,
+            current_user_message_id="current-user",
+            history=[
+                LLMMessage(role="user", content="prior"),
+                LLMMessage(role="assistant", content="prior answer"),
+            ],
+        ),
+    )
+
+
 async def test_provider_context_overflow_error_compacts_and_retries() -> None:
     """Provider context errors compact with overflow=True and retry once."""
     provider = OverflowRetryProvider()
@@ -605,29 +634,7 @@ async def test_compaction_runs_before_provider_when_overflow() -> None:
             [Delta(text="final", usage=Usage(1, 1, 2))],
         ]
     )
-    runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
-        tools=default_tool_registry(),
-        emit=emit,
-    )
-    result = await runner.run(
-        "follow-up",
-        "build",
-        "session-model",
-        "build",
-        RunOptions(
-            auto_approve=True,
-            context_length=1_000,
-            max_output_tokens=100,
-            last_step_prompt_tokens=500,
-            last_step_completion_tokens=500,
-            current_user_message_id="current-user",
-            history=[
-                LLMMessage(role="user", content="prior"),
-                LLMMessage(role="assistant", content="prior answer"),
-            ],
-        ),
-    )
+    result = await _run_at_context_limit(provider, emit)
     assert result.output == "final"
     assert len(provider.calls) >= 2
     assert "session-model" in models_used
@@ -650,29 +657,7 @@ async def test_compaction_child_emit_does_not_leak_to_parent() -> None:
     async def emit(event: dict[str, Any]) -> None:
         events.append(event)
 
-    runner = HarnessRunner(
-        model_resolver=StaticModelResolver(provider).resolve,
-        tools=default_tool_registry(),
-        emit=emit,
-    )
-    result = await runner.run(
-        "follow-up",
-        "build",
-        "session-model",
-        "build",
-        RunOptions(
-            auto_approve=True,
-            context_length=1_000,
-            max_output_tokens=100,
-            last_step_prompt_tokens=500,
-            last_step_completion_tokens=500,
-            current_user_message_id="current-user",
-            history=[
-                LLMMessage(role="user", content="prior"),
-                LLMMessage(role="assistant", content="prior answer"),
-            ],
-        ),
-    )
+    result = await _run_at_context_limit(provider, emit)
     assert result.output == "final"
     text_deltas = [
         event

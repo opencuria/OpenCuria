@@ -209,16 +209,11 @@ async def send_harness_message(
     request: HttpRequest, session_id: uuid.UUID, payload: HarnessMessageIn
 ) -> Answer[HarnessSessionOut]:
     """Start a follow-up run on an idle session (409 when busy)."""
-    if denied := common.scope_denied(request, _RUN):
-        return denied
-    caller = await common.async_member(request)
-    try:
-        call = await common.session_request(request, caller, session_id)
-        if denied := common.owner_denied(call.session, caller.user):
-            return denied
+
+    async def send(call: common.SessionRequest) -> Status[HarnessSessionOut]:
         return Status(202, await _send_message(call, payload))
-    except _RUN_ERRORS as exc:
-        return common.error_answer(exc)
+
+    return await common.owner_action(request, session_id, _RUN, send, _RUN_ERRORS)
 
 
 async def _engine_request(
@@ -340,16 +335,11 @@ async def edit_harness_message(
     payload: HarnessMessageEditIn,
 ) -> Answer[HarnessSessionOut]:
     """Edit a user message, drop the suffix, and start a rerun (409 busy)."""
-    if denied := common.scope_denied(request, _RUN):
-        return denied
-    caller = await common.async_member(request)
-    try:
-        call = await common.session_request(request, caller, session_id)
-        if denied := common.owner_denied(call.session, caller.user):
-            return denied
+
+    async def edit(call: common.SessionRequest) -> Status[HarnessSessionOut]:
         return Status(202, await _edit_message(call, message_id, payload))
-    except _RUN_ERRORS as exc:
-        return common.error_answer(exc)
+
+    return await common.owner_action(request, session_id, _RUN, edit, _RUN_ERRORS)
 
 
 def _rename(

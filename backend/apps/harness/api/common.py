@@ -7,6 +7,7 @@ can replace a service on this module.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TypeVar
 
@@ -199,3 +200,28 @@ def session_out(session: HarnessSession) -> HarnessSessionOut:
 def fresh_session_out(session_id: uuid.UUID) -> HarnessSessionOut:
     """Re-read a session after a command and map it."""
     return session_out(ConversationService().get_session(session_id))
+
+
+async def owner_action(
+    request: HttpRequest,
+    session_id: uuid.UUID,
+    permission: APIKeyPermission,
+    action: Callable[[SessionRequest], Awaitable[Status[_Body]]],
+    errors: tuple[type[Exception], ...],
+) -> Answer[_Body]:
+    """Run *action* on an owned session whose engine the caller may drive.
+
+    The API key needs *permission*; a caller who may not use the session's
+    personal engine account gets 403 ``permission_denied``; *errors* are
+    answered instead of raised.
+    """
+    if denied := scope_denied(request, permission):
+        return denied
+    caller = await async_member(request)
+    try:
+        call = await session_request(request, caller, session_id)
+        if denied := owner_denied(call.session, caller.user):
+            return denied
+        return await action(call)
+    except errors as exc:
+        return error_answer(exc)
