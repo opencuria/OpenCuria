@@ -2,8 +2,10 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 
+// Not next to the script: inspector/ is an Android asset directory, so every
+// file in it ships inside the app.
 const SCRIPT = readFileSync(
-  new URL("./app-inspector.js", import.meta.url),
+  new URL("./inspector/app-inspector.js", import.meta.url),
   "utf8",
 );
 
