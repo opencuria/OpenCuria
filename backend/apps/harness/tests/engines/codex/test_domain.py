@@ -29,7 +29,7 @@ from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.tests.engines.codex.support import create_codex_session
 from apps.organizations.models import Membership
-from apps.scheduled_tasks.services.tasks import ScheduledTaskService
+from apps.scheduled_tasks.services.tasks import EngineRequest, ScheduledTaskService
 from common.exceptions import AuthenticationError, NotFoundError
 
 
@@ -261,27 +261,31 @@ def test_schedule_uses_codex_validation_and_never_persists_account(codex_setup):
     data = codex_setup
     service = ScheduledTaskService()
     fields = service._validate_engine_config(
-        organization_id=data.org,
-        owner_id=data.owner.id,
-        workspace_id=data.workspace.id,
-        mode="plan",
-        harness_id="codex",
-        model="",
-        reasoning_effort="ultra",
-        skill_ids=[],
+        EngineRequest(
+            organization_id=data.org,
+            owner_id=data.owner.id,
+            workspace_id=data.workspace.id,
+            mode="plan",
+            harness_id="codex",
+            model="",
+            reasoning_effort="ultra",
+            skill_ids=[],
+        )
     )
     assert fields == ("codex", DEFAULT_CODEX_MODEL, "ultra", [])
     data.accounts.select_account(data.org, data.owner.id, "chatgpt", None)
     with pytest.raises(ValueError, match="Select a personal"):
         service._validate_engine_config(
-            organization_id=data.org,
-            owner_id=data.owner.id,
-            workspace_id=data.workspace.id,
-            mode="build",
-            harness_id="codex",
-            model="",
-            reasoning_effort="",
-            skill_ids=[],
+            EngineRequest(
+                organization_id=data.org,
+                owner_id=data.owner.id,
+                workspace_id=data.workspace.id,
+                mode="build",
+                harness_id="codex",
+                model="",
+                reasoning_effort="",
+                skill_ids=[],
+            )
         )
     assert HarnessSession.objects.count() == 0
 

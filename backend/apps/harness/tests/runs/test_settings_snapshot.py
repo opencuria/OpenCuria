@@ -142,6 +142,7 @@ async def test_omitted_edit_overrides_retain_submission_defaults(monkeypatch):
         messages=Mock(),
         parts=Mock(),
         conversations=SimpleNamespace(get_session=Mock(return_value=current)),
+        conversation_events=Mock(),
         session_settings=Mock(),
         workspace_admission=Mock(),
         metadata=Mock(),
