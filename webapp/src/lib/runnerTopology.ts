@@ -78,7 +78,10 @@ function byLabelThenKey(a: RunnerTopologyNode, b: RunnerTopologyNode): number {
 }
 
 /** Every key reachable from `seeds` through `next`, seeds included. */
-export function walk(seeds: Iterable<string>, next: (key: string) => Iterable<string>): Set<string> {
+export function walk(
+  seeds: Iterable<string>,
+  next: (key: string) => Iterable<string>,
+): Set<string> {
   const visited = new Set(seeds)
   const pending = [...visited]
   for (let key = pending.pop(); key !== undefined; key = pending.pop()) {
