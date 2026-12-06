@@ -33,7 +33,9 @@ export const SAVE_DELAY_MS = 1_000;
  */
 export const STREAMING_SAVE_DELAY_MS = 10_000;
 
-const NONE = Object.freeze([]) as unknown as never[];
+/** One frozen empty list for every list of the empty snapshot. */
+const NONE: never[] = [];
+Object.freeze(NONE);
 
 const EMPTY: ChatControllerSnapshot = Object.freeze({
   sessions: NONE,

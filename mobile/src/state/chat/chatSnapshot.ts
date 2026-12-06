@@ -12,12 +12,17 @@ import type {
   HarnessTodo,
 } from "@opencuria/chat-core/harness";
 
-export const EMPTY_MESSAGES = Object.freeze([]) as unknown as HarnessMessage[];
-export const EMPTY_TODOS = Object.freeze([]) as unknown as HarnessTodo[];
-export const EMPTY_STEERS = Object.freeze([]) as unknown as HarnessSteer[];
-export const EMPTY_SCHEDULED = Object.freeze(
-  [],
-) as unknown as HarnessScheduledMessage[];
+/** An empty list shared by every snapshot; it is frozen, so it stays empty. */
+function frozenEmpty<T>(): T[] {
+  const empty: T[] = [];
+  Object.freeze(empty);
+  return empty;
+}
+
+export const EMPTY_MESSAGES = frozenEmpty<HarnessMessage>();
+export const EMPTY_TODOS = frozenEmpty<HarnessTodo>();
+export const EMPTY_STEERS = frozenEmpty<HarnessSteer>();
+export const EMPTY_SCHEDULED = frozenEmpty<HarnessScheduledMessage>();
 
 /** Options used when creating a conversation or sending/editing a turn. */
 export interface ChatRunOptions {
