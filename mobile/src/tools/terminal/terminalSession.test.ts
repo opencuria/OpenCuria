@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import type { OpenCuriaClient } from "@opencuria/client/client";
 import {
   TerminalSession,
   getTerminalSession,
   releaseTerminalSessions,
+  type TerminalClient,
 } from "./terminalSession";
 import { encodeTerminalInput } from "../utf8";
 
@@ -17,17 +17,17 @@ function fakeClient() {
   const reconnect = new Set<() => void>();
   let resolveStart: (value: { task_id: string }) => void = () => undefined;
   const terminal = {
-    start: vi.fn(
+    start: vi.fn<TerminalClient["terminal"]["start"]>(
       () =>
         new Promise<{ task_id: string }>((resolve) => {
           resolveStart = resolve;
         }),
     ),
-    input: vi.fn(() => true),
-    resize: vi.fn(() => true),
-    close: vi.fn(() => true),
+    input: vi.fn<TerminalClient["terminal"]["input"]>(() => true),
+    resize: vi.fn<TerminalClient["terminal"]["resize"]>(() => true),
+    close: vi.fn<TerminalClient["terminal"]["close"]>(() => true),
   };
-  const client = {
+  const client: TerminalClient = {
     terminal,
     realtime: {
       subscribeWorkspace: vi.fn(() => () => undefined),
@@ -43,7 +43,7 @@ function fakeClient() {
         return () => reconnect.delete(callback);
       },
     },
-  } as unknown as OpenCuriaClient;
+  };
   return {
     client,
     terminal,

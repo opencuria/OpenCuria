@@ -98,6 +98,36 @@ describe("resolveModifiedTerminalInput", () => {
   });
 });
 
+describe("ctrl with a symbol key", () => {
+  it.each([
+    ["@", 0x00],
+    ["[", 0x1b],
+    ["\\", 0x1c],
+    ["]", 0x1d],
+    ["^", 0x1e],
+    ["_", 0x1f],
+    ["?", 0x7f],
+  ])("types the control character of ctrl+%s", (key, code) => {
+    expect(
+      resolveModifiedTerminalInput({
+        data: key,
+        modifier: "ctrl",
+        hostPlatform: "linux",
+      }),
+    ).toEqual({ kind: "write", data: byte(code) });
+  });
+
+  it("passes other keys through unchanged", () => {
+    expect(
+      resolveModifiedTerminalInput({
+        data: "1",
+        modifier: "ctrl",
+        hostPlatform: "linux",
+      }),
+    ).toEqual({ kind: "write", data: "1" });
+  });
+});
+
 describe("encodeTerminalPaste", () => {
   it("turns LF and CRLF line breaks into a single carriage return each", () => {
     expect(encodeTerminalPaste("one\ntwo\r\nthree\n")).toBe(
@@ -108,6 +138,18 @@ describe("encodeTerminalPaste", () => {
   it("replaces unsafe control bytes with spaces but keeps tabs", () => {
     expect(encodeTerminalPaste(`a${byte(0)}b${ESC}c${byte(0x7f)}d\te`)).toBe(
       "a b c d\te",
+    );
+  });
+
+  it("replaces every C0 control but tab, LF and CR, and DEL", () => {
+    const codes = Array.from({ length: 0x80 }, (_, code) => code);
+    const unsafe = (code: number) =>
+      code === 0x7f || (code < 0x20 && ![0x09, 0x0a, 0x0d].includes(code));
+    expect(encodeTerminalPaste(codes.map(byte).join(""))).toBe(
+      codes
+        .map((code) => (unsafe(code) ? " " : byte(code)))
+        .join("")
+        .replace("\n", "\r"),
     );
   });
 

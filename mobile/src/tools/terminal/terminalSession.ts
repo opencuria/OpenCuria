@@ -5,7 +5,21 @@ import {
   encodeTerminalInput,
 } from "../utf8";
 
-type TerminalStatus = "idle" | "starting" | "running" | "ended" | "error";
+export type TerminalStatus =
+  | "idle"
+  | "starting"
+  | "running"
+  | "ended"
+  | "error";
+
+/** The parts of the client a terminal session uses. */
+export interface TerminalClient {
+  terminal: OpenCuriaClient["terminal"];
+  realtime: Pick<
+    OpenCuriaClient["realtime"],
+    "on" | "onReconnect" | "subscribeWorkspace"
+  >;
+}
 
 export interface TerminalSnapshot {
   status: TerminalStatus;
@@ -76,7 +90,7 @@ export class TerminalSession {
   private disposed = false;
 
   constructor(
-    private readonly client: OpenCuriaClient,
+    private readonly client: TerminalClient,
     readonly workspaceId: string,
   ) {
     const realtime = client.realtime;
@@ -281,11 +295,11 @@ export class TerminalSession {
   }
 }
 
-const registry = new WeakMap<OpenCuriaClient, Map<string, TerminalSession>>();
+const registry = new WeakMap<TerminalClient, Map<string, TerminalSession>>();
 
 /** The workspace's terminal session for this client, created on first use. */
 export function getTerminalSession(
-  client: OpenCuriaClient,
+  client: TerminalClient,
   workspaceId: string,
 ): TerminalSession {
   let sessions = registry.get(client);
@@ -302,7 +316,7 @@ export function getTerminalSession(
 }
 
 /** Close every terminal of a client (sign-out, organization or server change). */
-export function releaseTerminalSessions(client: OpenCuriaClient): void {
+export function releaseTerminalSessions(client: TerminalClient): void {
   const sessions = registry.get(client);
   if (!sessions) return;
   registry.delete(client);

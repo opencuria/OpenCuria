@@ -6,96 +6,142 @@ import React, {
   useRef,
   useState,
   useSyncExternalStore,
+  type RefObject,
 } from "react";
-import {
-  ActivityIndicator,
-  Alert,
-  Platform,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
-import {
-  KeyboardController,
-  KeyboardEvents,
-  useKeyboardState,
-} from "react-native-keyboard-controller";
-import * as Clipboard from "expo-clipboard";
-import { Ellipsis, Keyboard } from "lucide-react-native";
-import { Button, IconButton } from "../../ui/controls";
-import { NativeMenu } from "../../ui/NativeMenu";
+import { Alert, Platform, StyleSheet, View } from "react-native";
 import { useTheme } from "../../ui/theme";
-import { KEY_ACCESSORY_HEIGHT, KeyAccessoryBar } from "../KeyAccessoryBar";
 import type { WorkspaceToolProps } from "../types";
 import { hasNativeTerminalSurface } from "./nativeTerminalModule";
-import {
-  resolveModifiedTerminalInput,
-  type PendingModifier,
-} from "./terminalInput";
 import { createTerminalPasteSession } from "./terminalPaste";
-import { getTerminalSession } from "./terminalSession";
+import {
+  ShellEnded,
+  TerminalKeyboardControls,
+  TerminalStatusBar,
+  TerminalUnavailable,
+} from "./terminalPanelParts";
+import {
+  getTerminalSession,
+  type TerminalClient,
+  type TerminalSession,
+} from "./terminalSession";
 import { TerminalSurface, type TerminalSurfaceHandle } from "./TerminalSurface";
-import { terminalThemeFor } from "./terminalTheme";
+import { terminalThemeFor, type TerminalTheme } from "./terminalTheme";
+import {
+  useTerminalKeyboard,
+  useTerminalKeys,
+  useTerminalMenu,
+  type TerminalKeys,
+  type TerminalMenu,
+} from "./useTerminalControls";
 
-const DEFAULT_TERMINAL_FONT_SIZE = 10.5;
-const TERMINAL_FONT_SIZE_STEP = 0.5;
-const MIN_TERMINAL_FONT_SIZE = 6;
-const MAX_TERMINAL_FONT_SIZE = 14;
+/** The terminal needs only the terminal and realtime parts of the client. */
+type TerminalPanelProps = Omit<WorkspaceToolProps, "client"> & {
+  client: TerminalClient;
+};
 
-/** Text size for this app session (shared by every workspace terminal). */
-let terminalFontSize = DEFAULT_TERMINAL_FONT_SIZE;
-
-type ToolbarAction =
-  | { kind: "send"; key: string; label: string; data: string }
-  | { kind: "clear"; key: string; label: string }
-  | { kind: "paste"; key: string; label: string }
-  | { kind: "modifier"; key: string; label: string; modifier: PendingModifier };
-
-/** Keys a phone keyboard lacks; workspaces are Linux hosts (ctrl/alt). */
-const TOOLBAR: ToolbarAction[] = [
-  { kind: "send", key: "up", label: "↑", data: "\u001b[A" },
-  { kind: "send", key: "down", label: "↓", data: "\u001b[B" },
-  { kind: "send", key: "left", label: "←", data: "\u001b[D" },
-  { kind: "send", key: "right", label: "→", data: "\u001b[C" },
-  { kind: "send", key: "esc", label: "esc", data: "\u001b" },
-  { kind: "modifier", key: "ctrl", label: "ctrl", modifier: "ctrl" },
-  { kind: "modifier", key: "alt", label: "alt", modifier: "meta" },
-  { kind: "send", key: "tab", label: "tab", data: "\t" },
-  { kind: "paste", key: "paste", label: "paste" },
-  { kind: "clear", key: "clear", label: "clear" },
-  { kind: "send", key: "tilde", label: "~", data: "~" },
-  { kind: "send", key: "pipe", label: "|", data: "|" },
-  { kind: "send", key: "slash", label: "/", data: "/" },
-  { kind: "send", key: "dash", label: "-", data: "-" },
-];
-
-// `useKeyboardState` flips on willShow/didHide; the accessory must leave as
-// soon as the keyboard starts hiding, so it follows the will-events.
-let keyboardShowing = KeyboardController.isVisible();
-function subscribeKeyboardShowing(onChange: () => void) {
-  keyboardShowing = KeyboardController.isVisible();
-  const willShow = KeyboardEvents.addListener("keyboardWillShow", () => {
-    keyboardShowing = true;
-    onChange();
-  });
-  const willHide = KeyboardEvents.addListener("keyboardWillHide", () => {
-    keyboardShowing = false;
-    onChange();
-  });
-  return () => {
-    willShow.remove();
-    willHide.remove();
-  };
+/** Adds captured terminal output to the chat as a text block. */
+function insertCapture(
+  text: string,
+  insert: ((text: string) => void) | undefined,
+) {
+  if (!text.trim()) {
+    Alert.alert("No terminal output", "There is no visible output to add.");
+    return;
+  }
+  insert?.(`\`\`\`text\n${text.trimEnd()}\n\`\`\`\n`);
 }
-const getKeyboardShowing = () => keyboardShowing;
 
-const STATUS_LABELS = {
-  idle: "Not started",
-  starting: "Starting…",
-  running: "Running",
-  ended: "Ended",
-  error: "Unavailable",
-} as const;
+/** Room for the keyboard and accessory, else the safe area (iOS). */
+function surfacePadding(surfaceBottom: number, bottomInset: number): number {
+  if (surfaceBottom > 0) return surfaceBottom;
+  return Platform.OS === "android" ? 0 : bottomInset;
+}
+
+interface ShellSurfaceProps {
+  session: TerminalSession;
+  /** The session's output generation; a new one remounts the view. */
+  generation: number;
+  workspaceId: string;
+  isRunning: boolean;
+  focusRequest: number;
+  surfaceBottom: number;
+  bottomInset: number;
+  keys: TerminalKeys;
+  menu: TerminalMenu;
+  terminalTheme: TerminalTheme;
+  surfaceRef: RefObject<TerminalSurfaceHandle | null>;
+  onInsertIntoChat: ((text: string) => void) | undefined;
+}
+
+/** The terminal view, padded above the keyboard and its accessory. */
+function ShellSurface({
+  session,
+  generation,
+  workspaceId,
+  isRunning,
+  focusRequest,
+  surfaceBottom,
+  bottomInset,
+  keys,
+  menu,
+  terminalTheme,
+  surfaceRef,
+  onInsertIntoChat,
+}: ShellSurfaceProps): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <View
+      style={[
+        styles.fill,
+        { paddingBottom: surfacePadding(surfaceBottom, bottomInset) },
+      ]}
+    >
+      <TerminalSurface
+        ref={surfaceRef}
+        session={session}
+        terminalKey={`${workspaceId}:${String(generation)}`}
+        fontSize={menu.fontSize}
+        theme={terminalTheme}
+        scheme={theme.scheme}
+        isRunning={isRunning}
+        autoFocus={false}
+        keyboardFocusRequest={focusRequest}
+        captureRequest={menu.captureRequest}
+        onCapture={(text) => {
+          menu.captured();
+          insertCapture(text, onInsertIntoChat);
+        }}
+        onInput={keys.write}
+        onResize={(grid) => {
+          session.resize(grid);
+        }}
+        style={styles.fill}
+      />
+    </View>
+  );
+}
+
+/** The workspace's shell session, started while the panel is shown. */
+function useTerminalShell(
+  client: TerminalClient,
+  workspaceId: string,
+  active: boolean,
+) {
+  const session = useMemo(
+    () => getTerminalSession(client, workspaceId),
+    [client, workspaceId],
+  );
+  const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const isRunning = state.status === "running";
+  const [pasteSession] = useState(createTerminalPasteSession);
+  useEffect(() => {
+    if (active) session.start();
+  }, [active, session]);
+  useEffect(() => {
+    pasteSession.reset(isRunning);
+  }, [isRunning, pasteSession, state.terminalId]);
+  return { session, state, isRunning, pasteSession };
+}
 
 /**
  * Workspace shell with the native libghostty surface, a key accessory above
@@ -108,362 +154,68 @@ export function TerminalPanel({
   active,
   bottomInset,
   onInsertIntoChat,
-}: WorkspaceToolProps): React.JSX.Element {
+}: TerminalPanelProps): React.JSX.Element {
   const { theme } = useTheme();
   const terminalTheme = useMemo(() => terminalThemeFor(theme), [theme]);
-  const session = useMemo(
-    () => getTerminalSession(client, workspaceId),
-    [client, workspaceId],
+  const { session, state, isRunning, pasteSession } = useTerminalShell(
+    client,
+    workspaceId,
+    active,
   );
-  const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
-  const isRunning = state.status === "running";
-  const [fontSize, setFontSize] = useState(terminalFontSize);
-  const [pendingModifier, setPendingModifier] =
-    useState<PendingModifier | null>(null);
-  const [keyboardFocusRequest, setKeyboardFocusRequest] = useState(0);
-  const [captureRequest, setCaptureRequest] = useState(0);
-  const captureSequence = useRef(0);
-  const [pasteSession] = useState(createTerminalPasteSession);
   const surfaceRef = useRef<TerminalSurfaceHandle>(null);
-
-  useEffect(() => {
-    if (active) session.start();
-  }, [active, session]);
-  useEffect(() => {
-    pasteSession.reset(isRunning);
-  }, [isRunning, pasteSession, state.terminalId]);
-  useEffect(() => {
-    if (!active) void KeyboardController.dismiss().catch(() => undefined);
-  }, [active]);
-
-  const keyboard = useKeyboardState((value) => ({
-    height: value.height,
-    isVisible: value.isVisible,
-  }));
-  const showing = useSyncExternalStore(
-    subscribeKeyboardShowing,
-    getKeyboardShowing,
-  );
-  // The dismiss and show buttons flip the accessory ahead of the keyboard.
-  const [accessory, setAccessory] = useState({ showing, dismissed: false });
-  if (accessory.showing !== showing)
-    setAccessory({ showing, dismissed: !showing });
-  const accessoryVisible =
-    active && isRunning && keyboard.isVisible && !accessory.dismissed;
-  const keyboardOpen = active && keyboard.isVisible;
-  const surfaceBottom =
-    (keyboardOpen ? keyboard.height : 0) +
-    (accessoryVisible ? KEY_ACCESSORY_HEIGHT : 0);
-
-  const write = async (data: string) => session.write(data);
-  const paste = () =>
-    pasteSession.paste({
-      readText: Clipboard.getStringAsync,
-      write,
-      onReadError: () => undefined,
-    });
-  const writeModified = (data: string) => {
-    if (pendingModifier === null) {
-      session.write(data);
-      return;
-    }
-    setPendingModifier(null);
-    const resolved = resolveModifiedTerminalInput({
-      data,
-      modifier: pendingModifier,
-      hostPlatform: "linux",
-    });
-    if (resolved.kind === "paste") void paste();
-    else session.write(resolved.data);
+  const keyboard = useTerminalKeyboard({ active, isRunning, surfaceRef });
+  const keys = useTerminalKeys(session, pasteSession);
+  const menu = useTerminalMenu({
+    session,
+    isRunning,
+    canAttach: Boolean(onInsertIntoChat) && hasNativeTerminalSurface(),
+  });
+  const start = () => {
+    session.start();
   };
-  const onToolbarAction = (action: ToolbarAction) => {
-    if (action.kind === "modifier") {
-      setPendingModifier((current) =>
-        current === action.modifier ? null : action.modifier,
-      );
-    } else if (action.kind === "clear") {
-      setPendingModifier(null);
-      session.clear();
-    } else if (action.kind === "paste") {
-      setPendingModifier(null);
-      void paste();
-    } else writeModified(action.data);
-  };
-  const showKeyboard = () => {
-    if (!isRunning) return;
-    setAccessory((current) => ({ ...current, dismissed: false }));
-    setKeyboardFocusRequest((current) => current + 1);
-    surfaceRef.current?.focusKeyboard();
-  };
-  const dismissKeyboard = () => {
-    setAccessory((current) => ({ ...current, dismissed: true }));
-    void KeyboardController.dismiss().catch(() => undefined);
-  };
-  const changeFontSize = (direction: 1 | -1) => {
-    const next = Math.min(
-      MAX_TERMINAL_FONT_SIZE,
-      Math.max(
-        MIN_TERMINAL_FONT_SIZE,
-        fontSize + direction * TERMINAL_FONT_SIZE_STEP,
-      ),
-    );
-    terminalFontSize = next;
-    setFontSize(next);
-  };
-  const canAttach = Boolean(onInsertIntoChat) && hasNativeTerminalSurface();
-  const menuActions = [
-    {
-      id: "font-decrease",
-      title: `Smaller text (${Math.max(MIN_TERMINAL_FONT_SIZE, fontSize - TERMINAL_FONT_SIZE_STEP).toFixed(1)} pt)`,
-      symbol: "textformat.size.smaller",
-      disabled: fontSize <= MIN_TERMINAL_FONT_SIZE,
-    },
-    {
-      id: "font-increase",
-      title: `Larger text (${Math.min(MAX_TERMINAL_FONT_SIZE, fontSize + TERMINAL_FONT_SIZE_STEP).toFixed(1)} pt)`,
-      symbol: "textformat.size.larger",
-      disabled: fontSize >= MAX_TERMINAL_FONT_SIZE,
-    },
-    ...(canAttach
-      ? [
-          {
-            id: "attach",
-            title: "Add visible output to chat",
-            symbol: "text.bubble",
-            disabled: !isRunning,
-          },
-        ]
-      : []),
-    { id: "clear", title: "Clear", symbol: "eraser", disabled: !isRunning },
-    {
-      id: "restart",
-      title: "Restart terminal",
-      symbol: "arrow.clockwise",
-      destructive: true,
-    },
-  ];
-  const onMenu = (id: string) => {
-    if (id === "font-decrease") changeFontSize(-1);
-    else if (id === "font-increase") changeFontSize(1);
-    else if (id === "clear") session.clear();
-    else if (id === "restart") session.restart();
-    else if (id === "attach") {
-      void KeyboardController.dismiss().catch(() => undefined);
-      captureSequence.current += 1;
-      setCaptureRequest(captureSequence.current);
-    }
-  };
-
-  const statusColor =
-    state.status === "running"
-      ? theme.success
-      : state.status === "error"
-        ? theme.danger
-        : theme.subtleText;
-
+  const failed = state.status === "error";
   return (
     <View
       testID="terminal-panel"
-      style={[styles.root, { backgroundColor: terminalTheme.background }]}
+      style={[styles.fill, { backgroundColor: terminalTheme.background }]}
     >
-      <View style={[styles.bar, { borderBottomColor: theme.border }]}>
-        <View style={[styles.dot, { backgroundColor: statusColor }]} />
-        <Text
-          style={[styles.status, { color: theme.mutedText }]}
-          numberOfLines={1}
-          testID="terminal-status"
-        >
-          {STATUS_LABELS[state.status]}
-        </Text>
-        {state.status === "starting" ? (
-          <ActivityIndicator size="small" color={theme.subtleText} />
-        ) : null}
-        <View style={styles.spacer} />
-        <NativeMenu
-          label="Terminal options"
-          actions={menuActions}
-          onSelect={onMenu}
-          style={styles.menu}
-          testID="terminal-menu"
-        >
-          <View style={styles.menuIcon}>
-            <Ellipsis size={20} color={theme.text} />
-          </View>
-        </NativeMenu>
-      </View>
-
-      {state.status === "error" || (state.status === "idle" && !active) ? (
-        <View style={styles.center}>
-          <Text style={[styles.title, { color: theme.text }]}>
-            {state.status === "error" ? "Terminal unavailable" : "No terminal"}
-          </Text>
-          {state.error ? (
-            <Text style={[styles.detail, { color: theme.mutedText }]}>
-              {state.error}
-            </Text>
-          ) : null}
-          <Button
-            title="Try again"
-            variant="secondary"
-            compact
-            onPress={() => {
-              session.start();
-            }}
-            style={{ alignSelf: "center" }}
-            testID="terminal-retry"
-          />
-        </View>
-      ) : (
-        <View
-          style={[
-            styles.fill,
-            {
-              paddingBottom:
-                surfaceBottom > 0
-                  ? surfaceBottom
-                  : Platform.OS === "android"
-                    ? 0
-                    : bottomInset,
-            },
-          ]}
-        >
-          <TerminalSurface
-            ref={surfaceRef}
-            session={session}
-            terminalKey={`${workspaceId}:${String(state.generation)}`}
-            fontSize={fontSize}
-            theme={terminalTheme}
-            scheme={theme.scheme}
-            isRunning={isRunning}
-            autoFocus={false}
-            keyboardFocusRequest={active ? keyboardFocusRequest : 0}
-            captureRequest={captureRequest}
-            onCapture={(text) => {
-              setCaptureRequest(0);
-              if (!text.trim()) {
-                Alert.alert(
-                  "No terminal output",
-                  "There is no visible output to add.",
-                );
-                return;
-              }
-              onInsertIntoChat?.(`\`\`\`text\n${text.trimEnd()}\n\`\`\`\n`);
-            }}
-            onInput={writeModified}
-            onResize={(grid) => {
-              session.resize(grid);
-            }}
-            style={styles.fill}
-          />
-        </View>
-      )}
-
-      {state.status === "ended" ? (
-        <View
-          style={[
-            styles.ended,
-            {
-              backgroundColor: theme.surfaceMuted,
-              borderColor: theme.border,
-              bottom: bottomInset + 16,
-            },
-          ]}
-        >
-          <Text style={[styles.status, { color: theme.text }]}>
-            Shell ended
-          </Text>
-          <Button
-            title="Start new shell"
-            variant="secondary"
-            compact
-            onPress={() => {
-              session.start();
-            }}
-            testID="terminal-start"
-          />
-        </View>
-      ) : null}
-
-      {accessoryVisible ? (
-        <KeyAccessoryBar
-          keys={TOOLBAR.map((action) => ({
-            id: action.key,
-            label: action.label,
-            selected:
-              action.kind === "modifier" && pendingModifier === action.modifier,
-            uppercase: action.kind === "modifier" || action.kind === "clear",
-          }))}
-          onPress={(id) => {
-            const action = TOOLBAR.find((item) => item.key === id);
-            if (action) onToolbarAction(action);
-          }}
-          onDismiss={dismissKeyboard}
-          background={terminalTheme.background}
-          foreground={terminalTheme.foreground}
-          testIDPrefix="terminal"
+      <TerminalStatusBar status={state.status} menu={menu} />
+      {failed || (state.status === "idle" && !active) ? (
+        <TerminalUnavailable
+          failed={failed}
+          error={state.error}
+          onRetry={start}
         />
-      ) : active && isRunning && !keyboard.isVisible ? (
-        <View
-          style={[styles.showKeyboard, { bottom: bottomInset + 16 }]}
-          pointerEvents="box-none"
-        >
-          <IconButton
-            label="Show keyboard"
-            symbol="keyboard"
-            icon={<Keyboard size={20} color={theme.text} />}
-            tone="floating"
-            size={52}
-            onPress={showKeyboard}
-            testID="terminal-show-keyboard"
-          />
-        </View>
+      ) : (
+        <ShellSurface
+          session={session}
+          generation={state.generation}
+          workspaceId={workspaceId}
+          isRunning={isRunning}
+          focusRequest={active ? keyboard.focusRequest : 0}
+          surfaceBottom={keyboard.surfaceBottom}
+          bottomInset={bottomInset}
+          keys={keys}
+          menu={menu}
+          terminalTheme={terminalTheme}
+          surfaceRef={surfaceRef}
+          onInsertIntoChat={onInsertIntoChat}
+        />
+      )}
+      {state.status === "ended" ? (
+        <ShellEnded bottomInset={bottomInset} onStart={start} />
       ) : null}
+      <TerminalKeyboardControls
+        keyboard={keyboard}
+        keys={keys}
+        showButton={active && isRunning}
+        bottomInset={bottomInset}
+        terminalTheme={terminalTheme}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
   fill: { flex: 1 },
-  bar: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingLeft: 16,
-    paddingRight: 6,
-    minHeight: 44,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  status: { fontSize: 13, fontWeight: "500" },
-  spacer: { flex: 1 },
-  menu: { width: 44, height: 44 },
-  menuIcon: {
-    width: 44,
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  center: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 10,
-    paddingHorizontal: 32,
-  },
-  title: { fontSize: 17, fontWeight: "600" },
-  detail: { fontSize: 14, textAlign: "center" },
-  ended: {
-    position: "absolute",
-    alignSelf: "center",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    paddingLeft: 16,
-    paddingRight: 6,
-    paddingVertical: 4,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  showKeyboard: { position: "absolute", right: 16 },
 });

@@ -14,10 +14,25 @@ export type ModifiedTerminalInput =
   | { readonly kind: "write"; readonly data: string }
   | { readonly kind: "paste" };
 
-const UNSAFE_PASTE_BYTES = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+/** C0 controls other than tab, LF and CR, and DEL: unsafe in a paste. */
+function isUnsafePasteCode(code: number): boolean {
+  if (code === 0x7f) return true;
+  return code <= 0x1f && code !== 0x09 && code !== 0x0a && code !== 0x0d;
+}
+
+/** Ctrl with a symbol key: the control character it types. */
+const CTRL_SYMBOLS = new Map([
+  ["@", "\u0000"],
+  ["[", "\u001b"],
+  ["\\", "\u001c"],
+  ["]", "\u001d"],
+  ["^", "\u001e"],
+  ["_", "\u001f"],
+  ["?", "\u007f"],
+]);
 
 function applyCtrlModifier(input: string): string {
-  const firstCharacter = input[0];
+  const firstCharacter = input.charAt(0);
   if (!firstCharacter) {
     return input;
   }
@@ -27,15 +42,7 @@ function applyCtrlModifier(input: string): string {
     return String.fromCharCode(lowerCharacter.charCodeAt(0) - 96);
   }
 
-  if (firstCharacter === "@") return "\u0000";
-  if (firstCharacter === "[") return "\u001b";
-  if (firstCharacter === "\\") return "\u001c";
-  if (firstCharacter === "]") return "\u001d";
-  if (firstCharacter === "^") return "\u001e";
-  if (firstCharacter === "_") return "\u001f";
-  if (firstCharacter === "?") return "\u007f";
-
-  return input;
+  return CTRL_SYMBOLS.get(firstCharacter) ?? input;
 }
 
 /** Use the device clipboard for host paste chords; forwarding Ctrl+V to PowerShell pastes the host clipboard. */
@@ -57,7 +64,7 @@ export function resolveModifiedTerminalInput(input: {
   ) {
     return {
       kind: "write",
-      data: `\u001b[1;${input.modifier === "ctrl" ? 5 : 3}${input.data[2]}`,
+      data: `\u001b[1;${input.modifier === "ctrl" ? "5" : "3"}${input.data.charAt(2)}`,
     };
   }
 
@@ -72,7 +79,10 @@ export function resolveModifiedTerminalInput(input: {
 
 /** No DECSET 2004 state, so omit bracket markers. Strip unsafe controls and use CR; raw-mode TUIs read LF as Ctrl+J. */
 export function encodeTerminalPaste(text: string): string {
-  return text.replace(UNSAFE_PASTE_BYTES, " ").replace(/\r\n|\n/g, "\r");
+  let safe = "";
+  for (const character of text)
+    safe += isUnsafePasteCode(character.charCodeAt(0)) ? " " : character;
+  return safe.replace(/\r\n|\n/g, "\r");
 }
 
 export function chunkTerminalWrite(data: string): readonly string[] {

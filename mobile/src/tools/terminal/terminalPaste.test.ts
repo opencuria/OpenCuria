@@ -23,9 +23,9 @@ describe("terminal paste session", () => {
 
     const paste = session.paste({
       readText: () => clipboardRead.promise,
-      write: async (data) => {
+      write: (data) => {
         writes.push(data);
-        return true;
+        return Promise.resolve(true);
       },
       onReadError: () => undefined,
     });
@@ -42,7 +42,7 @@ describe("terminal paste session", () => {
     session.reset(true);
 
     const firstWrite = deferred<boolean>();
-    const firstWriteStarted = deferred<void>();
+    const firstWriteStarted = deferred<undefined>();
     const writes: string[] = [];
     let activeWrites = 0;
     let maximumActiveWrites = 0;
@@ -51,7 +51,7 @@ describe("terminal paste session", () => {
       activeWrites += 1;
       maximumActiveWrites = Math.max(maximumActiveWrites, activeWrites);
       if (writes.length === 1) {
-        firstWriteStarted.resolve();
+        firstWriteStarted.resolve(undefined);
         await firstWrite.promise;
       }
       activeWrites -= 1;
@@ -59,14 +59,15 @@ describe("terminal paste session", () => {
     };
 
     const olderPaste = session.paste({
-      readText: async () => "a".repeat(TERMINAL_WRITE_MAX_LENGTH + 1),
+      readText: () =>
+        Promise.resolve("a".repeat(TERMINAL_WRITE_MAX_LENGTH + 1)),
       write,
       onReadError: () => undefined,
     });
     await firstWriteStarted.promise;
 
     const newerPaste = session.paste({
-      readText: async () => "newer",
+      readText: () => Promise.resolve("newer"),
       write,
       onReadError: () => undefined,
     });

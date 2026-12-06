@@ -3,14 +3,9 @@
 import type { ComponentType, Ref } from "react";
 import type { NativeSyntheticEvent, ViewProps } from "react-native";
 import { requireNativeView } from "expo";
+import { isRecord } from "@opencuria/chat-core/records";
 
 const NATIVE_TERMINAL_MODULE_NAME = "OpenCuriaTerminalSurface";
-
-interface ExpoGlobalWithViewConfig {
-  readonly expo?: {
-    getViewConfig?: (moduleName: string, viewName?: string) => unknown;
-  };
-}
 
 export interface NativeTerminalSurfaceProps extends ViewProps {
   readonly ref?: Ref<NativeTerminalSurfaceHandle>;
@@ -18,7 +13,7 @@ export interface NativeTerminalSurfaceProps extends ViewProps {
   readonly autoFocus?: boolean;
   readonly readOnly?: boolean;
   readonly focusRequest?: number;
-  readonly captureRequest?: number;
+  readonly captureRequest?: number | undefined;
   readonly onCapture?: (
     event: NativeSyntheticEvent<{ readonly text: string }>,
   ) => void;
@@ -49,14 +44,27 @@ export interface NativeTerminalSurfaceHandle {
 let cachedView: ComponentType<NativeTerminalSurfaceProps> | undefined;
 let resolutionFailed = false;
 
+/** Expo's config of the terminal view, or null where it has none. */
+function terminalViewConfig(): unknown {
+  const expo: unknown = Reflect.get(globalThis, "expo");
+  if (!isRecord(expo)) return null;
+  const getViewConfig = expo["getViewConfig"];
+  if (typeof getViewConfig !== "function") return null;
+  try {
+    const config: unknown = Reflect.apply(getViewConfig, expo, [
+      NATIVE_TERMINAL_MODULE_NAME,
+    ]);
+    return config;
+  } catch {
+    // Outside native builds Expo's polyfill throws "Method not implemented".
+    return null;
+  }
+}
+
 /** The libghostty view, or null where the native module is absent (web, tests). */
 export function resolveNativeTerminalSurfaceView(): ComponentType<NativeTerminalSurfaceProps> | null {
   if (cachedView) return cachedView;
-  if (resolutionFailed) return null;
-  const config = (
-    globalThis as typeof globalThis & ExpoGlobalWithViewConfig
-  ).expo?.getViewConfig?.(NATIVE_TERMINAL_MODULE_NAME);
-  if (config == null) return null;
+  if (resolutionFailed || terminalViewConfig() == null) return null;
   try {
     cachedView = requireNativeView<NativeTerminalSurfaceProps>(
       NATIVE_TERMINAL_MODULE_NAME,
@@ -65,7 +73,7 @@ export function resolveNativeTerminalSurfaceView(): ComponentType<NativeTerminal
     resolutionFailed = true;
     return null;
   }
-  return cachedView ?? null;
+  return cachedView;
 }
 
 export function hasNativeTerminalSurface(): boolean {
