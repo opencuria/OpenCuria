@@ -7,7 +7,6 @@ import {
 } from "@opencuria/client/types/voice.fixtures";
 import {
   useVoiceDictation,
-  type DictationClient,
   type VoiceDictation,
   type VoiceDictationOptions,
 } from "./useVoiceDictation";
@@ -101,6 +100,8 @@ jest.mock("./voiceConnectivity", () => ({
 
 const chatA: ChatInputScope = { workspaceId: "ws-1", sessionId: "a" };
 const chatB: ChatInputScope = { workspaceId: "ws-1", sessionId: "b" };
+
+type DictationClient = NonNullable<VoiceDictationOptions["client"]>;
 
 function client() {
   return {

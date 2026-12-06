@@ -37,7 +37,7 @@ import {
 type DraftUpdate = (current: string) => string;
 
 /** The client calls dictation makes. */
-export interface DictationClient extends VoiceQueueClient {
+interface DictationClient extends VoiceQueueClient {
   voice: Pick<
     OpenCuriaClient["voice"],
     "config" | "transcribe" | "saveRecording"
