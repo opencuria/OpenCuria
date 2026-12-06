@@ -41,6 +41,7 @@ from apps.runners.services.composition import get_runner_service
 from apps.runners.services.domains.workspace_lifecycle import WorkspaceEdit
 
 from .plugin_payloads import plugin_components, plugin_details, plugin_summary
+from .workspace_views import workspace_plugin_state
 
 TOOLS: list[ToolSpec] = []
 tool = registrar(TOOLS)
@@ -321,12 +322,7 @@ async def plugin_list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
                         "slug": plugin["slug"],
                         "description": preview(plugin["description"], 200),
                         "scope": plugin["scope"],
-                        "enabled": plugin["workspace_enabled"],
-                        "ready": plugin["ready"],
-                        "missing_credentials": [
-                            gap.get("service_name") or gap.get("key")
-                            for gap in plugin["missing_required_credentials"]
-                        ],
+                        **workspace_plugin_state(plugin),
                     }
                 )
                 for plugin in WorkspacePluginService().list_workspace_plugins(
@@ -419,6 +415,25 @@ def _activation_approval(_ctx: ToolContext, args: dict[str, Any]) -> str | None:
     return f"{verb} plugin '{args['plugin']}' for the whole organization"
 
 
+#: What plugin_create does, for admins and members alike.
+_CREATE_DETAILS = (
+    "from skills and MCP servers and, by default, enable it in the current "
+    "workspace so you can use and test it right away (its tools arrive with your "
+    "next step). Check plugin_list first and change an existing plugin with "
+    "plugin_update instead of duplicating it. Store API keys the user gave you as "
+    "secrets, never in env or headers."
+)
+
+#: How plugin_update changes a plugin, for admins and members alike.
+_UPDATE_DETAILS = (
+    "Only the fields you pass change; skills, mcp_servers and "
+    "credential_requirements each replace the whole list (entries keep their "
+    "identity and saved secrets by name), so read the plugin with plugin_get "
+    "first and send the edited list. Agents using the plugin pick up the change "
+    "with their next step."
+)
+
+
 def _create_schema(*, admin: bool) -> JsonSchema:
     fields: dict[str, JsonSchema] = {
         "name": string("Plugin name, e.g. 'GitHub tools'.", minLength=1),
@@ -440,22 +455,9 @@ def _create_schema(*, admin: bool) -> JsonSchema:
         "plugin_create",
         title="Create plugin",
         input_schema=_create_schema(admin=True),
-        description="""
-            Create a plugin from skills and MCP servers and, by default, enable it
-            in the current workspace so you can use and test it right away (its
-            tools arrive with your next step). Check plugin_list first and change
-            an existing plugin with plugin_update instead of duplicating it.
-            Store API keys the user gave you as secrets, never in env or headers.
-        """,
+        description=f"Create a plugin {_CREATE_DETAILS}",
         member_schema=_create_schema(admin=False),
-        member_description="""
-            Create a personal plugin from skills and MCP servers and, by default,
-            enable it in the current workspace so you can use and test it right
-            away (its tools arrive with your next step). Check plugin_list first
-            and change an existing plugin with plugin_update instead of
-            duplicating it. Store API keys the user gave you as secrets, never in
-            env or headers.
-        """,
+        member_description=f"Create a personal plugin {_CREATE_DETAILS}",
         approval=_create_approval,
     )
 )
@@ -509,21 +511,13 @@ UPDATE_SCHEMA = obj(
         title="Update plugin",
         idempotent=True,
         input_schema=UPDATE_SCHEMA,
-        description="""
-            Change one of the user's personal plugins or (admins) an organization
-            plugin; built-in plugins are read-only. Only the fields you pass
-            change; skills, mcp_servers and credential_requirements each replace
-            the whole list (entries keep their identity and saved secrets by
-            name), so read the plugin with plugin_get first and send the edited
-            list. Agents using the plugin pick up the change with their next step.
-        """,
-        member_description="""
-            Change one of the user's personal plugins. Only the fields you pass
-            change; skills, mcp_servers and credential_requirements each replace
-            the whole list (entries keep their identity and saved secrets by
-            name), so read the plugin with plugin_get first and send the edited
-            list. Agents using the plugin pick up the change with their next step.
-        """,
+        description=(
+            "Change one of the user's personal plugins or (admins) an organization "
+            f"plugin; built-in plugins are read-only. {_UPDATE_DETAILS}"
+        ),
+        member_description=(
+            f"Change one of the user's personal plugins. {_UPDATE_DETAILS}"
+        ),
         approval=_update_approval,
     )
 )

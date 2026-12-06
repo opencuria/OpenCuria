@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from typing import Any
 
 from apps.credentials.services.credentials import CredentialSvc
@@ -79,6 +80,18 @@ def _record_details(ctx: ToolContext, workspace_id: uuid.UUID) -> dict[str, Any]
     }
 
 
+def workspace_plugin_state(plugin: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a plugin's state in a workspace: enabled, ready, missing credentials."""
+    return {
+        "enabled": plugin["workspace_enabled"],
+        "ready": plugin["ready"],
+        "missing_credentials": [
+            gap.get("service_name") or gap.get("key")
+            for gap in plugin["missing_required_credentials"]
+        ],
+    }
+
+
 def workspace_details(
     ctx: ToolContext, workspace: resolve.OwnedWorkspace
 ) -> dict[str, Any]:
@@ -107,12 +120,7 @@ def workspace_details(
             {
                 "plugin_id": plugin["id"],
                 "name": plugin["name"],
-                "enabled": plugin["workspace_enabled"],
-                "ready": plugin["ready"],
-                "missing_credentials": [
-                    gap.get("service_name") or gap.get("key")
-                    for gap in plugin["missing_required_credentials"]
-                ],
+                **workspace_plugin_state(plugin),
             }
         )
         for plugin in WorkspacePluginService().list_workspace_plugins(
