@@ -18,6 +18,7 @@ from typing_extensions import override
 
 from apps.harness.access.base import WorkspaceByteStream
 from apps.harness.mcp_client.workspace_http import (
+    WorkspaceNetworkBackend,
     WorkspaceNetworkStream,
     build_workspace_http_client,
 )
@@ -271,3 +272,10 @@ async def test_workspace_network_stream_start_tls_contract():
     assert stream.get_extra_info("ssl_object") is None
     await stream.aclose()
     assert await stream.read(10) == b""
+
+
+async def test_workspace_backend_refuses_unix_sockets():
+    """MCP HTTP only reaches workspace TCP; unix sockets are refused."""
+    backend = WorkspaceNetworkBackend(HttpAccessor(lambda host, port, tls: []))
+    with pytest.raises(RuntimeError, match="unix sockets are not supported"):
+        await backend.connect_unix_socket("/run/mcp.sock")

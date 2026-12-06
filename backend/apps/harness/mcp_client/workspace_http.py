@@ -250,7 +250,7 @@ class WorkspaceNetworkBackend(httpcore.AsyncNetworkBackend):
         path: str,
         timeout: float | None = None,
         socket_options: Iterable[SOCKET_OPTION] | None = None,
-    ) -> WorkspaceNetworkStream:  # pragma: no cover -- never used
+    ) -> WorkspaceNetworkStream:
         """Refuse unix sockets: MCP HTTP only reaches workspace TCP."""
         raise RuntimeError("unix sockets are not supported for MCP HTTP")
 
