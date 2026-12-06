@@ -42,7 +42,7 @@ import {
 const VISIBLE_RUNS = 5;
 
 /** Run history of a saved task. */
-export interface TaskRuns {
+interface TaskRuns {
   runs: ScheduledTaskRun[];
   loading: boolean;
   error: string | null;
