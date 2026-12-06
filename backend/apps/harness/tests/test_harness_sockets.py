@@ -25,7 +25,7 @@ from apps.harness.services import HarnessService
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.events import FRONTEND_EVENT_CONVERSATIONS_CHANGED
 from apps.harness.tests.fakes import FakeProvider, text_step
-from apps.harness.tests.helpers import finish_run, parts_for_session
+from apps.harness.tests.helpers import finish_run, parts_for_session, stored_session
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -136,7 +136,7 @@ async def test_mode_change_invalidates_only_root_conversations(
     emitted: list[dict[str, Any]] = []
 
     async def _emit(event: str, data: dict[str, Any]) -> None:
-        stored = await sync_to_async(HarnessSessionRepository.get_by_id)(session.id)
+        stored = await sync_to_async(stored_session)(session.id)
         assert stored.mode == mode
         assert stored.agent_name == mode
         emitted.append({"event": event, **data})
@@ -159,7 +159,7 @@ async def test_mode_change_invalidates_only_root_conversations(
     updated = await sync_to_async(service.session_settings.set_mode)(
         session.id, f" {mode.upper()} "
     )
-    stored = await sync_to_async(HarnessSessionRepository.get_by_id)(session.id)
+    stored = await sync_to_async(stored_session)(session.id)
     assert updated.mode == stored.mode == mode
     assert updated.agent_name == stored.agent_name == mode
     assert emitted == (

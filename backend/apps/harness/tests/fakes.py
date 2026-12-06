@@ -46,6 +46,12 @@ def make_image(size: tuple[int, int] = (1, 1), *, image_format: str = "PNG") -> 
 TINY_PNG = make_image()
 
 
+def message_text(message: LLMMessage) -> str:
+    """Return the plain-text content of a provider message the test expects."""
+    assert isinstance(message.content, str)
+    return message.content
+
+
 def text_step(text: str, usage: Usage | None = None) -> list[Delta]:
     """One provider step that answers with ``text``."""
     return [Delta(text=text, usage=usage or Usage(1, 1, 2))]

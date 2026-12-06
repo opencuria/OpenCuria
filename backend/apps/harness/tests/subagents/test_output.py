@@ -11,7 +11,7 @@ from apps.harness.access.file_types import FileContent
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.providers.base import ChatOptions, Delta, LLMMessage, ToolSchema
-from apps.harness.tests.fakes import FakeAccessor, FakeProvider, tool_step
+from apps.harness.tests.fakes import FakeAccessor, FakeProvider, message_text, tool_step
 from apps.harness.tests.helpers import acreate_session, make_service
 from apps.harness.tests.subagents.support import (
     assistant_for,
@@ -24,8 +24,9 @@ from apps.harness.tools.spill import SPILL_DIR
 
 pytestmark = pytest.mark.django_db(transaction=True)
 CONCLUSION = "The conclusion beyond the preview is now available."
-CHILD_OUTPUT = "\n".join(f"Finding {i}: supporting evidence." for i in range(400))
-CHILD_OUTPUT += f"\n{CONCLUSION}"
+CHILD_OUTPUT = "\n".join(
+    [*(f"Finding {i}: supporting evidence." for i in range(400)), CONCLUSION]
+)
 
 
 class SpillReadingProvider(FakeProvider):
@@ -43,7 +44,7 @@ class SpillReadingProvider(FakeProvider):
         opts: ChatOptions | None = None,
     ) -> AsyncIterator[Delta]:
         """Use the spill path exactly as a parent model would."""
-        prompt = next(m.content for m in reversed(messages) if m.role == "user")
+        prompt = next(message_text(m) for m in reversed(messages) if m.role == "user")
         if prompt == "child":
             yield Delta(text=CHILD_OUTPUT)
             return
@@ -58,7 +59,7 @@ class SpillReadingProvider(FakeProvider):
                 call_id="delegate",
             )
         elif len(outputs) == 1:
-            match = re.search(r"Full output: (\S+\.log)\.", outputs[0].content)
+            match = re.search(r"Full output: (\S+\.log)\.", message_text(outputs[0]))
             if match is None:
                 yield Delta(text="Missing full output path")
                 return
@@ -69,7 +70,7 @@ class SpillReadingProvider(FakeProvider):
                 call_id="recover",
             )
         else:
-            yield Delta(text=outputs[-1].content)
+            yield Delta(text=message_text(outputs[-1]))
             return
         for delta in step:
             yield delta
@@ -142,6 +143,6 @@ async def test_persistent_parent_can_recover_output_subject_to_read_permissions(
 
     history = await service.history.build(parent)
     assert any(
-        m.role == "tool" and f"Full output: {provider.path}." in m.content
+        m.role == "tool" and f"Full output: {provider.path}." in message_text(m)
         for m in history
     )

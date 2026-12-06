@@ -15,8 +15,8 @@ from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import Delta, ProviderError
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
-from apps.harness.services import HarnessService
-from apps.harness.tests.fakes import FakeAccessor, FakeProvider, tool_step
+from apps.harness.services import EmitFn, HarnessService
+from apps.harness.tests.fakes import FakeAccessor, FakeProvider, message_text, tool_step
 from apps.harness.tests.helpers import parts_for_session
 
 
@@ -31,6 +31,7 @@ def recording_service(provider: FakeProvider):
             await super()._send(event)
 
         async def run(self, prompt, agent_name, model, mode="build", opts=None):
+            assert opts is not None
             runs.append(opts)
             return await super().run(prompt, agent_name, model, mode, opts)
 
@@ -80,7 +81,20 @@ async def start(service, session):
         organization_id=session.organization_id,
         workspace_id=str(session.workspace_id),
     )
-    return assistant, service.run_registry.get_task(str(session.id))
+    return assistant, run_task(service, session)
+
+
+def run_task(service: HarnessService, session: HarnessSession) -> asyncio.Task[object]:
+    """Return the registered run task of *session*, which the test expects."""
+    task = service.run_registry.get_task(str(session.id))
+    assert task is not None
+    return task
+
+
+def frontend_emitter(service: HarnessService) -> EmitFn:
+    """Return the service's frontend emitter, which tests wrap to observe events."""
+    assert service._emit is not None
+    return service._emit
 
 
 async def checkpoint(event: asyncio.Event) -> None:
@@ -126,7 +140,7 @@ class NestedProvider(FakeProvider):
         self.histories: dict[str, list[list[Any]]] = {}
 
     async def chat_stream(self, model, messages, tools, opts=None):
-        prompt = next(m.content for m in reversed(messages) if m.role == "user")
+        prompt = next(message_text(m) for m in reversed(messages) if m.role == "user")
         self.histories.setdefault(prompt, []).append(list(messages))
         if prompt == "grandchild":
             self.grandchild_entered.set()

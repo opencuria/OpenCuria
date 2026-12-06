@@ -20,7 +20,9 @@ from apps.harness.tests.subagents.support import (
     checkpoint,
     children,
     finish,
+    frontend_emitter,
     recording_service,
+    run_task,
     start,
     subagent_session,
     task_parts,
@@ -86,7 +88,7 @@ async def test_independent_grandchild_failure_keeps_both_ancestors_running(
     await checkpoint(provider.grandchild_entered)
     sessions = tree(root)
     grandchild = sessions[-1]
-    leaf_task = service.run_registry.get_task(str(grandchild.id))
+    leaf_task = run_task(service, grandchild)
     if failure == "cancel":
         leaf_task.cancel()
     else:
@@ -184,7 +186,7 @@ async def test_root_stop_ends_parallel_children_and_grandchild(
     provider = ParallelTreeProvider()
     service, _, _ = recording_service(provider)
     events: list[dict[str, Any]] = []
-    original_emit = service._emit
+    original_emit = frontend_emitter(service)
 
     async def emit(event: ServerEvent[Any], data: dict[str, Any]) -> None:
         events.append({"event": event, **data})

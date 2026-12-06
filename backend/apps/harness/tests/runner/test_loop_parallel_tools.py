@@ -163,6 +163,7 @@ async def test_parallel_tool_failure_does_not_cancel_sibling(cancelled: bool) ->
     outputs = [message for message in provider.messages[-1] if message.role == "tool"]
     assert [message.tool_call_id for message in outputs] == ["c1", "c2"]
     if cancelled:
+        assert isinstance(outputs[0].content, str)
         assert "interrupted unexpectedly" in outputs[0].content
     assert any(
         event["type"] == "tool_error" and event.get("call_id") == "c1"

@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from apps.harness.contracts.engine import RunOptions
+from apps.harness.contracts.engine import EmitCallback, RunOptions
 from apps.harness.native.runner import (
     CONTENT_FILTER_NOTICE,
     LENGTH_TRUNCATION_NOTICE,
@@ -54,6 +54,15 @@ class _FlakyTimeoutProvider(FakeProvider):
             raise ProviderTimeoutError("SSE read timed out", provider="fake")
         async for delta in super().chat_stream(model, messages, tools, opts):
             yield delta
+
+
+def _appender(events: list[dict[str, Any]]) -> EmitCallback:
+    """An async runner emitter that records every event."""
+
+    async def emit(event: dict[str, Any]) -> None:
+        events.append(event)
+
+    return emit
 
 
 async def test_transient_timeout_retries_then_succeeds(monkeypatch) -> None:
@@ -137,7 +146,7 @@ async def test_retry_events_emitted_with_attempt_and_delay(monkeypatch) -> None:
         model_resolver=StaticModelResolver(provider).resolve,
         tools=default_tool_registry(),
         accessor=FakeAccessor(files={}),
-        emit=events.append,
+        emit=_appender(events),
     )
     result = await runner.run("go", "build", "m", "build")
     assert result.output == "recovered"
@@ -166,7 +175,7 @@ async def test_retry_events_rejected_without_permission_gate() -> None:
     runner = HarnessRunner(
         model_resolver=StaticModelResolver(AuthFail()).resolve,
         tools=default_tool_registry(),
-        emit=events.append,
+        emit=_appender(events),
     )
     with pytest.raises(ProviderAuthError):
         await runner.run("go", "build", "m", "build")
@@ -199,7 +208,7 @@ async def test_content_filter_skips_tools_with_notice() -> None:
         model_resolver=StaticModelResolver(provider).resolve,
         tools=default_tool_registry(),
         accessor=FakeAccessor(files={"/workspace/a.txt": b"secret"}),
-        emit=events.append,
+        emit=_appender(events),
     )
     result = await runner.run("go", "build", "m", "build")
     assert result.finish_reason == "content_filter"
@@ -233,7 +242,7 @@ async def test_length_stop_retries_exactly_once(monkeypatch) -> None:
         model_resolver=StaticModelResolver(provider).resolve,
         tools=default_tool_registry(),
         accessor=FakeAccessor(files={}),
-        emit=events.append,
+        emit=_appender(events),
     )
     result = await runner.run(
         "go", "build", "m", "build", RunOptions(auto_compact=False)

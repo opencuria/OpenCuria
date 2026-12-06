@@ -9,9 +9,11 @@ from typing import Any
 
 import pytest
 
-from apps.harness.providers.base import Delta, ProviderError
+from apps.harness.models.sessions import HarnessSession
+from apps.harness.providers.base import Delta, LLMMessage, ProviderError
 from apps.harness.runs.events import FRONTEND_EVENT_STATUS
-from apps.harness.tests.fakes import FakeAccessor, FakeProvider
+from apps.harness.services import HarnessService
+from apps.harness.tests.fakes import FakeAccessor, FakeProvider, message_text
 from apps.harness.tests.helpers import acreate_session, make_service
 from apps.harness.tests.mcp_client.support import ScriptedAccessor, prepared_servers
 from apps.harness.tests.subagents.support import (
@@ -21,6 +23,8 @@ from apps.harness.tests.subagents.support import (
     checkpoint,
     children,
     finish,
+    frontend_emitter,
+    run_task,
     start,
     task_parts,
 )
@@ -84,6 +88,45 @@ class RoutingProvider(FakeProvider):
         yield Delta(text="title")
 
 
+def _part_errored(service: HarnessService, call_id: str) -> asyncio.Event:
+    """Set once the service publishes the tool part of *call_id* as failed."""
+    errored = asyncio.Event()
+    original_emit = frontend_emitter(service)
+
+    async def emit(event, data):
+        await original_emit(event, data)
+        delta = data.get("delta", {})
+        if (
+            event == "harness.part_updated"
+            and delta.get("call_id") == call_id
+            and delta.get("state") == "error"
+        ):
+            errored.set()
+
+    service._emit = emit
+    return errored
+
+
+def _assert_tool_outputs(
+    history: list[LLMMessage],
+    child: HarnessSession,
+    sibling: HarnessSession,
+    error: str,
+) -> None:
+    """The parent saw the failed child and the completed sibling, in call order."""
+    outputs = [message_text(m) for m in history if m.role == "tool"]
+    assert [m.tool_call_id for m in history if m.role == "tool"] == [
+        "call-child",
+        "call-sibling",
+    ]
+    assert str(child.id) in outputs[0]
+    assert error in outputs[0]
+    assert 'state="completed"' not in outputs[0]
+    assert str(sibling.id) in outputs[1]
+    calls = next(m.tool_calls for m in history if m.tool_calls)
+    assert [call["id"] for call in calls] == ["call-child", "call-sibling"]
+
+
 @pytest.mark.parametrize("agent", ["general", "explore"])
 async def test_independent_child_cancel_preserves_parent_and_sibling(
     harness_workspace,
@@ -98,23 +141,11 @@ async def test_independent_child_cancel_preserves_parent_and_sibling(
     rows = children(parent)
     child = next(row for row in rows if row.title == "child")
     sibling = next(row for row in rows if row.title == "sibling")
-    child_task = service.run_registry.get_task(str(child.id))
-    sibling_task = service.run_registry.get_task(str(sibling.id))
+    child_task = run_task(service, child)
+    sibling_task = run_task(service, sibling)
     # Keep terminal SQLite writes deterministic while both child tasks run.
     # The cancellation boundary must settle before releasing the sibling.
-    child_finished = asyncio.Event()
-    original_emit = service._emit
-
-    async def emit(event, data):
-        await original_emit(event, data)
-        if (
-            event == "harness.part_updated"
-            and data.get("delta", {}).get("call_id") == "call-child"
-            and data.get("delta", {}).get("state") == "error"
-        ):
-            child_finished.set()
-
-    service._emit = emit
+    child_finished = _part_errored(service, "call-child")
     child_task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await finish(child_task)
@@ -128,15 +159,7 @@ async def test_independent_child_cancel_preserves_parent_and_sibling(
     assert failed.finish == "error"
     assert failed.error == "Run interrupted unexpectedly"
     assert assistant_for(sibling).finish == "stop"
-    history = provider.histories[-1]
-    outputs = [m for m in history if m.role == "tool"]
-    assert [m.tool_call_id for m in outputs] == ["call-child", "call-sibling"]
-    assert str(child.id) in outputs[0].content
-    assert failed.error in outputs[0].content
-    assert 'state="completed"' not in outputs[0].content
-    assert str(sibling.id) in outputs[1].content
-    calls = next(m.tool_calls for m in history if m.tool_calls)
-    assert [call["id"] for call in calls] == ["call-child", "call-sibling"]
+    _assert_tool_outputs(provider.histories[-1], child, sibling, failed.error)
     assert sorted(p.state for p in task_parts(parent)) == ["completed", "error"]
     assert sorted(p.state for p in task_parts(parent, "subtask")) == [
         "completed",
@@ -307,7 +330,7 @@ async def test_child_mcp_startup_deadline_does_not_cancel_healthy_parent(
     def snapshot(workspace_id, organization_id):
         return prepared.pop(0)
 
-    service.accessor_factory = accessor_factory
+    monkeypatch.setattr(service, "accessor_factory", accessor_factory)
     monkeypatch.setattr(service.plugin_runtime, "prepare", snapshot)
     assistant, task = await start(service, parent)
     await checkpoint(child_accessor.processes["bad"].reached)
@@ -364,8 +387,8 @@ async def test_cancellation_after_admission_preserves_or_cancels_child_by_owner(
     await checkpoint(emission_entered)
     await checkpoint(provider.entered["child"])
     child = children(parent)[0]
-    child_task = service.run_registry.get_task(str(child.id))
-    parent_task = service.run_registry.get_task(str(parent.id))
+    child_task = run_task(service, child)
+    parent_task = run_task(service, parent)
     if child_boundary:
         await finish(caller)
         await asyncio.wait_for(service.abort_run(parent.id), TIMEOUT)
@@ -413,7 +436,7 @@ async def test_user_stop_in_child_spawn_window_cancels_the_run(
     await checkpoint(window)
     await checkpoint(provider.entered["child"])
     child = children(parent)[0]
-    child_task = service.run_registry.get_task(str(child.id))
+    child_task = run_task(service, child)
     assert not child_task.done()
     await asyncio.wait_for(service.abort_run(parent.id), TIMEOUT)
     assert child_task.done()
@@ -488,7 +511,7 @@ async def test_cancelled_background_before_execution_entry_is_finalized(
     session = await acreate_session(harness_workspace)
     key = str(session.id)
     idle = asyncio.Event()
-    original_emit = service._emit
+    original_emit = frontend_emitter(service)
     original_spawn = service.spawn_background
     executions = []
     cancelled_coroutines = []
@@ -652,7 +675,7 @@ async def test_real_client_session_scope_cancel_persists_before_async_teardown(
         "prepare",
         lambda *args: prepared_servers("first"),
     )
-    service.accessor_factory = accessor_factory
+    monkeypatch.setattr(service, "accessor_factory", accessor_factory)
     service.process_cleanup = clean
     assistant, task = await start(service, session)
     await checkpoint(provider_entered)
@@ -716,19 +739,15 @@ async def test_repeated_abort_during_cleanup_joins_without_cancelling_owner(
         return original_shield(owner)
 
     monkeypatch.setattr(asyncio, "shield", shield)
-    second_abort = asyncio.create_task(service.abort_run(session.id))
-    third_abort = asyncio.create_task(service.abort_run(session.id))
+    repeated = [asyncio.create_task(service.abort_run(session.id)) for _ in range(2)]
     await asyncio.wait_for(joined.get(), TIMEOUT)
     await asyncio.wait_for(joined.get(), TIMEOUT)
-    assert not second_abort.done()
-    assert not third_abort.done()
+    assert not any(abort.done() for abort in repeated)
     assert task.cancelling() == cancelling_before
     assert not cleanup_tasks[0].done()
     assert cleanup_tasks[0].cancelling() == 0
     release.set()
-    await asyncio.wait_for(
-        asyncio.gather(first_abort, second_abort, third_abort), TIMEOUT
-    )
+    await asyncio.wait_for(asyncio.gather(first_abort, *repeated), TIMEOUT)
     assert task.done()
     assert cleanup_tasks[0].done()
     assert not cleanup_tasks[0].cancelled()
