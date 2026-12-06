@@ -13,6 +13,7 @@
     "app.config.ts",
     "eslint.config.ts",
     "vitest.config.ts",
-    "src/platform/test-vite.config.ts"
+    "src/platform/test-vite.config.ts",
+    "../knip.ts"
   ]
 }

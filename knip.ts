@@ -1,0 +1,113 @@
+import { readFileSync } from "node:fs";
+import type { KnipConfig } from "knip";
+
+/** Escapes a package name for a regular expression. */
+function literal(name: string): string {
+  return name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * The native packages the app runtime offers to apps published by agents:
+ * `backend/apps/mobile_apps/runtime.json`, which
+ * `mobile/scripts/sync-app-runtime.mjs` writes from mobile's dependencies.
+ * Their JavaScript comes with each app bundle, so no OpenCuria module has to
+ * import them. One pattern, so the list cannot go stale; packages that
+ * OpenCuria imports itself match it without effect.
+ */
+function appRuntimePackages(): RegExp {
+  const runtime: unknown = JSON.parse(
+    readFileSync(
+      new URL("backend/apps/mobile_apps/runtime.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  if (
+    typeof runtime !== "object" ||
+    runtime === null ||
+    !("packages" in runtime) ||
+    typeof runtime.packages !== "object" ||
+    runtime.packages === null
+  ) {
+    throw new Error(
+      "runtime.json has no packages; run node mobile/scripts/sync-app-runtime.mjs",
+    );
+  }
+  const names = Object.keys(runtime.packages).map(literal);
+  return new RegExp(`^(?:${names.join("|")})$`);
+}
+
+const config: KnipConfig = {
+  treatConfigHintsAsErrors: true,
+  treatTagHintsAsErrors: true,
+  ignore: ["**/generated/**"],
+  workspaces: {
+    ".": {
+      includeEntryExports: true,
+      entry: ["eslint.shared.ts"],
+      project: ["*.{ts,mjs,cjs}"],
+    },
+    webapp: {
+      includeEntryExports: true,
+      project: [
+        "src/**/*.{ts,vue,css}!",
+        "!src/**/*.fixtures.ts!",
+        "test/**/*.ts",
+        "build/**/*.ts",
+        "*.ts",
+      ],
+    },
+    mobile: {
+      entry: [
+        "src/**/*.android.{ts,tsx}!",
+        "metro.config.cjs",
+        "scripts/*.mjs",
+        "test/native-ui/*.cjs",
+      ],
+      project: [
+        "app/**/*.tsx!",
+        "src/**/*.{ts,tsx}!",
+        "!src/platform/test-mocks/**!",
+        "!src/**/*.fixtures.ts!",
+        "!src/platform/test-vite.config.ts!",
+        "!src/settings/testUtils.tsx!",
+        "*.{ts,cjs}",
+        "plugins/**/*.{js,ts}",
+        "scripts/**/*.mjs",
+        "test/**/*.cjs",
+      ],
+      metro: false,
+      ignoreDependencies: [appRuntimePackages()],
+    },
+    "packages/chat-core": {
+      includeEntryExports: true,
+      project: [
+        "src/**/*.ts!",
+        "!src/**/*.fixtures.ts!",
+        "test/**/*.ts",
+        "*.ts",
+      ],
+    },
+    "packages/client": {
+      includeEntryExports: true,
+      project: [
+        "src/**/*.ts!",
+        "!src/**/*.fixtures.ts!",
+        "test/**/*.ts",
+        "*.ts",
+      ],
+    },
+    "packages/computer-use": {
+      includeEntryExports: true,
+      entry: [
+        "src/server.ts!",
+        "src/worker.ts!",
+        "build.mjs",
+        "test/*.test.mjs",
+      ],
+      project: ["src/**/*.ts!", "test/**/*.mjs", "*.{ts,mjs}"],
+      ignoreBinaries: ["gdbus"],
+    },
+  },
+};
+
+export default config;

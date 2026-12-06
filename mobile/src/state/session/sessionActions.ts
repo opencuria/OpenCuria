@@ -38,7 +38,7 @@ function loginFailure(cause: unknown, serverUrl: string): string {
  * sign in, retry, sign out and switch to or create an organization. One
  * instance serves the provider's whole life.
  */
-export class SessionActions {
+class SessionActions {
   private probe: Promise<void> | null = null;
 
   constructor(private readonly parts: SessionActionParts) {}

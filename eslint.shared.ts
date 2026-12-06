@@ -23,7 +23,7 @@ const JS_FILES = ["**/*.{js,mjs,cjs}"];
 
 /**
  * Modules generated from `contracts/` (their drift checks regenerate them):
- * the one glob formatters and linters skip. `.prettierignore` and `knip.json`
+ * the one glob formatters and linters skip. `.prettierignore` and `knip.ts`
  * list the same pattern.
  */
 const GENERATED_FILES = "**/generated/**";
