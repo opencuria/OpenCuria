@@ -14,6 +14,7 @@ from apps.accounts.models import APIKeyPermission
 from apps.harness.models.scheduled_messages import HarnessScheduledMessage
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.scheduled_messages.service import (
+    ScheduledDraft,
     ScheduledMessageService,
     scheduled_message_payload,
 )
@@ -97,9 +98,7 @@ async def schedule_harness_message(
     def create(
         service: ScheduledMessageService, session: HarnessSession
     ) -> HarnessScheduledMessage:
-        return service.create(
-            session,
-            user_id=authenticated_user(request).id,
+        draft = ScheduledDraft(
             prompt=payload.prompt,
             send_at=payload.send_at,
             mode=payload.mode,
@@ -107,6 +106,7 @@ async def schedule_harness_message(
             reasoning_effort=payload.reasoning_effort,
             skill_ids=payload.skill_ids,
         )
+        return service.create(session, draft, user_id=authenticated_user(request).id)
 
     try:
         return Status(201, await _change(request, session_id, create))

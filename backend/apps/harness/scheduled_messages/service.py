@@ -12,13 +12,15 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, NoReturn, Protocol
+from typing import Any, NoReturn, Protocol, Unpack
 
 import structlog
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
+from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.contracts.steering import MAX_STEER_CHARS, NO_ACTIVE_RUN_CODE
 from apps.harness.models.scheduled_messages import HarnessScheduledMessage
 from apps.harness.models.sessions import HarnessSession
@@ -53,13 +55,54 @@ EmitFn = Callable[
 class HarnessDelivery(Protocol):
     """The harness operations a delivery needs (local or remote facade)."""
 
-    def is_running(self, session_id: uuid.UUID) -> bool: ...
+    def is_running(self, session_id: uuid.UUID) -> bool:
+        """Return whether *session_id* has a running turn."""
+        ...
 
     async def steer_run(
-        self, session: Any, prompt: str, *, user_id: int | None = None
-    ) -> Any: ...
+        self, session: HarnessSession, prompt: str, *, user_id: int | None = None
+    ) -> object:
+        """Queue *prompt* into the running turn."""
+        ...
 
-    async def start_run(self, session: Any, prompt: str, **kwargs: Any) -> Any: ...
+    async def start_run(
+        self,
+        session: HarnessSession,
+        prompt: str,
+        **options: Unpack[StartRunOptions],
+    ) -> object:
+        """Start a turn with *prompt*."""
+        ...
+
+
+class RunSettings(Protocol):
+    """Run options a delivery applies like a regular follow-up does."""
+
+    def set_mode(self, session_id: uuid.UUID, mode: str) -> HarnessSession:
+        """Persist the session's mode."""
+        ...
+
+    def set_model(self, session_id: uuid.UUID, model: str) -> HarnessSession:
+        """Persist the session's model."""
+        ...
+
+    def set_reasoning_effort(
+        self, session_id: uuid.UUID, reasoning_effort: str
+    ) -> HarnessSession:
+        """Persist the session's reasoning effort."""
+        ...
+
+
+@dataclass(frozen=True)
+class ScheduledDraft:
+    """A message to schedule and the run options it is sent with."""
+
+    prompt: str
+    send_at: datetime
+    mode: str = ""
+    model: str = ""
+    reasoning_effort: str = ""
+    skill_ids: list[str] | None = None
 
 
 def scheduled_message_payload(
@@ -81,7 +124,7 @@ def scheduled_message_payload(
     }
 
 
-def _consume_outcome(task: asyncio.Future) -> None:
+def _consume_outcome(task: asyncio.Future[None]) -> None:
     """Mark a detached delivery's failure as observed (it is already recorded)."""
     if not task.cancelled():
         task.exception()
@@ -109,7 +152,7 @@ class ScheduledMessageService:
         *,
         repository: type[ScheduledMessageRepository] | None = None,
         conversations: ConversationService | None = None,
-        session_settings: SessionSettingsService | None = None,
+        session_settings: RunSettings | None = None,
         emit: EmitFn | None = None,
     ) -> None:
         self.repository = repository or ScheduledMessageRepository
@@ -133,17 +176,12 @@ class ScheduledMessageService:
     def create(
         self,
         session: HarnessSession,
+        draft: ScheduledDraft,
         *,
         user_id: int,
-        prompt: str,
-        send_at: datetime,
-        mode: str = "",
-        model: str = "",
-        reasoning_effort: str = "",
-        skill_ids: list[str] | None = None,
         now: datetime | None = None,
     ) -> HarnessScheduledMessage:
-        """Schedule *prompt* for *session*.
+        """Schedule the *draft* message for *session*.
 
         Raises:
             ValueError: Invalid text, time, mode or skills, or a subagent chat.
@@ -151,16 +189,16 @@ class ScheduledMessageService:
             ConflictError: ``scheduled_messages_full`` at the per-chat limit.
         """
         self._require_promptable(session, user_id)
-        text = (prompt or "").strip()
+        text = (draft.prompt or "").strip()
         if not text:
             raise ValueError("prompt must not be empty")
         if len(text) > MAX_STEER_CHARS:
             raise ValueError(f"prompt exceeds {MAX_STEER_CHARS} characters")
-        normalized_mode = (mode or "").strip().lower()
+        normalized_mode = (draft.mode or "").strip().lower()
         if normalized_mode not in {"", "plan", "build"}:
             raise ValueError("mode must be plan or build")
-        moment = self._validate_send_at(send_at, now=now)
-        skills = self._validate_skill_ids(skill_ids)
+        moment = self._validate_send_at(draft.send_at, now=now)
+        skills = self._validate_skill_ids(draft.skill_ids)
         if self.repository.count_for_session(session.id) >= MAX_SCHEDULED_PER_SESSION:
             raise ConflictError(
                 f"A chat can hold at most {MAX_SCHEDULED_PER_SESSION} scheduled "
@@ -172,8 +210,8 @@ class ScheduledMessageService:
             created_by_id=user_id,
             prompt=text,
             mode=normalized_mode,
-            model=(model or "").strip(),
-            reasoning_effort=(reasoning_effort or "").strip(),
+            model=(draft.model or "").strip(),
+            reasoning_effort=(draft.reasoning_effort or "").strip(),
             skill_ids=skills,
             send_at=moment,
         )
@@ -253,15 +291,10 @@ class ScheduledMessageService:
         )
         self._require_promptable(session, message.created_by_id)
         for attempt in range(2):
-            if await sync_to_async(harness.is_running)(session.id):
-                try:
-                    await harness.steer_run(
-                        session, message.prompt, user_id=message.created_by_id
-                    )
-                    return
-                except ConflictError as exc:
-                    if exc.code != NO_ACTIVE_RUN_CODE:
-                        raise
+            if await sync_to_async(harness.is_running)(
+                session.id
+            ) and await self._steer(message, session, harness):
+                return
             session = await sync_to_async(self._apply_run_options)(message)
             try:
                 await harness.start_run(
@@ -272,10 +305,28 @@ class ScheduledMessageService:
                     user_id=message.created_by_id,
                     skill_ids=list(message.skill_ids or []) or None,
                 )
-                return
             except ConflictError:
                 if attempt or not await sync_to_async(harness.is_running)(session.id):
                     raise
+            else:
+                return
+
+    @staticmethod
+    async def _steer(
+        message: HarnessScheduledMessage,
+        session: HarnessSession,
+        harness: HarnessDelivery,
+    ) -> bool:
+        """Steer the running turn; False when it ended before the message arrived."""
+        try:
+            await harness.steer_run(
+                session, message.prompt, user_id=message.created_by_id
+            )
+        except ConflictError as exc:
+            if exc.code != NO_ACTIVE_RUN_CODE:
+                raise
+            return False
+        return True
 
     async def complete(self, message: HarnessScheduledMessage) -> None:
         """Forget a delivered message and publish the session's list."""
@@ -336,9 +387,11 @@ class ScheduledMessageService:
                     FRONTEND_EVENT_SCHEDULED_MESSAGES, data, workspace_id
                 )
         except Exception:
+            # Publishing is best effort: the list is read again on reconnect.
             log.warning(
                 "harness_frontend_emit_failed",
                 event_name=FRONTEND_EVENT_SCHEDULED_MESSAGES,
+                exc_info=True,
             )
 
     # -- internals -----------------------------------------------------------
@@ -382,8 +435,6 @@ class ScheduledMessageService:
 
     @staticmethod
     def _validate_send_at(value: datetime, *, now: datetime | None) -> datetime:
-        if not isinstance(value, datetime):
-            raise ValueError("send_at must be a date and time")
         moment = value if timezone.is_aware(value) else timezone.make_aware(value, UTC)
         current = now or timezone.now()
         if moment <= current:

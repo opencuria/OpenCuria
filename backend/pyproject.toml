@@ -999,6 +999,7 @@ strict = [
   "apps/harness/runs/timeline.py",
   "apps/harness/runs/tool_call_parts.py",
   "apps/harness/runs/turn_setup.py",
+  "apps/harness/scheduled_messages",
   "apps/harness/schemas.py",
   "apps/harness/services.py",
   "apps/harness/sessions/access.py",

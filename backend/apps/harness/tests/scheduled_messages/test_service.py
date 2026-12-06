@@ -9,11 +9,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 from django.utils import timezone
 
 from apps.accounts.models import APIKeyPermission
+from apps.accounts.tests.factories import create_user
 from apps.harness.api import common as harness_api
 from apps.harness.models.scheduled_messages import HarnessScheduledMessage
 from apps.harness.models.sessions import HarnessSession
@@ -40,17 +40,12 @@ READ = [APIKeyPermission.HARNESS_READ.value]
 @pytest.fixture
 def setup(db):
     """Org, owner, stranger and an owned running workspace with one chat."""
-    users = get_user_model()
     org = Organization.objects.create(
         name=f"Schedule {uuid.uuid4().hex[:6]}",
         slug=f"schedule-{uuid.uuid4().hex[:10]}",
     )
-    owner = users.objects.create_user(
-        email=f"s-owner-{uuid.uuid4().hex[:6]}@example.com", password="secret"
-    )
-    stranger = users.objects.create_user(
-        email=f"s-stranger-{uuid.uuid4().hex[:6]}@example.com", password="secret"
-    )
+    owner = create_user(f"s-owner-{uuid.uuid4().hex[:6]}@example.com", "secret")
+    stranger = create_user(f"s-stranger-{uuid.uuid4().hex[:6]}@example.com", "secret")
     for user in (owner, stranger):
         Membership.objects.create(
             user=user, organization=org, role=MembershipRole.MEMBER
@@ -76,9 +71,9 @@ def setup(db):
 @pytest.fixture
 def events(monkeypatch):
     """Record published snapshots instead of fanning out over Socket.IO."""
-    published: list[tuple[str, dict, str]] = []
+    published: list[tuple[str, dict[str, Any], str]] = []
 
-    async def emit(event: str, data: dict, workspace_id: str) -> None:
+    async def emit(event: str, data: dict[str, Any], workspace_id: str) -> None:
         published.append((event, data, workspace_id))
 
     monkeypatch.setattr(
@@ -97,7 +92,7 @@ class FakeDelivery:
         self.steer_error = steer_error
         self.start_error = start_error
         self.steers: list[tuple[str, int | None]] = []
-        self.starts: list[tuple[HarnessSession, str, dict]] = []
+        self.starts: list[tuple[HarnessSession, str, dict[str, Any]]] = []
 
     def is_running(self, session_id: uuid.UUID) -> bool:
         return self.running
@@ -289,14 +284,16 @@ class FakeSettings:
         self.calls.append((name, value))
         return HarnessSession.objects.get(pk=session_id)
 
-    def set_mode(self, session_id, mode):
+    def set_mode(self, session_id: uuid.UUID, mode: str) -> HarnessSession:
         return self._record("mode", session_id, mode)
 
-    def set_model(self, session_id, model):
+    def set_model(self, session_id: uuid.UUID, model: str) -> HarnessSession:
         return self._record("model", session_id, model)
 
-    def set_reasoning_effort(self, session_id, effort):
-        return self._record("effort", session_id, effort)
+    def set_reasoning_effort(
+        self, session_id: uuid.UUID, reasoning_effort: str
+    ) -> HarnessSession:
+        return self._record("effort", session_id, reasoning_effort)
 
 
 def _row(setup, **fields: Any) -> HarnessScheduledMessage:
@@ -356,9 +353,9 @@ async def test_delivery_switches_path_when_the_run_state_changes(setup):
 
 async def test_stale_deliveries_fail_and_due_messages_are_claimed_once(setup):
     """Lost deliveries become retryable; a due message is fenced exactly once."""
-    published: list[dict] = []
+    published: list[dict[str, Any]] = []
 
-    async def emit(event: str, data: dict, workspace_id: str) -> None:
+    async def emit(event: str, data: dict[str, Any], workspace_id: str) -> None:
         published.append(data)
 
     service = ScheduledMessageService(emit=emit)
