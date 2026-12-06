@@ -22,10 +22,10 @@ from common.exceptions import ConflictError
 REQUEST_TERMINAL_PHASES = ["completed", "failed"]
 
 
-OPERATION_BY_REASON = {
-    WorkspaceRecreateRequest.Reason.CAPTURE: "capturing_image",
-    WorkspaceRecreateRequest.Reason.RESET: "resetting",
-    WorkspaceRecreateRequest.Reason.UPDATE: "updating",
+OPERATION_BY_REASON: dict[str, str] = {
+    WorkspaceRecreateRequest.Reason.CAPTURE.value: "capturing_image",
+    WorkspaceRecreateRequest.Reason.RESET.value: "resetting",
+    WorkspaceRecreateRequest.Reason.UPDATE.value: "updating",
 }
 
 

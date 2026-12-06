@@ -71,7 +71,9 @@ def create_runner(
 ) -> Runner:
     """A runner; online runners get a connected session id."""
     name = fields.pop("name", unique("runner"))
-    fields.setdefault("sid", f"sid-{name}" if status == RunnerStatus.ONLINE else "")
+    fields.setdefault(
+        "sid", f"sid-{name}" if status == RunnerStatus.ONLINE.value else ""
+    )
     return Runner.objects.create(
         name=name,
         api_token_hash=hash_token(unique("token")),

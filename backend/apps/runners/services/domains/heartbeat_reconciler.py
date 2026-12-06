@@ -68,8 +68,7 @@ class HeartbeatReconcilerService:
         if (
             timeout_minutes is None
             or timeout_minutes <= 0
-            or workspace.status != WorkspaceStatus.RUNNING
-            or workspace.last_activity_at is None
+            or workspace.status != WorkspaceStatus.RUNNING.value
         ):
             return None
         return workspace.last_activity_at + timedelta(minutes=timeout_minutes)
@@ -81,7 +80,7 @@ class HeartbeatReconcilerService:
         now: datetime | None = None,
     ) -> bool:
         """Return True if inactivity policy requires stopping the workspace."""
-        if workspace.status != WorkspaceStatus.RUNNING:
+        if workspace.status != WorkspaceStatus.RUNNING.value:
             return False
         if workspace.active_operation or workspace.current_task_id:
             return False
@@ -194,7 +193,7 @@ class HeartbeatReconcilerService:
             [
                 ws.id
                 for ws in backend_workspaces
-                if ws.status == WorkspaceStatus.FAILED and str(ws.id) in reports
+                if ws.status == WorkspaceStatus.FAILED.value and str(ws.id) in reports
             ]
         )
         # Unknown resources are inventory evidence, never cleanup authority.
@@ -236,8 +235,8 @@ class HeartbeatReconcilerService:
     ) -> HeartbeatWorkspace | None:
         """Return the observation that may reconcile a workspace, if any."""
         ws_id = str(ws.id)
-        if ws.status == WorkspaceStatus.DELETED or (
-            ws.status == WorkspaceStatus.FAILED and ws.id not in recoverable_ids
+        if ws.status == WorkspaceStatus.DELETED.value or (
+            ws.status == WorkspaceStatus.FAILED.value and ws.id not in recoverable_ids
         ):
             return None
         if ws.status in _DELETION_STATUSES:
@@ -258,18 +257,19 @@ class HeartbeatReconcilerService:
         if new_status is None:
             # A transitional power state settles in a later observation.
             return None
-        if ws.status == WorkspaceStatus.FAILED and new_status not in {
+        if ws.status == WorkspaceStatus.FAILED.value and new_status not in {
             WorkspaceStatus.RUNNING,
             WorkspaceStatus.STOPPED,
         }:
             return None
-        if new_status == ws.status:
+        if new_status.value == ws.status:
             return new_status
         # Never promote CREATING → RUNNING via heartbeat. Only the explicit
         # workspace:created event (sent after repos are cloned and SSH is
         # established) may do that.
-        if ws.status == WorkspaceStatus.CREATING and new_status == (
-            WorkspaceStatus.RUNNING
+        if (
+            ws.status == WorkspaceStatus.CREATING.value
+            and new_status == WorkspaceStatus.RUNNING
         ):
             return None
         logger.info(
@@ -315,7 +315,7 @@ class HeartbeatReconcilerService:
         return (
             not ws.current_task_id
             and not ws.active_operation
-            and ws.status != WorkspaceStatus.FAILED
+            and ws.status != WorkspaceStatus.FAILED.value
             and ws.credentials_present != resolved.has_material
         )
 
@@ -402,7 +402,7 @@ class HeartbeatReconcilerService:
             # Only verify while the workspace is still running and the
             # runner still owns it; anything else leaves rows untouched
             # (workspace lifecycle handlers own those transitions).
-            if workspace.status != WorkspaceStatus.RUNNING:
+            if workspace.status != WorkspaceStatus.RUNNING.value:
                 continue
             try:
                 owner_id = await sync_to_async(self.workspaces.get_runner_id)(

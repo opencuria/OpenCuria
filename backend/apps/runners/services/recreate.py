@@ -103,7 +103,7 @@ class RecreateService:
                 ws,
                 target,
                 reason=reason,
-                final_running=ws.status != WorkspaceStatus.STOPPED,
+                final_running=ws.status != WorkspaceStatus.STOPPED.value,
                 requested_by=requested_by,
             )
             RecreateRepository.refresh_workspace(ws)

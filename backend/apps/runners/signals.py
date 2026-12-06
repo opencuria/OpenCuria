@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-import uuid
-
-from django.dispatch import receiver
-
 from apps.credentials.models import Credential
 from apps.credentials.services.deletion_guards import credential_deletion_requested
+from apps.plugins.schemas import CredentialRemovalGap
 
 from .services.workspace_configuration import WorkspaceConfigurationService
 
 
-@receiver(credential_deletion_requested)
 def block_deleting_required_plugin_credentials(
-    sender, credential: Credential, org_id: uuid.UUID, **kwargs
-) -> list[dict]:
+    *, credential: Credential, **_signal: object
+) -> list[CredentialRemovalGap]:
     """Report effective workspace plugins that still require *credential*."""
     return WorkspaceConfigurationService().credential_deletion_blockers(credential)
+
+
+def connect() -> None:
+    """Guard credential deletions with the plugin requirements of workspaces."""
+    credential_deletion_requested.connect(block_deleting_required_plugin_credentials)

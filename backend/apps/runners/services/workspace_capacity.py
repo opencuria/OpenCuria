@@ -125,7 +125,7 @@ class WorkspaceCapacityService:
         with WorkspaceConfigurationRepository.updating(workspace_id) as workspace:
             if workspace.current_task_id or workspace.active_operation:
                 raise ConflictError("Workspace has an unresolved lifecycle operation")
-            if workspace.status != WorkspaceStatus.STOPPED:
+            if workspace.status != WorkspaceStatus.STOPPED.value:
                 raise WorkspaceStateError("Workspace must be stopped to resume")
             if not workspace.runner.is_online:
                 raise RunnerOfflineError(str(workspace.runner_id))

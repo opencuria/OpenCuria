@@ -129,11 +129,7 @@ class WorkspaceReadService:
         versions = batch.versions
         timeout = related.auto_stop_timeout_minutes
         auto_stop_at = None
-        if (
-            timeout
-            and workspace.status == WorkspaceStatus.RUNNING
-            and workspace.last_activity_at is not None
-        ):
+        if timeout and workspace.status == WorkspaceStatus.RUNNING.value:
             auto_stop_at = workspace.last_activity_at + timedelta(minutes=timeout)
         disk_usage = WorkspaceDiskUsage.from_workspace(workspace)
         return {

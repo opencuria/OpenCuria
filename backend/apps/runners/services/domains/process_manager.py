@@ -184,7 +184,7 @@ class ProcessManagerService:
         runner = self.ownership.ensure_process_dispatchable(workspace)
         run = self._validated_run(launch)
         existing = await self._named_row(workspace_id, run)
-        if existing is not None and existing.status == ProcessStatus.RUNNING:
+        if existing is not None and existing.status == ProcessStatus.RUNNING.value:
             await self.state.stop_running(workspace, existing)
         if existing is not None:
             run = await self._restart_row(existing, run, user)
@@ -284,7 +284,7 @@ class ProcessManagerService:
             winner = await self._named_row(workspace.id, run)
             if winner is None:
                 raise
-            if winner.status == ProcessStatus.RUNNING:
+            if winner.status == ProcessStatus.RUNNING.value:
                 await self.state.stop_running(workspace, winner)
                 winner = (
                     await sync_to_async(self.processes.get_by_id)(winner.id) or winner
@@ -388,7 +388,7 @@ class ProcessManagerService:
         self.ownership.ensure_process_dispatchable(workspace)
 
         current = stored
-        if current.status == ProcessStatus.RUNNING:
+        if current.status == ProcessStatus.RUNNING.value:
             current = await self.state.stop_running(workspace, current)
             current = (
                 await sync_to_async(self.processes.get_by_id)(current.id) or current
@@ -444,7 +444,7 @@ class ProcessManagerService:
         """
         stored = await self._resolve_process(workspace_id, id_or_name)
         self._assert_not_temp(stored, action="deleted")
-        if stored.status == ProcessStatus.RUNNING:
+        if stored.status == ProcessStatus.RUNNING.value:
             workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
             if workspace is None:
                 raise WorkspaceNotFoundError(str(workspace_id))
@@ -495,7 +495,7 @@ class ProcessManagerService:
 
         if (
             live
-            and workspace.status == WorkspaceStatus.RUNNING
+            and workspace.status == WorkspaceStatus.RUNNING.value
             and workspace.runner.is_online
         ):
             await self.state.refresh_from_runner(workspace)
@@ -533,9 +533,9 @@ class ProcessManagerService:
             workspace_id, id_or_name, session_id=parsed_session
         )
         if (
-            process.status == ProcessStatus.RUNNING
+            process.status == ProcessStatus.RUNNING.value
             and process.pid is not None
-            and process.workspace.status == WorkspaceStatus.RUNNING
+            and process.workspace.status == WorkspaceStatus.RUNNING.value
             and process.workspace.runner.is_online
         ):
             self.ownership.ensure_workspace_available(process.workspace)
@@ -561,7 +561,7 @@ class ProcessManagerService:
         stored = await self._resolve_process(
             workspace_id, id_or_name, session_id=parsed_session
         )
-        if stored.status != ProcessStatus.RUNNING:
+        if stored.status != ProcessStatus.RUNNING.value:
             return stored
 
         workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)

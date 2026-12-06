@@ -16,7 +16,7 @@ from apps.runners.models.workspaces import (
 from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.recovery import RecoveryService
-from apps.runners.tests.support import has_busy_agent, result
+from apps.runners.tests.support import has_busy_agent, required, result
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -105,7 +105,7 @@ def test_child_result_rollback_discards_changes_and_events(
         ):
             assert CaptureService.tick() == []
         request.refresh_from_db()
-    child = request.child
+    child = required(request.child)
     workspace.refresh_from_db()
     request.image.refresh_from_db()
     before_command_phase = LifecycleCommand.objects.get(task=child).phase

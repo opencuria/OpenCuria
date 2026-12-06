@@ -240,7 +240,9 @@ def test_downsize_releases_capacity_only_after_successful_confirmation(
     )
     assert task is not None
     command = LifecycleCommand.objects.get(task=task)
-    assert command.payload["_previous_qemu_resources"]["vcpus"] == 4
+    previous = command.payload["_previous_qemu_resources"]
+    assert isinstance(previous, dict)
+    assert previous["vcpus"] == 4
     # Backend bookkeeping (previous sizes, observations) never reaches runners.
     delivered = OperationRepository.delivery_payload(command)
     assert not any(key.startswith("_") for key in delivered)
@@ -276,7 +278,9 @@ def test_second_update_preserves_previous_failed_resource_floor(
         )
         assert task is not None
         command = LifecycleCommand.objects.get(task=task)
-        assert command.payload["_previous_qemu_resources"]["vcpus"] == 8
+        previous = command.payload["_previous_qemu_resources"]
+        assert isinstance(previous, dict)
+        assert previous["vcpus"] == 8
         TaskRepository.fail(task, "Update failed")
     with pytest.raises(ConflictError, match="vCPU limit exceeded"):
         create(runner, user, qemu_vcpus=1)

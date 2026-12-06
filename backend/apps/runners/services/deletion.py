@@ -7,14 +7,12 @@ import uuid
 from typing import TYPE_CHECKING
 
 from apps.organizations.services import OrganizationService
-from apps.runners.domain.deletion import DeletionTarget
+from apps.runners.domain.deletion import DeletionGraph, DeletionTarget, GraphEntity
 from apps.runners.models.images import CapturedImage, ImageInstance
 from apps.runners.repositories.deletion import DeletionRepository, DeletionRequestView
 from apps.runners.repositories.deletion_graph import (
-    DeletionGraph,
     DeletionGraphRepository,
     DeletionSubject,
-    GraphEntity,
 )
 from apps.runners.repositories.image_lines import ImageLineRepository
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError

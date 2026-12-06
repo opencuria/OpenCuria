@@ -298,7 +298,7 @@ class WorkspaceResultService:
         """Mark what a failed lifecycle task leaves of its workspace."""
         if task.type in _CREATION_TASK_TYPES:
             self.workspaces.update_status(workspace, WorkspaceStatus.FAILED)
-        elif task.type == TaskType.REMOVE_WORKSPACE and not failure.recreating:
+        elif task.type == TaskType.REMOVE_WORKSPACE.value and not failure.recreating:
             self.workspaces.mark_delete_failed(workspace.id, error=failure.error)
         if task.type not in _OBSERVING_TASK_TYPES:
             return
@@ -319,7 +319,7 @@ class WorkspaceResultService:
         workspace_id = str(workspace.id)
         if failure.observed_status is not None:
             self.frontend_bus.forward_workspace_status(workspace, task_id=task_id)
-        if task.type == TaskType.REMOVE_WORKSPACE and not failure.recreating:
+        if task.type == TaskType.REMOVE_WORKSPACE.value and not failure.recreating:
             self.frontend_bus.forward_to_frontend(
                 frontend_events.WORKSPACE_STATUS_CHANGED,
                 {

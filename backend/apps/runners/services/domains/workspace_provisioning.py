@@ -144,8 +144,7 @@ class WorkspaceProvisioningService:
                 or selected_build_job.current_generation_id != image.id
             ):
                 raise ConflictError("Selected image version is not active on runner")
-            origin_definition = selected_build_job.image_definition
-            if origin_definition is not None and not origin_definition.is_active:
+            if not selected_build_job.image_definition.is_active:
                 raise ConflictError(
                     "Selected image definition is not available for new workspaces"
                 )
@@ -153,10 +152,6 @@ class WorkspaceProvisioningService:
         else:
             runner = image.runner
 
-        if runner is None:
-            raise ConflictError(
-                f"Image version '{image.id}' is missing runner placement"
-            )
         if organization_id and runner.organization_id != organization_id:
             raise NotFoundError("Image version", str(image.id))
         if requested_runner_id is not None and requested_runner_id != runner.id:

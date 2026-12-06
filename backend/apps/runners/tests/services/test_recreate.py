@@ -22,7 +22,7 @@ from apps.runners.repositories.lifecycle import (
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.recreate import RecreateResources, RecreateService
 from apps.runners.tests.factories import make_line, qemu_workspace
-from apps.runners.tests.support import drive, has_busy_agent, result
+from apps.runners.tests.support import drive, has_busy_agent, required, result
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -138,7 +138,7 @@ def test_failed_next_child_rolls_back_version_switch_and_retries(
     request.refresh_from_db()
     ws.refresh_from_db()
     assert request.phase == "create"
-    assert request.child.type == ("create_workspace_from_image_instance")
+    assert required(request.child).type == "create_workspace_from_image_instance"
     assert ws.base_image_instance_id == target.id
     assert ws.pending_base_image_instance_id is None
     assert ws.status == "creating"

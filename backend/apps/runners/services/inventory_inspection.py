@@ -8,7 +8,7 @@ inspection never reconciles or mutates the underlying workflows.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -68,7 +68,7 @@ def _optional_id(value: uuid.UUID | int | None) -> str | None:
     return str(value) if value else None
 
 
-def _metadata_text(metadata: dict[str, object], key: str) -> str | None:
+def _metadata_text(metadata: Mapping[str, object], key: str) -> str | None:
     """Return a textual scan metadata value, ignoring other JSON types."""
     value = metadata.get(key)
     return value if isinstance(value, str) else None

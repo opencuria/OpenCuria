@@ -12,12 +12,17 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import TypedDict
 
 from django.db.models import QuerySet
 from django.utils import timezone
 
-from apps.runners.domain.deletion import DeletionTarget
+from apps.runners.domain.deletion import (
+    DeletionGraph,
+    DeletionTarget,
+    GraphEntity,
+    GraphResource,
+    GraphSnapshot,
+)
 from apps.runners.models.images import (
     CapturedImage,
     ImageBuildJob,
@@ -45,56 +50,6 @@ DONE = ["completed", "cancelled"]
 INVENTORY_MAX_AGE = timedelta(minutes=5)
 #: Task states of a creation that may still publish bytes.
 LIVE_TASK_STATUSES = ["pending", "in_progress"]
-
-
-class GraphEntity(TypedDict):
-    """An image version or workspace the deletion removes."""
-
-    id: str
-    runner_id: str
-    owner_id: str | None
-    owner_label: str
-    name: str
-
-
-class GraphResource(TypedDict):
-    """A physical runner resource inside the cascade."""
-
-    key: str
-    image_id: str | None
-    workspace_id: str | None
-    kind: str
-    managed: bool
-    aliases: list[str]
-
-
-class GraphSnapshot(TypedDict):
-    """The inventory snapshot that proved one runner's resources."""
-
-    runner_id: str
-    snapshot_id: int
-
-
-class GraphCounts(TypedDict):
-    """Number of images and workspaces the deletion removes."""
-
-    images: int
-    workspaces: int
-
-
-class DeletionGraph(TypedDict):
-    """Structural approval; observation times do not affect its fingerprint."""
-
-    roots: list[str]
-    images: list[GraphEntity]
-    workspaces: list[GraphEntity]
-    resources: list[GraphResource]
-    edges: list[list[str]]
-    pins: list[list[str]]
-    blockers: list[str]
-    snapshots: list[GraphSnapshot]
-    counts: GraphCounts
-    fingerprint: str
 
 
 DeletionSubject = ImageInstance | ImageBuildJob | ImageDefinition | CapturedImage
@@ -378,10 +333,11 @@ class _GraphBuilder:
             self.blockers.append("unknown_or_foreign:" + key)
         if resource.image_id:
             self._add_image_resource(scan, resource, key, aliases)
-        if resource.workspace_id:
-            if resource.workspace.runner.organization_id != self.organization_id:
+        workspace = resource.workspace
+        if workspace is not None:
+            if workspace.runner.organization_id != self.organization_id:
                 self.blockers.append("outside_org:" + key)
-            self.workspaces[str(resource.workspace_id)] = resource.workspace
+            self.workspaces[str(resource.workspace_id)] = workspace
 
     def _add_image_resource(
         self, scan: _Scan, resource: InventoryResource, key: str, aliases: list[str]
@@ -396,9 +352,12 @@ class _GraphBuilder:
             .exists()
         ):
             self.blockers.append("ambiguous_shared_identity:" + key)
-        if resource.image.runner.organization_id != self.organization_id:
+        image = resource.image
+        if image is None:
+            return
+        if image.runner.organization_id != self.organization_id:
             self.blockers.append("outside_org:" + key)
-        self.images[str(resource.image_id)] = resource.image
+        self.images[str(resource.image_id)] = image
 
     def _add_dependencies(
         self, scan: _Scan, resource: InventoryResource, chosen: set[int]

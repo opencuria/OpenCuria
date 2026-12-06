@@ -126,7 +126,7 @@ def captured_image_to_out(view: CapturedImageView) -> CapturedImageOut:
         name=line.name,
         status=line.status,
         runner_id=line.runner_id,
-        runner_online=line.runner.status == RunnerStatus.ONLINE,
+        runner_online=line.runner.status == RunnerStatus.ONLINE.value,
         created_by_id=line.created_by_id,
         created_at=line.created_at,
         latest_id=latest.id if latest else None,
@@ -135,9 +135,7 @@ def captured_image_to_out(view: CapturedImageView) -> CapturedImageOut:
         workspace_count=view.workspace_count,
         # New workspaces start from the latest version.
         **_version_guest_facts(latest),
-        versions=[
-            image_instance_to_out(v, view.extras[v.id]) for v in view.versions
-        ],
+        versions=[image_instance_to_out(v, view.extras[v.id]) for v in view.versions],
     )
 
 

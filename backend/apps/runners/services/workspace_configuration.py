@@ -271,7 +271,7 @@ class WorkspaceConfigurationService:
         gaps: list[CredentialRemovalGap] = []
         for workspace_id in self.workspaces.list_ids_for_credential(credential.id):
             workspace = self.workspaces.get_by_id(workspace_id)
-            if workspace is None or workspace.runner.organization_id is None:
+            if workspace is None:
                 continue
             gaps.extend(
                 self.plugins.credential_removal_gaps(

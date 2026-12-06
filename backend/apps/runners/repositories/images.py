@@ -36,6 +36,12 @@ BUILD_JOB_RELATIONS = (
 )
 
 
+def _serves_ready_version(job: ImageBuildJob) -> bool:
+    """Whether the line's current version is ready to start workspaces."""
+    current = job.current_generation
+    return current is not None and current.status == "ready"
+
+
 @dataclass(frozen=True)
 class ImageDefinitionSeed:
     """One global image recipe of the catalog."""
@@ -482,18 +488,15 @@ class ImageAssignmentRepository:
         if job.pending_generation_id == image.id:
             job.pending_generation = None
         if job.status not in ASSIGNMENT_REMOVAL_STATES:
-            if task.status == TaskStatus.COMPLETED and image.status == "ready":
+            if task.status == TaskStatus.COMPLETED.value and image.status == "ready":
                 job.current_generation = image
                 job.built_at = task.completed_at
                 if job.status != "deactivated":
                     job.status = "active"
             elif (
-                task.status == TaskStatus.FAILED
+                task.status == TaskStatus.FAILED.value
                 and image.status == "failed"
-                and (
-                    not job.current_generation_id
-                    or job.current_generation.status != "ready"
-                )
+                and not _serves_ready_version(job)
                 and job.status != "deactivated"
             ):
                 job.status = "failed"

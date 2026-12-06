@@ -14,7 +14,7 @@ from apps.runners.services.domains.workspace_lifecycle import WorkspaceEdit
 from apps.runners.services.infra.frontend_bus import FrontendBusService
 from apps.runners.services.runner_diagnostics import FAILED
 from apps.runners.tests.factories import capture_version_fields
-from apps.runners.tests.support import has_busy_agent, result
+from apps.runners.tests.support import has_busy_agent, required, result
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db
@@ -52,7 +52,7 @@ def test_automatic_stop_capture_resume(service, runner, workspace):
     assert recreate.reason == "capture"
     assert recreate.phase == "remove"
     assert recreate.final_running is True
-    assert recreate.child.type == "remove_workspace"
+    assert required(recreate.child).type == "remove_workspace"
     assert workspace.pending_base_image_instance_id == req.image_id
     assert workspace.active_operation == "capturing_image"
 
@@ -133,7 +133,7 @@ def test_retirement_after_clean_stop_preserves_restart_approval(
     req = CaptureRequest.objects.get(workspace=workspace)
     assert req.phase == "resume"
     assert req.image.status == "failed"
-    assert req.child.type == "resume_workspace"
+    assert required(req.child).type == "resume_workspace"
 
 
 def test_unknown_handler_failure_and_delayed_unknown_result_hold_fence(
@@ -359,8 +359,9 @@ def test_full_success_holds_parent_until_recovery(
         with django_capture_on_commit_callbacks(execute=True):
             assert result(service, runner, request.child, event, **extra)
         workspace.refresh_from_db()
-        request.child.refresh_from_db()
-        assert request.child.status == "completed"
+        child = required(request.child)
+        child.refresh_from_db()
+        assert child.status == "completed"
         assert workspace.status == status
         assert workspace.current_task_id is None
         assert workspace.active_operation == "capturing_image"

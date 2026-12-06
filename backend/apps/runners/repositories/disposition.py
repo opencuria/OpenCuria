@@ -12,6 +12,7 @@ from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
+from apps.runners.enums import TaskType
 from apps.runners.models.images import ImageBuildJob, ImageInstance
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import (
@@ -47,6 +48,12 @@ class DispositionState:
     current_task_id: uuid.UUID | None
 
 
+def _retry_count(command: LifecycleCommand) -> int:
+    """Return the retries spent on the operation (stored by ``create_retry``)."""
+    count = command.payload.get("_retry_count", 0)
+    return count if isinstance(count, int) else 0
+
+
 def _snapshot(command: LifecycleCommand) -> DispositionState:
     """Copy loaded operation/workspace fields without exposing lazy relations."""
     task = command.task
@@ -59,7 +66,7 @@ def _snapshot(command: LifecycleCommand) -> DispositionState:
         status=task.status,
         phase=command.phase,
         diagnostic=task.error,
-        retry_count=command.payload.get("_retry_count", 0),
+        retry_count=_retry_count(command),
         workspace_id=task.workspace_id,
         workspace_owner_id=workspace.created_by_id if workspace else None,
         workspace_status=workspace.status if workspace else None,
@@ -201,7 +208,10 @@ class DispositionRepository:
         credentials_present: bool | None = None,
         observed_status: str | None = None,
     ) -> None:
-        """Mark the command disposed and release its workspace reservation."""
+        """Mark the command disposed and release its workspace reservation.
+
+        The workspace keeps its status when *workspace_status* is ``None``.
+        """
         self._command.phase = "disposed"
         self._command.payload = {
             **self._command.payload,
@@ -212,7 +222,8 @@ class DispositionRepository:
             workspace = self._workspace
             workspace.current_task = None
             workspace.active_operation = None
-            workspace.status = workspace_status
+            if workspace_status is not None:
+                workspace.status = workspace_status
             # Keep the disposed operation's reason visible after release.
             workspace.lifecycle_error = (
                 self._task.error if self._task.status == "failed" else ""
@@ -229,7 +240,7 @@ class DispositionRepository:
             NewTask(
                 task_id=uuid.uuid4(),
                 runner=self._task.runner,
-                task_type=self._task.type,
+                task_type=TaskType(self._task.type),
                 workspace=self._workspace,
                 operation_payload={
                     **self._command.payload,

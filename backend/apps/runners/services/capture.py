@@ -128,7 +128,7 @@ class CaptureService:
         line = CaptureRepository.lock_line(captured_image_id, ws.runner.organization_id)
         if line is None or line.created_by_id != ws.created_by_id:
             raise NotFoundError("Captured image", str(captured_image_id))
-        if line.status != CapturedImage.Status.ACTIVE:
+        if line.status != CapturedImage.Status.ACTIVE.value:
             raise ConflictError("Image is being deleted; capture a new image instead")
         if line.runner_id != ws.runner_id:
             raise ConflictError(

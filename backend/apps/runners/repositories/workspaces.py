@@ -581,9 +581,8 @@ class WorkspaceRepository:
 def _idle_since(workspace: Workspace, idle_before: datetime) -> bool:
     """Tell whether a running workspace has been idle and unclaimed since a time."""
     return (
-        workspace.status == WorkspaceStatus.RUNNING
+        workspace.status == WorkspaceStatus.RUNNING.value
         and workspace.active_operation is None
         and workspace.current_task_id is None
-        and workspace.last_activity_at is not None
         and workspace.last_activity_at <= idle_before
     )

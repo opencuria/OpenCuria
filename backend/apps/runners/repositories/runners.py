@@ -133,7 +133,7 @@ class RunnerRepository:
             previous_sid = runner.sid
             runner.api_token_hash = token_hash
             fields = ["api_token_hash", "updated_at"]
-            if previous_sid or runner.status == RunnerStatus.ONLINE:
+            if previous_sid or runner.status == RunnerStatus.ONLINE.value:
                 runner.status = RunnerStatus.OFFLINE
                 runner.sid = ""
                 runner.disconnected_at = timezone.now()

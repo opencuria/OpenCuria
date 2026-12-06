@@ -9,6 +9,7 @@ import structlog
 from django.db import transaction
 from django.utils import timezone
 
+from apps.runners.domain.deletion import DeletionGraph, GraphResource
 from apps.runners.enums import TaskType
 from apps.runners.models.images import (
     ImageBuildJob,
@@ -24,7 +25,6 @@ from common.generated import realtime_runner as runner_events
 from .deletion_graph import (
     DONE,
     LIVE_TASK_STATUSES,
-    DeletionGraph,
     DeletionGraphRepository,
     request_target,
 )
@@ -57,9 +57,9 @@ def _completed_children(plan: ImageDeletionRequest) -> set[str]:
 class _PhysicalGraph:
     """The resources, edges and pins a force deletion compares."""
 
-    resources: list[object]
-    edges: list[object]
-    pins: list[object]
+    resources: list[GraphResource]
+    edges: list[list[str]]
+    pins: list[list[str]]
 
     @classmethod
     def remaining(cls, plan: ImageDeletionRequest) -> _PhysicalGraph:

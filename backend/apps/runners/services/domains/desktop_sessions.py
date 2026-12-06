@@ -296,7 +296,7 @@ class DesktopSessionsService:
             )
         )
         workspace = intent.workspace
-        if workspace.status != WorkspaceStatus.RUNNING:
+        if workspace.status != WorkspaceStatus.RUNNING.value:
             raise WorkspaceStateError("Workspace must be running")
         task = await self._create_desktop_task(workspace, TaskType.START_DESKTOP)
         await self.runner_transport.emit_to_runner(

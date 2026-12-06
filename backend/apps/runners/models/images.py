@@ -3,20 +3,60 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.db import models
+from typing_extensions import override
 
+from apps.runners.domain.deletion import DeletionApproval, DeletionGraph
+from common.exceptions import ConflictError
 from common.guest_os import LINUX, WINDOWS
+from common.models import creation_timestamp, update_timestamp, uuid_primary_key
 
+from .fields import JsonObject, blank_text, counter, optional_timestamp
 from .runners import Runner
 from .workspaces import Task, Workspace
 
 if TYPE_CHECKING:
+    from django.db.models.base import ModelBase
     from django.db.models.fields.related_descriptors import RelatedManager
 
+    from apps.accounts.models import User
+    from apps.organizations.models import Organization
+
 GUEST_OS_CHOICES = ((LINUX, "Linux"), (WINDOWS, "Windows"))
+
+
+class WriteOnceRecord(models.Model):
+    """A row whose updates are checked against its write-once data."""
+
+    class Meta:
+        abstract = True
+
+    @override
+    def save(
+        self,
+        *,
+        force_insert: bool | tuple[ModelBase, ...] = False,
+        force_update: bool = False,
+        using: str | None = None,
+        update_fields: Iterable[str] | None = None,
+    ) -> None:
+        """Check an update of a stored row, then save it."""
+        if not self._state.adding:
+            self.check_update()
+        super().save(
+            force_insert=force_insert,
+            force_update=force_update,
+            using=using,
+            update_fields=update_fields,
+        )
+
+    def check_update(self) -> None:
+        """Raise ``ValueError`` when saving would change write-once data."""
 
 
 class ImageDefinition(models.Model):
@@ -30,8 +70,8 @@ class ImageDefinition(models.Model):
         DELETED = "deleted", "Deleted"
         DELETE_FAILED = "delete_failed", "Delete Failed"
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(
+    id = uuid_primary_key()
+    organization: models.ForeignKey[Organization | None] = models.ForeignKey(
         "organizations.Organization",
         on_delete=models.CASCADE,
         null=True,
@@ -43,7 +83,7 @@ class ImageDefinition(models.Model):
         ),
     )
     organization_id: uuid.UUID | None
-    created_by = models.ForeignKey(
+    created_by: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -51,27 +91,33 @@ class ImageDefinition(models.Model):
         related_name="created_image_definitions",
     )
     created_by_id: int | None
-    name = models.CharField(max_length=255)
-    description = models.TextField(blank=True, default="")
-    base_distro = models.CharField(max_length=255, default="ubuntu:22.04")
-    packages = models.JSONField(default=list, blank=True)
-    env_vars = models.JSONField(default=dict, blank=True)
-    custom_init_script = models.TextField(blank=True, default="")
-    status = models.CharField(
+    name: models.CharField[str, str] = models.CharField(max_length=255)
+    description = blank_text()
+    base_distro: models.CharField[str, str] = models.CharField(
+        max_length=255, default="ubuntu:22.04"
+    )
+    packages: models.JSONField[list[str], list[str]] = models.JSONField(
+        default=list, blank=True
+    )
+    env_vars: models.JSONField[dict[str, str], dict[str, str]] = models.JSONField(
+        default=dict, blank=True
+    )
+    custom_init_script = blank_text()
+    status: models.CharField[str, str] = models.CharField(
         max_length=20,
         choices=Status.choices,
         default=Status.ACTIVE,
         help_text="Lifecycle status of the image definition.",
     )
-    deactivated_at = models.DateTimeField(null=True, blank=True)
-    delete_requested_at = models.DateTimeField(null=True, blank=True)
-    delete_started_at = models.DateTimeField(null=True, blank=True)
-    delete_confirmed_at = models.DateTimeField(null=True, blank=True)
-    delete_last_error = models.TextField(blank=True, default="")
-    delete_attempt_count = models.PositiveIntegerField(default=0)
-    deleted_at = models.DateTimeField(null=True, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    deactivated_at = optional_timestamp()
+    delete_requested_at = optional_timestamp()
+    delete_started_at = optional_timestamp()
+    delete_confirmed_at = optional_timestamp()
+    delete_last_error = blank_text()
+    delete_attempt_count = counter()
+    deleted_at = optional_timestamp()
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "runners_image_definition"
@@ -89,16 +135,19 @@ class ImageDefinition(models.Model):
             ),
         ]
 
+    def __str__(self) -> str:
+        if self.organization_id:
+            return f"ImageDefinition({self.name}, org={self.organization_id})"
+        return f"ImageDefinition({self.name})"
+
     @property
     def is_active(self) -> bool:
         """Whether the definition accepts new workspaces (derived from ``status``)."""
-        return self.status == self.Status.ACTIVE
+        return self.status == self.Status.ACTIVE.value
 
     @is_active.setter
     def is_active(self, value: bool) -> None:
         if self.status not in {self.Status.ACTIVE, self.Status.DEACTIVATED}:
-            from common.exceptions import ConflictError
-
             raise ConflictError("Image definition is being removed")
         self.status = self.Status.ACTIVE if value else self.Status.DEACTIVATED
 
@@ -107,36 +156,36 @@ class ImageDefinition(models.Model):
         """Return True when this is a global/standard definition."""
         return self.organization_id is None
 
-    def __str__(self) -> str:
-        if self.organization_id:
-            return f"ImageDefinition({self.name}, org={self.organization_id})"
-        return f"ImageDefinition({self.name})"
 
-
-class ImageRevision(models.Model):
+class ImageRevision(WriteOnceRecord):
     """Immutable recipe snapshot, including the exact input sent to the runner."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    definition = models.ForeignKey(
+    id = uuid_primary_key()
+    definition: models.ForeignKey[ImageDefinition] = models.ForeignKey(
         ImageDefinition, on_delete=models.PROTECT, related_name="revisions"
     )
     definition_id: uuid.UUID
-    digest = models.CharField(max_length=64)
-    recipe = models.JSONField()
-    rendered_input = models.JSONField(null=True, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
+    digest: models.CharField[str, str] = models.CharField(max_length=64)
+    recipe: models.JSONField[JsonObject, JsonObject] = models.JSONField()
+    rendered_input: models.JSONField[JsonObject | None, JsonObject | None] = (
+        models.JSONField(null=True, blank=True)
+    )
+    created_at = creation_timestamp()
 
-    class Meta:
+    class Meta(WriteOnceRecord.Meta):
         constraints = [
             models.UniqueConstraint(
                 fields=["definition", "digest"], name="unique_image_revision_digest"
             )
         ]
 
-    def save(self, *args, **kwargs) -> None:
-        if not self._state.adding:
-            raise ValueError("Image revisions are immutable")
-        super().save(*args, **kwargs)
+    def __str__(self) -> str:
+        return f"ImageRevision({self.definition_id}, digest={self.digest[:12]})"
+
+    @override
+    def check_update(self) -> None:
+        """Refuse every update: a revision is the exact input a build used."""
+        raise ValueError("Image revisions are immutable")
 
 
 class ImageBuildJob(models.Model):
@@ -153,20 +202,20 @@ class ImageBuildJob(models.Model):
         DELETED = "deleted", "Deleted"
         DELETE_FAILED = "delete_failed", "Delete Failed"
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    image_definition = models.ForeignKey(
+    id = uuid_primary_key()
+    image_definition: models.ForeignKey[ImageDefinition] = models.ForeignKey(
         ImageDefinition,
         on_delete=models.CASCADE,
         related_name="runner_builds",
     )
     image_definition_id: uuid.UUID
-    runner = models.ForeignKey(
+    runner: models.ForeignKey[Runner] = models.ForeignKey(
         Runner,
         on_delete=models.CASCADE,
         related_name="image_builds",
     )
     runner_id: uuid.UUID
-    current_generation = models.ForeignKey(
+    current_generation: models.ForeignKey[ImageInstance | None] = models.ForeignKey(
         "ImageInstance",
         on_delete=models.PROTECT,
         null=True,
@@ -174,7 +223,7 @@ class ImageBuildJob(models.Model):
         related_name="current_assignments",
     )
     current_generation_id: uuid.UUID | None
-    pending_generation = models.ForeignKey(
+    pending_generation: models.ForeignKey[ImageInstance | None] = models.ForeignKey(
         "ImageInstance",
         on_delete=models.PROTECT,
         null=True,
@@ -183,13 +232,13 @@ class ImageBuildJob(models.Model):
     )
     pending_generation_id: uuid.UUID | None
 
-    status = models.CharField(
+    status: models.CharField[str, str] = models.CharField(
         max_length=20,
         choices=Status.choices,
         default=Status.PENDING,
     )
-    build_log = models.TextField(blank=True, default="")
-    build_task = models.ForeignKey(
+    build_log = blank_text()
+    build_task: models.ForeignKey[Task | None] = models.ForeignKey(
         Task,
         on_delete=models.SET_NULL,
         null=True,
@@ -197,7 +246,7 @@ class ImageBuildJob(models.Model):
         related_name="build_jobs",
     )
     build_task_id: uuid.UUID | None
-    deleting_task = models.ForeignKey(
+    deleting_task: models.ForeignKey[Task | None] = models.ForeignKey(
         Task,
         on_delete=models.SET_NULL,
         null=True,
@@ -206,15 +255,15 @@ class ImageBuildJob(models.Model):
         db_column="deleting_task_id",
     )
     deleting_task_id: uuid.UUID | None
-    delete_requested_at = models.DateTimeField(null=True, blank=True)
-    delete_started_at = models.DateTimeField(null=True, blank=True)
-    delete_confirmed_at = models.DateTimeField(null=True, blank=True)
-    delete_last_error = models.TextField(blank=True, default="")
-    delete_attempt_count = models.PositiveIntegerField(default=0)
-    built_at = models.DateTimeField(null=True, blank=True)
-    deactivated_at = models.DateTimeField(null=True, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    delete_requested_at = optional_timestamp()
+    delete_started_at = optional_timestamp()
+    delete_confirmed_at = optional_timestamp()
+    delete_last_error = blank_text()
+    delete_attempt_count = counter()
+    built_at = optional_timestamp()
+    deactivated_at = optional_timestamp()
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
     generations: RelatedManager[ImageInstance]
 
     class Meta:
@@ -243,20 +292,20 @@ class CapturedImage(models.Model):
         PENDING_DELETION = "pending_deletion", "Pending Deletion"
         DELETED = "deleted", "Deleted"
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(
+    id = uuid_primary_key()
+    organization: models.ForeignKey[Organization] = models.ForeignKey(
         "organizations.Organization",
         on_delete=models.CASCADE,
         related_name="captured_images",
     )
     organization_id: uuid.UUID
-    runner = models.ForeignKey(
+    runner: models.ForeignKey[Runner] = models.ForeignKey(
         Runner,
         on_delete=models.CASCADE,
         related_name="captured_images",
     )
     runner_id: uuid.UUID
-    created_by = models.ForeignKey(
+    created_by: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -264,14 +313,14 @@ class CapturedImage(models.Model):
         related_name="captured_images",
     )
     created_by_id: int | None
-    name = models.CharField(max_length=255)
-    status = models.CharField(
+    name: models.CharField[str, str] = models.CharField(max_length=255)
+    status: models.CharField[str, str] = models.CharField(
         max_length=20,
         choices=Status.choices,
         default=Status.ACTIVE,
     )
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "runners_captured_image"
@@ -281,7 +330,20 @@ class CapturedImage(models.Model):
         return f"CapturedImage({self.name}, status={self.status})"
 
 
-class ImageInstance(models.Model):
+#: Columns that identify an image version; they never change after creation.
+IMAGE_IDENTITY_FIELDS = (
+    "runner_id",
+    "origin_type",
+    "origin_definition_id",
+    "build_job_id",
+    "captured_image_id",
+    "revision_id",
+    "generation",
+    "guest_os",
+)
+
+
+class ImageInstance(WriteOnceRecord):
     """Concrete runnable image instance tracked independently from definitions."""
 
     class OriginType(models.TextChoices):
@@ -299,19 +361,19 @@ class ImageInstance(models.Model):
         DELETE_FAILED = "delete_failed", "Delete Failed"
         FAILED = "failed", "Failed"
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    runner = models.ForeignKey(
+    id = uuid_primary_key()
+    runner: models.ForeignKey[Runner] = models.ForeignKey(
         Runner,
         on_delete=models.CASCADE,
         related_name="image_instances",
     )
     runner_id: uuid.UUID
-    origin_type = models.CharField(
+    origin_type: models.CharField[str, str] = models.CharField(
         max_length=32,
         choices=OriginType.choices,
         default=OriginType.WORKSPACE_CAPTURE,
     )
-    origin_definition = models.ForeignKey(
+    origin_definition: models.ForeignKey[ImageDefinition | None] = models.ForeignKey(
         ImageDefinition,
         on_delete=models.SET_NULL,
         null=True,
@@ -319,7 +381,7 @@ class ImageInstance(models.Model):
         related_name="image_instances",
     )
     origin_definition_id: uuid.UUID | None
-    origin_workspace = models.ForeignKey(
+    origin_workspace: models.ForeignKey[Workspace | None] = models.ForeignKey(
         Workspace,
         on_delete=models.SET_NULL,
         related_name="captured_image_instances",
@@ -327,7 +389,7 @@ class ImageInstance(models.Model):
         blank=True,
     )
     origin_workspace_id: uuid.UUID | None
-    build_job = models.ForeignKey(
+    build_job: models.ForeignKey[ImageBuildJob | None] = models.ForeignKey(
         ImageBuildJob,
         on_delete=models.SET_NULL,
         null=True,
@@ -335,7 +397,7 @@ class ImageInstance(models.Model):
         related_name="generations",
     )
     build_job_id: uuid.UUID | None
-    created_by = models.ForeignKey(
+    created_by: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         related_name="image_instances",
@@ -344,7 +406,7 @@ class ImageInstance(models.Model):
         help_text="The user who created this image instance.",
     )
     created_by_id: int | None
-    revision = models.ForeignKey(
+    revision: models.ForeignKey[ImageRevision | None] = models.ForeignKey(
         ImageRevision,
         on_delete=models.PROTECT,
         null=True,
@@ -352,7 +414,7 @@ class ImageInstance(models.Model):
         related_name="generations",
     )
     revision_id: uuid.UUID | None
-    captured_image = models.ForeignKey(
+    captured_image: models.ForeignKey[CapturedImage | None] = models.ForeignKey(
         CapturedImage,
         on_delete=models.PROTECT,
         null=True,
@@ -360,18 +422,22 @@ class ImageInstance(models.Model):
         related_name="versions",
     )
     captured_image_id: uuid.UUID | None
-    generation = models.PositiveIntegerField(
-        null=True,
-        blank=True,
-        help_text="Version number within the image line (build job or capture).",
+    generation: models.PositiveIntegerField[int | None, int | None] = (
+        models.PositiveIntegerField(
+            null=True,
+            blank=True,
+            help_text="Version number within the image line (build job or capture).",
+        )
     )
-    message = models.TextField(
+    message: models.TextField[str, str] = models.TextField(
         blank=True,
         default="",
         db_default="",
         help_text="Short description of what changed in this version.",
     )
-    process_definitions = models.JSONField(
+    process_definitions: models.JSONField[
+        list[dict[str, str]], list[dict[str, str]]
+    ] = models.JSONField(
         default=list,
         blank=True,
         help_text=(
@@ -379,12 +445,14 @@ class ImageInstance(models.Model):
             "(name, command, workdir); restored without starting them."
         ),
     )
-    min_disk_size_gb = models.PositiveIntegerField(
-        null=True,
-        blank=True,
-        help_text="Smallest workspace disk (GiB) that can hold this captured version.",
+    min_disk_size_gb: models.PositiveIntegerField[int | None, int | None] = (
+        models.PositiveIntegerField(
+            null=True,
+            blank=True,
+            help_text="Smallest workspace disk (GiB) that can hold this captured version.",
+        )
     )
-    guest_os = models.CharField(
+    guest_os: models.CharField[str, str] = models.CharField(
         max_length=16,
         choices=GUEST_OS_CHOICES,
         default=LINUX,
@@ -392,29 +460,29 @@ class ImageInstance(models.Model):
         help_text="Operating system of the guest; fixed when the version is created.",
     )
 
-    runner_ref = models.CharField(
+    runner_ref: models.CharField[str, str] = models.CharField(
         max_length=512,
         blank=True,
         default="",
         help_text=("QCOW2 image reference on the runner."),
     )
-    name = models.CharField(
+    name: models.CharField[str, str] = models.CharField(
         max_length=255,
         help_text="Human-readable image instance name.",
     )
-    size_bytes = models.BigIntegerField(
+    size_bytes: models.BigIntegerField[int | None, int | None] = models.BigIntegerField(
         null=True,
         blank=True,
         default=None,
         help_text="Image instance size in bytes.",
     )
-    status = models.CharField(
+    status: models.CharField[str, str] = models.CharField(
         max_length=20,
         choices=Status.choices,
         default=Status.READY,
         help_text="Lifecycle status of the image instance.",
     )
-    creating_task = models.ForeignKey(
+    creating_task: models.ForeignKey[Task | None] = models.ForeignKey(
         Task,
         on_delete=models.SET_NULL,
         null=True,
@@ -423,7 +491,7 @@ class ImageInstance(models.Model):
         db_column="creating_task_id",
     )
     creating_task_id: uuid.UUID | None
-    deleting_task = models.ForeignKey(
+    deleting_task: models.ForeignKey[Task | None] = models.ForeignKey(
         Task,
         on_delete=models.SET_NULL,
         null=True,
@@ -432,35 +500,24 @@ class ImageInstance(models.Model):
         db_column="deleting_task_id",
     )
     deleting_task_id: uuid.UUID | None
-    delete_requested_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text="When deletion was first requested.",
+    delete_requested_at = optional_timestamp(
+        help_text="When deletion was first requested."
     )
-    delete_started_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text="When the runner began physical deletion.",
+    delete_started_at = optional_timestamp(
+        help_text="When the runner began physical deletion."
     )
-    delete_confirmed_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text="When the runner confirmed deletion.",
+    delete_confirmed_at = optional_timestamp(
+        help_text="When the runner confirmed deletion."
     )
-    delete_last_error = models.TextField(
-        blank=True,
-        default="",
-        help_text="Last error message from a deletion attempt.",
+    delete_last_error = blank_text(
+        help_text="Last error message from a deletion attempt."
     )
-    delete_attempt_count = models.PositiveIntegerField(
-        default=0,
-        help_text="Number of deletion attempts.",
-    )
-    deleted_at = models.DateTimeField(null=True, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    delete_attempt_count = counter(help_text="Number of deletion attempts.")
+    deleted_at = optional_timestamp()
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
-    class Meta:
+    class Meta(WriteOnceRecord.Meta):
         db_table = "runners_image_instance"
         ordering = ["-created_at"]
         constraints = [
@@ -500,65 +557,70 @@ class ImageInstance(models.Model):
             ),
         ]
 
-    def save(self, *args, **kwargs) -> None:
-        """Generation identity, process definitions and build target are write-once."""
-        if not self._state.adding:
-            identity_fields = (
-                "runner_id",
-                "origin_type",
-                "origin_definition_id",
-                "build_job_id",
-                "captured_image_id",
-                "revision_id",
-                "generation",
-                "guest_os",
-            )
-            previous = (
-                type(self)
-                .objects.filter(id=self.id)
-                .values(*identity_fields, "runner_ref", "process_definitions")
-                .first()
-            )
-            if previous is not None:
-                if previous["process_definitions"] != self.process_definitions:
-                    raise ValueError("Image process definitions are immutable")
-                if any(previous[key] != getattr(self, key) for key in identity_fields):
-                    raise ValueError("Image generation identity is immutable")
-                if previous["runner_ref"] and previous["runner_ref"] != self.runner_ref:
-                    raise ValueError("Image generation target is immutable")
-        super().save(*args, **kwargs)
-
     def __str__(self) -> str:
         return (
             "ImageInstance("
             f"{self.name}, origin_type={self.origin_type}, status={self.status})"
         )
 
+    @override
+    def check_update(self) -> None:
+        """Keep generation identity, process definitions and build target."""
+        previous = (
+            type(self)
+            .objects.filter(id=self.id)
+            .values(*IMAGE_IDENTITY_FIELDS, "runner_ref", "process_definitions")
+            .first()
+        )
+        if previous is None:
+            return
+        if previous["process_definitions"] != self.process_definitions:
+            raise ValueError("Image process definitions are immutable")
+        if any(previous[key] != getattr(self, key) for key in IMAGE_IDENTITY_FIELDS):
+            raise ValueError("Image generation identity is immutable")
+        if previous["runner_ref"] and previous["runner_ref"] != self.runner_ref:
+            raise ValueError("Image generation target is immutable")
+
 
 class ImageDeletionRequest(models.Model):
     """Durable approval and tombstone; child execution remains Task-owned."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(
+    id = uuid_primary_key()
+    organization: models.ForeignKey[Organization] = models.ForeignKey(
         "organizations.Organization", on_delete=models.PROTECT
     )
     organization_id: uuid.UUID
-    requested_by = models.ForeignKey(
+    requested_by: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL
     )
     requested_by_id: int | None
-    target_type = models.CharField(max_length=20)
-    target_id = models.UUIDField()
-    mode = models.CharField(max_length=12, default="deferred")
-    phase = models.CharField(max_length=32, default="waiting_inventory")
-    diagnostic = models.TextField(blank=True)
-    fingerprint = models.CharField(max_length=64, blank=True)
-    approval = models.JSONField(default=dict)
-    previous = models.JSONField(default=dict)
-    children = models.JSONField(default=dict)
-    released_at = models.DateTimeField(null=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    target_type: models.CharField[str, str] = models.CharField(max_length=20)
+    target_id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField()
+    mode: models.CharField[str, str] = models.CharField(
+        max_length=12, default="deferred"
+    )
+    phase: models.CharField[str, str] = models.CharField(
+        max_length=32, default="waiting_inventory"
+    )
+    diagnostic: models.TextField[str, str] = models.TextField(blank=True)
+    fingerprint: models.CharField[str, str] = models.CharField(
+        max_length=64, blank=True
+    )
+    #: Set as the approved graph; retries add their bookkeeping keys.
+    approval: models.JSONField[DeletionGraph | DeletionApproval, DeletionApproval] = (
+        models.JSONField(default=dict)
+    )
+    previous: models.JSONField[dict[str, str], dict[str, str]] = models.JSONField(
+        default=dict
+    )
+    children: models.JSONField[dict[str, str], dict[str, str]] = models.JSONField(
+        default=dict
+    )
+    released_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(null=True)
+    )
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         constraints = [
@@ -568,3 +630,8 @@ class ImageDeletionRequest(models.Model):
                 name="unique_live_image_deletion",
             )
         ]
+
+    def __str__(self) -> str:
+        return (
+            f"ImageDeletionRequest({self.target_type}:{self.target_id}, {self.phase})"
+        )

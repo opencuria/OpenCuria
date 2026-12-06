@@ -126,8 +126,9 @@ class ImageGenerationRepository:
             job.build_task = task
             job.build_log = ""
             # Availability belongs to current; rebuild failure never removes it.
-            if not job.current_generation_id or (
-                job.status == "failed" and job.current_generation.status != "ready"
+            current = job.current_generation
+            if current is None or (
+                job.status == "failed" and current.status != "ready"
             ):
                 job.status = "pending"
             job.save()
@@ -156,7 +157,7 @@ class ImageGenerationRepository:
             if attempt is None or not _accepts_build(attempt, result):
                 return False
             image = attempt.image
-            retiring = image.status == ImageInstance.Status.PENDING_DELETION
+            retiring = image.status == ImageInstance.Status.PENDING_DELETION.value
             image.status = (
                 "pending_deletion"
                 if retiring
@@ -291,7 +292,7 @@ class ImageGenerationRepository:
             if attempt is None:
                 return None
             task, image = attempt.task, attempt.image
-            if task.type != TaskType.DELETE_IMAGE or not _live_on_image_runner(
+            if task.type != TaskType.DELETE_IMAGE.value or not _live_on_image_runner(
                 task, image, runner_id
             ):
                 return None
@@ -410,7 +411,7 @@ def _accepts_build(attempt: _BuildAttempt, result: BuildResult) -> bool:
     """Tell whether a build report matches its live attempt and target."""
     task, image, job = attempt.task, attempt.image, attempt.job
     if (
-        task.type != TaskType.BUILD_IMAGE
+        task.type != TaskType.BUILD_IMAGE.value
         or job.runner_id != task.runner_id
         or not _live_on_image_runner(task, image, result.runner_id)
         or image.status
@@ -428,7 +429,7 @@ def _accepts_capture(attempt: _Attempt, result: CaptureResult) -> bool:
     """Tell whether a capture report matches its live capture task."""
     task, image = attempt.task, attempt.image
     return (
-        task.type == TaskType.CREATE_IMAGE_INSTANCE
+        task.type == TaskType.CREATE_IMAGE_INSTANCE.value
         and str(task.workspace_id) == str(result.workspace_id)
         and _live_on_image_runner(task, image, result.runner_id)
         and image.status in ("capturing", "pending_deletion")

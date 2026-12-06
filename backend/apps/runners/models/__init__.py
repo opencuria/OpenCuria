@@ -1,6 +1,9 @@
 """Runner app models, one module per aggregate.
 
-The modules are imported here so Django registers their models.
+Django registers models when ``apps.runners.models`` is imported, so this
+package imports every model module. Code imports models from their module.
 """
 
-from . import images, inventory, runners, workspaces  # noqa: F401 -- registers the models
+from . import images, inventory, runners, workspaces
+
+__all__ = ["images", "inventory", "runners", "workspaces"]

@@ -35,6 +35,7 @@ from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import ConflictError, NotFoundError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
+from common.workspace_lifecycle import WorkspaceOperation
 
 from .common import (
     get_owned_workspace,
@@ -43,6 +44,11 @@ from .common import (
 )
 
 workspace_router = Router(tags=["workspaces"])
+
+
+def _operation(value: str | None) -> WorkspaceOperation | None:
+    """Return a stored blocking operation as its contract value."""
+    return WorkspaceOperation(value) if value else None
 
 
 @workspace_router.get(
@@ -213,7 +219,7 @@ async def update_workspace(
                 id=workspace.id,
                 name=workspace.name,
                 updated_at=workspace.updated_at,
-                active_operation=workspace.active_operation,
+                active_operation=_operation(workspace.active_operation),
                 intervention_required=workspace.intervention_required,
                 lifecycle_diagnostic=workspace.lifecycle_diagnostic,
                 credential_ids=credential_ids[workspace.id],
@@ -332,7 +338,7 @@ async def recreate_workspace(
             WorkspaceRecreateOut(
                 workspace_id=workspace.id,
                 task_id=task.id,
-                active_operation=workspace.active_operation,
+                active_operation=_operation(workspace.active_operation),
             ),
         )
     except NotFoundError as e:

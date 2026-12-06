@@ -166,7 +166,7 @@ def test_failed_replacement_rolls_back_handoff_and_can_retry(
 ) -> None:
     """The capture and source repositories commit together with recreation."""
     workspace = stopped_workspace
-    workspace.repos = [{"url": "https://example.com/repo.git"}]
+    workspace.repos = ["https://example.com/repo.git"]
     workspace.save(update_fields=["repos"])
     _, child = CaptureService.allocate(
         workspace.id, "capture", has_busy_agent=has_busy_agent
@@ -192,7 +192,7 @@ def test_failed_replacement_rolls_back_handoff_and_can_retry(
     workspace.refresh_from_db()
     assert request.phase == "capture"
     assert request.image.status == "ready"
-    assert workspace.repos == [{"url": "https://example.com/repo.git"}]
+    assert workspace.repos == ["https://example.com/repo.git"]
     assert workspace.active_operation == "capturing_image"
     assert not WorkspaceRecreateRequest.objects.exists()
     assert Task.objects.filter(workspace=workspace).count() == 1

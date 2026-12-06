@@ -169,12 +169,10 @@ class OperationRepository:
             }
             # Recipes are rendered from catalog input, not credential material.
             # Windows activation is always re-resolved from the workspace license.
-            if task.workspace_id and any(
-                payload.get(k) for k in CREDENTIAL_PAYLOAD_KEYS
-            ):
-                attached = task.workspace.credentials.exists()
-                if not attached:
-                    clean["_unreproducible_credentials"] = True
+            needs_credentials = any(payload.get(k) for k in CREDENTIAL_PAYLOAD_KEYS)
+            workspace = task.workspace if needs_credentials else None
+            if workspace is not None and not workspace.credentials.exists():
+                clean["_unreproducible_credentials"] = True
             if task.type == "build_image":
                 image = ImageInstance.objects.get(creating_task=task)
                 clean["_revision_id"] = str(image.revision_id)
@@ -441,12 +439,13 @@ class OperationRepository:
         except (LifecycleCommand.DoesNotExist, KeyError, ValueError):
             return False
         task = row.task
+        workspace = task.workspace
         return (
             str(task.runner_id) == runner_id
             and data.get("task_id") == str(task.id)
             and data.get("attempt") == row.attempt
             and data.get("target") == row.target
-            and (not task.workspace_id or task.workspace.current_task_id == task.id)
+            and (workspace is None or workspace.current_task_id == task.id)
         )
 
     @staticmethod

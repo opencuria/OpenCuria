@@ -98,7 +98,7 @@ class WorkspaceProcessRepository:
         workspace = Workspace.objects.select_for_update().get(pk=workspace_id)
         if workspace.active_operation or workspace.current_task_id:
             raise ConflictError("Workspace lifecycle outcome unresolved")
-        if require_running and workspace.status != WorkspaceStatus.RUNNING:
+        if require_running and workspace.status != WorkspaceStatus.RUNNING.value:
             raise WorkspaceStateError("Workspace must be running to start processes")
         return workspace
 
@@ -218,7 +218,7 @@ class WorkspaceProcessRepository:
             WorkspaceProcessRepository._lock_definition_workspace(workspace_id)
             process = WorkspaceProcess.objects.select_for_update().get(pk=process_id)
             if (
-                process.status == ProcessStatus.RUNNING
+                process.status == ProcessStatus.RUNNING.value
                 or run_count != max(process.run_count or 0, 0) + 1
             ):
                 raise ConflictError(

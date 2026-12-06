@@ -19,14 +19,15 @@ from apps.runners.repositories.image_generations import (
 )
 from apps.runners.repositories.workspaces import NewWorkspace
 from apps.runners.tests.factories import capture_version_fields, create_workspace
-from apps.runners.tests.support import finish_build, request_build
+from apps.runners.tests.support import finish_build, request_build, required
 
 
 @pytest.mark.django_db
 def test_new_generation_snapshot_failed_rebuild_and_pins(definition, runner, user):
     job, first, task = request_build(definition, runner, user)
-    assert first.revision.recipe["packages"] == ["git"]
-    assert first.revision.rendered_input == {
+    revision = required(first.revision)
+    assert revision.recipe["packages"] == ["git"]
+    assert revision.rendered_input == {
         "init_script": "#!/bin/bash\napt-get install -y git\n"
     }
     assert str(first.id) in first.runner_ref
@@ -49,9 +50,10 @@ def test_new_generation_snapshot_failed_rebuild_and_pins(definition, runner, use
     assert job.status == "active"
     assert first.status == "ready"
     assert ws.base_image_instance_id == first.id
-    assert first.revision.recipe["packages"] == ["git"]
+    revision = required(first.revision)
+    assert revision.recipe["packages"] == ["git"]
     with pytest.raises(ValueError, match="immutable"):
-        first.revision.save()
+        revision.save()
 
 
 @pytest.mark.django_db

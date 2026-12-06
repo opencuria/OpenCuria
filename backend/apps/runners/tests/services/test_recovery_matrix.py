@@ -501,7 +501,7 @@ def test_sealed_deletion_retry(runner, user):
     Progress.tick()
     parent.refresh_from_db()
     assert next(iter(parent.children.values())) != first
-    assert parent.approval["retry_counts"]["image:" + str(base.id)] == 1
+    assert parent.approval.get("retry_counts", {})["image:" + str(base.id)] == 1
 
 
 def test_exhausted_deletion_retry(runner, user):

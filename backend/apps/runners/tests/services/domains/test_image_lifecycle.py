@@ -16,6 +16,7 @@ from apps.runners.tests.factories import (
     create_runner,
     create_workspace,
 )
+from apps.runners.tests.support import required
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceStatus
 
@@ -39,7 +40,7 @@ async def test_activating_a_built_job_reuses_its_image(service, sio_mock, runner
         build_status=ImageBuildJob.Status.DEACTIVATED,
         status=ImageInstance.Status.RETIRED,
     )
-    build = image.build_job
+    build = required(image.build_job)
     ImageBuildJob.objects.filter(pk=build.pk).update(built_at=timezone.now())
     build.refresh_from_db()
 
@@ -191,7 +192,7 @@ def test_runner_deletion_results_settle_images_builds_and_recipes(
     definition.refresh_from_db()
     failing.refresh_from_db()
     assert image.status == ImageInstance.Status.DELETE_FAILED
-    assert image.build_job.status == ImageBuildJob.Status.DELETE_FAILED
+    assert required(image.build_job).status == ImageBuildJob.Status.DELETE_FAILED
     assert definition.status == ImageDefinition.Status.DELETE_FAILED
     assert "runner refused" in definition.delete_last_error
     assert failing.status == TaskStatus.FAILED

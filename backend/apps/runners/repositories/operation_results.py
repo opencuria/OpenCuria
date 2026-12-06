@@ -92,9 +92,9 @@ class OperationResultRepository:
             attempt=command.attempt,
             target=command.target,
             workspace_id=task.workspace_id,
-            current_task_id=task.workspace.current_task_id
-            if task.workspace_id
-            else None,
+            current_task_id=(
+                task.workspace.current_task_id if task.workspace is not None else None
+            ),
         )
 
     def intervene(self, reason: str) -> None:

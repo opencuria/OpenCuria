@@ -144,7 +144,7 @@ class OwnershipService:
 
         *purpose* completes the state error, e.g. ``"to start a terminal"``.
         """
-        if workspace.status != WorkspaceStatus.RUNNING:
+        if workspace.status != WorkspaceStatus.RUNNING.value:
             raise WorkspaceStateError(
                 f"Workspace '{workspace.id}' is '{workspace.status}', "
                 f"must be '{WorkspaceStatus.RUNNING}' {purpose}"
@@ -169,7 +169,7 @@ class OwnershipService:
                 f"Workspace '{workspace.id}' is pending deletion and "
                 "cannot run background processes"
             )
-        if workspace.status != WorkspaceStatus.RUNNING:
+        if workspace.status != WorkspaceStatus.RUNNING.value:
             raise WorkspaceStateError(
                 f"Workspace '{workspace.id}' is '{workspace.status}', "
                 f"must be '{WorkspaceStatus.RUNNING}' for background processes"
@@ -204,7 +204,7 @@ class OwnershipService:
                 f"Workspace '{workspace.id}' is currently "
                 f"{self.operation_label(workspace.active_operation)}"
             )
-        if workspace.status != WorkspaceStatus.RUNNING:
+        if workspace.status != WorkspaceStatus.RUNNING.value:
             raise WorkspaceStateError(
                 f"Workspace '{workspace.id}' is '{workspace.status}', "
                 f"must be '{WorkspaceStatus.RUNNING}' for git operations"

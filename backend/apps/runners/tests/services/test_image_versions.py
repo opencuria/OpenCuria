@@ -28,7 +28,7 @@ from apps.runners.tests.factories import (
     make_line,
     qemu_workspace,
 )
-from apps.runners.tests.support import drive, has_busy_agent
+from apps.runners.tests.support import drive, has_busy_agent, required
 from common.exceptions import ConflictError, NotFoundError
 from common.workspace_lifecycle import WorkspaceStatus
 
@@ -48,7 +48,7 @@ def test_new_image_capture_creates_line_with_v1(runner, user):
         ws.id, "  My image ", message=" first ", has_busy_agent=has_busy_agent
     )
     image = ImageInstance.objects.get(origin_workspace=ws)
-    assert image.captured_image.name == "My image"
+    assert required(image.captured_image).name == "My image"
     assert image.generation == 1
     assert image.message == "first"
     assert image.min_disk_size_gb == 20

@@ -22,6 +22,7 @@ from apps.runners.repositories.lifecycle import (
     TaskRepository,
 )
 from apps.runners.services.recovery import RecoveryService
+from apps.runners.tests.support import required
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -87,7 +88,7 @@ def test_withheld_retry_still_expires(command: LifecycleCommand) -> None:
     assert command.phase == "intervention"
     assert command.task.status == "failed"
     assert command.deliveries == 1
-    assert command.task.workspace.current_task_id == command.task_id
+    assert required(command.task.workspace).current_task_id == command.task_id
     approval.assert_not_called()
 
 

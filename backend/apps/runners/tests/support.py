@@ -52,8 +52,20 @@ def has_busy_agent(workspace_id: uuid.UUID) -> bool:
     return get_harness_gateway().has_busy_session(workspace_id)
 
 
-def result(service: Any, runner: Runner, task: Task, event: str, **extra: Any) -> bool:
-    """Apply the runner result ``event`` to ``task`` with its bound envelope."""
+ValueT = TypeVar("ValueT")
+
+
+def required(value: ValueT | None) -> ValueT:
+    """Return a relation the scenario has set; fail the test when it is unset."""
+    assert value is not None
+    return value
+
+
+def result(
+    service: Any, runner: Runner, task: Task | None, event: str, **extra: Any
+) -> bool:
+    """Apply the runner result ``event`` to the scenario's ``task``."""
+    task = required(task)
     row = LifecycleCommand.objects.get(task=task)
     data = OperationRepository.envelope(
         row, {"task_id": str(task.id), "workspace_id": str(task.workspace_id), **extra}
@@ -112,7 +124,7 @@ def interrupted_capture(service: Any, runner: Runner, workspace: Any, phase: str
             CaptureService.tick()
         request.refresh_from_db()
     assert request.phase == phase
-    OperationRepository.intervene(request.child, "Unknown child outcome")
+    OperationRepository.intervene(required(request.child), "Unknown child outcome")
     command = LifecycleCommand.objects.get(task=request.child)
     proof = {
         **evidence(command),

@@ -52,6 +52,7 @@ from apps.runners.tests.support import (
     published_image,
     race,
     request_deletion,
+    required,
 )
 from common.exceptions import ConflictError
 
@@ -177,7 +178,7 @@ def test_current_generation_promotion(runner, user):
         )
 
     builds = race(runner, allocate, allocate)
-    assert sorted(b[1].generation for b in builds) == [1, 2]
+    assert sorted(required(b[1].generation) for b in builds) == [1, 2]
     callbacks = [
         lambda b=b: Generations.finish(
             BuildResult(
@@ -190,7 +191,7 @@ def test_current_generation_promotion(runner, user):
         for b in builds
     ]
     assert race(runner, *callbacks) == [True, True]
-    latest = max(builds, key=lambda b: b[1].generation)[1]
+    latest = max(builds, key=lambda b: required(b[1].generation))[1]
     job = ImageBuildJob.objects.get(pk=builds[0][0].id)
     assert job.current_generation_id == latest.id
     assert job.pending_generation_id is None

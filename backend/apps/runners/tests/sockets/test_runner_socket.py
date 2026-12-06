@@ -308,6 +308,7 @@ async def test_operation_heartbeat_marks_only_the_bound_attempt_executing(
     await receive(runner.sid, data)
     command.refresh_from_db()
     assert command.phase == "executing"
+    assert command.heartbeat_at is not None
     assert command.heartbeat_at > timezone.now() - timedelta(seconds=5)
 
 

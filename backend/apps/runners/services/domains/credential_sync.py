@@ -51,7 +51,7 @@ class CredentialPayload(TypedDict):
 def _open_injection(task: Task, workspace: Workspace, workspace_id: str) -> bool:
     """Tell whether an open credential task still owns the reported workspace."""
     return (
-        task.type == TaskType.INJECT_CREDENTIALS
+        task.type == TaskType.INJECT_CREDENTIALS.value
         and str(task.workspace_id) == workspace_id
         and task.status in {TaskStatus.PENDING, TaskStatus.IN_PROGRESS}
         and workspace.current_task_id == task.id
@@ -278,7 +278,7 @@ class CredentialSyncService:
                 workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
                 if workspace is None:
                     continue
-                if workspace.status != WorkspaceStatus.RUNNING:
+                if workspace.status != WorkspaceStatus.RUNNING.value:
                     continue
                 await self.dispatch_credential_inject(workspace, wait=False)
             except Exception:

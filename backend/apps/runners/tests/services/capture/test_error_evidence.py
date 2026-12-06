@@ -14,7 +14,7 @@ from apps.runners.models.workspaces import (
 from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.operation_results import apply_result
-from apps.runners.tests.support import has_busy_agent
+from apps.runners.tests.support import has_busy_agent, required
 from common.workspace_lifecycle import WorkspaceStatus
 
 pytestmark = pytest.mark.django_db
@@ -134,11 +134,12 @@ def test_unauthenticated_result_cannot_change_evidence(service, runner, workspac
     data["runner_id"] = str(uuid.uuid4())
     assert not apply_result(service, str(runner.id), "workspace:error", data)
     workspace.refresh_from_db()
-    request.child.refresh_from_db()
+    child = required(request.child)
+    child.refresh_from_db()
     assert workspace.status == WorkspaceStatus.STOPPED
     assert workspace.credentials_present is False
     assert workspace.current_task_id == request.child_id
-    assert request.child.status != TaskStatus.FAILED
+    assert child.status != TaskStatus.FAILED
 
 
 @pytest.mark.parametrize(

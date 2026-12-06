@@ -250,7 +250,7 @@ class WorkspaceLifecycleService:
         material_changed = await self.credential_sync.material_selection_changed(
             workspace.id, resolved
         )
-        return workspace.status == WorkspaceStatus.RUNNING and (
+        return workspace.status == WorkspaceStatus.RUNNING.value and (
             material_changed
             or bool(workspace.credentials_present) != resolved.has_material
         )
@@ -448,7 +448,7 @@ class WorkspaceLifecycleService:
 
         self.ownership.ensure_workspace_available(workspace)
 
-        if workspace.status != WorkspaceStatus.STOPPED:
+        if workspace.status != WorkspaceStatus.STOPPED.value:
             raise WorkspaceStateError(
                 f"Workspace '{workspace_id}' is '{workspace.status}', "
                 f"must be '{WorkspaceStatus.STOPPED}' to resume"
@@ -548,7 +548,7 @@ class WorkspaceLifecycleService:
             current=(workspace.qemu_vcpus, workspace.qemu_memory_mb, disk_size_gb),
             guest_os=target.guest_os,
         )
-        if workspace.status != WorkspaceStatus.RUNNING:
+        if workspace.status != WorkspaceStatus.RUNNING.value:
             await sync_to_async(WorkspaceCapacityService.ensure)(
                 runner.id,
                 (vcpus, memory_mb, disk_size_gb),
@@ -616,7 +616,7 @@ class WorkspaceLifecycleService:
 
         if (
             workspace.active_operation
-            and workspace.active_operation != WorkspaceOperation.REMOVING
+            and workspace.active_operation != WorkspaceOperation.REMOVING.value
         ):
             raise ConflictError(
                 f"Workspace '{workspace.id}' is currently "
@@ -635,7 +635,7 @@ class WorkspaceLifecycleService:
         )
 
         if runner.is_online:
-            previous_status = workspace.status
+            previous_status = WorkspaceStatus(workspace.status)
             await sync_to_async(self.workspaces.mark_deleting)(workspace_id)
             try:
                 await self.task_dispatch.dispatch_workspace_task(

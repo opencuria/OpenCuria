@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
+from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
 from apps.runners.enums import ProcessStatus, TaskStatus, TaskType
+from common.models import creation_timestamp, update_timestamp, uuid_primary_key
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
 
+from .fields import blank_text, counter, optional_timestamp
 from .runners import Runner
+
+if TYPE_CHECKING:
+    from apps.accounts.models import User
+    from apps.credentials.models import Credential
+
+    from .images import ImageInstance
 
 
 class Workspace(models.Model):
@@ -21,19 +31,19 @@ class Workspace(models.Model):
     The backend is the source of truth for workspace state.
     """
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    runner = models.ForeignKey(
+    id = uuid_primary_key()
+    runner: models.ForeignKey[Runner] = models.ForeignKey(
         Runner,
         on_delete=models.CASCADE,
         related_name="workspaces",
     )
     runner_id: uuid.UUID
-    status = models.CharField(
+    status: models.CharField[str, str] = models.CharField(
         max_length=20,
         choices=WorkspaceStatus.choices,
         default=WorkspaceStatus.CREATING,
     )
-    current_task = models.ForeignKey(
+    current_task: models.ForeignKey[Task | None] = models.ForeignKey(
         "runners.Task",
         null=True,
         blank=True,
@@ -41,66 +51,78 @@ class Workspace(models.Model):
         related_name="current_for_workspaces",
     )
     current_task_id: uuid.UUID | None
-    active_operation = models.CharField(
+    active_operation: models.CharField[str | None, str | None] = models.CharField(  # noqa: DJ001 -- NULL is "no operation" in queries, API and realtime
         max_length=32,
         choices=WorkspaceOperation.choices,
         null=True,
         blank=True,
     )
-    name = models.CharField(max_length=255, default="", blank=True)
-    qemu_vcpus = models.PositiveSmallIntegerField()
-    qemu_memory_mb = models.PositiveIntegerField()
-    qemu_disk_size_gb = models.PositiveIntegerField()
-    desktop_width = models.PositiveIntegerField(
+    name: models.CharField[str, str] = models.CharField(
+        max_length=255, default="", blank=True
+    )
+    qemu_vcpus: models.PositiveSmallIntegerField[int, int] = (
+        models.PositiveSmallIntegerField()
+    )
+    qemu_memory_mb: models.PositiveIntegerField[int, int] = (
+        models.PositiveIntegerField()
+    )
+    qemu_disk_size_gb: models.PositiveIntegerField[int, int] = (
+        models.PositiveIntegerField()
+    )
+    desktop_width: models.PositiveIntegerField[int, int] = models.PositiveIntegerField(
         default=1920,
         help_text=(
             "Fixed Xvnc framebuffer width in pixels. Applied the next "
             "time the desktop starts."
         ),
     )
-    desktop_height = models.PositiveIntegerField(
+    desktop_height: models.PositiveIntegerField[int, int] = models.PositiveIntegerField(
         default=1080,
         help_text=(
             "Fixed Xvnc framebuffer height in pixels. Applied the next "
             "time the desktop starts."
         ),
     )
-    base_image_instance = models.ForeignKey(
+    base_image_instance: models.ForeignKey[ImageInstance] = models.ForeignKey(
         "runners.ImageInstance",
         on_delete=models.PROTECT,
         related_name="dependent_workspaces",
         help_text="The concrete runtime image this workspace was created from.",
     )
     base_image_instance_id: uuid.UUID
-    pending_base_image_instance = models.ForeignKey(
-        "runners.ImageInstance",
-        on_delete=models.PROTECT,
-        null=True,
-        blank=True,
-        related_name="pending_workspaces",
-        help_text=(
-            "Target image version of an in-flight or failed recreate. It pins "
-            "the version until the workspace has been provisioned from it."
-        ),
+    pending_base_image_instance: models.ForeignKey[ImageInstance | None] = (
+        models.ForeignKey(
+            "runners.ImageInstance",
+            on_delete=models.PROTECT,
+            null=True,
+            blank=True,
+            related_name="pending_workspaces",
+            help_text=(
+                "Target image version of an in-flight or failed recreate. It pins "
+                "the version until the workspace has been provisioned from it."
+            ),
+        )
     )
     pending_base_image_instance_id: uuid.UUID | None
-    repos = models.JSONField(
+    repos: models.JSONField[list[str], list[str]] = models.JSONField(
         default=list,
         db_default=models.Value([], output_field=models.JSONField()),
         blank=True,
         help_text="Repositories cloned on top of the base image when provisioning.",
     )
-    credentials = models.ManyToManyField(
-        "credentials.Credential",
-        blank=True,
-        related_name="workspaces",
-        help_text=(
-            "Credentials currently attached to this workspace. These are used "
-            "when checking agent availability and when injecting env vars or "
-            "SSH keys into the workspace runtime."
-        ),
+    credentials: models.ManyToManyField[Credential, models.Model] = (
+        models.ManyToManyField(
+            "credentials.Credential",
+            blank=True,
+            related_name="workspaces",
+            help_text=(
+                "Credentials currently attached to this workspace. These are used "
+                "when checking agent availability and when injecting env vars or "
+                "SSH keys into the workspace runtime."
+            ),
+        )
     )
-    credentials_present = models.BooleanField(
+    credentials_present: models.BooleanField[bool, bool] = models.BooleanField(
         default=False,
         help_text=(
             "True if credential material is currently on the workspace disk. "
@@ -108,51 +130,51 @@ class Workspace(models.Model):
             "removes the secrets. External stops leave this true."
         ),
     )
-    created_by = models.ForeignKey(
+    created_by: models.ForeignKey[User] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="workspaces",
     )
     created_by_id: int
-    last_activity_at = models.DateTimeField(
+    last_activity_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
         default=timezone.now,
         help_text="Timestamp of the most recent user- or session-driven activity.",
     )
-    disk_used_bytes = models.BigIntegerField(
-        null=True,
-        blank=True,
-        help_text="Last observed bytes used on the workspace filesystem.",
+    disk_used_bytes: models.BigIntegerField[int | None, int | None] = (
+        models.BigIntegerField(
+            null=True,
+            blank=True,
+            help_text="Last observed bytes used on the workspace filesystem.",
+        )
     )
-    disk_free_bytes = models.BigIntegerField(
-        null=True,
-        blank=True,
-        help_text="Last observed writable bytes on the workspace filesystem.",
+    disk_free_bytes: models.BigIntegerField[int | None, int | None] = (
+        models.BigIntegerField(
+            null=True,
+            blank=True,
+            help_text="Last observed writable bytes on the workspace filesystem.",
+        )
     )
-    disk_total_bytes = models.BigIntegerField(
-        null=True,
-        blank=True,
-        help_text="Last observed size of the workspace filesystem.",
+    disk_total_bytes: models.BigIntegerField[int | None, int | None] = (
+        models.BigIntegerField(
+            null=True,
+            blank=True,
+            help_text="Last observed size of the workspace filesystem.",
+        )
     )
-    disk_usage_observed_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text="When the workspace filesystem usage was last observed.",
+    disk_usage_observed_at = optional_timestamp(
+        help_text="When the workspace filesystem usage was last observed."
     )
-    delete_requested_at = models.DateTimeField(null=True, blank=True)
-    delete_started_at = models.DateTimeField(null=True, blank=True)
-    delete_confirmed_at = models.DateTimeField(null=True, blank=True)
-    delete_last_error = models.TextField(blank=True, default="")
-    delete_attempt_count = models.PositiveIntegerField(default=0)
-    lifecycle_error = models.TextField(
-        blank=True,
-        default="",
-        help_text=(
-            "Why the latest lifecycle operation failed. Kept after its fence is "
-            "released and cleared when the next lifecycle operation starts."
-        ),
+    delete_requested_at = optional_timestamp()
+    delete_started_at = optional_timestamp()
+    delete_confirmed_at = optional_timestamp()
+    delete_last_error = blank_text()
+    delete_attempt_count = counter()
+    lifecycle_error = blank_text(
+        help_text="Why the latest lifecycle operation failed. Kept after its fence is "
+        "released and cleared when the next lifecycle operation starts."
     )
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
     #: Whether an agent session is busy; set by service reads, never stored.
     has_active_harness_session: bool = False
 
@@ -160,25 +182,29 @@ class Workspace(models.Model):
         db_table = "runners_workspace"
         ordering = ["-created_at"]
 
+    def __str__(self) -> str:
+        return f"Workspace({self.name}, {self.status})"
+
     @property
     def intervention_required(self) -> bool:
         """A failed task retains its fence until automatic runner verification."""
-        return bool(self.current_task_id and self.current_task.status == "failed")
+        return self._failed_fence() is not None
 
     @property
     def lifecycle_diagnostic(self) -> str:
         """Explain a retained fence, otherwise the latest lifecycle failure."""
-        if self.intervention_required:
-            return self.current_task.error
-        return self.lifecycle_error
+        failed = self._failed_fence()
+        return self.lifecycle_error if failed is None else failed.error
 
     @property
     def guest_os(self) -> str:
         """Operating system of the guest, inherited from the workspace image."""
         return self.base_image_instance.guest_os
 
-    def __str__(self) -> str:
-        return f"Workspace({self.name}, {self.status})"
+    def _failed_fence(self) -> Task | None:
+        """Return the failed task that still holds the lifecycle fence."""
+        task = self.current_task
+        return task if task is not None and task.status == "failed" else None
 
 
 class Task(models.Model):
@@ -191,14 +217,14 @@ class Task(models.Model):
     match results to requests.
     """
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    runner = models.ForeignKey(
+    id = uuid_primary_key()
+    runner: models.ForeignKey[Runner] = models.ForeignKey(
         Runner,
         on_delete=models.CASCADE,
         related_name="tasks",
     )
     runner_id: uuid.UUID
-    workspace = models.ForeignKey(
+    workspace: models.ForeignKey[Workspace | None] = models.ForeignKey(
         Workspace,
         on_delete=models.CASCADE,
         null=True,
@@ -206,15 +232,17 @@ class Task(models.Model):
         related_name="tasks",
     )
     workspace_id: uuid.UUID | None
-    type = models.CharField(max_length=40, choices=TaskType.choices)
-    status = models.CharField(
+    type: models.CharField[str, str] = models.CharField(
+        max_length=40, choices=TaskType.choices
+    )
+    status: models.CharField[str, str] = models.CharField(
         max_length=20,
         choices=TaskStatus.choices,
         default=TaskStatus.PENDING,
     )
-    error = models.TextField(blank=True, default="")
-    created_at = models.DateTimeField(auto_now_add=True)
-    completed_at = models.DateTimeField(null=True, blank=True)
+    error = blank_text()
+    created_at = creation_timestamp()
+    completed_at = optional_timestamp()
     lifecyclecommand: LifecycleCommand
 
     class Meta:
@@ -250,8 +278,8 @@ class WorkspaceProcess(models.Model):
     ``(workspace, name, session_id)`` so parallel sessions never collide.
     """
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    workspace = models.ForeignKey(
+    id = uuid_primary_key()
+    workspace: models.ForeignKey[Workspace] = models.ForeignKey(
         Workspace,
         on_delete=models.CASCADE,
         related_name="processes",
@@ -261,7 +289,7 @@ class WorkspaceProcess(models.Model):
         ),
     )
     workspace_id: uuid.UUID
-    name = models.CharField(
+    name: models.CharField[str, str] = models.CharField(
         max_length=255,
         default="",
         blank=False,
@@ -270,11 +298,8 @@ class WorkspaceProcess(models.Model):
             "Unique per workspace (case-sensitive); restarts reuse the row."
         ),
     )
-    run_count = models.PositiveIntegerField(
-        default=0,
-        help_text="Number of starts of this named application.",
-    )
-    kind = models.CharField(
+    run_count = counter(help_text="Number of starts of this named application.")
+    kind: models.CharField[str, str] = models.CharField(
         max_length=20,
         default="persistent",
         help_text=(
@@ -283,19 +308,27 @@ class WorkspaceProcess(models.Model):
             "stopped automatically when the owning harness run finishes."
         ),
     )
-    command = models.TextField(
+    command: models.TextField[str, str] = models.TextField(
         help_text="Shell command the process was started with.",
     )
-    workdir = models.CharField(max_length=1024, default="/workspace")
-    pid = models.IntegerField(null=True, blank=True)
-    log_path = models.CharField(max_length=1024, blank=True, default="")
-    status = models.CharField(
+    workdir: models.CharField[str, str] = models.CharField(
+        max_length=1024, default="/workspace"
+    )
+    pid: models.IntegerField[int | None, int | None] = models.IntegerField(
+        null=True, blank=True
+    )
+    log_path: models.CharField[str, str] = models.CharField(
+        max_length=1024, blank=True, default=""
+    )
+    status: models.CharField[str, str] = models.CharField(
         max_length=20,
         choices=ProcessStatus.choices,
         default=ProcessStatus.RUNNING,
     )
-    exit_code = models.IntegerField(null=True, blank=True)
-    created_by = models.ForeignKey(
+    exit_code: models.IntegerField[int | None, int | None] = models.IntegerField(
+        null=True, blank=True
+    )
+    created_by: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -303,7 +336,7 @@ class WorkspaceProcess(models.Model):
         related_name="workspace_processes",
     )
     created_by_id: int | None
-    session_id = models.UUIDField(
+    session_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = models.UUIDField(
         null=True,
         blank=True,
         db_index=True,
@@ -313,9 +346,9 @@ class WorkspaceProcess(models.Model):
             "processes (scope of the temp name + cleanup hook target)."
         ),
     )
-    started_at = models.DateTimeField(auto_now_add=True)
-    ended_at = models.DateTimeField(null=True, blank=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    started_at = creation_timestamp()
+    ended_at = optional_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "runners_workspace_process"
@@ -346,36 +379,65 @@ class WorkspaceProcess(models.Model):
 class LifecycleCommand(models.Model):
     """One durable intent/outbox per Task, not a second execution state machine."""
 
-    task = models.OneToOneField(Task, primary_key=True, on_delete=models.CASCADE)
+    task: models.OneToOneField[Task] = models.OneToOneField(
+        Task, primary_key=True, on_delete=models.CASCADE
+    )
     task_id: uuid.UUID
-    event = models.CharField(max_length=80, blank=True)
-    payload = models.JSONField(default=dict)
-    target = models.CharField(max_length=512, blank=True)
-    attempt = models.PositiveIntegerField(default=1)
-    deliveries = models.PositiveIntegerField(default=0)
-    phase = models.CharField(max_length=40, default="intent")
-    heartbeat_at = models.DateTimeField(null=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    deadline_at = models.DateTimeField()
-    next_delivery_at = models.DateTimeField(default=timezone.now)
-    lease_until = models.DateTimeField(default=timezone.now)
+    event: models.CharField[str, str] = models.CharField(max_length=80, blank=True)
+    #: The operation payload; services build and read it key by key.
+    payload: models.JSONField[dict[str, object], dict[str, object]] = models.JSONField(
+        default=dict
+    )
+    target: models.CharField[str, str] = models.CharField(max_length=512, blank=True)
+    attempt: models.PositiveIntegerField[int, int] = models.PositiveIntegerField(
+        default=1
+    )
+    deliveries = counter()
+    phase: models.CharField[str, str] = models.CharField(
+        max_length=40, default="intent"
+    )
+    heartbeat_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(null=True)
+    )
+    created_at = creation_timestamp()
+    deadline_at: models.DateTimeField[datetime, datetime] = models.DateTimeField()
+    next_delivery_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
+        default=timezone.now
+    )
+    lease_until: models.DateTimeField[datetime, datetime] = models.DateTimeField(
+        default=timezone.now
+    )
+
+    def __str__(self) -> str:
+        return f"LifecycleCommand({self.task_id}, {self.event}, {self.phase})"
 
 
 class CaptureRequest(models.Model):
     """Durable QEMU stop/capture/resume orchestration, separate from Task execution."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    workspace = models.ForeignKey(Workspace, on_delete=models.PROTECT)
+    id = uuid_primary_key()
+    workspace: models.ForeignKey[Workspace] = models.ForeignKey(
+        Workspace, on_delete=models.PROTECT
+    )
     workspace_id: uuid.UUID
-    image = models.OneToOneField("runners.ImageInstance", on_delete=models.PROTECT)
+    image: models.OneToOneField[ImageInstance] = models.OneToOneField(
+        "runners.ImageInstance", on_delete=models.PROTECT
+    )
     image_id: uuid.UUID
-    phase = models.CharField(max_length=32, default="stop")
-    prior_running = models.BooleanField(default=False)
-    resume_suppressed = models.BooleanField(default=False)
-    child = models.ForeignKey(Task, null=True, on_delete=models.PROTECT)
+    phase: models.CharField[str, str] = models.CharField(max_length=32, default="stop")
+    prior_running: models.BooleanField[bool, bool] = models.BooleanField(default=False)
+    resume_suppressed: models.BooleanField[bool, bool] = models.BooleanField(
+        default=False
+    )
+    child: models.ForeignKey[Task | None] = models.ForeignKey(
+        Task, null=True, on_delete=models.PROTECT
+    )
     child_id: uuid.UUID | None
-    diagnostic = models.TextField(blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
+    diagnostic: models.TextField[str, str] = models.TextField(blank=True)
+    created_at = creation_timestamp()
+
+    def __str__(self) -> str:
+        return f"CaptureRequest({self.workspace_id}, {self.phase})"
 
 
 class WorkspaceRecreateRequest(models.Model):
@@ -391,24 +453,33 @@ class WorkspaceRecreateRequest(models.Model):
         UPDATE = "update", "Update"
         CAPTURE = "capture", "Capture"
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    workspace = models.ForeignKey(
+    id = uuid_primary_key()
+    workspace: models.ForeignKey[Workspace] = models.ForeignKey(
         Workspace, on_delete=models.PROTECT, related_name="recreate_requests"
     )
     workspace_id: uuid.UUID
-    reason = models.CharField(max_length=16, choices=Reason.choices)
-    phase = models.CharField(max_length=16, default="remove")
-    final_running = models.BooleanField(default=True)
-    child = models.ForeignKey(Task, null=True, on_delete=models.PROTECT)
+    reason: models.CharField[str, str] = models.CharField(
+        max_length=16, choices=Reason.choices
+    )
+    phase: models.CharField[str, str] = models.CharField(
+        max_length=16, default="remove"
+    )
+    final_running: models.BooleanField[bool, bool] = models.BooleanField(default=True)
+    child: models.ForeignKey[Task | None] = models.ForeignKey(
+        Task, null=True, on_delete=models.PROTECT
+    )
     child_id: uuid.UUID | None
-    diagnostic = models.TextField(blank=True)
-    requested_by = models.ForeignKey(
+    diagnostic: models.TextField[str, str] = models.TextField(blank=True)
+    requested_by: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL
     )
     requested_by_id: int | None
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "runners_workspace_recreate_request"
         ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"WorkspaceRecreateRequest({self.workspace_id}, {self.reason}, {self.phase})"

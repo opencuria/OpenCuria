@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
+from typing import TYPE_CHECKING
 
 from django.db import models
 
 from apps.runners.enums import RunnerStatus
+from common.models import creation_timestamp, update_timestamp, uuid_primary_key
+
+from .fields import VmMetricsColumn, optional_timestamp
+
+if TYPE_CHECKING:
+    from apps.organizations.models import Organization
 
 
 class Runner(models.Model):
@@ -17,67 +25,91 @@ class Runner(models.Model):
     The backend tracks their connection state and capabilities.
     """
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    name = models.CharField(max_length=255, blank=True, default="")
-    api_token_hash = models.CharField(
+    id = uuid_primary_key()
+    name: models.CharField[str, str] = models.CharField(
+        max_length=255, blank=True, default=""
+    )
+    api_token_hash: models.CharField[str, str] = models.CharField(
         max_length=64,
         unique=True,
         help_text="SHA-256 hash of the runner's API token.",
     )
-    qemu_min_vcpus = models.PositiveSmallIntegerField(default=1)
-    qemu_max_vcpus = models.PositiveSmallIntegerField(default=8)
-    qemu_default_vcpus = models.PositiveSmallIntegerField(default=2)
-    qemu_min_memory_mb = models.PositiveIntegerField(default=1024)
-    qemu_max_memory_mb = models.PositiveIntegerField(default=16384)
-    qemu_default_memory_mb = models.PositiveIntegerField(default=4096)
-    qemu_min_disk_size_gb = models.PositiveIntegerField(default=20)
-    qemu_max_disk_size_gb = models.PositiveIntegerField(default=200)
-    qemu_default_disk_size_gb = models.PositiveIntegerField(default=50)
-    qemu_max_active_vcpus = models.PositiveIntegerField(
-        null=True,
-        blank=True,
-        help_text=(
-            "Optional cap for total vCPUs across active (running) QEMU workspaces."
-        ),
+    qemu_min_vcpus: models.PositiveSmallIntegerField[int, int] = (
+        models.PositiveSmallIntegerField(default=1)
     )
-    qemu_max_active_memory_mb = models.PositiveIntegerField(
-        null=True,
-        blank=True,
-        help_text="Optional cap for total RAM (MiB) across active QEMU workspaces.",
+    qemu_max_vcpus: models.PositiveSmallIntegerField[int, int] = (
+        models.PositiveSmallIntegerField(default=8)
     )
-    qemu_max_active_disk_size_gb = models.PositiveIntegerField(
+    qemu_default_vcpus: models.PositiveSmallIntegerField[int, int] = (
+        models.PositiveSmallIntegerField(default=2)
+    )
+    qemu_min_memory_mb: models.PositiveIntegerField[int, int] = (
+        models.PositiveIntegerField(default=1024)
+    )
+    qemu_max_memory_mb: models.PositiveIntegerField[int, int] = (
+        models.PositiveIntegerField(default=16384)
+    )
+    qemu_default_memory_mb: models.PositiveIntegerField[int, int] = (
+        models.PositiveIntegerField(default=4096)
+    )
+    qemu_min_disk_size_gb: models.PositiveIntegerField[int, int] = (
+        models.PositiveIntegerField(default=20)
+    )
+    qemu_max_disk_size_gb: models.PositiveIntegerField[int, int] = (
+        models.PositiveIntegerField(default=200)
+    )
+    qemu_default_disk_size_gb: models.PositiveIntegerField[int, int] = (
+        models.PositiveIntegerField(default=50)
+    )
+    qemu_max_active_vcpus: models.PositiveIntegerField[int | None, int | None] = (
+        models.PositiveIntegerField(
+            null=True,
+            blank=True,
+            help_text=(
+                "Optional cap for total vCPUs across active (running) QEMU workspaces."
+            ),
+        )
+    )
+    qemu_max_active_memory_mb: models.PositiveIntegerField[int | None, int | None] = (
+        models.PositiveIntegerField(
+            null=True,
+            blank=True,
+            help_text="Optional cap for total RAM (MiB) across active QEMU workspaces.",
+        )
+    )
+    qemu_max_active_disk_size_gb: models.PositiveIntegerField[
+        int | None, int | None
+    ] = models.PositiveIntegerField(
         null=True,
         blank=True,
         help_text=(
             "Optional cap for total disk size (GiB) across active QEMU workspaces."
         ),
     )
-    status = models.CharField(
+    status: models.CharField[str, str] = models.CharField(
         max_length=20,
         choices=RunnerStatus.choices,
         default=RunnerStatus.OFFLINE,
     )
-    sid = models.CharField(
+    sid: models.CharField[str, str] = models.CharField(
         max_length=255,
         blank=True,
         default="",
         help_text="Socket.IO session ID for sending targeted messages.",
     )
-    connected_at = models.DateTimeField(null=True, blank=True)
-    disconnected_at = models.DateTimeField(null=True, blank=True)
-    last_heartbeat_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text="Timestamp of the last heartbeat received from this runner.",
+    connected_at = optional_timestamp()
+    disconnected_at = optional_timestamp()
+    last_heartbeat_at = optional_timestamp(
+        help_text="Timestamp of the last heartbeat received from this runner."
     )
-    organization = models.ForeignKey(
+    organization: models.ForeignKey[Organization] = models.ForeignKey(
         "organizations.Organization",
         on_delete=models.CASCADE,
         related_name="runners",
     )
     organization_id: uuid.UUID
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    created_at = creation_timestamp()
+    updated_at = update_timestamp()
 
     class Meta:
         db_table = "runners_runner"
@@ -89,7 +121,8 @@ class Runner(models.Model):
 
     @property
     def is_online(self) -> bool:
-        return self.status == RunnerStatus.ONLINE
+        """Whether the runner is connected now."""
+        return self.status == RunnerStatus.ONLINE.value
 
 
 class RunnerSystemMetrics(models.Model):
@@ -101,35 +134,37 @@ class RunnerSystemMetrics(models.Model):
     range queries (e.g. "last N minutes") remain efficient.
     """
 
-    runner = models.ForeignKey(
+    runner: models.ForeignKey[Runner] = models.ForeignKey(
         Runner,
         on_delete=models.CASCADE,
         related_name="system_metrics",
     )
     runner_id: uuid.UUID
-    timestamp = models.DateTimeField(
+    timestamp: models.DateTimeField[datetime, datetime] = models.DateTimeField(
         db_index=True,
         help_text="UTC timestamp when these metrics were recorded.",
     )
-    cpu_usage_percent = models.FloatField(
-        help_text="Mean CPU utilisation across all cores (0–100).",
+    cpu_usage_percent: models.FloatField[float, float] = models.FloatField(
+        help_text="Mean CPU utilisation across all cores (0\u2013100).",
     )
-    ram_used_bytes = models.BigIntegerField(
+    ram_used_bytes: models.BigIntegerField[int, int] = models.BigIntegerField(
         help_text="RAM currently in use (bytes).",
     )
-    ram_total_bytes = models.BigIntegerField(
+    ram_total_bytes: models.BigIntegerField[int, int] = models.BigIntegerField(
         help_text="Total installed RAM (bytes).",
     )
-    disk_used_bytes = models.BigIntegerField(
+    disk_used_bytes: models.BigIntegerField[int, int] = models.BigIntegerField(
         help_text="Disk space used on the root filesystem (bytes).",
     )
-    disk_total_bytes = models.BigIntegerField(
+    disk_total_bytes: models.BigIntegerField[int, int] = models.BigIntegerField(
         help_text="Total disk capacity of the root filesystem (bytes).",
     )
-    vm_metrics = models.JSONField(
-        null=True,
-        blank=True,
-        help_text="Per-VM usage metrics keyed by workspace ID.",
+    vm_metrics: models.JSONField[VmMetricsColumn | None, VmMetricsColumn | None] = (
+        models.JSONField(
+            null=True,
+            blank=True,
+            help_text="Per-VM usage metrics keyed by workspace ID.",
+        )
     )
 
     class Meta:

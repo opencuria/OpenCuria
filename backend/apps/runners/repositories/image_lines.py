@@ -73,10 +73,12 @@ class ImageLineRepository:
     @staticmethod
     def line_of(image: ImageInstance) -> ImageLine:
         """Return the captured or definition line a version belongs to."""
-        if image.captured_image_id:
-            line = image.captured_image
+        line = image.captured_image
+        if line is not None:
             return ImageLine("captured", line.id, line.name, line.runner_id)
         job = image.build_job
+        if job is None:
+            raise ValueError(f"Image version {image.id} belongs to no image line")
         return ImageLine("definition", job.id, job.image_definition.name, job.runner_id)
 
     @staticmethod
@@ -99,7 +101,7 @@ class ImageLineRepository:
         lines: list[ImageLine],
     ) -> dict[ImageLine, ImageInstance | None]:
         """Resolve selected versions in at most one query per line kind."""
-        selected_by_key: dict[tuple[str, uuid.UUID], ImageInstance] = {}
+        selected_by_key: dict[tuple[str, uuid.UUID], ImageInstance | None] = {}
         captured = {line.id for line in lines if line.kind == "captured"}
         definitions = {line.id for line in lines if line.kind == "definition"}
         if captured:

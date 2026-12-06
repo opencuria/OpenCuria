@@ -49,7 +49,7 @@ def _publish(image: ImageInstance, task) -> None:
     Workspace.objects.filter(pk=image.origin_workspace_id).update(active_operation=None)
 
 
-def _definitions(image: ImageInstance) -> dict[str, dict[str, object]]:
+def _definitions(image: ImageInstance) -> dict[str, dict[str, str]]:
     return {item["name"]: item for item in image.process_definitions}
 
 

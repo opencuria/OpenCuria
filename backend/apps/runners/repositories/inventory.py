@@ -361,7 +361,7 @@ class _RuntimeRecorder:
             snapshot=snapshot,
             collected_at=collected,
             complete=scan.get("complete") is True,
-            errors=scan.get("errors", []),
+            errors=_texts(scan.get("errors", [])),
             filesystems=scan.get("filesystems", []),
             foreign_resource_count=foreign,
         )

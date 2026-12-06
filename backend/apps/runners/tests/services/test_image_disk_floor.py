@@ -31,7 +31,7 @@ from apps.runners.services.workspace_configuration import (
     WorkspaceConfigurationService,
     WorkspaceSelection,
 )
-from apps.runners.tests.support import has_busy_agent, scan
+from apps.runners.tests.support import has_busy_agent, required, scan
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -218,4 +218,4 @@ def test_capture_corrects_source_disk_before_replacement_admission(
     else:
         assert outcome is None
         recreated = WorkspaceRecreateRequest.objects.get(workspace=stopped_workspace)
-        assert recreated.child.type == "remove_workspace"
+        assert required(recreated.child).type == "remove_workspace"

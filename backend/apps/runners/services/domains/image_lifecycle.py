@@ -121,7 +121,7 @@ class ImageLifecycleService:
             )
 
         build = await sync_to_async(self.build_jobs.activate)(build.id)
-        if instance.status == ImageInstance.Status.RETIRED:
+        if instance.status == ImageInstance.Status.RETIRED.value:
             await sync_to_async(self.image_instances.mark_ready_from_retired)(
                 instance.id
             )
