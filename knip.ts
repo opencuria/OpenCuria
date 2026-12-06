@@ -45,6 +45,9 @@ const config: KnipConfig = {
       includeEntryExports: true,
       entry: ["eslint.shared.ts"],
       project: ["*.{ts,mjs,cjs}"],
+      // npm run lint:dupes runs jscpd from scripts/repo_rules/clones.py
+      // (node_modules/.bin/jscpd), which knip cannot follow.
+      ignoreDependencies: ["jscpd"],
     },
     webapp: {
       includeEntryExports: true,
