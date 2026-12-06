@@ -189,15 +189,8 @@ async def test_scheduled_admission_error_returns_session_to_idle(
     assert "Run admission failed" in messages[-1].error
 
 
-@pytest.mark.parametrize("credential_type", ["mcp_oauth", "env"])
-async def test_scheduled_plugin_credential_failure_finishes_run(
-    harness_workspace, credential_type, monkeypatch
-) -> None:
-    """Live requirements fail closed and release the scheduled run ledger."""
-    from datetime import time, timedelta
-
-    from django.utils import timezone
-
+def _require_plugin_credential(workspace, credential_type: str) -> None:
+    """Activate a plugin whose MCP server needs a credential the workspace lacks."""
     from apps.credentials.models import CredentialService
     from apps.plugins.models import (
         OrgPluginActivation,
@@ -206,27 +199,10 @@ async def test_scheduled_plugin_credential_failure_finishes_run(
         PluginMcpServer,
         WorkspacePluginActivation,
     )
-    from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
-    from apps.scheduled_tasks.repositories.tasks import ScheduledTaskRepository
-    from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
 
-    org = harness_workspace.runner.organization
-    task = ScheduledTask.objects.create(
-        organization=org,
-        owner=harness_workspace.created_by,
-        workspace=harness_workspace,
-        name="Credential failure",
-        prompt="Check workspace",
-        model="fake-model",
-        local_time=time(9),
-        timezone_name="UTC",
-        next_run_at=timezone.now() + timedelta(days=1),
-    )
-    ledger = ScheduledTaskRepository.create_manual_run(task, timezone.now())
-    # Change the live workspace after the occurrence snapshot was captured.
     oauth = credential_type == "mcp_oauth"
     credential_service = CredentialService.objects.create(
-        organization=org,
+        organization=workspace.runner.organization,
         name="Required account",
         slug=f"required-{uuid.uuid4().hex}",
         credential_type=credential_type,
@@ -234,7 +210,9 @@ async def test_scheduled_plugin_credential_failure_finishes_run(
         oauth_server_url="https://mcp.example.com/mcp" if oauth else "",
     )
     plugin = Plugin.objects.create(
-        organization=org, name="Required plugin", slug="required-plugin"
+        organization=workspace.runner.organization,
+        name="Required plugin",
+        slug="required-plugin",
     )
     PluginCredentialRequirement.objects.create(
         plugin=plugin, key="account", credential_service=credential_service
@@ -250,8 +228,43 @@ async def test_scheduled_plugin_credential_failure_finishes_run(
         auth_type="oauth" if oauth else "none",
         oauth_requirement_key="account" if oauth else "",
     )
-    OrgPluginActivation.objects.create(organization=org, plugin=plugin)
-    WorkspacePluginActivation.objects.create(workspace=harness_workspace, plugin=plugin)
+    OrgPluginActivation.objects.create(
+        organization=workspace.runner.organization, plugin=plugin
+    )
+    WorkspacePluginActivation.objects.create(workspace=workspace, plugin=plugin)
+
+
+@pytest.mark.parametrize("credential_type", ["mcp_oauth", "env"])
+async def test_scheduled_plugin_credential_failure_finishes_run(
+    harness_workspace, credential_type, monkeypatch
+) -> None:
+    """Live requirements fail closed and release the scheduled run ledger."""
+    from datetime import time, timedelta
+
+    from django.utils import timezone
+
+    from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
+    from apps.scheduled_tasks.repositories.tasks import ScheduledTaskRepository
+    from apps.scheduled_tasks.services.launcher import (
+        RunConfiguration,
+        ScheduledRunLauncher,
+    )
+
+    org = harness_workspace.runner.organization
+    task = ScheduledTask.objects.create(
+        organization=org,
+        owner=harness_workspace.created_by,
+        workspace=harness_workspace,
+        name="Credential failure",
+        prompt="Check workspace",
+        model="fake-model",
+        local_time=time(9),
+        timezone_name="UTC",
+        next_run_at=timezone.now() + timedelta(days=1),
+    )
+    ledger = ScheduledTaskRepository.create_manual_run(task, timezone.now())
+    # Change the live workspace after the occurrence snapshot was captured.
+    _require_plugin_credential(harness_workspace, credential_type)
     provider_calls = []
 
     def forbidden_provider(_organization_id):
@@ -264,22 +277,26 @@ async def test_scheduled_plugin_credential_failure_finishes_run(
         service.metadata, "generate_title", lambda **kw: asyncio.sleep(0)
     )
     scheduler = ScheduledRunLauncher(harness=service)
-    run = await scheduler._create_and_start_run(task, ledger, service)
-    background = service.run_registry.get_task(str(run.session.id))
+    configuration = RunConfiguration.of(task, ledger.configuration_snapshot)
+    run = await scheduler._create_and_start_run(configuration, ledger, service)
+    session, assistant = run.session, run.assistant_message
+    assert session is not None
+    assert assistant is not None
+    background = service.run_registry.get_task(str(session.id))
     if background is not None:
         await background
     await scheduler.reconcile_runs()
 
     run.refresh_from_db()
-    run.session.refresh_from_db()
-    run.assistant_message.refresh_from_db()
+    session.refresh_from_db()
+    assistant.refresh_from_db()
     assert run.status == ScheduledTaskRun.Status.ERROR
-    assert run.assistant_message.finish == "error"
-    assert run.assistant_message.completed_at is not None
+    assert assistant.finish == "error"
+    assert assistant.completed_at is not None
     assert "required" in run.error.lower()
-    assert run.session.status == "idle"
-    assert not service.is_running(run.session.id)
-    assert service.run_registry.get(str(run.session.id)) is None
+    assert session.status == "idle"
+    assert not service.is_running(session.id)
+    assert service.run_registry.get(str(session.id)) is None
     assert provider_calls == []
     statuses = [e for e in events if e["event"] == FRONTEND_EVENT_STATUS]
     assert statuses[-1]["status"] == "idle"

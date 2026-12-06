@@ -6,8 +6,13 @@ import asyncio
 import uuid
 from typing import Any
 
+from typing_extensions import override
+
 from apps.harness.engines.claude.errors import ClaudeTranscriptError
-from apps.harness.engines.connections import AuthConfiguration
+from apps.harness.engines.connections import (
+    AuthConfiguration,
+    EngineConnectionService,
+)
 from apps.harness.engines.runs import HarnessRunService
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.permissions.service import PermissionService
@@ -17,14 +22,21 @@ from apps.harness.tests.engines.claude.bridge_support import permission_decision
 from apps.harness.tests.fakes import FakeAccessor
 
 
-class FakeConnectionService:
+class FakeConnectionService(EngineConnectionService):
     """Return opaque test auth material without consulting real credentials."""
 
     def __init__(self, connection_id: uuid.UUID) -> None:
+        super().__init__()
         self.connection_id = connection_id
         self.resolutions: list[tuple[Any, Any, Any]] = []
 
-    def resolve(self, organization_id, user_id, connection_id=None):
+    @override
+    def resolve(
+        self,
+        organization_id: uuid.UUID,
+        user_id: object,
+        connection_id: uuid.UUID | str | None = None,
+    ) -> AuthConfiguration:
         self.resolutions.append((organization_id, user_id, connection_id))
         return AuthConfiguration(
             auth_type="api_token",
@@ -316,7 +328,7 @@ def claude_service(
     connections = FakeConnectionService(connection_id)
     service = HarnessService(
         emit=emit,
-        permissions=permissions,
+        permissions=permissions or PermissionService(),
         accessor_factory=fake_accessor_factory,
         engine_registry=registry,
         engine_connections=connections,

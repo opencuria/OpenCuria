@@ -69,8 +69,13 @@ def _record(session_id: uuid.UUID) -> dict[str, Any]:
     }
 
 
-def _rollout(record: dict[str, Any]) -> list[dict[str, Any]]:
-    data = base64.b64decode(record["files"][0]["data"])
+def _rollout(record: object) -> list[dict[str, Any]]:
+    assert isinstance(record, dict)
+    files = record["files"]
+    assert isinstance(files, list)
+    first = files[0]
+    assert isinstance(first, dict)
+    data = base64.b64decode(str(first["data"]))
     return [json.loads(line) for line in data.splitlines() if line]
 
 
