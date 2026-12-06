@@ -15,6 +15,10 @@ import {
 } from '@opencuria/chat-core/scheduleDrafts'
 
 export const MINUTES_PER_DAY = 24 * 60
+/** Workspace filter value that shows every workspace. */
+export const ALL_WORKSPACES = 'all'
+/** Time zone choice that follows the browser's zone. */
+export const BROWSER_ZONE = 'browser'
 /** Shortest drawn event; used for overlap layout so chips never cover each other. */
 const MIN_EVENT_MINUTES = 30
 /** Runs closer than a drawn chip merge into one series band. */

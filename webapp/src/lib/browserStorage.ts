@@ -52,6 +52,8 @@ export const STORED = {
   /** Tree or list view of a commit's changed files. */
   commitFilesView: local('opencuria:git:cdvViewType'),
   commitDetailsHeight: local('opencuria:git:cdvHeight'),
+  /** Time zone the schedule calendar shows (`browser` or an IANA zone). */
+  scheduleTimeZone: local('opencuria:schedule-time-zone'),
   /** Workspace draft the create dialog resumes after a detour. */
   activeWorkspaceDraft: session('opencuria:workspace-draft-active'),
 } as const satisfies Record<string, StoredKey>

@@ -5,20 +5,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { useLocalStorage, useMediaQuery, useNow } from '@vueuse/core'
-import { CalendarClock, ChevronLeft, ChevronRight, Globe, Plus, RefreshCw } from '@lucide/vue'
+import { useIntervalFn, useMediaQuery, useNow } from '@vueuse/core'
+import { CalendarClock, Plus, RefreshCw } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ScheduleBlockDetails from '@/components/scheduled-tasks/ScheduleBlockDetails.vue'
+import ScheduleIntro from '@/components/scheduled-tasks/ScheduleIntro.vue'
 import ScheduleTaskRail from '@/components/scheduled-tasks/ScheduleTaskRail.vue'
+import ScheduleToolbar from '@/components/scheduled-tasks/ScheduleToolbar.vue'
 import ScheduleWeekGrid from '@/components/scheduled-tasks/ScheduleWeekGrid.vue'
 import { usePolling } from '@/composables/usePolling'
 import {
@@ -29,6 +24,8 @@ import {
 } from '@opencuria/chat-core/scheduledTasks'
 import { describeSchedule } from '@opencuria/chat-core/scheduleDrafts'
 import {
+  ALL_WORKSPACES,
+  BROWSER_ZONE,
   addDays,
   browserTimeZone,
   buildCalendarBlocks,
@@ -48,24 +45,37 @@ import {
   zonedTime,
 } from '@/lib/scheduleCalendar'
 import type { CalendarBlock, CalendarDay, SchedulePatch } from '@/lib/scheduleCalendar'
+import { STORED, readStored, writeStored } from '@/lib/browserStorage'
 import { listScheduledTaskRuns, runScheduledTaskNow } from '@/services/scheduledTasks.api'
 import type { ScheduledTask, ScheduledTaskRun } from '@opencuria/chat-core/scheduledTasks'
 import { useNotificationStore } from '@/stores/notifications'
 import { useScheduledTaskStore } from '@/stores/scheduledTasks'
 import { useWorkspaceStore } from '@/stores/workspaces'
 
-const ALL_WORKSPACES = 'all'
-const BROWSER_ZONE = 'browser'
-
 const router = useRouter()
 const taskStore = useScheduledTaskStore()
 const workspaceStore = useWorkspaceStore()
 const notifications = useNotificationStore()
 const isMobile = useMediaQuery('(max-width: 767px)')
-const now = useNow({ interval: 60_000 })
+const now = useNow({ scheduler: (update) => useIntervalFn(update, 60_000) })
+
+function storedZoneChoice(): string {
+  try {
+    return readStored(STORED.scheduleTimeZone) ?? BROWSER_ZONE
+  } catch {
+    return BROWSER_ZONE
+  }
+}
 
 /** Times show in the browser's zone unless the user picked another one. */
-const zoneChoice = useLocalStorage('opencuria:schedule-time-zone', BROWSER_ZONE)
+const zoneChoice = ref(storedZoneChoice())
+watch(zoneChoice, (choice) => {
+  try {
+    writeStored(STORED.scheduleTimeZone, choice)
+  } catch {
+    // Without browser storage the choice lasts for this visit.
+  }
+})
 const browserZone = browserTimeZone()
 const zone = computed(() =>
   zoneChoice.value !== BROWSER_ZONE && isValidTimeZone(zoneChoice.value)
@@ -203,9 +213,9 @@ function setBusy(taskId: string, busy: boolean): void {
 }
 
 function clearOverride(taskId: string): void {
-  const rest = { ...overrides.value }
-  delete rest[taskId]
-  overrides.value = rest
+  overrides.value = Object.fromEntries(
+    Object.entries(overrides.value).filter(([id]) => id !== taskId),
+  )
 }
 
 /** Latest run history per task (the API returns each task's recent runs). */
@@ -216,10 +226,11 @@ async function loadRuns(): Promise<void> {
   const results = await Promise.allSettled(ids.map((id) => listScheduledTaskRuns(id)))
   if (generation !== runsGeneration) return
   const next: Record<string, ScheduledTaskRun[]> = {}
-  results.forEach((result, index) => {
-    const id = ids[index]!
-    if (result.status === 'fulfilled') next[id] = result.value
-    else if (runsByTask.value[id]) next[id] = runsByTask.value[id]
+  ids.forEach((id, index) => {
+    const result = results[index]
+    const previous = runsByTask.value[id]
+    if (result?.status === 'fulfilled') next[id] = result.value
+    else if (previous) next[id] = previous
   })
   runsByTask.value = next
 }
@@ -397,78 +408,20 @@ onMounted(startRunsPolling)
       </aside>
 
       <section class="flex min-w-0 flex-1 flex-col">
-        <div
-          class="flex min-h-12 shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-3 py-2"
-        >
-          <Button
-            variant="outline"
-            size="sm"
-            :disabled="showsToday"
-            data-testid="schedule-today"
-            @click="goToday"
-            >Today</Button
-          >
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            :aria-label="isMobile ? 'Previous day' : 'Previous week'"
-            data-testid="schedule-prev"
-            @click="navigate(-1)"
-            ><ChevronLeft
-          /></Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            :aria-label="isMobile ? 'Next day' : 'Next week'"
-            data-testid="schedule-next"
-            @click="navigate(1)"
-            ><ChevronRight
-          /></Button>
-          <h3 class="ml-1 min-w-0 truncate text-sm font-semibold" data-testid="schedule-range">
-            {{ rangeLabel }}
-          </h3>
-          <div class="flex w-full items-center gap-1.5 sm:ml-auto sm:w-auto">
-            <Select v-model="zoneChoice">
-              <SelectTrigger
-                size="sm"
-                class="min-w-0 flex-1 rounded-lg sm:w-44 sm:flex-none"
-                :title="`Times shown in ${zone}`"
-                aria-label="Time zone"
-                data-testid="schedule-time-zone"
-                ><Globe class="size-3.5 text-muted-foreground" /><SelectValue
-              /></SelectTrigger>
-              <SelectContent>
-                <SelectItem :value="BROWSER_ZONE">Browser · {{ browserZone }}</SelectItem>
-                <SelectItem v-for="option in zoneOptions" :key="option" :value="option">{{
-                  option
-                }}</SelectItem>
-              </SelectContent>
-            </Select>
-            <Select v-if="scheduledWorkspaces.length > 1" v-model="workspaceFilter">
-              <SelectTrigger
-                size="sm"
-                class="min-w-0 flex-1 rounded-lg sm:w-48 sm:flex-none"
-                aria-label="Filter by workspace"
-                data-testid="schedule-workspace-filter"
-                ><SelectValue
-              /></SelectTrigger>
-              <SelectContent>
-                <SelectItem :value="ALL_WORKSPACES">All workspaces</SelectItem>
-                <SelectItem
-                  v-for="workspace in scheduledWorkspaces"
-                  :key="workspace.id"
-                  :value="workspace.id"
-                  ><span class="flex min-w-0 items-center gap-2"
-                    ><span
-                      class="size-2 shrink-0 rounded-full"
-                      :style="{ backgroundColor: colors.get(workspace.id) }"
-                    /><span class="truncate">{{ workspace.name }}</span></span
-                  ></SelectItem
-                >
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
+        <ScheduleToolbar
+          v-model:zone-choice="zoneChoice"
+          v-model:workspace-filter="workspaceFilter"
+          :shows-today="showsToday"
+          :single-day="isMobile"
+          :range-label="rangeLabel"
+          :zone="zone"
+          :browser-zone="browserZone"
+          :zone-options="zoneOptions"
+          :workspaces="scheduledWorkspaces"
+          :colors="colors"
+          @today="goToday"
+          @navigate="navigate"
+        />
 
         <div
           v-if="isMobile"
@@ -519,32 +472,7 @@ onMounted(startRunsPolling)
             @select="selectBlock"
             @move="moveBlock"
           />
-          <!-- First use: explain the calendar without blocking clicks on free slots. -->
-          <div
-            v-if="showIntro"
-            class="pointer-events-none absolute inset-0 z-40 flex items-center justify-center p-4"
-          >
-            <div
-              class="pointer-events-auto w-full max-w-sm rounded-xl border border-border bg-card shadow-[0_2px_4px_rgb(0_0_0/0.04),0_16px_40px_-12px_rgb(0_0_0/0.18)]"
-              data-testid="schedule-intro"
-            >
-              <EmptyState
-                :icon="CalendarClock"
-                title="Put an agent on a schedule"
-                description="Each run starts a new chat in the workspace you pick, for daily reports, dependency checks or weekly cleanups."
-                class="py-8"
-              >
-                <template #action>
-                  <Button size="sm" data-testid="schedule-intro-new" @click="openNew()"
-                    ><Plus />New task</Button
-                  >
-                  <p class="mt-1 basis-full text-xs text-muted-foreground">
-                    Or pick a free slot in the calendar.
-                  </p>
-                </template>
-              </EmptyState>
-            </div>
-          </div>
+          <ScheduleIntro v-if="showIntro" @new="openNew()" />
         </div>
       </section>
     </div>

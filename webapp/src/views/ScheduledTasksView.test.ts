@@ -5,7 +5,9 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { defineComponent } from 'vue'
 import { toast } from 'vue-sonner'
 import ScheduledTasksView from './ScheduledTasksView.vue'
+import ScheduleToolbar from '@/components/scheduled-tasks/ScheduleToolbar.vue'
 import ScheduleWeekGrid from '@/components/scheduled-tasks/ScheduleWeekGrid.vue'
+import { STORED, readStored, writeStored } from '@/lib/browserStorage'
 import type { CalendarBlock } from '@/lib/scheduleCalendar'
 import { useAuthStore } from '@/stores/auth'
 import { useScheduledTaskStore } from '@/stores/scheduledTasks'
@@ -150,6 +152,24 @@ describe('ScheduledTasksView', () => {
     await wrapper.get('[data-testid="schedule-prev"]').trigger('click')
     await wrapper.get('[data-testid="schedule-prev"]').trigger('click')
     expect(railIds()).toEqual(['schedule-rail-task-past'])
+    wrapper.unmount()
+  })
+
+  it('shows times in the stored time zone and stores a new choice', async () => {
+    writeStored(STORED.scheduleTimeZone, 'Asia/Tokyo')
+    const { wrapper } = await mountView()
+    expect(grid(wrapper).props('zone')).toBe('Asia/Tokyo')
+    wrapper.findComponent(ScheduleToolbar).vm.$emit('update:zoneChoice', 'Europe/Berlin')
+    await flushPromises()
+    expect(grid(wrapper).props('zone')).toBe('Europe/Berlin')
+    expect(readStored(STORED.scheduleTimeZone)).toBe('Europe/Berlin')
+    wrapper.unmount()
+  })
+
+  it('shows times in the browser zone for an unknown stored zone', async () => {
+    writeStored(STORED.scheduleTimeZone, 'Mars/Olympus_Mons')
+    const { wrapper } = await mountView()
+    expect(grid(wrapper).props('zone')).toBe(LOCAL_ZONE)
     wrapper.unmount()
   })
 
