@@ -25,11 +25,12 @@ export function FilesPanel({
   const { theme } = useTheme();
   const [query, setQuery] = useState("");
   const [openPath, setOpenPath] = useState<string | null>(null);
+  // The tree loads once the panel is first shown and stays loaded.
   const [enabled, setEnabled] = useState(active);
+  if (active && !enabled) setEnabled(true);
   const input = useRef<TextInput>(null);
   useEffect(() => {
-    if (active) setEnabled(true);
-    else input.current?.blur();
+    if (!active) input.current?.blur();
   }, [active]);
   const tree = useFileTreeEntries({
     client,

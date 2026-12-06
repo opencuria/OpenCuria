@@ -119,7 +119,7 @@ export function FileViewerSheet({
   /** Workspace path of the file shown. */
   file: string | null;
   bottomInset: number;
-  onInsertIntoChat?: (text: string) => void;
+  onInsertIntoChat?: ((text: string) => void) | undefined;
   onClose: () => void;
 }): React.JSX.Element | null {
   const { theme } = useTheme();

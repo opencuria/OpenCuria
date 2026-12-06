@@ -183,7 +183,7 @@ export function SvgPreview({ xml }: { xml: string }): React.JSX.Element {
   if (failed)
     return (
       <Text style={{ color: theme.mutedText }}>
-        This SVG can't be previewed. Use Source.
+        This SVG can’t be previewed. Use Source.
       </Text>
     );
   return (

@@ -66,7 +66,7 @@ describe("readWorkspaceText", () => {
     const readBytes = vi.fn().mockRejectedValue(new Error("Permission denied"));
     await expect(
       readWorkspaceText(
-        { files: { readBytes } } as unknown as OpenCuriaClient,
+        { files: { readBytes } },
         "ws",
         "/workspace/private.txt",
       ),
