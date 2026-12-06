@@ -51,7 +51,9 @@ _RECIPE_ERROR_STATUS: tuple[tuple[type[ServiceError], int], ...] = (
     (ConflictError, 409),
 )
 #: Service errors an image recipe endpoint maps to an HTTP status.
-_IMAGE_RECIPE_ERRORS = tuple(kind for kind, _status in _RECIPE_ERROR_STATUS)
+_IMAGE_RECIPE_ERRORS: tuple[type[ServiceError], ...] = tuple(
+    kind for kind, _status in _RECIPE_ERROR_STATUS
+)
 
 
 def _image_definitions() -> ImageDefinitionService:

@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
+from apps.runners.domain.json_guards import is_array
 from common.generated.realtime_runner import GIT_OPERATION_ARGS
 
 #: Commit identity the service adds after validation; never client input.
@@ -90,9 +91,9 @@ def validate_stash_selector(value: object) -> str:
 
 def validate_file_paths(raw: object, *, operation: str) -> list[str]:
     """Validate exact repo-relative filenames without stripping whitespace."""
-    if not isinstance(raw, list) or not raw:
+    if not is_array(raw) or not raw:
         raise ValueError(f"paths is required for operation {operation!r}")
-    items: list[object] = list(raw)
+    items = raw
     if len(items) > 256:
         raise ValueError("Too many paths (max 256)")
     paths: list[str] = []

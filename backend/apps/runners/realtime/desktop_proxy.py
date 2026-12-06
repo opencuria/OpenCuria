@@ -28,6 +28,7 @@ from django.db import DatabaseError
 from socketio.exceptions import SocketIOError
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
+from apps.runners.domain.json_guards import is_object
 from apps.runners.realtime.desktop_stream import (
     DesktopScope,
     DesktopTarget,
@@ -424,15 +425,15 @@ async def _fetch_client_file(
     response = await realtime.get_sio_server().call(
         runner_events.DESKTOP_PROXY_HTTP_REQUEST, request, to=runner_sid, timeout=15
     )
-    if not isinstance(response, dict) or response.get("status") != 200:
+    if not is_object(response) or response.get("status") != 200:
         return None
     body = response.get("body", "")
+    if not isinstance(body, str):
+        return None
     if response.get("body_encoding") == "base64":
         body_bytes = base64.b64decode(body)
-    elif isinstance(body, str):
-        body_bytes = body.encode()
     else:
-        body_bytes = bytes(body)
+        body_bytes = body.encode()
     return body_bytes if accept_client_file(file, body_bytes) else None
 
 

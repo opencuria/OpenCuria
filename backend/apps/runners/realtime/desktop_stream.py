@@ -26,6 +26,7 @@ from django.db import DatabaseError
 from redis.exceptions import RedisError
 from socketio.exceptions import SocketIOError
 
+from apps.runners.domain.json_guards import is_object
 from apps.runners.services.composition import get_runner_service
 from apps.runners.services.infra.desktop_tunnels import (
     TunnelFrame,
@@ -225,7 +226,7 @@ async def _open_tunnel(
     response = await realtime.get_sio_server().call(
         runner_events.DESKTOP_PROXY_WS_OPEN, request, to=target.runner_sid, timeout=15
     )
-    if not isinstance(response, dict) or response.get("ok") is not True:
+    if not is_object(response) or response.get("ok") is not True:
         await send({"type": "websocket.close", "code": 1011})
         return False
     accept: WebSocketAccept = {"type": "websocket.accept"}
