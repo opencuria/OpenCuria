@@ -3,7 +3,6 @@
 import asyncio
 import json
 from datetime import timedelta
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -11,6 +10,7 @@ import pytest
 from mcp.types import CallToolResult
 from pydantic import ValidationError
 
+from apps.harness.access.base import MissingAccessor
 from apps.harness.access.environment import ExecutionEnvironmentAccessor
 from apps.harness.computer_use.desktop import AgentDesktop
 from apps.harness.mcp_client.connection import McpServerConnection
@@ -192,28 +192,32 @@ async def test_tool_validation_and_run_bound_identity(desktop_workspace):
     ]
 
 
-async def test_execution_environment_is_run_local_and_helpers_stay_empty():
-    raw = SimpleNamespace(
-        exec_wait=AsyncMock(), open_process=AsyncMock(), process_start=AsyncMock()
-    )
+async def test_execution_environment_is_run_local_and_helpers_stay_empty(
+    monkeypatch,
+):
+    raw = MissingAccessor("workspace")
+    exec_wait, open_process, process_start = AsyncMock(), AsyncMock(), AsyncMock()
+    monkeypatch.setattr(raw, "exec_wait", exec_wait)
+    monkeypatch.setattr(raw, "open_process", open_process)
+    monkeypatch.setattr(raw, "process_start", process_start)
     binding = {"DISPLAY": ":1", "XAUTHORITY": "/root/.Xauthority"}
     accessor = ExecutionEnvironmentAccessor(raw, binding)
     await accessor.exec_wait("gui")
-    assert raw.exec_wait.call_args.kwargs["env"] == binding
+    assert exec_wait.call_args.kwargs["env"] == binding
     await accessor.exec_wait("xvfb-test", env={"DISPLAY": ":99"})
-    assert raw.exec_wait.call_args.kwargs["env"]["DISPLAY"] == ":99"
+    assert exec_wait.call_args.kwargs["env"]["DISPLAY"] == ":99"
     for key in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"):
         await accessor.open_process(
             ["agent"], env={key: "/config"}, owner={"lease_id": "owner", "epoch": "e"}
         )
-        assert raw.open_process.call_args.args[2] == {**binding, key: "/config"}
+        assert open_process.call_args.args[2] == {**binding, key: "/config"}
     await accessor.open_process(["helper"], env={}, process_profile="helper")
-    assert raw.open_process.call_args.args[2] == {}
+    assert open_process.call_args.args[2] == {}
     await accessor.process_start("gui", name="app", session_id="s", kind="temp")
-    assert raw.process_start.call_args.kwargs["env"] == binding
+    assert process_start.call_args.kwargs["env"] == binding
     # A second run using the raw accessor does not inherit another run's policy.
     await raw.exec_wait("ordinary")
-    assert "env" not in raw.exec_wait.call_args.kwargs
+    assert "env" not in exec_wait.call_args.kwargs
 
 
 async def test_runtime_shares_binding_and_exposes_backend_tool_only_with_plugin(

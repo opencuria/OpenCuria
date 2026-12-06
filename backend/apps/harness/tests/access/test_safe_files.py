@@ -306,7 +306,7 @@ async def test_timeout_closes_process_and_returns_sanitized_error() -> None:
             accessor,
             "/workspace/file.bin",
             root="/workspace",
-            timeout=0.05,
+            deadline=0.05,
         )
     assert "file.bin" not in str(error.value)
     assert accessor.stream.closed
@@ -319,7 +319,7 @@ async def test_cancellation_closes_process_and_propagates() -> None:
             accessor,
             "/workspace/file.bin",
             root="/workspace",
-            timeout=5,
+            deadline=5,
         )
     )
     await asyncio.wait_for(accessor.stream.started.wait(), 1)

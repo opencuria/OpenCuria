@@ -11,15 +11,36 @@ from __future__ import annotations
 import abc
 import os
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict, Unpack
+
+from typing_extensions import override
 
 from . import file_types
 from .guest import HARNESS_WORKSPACE_ROOT, LINUX_GUEST, GuestPlatform
 from .safe_files import read_file_no_follow
 
 ProcessProfile = Literal["agent", "helper"]
+
+
+class ProcessScope(TypedDict, total=False):
+    """Owner scope of a background process (``process_start`` keywords)."""
+
+    #: Owning agent session; temp rows only resolve within it.
+    session_id: str | None
+    #: ``persistent`` (workspace-global) or ``temp`` (session-scoped).
+    kind: str
+
+
+class OpenProcessOptions(TypedDict, total=False):
+    """Ownership and isolation of a process stream (``open_process`` keywords)."""
+
+    #: Runner lease owner (``lease_id``/``epoch``) of a managed process.
+    owner: dict[str, str] | None
+    #: Isolation profile; helpers run with an empty environment.
+    process_profile: ProcessProfile | None
+
 
 #: Sends a catalogue event (or a call without waiting) to the workspace's runner.
 EmitFn = Callable[..., Awaitable[None]]
@@ -76,7 +97,7 @@ GIT_SAFE_ENV = frozenset(
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
-def validate_harness_env(env: dict[str, str] | None) -> dict[str, str]:
+def validate_harness_env(env: Mapping[str, object] | None) -> dict[str, str]:
     """Return a copy of *env* with dangerous keys rejected.
 
     Args:
@@ -88,10 +109,9 @@ def validate_harness_env(env: dict[str, str] | None) -> dict[str, str]:
             :data:`BLOCKED_ENV_PREFIXES` (case-insensitive, except
             :data:`GIT_SAFE_ENV`), or a value is not a string or holds NUL.
     """
-    if not env:
-        return {}
-    for key, value in env.items():
-        if not isinstance(key, str) or not _ENV_NAME.fullmatch(key):
+    validated: dict[str, str] = {}
+    for key, value in (env or {}).items():
+        if not _ENV_NAME.fullmatch(key):
             raise ValueError(
                 f"env var name {key!r} is invalid: use letters, digits and "
                 "underscores, not starting with a digit"
@@ -109,7 +129,8 @@ def validate_harness_env(env: dict[str, str] | None) -> dict[str, str]:
                 "shell/runtime search paths, home/shell resolution or the "
                 "programs git runs"
             )
-    return dict(env)
+        validated[key] = value
+    return validated
 
 
 def sanitize_harness_path(path: str, guest: GuestPlatform = LINUX_GUEST) -> str:
@@ -234,14 +255,17 @@ class WorkspaceAccessor(abc.ABC):
     def __init__(self, workspace_id: str) -> None:
         self.workspace_id = workspace_id
 
+    # Methods with a ``timeout`` return their awaitable: the timeout is the
+    # runner-side deadline of the remote operation, not a local one.
+
     @abc.abstractmethod
-    async def exec_wait(
+    def exec_wait(
         self,
         command: list[str] | str,
         workdir: str = HARNESS_WORKSPACE_ROOT,
         env: dict[str, str] | None = None,
         timeout: float | None = None,
-    ) -> ExecResult:
+    ) -> Awaitable[ExecResult]:
         """Execute a command and return the buffered result."""
 
     @abc.abstractmethod
@@ -282,12 +306,12 @@ class WorkspaceAccessor(abc.ABC):
         """List directory entries inside the sandboxed workspace."""
 
     @abc.abstractmethod
-    async def desktop_action(
+    def desktop_action(
         self,
         action: str,
         args: dict[str, Any] | None = None,
         timeout: float | None = None,
-    ) -> dict[str, Any]:
+    ) -> Awaitable[dict[str, Any]]:
         """Run a desktop automation action in the workspace.
 
         Forwards to the runner via ``harness:desktop_action`` /
@@ -303,9 +327,7 @@ class WorkspaceAccessor(abc.ABC):
         workdir: str = HARNESS_WORKSPACE_ROOT,
         env: dict[str, str] | None = None,
         name: str = "",
-        *,
-        session_id: str | None = None,
-        kind: str = "persistent",
+        **scope: Unpack[ProcessScope],
     ) -> dict[str, Any]:
         """Start a detached background process in the workspace.
 
@@ -379,16 +401,14 @@ class WorkspaceAccessor(abc.ABC):
             f"{self.__class__.__name__} does not support runtime artifacts"
         )
 
-    async def open_process(
+    def open_process(
         self,
         command: list[str],
         workdir: str = HARNESS_WORKSPACE_ROOT,
         env: dict[str, str] | None = None,
         timeout: float | None = None,
-        *,
-        owner: dict[str, str] | None = None,
-        process_profile: ProcessProfile | None = None,
-    ) -> WorkspaceByteStream:
+        **options: Unpack[OpenProcessOptions],
+    ) -> Awaitable[WorkspaceByteStream]:
         """Open stdio with optional ownership and an isolated process profile.
 
         Agent leases default to the agent profile. Helpers must explicitly select
@@ -398,14 +418,15 @@ class WorkspaceAccessor(abc.ABC):
             f"{self.__class__.__name__} does not support open_process"
         )
 
-    async def open_tcp(
+    def open_tcp(
         self,
         host: str,
         port: int,
+        *,
         tls: bool = False,
         server_hostname: str | None = None,
         timeout: float | None = None,
-    ) -> WorkspaceByteStream:
+    ) -> Awaitable[WorkspaceByteStream]:
         """Open a workspace-local TCP stream (DNS+connect inside workspace)."""
         raise NotImplementedError(
             f"{self.__class__.__name__} does not support open_tcp"
@@ -415,70 +436,117 @@ class WorkspaceAccessor(abc.ABC):
 class MissingAccessor(WorkspaceAccessor):
     """Fallback accessor that fails loudly when no accessor is wired."""
 
+    @staticmethod
+    def _missing() -> RuntimeError:
+        return RuntimeError("No workspace accessor configured")
+
+    @override
     async def exec_wait(
-        self, command, workdir=HARNESS_WORKSPACE_ROOT, env=None, timeout=None
-    ):
+        self,
+        command: list[str] | str,
+        workdir: str = HARNESS_WORKSPACE_ROOT,
+        env: dict[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> ExecResult:
         """Raise (no workspace connected)."""
-        raise RuntimeError("No workspace accessor configured")
+        raise self._missing()
 
-    async def read_file(self, path, max_size=None):
+    @override
+    async def read_file(
+        self, path: str, max_size: int | None = None
+    ) -> file_types.FileContent:
         """Raise (no workspace connected)."""
-        raise RuntimeError("No workspace accessor configured")
+        raise self._missing()
 
-    async def write_file(self, path, content, mode=0o644):
+    @override
+    async def write_file(self, path: str, content: bytes, mode: int = 0o644) -> None:
         """Raise (no workspace connected)."""
-        raise RuntimeError("No workspace accessor configured")
+        raise self._missing()
 
-    async def list_dir(self, path):
+    @override
+    async def list_dir(self, path: str) -> list[file_types.DirEntry]:
         """Raise (no workspace connected)."""
-        raise RuntimeError("No workspace accessor configured")
+        raise self._missing()
 
-    async def desktop_action(self, action, args=None, timeout=None):
+    @override
+    async def desktop_action(
+        self,
+        action: str,
+        args: dict[str, Any] | None = None,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
         """Raise (no workspace connected)."""
-        raise RuntimeError("No workspace accessor configured")
+        raise self._missing()
 
+    @override
     async def process_start(
         self,
-        command,
-        workdir="/workspace",
-        env=None,
-        name="",
-        *,
-        session_id=None,
-        kind="persistent",
-    ):
+        command: str,
+        workdir: str = HARNESS_WORKSPACE_ROOT,
+        env: dict[str, str] | None = None,
+        name: str = "",
+        **scope: Unpack[ProcessScope],
+    ) -> dict[str, Any]:
         """Raise (no workspace connected)."""
-        raise RuntimeError("No workspace accessor configured")
+        raise self._missing()
 
-    async def process_list(self, *, session_id=None):
+    @override
+    async def process_list(
+        self, *, session_id: str | None = None
+    ) -> list[dict[str, Any]]:
         """Raise (no workspace connected)."""
-        raise RuntimeError("No workspace accessor configured")
+        raise self._missing()
 
-    async def process_get(self, process_id, *, session_id=None):
+    @override
+    async def process_get(
+        self, process_id: str, *, session_id: str | None = None
+    ) -> dict[str, Any]:
         """Raise (no workspace connected)."""
-        raise RuntimeError("No workspace accessor configured")
+        raise self._missing()
 
-    async def process_stop(self, process_id, *, session_id=None):
+    @override
+    async def process_stop(
+        self, process_id: str, *, session_id: str | None = None
+    ) -> dict[str, Any]:
         """Raise (no workspace connected)."""
-        raise RuntimeError("No workspace accessor configured")
+        raise self._missing()
 
-    async def process_restart(self, process_id, *, session_id=None):
+    @override
+    async def process_restart(
+        self, process_id: str, *, session_id: str | None = None
+    ) -> dict[str, Any]:
         """Raise (no workspace connected)."""
-        raise RuntimeError("No workspace accessor configured")
+        raise self._missing()
 
-    async def process_delete(self, process_id):
+    @override
+    async def process_delete(self, process_id: str) -> dict[str, Any]:
         """Raise (no workspace connected)."""
-        raise RuntimeError("No workspace accessor configured")
+        raise self._missing()
 
+    @override
     async def open_process(
-        self, command, workdir="/workspace", env=None, timeout=None, *, owner=None
-    ):
+        self,
+        command: list[str],
+        workdir: str = HARNESS_WORKSPACE_ROOT,
+        env: dict[str, str] | None = None,
+        timeout: float | None = None,
+        **options: Unpack[OpenProcessOptions],
+    ) -> WorkspaceByteStream:
         """Raise (no workspace connected)."""
-        raise RuntimeError("No workspace accessor configured")
+        raise self._missing()
 
-    async def open_tcp(self, host, port, tls=False, server_hostname=None, timeout=None):
+    @override
+    async def open_tcp(
+        self,
+        host: str,
+        port: int,
+        *,
+        tls: bool = False,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> WorkspaceByteStream:
         """Raise (no workspace connected)."""
-        raise RuntimeError("No workspace accessor configured")
+        raise self._missing()
 
 
 #: Opens workspace access for a workspace id; sync or async (tests fake it).

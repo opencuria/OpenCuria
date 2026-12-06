@@ -45,13 +45,17 @@ stop the remote operation.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import uuid
 from collections.abc import Awaitable, Callable
-from typing import Any, TypeVar
+from typing import Any, TypedDict, TypeVar, TypeVarTuple, Unpack
 
 import structlog
+from asgiref.sync import sync_to_async
+from typing_extensions import override
 
+from apps.runners.domain.desktop import DEFAULT_DESKTOP_HEIGHT, DEFAULT_DESKTOP_WIDTH
+from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
+from apps.runners.services.composition import RunnerService
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from common.generated import realtime_runner as runner_events
 
@@ -59,22 +63,19 @@ from .base import (
     CallFn,
     EmitFn,
     ExecResult,
-    ProcessProfile,
+    OpenProcessOptions,
     RunnerAccessorError,
-    WorkspaceAccessor,
     WorkspaceByteStream,
     sanitize_exec_workdir,
     sanitize_harness_path,
 )
 from .file_types import DirEntry
 from .guest import LINUX_GUEST, GuestPlatform, guest_for_os
-from .runner_files import (
-    RunnerFileTransfer,
-    resolve_future,
-)
+from .runner_files import ReadTransfer, RunnerFileTransfer, RunnerReply, raise_for_error
 from .runner_processes import RunnerProcessControl
 from .runner_streams import (
     STREAM_CALL_TIMEOUT,
+    MuxWiring,
     RunnerStreamMux,
     owns_stream,
 )
@@ -82,6 +83,7 @@ from .runner_streams import (
 log = structlog.get_logger(__name__)
 
 P = TypeVar("P")
+_Ts = TypeVarTuple("_Ts")
 
 
 DEFAULT_TIMEOUT = 60.0
@@ -112,7 +114,7 @@ def route_harness_result(data: dict[str, Any]) -> bool:
             request_id=data.get("request_id", ""),
         )
         return False
-    return accessor._deliver_result(data)
+    return accessor.deliver_result(data)
 
 
 def route_harness_file_chunk(data: dict[str, Any]) -> bool:
@@ -125,7 +127,7 @@ def route_harness_file_chunk(data: dict[str, Any]) -> bool:
             request_id=data.get("request_id", ""),
         )
         return False
-    return accessor._deliver_file_chunk(data)
+    return accessor.deliver_file_chunk(data)
 
 
 def _normalize_command(command: list[str] | str) -> list[str] | str:
@@ -140,9 +142,17 @@ def _normalize_command(command: list[str] | str) -> list[str] | str:
     return args
 
 
-class RunnerWorkspaceAccessor(
-    RunnerFileTransfer, RunnerProcessControl, WorkspaceAccessor
-):
+class AccessorOptions(TypedDict, total=False):
+    """Optional runner wiring of an accessor (tests pass only what they use)."""
+
+    default_timeout: float
+    desktop_geometry: Callable[[], Awaitable[tuple[int, int]]] | None
+    call: CallFn | None
+    on_stderr: Callable[[str, bytes], None] | None
+    guest: GuestPlatform
+
+
+class RunnerWorkspaceAccessor(RunnerFileTransfer, RunnerProcessControl):
     """Workspace accessor that forwards operations to a runner.
 
     The ``emit`` callable sends ``(event, payload)`` to the runner that
@@ -151,26 +161,19 @@ class RunnerWorkspaceAccessor(
     """
 
     def __init__(
-        self,
-        workspace_id: str,
-        *,
-        emit: EmitFn,
-        default_timeout: float = DEFAULT_TIMEOUT,
-        desktop_geometry: Callable[[], Awaitable[tuple[int, int]]] | None = None,
-        call: CallFn | None = None,
-        on_stderr: Callable[[str, bytes], None] | None = None,
-        guest: GuestPlatform = LINUX_GUEST,
+        self, workspace_id: str, *, emit: EmitFn, **options: Unpack[AccessorOptions]
     ) -> None:
         super().__init__(workspace_id)
+        guest = options.get("guest", LINUX_GUEST)
         self.guest = guest
         self._emit = emit
-        self._default_timeout = default_timeout
-        self._desktop_geometry = desktop_geometry
-        self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
+        self._default_timeout = options.get("default_timeout", DEFAULT_TIMEOUT)
+        self._desktop_geometry = options.get("desktop_geometry")
+        self._pending: dict[str, asyncio.Future[RunnerReply]] = {}
         # Bounded reassembly for chunked harness reads (request_id -> state).
         # Entries expire via the read timeout and are dropped on
         # timeout/error/cancel so partial transfers never linger.
-        self._file_chunks: dict[str, dict[str, Any]] = {}
+        self._file_chunks: dict[str, ReadTransfer] = {}
         try:
             self._loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
         except RuntimeError:
@@ -179,15 +182,18 @@ class RunnerWorkspaceAccessor(
         self._streams = RunnerStreamMux(
             workspace_id,
             guest=guest,
-            emit=emit,
-            call=call,
-            schedule=self._schedule,
-            resolve_timeout=self._resolve_timeout,
-            loop=self._loop,
-            on_stderr=on_stderr,
+            wiring=MuxWiring(
+                emit=emit,
+                call=options.get("call"),
+                schedule=self._schedule,
+                resolve_timeout=self._resolve_timeout,
+                loop=self._loop,
+                on_stderr=options.get("on_stderr"),
+            ),
         )
 
-    def _schedule(self, callback: Callable[..., None], *args: Any) -> None:
+    @override
+    def _schedule(self, callback: Callable[[*_Ts], None], *args: *_Ts) -> None:
         """Run *callback* on this accessor's loop (thread-safe).
 
         Socket.IO replies arrive via ``sync_to_async`` worker threads.
@@ -207,45 +213,27 @@ class RunnerWorkspaceAccessor(
             return
         loop.call_soon_threadsafe(callback, *args)
 
-    # -- reply routing (called from Socket.IO handlers) -------------------
+    # -- request correlation ------------------------------------------------
 
-    def _deliver_result(self, data: dict[str, Any]) -> bool:
-        """Resolve the pending unary request future for *data*.
-
-        Final results of chunked reads go through
-        :meth:`_accept_read_final`, which holds the future back until every
-        announced chunk is buffered.
-        """
-        request_id = str(data.get("request_id", ""))
-        future = self._pending.get(request_id)
-        if future is None or future.done():
-            log.warning("harness_result_no_pending", request_id=request_id)
-            return False
-        state = self._file_chunks.get(request_id)
-        if state is not None:
-            self._schedule(self._accept_read_final, request_id, future, state, data)
-            return True
-        self._schedule(resolve_future, future, data)
-        return True
-
-    # -- internals --------------------------------------------------------
-
+    @override
     def _register(
         self,
         request_id: str,
         *,
-        future: asyncio.Future[dict[str, Any]],
+        future: asyncio.Future[RunnerReply],
     ) -> None:
         """Track an in-flight request for reply routing."""
         _ACCESSORS_BY_REQUEST[request_id] = self
         self._pending[request_id] = future
 
+    @override
     def _unregister(self, request_id: str) -> None:
         """Drop all routing state for *request_id*."""
         _ACCESSORS_BY_REQUEST.pop(request_id, None)
         self._pending.pop(request_id, None)
         self._file_chunks.pop(request_id, None)
 
+    @override
     def _resolve_timeout(self, timeout: float | None) -> float:
         """Return the effective timeout for a call."""
         resolved = self._default_timeout if timeout is None else timeout
@@ -253,9 +241,10 @@ class RunnerWorkspaceAccessor(
             raise ValueError("timeout must be a positive number of seconds")
         return resolved
 
+    @override
     async def _emit_cancel(self, request_id: str) -> None:
         """Best-effort cancel notification for an abandoned request."""
-        with contextlib.suppress(Exception):
+        try:
             await asyncio.shield(
                 self._send(
                     runner_events.HARNESS_CANCEL,
@@ -265,26 +254,27 @@ class RunnerWorkspaceAccessor(
                     },
                 )
             )
+        except Exception:
+            # Cleanup boundary (runs in ``finally``): the runner times out
+            # abandoned requests on its own.
+            log.info("harness_cancel_failed", request_id=request_id, exc_info=True)
 
     async def _await_result(
         self,
         request_id: str,
         event: runner_events.BackendToRunnerEvent[P],
         payload: P,
-        timeout: float | None,
-    ) -> dict[str, Any]:
-        """Emit a unary request and wait for its correlated result."""
-        timeout_s = self._resolve_timeout(timeout)
-        future: asyncio.Future[dict[str, Any]] = (
-            asyncio.get_running_loop().create_future()
-        )
+        deadline: float,
+    ) -> RunnerReply:
+        """Emit a unary request and wait up to *deadline* seconds for its result."""
+        timeout_s = deadline
+        future: asyncio.Future[RunnerReply] = asyncio.get_running_loop().create_future()
         self._register(request_id, future=future)
         completed = False
         try:
             await self._send(event, payload)
             result = await asyncio.wait_for(future, timeout_s)
             completed = True
-            return result
         except TimeoutError as exc:
             raise TimeoutError(
                 f"Harness request '{event}' timed out after {timeout_s:.1f}s"
@@ -294,16 +284,11 @@ class RunnerWorkspaceAccessor(
             if not completed:
                 future.cancel()
                 await self._emit_cancel(request_id)
-
-    @staticmethod
-    def _raise_for_error(result: dict[str, Any], operation: str) -> None:
-        """Raise RunnerAccessorError when the runner reported an error."""
-        error = result.get("error")
-        if error:
-            raise RunnerAccessorError(f"{operation} failed: {error}")
+        return result
 
     # -- WorkspaceAccessor API --------------------------------------------
 
+    @override
     async def exec_wait(
         self,
         command: list[str] | str,
@@ -327,15 +312,16 @@ class RunnerWorkspaceAccessor(
                 "env": dict(env or {}),
                 "timeout": timeout_s,
             },
-            timeout,
+            timeout_s,
         )
-        self._raise_for_error(result, runner_events.HARNESS_EXEC_WAIT)
+        raise_for_error(result, runner_events.HARNESS_EXEC_WAIT)
         return ExecResult(
             exit_code=int(result.get("exit_code", 0)),
             stdout=str(result.get("stdout", "")),
             stderr=str(result.get("stderr", "")),
         )
 
+    @override
     async def list_dir(self, path: str) -> list[DirEntry]:
         """List directory entries in the workspace VM."""
         safe_path = sanitize_harness_path(path, self.guest)
@@ -348,9 +334,9 @@ class RunnerWorkspaceAccessor(
                 "workspace_id": self.workspace_id,
                 "path": safe_path,
             },
-            None,
+            self._resolve_timeout(None),
         )
-        self._raise_for_error(result, runner_events.HARNESS_LIST)
+        raise_for_error(result, runner_events.HARNESS_LIST)
         entries: list[DirEntry] = []
         raw_entries = result.get("entries", [])
         if not isinstance(raw_entries, list):
@@ -369,6 +355,7 @@ class RunnerWorkspaceAccessor(
             )
         return entries
 
+    @override
     async def desktop_action(
         self,
         action: str,
@@ -391,15 +378,12 @@ class RunnerWorkspaceAccessor(
                 "action": action,
                 "args": payload_args,
             },
-            timeout,
+            self._resolve_timeout(timeout),
         )
-        self._raise_for_error(result, runner_events.HARNESS_DESKTOP_ACTION)
+        raise_for_error(result, runner_events.HARNESS_DESKTOP_ACTION)
         return result
 
-    # -- Background processes (direct RunnerService calls) ----------------
-
-    # -- Generic byte streams (workspace:stream_* transport) ---------------
-
+    @override
     async def ensure_runtime_artifact(
         self, artifact_id: str, version: str
     ) -> dict[str, Any]:
@@ -418,7 +402,7 @@ class RunnerWorkspaceAccessor(
             },
             600.0,
         )
-        self._raise_for_error(result, runner_events.WORKSPACE_ARTIFACT_ENSURE)
+        raise_for_error(result, runner_events.WORKSPACE_ARTIFACT_ENSURE)
         if result.get("ok") is not True or result.get("version") != version:
             raise RunnerAccessorError("Runtime artifact provisioning was not confirmed")
         return result
@@ -433,40 +417,132 @@ class RunnerWorkspaceAccessor(
         """Return secret-free lifecycle counters of one stream (or the last)."""
         return self._streams.diagnostics(connection_id)
 
+    @override
     async def open_process(
         self,
         command: list[str],
         workdir: str = "/workspace",
         env: dict[str, str] | None = None,
         timeout: float | None = None,
-        *,
-        owner: dict[str, str] | None = None,
-        process_profile: ProcessProfile | None = None,
+        **options: Unpack[OpenProcessOptions],
     ) -> WorkspaceByteStream:
         """Open stdio with independent runner ownership and isolation profile."""
         return await self._streams.open_process(
-            command,
-            workdir,
-            env,
-            timeout,
-            owner=owner,
-            process_profile=process_profile,
+            command, workdir, env, timeout, **options
         )
 
+    @override
     async def open_tcp(
         self,
         host: str,
         port: int,
+        *,
         tls: bool = False,
         server_hostname: str | None = None,
         timeout: float | None = None,
     ) -> WorkspaceByteStream:
         """Open a workspace-local TCP stream (DNS+connect in workspace)."""
-        return await self._streams.open_tcp(host, port, tls, server_hostname, timeout)
+        return await self._streams.open_tcp(
+            host, port, tls=tls, server_hostname=server_hostname, deadline=timeout
+        )
+
+
+_T = TypeVar("_T")
+
+
+def _require_found(event: str, workspace_id: str, current: _T | None) -> _T:
+    if current is None:
+        raise RunnerAccessorError(f"{event} failed: workspace {workspace_id} not found")
+    return current
+
+
+def _require_online(event: str, runner_id: object, *, sid: str, online: bool) -> None:
+    if not online or not sid:
+        raise RunnerAccessorError(f"{event} failed: runner {runner_id} is offline")
+
+
+def _on_stderr(connection_id: str, data: bytes) -> None:
+    """Record relay stderr volume (never content — may hold secrets)."""
+    log.info("stream_stderr", connection_id=connection_id, byte_count=len(data))
+
+
+class _RunnerLink:
+    """Routes one accessor's calls to the workspace's current runner session.
+
+    Each call re-reads the live runner session and the interaction fence in
+    one query: SIDs rotate on reconnect and lifecycle fences start at any time.
+    """
+
+    def __init__(
+        self, service: RunnerService, workspace_id: str, *, allow_lease_cleanup: bool
+    ) -> None:
+        self.service = service
+        self.workspace_id = workspace_id
+        self.workspace_uuid = uuid.UUID(workspace_id)
+        self.allow_lease_cleanup = allow_lease_cleanup
+        self.target = sync_to_async(WorkspaceAdmissionService().interaction_target)
+
+    async def emit(
+        self,
+        event: runner_events.BackendToRunnerEvent[P]
+        | runner_events.BackendToRunnerCall[P, Any],
+        payload: P,
+    ) -> None:
+        """Emit *event* to the workspace's current runner SID."""
+        cleanup_release = (
+            self.allow_lease_cleanup
+            and event == runner_events.HARNESS_DESKTOP_ACTION
+            and isinstance(payload, dict)
+            and payload.get("action") == "release"
+        )
+        current = _require_found(
+            event,
+            self.workspace_id,
+            await self.target(self.workspace_uuid, fenced=not cleanup_release),
+        )
+        runner = current.runner
+        _require_online(event, runner.id, sid=runner.sid, online=runner.is_online)
+        try:
+            await self.service.runner_transport.emit_harness_event(
+                runner, event, payload
+            )
+        except RunnerOfflineError as exc:
+            raise RunnerAccessorError(f"{event} failed: {exc}") from exc
+
+    async def call(
+        self,
+        event: runner_events.BackendToRunnerCall[P, Any],
+        payload: P,
+        ack_timeout: float | None = None,
+    ) -> dict[str, Any]:
+        """ACKed call to the workspace's current runner (stream control)."""
+        current = _require_found(
+            event, self.workspace_id, await self.target(self.workspace_uuid)
+        )
+        runner = current.runner
+        _require_online(event, runner.id, sid=runner.sid, online=runner.is_online)
+        try:
+            return await self.service.stream_transport.call_stream_event(
+                runner,
+                event,
+                payload,
+                ack_timeout=(
+                    ack_timeout if ack_timeout is not None else STREAM_CALL_TIMEOUT
+                ),
+            )
+        except RunnerOfflineError as exc:
+            raise RunnerAccessorError(f"{event} failed: {exc}") from exc
+
+    async def desktop_geometry(self) -> tuple[int, int]:
+        """Return the workspace's configured desktop framebuffer size."""
+        current = await self.target(self.workspace_uuid)
+        if current is None:
+            return DEFAULT_DESKTOP_WIDTH, DEFAULT_DESKTOP_HEIGHT
+        return int(current.desktop_width), int(current.desktop_height)
 
 
 async def create_harness_accessor(
-    service: Any,
+    service: RunnerService,
     workspace_id: str,
     *,
     default_timeout: float = DEFAULT_TIMEOUT,
@@ -477,6 +553,7 @@ async def create_harness_accessor(
     Args:
         service: The runners ``RunnerService`` used to emit events.
         workspace_id: Workspace UUID string owned by an online runner.
+        default_timeout: Deadline of calls that do not pass their own.
         allow_lease_cleanup: Let only lease release bypass interaction admission,
             so recovery can clean failed or lifecycle-fenced workspaces.
 
@@ -486,106 +563,19 @@ async def create_harness_accessor(
         WorkspaceNotFoundError: If the workspace does not exist.
         RunnerOfflineError: If the owning runner is offline.
     """
-    import uuid as _uuid
-
-    from asgiref.sync import sync_to_async
-
-    from apps.runners.exceptions import (
-        RunnerOfflineError,
-        WorkspaceNotFoundError,
-    )
-
-    workspace_uuid = _uuid.UUID(workspace_id)
-    # Each call re-reads the live runner session and the interaction fence in
-    # one query: SIDs rotate on reconnect and lifecycle fences start at any time.
-    interaction_target = sync_to_async(WorkspaceAdmissionService().interaction_target)
-
-    workspace = await interaction_target(workspace_uuid, fenced=not allow_lease_cleanup)
+    link = _RunnerLink(service, workspace_id, allow_lease_cleanup=allow_lease_cleanup)
+    workspace = await link.target(link.workspace_uuid, fenced=not allow_lease_cleanup)
     if workspace is None:
         raise WorkspaceNotFoundError(workspace_id)
     runner = workspace.runner
     if not runner.is_online or not runner.sid:
         raise RunnerOfflineError(str(runner.id))
-
-    async def _live_runner(event: str, *, fenced: bool = True) -> Any:
-        """Return the workspace's current online runner for one call."""
-        current = await interaction_target(workspace_uuid, fenced=fenced)
-        if current is None:
-            raise RunnerAccessorError(
-                f"{event} failed: workspace {workspace_id} not found"
-            )
-        live_runner = current.runner
-        if not live_runner.is_online or not live_runner.sid:
-            raise RunnerAccessorError(
-                f"{event} failed: runner {live_runner.id} is offline"
-            )
-        return live_runner
-
-    async def _emit(
-        event: runner_events.BackendToRunnerEvent[P]
-        | runner_events.BackendToRunnerCall[P, Any],
-        payload: P,
-    ) -> None:
-        """Emit *event* to the workspace's current runner SID."""
-        cleanup_release = (
-            allow_lease_cleanup
-            and event == runner_events.HARNESS_DESKTOP_ACTION
-            and isinstance(payload, dict)
-            and payload.get("action") == "release"
-        )
-        live_runner = await _live_runner(event, fenced=not cleanup_release)
-        try:
-            await service.runner_transport.emit_harness_event(
-                live_runner, event, payload
-            )
-        except RunnerOfflineError as exc:
-            raise RunnerAccessorError(f"{event} failed: {exc}") from exc
-
-    from apps.runners.domain.desktop import (
-        DEFAULT_DESKTOP_HEIGHT,
-        DEFAULT_DESKTOP_WIDTH,
-    )
-
-    async def _desktop_geometry() -> tuple[int, int]:
-        """Return the workspace's configured desktop framebuffer size."""
-        current = await interaction_target(workspace_uuid)
-        if current is None:
-            return DEFAULT_DESKTOP_WIDTH, DEFAULT_DESKTOP_HEIGHT
-        return int(current.desktop_width), int(current.desktop_height)
-
-    async def _call(
-        event: runner_events.BackendToRunnerCall[P, Any],
-        payload: P,
-        ack_timeout: float | None = None,
-    ) -> dict[str, Any]:
-        """ACKed call to the workspace's current runner (stream control)."""
-        live_runner = await _live_runner(event)
-        try:
-            return await service.stream_transport.call_stream_event(
-                live_runner,
-                event,
-                payload,
-                ack_timeout=(
-                    ack_timeout if ack_timeout is not None else STREAM_CALL_TIMEOUT
-                ),
-            )
-        except RunnerOfflineError as exc:
-            raise RunnerAccessorError(f"{event} failed: {exc}") from exc
-
-    def _on_stderr(connection_id: str, data: bytes) -> None:
-        """Record relay stderr volume (never content — may hold secrets)."""
-        log.info(
-            "stream_stderr",
-            connection_id=connection_id,
-            byte_count=len(data),
-        )
-
     return RunnerWorkspaceAccessor(
         workspace_id,
-        emit=_emit,
+        emit=link.emit,
         default_timeout=default_timeout,
-        desktop_geometry=_desktop_geometry,
-        call=_call,
+        desktop_geometry=link.desktop_geometry,
+        call=link.call,
         on_stderr=_on_stderr,
         guest=guest_for_os(workspace.guest_os),
     )

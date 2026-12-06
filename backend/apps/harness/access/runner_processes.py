@@ -3,20 +3,40 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Any, Unpack
+
+from typing_extensions import override
 
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
-from apps.runners.services.composition import get_runner_service
+from apps.runners.services.composition import RunnerService, get_runner_service
 from apps.runners.services.domains.process_manager import ProcessLaunch
 from common.exceptions import ConflictError
 
 from .base import (
+    ProcessScope,
     RunnerAccessorError,
+    WorkspaceAccessor,
     sanitize_exec_workdir,
 )
 
+#: Process-manager failures reported as runner accessor errors.
+_PROCESS_ERRORS = (
+    RunnerOfflineError,
+    ConflictError,
+    WorkspaceNotFoundError,
+    ValueError,
+)
 
-def _serialize_process(process: Any) -> dict[str, Any]:
+
+def _process_key(process_id: str) -> str:
+    """Return the stripped process UUID or name (never empty)."""
+    key = (process_id or "").strip()
+    if not key:
+        raise ValueError("process_id must not be empty")
+    return key
+
+
+def _serialize_process(process: object) -> dict[str, Any]:
     """Convert a ``WorkspaceProcess`` ORM row to a JSON-safe dict."""
     ended_at = getattr(process, "ended_at", None)
     started_at = getattr(process, "started_at", None)
@@ -42,10 +62,10 @@ def _serialize_process(process: Any) -> dict[str, Any]:
     }
 
 
-class RunnerProcessControl:
+class RunnerProcessControl(WorkspaceAccessor):
     """Named workspace processes managed by the runners process manager."""
 
-    def _runner_service(self) -> Any:
+    def _runner_service(self) -> RunnerService:
         """Return the process-wide RunnerService."""
         return get_runner_service()
 
@@ -56,15 +76,14 @@ class RunnerProcessControl:
         except (ValueError, TypeError, AttributeError) as exc:
             raise ValueError(f"Invalid workspace_id: {self.workspace_id}") from exc
 
+    @override
     async def process_start(
         self,
         command: str,
         workdir: str = "/workspace",
         env: dict[str, str] | None = None,
         name: str = "",
-        *,
-        session_id: str | None = None,
-        kind: str = "persistent",
+        **scope: Unpack[ProcessScope],
     ) -> dict[str, Any]:
         """Start a detached background process via RunnerService.
 
@@ -84,19 +103,15 @@ class RunnerProcessControl:
                     name=name or "",
                     workdir=safe_workdir,
                     env=dict(env or {}),
-                    kind=kind,
-                    session_id=session_id,
+                    kind=scope.get("kind", "persistent"),
+                    session_id=scope.get("session_id"),
                 ),
             )
-        except (
-            RunnerOfflineError,
-            ConflictError,
-            WorkspaceNotFoundError,
-            ValueError,
-        ) as exc:
+        except _PROCESS_ERRORS as exc:
             raise RunnerAccessorError(f"process_start failed: {exc}") from exc
         return _serialize_process(process)
 
+    @override
     async def process_list(
         self, *, session_id: str | None = None
     ) -> list[dict[str, Any]]:
@@ -110,15 +125,11 @@ class RunnerProcessControl:
             processes = await service.process_manager.list_processes(
                 self._workspace_uuid(), session_id=session_id
             )
-        except (
-            RunnerOfflineError,
-            ConflictError,
-            WorkspaceNotFoundError,
-            ValueError,
-        ) as exc:
+        except _PROCESS_ERRORS as exc:
             raise RunnerAccessorError(f"process_list failed: {exc}") from exc
         return [_serialize_process(process) for process in processes]
 
+    @override
     async def process_get(
         self, process_id: str, *, session_id: str | None = None
     ) -> dict[str, Any]:
@@ -126,23 +137,17 @@ class RunnerProcessControl:
 
         Temp rows only resolve within their owning session.
         """
-        key = (process_id or "").strip()
-        if not key:
-            raise ValueError("process_id must not be empty")
+        key = _process_key(process_id)
         service = self._runner_service()
         try:
             process = await service.process_manager.get_process(
                 self._workspace_uuid(), key, session_id=session_id
             )
-        except (
-            RunnerOfflineError,
-            ConflictError,
-            WorkspaceNotFoundError,
-            ValueError,
-        ) as exc:
+        except _PROCESS_ERRORS as exc:
             raise RunnerAccessorError(f"process_get failed: {exc}") from exc
         return _serialize_process(process)
 
+    @override
     async def process_stop(
         self, process_id: str, *, session_id: str | None = None
     ) -> dict[str, Any]:
@@ -150,23 +155,17 @@ class RunnerProcessControl:
 
         Temp rows only resolve within their owning session.
         """
-        key = (process_id or "").strip()
-        if not key:
-            raise ValueError("process_id must not be empty")
+        key = _process_key(process_id)
         service = self._runner_service()
         try:
             process = await service.process_manager.stop_process(
                 self._workspace_uuid(), key, session_id=session_id
             )
-        except (
-            RunnerOfflineError,
-            ConflictError,
-            WorkspaceNotFoundError,
-            ValueError,
-        ) as exc:
+        except _PROCESS_ERRORS as exc:
             raise RunnerAccessorError(f"process_stop failed: {exc}") from exc
         return _serialize_process(process)
 
+    @override
     async def process_restart(
         self, process_id: str, *, session_id: str | None = None
     ) -> dict[str, Any]:
@@ -174,38 +173,25 @@ class RunnerProcessControl:
 
         Temp rows only restart from within their owning session.
         """
-        key = (process_id or "").strip()
-        if not key:
-            raise ValueError("process_id must not be empty")
+        key = _process_key(process_id)
         service = self._runner_service()
         try:
             process = await service.process_manager.restart_process(
                 self._workspace_uuid(), key, session_id=session_id
             )
-        except (
-            RunnerOfflineError,
-            ConflictError,
-            WorkspaceNotFoundError,
-            ValueError,
-        ) as exc:
+        except _PROCESS_ERRORS as exc:
             raise RunnerAccessorError(f"process_restart failed: {exc}") from exc
         return _serialize_process(process)
 
+    @override
     async def process_delete(self, process_id: str) -> dict[str, Any]:
         """Delete a background process via RunnerService (UUID or name)."""
-        key = (process_id or "").strip()
-        if not key:
-            raise ValueError("process_id must not be empty")
+        key = _process_key(process_id)
         service = self._runner_service()
         try:
             deleted_id = await service.process_manager.delete_process(
                 self._workspace_uuid(), key
             )
-        except (
-            RunnerOfflineError,
-            ConflictError,
-            WorkspaceNotFoundError,
-            ValueError,
-        ) as exc:
+        except _PROCESS_ERRORS as exc:
             raise RunnerAccessorError(f"process_delete failed: {exc}") from exc
         return {"process_id": str(deleted_id), "deleted": True}

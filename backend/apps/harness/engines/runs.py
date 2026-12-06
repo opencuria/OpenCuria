@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from typing import Any, Protocol, Unpack
 
@@ -30,7 +30,9 @@ log = structlog.get_logger(__name__)
 class LeaseReleaser(Protocol):
     """The runner call that releases a dead worker's agent lease."""
 
-    async def desktop_action(self, action: str, args: dict[str, Any]) -> dict[str, Any]:
+    def desktop_action(
+        self, action: str, args: dict[str, Any]
+    ) -> Awaitable[dict[str, Any]]:
         """Run one runner desktop lease action."""
         ...
 

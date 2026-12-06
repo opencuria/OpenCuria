@@ -477,9 +477,9 @@ exhaustive = true
 layers = [
   "runner_accessor",
   "runner_streams",
-  "runner_files | runner_processes | stream_state",
+  "environment | runner_files | runner_processes | stream_state",
   "base",
-  "environment | safe_files",
+  "safe_files",
   "file_types | guest | shielding",
 ]
 

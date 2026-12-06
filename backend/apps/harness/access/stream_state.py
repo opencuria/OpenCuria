@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Protocol
+from typing import Literal, Protocol, TypedDict
 
 from common import stream_diagnostics
 
@@ -37,6 +37,15 @@ STREAM_QUEUE_BYTES = 16 * 1024 * 1024
 STREAM_PACE_TIMEOUT = 10.0
 
 
+class StreamItem(TypedDict, total=False):
+    """One queued stream event: an output chunk or the terminal close marker."""
+
+    type: Literal["chunk", "closed"]
+    stream: str
+    data: bytes
+    size: int
+
+
 class StreamState:
     """Bookkeeping for one open :class:`RunnerByteStream`."""
 
@@ -56,7 +65,7 @@ class StreamState:
         "stdout_bytes",
     )
 
-    def __init__(self, connection_id: str, queue: asyncio.Queue) -> None:
+    def __init__(self, connection_id: str, queue: asyncio.Queue[StreamItem]) -> None:
         self.connection_id = connection_id
         self.queue = queue
         self.closed = False

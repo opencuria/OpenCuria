@@ -13,6 +13,7 @@ from apps.harness.execution.service import get_harness_service
 from apps.harness.mcp_client.session_host import session_hosts
 from apps.harness.sessions.activity import WorkspaceSessionActivity
 from apps.runners.exceptions import HarnessActionError
+from apps.runners.services.composition import RunnerService
 
 from .access import runner_accessor, runner_streams
 from .access.base import RunnerAccessorError
@@ -64,6 +65,8 @@ class RunnerHarnessGateway:
         args: dict[str, object],
     ) -> dict[str, object]:
         """Run a correlated desktop action through a harness accessor."""
+        if not isinstance(runner_service, RunnerService):
+            raise TypeError("desktop actions run through the runners RunnerService")
         accessor = await runner_accessor.create_harness_accessor(
             runner_service, workspace_id
         )

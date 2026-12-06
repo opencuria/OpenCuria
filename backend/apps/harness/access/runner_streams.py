@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import contextlib
+import ipaddress
+import re
 import uuid
 from collections.abc import Callable
-from typing import Any, TypeVar
+from dataclasses import dataclass
+from typing import Any, TypeVar, TypeVarTuple, Unpack
 
 import structlog
 
@@ -16,6 +20,7 @@ from common.generated import realtime_runner as runner_events
 from .base import (
     CallFn,
     EmitFn,
+    OpenProcessOptions,
     ProcessProfile,
     RunnerAccessorError,
     StreamClosedError,
@@ -29,47 +34,73 @@ from .stream_state import (
     STREAM_QUEUE_BYTES,
     STREAM_QUEUE_DEPTH,
     RunnerByteStream,
+    StreamItem,
     StreamState,
 )
 
 log = structlog.get_logger(__name__)
 
 P = TypeVar("P")
+_Ts = TypeVarTuple("_Ts")
 
 
 #: ACK timeout for stream control events (start/input/close).
 STREAM_CALL_TIMEOUT = 15.0
 
 
+_DNS_HOST = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?")
+
+
+def _is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
 def validate_workspace_host(host: str) -> str:
     """Validate a workspace-local DNS host, IP literal or localhost (fail-closed)."""
-    import ipaddress as _ip
-    import re as _re
-
     cleaned = (host or "").strip()
     if not cleaned or len(cleaned) > 255 or "\x00" in cleaned or "\n" in cleaned:
         raise ValueError(f"Invalid host: {host!r}")
-    if cleaned in ("localhost", "127.0.0.1", "::1"):
+    if cleaned in ("localhost", "127.0.0.1", "::1") or _is_ip_literal(cleaned):
         return cleaned
-    try:
-        _ip.ip_address(cleaned)
-        return cleaned
-    except ValueError:
-        pass
-    if not _re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?", cleaned):
+    if not _DNS_HOST.fullmatch(cleaned):
         raise ValueError(f"Invalid host: {host!r}")
     return cleaned
 
 
-def _validate_tcp_port(port: object) -> int:
+def _validate_tcp_port(port: int) -> int:
     """Validate a workspace-local TCP port (1..65535)."""
-    try:
-        number = int(port)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"Invalid port: {port!r}") from exc
-    if isinstance(port, bool) or not 1 <= number <= 65535:
+    if isinstance(port, bool) or not 1 <= port <= 65535:
         raise ValueError(f"Invalid port: {port!r}")
-    return number
+    return port
+
+
+def _decode_chunk(data: dict[str, Any]) -> bytes | None:
+    """Return the decoded bytes of an output chunk, ``None`` when invalid."""
+    raw = "".join(str(data.get("data", "")).split())
+    if not raw:
+        return None
+    try:
+        return base64.b64decode(raw, validate=True)
+    except binascii.Error:
+        return None
+
+
+@dataclass(frozen=True)
+class MuxWiring:
+    """How a :class:`RunnerStreamMux` reaches its runner and its owner's loop."""
+
+    emit: EmitFn
+    call: CallFn | None
+    #: Runs a callback on the owning accessor's loop (thread-safe).
+    schedule: Callable[..., None]
+    resolve_timeout: Callable[[float | None], float]
+    loop: asyncio.AbstractEventLoop | None
+    #: Receives relay stderr per connection (logging only).
+    on_stderr: Callable[[str, bytes], None] | None = None
 
 
 #: Runner -> backend stream events route by connection_id instead of
@@ -133,25 +164,16 @@ class RunnerStreamMux:
     """
 
     def __init__(
-        self,
-        workspace_id: str,
-        *,
-        guest: GuestPlatform,
-        emit: EmitFn,
-        call: CallFn | None,
-        schedule: Callable[..., None],
-        resolve_timeout: Callable[[float | None], float],
-        loop: asyncio.AbstractEventLoop | None,
-        on_stderr: Callable[[str, bytes], None] | None = None,
+        self, workspace_id: str, *, guest: GuestPlatform, wiring: MuxWiring
     ) -> None:
         self.workspace_id = workspace_id
         self.guest = guest
-        self._emit = emit
-        self._call = call
-        self._schedule = schedule
-        self._resolve_timeout = resolve_timeout
-        self._loop = loop
-        self._on_stderr = on_stderr
+        self._emit = wiring.emit
+        self._call = wiring.call
+        self._schedule = wiring.schedule
+        self._resolve_timeout = wiring.resolve_timeout
+        self._loop = wiring.loop
+        self._on_stderr = wiring.on_stderr
         # connection_id -> StreamState (bounded queues).
         self._byte_streams: dict[str, StreamState] = {}
 
@@ -168,29 +190,30 @@ class RunnerStreamMux:
         self,
         event: runner_events.BackendToRunnerCall[P, Any],
         payload: P,
-        timeout: float | None,
+        deadline: float | None = None,
     ) -> dict[str, Any]:
-        """Send a stream control event and wait for the runner ACK."""
+        """Send a stream control event and wait for the runner ACK.
+
+        *deadline* (seconds, default: the accessor's) bounds the runner's
+        ACK wait and the local one.
+        """
         if self._call is None:
             raise RunnerAccessorError(
                 f"{event} failed: no acknowledgement transport configured"
             )
-        timeout_s = self._resolve_timeout(timeout)
+        timeout_s = self._resolve_timeout(deadline)
         try:
-            result = await asyncio.wait_for(
+            return await asyncio.wait_for(
                 self._call(event, payload, timeout_s), timeout_s
             )
         except TimeoutError as exc:
             raise TimeoutError(
                 f"Harness request '{event}' timed out after {timeout_s:.1f}s"
             ) from exc
-        if not isinstance(result, dict):
-            raise RunnerAccessorError(f"{event} failed: invalid acknowledgement")
-        return result
 
     def _register(self, connection_id: str) -> StreamState:
         """Register bounded queue state for one open byte stream."""
-        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=STREAM_QUEUE_DEPTH)
+        queue: asyncio.Queue[StreamItem] = asyncio.Queue(maxsize=STREAM_QUEUE_DEPTH)
         state = StreamState(connection_id, queue)
         state.opened_at = asyncio.get_running_loop().time()
         self._byte_streams[connection_id] = state
@@ -216,10 +239,7 @@ class RunnerStreamMux:
         state = self._state_for(connection_id)
         if state is None:
             return ""
-        try:
-            return state.stderr_excerpt()
-        except Exception:  # pragma: no cover -- logs must never break
-            return ""
+        return state.stderr_excerpt()
 
     def diagnostics(self, connection_id: str = "") -> dict[str, Any]:
         """Return secret-free lifecycle counters for one stream (or last).
@@ -262,81 +282,86 @@ class RunnerStreamMux:
         """
         connection_id = str(data.get("connection_id", ""))
         state = self._byte_streams.get(connection_id)
-        if state is None or state.closed:
-            log.warning("stream_output_no_stream", connection_id=connection_id)
-            return False
-        if str(data.get("workspace_id", "")) != self.workspace_id:
+        rejection = self._output_rejection(state, data)
+        if state is None or rejection:
             log.warning(
-                "stream_output_workspace_mismatch",
-                connection_id=connection_id,
+                rejection or "stream_output_no_stream", connection_id=connection_id
             )
             return False
-        stream = str(data.get("stream", "stdout"))
-        if stream not in ("stdout", "stderr"):
-            log.warning("stream_output_bad_stream", connection_id=connection_id)
-            return False
-        raw = "".join(str(data.get("data", "")).split())
-        if not raw:
-            log.warning("stream_output_empty", connection_id=connection_id)
-            return False
-        try:
-            decoded = base64.b64decode(raw, validate=True)
-        except Exception:
+        decoded = _decode_chunk(data)
+        if decoded is None:
             log.warning("stream_output_bad_base64", connection_id=connection_id)
             return False
-        decoded_len = len(decoded)
-        if decoded_len > WorkspaceByteStream.MAX_CHUNK_SIZE:
+        if len(decoded) > WorkspaceByteStream.MAX_CHUNK_SIZE:
             log.warning("stream_output_oversize", connection_id=connection_id)
             return False
-
-        def _put() -> None:
-            if state.closed:
-                return
-            try:
-                if state.queued_bytes + decoded_len > STREAM_QUEUE_BYTES:
-                    raise asyncio.QueueFull
-                # Count stdout bytes at enqueue time (secret-free size
-                # only; content never leaves the queue into logs).
-                if stream == "stdout":
-                    state.stdout_bytes += decoded_len
-                else:
-                    # Stderr is captured per stream (bounded, newest
-                    # win): it stays out of the MCP stdout framing and
-                    # is only ever surfaced as a sanitized excerpt.
-                    state.append_stderr(decoded)
-                state.queue.put_nowait(
-                    {
-                        "type": "chunk",
-                        "stream": stream,
-                        "data": decoded,
-                        "size": decoded_len,
-                    }
-                )
-                state.queued_bytes += decoded_len
-                state.update_drained()
-            except asyncio.QueueFull:
-                # Overflow: mark the failure AND best-effort remote close
-                # so no process keeps running without a consumer — but
-                # keep the error visible: the waiting consumer still gets
-                # StreamClosedError (close_error is never cleared).
-                state.closed = True
-                state.close_error = "stream queue overflow"
-                state.close_event.set()
-                state.drained.set()
-                # Drain one slot for the terminal marker so a
-                # blocked receiver wakes up instead of hanging.
-                with contextlib.suppress(Exception):
-                    with contextlib.suppress(asyncio.QueueEmpty):
-                        state.queue.get_nowait()
-                    state.queue.put_nowait({"type": "closed"})
-                log.warning(
-                    "stream_output_queue_full",
-                    connection_id=connection_id,
-                )
-                self._request_remote_close(connection_id)
-
-        self._schedule(_put)
+        stream = str(data.get("stream", "stdout"))
+        self._schedule(self._enqueue, state, stream, decoded)
         return True
+
+    def _output_rejection(self, state: StreamState | None, data: dict[str, Any]) -> str:
+        """Return the log event rejecting an output chunk, ``""`` if acceptable."""
+        if state is None or state.closed:
+            return "stream_output_no_stream"
+        if str(data.get("workspace_id", "")) != self.workspace_id:
+            return "stream_output_workspace_mismatch"
+        if str(data.get("stream", "stdout")) not in ("stdout", "stderr"):
+            return "stream_output_bad_stream"
+        if not "".join(str(data.get("data", "")).split()):
+            return "stream_output_empty"
+        return ""
+
+    def _enqueue(self, state: StreamState, stream: str, decoded: bytes) -> None:
+        """Queue one decoded chunk (on the owning loop), failing on overflow."""
+        if state.closed:
+            return
+        decoded_len = len(decoded)
+        if state.queued_bytes + decoded_len > STREAM_QUEUE_BYTES:
+            self._overflow(state)
+            return
+        # Count stdout bytes at enqueue time (secret-free size only;
+        # content never leaves the queue into logs).
+        if stream == "stdout":
+            state.stdout_bytes += decoded_len
+        else:
+            # Stderr is captured per stream (bounded, newest win): it stays
+            # out of the MCP stdout framing and is only ever surfaced as a
+            # sanitized excerpt.
+            state.append_stderr(decoded)
+        try:
+            state.queue.put_nowait(
+                {
+                    "type": "chunk",
+                    "stream": stream,
+                    "data": decoded,
+                    "size": decoded_len,
+                }
+            )
+        except asyncio.QueueFull:
+            self._overflow(state)
+            return
+        state.queued_bytes += decoded_len
+        state.update_drained()
+
+    def _overflow(self, state: StreamState) -> None:
+        """Fail an overflowing stream and close it remotely (best effort).
+
+        No process keeps running without a consumer, and the error stays
+        visible: the waiting consumer still gets StreamClosedError
+        (close_error is never cleared).
+        """
+        state.closed = True
+        state.close_error = "stream queue overflow"
+        state.close_event.set()
+        state.drained.set()
+        # Drain one slot for the terminal marker so a blocked receiver
+        # wakes up instead of hanging.
+        with contextlib.suppress(asyncio.QueueEmpty):
+            state.queue.get_nowait()
+        with contextlib.suppress(asyncio.QueueFull):
+            state.queue.put_nowait({"type": "closed"})
+        log.warning("stream_output_queue_full", connection_id=state.connection_id)
+        self._request_remote_close(state.connection_id)
 
     async def wait_capacity(self, connection_id: str) -> None:
         """Wait (bounded) until the stream's consumer has drained its queue.
@@ -368,7 +393,7 @@ class RunnerStreamMux:
         """
 
         async def _close() -> None:
-            with contextlib.suppress(Exception):
+            try:
                 await asyncio.shield(
                     self._send(
                         runner_events.WORKSPACE_STREAM_CLOSE,
@@ -377,6 +402,13 @@ class RunnerStreamMux:
                             "workspace_id": self.workspace_id,
                         },
                     )
+                )
+            except Exception:
+                # Fire-and-forget task boundary: the runner may already be gone.
+                log.info(
+                    "stream_remote_close_failed",
+                    connection_id=connection_id,
+                    exc_info=True,
                 )
 
         try:
@@ -479,41 +511,40 @@ class RunnerStreamMux:
             raise StreamClosedError(f"stream {connection_id!r} is not open")
         while True:
             item = await state.queue.get()
-            state.queued_bytes = max(0, state.queued_bytes - int(item.get("size", 0)))
+            state.queued_bytes = max(0, state.queued_bytes - item.get("size", 0))
             state.update_drained()
-            kind = item.get("type")
-            if kind == "closed":
+            if item.get("type") == "closed":
                 if state.close_error:
                     raise StreamClosedError(
                         f"stream {connection_id!r} closed: {state.close_error}"
                     )
                 return b""
-            if item.get("stream") == "stderr":
-                if self._on_stderr is not None:
-                    try:
-                        self._on_stderr(connection_id, bytes(item.get("data", b"")))
-                    except Exception:
-                        log.warning(
-                            "stream_stderr_callback_failed",
-                            connection_id=connection_id,
-                        )
-                else:
-                    log.debug(
-                        "stream_stderr_dropped",
-                        connection_id=connection_id,
-                    )
-                continue
-            data = item.get("data")
-            if not isinstance(data, bytes):
-                raise StreamClosedError(f"stream {connection_id!r}: invalid chunk")
-            return data
+            data = item.get("data", b"")
+            if item.get("stream") != "stderr":
+                return data
+            self._forward_stderr(connection_id, data)
+
+    def _forward_stderr(self, connection_id: str, data: bytes) -> None:
+        """Hand relay stderr to the stderr callback (logging only)."""
+        if self._on_stderr is None:
+            log.debug("stream_stderr_dropped", connection_id=connection_id)
+            return
+        try:
+            self._on_stderr(connection_id, data)
+        except Exception:
+            # Diagnostics must never break the stdout stream.
+            log.warning(
+                "stream_stderr_callback_failed",
+                connection_id=connection_id,
+                exc_info=True,
+            )
 
     async def send(self, connection_id: str, data: bytes) -> None:
         """Write bounded bytes to one stream (ACK each input event)."""
         state = self._byte_streams.get(connection_id)
         if state is None or state.closed:
             raise StreamClosedError(f"stream {connection_id!r} is not open")
-        if not isinstance(data, (bytes, bytearray)) or not data:
+        if not data:
             raise ValueError("data must be non-empty bytes")
         if len(data) > WorkspaceByteStream.MAX_CHUNK_SIZE:
             raise ValueError(
@@ -523,19 +554,15 @@ class RunnerStreamMux:
         payload: runner_events.StreamInput = {
             "connection_id": connection_id,
             "workspace_id": self.workspace_id,
-            "data": base64.b64encode(bytes(data)).decode("ascii"),
+            "data": base64.b64encode(data).decode("ascii"),
         }
         try:
-            result = await self._call_ack(
-                runner_events.WORKSPACE_STREAM_INPUT, payload, None
-            )
-        except StreamClosedError:
-            raise
+            result = await self._call_ack(runner_events.WORKSPACE_STREAM_INPUT, payload)
         except (TimeoutError, RunnerAccessorError) as exc:
             raise StreamClosedError(
                 f"stream {connection_id!r} send failed: {exc}"
             ) from exc
-        if isinstance(result, dict) and result.get("ok") is False:
+        if result.get("ok") is False:
             raise StreamClosedError(
                 f"stream {connection_id!r} send rejected: "
                 f"{result.get('error', 'unknown error')}"
@@ -546,7 +573,7 @@ class RunnerStreamMux:
         state = self._byte_streams.get(connection_id)
         if state is None or state.closed:
             return
-        with contextlib.suppress(Exception):
+        try:
             await asyncio.shield(
                 self._call_ack(
                     runner_events.WORKSPACE_STREAM_CLOSE,
@@ -555,9 +582,11 @@ class RunnerStreamMux:
                         "workspace_id": self.workspace_id,
                         "eof": True,
                     },
-                    None,
                 )
             )
+        except Exception:
+            # Best effort: the close notice or the reader's EOF still ends it.
+            log.info("stream_eof_failed", connection_id=connection_id, exc_info=True)
 
     async def close(self, connection_id: str) -> None:
         """Join remote cleanup; retain managed identity on unverified closure."""
@@ -571,21 +600,20 @@ class RunnerStreamMux:
                         "connection_id": connection_id,
                         "workspace_id": self.workspace_id,
                     },
-                    None,
                 )
             )
-            if managed and (
-                not isinstance(result, dict)
-                or result.get("ok") is not True
-                or result.get("closed") is not True
-            ):
-                raise StreamClosedError("Managed process closure was not confirmed")
         except Exception:
+            # Cleanup boundary (callers close in ``finally``): only a managed
+            # process, whose identity stays registered while its closure is
+            # unverified, reports the failure.
             if managed:
                 raise
+            log.info("stream_close_failed", connection_id=connection_id, exc_info=True)
         else:
-            self._unregister(connection_id)
-            return
+            if managed and (
+                result.get("ok") is not True or result.get("closed") is not True
+            ):
+                raise StreamClosedError("Managed process closure was not confirmed")
         self._unregister(connection_id)
 
     async def wait_closed(self, connection_id: str) -> int | None:
@@ -606,9 +634,7 @@ class RunnerStreamMux:
         return state.exit_code
 
     async def _open(
-        self,
-        start_payload: runner_events.StreamStart,
-        timeout: float | None,
+        self, start_payload: runner_events.StreamStart, deadline: float | None
     ) -> RunnerByteStream:
         """Register state, ACK the open, and return the byte stream.
 
@@ -616,16 +642,15 @@ class RunnerStreamMux:
         rolled back *and* a best-effort remote close is sent so a slow
         runner that accepted the spawn late does not leak the process.
         """
-        connection_id = str(start_payload.get("connection_id", ""))
+        connection_id = start_payload["connection_id"]
         if not connection_id:
             raise ValueError("connection_id must not be empty")
         if connection_id in self._byte_streams:
             raise ValueError(f"Duplicate connection_id: {connection_id!r}")
-        state = self._register(connection_id)
-        state.managed = start_payload.get("owner") is not None
+        self._register(connection_id).managed = start_payload.get("owner") is not None
         try:
             result = await self._call_ack(
-                runner_events.WORKSPACE_STREAM_START, start_payload, timeout
+                runner_events.WORKSPACE_STREAM_START, start_payload, deadline
             )
         except BaseException:
             # Startup deadlines and user aborts cancel the open task.
@@ -634,16 +659,11 @@ class RunnerStreamMux:
             self._request_remote_close(connection_id)
             self._unregister(connection_id)
             raise
-        if not isinstance(result, dict) or result.get("ok") is False:
+        if result.get("ok") is False:
             self._request_remote_close(connection_id)
             self._unregister(connection_id)
-            error = (
-                result.get("error", "unknown error")
-                if isinstance(result, dict)
-                else "unknown error"
-            )
+            error = result.get("error", "unknown error")
             raise StreamClosedError(f"stream {connection_id!r} open rejected: {error}")
-        _ = state
         return RunnerByteStream(self, self.workspace_id, connection_id)
 
     async def open_process(
@@ -651,23 +671,20 @@ class RunnerStreamMux:
         command: list[str],
         workdir: str = "/workspace",
         env: dict[str, str] | None = None,
-        timeout: float | None = None,
-        *,
-        owner: dict[str, str] | None = None,
-        process_profile: ProcessProfile | None = None,
+        deadline: float | None = None,
+        **options: Unpack[OpenProcessOptions],
     ) -> WorkspaceByteStream:
-        """Open stdio with independent runner ownership and isolation profile."""
-        if process_profile is not None:
-            if process_profile not in ("agent", "helper"):
-                raise ValueError("Invalid process profile")
-            if owner is None:
-                raise ValueError("Process profiles require a managed owner")
-            if process_profile == "helper" and env:
-                raise ValueError("Helper processes require an empty environment")
+        """Open stdio with independent runner ownership and isolation profile.
+
+        *deadline* bounds the runner's start ACK (default: the accessor's).
+        """
+        owner = options.get("owner")
+        process_profile = options.get("process_profile")
+        _check_process_profile(process_profile, owner=owner, env=env)
         safe_workdir = sanitize_exec_workdir(workdir, self.guest)
-        if not isinstance(command, list) or not command:
-            raise ValueError("command must be a non-empty argv list")
         argv = [str(part) for part in command]
+        if not argv:
+            raise ValueError("command must be a non-empty argv list")
         if any(not part or "\x00" in part for part in argv):
             raise ValueError("Invalid command argv entry")
         connection_id = uuid.uuid4().hex
@@ -694,7 +711,7 @@ class RunnerStreamMux:
         if process_profile is not None:
             start["process_profile"] = process_profile
         try:
-            return await self._open(start, timeout)
+            return await self._open(start, deadline)
         except Exception as exc:
             log.warning(
                 "stream_open_failed",
@@ -710,9 +727,10 @@ class RunnerStreamMux:
         self,
         host: str,
         port: int,
+        *,
         tls: bool = False,
         server_hostname: str | None = None,
-        timeout: float | None = None,
+        deadline: float | None = None,
     ) -> WorkspaceByteStream:
         """Open a workspace-local TCP stream (DNS+connect in workspace)."""
         clean_host = validate_workspace_host(host)
@@ -728,5 +746,22 @@ class RunnerStreamMux:
                 "tls": bool(tls),
                 "server_hostname": (server_hostname or "").strip() or clean_host,
             },
-            timeout,
+            deadline,
         )
+
+
+def _check_process_profile(
+    process_profile: ProcessProfile | None,
+    *,
+    owner: dict[str, str] | None,
+    env: dict[str, str] | None,
+) -> None:
+    """Reject profiles without a managed owner and helpers with an environment."""
+    if process_profile is None:
+        return
+    if process_profile not in ("agent", "helper"):
+        raise ValueError("Invalid process profile")
+    if owner is None:
+        raise ValueError("Process profiles require a managed owner")
+    if process_profile == "helper" and env:
+        raise ValueError("Helper processes require an empty environment")

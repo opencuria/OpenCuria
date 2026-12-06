@@ -14,6 +14,7 @@ from apps.harness.access.base import RunnerAccessorError
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runner_gateway import RunnerHarnessGateway
 from apps.runners.exceptions import HarnessActionError
+from apps.runners.services.composition import RunnerService
 from apps.runners.tests.factories import create_workspace
 
 
@@ -45,7 +46,7 @@ def test_desktop_action_translates_accessor_errors(monkeypatch):
         return accessor
 
     monkeypatch.setattr(runner_accessor, "create_harness_accessor", _create)
-    service = object()
+    service = Mock(spec=RunnerService)
 
     async def _ok(action, args):
         return {"ok": True, "action": action, "args": args}
@@ -63,6 +64,11 @@ def test_desktop_action_translates_accessor_errors(monkeypatch):
     accessor.desktop_action = _fail
     with pytest.raises(HarnessActionError, match="desktop unavailable"):
         asyncio.run(RunnerHarnessGateway().desktop_action(service, "ws", "status", {}))
+
+
+def test_desktop_action_needs_the_runner_service():
+    with pytest.raises(TypeError, match="RunnerService"):
+        asyncio.run(RunnerHarnessGateway().desktop_action(object(), "ws", "status", {}))
 
 
 @pytest.mark.parametrize(("sessions", "expected"), [([], False), ([object()], True)])

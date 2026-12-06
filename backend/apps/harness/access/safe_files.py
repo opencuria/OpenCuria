@@ -7,9 +7,14 @@ import base64
 import json
 import math
 import os
-from typing import Any
+from collections.abc import Awaitable
+from typing import Protocol
+
+import structlog
 
 from .file_types import FileContent, guess_mime_type
+
+log = structlog.get_logger(__name__)
 
 SAFE_MEDIA_READ_DEFAULT_MAX_SIZE = 10 * 1024 * 1024
 SAFE_MEDIA_READ_TIMEOUT = 20.0
@@ -18,6 +23,45 @@ SAFE_MEDIA_READ_CLOSE_TIMEOUT = 2.0
 
 class SafeFileReadError(RuntimeError):
     """A safe media read failed (messages intentionally omit paths/details)."""
+
+
+class ReaderStream(Protocol):
+    """The byte stream of the isolated reader process."""
+
+    async def send_eof(self) -> None:
+        """Half-close the reader's stdin."""
+        ...
+
+    async def receive(self) -> bytes:
+        """Return the next stdout chunk; ``b""`` marks EOF."""
+        ...
+
+    async def wait_closed(self) -> int | None:
+        """Wait for the reader to exit; return its exit code if known."""
+        ...
+
+    async def aclose(self) -> None:
+        """Close the stream."""
+        ...
+
+
+class ProcessOpener(Protocol):
+    """A workspace accessor able to open process streams."""
+
+    def open_process(
+        self,
+        command: list[str],
+        workdir: str,
+        env: dict[str, str],
+        timeout: float,
+    ) -> Awaitable[ReaderStream]:
+        """Open a process stream in the workspace."""
+        ...
+
+
+#: Failures of the read path. Callers see one generic error: never paths,
+#: command output, OS errors or tracebacks.
+_READ_ERRORS = (RuntimeError, OSError, ValueError, TypeError)
 
 
 # This script runs inside the workspace through open_process. It opens every
@@ -94,12 +138,12 @@ finally:
 
 def _validated_path(path: str, root: str) -> str:
     """Return a normalized absolute path strictly below *root*."""
-    if not isinstance(root, str) or not root or "\x00" in root:
+    if not root or "\x00" in root:
         raise ValueError("invalid root")
     normalized_root = os.path.normpath(root)
     if not os.path.isabs(root) or normalized_root != root:
         raise ValueError("invalid root")
-    if not isinstance(path, str) or not path or "\x00" in path or "\n" in path:
+    if not path or "\x00" in path or "\n" in path:
         raise ValueError("invalid path")
     if os.path.isabs(path):
         normalized_path = os.path.normpath(path)
@@ -120,40 +164,49 @@ def _validated_path(path: str, root: str) -> str:
 def _validated_limit(max_size: int | None) -> int:
     if max_size is None:
         return SAFE_MEDIA_READ_DEFAULT_MAX_SIZE
-    if isinstance(max_size, bool) or not isinstance(max_size, int):
-        raise ValueError("invalid size")
-    if max_size < 0 or max_size > SAFE_MEDIA_READ_DEFAULT_MAX_SIZE:
+    if (
+        isinstance(max_size, bool)
+        or not 0 <= max_size <= SAFE_MEDIA_READ_DEFAULT_MAX_SIZE
+    ):
         raise ValueError("invalid size")
     return max_size
 
 
-async def _close_stream(stream: Any) -> None:
+async def _finish_close(task: asyncio.Task[None]) -> None:
+    """Wait (bounded) for a close task; cancel it when it hangs."""
+    done, _ = await asyncio.wait({task}, timeout=SAFE_MEDIA_READ_CLOSE_TIMEOUT)
+    if not done:
+        task.cancel()
+    elif not task.cancelled() and task.exception() is not None:
+        log.info(
+            "safe_file_read_close_failed", error_type=type(task.exception()).__name__
+        )
+
+
+async def _close_stream(stream: ReaderStream) -> None:
     """Attempt bounded remote cleanup, including when the caller is cancelled."""
     task = asyncio.create_task(stream.aclose())
     try:
-        await asyncio.wait_for(asyncio.shield(task), SAFE_MEDIA_READ_CLOSE_TIMEOUT)
+        await _finish_close(task)
     except asyncio.CancelledError:
         # Keep cleanup alive across a caller cancellation, but never leave a
         # close task hanging indefinitely.
         try:
-            await asyncio.wait_for(asyncio.shield(task), SAFE_MEDIA_READ_CLOSE_TIMEOUT)
-        except BaseException:
+            await _finish_close(task)
+        finally:
             task.cancel()
         raise
-    except BaseException:
-        if not task.done():
-            task.cancel()
 
 
 async def _read_stream(
-    accessor: Any, root: str, path: str, limit: int, timeout: float
+    accessor: ProcessOpener, root: str, path: str, limit: int, deadline: float
 ) -> bytes:
     """Open the isolated reader process, drain its bounded JSON result, close."""
     stream = await accessor.open_process(
         ["python3", "-u", "-c", _SAFE_READ_SCRIPT, root, path, str(limit)],
         workdir=root,
         env={},
-        timeout=timeout,
+        timeout=deadline,
     )
     try:
         await stream.send_eof()
@@ -174,70 +227,70 @@ async def _read_stream(
         await _close_stream(stream)
 
 
+def _consistent(length: int, *, size: int, truncated: bool, limit: int) -> bool:
+    """Whether decoded content agrees with the reported size and the limit."""
+    if size < 0 or length > limit or size < length:
+        return False
+    if truncated:
+        return not (length == 0 and size == 0)
+    return size == length
+
+
+def _reader_result(raw: bytes, limit: int, path: str) -> FileContent:
+    """Validate the reader's JSON result; any inconsistency fails closed."""
+    result: object = json.loads(raw.decode("ascii"))
+    if not isinstance(result, dict) or result.get("ok") is not True:
+        raise SafeFileReadError("Safe file read failed")
+    encoded = result.get("content")
+    size = result.get("size")
+    truncated = result.get("truncated")
+    if (
+        not isinstance(encoded, str)
+        or isinstance(size, bool)
+        or not isinstance(size, int)
+        or not isinstance(truncated, bool)
+    ):
+        raise SafeFileReadError("Safe file read failed")
+    content = base64.b64decode(encoded, validate=True)
+    if not _consistent(len(content), size=size, truncated=truncated, limit=limit):
+        raise SafeFileReadError("Safe file read failed")
+    return FileContent(
+        content=content, size=size, truncated=truncated, mime=guess_mime_type(path)
+    )
+
+
 async def read_file_no_follow(
-    accessor: Any,
+    accessor: ProcessOpener,
     path: str,
     max_size: int | None = None,
     *,
     root: str = "/workspace",
-    timeout: float = SAFE_MEDIA_READ_TIMEOUT,
+    deadline: float = SAFE_MEDIA_READ_TIMEOUT,
 ) -> FileContent:
     """Read a normalized regular file below root without following symlinks.
 
     ``root`` is injectable for tests; production callers use ``/workspace``.
     The data plane uses ``open_process`` (not the JSON file RPC), with a total
-    bounded read deadline and raw binary payload encoded only on process stdout.
+    bounded read *deadline* in seconds and raw binary payload encoded only on
+    process stdout.
     """
     try:
         normalized_path = _validated_path(path, root)
         limit = _validated_limit(max_size)
     except (TypeError, ValueError):
         raise SafeFileReadError("Safe file read failed") from None
-    if (
-        isinstance(timeout, bool)
-        or not isinstance(timeout, (int, float))
-        or not math.isfinite(timeout)
-        or timeout <= 0
-    ):
+    if isinstance(deadline, bool) or not math.isfinite(deadline) or deadline <= 0:
         raise SafeFileReadError("Safe file read failed")
-
     try:
         raw = await asyncio.wait_for(
-            _read_stream(accessor, root, normalized_path, limit, float(timeout)),
-            timeout=float(timeout),
+            _read_stream(accessor, root, normalized_path, limit, float(deadline)),
+            timeout=float(deadline),
         )
-        result = json.loads(raw.decode("ascii"))
-        if not isinstance(result, dict) or result.get("ok") is not True:
-            raise SafeFileReadError("Safe file read failed")
-        encoded = result.get("content")
-        if not isinstance(encoded, str):
-            raise SafeFileReadError("Safe file read failed")
-        content = base64.b64decode(encoded, validate=True)
-        size = result.get("size")
-        truncated = result.get("truncated")
-        if (
-            isinstance(size, bool)
-            or not isinstance(size, int)
-            or size < 0
-            or not isinstance(truncated, bool)
-            or len(content) > limit
-            or size < len(content)
-            or (not truncated and size != len(content))
-            or (truncated and len(content) == 0 and size == 0)
-        ):
-            raise SafeFileReadError("Safe file read failed")
-        return FileContent(
-            content=content,
-            size=size,
-            truncated=truncated,
-            mime=guess_mime_type(normalized_path),
-        )
-    except asyncio.CancelledError:
-        raise
+        return _reader_result(raw, limit, normalized_path)
     except TimeoutError:
         raise SafeFileReadError("Safe file read timed out") from None
     except SafeFileReadError:
         raise
-    except BaseException:
-        # Never echo paths, command output, OS errors, or tracebacks to callers.
+    except _READ_ERRORS as exc:
+        log.info("safe_file_read_failed", error_type=type(exc).__name__)
         raise SafeFileReadError("Safe file read failed") from None

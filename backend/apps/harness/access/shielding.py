@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from collections.abc import Awaitable
+from typing import TypeVar
 
 import anyio
 
+_T = TypeVar("_T")
 
-async def cleanup_rpc(awaitable: Any) -> Any:
+
+async def cleanup_rpc(awaitable: Awaitable[_T]) -> _T:
     """Finish a single RPC despite cancellation; never move SDK teardown tasks."""
     cancelled = False
+    task = asyncio.ensure_future(awaitable)
     with anyio.CancelScope(shield=True):
-        task = asyncio.ensure_future(awaitable)
         while True:
             try:
-                result = await asyncio.shield(task)
+                await asyncio.shield(task)
                 break
             except asyncio.CancelledError:
                 if task.done():
@@ -23,4 +26,4 @@ async def cleanup_rpc(awaitable: Any) -> Any:
                 cancelled = True
     if cancelled:
         raise asyncio.CancelledError()
-    return result
+    return task.result()
