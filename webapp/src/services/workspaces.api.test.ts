@@ -41,16 +41,16 @@ function sent(method: typeof get | typeof post, index = 0) {
 
 describe('workspace paths', () => {
   it('keeps plain ids readable', () => {
-    getWorkspace('ws-1')
-    stopProcess('ws-1', 'proc-1')
+    void getWorkspace('ws-1')
+    void stopProcess('ws-1', 'proc-1')
     expect(sent(get).url).toBe('/workspaces/ws-1/')
     expect(sent(post).url).toBe('/workspaces/ws-1/processes/proc-1/stop/')
   })
 
   it('cannot be steered to other API paths by a crafted route id', () => {
     // `/workspaces/..%2Fapi-keys%2F%3F` reaches the view as this id.
-    getWorkspace('../api-keys/?')
-    startTerminal('../workspaces/other/stop/?', 80, 24)
+    void getWorkspace('../api-keys/?')
+    void startTerminal('../workspaces/other/stop/?', 80, 24)
     expect(sent(get).url).toBe('/workspaces/..%2Fapi-keys%2F%3F/')
     expect(sent(post)).toMatchObject({
       url: '/workspaces/..%2Fworkspaces%2Fother%2Fstop%2F%3F/terminal/',
@@ -62,9 +62,9 @@ describe('workspace paths', () => {
 describe('desktop viewer transport', () => {
   const intent = { viewer_client_id: 'client-id', intent_revision: 7 }
   it('sends the same viewer intent on start, stop and renew', () => {
-    startDesktop('ws', intent)
-    stopDesktop('ws', intent)
-    renewDesktop('ws', intent)
+    void startDesktop('ws', intent)
+    void stopDesktop('ws', intent)
+    void renewDesktop('ws', intent)
     expect([0, 1, 2].map((index) => sent(post, index))).toEqual([
       { url: '/workspaces/ws/desktop/', body: intent, signal: undefined },
       { url: '/workspaces/ws/desktop/stop/', body: intent, signal: undefined },
@@ -72,8 +72,8 @@ describe('desktop viewer transport', () => {
     ])
   })
   it('associates own status but allows unaffiliated observers', () => {
-    getDesktopStatus('ws', intent.viewer_client_id)
-    getDesktopStatus('ws')
+    void getDesktopStatus('ws', intent.viewer_client_id)
+    void getDesktopStatus('ws')
     expect(sent(get, 0).url).toBe('/workspaces/ws/desktop/status/?viewer_client_id=client-id')
     expect(sent(get, 1).url).toBe('/workspaces/ws/desktop/status/')
   })

@@ -59,7 +59,7 @@ describe('synchronous clipboard-gesture requests', () => {
     const FrameXHR = vi.fn(function XMLHttpRequest() {
       return xhr
     })
-    const frame = { XMLHttpRequest: FrameXHR } as unknown as Window
+    const frame = { XMLHttpRequest: FrameXHR }
     const fetchMock = vi.fn<typeof fetch>()
     vi.stubGlobal('fetch', fetchMock)
 

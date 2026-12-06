@@ -241,7 +241,7 @@ export function useDesktopSession(workspaceId: Ref<string>, options?: DesktopSes
     }
   }
 
-  function copySelectionDuringGesture(context: Window, shift = false): boolean {
+  function copySelectionDuringGesture(context: Window & typeof globalThis, shift = false): boolean {
     const id = workspaceId.value
     const generation = workspaceGeneration
     const current = () =>

@@ -39,12 +39,12 @@ function normalize(rows: RecentModelUsageRow[]): RecentModelEntry[] {
   const seen = new Set<string>()
   const out: RecentModelEntry[] = []
   for (const row of rows) {
-    const id = (row?.model ?? '').trim()
+    const id = (row.model ?? '').trim()
     if (!id || seen.has(id)) continue
     seen.add(id)
     out.push({
       id,
-      effort: (row?.effort ?? '').trim().toLowerCase(),
+      effort: (row.effort ?? '').trim().toLowerCase(),
       harnessId:
         row.harness_id === 'claude' || row.harness_id === 'codex' ? row.harness_id : 'native',
       mode: row.mode === 'plan' ? 'plan' : 'build',
@@ -116,10 +116,10 @@ export function recordRecentModelUsage(
   harnessId: HarnessId = 'native',
   mode: HarnessSessionMode = 'build',
 ): void {
-  const id = (modelId ?? '').trim()
+  const id = modelId.trim()
   if (!id) return
   ensureContext()
-  const normalizedEffort = (effort ?? '').trim().toLowerCase()
+  const normalizedEffort = effort.trim().toLowerCase()
   entries.value = [
     { id, effort: normalizedEffort, harnessId, mode },
     ...entries.value.filter((entry) => entry.id !== id),

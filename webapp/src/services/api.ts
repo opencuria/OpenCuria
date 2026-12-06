@@ -57,13 +57,28 @@ function getAuthHeaders(): Record<string, string> {
   return headers
 }
 
+/** The XMLHttpRequest members the clipboard gesture uses. */
+type GestureRequest = Pick<
+  XMLHttpRequest,
+  'open' | 'setRequestHeader' | 'send' | 'status' | 'responseText'
+>
+
+/** The realm (the focused frame) whose XMLHttpRequest sends a gesture request. */
+export interface RequestRealm {
+  XMLHttpRequest: new () => GestureRequest
+}
+
 /**
  * HTTP desktop copy must finish inside Safari's original trusted key handler.
  * Keep this exceptional synchronous transport out of normal API actions.
+ * Returns the parsed JSON body, which the caller validates.
  */
-export function postDuringClipboardGesture<T>(path: string, body: unknown, context: Window): T {
-  const win = context as Window & typeof globalThis
-  const xhr = new win.XMLHttpRequest()
+export function postDuringClipboardGesture(
+  path: string,
+  body: unknown,
+  realm: RequestRealm,
+): unknown {
+  const xhr = new realm.XMLHttpRequest()
   xhr.open('POST', `${getApiBaseUrl()}${path}`, false)
   for (const [key, value] of Object.entries({
     'Content-Type': 'application/json',
@@ -76,7 +91,7 @@ export function postDuringClipboardGesture<T>(path: string, body: unknown, conte
   if (xhr.status < 200 || xhr.status >= 300) {
     throw new ApiRequestError(xhr.status, 'Unable to copy the desktop selection')
   }
-  return JSON.parse(xhr.responseText) as T
+  return JSON.parse(xhr.responseText) as unknown
 }
 
 export function get<P extends ApiPath<'get'>>(

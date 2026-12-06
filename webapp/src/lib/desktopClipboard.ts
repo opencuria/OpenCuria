@@ -4,7 +4,7 @@ interface DesktopClipboardActions {
   enabled: () => boolean
   blocked?: () => boolean
   copy: (context: Window) => void
-  copySelectionDuringGesture?: (context: Window, shift: boolean) => void
+  copySelectionDuringGesture?: (context: Window & typeof globalThis, shift: boolean) => void
   paste: (text: string) => Promise<boolean>
 }
 

@@ -17,7 +17,15 @@ import type {
 import { createDesktopApi, type DesktopRenewal } from '@opencuria/client/desktop'
 import { createImagesApi } from '@opencuria/client/settings'
 import type { DesktopStatus, DesktopViewerIntent } from '@opencuria/chat-core/desktopViewer'
-import { get, post, del, patch, getApiClient, postDuringClipboardGesture } from './api'
+import {
+  get,
+  post,
+  del,
+  patch,
+  getApiClient,
+  postDuringClipboardGesture,
+  type RequestRealm,
+} from './api'
 
 /**
  * IDs can come from the address bar (`/workspaces/:id`); path parameters are
@@ -139,16 +147,20 @@ export function readDesktopClipboard(id: string): Promise<{ text: string }> {
 /** Atomically copy the VM selection without leaving the browser's copy gesture. */
 export function copyDesktopSelectionDuringGesture(
   id: string,
-  context: Window,
+  realm: RequestRealm,
   shift = false,
 ): string {
-  const response = postDuringClipboardGesture<{ text: unknown }>(
+  const response = postDuringClipboardGesture(
     `/workspaces/${encodeURIComponent(id)}/desktop/clipboard/read/`,
     { copy_selection: true, shift },
-    context,
+    realm,
   )
-  if (typeof response?.text !== 'string') throw new Error('Invalid clipboard response')
-  return response.text
+  const text =
+    typeof response === 'object' && response !== null && 'text' in response
+      ? response.text
+      : undefined
+  if (typeof text !== 'string') throw new Error('Invalid clipboard response')
+  return text
 }
 
 // --- Background process API (workspace-bound) ---
