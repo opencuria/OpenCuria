@@ -5,10 +5,8 @@ import { useTheme } from "../../ui/theme";
 import type { WorkspaceToolProps } from "../types";
 import { FileTreeBrowser } from "./FileTreeBrowser";
 import { FileViewerSheet } from "./FileViewerSheet";
-import {
-  absoluteWorkspacePath,
-  useFileTreeEntries,
-} from "./useFileTreeEntries";
+import { absoluteWorkspacePath } from "./fileTreeStore";
+import { useFileTreeEntries } from "./useFileTreeEntries";
 
 /**
  * Workspace files like t3code's Files screen: a search field, the lazily

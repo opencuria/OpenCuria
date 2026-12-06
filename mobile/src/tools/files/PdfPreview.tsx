@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, type ComponentType } from "react";
+import React, { useEffect, useState, type ComponentType } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -17,7 +17,7 @@ const NATIVE_PDF_VIEW = "OpenCuriaPdf";
 interface NativePdfViewProps extends ViewProps {
   source: string;
   /** Android draws edge to edge; iOS PDFKit follows the safe area itself. */
-  contentInsetBottom?: number;
+  contentInsetBottom?: number | undefined;
   onLoad?: (event: NativeSyntheticEvent<{ pageCount: number }>) => void;
   onError?: (
     event: NativeSyntheticEvent<{ message: string; code: string }>,
@@ -51,6 +51,30 @@ export function hasNativePdfView(): boolean {
   return nativePdfView() !== null;
 }
 
+/** A page counter that fades out a moment after paging stops. */
+function usePageCounter() {
+  const [page, setPage] = useState<{ page: number; count: number } | null>(
+    null,
+  );
+  const [counter] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    if (!page || page.count < 2) return;
+    counter.stopAnimation();
+    counter.setValue(1);
+    const fade = Animated.timing(counter, {
+      toValue: 0,
+      delay: 1200,
+      duration: 300,
+      useNativeDriver: true,
+    });
+    fade.start();
+    return () => {
+      fade.stop();
+    };
+  }, [counter, page]);
+  return { page, setPage, counter };
+}
+
 /**
  * A local PDF in the platform's document view: continuous pages with pinch
  * and double-tap zoom. A page counter appears briefly while paging.
@@ -67,29 +91,10 @@ export function PdfPreview({
   onError: (message: string) => void;
 }): React.JSX.Element | null {
   const { theme } = useTheme();
-  const NativePdfView = nativePdfView();
+  // Resolved once per mount: the view exists or not for the app's lifetime.
+  const [NativePdfView] = useState(nativePdfView);
   const [loaded, setLoaded] = useState(false);
-  const [page, setPage] = useState<{ page: number; count: number } | null>(
-    null,
-  );
-  const counter = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    if (!page || page.count < 2) return;
-    counter.stopAnimation();
-    counter.setValue(1);
-    const fade = Animated.timing(counter, {
-      toValue: 0,
-      delay: 1200,
-      duration: 300,
-      useNativeDriver: true,
-    });
-    fade.start();
-    return () => {
-      fade.stop();
-    };
-  }, [counter, page]);
-
+  const { page, setPage, counter } = usePageCounter();
   if (!NativePdfView) return null;
   return (
     <View style={[styles.fill, { backgroundColor: theme.surfaceMuted }]}>

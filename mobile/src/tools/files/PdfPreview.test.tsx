@@ -2,26 +2,34 @@ import { act, render, screen } from "@testing-library/react-native";
 import { ThemeProvider } from "../../ui/theme";
 import { hasNativePdfView, PdfPreview } from "./PdfPreview";
 
-type NativeProps = Record<string, unknown> & {
+interface NativeProps {
+  testID?: string;
+  source?: string;
   onLoad?: (event: { nativeEvent: { pageCount: number } }) => void;
   onError?: (event: { nativeEvent: { message: string } }) => void;
   onPageChange?: (event: {
     nativeEvent: { page: number; pageCount: number };
   }) => void;
-};
+}
 
 let nativeProps: NativeProps = {};
 
 jest.mock("expo", () => ({
-  requireNativeView: () => (props: NativeProps) => {
-    const { View } = require("react-native") as typeof import("react-native");
-    nativeProps = props;
-    return <View testID={props.testID as string} />;
-  },
+  requireNativeView: () =>
+    function MockPdfView(props: NativeProps) {
+      const { View } =
+        jest.requireActual<typeof import("react-native")>("react-native");
+      nativeProps = props;
+      return <View testID={props.testID} />;
+    },
 }));
 
-const expoGlobal = globalThis as { expo?: unknown };
-const originalExpo = expoGlobal.expo;
+const originalExpo: unknown = Reflect.get(globalThis, "expo");
+
+/** Expo's runtime global, which the native view lookup reads. */
+function setExpoGlobal(expo: unknown): void {
+  Object.assign(globalThis, { expo });
+}
 
 function preview(name = "report.pdf", onError = jest.fn()) {
   render(
@@ -37,12 +45,12 @@ function preview(name = "report.pdf", onError = jest.fn()) {
 }
 
 afterAll(() => {
-  expoGlobal.expo = originalExpo;
+  setExpoGlobal(originalExpo);
 });
 
 // The resolved native view is cached, so the missing-view case runs first.
 it("renders nothing in app builds without the native view", () => {
-  expoGlobal.expo = undefined;
+  setExpoGlobal(undefined);
   expect(hasNativePdfView()).toBe(false);
   preview();
   expect(screen.queryByTestId("file-pdf")).toBeNull();
@@ -50,7 +58,7 @@ it("renders nothing in app builds without the native view", () => {
 
 describe("with the native view", () => {
   beforeAll(() => {
-    expoGlobal.expo = { getViewConfig: () => ({}) };
+    setExpoGlobal({ getViewConfig: () => ({}) });
   });
 
   it("shows the document, counts pages and reports errors", () => {

@@ -1,21 +1,16 @@
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ScrollView,
   StyleSheet,
   Text,
   View,
+  type LayoutChangeEvent,
   type LayoutRectangle,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
 import { Image } from "expo-image";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { GestureDetector } from "react-native-gesture-handler";
 import { SvgXml } from "react-native-svg";
 import {
   containedRect,
@@ -33,25 +28,19 @@ import { useImageSize } from "../../components/useImageSize";
 import { useTheme } from "../../ui/theme";
 import { useLatest } from "../../ui/useLatest";
 import { usePointMode } from "../../voice/voiceRecording";
+import { useRecordingTap } from "./recordingTap";
 
-/**
- * A zoomable raster image (file or data URI). With a recording's `surface`
- * it reports the visible part in image pixels and the pixel under a finger:
- * a tap in Use mode, the laser pointer in Point mode.
- */
-export function ImagePreview({
-  uri,
-  name,
-  surface = null,
-  onSize,
-}: {
-  uri: string;
-  name: string;
-  surface?: VisualSurface | null;
-  /** The image's own pixel size, once loaded. */
-  onSize?: (size: Size) => void;
-}): React.JSX.Element {
-  const pointMode = usePointMode();
+/** A point of the view, in points. */
+interface Point {
+  x: number;
+  y: number;
+}
+
+/** The image's own pixel size, reported once it is known. */
+function useNaturalSize(
+  uri: string,
+  onSize: ((size: Size) => void) | undefined,
+) {
   // The file's own pixels, not the size the image view decoded it at.
   const natural = useImageSize(uri);
   const reportSize = useLatest(onSize);
@@ -61,6 +50,15 @@ export function ImagePreview({
     if (naturalWidth === undefined || naturalHeight === undefined) return;
     reportSize()?.({ width: naturalWidth, height: naturalHeight });
   }, [naturalWidth, naturalHeight, reportSize]);
+  return natural;
+}
+
+/**
+ * Where the picture is on screen (scroll zoom and layout) and what a
+ * recording's `surface` sees of it: the visible region and the pixel under
+ * a finger.
+ */
+function useImageTracking(natural: Size | null, surface: VisualSurface | null) {
   const viewport = useRef<Size>({ width: 0, height: 0 });
   /** The image box in the scroll content at zoom 1. */
   const box = useRef<LayoutRectangle | null>(null);
@@ -89,57 +87,76 @@ export function ImagePreview({
     if (surface) reportView();
   }, [reportView, surface]);
   const pointAt = useCallback(
-    (
-      event: "down" | "move" | "up",
-      x: number,
-      y: number,
-      mode: "use" | "point",
-    ) => {
+    (event: "down" | "move" | "up", point: Point, mode: "use" | "point") => {
       const rect = shownRect();
       if (surface && rect && natural)
         surface.pointer({
           event,
-          point: imagePixel({ x, y }, rect, natural),
+          point: imagePixel(point, rect, natural),
           mode,
         });
     },
     [natural, shownRect, surface],
   );
+  return {
+    pointAt,
+    onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const { contentOffset, zoomScale } = event.nativeEvent;
+      zoom.current = {
+        scale: zoomScale || 1,
+        x: contentOffset.x,
+        y: contentOffset.y,
+      };
+      reportView();
+    },
+    onViewportLayout: (event: LayoutChangeEvent) => {
+      const { width, height } = event.nativeEvent.layout;
+      viewport.current = { width, height };
+    },
+    onImageLayout: (event: LayoutChangeEvent) => {
+      box.current = event.nativeEvent.layout;
+      reportView();
+    },
+  };
+}
+
+/**
+ * A zoomable raster image (file or data URI). With a recording's `surface`
+ * it reports the visible part in image pixels and the pixel under a finger:
+ * a tap in Use mode, the laser pointer in Point mode.
+ */
+export function ImagePreview({
+  uri,
+  name,
+  surface = null,
+  onSize,
+}: {
+  uri: string;
+  name: string;
+  surface?: VisualSurface | null;
+  /** The image's own pixel size, once loaded. */
+  onSize?: (size: Size) => void;
+}): React.JSX.Element {
+  const pointMode = usePointMode();
+  const natural = useNaturalSize(uri, onSize);
+  const tracking = useImageTracking(natural, surface);
+  const { pointAt } = tracking;
   const pointed = useCallback<PointerOverlayEvent>(
     (event, x, y) => {
-      pointAt(event, x, y, "point");
+      pointAt(event, { x, y }, "point");
     },
     [pointAt],
   );
-  // One stable gesture; it only records while a recording runs in Use mode.
-  const tapping = useRef<((x: number, y: number) => void) | null>(null);
-  tapping.current =
+  // It only records while a recording runs in Use mode.
+  const tap = useRecordingTap(
+    "file-image-tap",
     surface && !pointMode
       ? (x, y) => {
-          pointAt("down", x, y, "use");
-          pointAt("up", x, y, "use");
+          pointAt("down", { x, y }, "use");
+          pointAt("up", { x, y }, "use");
         }
-      : null;
-  const tap = useMemo(
-    () =>
-      Gesture.Tap()
-        .withTestId("file-image-tap")
-        .maxDistance(10)
-        .runOnJS(true)
-        .onEnd((event, success) => {
-          if (success) tapping.current?.(event.x, event.y);
-        }),
-    [],
+      : null,
   );
-  const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { contentOffset, zoomScale } = event.nativeEvent;
-    zoom.current = {
-      scale: zoomScale || 1,
-      x: contentOffset.x,
-      y: contentOffset.y,
-    };
-    reportView();
-  };
   return (
     <View style={styles.fill}>
       <GestureDetector gesture={tap}>
@@ -148,24 +165,16 @@ export function ImagePreview({
           maximumZoomScale={4}
           minimumZoomScale={1}
           centerContent
-          onScroll={onScroll}
+          onScroll={tracking.onScroll}
           scrollEventThrottle={100}
-          onLayout={(event) => {
-            viewport.current = {
-              width: event.nativeEvent.layout.width,
-              height: event.nativeEvent.layout.height,
-            };
-          }}
+          onLayout={tracking.onViewportLayout}
         >
           <Image
             source={{ uri }}
             style={styles.image}
             contentFit="contain"
             accessibilityLabel={name}
-            onLayout={(event) => {
-              box.current = event.nativeEvent.layout;
-              reportView();
-            }}
+            onLayout={tracking.onImageLayout}
           />
         </ScrollView>
       </GestureDetector>

@@ -19,7 +19,6 @@ import {
 import { useVideoPlayer, VideoView } from "expo-video";
 import * as Clipboard from "expo-clipboard";
 import * as Sharing from "expo-sharing";
-import type { OpenCuriaClient } from "@opencuria/client/client";
 import { previewLines, type Size } from "@opencuria/chat-core/visualRecording";
 import type {
   VisualSurface,
@@ -27,46 +26,30 @@ import type {
 } from "@opencuria/chat-core/visualRecorder";
 import { ChatMarkdown } from "../../components/ChatMarkdown";
 import type { ChatMediaResolver } from "../../components/useWorkspaceMedia";
-import type { MediaCache } from "../../platform/media";
 import { Button } from "../../ui/controls";
 import type { NativeMenuAction } from "../../ui/NativeMenu";
 import { useTheme } from "../../ui/theme";
 import { useRecordingSurface } from "../../voice/useRecordingSurface";
 import { ToolDetailSheet } from "../ToolDetailSheet";
+import { delimiterFor, isImagePath, parseDelimited } from "./fileContent";
 import {
-  BinaryFileError,
-  delimiterFor,
-  isImagePath,
-  isMarkdownPath,
-  isPdfPath,
-  isSvgPath,
-  isVideoPath,
-  parseDelimited,
-  readWorkspaceText,
-  type WorkspaceText,
-} from "./fileContent";
+  LOADING,
+  defaultMode,
+  immediateContent,
+  loadContent,
+  previewable,
+  textView,
+  type Content,
+  type ContentSource,
+  type Mode,
+  type ViewerMedia,
+} from "./fileViewerContent";
 import { ImagePreview, SvgPreview } from "./ImagePreview";
 import { hasNativePdfView, PdfPreview } from "./PdfPreview";
 import { SourceView } from "./SourceView";
 
-type Mode = "preview" | "source";
-type Content =
-  | { phase: "loading" }
-  | { phase: "error"; message: string; shareable?: boolean }
-  | { phase: "text"; file: WorkspaceText }
-  | { phase: "image" | "video" | "pdf"; uri: string };
-
 /** Source wrap preference for this app session. */
 let wrapSource = false;
-
-function previewable(path: string): boolean {
-  return (
-    isMarkdownPath(path) ||
-    delimiterFor(path) !== null ||
-    isSvgPath(path) ||
-    isImagePath(path)
-  );
-}
 
 /**
  * Lines a rendered preview shows, estimated while it scrolls, for a
@@ -97,38 +80,354 @@ function usePreviewView(surface: VisualSurface | null, lineCount: number) {
   };
 }
 
+/** One load of a file: another file, source or attempt is another request. */
+interface Request extends ContentSource {
+  path: string | null;
+  attempt: number;
+}
+
 /**
- * File viewer like t3code's file screen: highlighted source, Markdown, table
- * and media previews, Preview/Source, word wrap, copy and share actions.
- * While a recording runs, what it shows joins it: lines of source (with the
- * line under a finger), estimated lines of a rendered preview, an image's
- * pixels.
+ * The file's content, loaded per request; a newer request (or closing)
+ * releases what an older one pinned. `fail` shows an error found later
+ * (e.g. by the PDF view).
  */
-export function FileViewerSheet({
-  client,
-  workspaceId,
-  media,
-  file: path,
-  bottomInset,
-  onInsertIntoChat,
-  onClose,
-}: {
-  client: OpenCuriaClient;
-  workspaceId: string;
-  media: MediaCache | null;
-  /** Workspace path of the file shown. */
-  file: string | null;
+function useFileContent(request: Request) {
+  const { path, media } = request;
+  const immediate = path
+    ? immediateContent(path, media, hasNativePdfView())
+    : null;
+  const [loaded, setLoaded] = useState<{
+    request: Request;
+    content: Content;
+  } | null>(null);
+  const load = immediate === null ? path : null;
+  useEffect(() => {
+    if (!load) return;
+    let live = true;
+    let release: (() => void) | undefined;
+    void loadContent(load, request).then((result) => {
+      if (!live) {
+        result.release?.();
+        return;
+      }
+      release = result.release;
+      setLoaded({ request, content: result.content });
+    });
+    return () => {
+      live = false;
+      release?.();
+    };
+  }, [load, request]);
+  const content =
+    immediate ?? (loaded?.request === request ? loaded.content : LOADING);
+  const fail = (message: string) => {
+    setLoaded({
+      request,
+      content: { phase: "error", message, shareable: true },
+    });
+  };
+  return { content, fail };
+}
+
+/** The view mode, back to the file's default with every new request. */
+function useMode(request: Request) {
+  const [chosen, setChosen] = useState<{ request: Request; mode: Mode } | null>(
+    null,
+  );
+  const mode =
+    chosen?.request === request ? chosen.mode : defaultMode(request.path ?? "");
+  const setMode = (next: Mode) => {
+    setChosen({ request, mode: next });
+  };
+  return [mode, setMode] as const;
+}
+
+/** The image's own pixel size, once loaded (per file). */
+function useImageSize(path: string | null) {
+  const [size, setSize] = useState<{ path: string | null; size: Size } | null>(
+    null,
+  );
+  const setImageSize = useCallback(
+    (next: Size) => {
+      setSize({ path, size: next });
+    },
+    [path],
+  );
+  return [size?.path === path ? size.size : null, setImageSize] as const;
+}
+
+/** What a running recording sees of this file. */
+function recordingSpec(
+  path: string | null,
+  view: { lines: string[] | null; shows: string | null },
+  image: { content: Content; size: Size | null },
+): VisualSurfaceSpec | null {
+  if (!path) return null;
+  const { lines, shows } = view;
+  if (lines && shows)
+    return shows === "source"
+      ? { kind: "file", path, lines }
+      : { kind: "file", path, lines, approximate: true };
+  if (image.content.phase === "image" && image.size)
+    return { kind: "image", path, ...image.size };
+  return null;
+}
+
+/** Shares the file (a PDF on screen is already downloaded). */
+async function shareFile(
+  media: ViewerMedia | null,
+  { path, name, content }: { path: string; name: string; content: Content },
+): Promise<void> {
+  if (!media) return;
+  try {
+    const opened =
+      content.phase === "pdf"
+        ? { uri: content.uri, mimeType: "application/pdf" }
+        : await media.openFile(path);
+    if (await Sharing.isAvailableAsync())
+      await Sharing.shareAsync(opened.uri, {
+        mimeType: opened.mimeType,
+        dialogTitle: name,
+      });
+  } catch (error) {
+    Alert.alert(
+      "Can't share file",
+      error instanceof Error ? error.message : "Please try again.",
+    );
+  }
+}
+
+/** What the viewer's menu needs to know. */
+interface ActionState {
+  path: string;
+  mode: Mode;
+  wrap: boolean;
+  text: string | null;
+  truncated: boolean;
+  canMention: boolean;
+  canShare: boolean;
+}
+
+function modeActions({ path, mode }: ActionState): NativeMenuAction[] {
+  if (!previewable(path) || isImagePath(path)) return [];
+  const table = delimiterFor(path) !== null;
+  return [
+    {
+      id: "preview",
+      title: table ? "Table" : "Preview",
+      symbol: table ? "tablecells" : "eye",
+      selected: mode === "preview",
+    },
+    {
+      id: "source",
+      title: "Source",
+      symbol: "doc.text",
+      selected: mode === "source",
+    },
+  ];
+}
+
+/** Preview/Source, word wrap, mention, copy and share. */
+function fileActions(state: ActionState): NativeMenuAction[] {
+  const actions = modeActions(state);
+  if (state.mode === "source" && state.text !== null)
+    actions.push({
+      id: "wrap",
+      title: "Word wrap",
+      symbol: "text.alignleft",
+      selected: state.wrap,
+    });
+  if (state.canMention)
+    actions.push({ id: "mention", title: "Mention in chat", symbol: "at" });
+  actions.push({ id: "copy-path", title: "Copy path", symbol: "doc.on.doc" });
+  if (state.text !== null)
+    actions.push({
+      id: "copy-contents",
+      title: state.truncated ? "Copy preview" : "Copy contents",
+      symbol: "doc.on.clipboard",
+    });
+  if (state.canShare)
+    actions.push({
+      id: "share",
+      title: "Share",
+      symbol: "square.and.arrow.up",
+    });
+  return actions;
+}
+
+/** The file a viewer shows and what it can do with it. */
+interface FileView {
+  path: string;
+  name: string;
+  content: Content;
+  mode: Mode;
+  wrap: boolean;
+  lines: string[] | null;
+  surface: VisualSurface | null;
+  shows: string | null;
+  preview: ReturnType<typeof usePreviewView>;
+  resolveMedia: ChatMediaResolver | undefined;
   bottomInset: number;
-  onInsertIntoChat?: ((text: string) => void) | undefined;
-  onClose: () => void;
-}): React.JSX.Element | null {
+  share: (() => void) | null;
+  retry: () => void;
+  fail: (message: string) => void;
+  onImageSize: (size: Size) => void;
+}
+
+function FileError({
+  view,
+  content,
+}: {
+  view: FileView;
+  content: Extract<Content, { phase: "error" }>;
+}): React.JSX.Element {
   const { theme } = useTheme();
-  const [content, setContent] = useState<Content>({ phase: "loading" });
-  const [mode, setMode] = useState<Mode>("preview");
-  const [wrap, setWrap] = useState(wrapSource);
-  const [attempt, setAttempt] = useState(0);
-  // Pictures in a Markdown file load like those in the chat.
-  const resolveMedia = useMemo<ChatMediaResolver | undefined>(
+  const { share } = view;
+  return (
+    <View style={styles.center}>
+      <Text style={[styles.title, { color: theme.text }]}>
+        File unavailable
+      </Text>
+      <Text style={[styles.detail, { color: theme.mutedText }]}>
+        {content.message}
+      </Text>
+      {content.shareable && share ? (
+        <Button
+          title="Share"
+          symbol="square.and.arrow.up"
+          compact
+          onPress={share}
+          style={styles.centered}
+        />
+      ) : (
+        <Button
+          title="Try again"
+          compact
+          onPress={view.retry}
+          style={styles.centered}
+        />
+      )}
+    </View>
+  );
+}
+
+function PartialNotice(): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <View
+      style={[
+        styles.notice,
+        { backgroundColor: theme.surfaceMuted, borderColor: theme.border },
+      ]}
+    >
+      <Text style={[styles.noticeTitle, { color: theme.text }]}>
+        Partial file
+      </Text>
+      <Text style={[styles.noticeText, { color: theme.mutedText }]}>
+        Preview limited to the first 1 MB.
+      </Text>
+    </View>
+  );
+}
+
+/** A text file as Markdown, a table, an SVG or highlighted source. */
+function TextBody({
+  view,
+  file,
+}: {
+  view: FileView;
+  file: Extract<Content, { phase: "text" }>["file"];
+}): React.JSX.Element {
+  const { path, bottomInset } = view;
+  const notice = file.truncated ? <PartialNotice /> : null;
+  const shown = textView(path, view.mode);
+  const delimiter = delimiterFor(path);
+  if (shown === "markdown")
+    return (
+      <ScrollView
+        {...view.preview}
+        contentContainerStyle={[
+          styles.markdown,
+          { paddingBottom: bottomInset + 32 },
+        ]}
+      >
+        {notice}
+        <ChatMarkdown markdown={file.text} resolveMedia={view.resolveMedia} />
+      </ScrollView>
+    );
+  if (shown === "table" && delimiter)
+    return (
+      <>
+        {notice}
+        <DelimitedTable
+          rows={parseDelimited(file.text, delimiter)}
+          bottomInset={bottomInset}
+          scroll={view.preview}
+        />
+      </>
+    );
+  if (shown === "svg")
+    return (
+      <View style={styles.center}>
+        <SvgPreview xml={file.text} />
+      </View>
+    );
+  return (
+    <View style={styles.fill}>
+      {notice}
+      <SourceView
+        path={path}
+        contents={file.text}
+        lines={view.lines ?? undefined}
+        wrap={view.wrap}
+        bottomInset={bottomInset}
+        surface={view.shows === "source" ? view.surface : null}
+      />
+    </View>
+  );
+}
+
+/** The viewer's content for each phase. */
+function FileBody({ view }: { view: FileView }): React.JSX.Element {
+  const { theme } = useTheme();
+  const { content } = view;
+  switch (content.phase) {
+    case "loading":
+      return (
+        <View style={styles.center}>
+          <ActivityIndicator color={theme.subtleText} />
+        </View>
+      );
+    case "error":
+      return <FileError view={view} content={content} />;
+    case "video":
+      return <VideoPreview uri={content.uri} />;
+    case "pdf":
+      return (
+        <PdfPreview
+          uri={content.uri}
+          name={view.name}
+          bottomInset={view.bottomInset}
+          onError={view.fail}
+        />
+      );
+    case "image":
+      return (
+        <ImagePreview
+          uri={content.uri}
+          name={view.name}
+          surface={view.surface}
+          onSize={view.onImageSize}
+        />
+      );
+    case "text":
+      return <TextBody view={view} file={content.file} />;
+  }
+}
+
+/** Pictures in a Markdown file load like those in the chat. */
+function useMarkdownMedia(media: ViewerMedia | null) {
+  return useMemo<ChatMediaResolver | undefined>(
     () =>
       media
         ? Object.assign((target: string) => media.resolvePinned(target), {
@@ -137,351 +436,116 @@ export function FileViewerSheet({
         : undefined,
     [media],
   );
+}
 
-  useEffect(() => {
-    if (!path) return;
-    setMode(
-      previewable(path) || isVideoPath(path) || isPdfPath(path)
-        ? "preview"
-        : "source",
-    );
-    setContent({ phase: "loading" });
-    let live = true;
-    let release: (() => void) | undefined;
-    if (isImagePath(path) || isVideoPath(path)) {
-      const phase = isVideoPath(path) ? "video" : "image";
-      if (!media) {
-        setContent({
-          phase: "error",
-          message: "Media need a connected workspace.",
-        });
-        return;
-      }
-      media
-        .resolvePinned(path)
-        .then((pinned) => {
-          if (!live) {
-            pinned.release();
-            return;
-          }
-          release = () => {
-            pinned.release();
-          };
-          setContent({ phase, uri: pinned.uri });
-        })
-        .catch((error: unknown) => {
-          if (live)
-            setContent({
-              phase: "error",
-              message:
-                error instanceof Error
-                  ? error.message
-                  : "Could not load the media",
-            });
-        });
-    } else if (isPdfPath(path)) {
-      if (!media || !hasNativePdfView()) {
-        setContent({
-          phase: "error",
-          message: media
-            ? "This app version can't preview PDFs."
-            : "Documents need a connected workspace.",
-          shareable: true,
-        });
-        return;
-      }
-      media
-        .openFile(path)
-        .then((opened) => live && setContent({ phase: "pdf", uri: opened.uri }))
-        .catch((error: unknown) => {
-          if (live)
-            setContent({
-              phase: "error",
-              message:
-                error instanceof Error
-                  ? error.message
-                  : "Could not load the PDF",
-            });
-        });
-    } else {
-      readWorkspaceText(client, workspaceId, path)
-        .then((file) => live && setContent({ phase: "text", file }))
-        .catch((error: unknown) => {
-          if (!live) return;
-          setContent({
-            phase: "error",
-            shareable: error instanceof BinaryFileError,
-            message:
-              error instanceof BinaryFileError
-                ? "This file can't be shown as text."
-                : error instanceof Error
-                  ? error.message
-                  : "Could not read the file",
-          });
-        });
-    }
-    return () => {
-      live = false;
-      release?.();
-    };
-  }, [attempt, client, media, path, workspaceId]);
+export interface FileViewerSheetProps extends ContentSource {
+  /** Workspace path of the file shown. */
+  file: string | null;
+  bottomInset: number;
+  onInsertIntoChat?: ((text: string) => void) | undefined;
+  onClose: () => void;
+}
 
-  // What a running recording sees of this file.
+/** The file, its view state and the recording's view of it. */
+function useFileView(props: FileViewerSheetProps) {
+  const { client, workspaceId, media, file: path } = props;
+  const [attempt, setAttempt] = useState(0);
+  const request = useMemo(
+    () => ({ client, workspaceId, media, path, attempt }),
+    [client, workspaceId, media, path, attempt],
+  );
+  const { content, fail } = useFileContent(request);
+  const [mode, setMode] = useMode(request);
+  const [wrap, setWrap] = useState(wrapSource);
+  const [imageSize, onImageSize] = useImageSize(path);
   const text = content.phase === "text" ? content.file.text : null;
   const lines = useMemo(
     () => (text === null ? null : text.split(/\r?\n/)),
     [text],
   );
-  const shows =
-    !path || !lines
-      ? null
-      : mode === "preview" && isMarkdownPath(path)
-        ? "markdown"
-        : mode === "preview" && delimiterFor(path)
-          ? "table"
-          : mode === "preview" && isSvgPath(path)
-            ? null
-            : "source";
-  const [imageSize, setImageSize] = useState<Size | null>(null);
-  useEffect(() => {
-    setImageSize(null);
-  }, [path]);
-  const spec = useMemo<VisualSurfaceSpec | null>(() => {
-    if (!path) return null;
-    if (lines && shows)
-      return shows === "source"
-        ? { kind: "file", path, lines }
-        : { kind: "file", path, lines, approximate: true };
-    if (content.phase === "image" && imageSize)
-      return { kind: "image", path, ...imageSize };
-    return null;
-  }, [content.phase, imageSize, lines, path, shows]);
-  const surface = useRecordingSurface(spec);
+  const shown = path && lines ? textView(path, mode) : null;
+  const shows = shown === "svg" ? null : shown;
+  const surface = useRecordingSurface(
+    recordingSpec(path, { lines, shows }, { content, size: imageSize }),
+  );
   const preview = usePreviewView(
     shows === "markdown" || shows === "table" ? surface : null,
     lines?.length ?? 0,
   );
+  return {
+    ...{ path, content, fail, mode, setMode, wrap, setWrap, text, lines },
+    ...{ shows, surface, preview, onImageSize },
+    retry: () => {
+      setAttempt((value) => value + 1);
+    },
+  };
+}
 
+/**
+ * File viewer like t3code's file screen: highlighted source, Markdown, table
+ * and media previews, Preview/Source, word wrap, copy and share actions.
+ * While a recording runs, what it shows joins it: lines of source (with the
+ * line under a finger), estimated lines of a rendered preview, an image's
+ * pixels.
+ */
+export function FileViewerSheet(
+  props: FileViewerSheetProps,
+): React.JSX.Element | null {
+  const { media, onInsertIntoChat } = props;
+  const state = useFileView(props);
+  const resolveMedia = useMarkdownMedia(media);
+  const { path, content, text } = state;
   if (!path) return null;
   const name = path.split("/").pop() ?? path;
   const folder = path.slice(0, path.length - name.length - 1) || "/";
-  const relative = folder.replace(/^\/workspace\/?/, "");
-  const canToggle = previewable(path) && !isImagePath(path);
-  const delimiter = delimiterFor(path);
-
-  const share = async () => {
-    if (!media) return;
-    try {
-      // A PDF on screen is already downloaded.
-      const opened =
-        content.phase === "pdf"
-          ? { uri: content.uri, mimeType: "application/pdf" }
-          : await media.openFile(path);
-      if (await Sharing.isAvailableAsync())
-        await Sharing.shareAsync(opened.uri, {
-          mimeType: opened.mimeType,
-          dialogTitle: name,
-        });
-    } catch (error) {
-      Alert.alert(
-        "Can't share file",
-        error instanceof Error ? error.message : "Please try again.",
-      );
-    }
+  const share = media
+    ? () => void shareFile(media, { path, name, content })
+    : null;
+  const run: Record<string, () => void> = {
+    preview: () => {
+      state.setMode("preview");
+    },
+    source: () => {
+      state.setMode("source");
+    },
+    wrap: () => {
+      wrapSource = !state.wrap;
+      state.setWrap(!state.wrap);
+    },
+    mention: () => {
+      onInsertIntoChat?.(`@file:${path} `);
+    },
+    "copy-path": () => void Clipboard.setStringAsync(path),
+    "copy-contents": () => {
+      if (text !== null) void Clipboard.setStringAsync(text);
+    },
+    share: () => {
+      share?.();
+    },
   };
-
-  const actions: NativeMenuAction[] = [
-    ...(canToggle
-      ? [
-          {
-            id: "preview",
-            title: delimiter ? "Table" : "Preview",
-            symbol: delimiter ? "tablecells" : "eye",
-            selected: mode === "preview",
-          },
-          {
-            id: "source",
-            title: "Source",
-            symbol: "doc.text",
-            selected: mode === "source",
-          },
-        ]
-      : []),
-    ...(mode === "source" && text !== null
-      ? [
-          {
-            id: "wrap",
-            title: "Word wrap",
-            symbol: "text.alignleft",
-            selected: wrap,
-          },
-        ]
-      : []),
-    ...(onInsertIntoChat && path
-      ? [{ id: "mention", title: "Mention in chat", symbol: "at" }]
-      : []),
-    ...(path
-      ? [{ id: "copy-path", title: "Copy path", symbol: "doc.on.doc" }]
-      : []),
-    ...(text !== null
-      ? [
-          {
-            id: "copy-contents",
-            title:
-              content.phase === "text" && content.file.truncated
-                ? "Copy preview"
-                : "Copy contents",
-            symbol: "doc.on.clipboard",
-          },
-        ]
-      : []),
-    ...(media
-      ? [{ id: "share", title: "Share", symbol: "square.and.arrow.up" }]
-      : []),
-  ];
-  const onAction = (id: string) => {
-    if (id === "preview" || id === "source") setMode(id);
-    else if (id === "wrap") {
-      wrapSource = !wrap;
-      setWrap(!wrap);
-    } else if (id === "mention" && path) onInsertIntoChat?.(`@file:${path} `);
-    else if (id === "copy-path" && path) void Clipboard.setStringAsync(path);
-    else if (id === "copy-contents" && text !== null)
-      void Clipboard.setStringAsync(text);
-    else if (id === "share") void share();
+  const view: FileView = {
+    ...state,
+    ...{ path, name, resolveMedia, share },
+    bottomInset: props.bottomInset,
   };
-
-  let body: React.ReactNode;
-  if (content.phase === "loading")
-    body = (
-      <View style={styles.center}>
-        <ActivityIndicator color={theme.subtleText} />
-      </View>
-    );
-  else if (content.phase === "error")
-    body = (
-      <View style={styles.center}>
-        <Text style={[styles.title, { color: theme.text }]}>
-          File unavailable
-        </Text>
-        <Text style={[styles.detail, { color: theme.mutedText }]}>
-          {content.message}
-        </Text>
-        {content.shareable && media ? (
-          <Button
-            title="Share"
-            symbol="square.and.arrow.up"
-            compact
-            onPress={() => void share()}
-            style={{ alignSelf: "center" }}
-          />
-        ) : (
-          <Button
-            title="Try again"
-            compact
-            onPress={() => {
-              setAttempt((value) => value + 1);
-            }}
-            style={{ alignSelf: "center" }}
-          />
-        )}
-      </View>
-    );
-  else if (content.phase === "video") body = <VideoPreview uri={content.uri} />;
-  else if (content.phase === "pdf")
-    body = (
-      <PdfPreview
-        uri={content.uri}
-        name={name}
-        bottomInset={bottomInset}
-        onError={(message) => {
-          setContent({ phase: "error", message, shareable: true });
-        }}
-      />
-    );
-  else if (content.phase === "image")
-    body = (
-      <ImagePreview
-        uri={content.uri}
-        name={name}
-        surface={surface}
-        onSize={setImageSize}
-      />
-    );
-  else if (content.phase === "text" && path) {
-    const file = content.file;
-    const notice = file.truncated ? (
-      <View
-        style={[
-          styles.notice,
-          { backgroundColor: theme.surfaceMuted, borderColor: theme.border },
-        ]}
-      >
-        <Text style={[styles.noticeTitle, { color: theme.text }]}>
-          Partial file
-        </Text>
-        <Text style={[styles.noticeText, { color: theme.mutedText }]}>
-          Preview limited to the first 1 MB.
-        </Text>
-      </View>
-    ) : null;
-    if (mode === "preview" && isMarkdownPath(path))
-      body = (
-        <ScrollView
-          {...preview}
-          contentContainerStyle={[
-            styles.markdown,
-            { paddingBottom: bottomInset + 32 },
-          ]}
-        >
-          {notice}
-          <ChatMarkdown markdown={file.text} resolveMedia={resolveMedia} />
-        </ScrollView>
-      );
-    else if (mode === "preview" && delimiter)
-      body = (
-        <>
-          {notice}
-          <DelimitedTable
-            rows={parseDelimited(file.text, delimiter)}
-            bottomInset={bottomInset}
-            scroll={preview}
-          />
-        </>
-      );
-    else if (mode === "preview" && isSvgPath(path))
-      body = (
-        <View style={styles.center}>
-          <SvgPreview xml={file.text} />
-        </View>
-      );
-    else
-      body = (
-        <View style={{ flex: 1 }}>
-          {notice}
-          <SourceView
-            path={path}
-            contents={file.text}
-            lines={lines ?? undefined}
-            wrap={wrap}
-            bottomInset={bottomInset}
-            surface={shows === "source" ? surface : null}
-          />
-        </View>
-      );
-  } else body = null;
-
   return (
     <ToolDetailSheet
       visible
-      onClose={onClose}
+      onClose={props.onClose}
       title={name}
-      subtitle={path ? relative || "workspace" : undefined}
-      actions={actions}
-      onAction={onAction}
+      subtitle={folder.replace(/^\/workspace\/?/, "") || "workspace"}
+      actions={fileActions({
+        ...{ path, mode: state.mode, wrap: state.wrap, text },
+        truncated: content.phase === "text" && content.file.truncated,
+        canMention: Boolean(onInsertIntoChat),
+        canShare: media !== null,
+      })}
+      onAction={(id) => {
+        run[id]?.();
+      }}
       testID="file-viewer"
     >
-      {body}
+      <FileBody view={view} />
     </ToolDetailSheet>
   );
 }
@@ -557,6 +621,8 @@ function DelimitedTable({
 }
 
 const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  centered: { alignSelf: "center" },
   center: {
     flex: 1,
     alignItems: "center",

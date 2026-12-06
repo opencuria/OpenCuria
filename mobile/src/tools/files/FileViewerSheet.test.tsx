@@ -6,6 +6,7 @@ import {
   waitFor,
 } from "@testing-library/react-native";
 import type { OpenCuriaClient } from "@opencuria/client/client";
+import { isRecord } from "@opencuria/chat-core/records";
 import { State } from "react-native-gesture-handler";
 import {
   fireGestureHandler,
@@ -13,10 +14,9 @@ import {
 } from "react-native-gesture-handler/jest-utils";
 import * as Clipboard from "expo-clipboard";
 import * as Sharing from "expo-sharing";
-import type { MediaCache } from "../../platform/media";
 import { ThemeProvider } from "../../ui/theme";
 import type { ToolDetailSheetProps } from "../ToolDetailSheet";
-import { FileViewerSheet, type FileViewerTarget } from "./FileViewerSheet";
+import { FileViewerSheet } from "./FileViewerSheet";
 import { FilesPanel } from "./FilesPanel";
 import { hasNativePdfView } from "./PdfPreview";
 import {
@@ -24,7 +24,8 @@ import {
   setRecordingMode,
   startRecording,
 } from "../../voice/voiceRecording";
-import { actAsync } from "../../ui/testing.fixtures";
+import { actAsync, prop } from "../../ui/testing.fixtures";
+import { nth, present } from "../../platform/expectations.fixtures";
 
 jest.mock("../../voice/voiceRecorder", () => ({
   VOICE_MIME_TYPE: "audio/mp4",
@@ -32,8 +33,9 @@ jest.mock("../../voice/voiceRecorder", () => ({
   startVoiceCapture: jest.fn(() =>
     Promise.resolve({
       sample: () => ({ durationMs: 1200, decibels: -30, recording: true }),
-      stop: async () => ({ uri: "file:///cache/rec.m4a", durationMs: 4200 }),
-      cancel: async () => undefined,
+      stop: () =>
+        Promise.resolve({ uri: "file:///cache/rec.m4a", durationMs: 4200 }),
+      cancel: () => Promise.resolve(undefined),
       onInterrupted: () => () => undefined,
     }),
   ),
@@ -123,14 +125,11 @@ function textBytes(text: string) {
   return { link: { size: bytes.length }, bytes, truncated: false };
 }
 
-function setup(
-  file: FileViewerTarget | null = "/workspace/index.ts",
-  connected = true,
-) {
+function setup(file: string | null = "/workspace/index.ts", connected = true) {
   const readBytes = jest
     .fn()
     .mockResolvedValue(textBytes("const answer = 42;"));
-  const client = { files: { readBytes } } as unknown as OpenCuriaClient;
+  const client = { files: { readBytes } };
   const release = jest.fn();
   const media = {
     describe: jest.fn().mockResolvedValue({ size: 1024, thumbnailUrl: "" }),
@@ -146,12 +145,12 @@ function setup(
   };
   const onInsertIntoChat = jest.fn();
   const onClose = jest.fn();
-  const element = (target: FileViewerTarget | null) => (
+  const element = (target: string | null) => (
     <ThemeProvider>
       <FileViewerSheet
         client={client}
         workspaceId="ws"
-        media={connected ? (media as unknown as MediaCache) : null}
+        media={connected ? media : null}
         file={target}
         bottomInset={0}
         onClose={onClose}
@@ -276,7 +275,7 @@ it("offers sharing for binary files without displaying them as text", async () =
   await screen.findByText("This file can't be shown as text.");
   expect(screen.queryByRole("button", { name: "Word wrap" })).toBeNull();
   // One Share button in the body, one action in the header.
-  fireEvent.press(screen.getAllByRole("button", { name: "Share" })[0]!);
+  fireEvent.press(nth(screen.getAllByRole("button", { name: "Share" }), 0));
   await waitFor(() => {
     expect(Sharing.shareAsync).toHaveBeenCalledWith("file:///download", {
       mimeType: "application/zip",
@@ -312,6 +311,29 @@ it("reports PDF download failures with a retry", async () => {
   await screen.findByTestId("file-pdf");
 });
 
+/** FlatList's viewability callback, as the test calls it. */
+function isViewabilityReporter(
+  value: unknown,
+): value is (info: {
+  viewableItems: { index: number }[];
+  changed: unknown[];
+}) => void {
+  return typeof value === "function";
+}
+
+/** The recording's visual timeline, from the call that adopted it. */
+function timelineOf(call: readonly unknown[]): {
+  views: unknown[];
+  pointers: Record<string, unknown>[];
+} {
+  const parsed: unknown = JSON.parse(String(call[1]));
+  if (!isRecord(parsed)) throw new Error("Expected a recording timeline.");
+  const { views, pointers } = parsed;
+  if (!Array.isArray(views) || !Array.isArray(pointers))
+    throw new Error("Expected views and pointers.");
+  return { views, pointers: pointers.filter(isRecord) };
+}
+
 describe("while a recording runs", () => {
   const SOURCE = [
     "import x from 'y';",
@@ -333,7 +355,7 @@ describe("while a recording runs", () => {
       await startRecording({
         owner: Symbol("test"),
         scope: { workspaceId: "ws" },
-        shared: files as never,
+        shared: files,
         client: null,
         notify: jest.fn(),
       });
@@ -349,7 +371,7 @@ describe("while a recording runs", () => {
     render(
       <ThemeProvider>
         <FileViewerSheet
-          client={{ files: { readBytes } } as unknown as OpenCuriaClient}
+          client={{ files: { readBytes } }}
           workspaceId="ws"
           media={null}
           file={path}
@@ -363,17 +385,23 @@ describe("while a recording runs", () => {
 
   it("keeps the lines on screen and the line under a finger, in Use and Point mode", async () => {
     const files = await recording();
-    const list = (await sourceFile("/workspace/src/answer.ts", SOURCE))!;
-    expect(activeRecording()!.state.surface).toEqual({
+    const list = present(
+      await sourceFile("/workspace/src/answer.ts", SOURCE),
+      "the source list",
+    );
+    expect(present(activeRecording(), "a recording").state.surface).toEqual({
       kind: "file",
       pointable: true,
     });
-    act(() =>
-      list.props.onViewableItemsChanged({
+    const reportViewable = prop(list, "onViewableItemsChanged");
+    if (!isViewabilityReporter(reportViewable))
+      throw new Error("The source list reports no viewable lines.");
+    act(() => {
+      reportViewable({
         viewableItems: [{ index: 1 }, { index: 2 }],
         changed: [],
-      }),
-    );
+      });
+    });
     // Use: a tap marks the line under it (rows are 19 points, 8 above).
     await actAsync(() => {
       fireGestureHandler(getByGestureTestId("file-source-tap"), [
@@ -394,10 +422,8 @@ describe("while a recording runs", () => {
         { state: State.END, x: 40, y: 70 },
       ]);
     });
-    await act(async () => activeRecording()!.finish());
-    const timeline = JSON.parse(
-      files.files.adoptVisual.mock.calls[0]![1] as string,
-    );
+    await act(() => present(activeRecording(), "a recording").finish());
+    const timeline = timelineOf(nth(files.files.adoptVisual.mock.calls, 0));
     const target = {
       kind: "file",
       path: "/workspace/src/answer.ts",
@@ -408,7 +434,7 @@ describe("while a recording runs", () => {
       expect.objectContaining({ target, region: [0, 1, 22, 2] }),
     ]);
     const downs = timeline.pointers.filter(
-      (pointer: { event: string }) => pointer.event === "down",
+      (pointer) => pointer["event"] === "down",
     );
     expect(downs).toEqual([
       expect.objectContaining({

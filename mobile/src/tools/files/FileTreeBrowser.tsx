@@ -119,6 +119,95 @@ const FileTreeRow = memo(function FileTreeRow({
   );
 });
 
+/** A listing error above partial results, or a note on truncated search. */
+function TreeHeader({
+  tree,
+}: {
+  tree: FileTreeEntries;
+}): React.JSX.Element | null {
+  const { theme } = useTheme();
+  if (tree.error && tree.entries.length > 0)
+    return (
+      <Text
+        accessibilityRole="alert"
+        style={[styles.note, { color: theme.danger }]}
+      >
+        {tree.error}
+      </Text>
+    );
+  if (!tree.searchTruncated) return null;
+  return (
+    <Text style={[styles.note, { color: theme.mutedText }]}>
+      More search results available. Refine your search to see them.
+    </Text>
+  );
+}
+
+/** No rows: the error with a retry, a spinner, or why nothing shows. */
+function TreeEmpty({
+  tree,
+  searchQuery,
+}: {
+  tree: FileTreeEntries;
+  searchQuery: string;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  if (tree.isPending && !tree.error)
+    return (
+      <View style={styles.empty}>
+        <ActivityIndicator color={theme.subtleText} />
+      </View>
+    );
+  const detail =
+    tree.error ??
+    (searchQuery.trim()
+      ? "Try a different search."
+      : "The workspace is empty.");
+  return (
+    <View style={styles.empty}>
+      <Text style={[styles.emptyTitle, { color: theme.text }]}>
+        {tree.error ? "Files unavailable" : "No files found"}
+      </Text>
+      <Text
+        accessibilityRole={tree.error ? "alert" : undefined}
+        style={[styles.emptyDetail, { color: theme.mutedText }]}
+      >
+        {detail}
+      </Text>
+      {tree.error ? (
+        <Button
+          title="Try again"
+          compact
+          onPress={tree.refresh}
+          disabled={tree.isPending}
+          style={styles.retry}
+          testID="files-retry"
+        />
+      ) : null}
+    </View>
+  );
+}
+
+/** Expanded directories that were not listed yet are listed. */
+function useExpandedLoads(
+  tree: FileTreeEntries,
+  nodes: readonly FileTreeNode[],
+) {
+  const { expandedPaths, loadDirectory, searchResultPaths } = tree;
+  useEffect(() => {
+    if (searchResultPaths) return;
+    const visit = (level: readonly FileTreeNode[]) => {
+      for (const node of level) {
+        if (node.kind !== "directory" || !expandedPaths.has(node.path))
+          continue;
+        loadDirectory(node.path);
+        visit(node.children);
+      }
+    };
+    visit(nodes);
+  }, [expandedPaths, loadDirectory, searchResultPaths, nodes]);
+}
+
 /** Expandable workspace tree with search results, like t3code's file browser. */
 export function FileTreeBrowser({
   tree: state,
@@ -131,14 +220,7 @@ export function FileTreeBrowser({
   bottomInset: number;
   onSelectFile: (path: string) => void;
 }): React.JSX.Element {
-  const { theme } = useTheme();
-  const {
-    expandedPaths,
-    loadDirectory,
-    setExpandedPaths,
-    loadingDirectories,
-    selectedPath,
-  } = state;
+  const { expandedPaths, loadingDirectories, selectedPath } = state;
   const tree = cachedFileTree(state.entries);
   const visible = useMemo(
     () =>
@@ -149,24 +231,11 @@ export function FileTreeBrowser({
       }),
     [expandedPaths, state.searchResultPaths, tree],
   );
-
-  // List expanded directories that have not been loaded yet.
-  useEffect(() => {
-    if (state.searchResultPaths) return;
-    const visit = (nodes: readonly FileTreeNode[]) => {
-      for (const node of nodes) {
-        if (node.kind !== "directory" || !expandedPaths.has(node.path))
-          continue;
-        loadDirectory(node.path);
-        visit(node.children);
-      }
-    };
-    visit(tree);
-  }, [expandedPaths, loadDirectory, state.searchResultPaths, tree]);
+  useExpandedLoads(state, tree);
 
   const toggleDirectory = (path: string, expand: boolean) => {
-    if (expand) loadDirectory(path);
-    setExpandedPaths((current) => {
+    if (expand) state.loadDirectory(path);
+    state.setExpandedPaths((current) => {
       const next = new Set(current);
       if (next.has(path)) next.delete(path);
       else next.add(path);
@@ -208,58 +277,8 @@ export function FileTreeBrowser({
           onRefresh={state.refresh}
         />
       }
-      ListHeaderComponent={
-        state.error && state.entries.length > 0 ? (
-          <Text
-            accessibilityRole="alert"
-            style={[styles.note, { color: theme.danger }]}
-          >
-            {state.error}
-          </Text>
-        ) : state.searchTruncated ? (
-          <Text style={[styles.note, { color: theme.mutedText }]}>
-            More search results available. Refine your search to see them.
-          </Text>
-        ) : null
-      }
-      ListEmptyComponent={
-        <View style={styles.empty}>
-          {state.error ? (
-            <>
-              <Text style={[styles.emptyTitle, { color: theme.text }]}>
-                Files unavailable
-              </Text>
-              <Text
-                accessibilityRole="alert"
-                style={[styles.emptyDetail, { color: theme.mutedText }]}
-              >
-                {state.error}
-              </Text>
-              <Button
-                title="Try again"
-                compact
-                onPress={state.refresh}
-                disabled={state.isPending}
-                style={{ alignSelf: "flex-start" }}
-                testID="files-retry"
-              />
-            </>
-          ) : state.isPending ? (
-            <ActivityIndicator color={theme.subtleText} />
-          ) : (
-            <>
-              <Text style={[styles.emptyTitle, { color: theme.text }]}>
-                No files found
-              </Text>
-              <Text style={[styles.emptyDetail, { color: theme.mutedText }]}>
-                {searchQuery.trim()
-                  ? "Try a different search."
-                  : "The workspace is empty."}
-              </Text>
-            </>
-          )}
-        </View>
-      }
+      ListHeaderComponent={<TreeHeader tree={state} />}
+      ListEmptyComponent={<TreeEmpty tree={state} searchQuery={searchQuery} />}
       testID="files-tree"
     />
   );
@@ -282,4 +301,5 @@ const styles = StyleSheet.create({
   empty: { paddingHorizontal: 20, paddingVertical: 24, gap: 8 },
   emptyTitle: { fontSize: 15, fontWeight: "600" },
   emptyDetail: { fontSize: 13 },
+  retry: { alignSelf: "flex-start" },
 });
