@@ -12,6 +12,8 @@ from pathlib import Path
 import django_stubs_ext
 from corsheaders.defaults import default_headers
 
+from config.settings.logging_setup import logging_settings
+
 # Django classes the type checker treats as generic (ModelAdmin[Model], ...)
 # accept subscripts at runtime too.
 django_stubs_ext.monkeypatch()
@@ -211,42 +213,8 @@ COMPUTER_USE_SESSION_IDLE_SECONDS = float(
 )
 
 
-# --- Logging (structlog) ---
+# --- Logging (structlog over the standard library: logging_setup.py) ---
 
-LOGGING = {
-    "version": 1,
-    "disable_existing_loggers": False,
-    "formatters": {
-        "structured": {
-            "()": "django.utils.log.ServerFormatter",
-            "format": "%(asctime)s %(levelname)s %(name)s %(message)s",
-        },
-    },
-    "handlers": {
-        "console": {
-            "class": "logging.StreamHandler",
-            "formatter": "structured",
-        },
-    },
-    "root": {
-        "handlers": ["console"],
-        "level": os.getenv("DJANGO_LOG_LEVEL", "INFO"),
-    },
-    "loggers": {
-        # Keep HTTP client internals (URLs, headers) out of the logs.
-        "httpx": {"handlers": ["console"], "level": "WARNING", "propagate": False},
-        "httpcore": {"handlers": ["console"], "level": "WARNING", "propagate": False},
-        "hpack": {"handlers": ["console"], "level": "WARNING", "propagate": False},
-        "h2": {"handlers": ["console"], "level": "WARNING", "propagate": False},
-        "django": {
-            "handlers": ["console"],
-            "level": "INFO",
-            "propagate": False,
-        },
-        "apps": {
-            "handlers": ["console"],
-            "level": "DEBUG",
-            "propagate": False,
-        },
-    },
-}
+LOG_LEVEL = os.getenv("DJANGO_LOG_LEVEL", "INFO")
+LOGGING_CONFIG = "config.settings.logging_setup.configure_logging"
+LOGGING = logging_settings(LOG_LEVEL, "json")

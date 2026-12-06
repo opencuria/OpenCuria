@@ -17,6 +17,7 @@ import uuid
 import anyio
 import mcp.types as types
 import pytest
+import structlog
 from mcp.shared.message import SessionMessage
 
 from apps.harness.access.process_launch import ProcessStreamLaunch
@@ -386,26 +387,11 @@ async def test_open_success_exits_timeout_scope_despite_nested_session_scope():
 
 async def test_stdio_teardown_excerpt_sanitized():
     """The adapter teardown carries the excerpt (redacted), never verbatim."""
-    import structlog
-
-    records: list[str] = []
-
-    def _capture(_logger, _method_name, event_dict):
-        records.append(f"{event_dict!r}")
-        raise structlog.DropEvent
-
-    structlog.configure(
-        processors=[
-            structlog.processors.add_log_level,
-            _capture,
-        ],
-        logger_factory=structlog.ReturnLoggerFactory(),
-    )
-    try:
-        accessor = _DeadAccessor(stderr=b"Error: token=hunter2\n")
+    accessor = _DeadAccessor(stderr=b"Error: token=hunter2\n")
+    # capture_logs restores the process-wide configuration afterwards.
+    with structlog.testing.capture_logs() as logs:
         async with workspace_stdio_client(accessor, ["srv"]):
             pass
-    finally:
-        structlog.reset_defaults()
+    records = [repr(entry) for entry in logs]
     assert any("mcp_stdio_stderr_excerpt" in line for line in records), records
     assert not any("hunter2" in line for line in records), records

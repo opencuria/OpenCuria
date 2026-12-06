@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import secrets
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -13,8 +12,8 @@ from cryptography.fernet import Fernet
 from django.core.exceptions import ImproperlyConfigured
 
 import config.settings as settings_package
+from config.tests.support import run_python
 
-BACKEND_DIR = Path(__file__).resolve().parents[2]
 STRONG_SECRET = secrets.token_urlsafe(48)
 
 
@@ -52,20 +51,8 @@ def test_unknown_environment_is_rejected(
         settings_package.select_settings_module()
 
 
-def _load_settings(code: str, **env: str) -> subprocess.CompletedProcess[str]:
-    """Import settings in a fresh interpreter with only *env* set."""
-    return subprocess.run(
-        [sys.executable, "-c", code],
-        cwd=BACKEND_DIR,
-        env={"PATH": os.environ.get("PATH", ""), **env},
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-
-
 def _load_production(**env: str) -> subprocess.CompletedProcess[str]:
-    return _load_settings(
+    return run_python(
         "from django.conf import settings; print(settings.DEBUG, "
         "settings.NINJA_NUM_PROXIES, settings.CACHES['default']['BACKEND'], "
         "settings.DESKTOP_COOKIE_SECURE)",
@@ -128,7 +115,7 @@ def test_production_requires_a_fernet_key(encryption_key: str | None) -> None:
 
 def test_unconfigured_process_fails_closed() -> None:
     """Without DJANGO_ENV and secrets, startup stops instead of using defaults."""
-    result = _load_settings(
+    result = run_python(
         "from pathlib import Path\n"
         "import config.settings as package\n"
         "package.ENV_FILE = Path('/nonexistent/.env')\n"
@@ -143,7 +130,7 @@ def test_unconfigured_process_fails_closed() -> None:
 
 def test_empty_compose_values_keep_the_auth_defaults() -> None:
     """compose.yml passes the optional SSO variables, empty when unset."""
-    result = _load_settings(
+    result = run_python(
         "from django.conf import settings; print(settings.AUTH_BACKEND_CLASS, "
         "settings.SSO_ENABLED, settings.SSO_PROVIDER, settings.SSO_KEYCLOAK_SCOPE, "
         "sep='|')",

@@ -8,6 +8,7 @@ import json
 from typing import Any
 
 import pytest
+import structlog
 
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.providers.base import Delta, LLMMessage, ProviderError
@@ -311,7 +312,6 @@ async def test_cleanup_cancellation_ownership_and_finalization(
 async def test_child_mcp_startup_deadline_does_not_cancel_healthy_parent(
     harness_workspace,
     monkeypatch,
-    capsys,
 ) -> None:
     provider = RoutingProvider()
     provider.block_child = False
@@ -332,9 +332,10 @@ async def test_child_mcp_startup_deadline_does_not_cancel_healthy_parent(
 
     monkeypatch.setattr(service, "accessor_factory", accessor_factory)
     monkeypatch.setattr(service.plugin_runtime, "prepare", snapshot)
-    assistant, task = await start(service, parent)
-    await checkpoint(child_accessor.processes["bad"].reached)
-    await finish(task)
+    with structlog.testing.capture_logs() as logs:
+        assistant, task = await start(service, parent)
+        await checkpoint(child_accessor.processes["bad"].reached)
+        await finish(task)
     child = children(parent)[0]
     assert assistant_for(child).finish == "stop"
     assistant.refresh_from_db()
@@ -345,10 +346,10 @@ async def test_child_mcp_startup_deadline_does_not_cancel_healthy_parent(
     )
     assert child_accessor.closed == ["bad", "first"]
     assert all(p.close_count == 1 for p in child_accessor.processes.values())
-    logs = capsys.readouterr().out
-    assert "mcp_server_setup_skipped" in logs
-    assert "startup timed out" in logs
-    assert "McpServerHealthError" in logs
+    skipped = [log for log in logs if log["event"] == "mcp_server_setup_skipped"]
+    assert [log["server"] for log in skipped] == ["bad"]
+    assert skipped[0]["error"].startswith("McpServerHealthError: ")
+    assert "startup timed out" in skipped[0]["error"]
     assert task_parts(parent)[0].state == "completed"
     assert task_parts(parent, "subtask")[0].state == "completed"
     assert_settled(service, [parent, child])

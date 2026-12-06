@@ -11,7 +11,8 @@ import hashlib
 import os
 
 from .base import *  # noqa: F403 -- extends the base settings
-from .base import BASE_DIR
+from .base import BASE_DIR, LOG_LEVEL
+from .logging_setup import logging_settings
 
 DEBUG = True
 
@@ -51,3 +52,6 @@ DATABASES = {
 
 # CORS — allow all origins in development
 CORS_ALLOW_ALL_ORIGINS = True
+
+# Readable key-value lines instead of the production JSON lines.
+LOGGING = logging_settings(LOG_LEVEL, "console")
