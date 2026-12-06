@@ -163,13 +163,15 @@ async def running_proxy(
 ) -> AsyncIterator[httpx.AsyncClient]:
     """Start the proxy app (with its lifespan) and return a client for it."""
     settings = push_proxy("config").load_settings(env)
-    providers = httpx.AsyncClient(transport=httpx.MockTransport(network.provider))
-    app = push_proxy("app").create_app(settings, client=providers)
+    app = push_proxy("app").create_app(
+        settings, transport=httpx.MockTransport(network.provider)
+    )
     transport = RecordingTransport(httpx.ASGITransport(app=app), network.to_proxy)
-    async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=transport, base_url=PROXY_URL) as http:
-            yield http
-    await providers.aclose()
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=transport, base_url=PROXY_URL) as http,
+    ):
+        yield http
 
 
 async def proxy_handle(
