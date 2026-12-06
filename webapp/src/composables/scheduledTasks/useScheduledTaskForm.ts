@@ -33,6 +33,9 @@ export interface ScheduledTaskForm {
   enabled: boolean
 }
 
+/** The first default schedule time; a blank draft always lists it. */
+const DEFAULT_TIME = '09:00'
+
 function blankForm(): ScheduledTaskForm {
   return {
     name: '',
@@ -49,6 +52,93 @@ function blankForm(): ScheduledTaskForm {
   }
 }
 
+/** Fields of a loaded task. */
+function taskForm(task: ScheduledTask): ScheduledTaskForm {
+  return {
+    name: task.name,
+    workspace_id: task.workspace_id,
+    prompt: task.prompt,
+    mode: task.mode,
+    harness_id: task.harness_id,
+    model: task.model,
+    reasoning_effort: task.reasoning_effort,
+    skill_ids: [...task.skill_ids],
+    schedule: scheduleDraftFromTask(task),
+    timezone_name: task.timezone_name,
+    enabled: task.enabled,
+  }
+}
+
+/** Copy what a prefill names (workspace, weekdays, times, zone) into a blank form. */
+function applyPrefill(next: ScheduledTaskForm, prefill: ScheduledTaskPrefill): void {
+  if (prefill.workspace_id) next.workspace_id = prefill.workspace_id
+  if (prefill.weekdays?.length) next.schedule.weekdays = [...prefill.weekdays]
+  if (prefill.times?.length) next.schedule.times = [...prefill.times]
+  if (prefill.timezone_name) next.timezone_name = prefill.timezone_name
+}
+
+/** A blank form: the only workspace preselected, the prefill applied, the next run dated. */
+function prefilledForm(
+  workspaces: Workspace[],
+  prefill: ScheduledTaskPrefill | null,
+): ScheduledTaskForm {
+  const next = blankForm()
+  const [only] = workspaces
+  if (workspaces.length === 1 && only) next.workspace_id = only.id
+  if (prefill) applyPrefill(next, prefill)
+  const firstTime = next.schedule.times[0] ?? DEFAULT_TIME
+  next.schedule.date = prefill?.date ?? nextDateAt(firstTime, next.timezone_name)
+  return next
+}
+
+/** Validation errors of a form by field ('date' for a one-time run in the past). */
+function formErrors(
+  form: ScheduledTaskForm,
+  context: { isNew: boolean; workspaceCount: number },
+): Record<string, string> {
+  const result = validateSchedule({ ...form, ...schedulePayload(form.schedule) })
+  const errors: Record<string, string> = {
+    ...result.errors,
+    ...validateScheduleDraft(form.schedule),
+  }
+  const timing = onceScheduleError(form.schedule, form.timezone_name, form.enabled, new Date())
+  if (timing) errors['date'] = timing
+  if (context.isNew && !form.workspace_id && context.workspaceCount === 0)
+    errors['workspace_id'] = 'Create a workspace before scheduling a task.'
+  return errors
+}
+
+/** Request body of the form with trimmed name and prompt. */
+function formPayload(form: ScheduledTaskForm): ScheduledTaskInput {
+  const { schedule, ...fields } = form
+  return {
+    ...fields,
+    name: form.name.trim(),
+    prompt: form.prompt.trim(),
+    ...schedulePayload(schedule),
+  }
+}
+
+/** Dirty while the form differs from what was last loaded (`rebase`). */
+function trackDirty(form: Ref<ScheduledTaskForm>) {
+  const dirty = ref(false)
+  const loaded = { baseline: JSON.stringify(form.value) }
+  watch(
+    form,
+    () => {
+      dirty.value = JSON.stringify(form.value) !== loaded.baseline
+    },
+    { deep: true },
+  )
+  return {
+    dirty,
+    rebase: (next: ScheduledTaskForm): void => {
+      dirty.value = false
+      loaded.baseline = JSON.stringify(next)
+    },
+  }
+}
+
 /**
  * Form of the scheduled task dialog: fields loaded from a task or a blank
  * prefilled one, dirty tracking against what was loaded, validation and the
@@ -62,19 +152,11 @@ export function useScheduledTaskForm(options: {
 }) {
   const form = ref<ScheduledTaskForm>(blankForm())
   const errors = ref<Record<string, string>>({})
-  const dirty = ref(false)
+  const { dirty, rebase } = trackDirty(form)
   /** Reason the server rejected the last save; cleared by the next edit. */
   const apiError = ref('')
   const composerResetKey = ref(0)
   let generation = 0
-  let baseline = JSON.stringify(form.value)
-  watch(
-    form,
-    () => {
-      dirty.value = JSON.stringify(form.value) !== baseline
-    },
-    { deep: true },
-  )
 
   /** The form is replaced: late saves are ignored and the composer resets. */
   function invalidate(): void {
@@ -86,56 +168,26 @@ export function useScheduledTaskForm(options: {
   function load(next: ScheduledTaskForm): void {
     invalidate()
     form.value = next
-    dirty.value = false
+    rebase(next)
     errors.value = {}
     apiError.value = ''
-    baseline = JSON.stringify(next)
   }
 
-  function applyTask(task: ScheduledTask): void {
-    load({
-      name: task.name,
-      workspace_id: task.workspace_id,
-      prompt: task.prompt,
-      mode: task.mode,
-      harness_id: task.harness_id,
-      model: task.model,
-      reasoning_effort: task.reasoning_effort,
-      skill_ids: [...task.skill_ids],
-      schedule: scheduleDraftFromTask(task),
-      timezone_name: task.timezone_name,
-      enabled: task.enabled,
-    })
-  }
-
-  function applyBlank(prefill: ScheduledTaskPrefill | null): void {
-    const next = blankForm()
-    const workspaces = options.workspaces.value
-    if (workspaces.length === 1) next.workspace_id = workspaces[0]!.id
-    if (prefill?.workspace_id) next.workspace_id = prefill.workspace_id
-    if (prefill?.weekdays?.length) next.schedule.weekdays = [...prefill.weekdays]
-    if (prefill?.times?.length) next.schedule.times = [...prefill.times]
-    if (prefill?.timezone_name) next.timezone_name = prefill.timezone_name
-    next.schedule.date = prefill?.date ?? nextDateAt(next.schedule.times[0]!, next.timezone_name)
-    load(next)
-  }
-
-  /** A clean blank form for a task that is not available. */
-  function applyUnavailable(): void {
-    load(blankForm())
+  /** An edit makes the form dirty and clears the last save's rejection. */
+  function markEdited(): void {
+    dirty.value = true
+    apiError.value = ''
   }
 
   function updateSchedule<K extends keyof ScheduleDraft>(key: K, value: ScheduleDraft[K]): void {
     if (JSON.stringify(form.value.schedule[key]) === JSON.stringify(value)) return
     form.value.schedule[key] = value
-    dirty.value = true
-    apiError.value = ''
+    markEdited()
   }
 
   function updateTimezone(value: string): void {
     form.value.timezone_name = value
-    dirty.value = true
-    apiError.value = ''
+    markEdited()
   }
 
   function updateForm<K extends keyof ScheduledTaskForm>(
@@ -144,34 +196,15 @@ export function useScheduledTaskForm(options: {
   ): void {
     if (JSON.stringify(form.value[key]) === JSON.stringify(value)) return
     form.value[key] = value
-    dirty.value = true
-    apiError.value = ''
+    markEdited()
   }
 
   function validate(): boolean {
-    const result = validateSchedule({ ...form.value, ...schedulePayload(form.value.schedule) })
-    errors.value = { ...result.errors, ...validateScheduleDraft(form.value.schedule) }
-    const timing = onceScheduleError(
-      form.value.schedule,
-      form.value.timezone_name,
-      form.value.enabled,
-      new Date(),
-    )
-    if (timing) errors.value['date'] = timing
-    if (options.isNew.value && !form.value.workspace_id && options.workspaces.value.length === 0)
-      errors.value['workspace_id'] = 'Create a workspace before scheduling a task.'
+    errors.value = formErrors(form.value, {
+      isNew: options.isNew.value,
+      workspaceCount: options.workspaces.value.length,
+    })
     return Object.keys(errors.value).length === 0
-  }
-
-  /** Request body of the form with trimmed name and prompt. */
-  function payload(): ScheduledTaskInput {
-    const { schedule, ...fields } = form.value
-    return {
-      ...fields,
-      name: form.value.name.trim(),
-      prompt: form.value.prompt.trim(),
-      ...schedulePayload(schedule),
-    }
   }
 
   return {
@@ -182,13 +215,20 @@ export function useScheduledTaskForm(options: {
     composerResetKey,
     generation: () => generation,
     invalidate,
-    applyTask,
-    applyBlank,
-    applyUnavailable,
+    applyTask: (task: ScheduledTask): void => {
+      load(taskForm(task))
+    },
+    applyBlank: (prefill: ScheduledTaskPrefill | null): void => {
+      load(prefilledForm(options.workspaces.value, prefill))
+    },
+    /** A clean blank form for a task that is not available. */
+    applyUnavailable: (): void => {
+      load(blankForm())
+    },
     updateSchedule,
     updateTimezone,
     updateForm,
     validate,
-    payload,
+    payload: (): ScheduledTaskInput => formPayload(form.value),
   }
 }

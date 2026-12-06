@@ -61,80 +61,138 @@ function pathYRange(d: string): { min: number; max: number } | null {
   return { min, max }
 }
 
-export function useGitGraphWindow<Node extends { hash: string }>(
-  options: GitGraphWindowOptions<Node>,
-) {
-  const { commits, expandedIndex, expandY, vertexColours, renderedBranches, renderedNodes } =
-    options
-  const sectionRoot = options.root
-  const HEADER_HEIGHT = options.headerHeight
-  /** Scroll metrics of the ScrollArea viewport (fallback: window scroll). */
+/** Scroll metrics of the ScrollArea viewport (fallback: window scroll). */
+function createScrollTracking(sectionRoot: Ref<HTMLElement | null>) {
   const scrollTop = ref(0)
   const viewportHeight = ref(0)
   const scrollHost = ref<HTMLElement | null>(null)
-  let scrollCleanup: (() => void) | null = null
+  const tracking: { cleanup: (() => void) | null } = { cleanup: null }
 
   function readScrollMetrics(): void {
     const host = scrollHost.value
-    if (host) {
-      scrollTop.value = host.scrollTop
-      viewportHeight.value = host.clientHeight
-    } else {
-      scrollTop.value = window.scrollY
-      viewportHeight.value = window.innerHeight
-    }
+    scrollTop.value = host ? host.scrollTop : window.scrollY
+    viewportHeight.value = host ? host.clientHeight : window.innerHeight
   }
 
   function onScroll(): void {
     readScrollMetrics()
   }
 
-  function attachScrollTracking(): void {
-    detachScrollTracking()
-    readScrollMetrics()
-    const root = sectionRoot.value
-    const viewport = findScrollViewport(root)
-    if (viewport) {
-      scrollHost.value = viewport
-      viewport.addEventListener('scroll', onScroll, { passive: true })
-      const canObserve = typeof ResizeObserver !== 'undefined'
-      const observer = canObserve
+  function detachScrollTracking(): void {
+    tracking.cleanup?.()
+    tracking.cleanup = null
+  }
+
+  function trackViewport(viewport: HTMLElement): void {
+    scrollHost.value = viewport
+    viewport.addEventListener('scroll', onScroll, { passive: true })
+    const observer =
+      typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver(() => {
             readScrollMetrics()
           })
         : null
-      observer?.observe(viewport)
-      readScrollMetrics()
-      scrollCleanup = () => {
-        viewport.removeEventListener('scroll', onScroll)
-        observer?.disconnect()
-        scrollHost.value = null
-      }
+    observer?.observe(viewport)
+    readScrollMetrics()
+    tracking.cleanup = () => {
+      viewport.removeEventListener('scroll', onScroll)
+      observer?.disconnect()
+      scrollHost.value = null
+    }
+  }
+
+  function attachScrollTracking(): void {
+    detachScrollTracking()
+    readScrollMetrics()
+    const viewport = findScrollViewport(sectionRoot.value)
+    if (viewport) {
+      trackViewport(viewport)
       return
     }
     window.addEventListener('scroll', onScroll, { passive: true })
-    scrollCleanup = () => {
+    tracking.cleanup = () => {
       window.removeEventListener('scroll', onScroll)
     }
   }
 
-  function detachScrollTracking(): void {
-    scrollCleanup?.()
-    scrollCleanup = null
+  return {
+    scrollTop,
+    viewportHeight,
+    scrollHost,
+    readScrollMetrics,
+    attachScrollTracking,
+    detachScrollTracking,
   }
+}
 
-  function rowHeightAt(index: number): number {
-    return index === expandedIndex.value && expandedIndex.value > -1
-      ? GIT_GRAPH_GRID_Y + expandY.value
-      : GIT_GRAPH_GRID_Y
-  }
-
+/** Row heights and offsets; only the expanded row is taller. */
+interface RowGeometry {
+  rowHeightAt: (index: number) => number
   /** Cumulative offset (px) of the top of row `index`. */
-  function rowOffsetTop(index: number): number {
-    const expanded = expandedIndex.value
-    const extra = expanded > -1 && index > expanded ? expandY.value : 0
-    return index * GIT_GRAPH_GRID_Y + extra
+  rowOffsetTop: (index: number) => number
+}
+
+function rowGeometry(expandedIndex: Ref<number>, expandY: Ref<number>): RowGeometry {
+  return {
+    rowHeightAt: (index) =>
+      index === expandedIndex.value && expandedIndex.value > -1
+        ? GIT_GRAPH_GRID_Y + expandY.value
+        : GIT_GRAPH_GRID_Y,
+    rowOffsetTop: (index) => {
+      const expanded = expandedIndex.value
+      const extra = expanded > -1 && index > expanded ? expandY.value : 0
+      return index * GIT_GRAPH_GRID_Y + extra
+    },
   }
+}
+
+/** Binary search: the first row whose bottom lies below `top`. */
+function firstRowBelow(total: number, top: number, geometry: RowGeometry): number {
+  let lo = 0
+  let hi = total - 1
+  let first = 0
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    if (geometry.rowOffsetTop(mid) + geometry.rowHeightAt(mid) > top) {
+      first = mid
+      hi = mid - 1
+    } else {
+      lo = mid + 1
+    }
+  }
+  return first
+}
+
+/** Branch path segments whose y-extent meets the rendered rows (plus overscan). */
+function branchesInWindow(
+  branches: { colour: number; d: string }[],
+  range: { start: number; end: number },
+  geometry: RowGeometry,
+): VisibleBranchPath[] {
+  const { start, end } = range
+  if (end < start) return []
+  const top = geometry.rowOffsetTop(start) - OVERSCAN_ROWS * GIT_GRAPH_GRID_Y
+  const bottom =
+    geometry.rowOffsetTop(end) + geometry.rowHeightAt(end) + OVERSCAN_ROWS * GIT_GRAPH_GRID_Y
+  const out: VisibleBranchPath[] = []
+  branches.forEach((branch, branchIndex) => {
+    if (!branch.d) return
+    const pathRange = pathYRange(branch.d)
+    // No parseable extent → keep (safe fallback, never drop lines).
+    if (!pathRange || (pathRange.max >= top && pathRange.min <= bottom)) {
+      out.push({ key: `branch-${String(branchIndex)}`, d: branch.d, colour: branch.colour })
+    }
+  })
+  return out
+}
+
+export function useGitGraphWindow<Node extends { hash: string }>(
+  options: GitGraphWindowOptions<Node>,
+) {
+  const { commits, vertexColours, renderedBranches, renderedNodes } = options
+  const scroll = createScrollTracking(options.root)
+  const geometry = rowGeometry(options.expandedIndex, options.expandY)
+  const { rowHeightAt, rowOffsetTop } = geometry
 
   /** Inclusive visible window [start, end] over commit indices. */
   const visibleRange = computed(() => {
@@ -142,22 +200,11 @@ export function useGitGraphWindow<Node extends { hash: string }>(
     if (total === 0) return { start: 0, end: -1 }
     // jsdom reports clientHeight 0 (no layout) — assume a typical viewport so
     // long histories still virtualize instead of rendering everything.
-    const height = viewportHeight.value > 0 ? viewportHeight.value : DEFAULT_VIEWPORT_HEIGHT
-    const top = Math.max(0, scrollTop.value - HEADER_HEIGHT)
+    const viewportHeight = scroll.viewportHeight.value
+    const height = viewportHeight > 0 ? viewportHeight : DEFAULT_VIEWPORT_HEIGHT
+    const top = Math.max(0, scroll.scrollTop.value - options.headerHeight)
     const bottom = top + height
-    // Binary search: first index whose row bottom exceeds `top`.
-    let lo = 0
-    let hi = total - 1
-    let first = 0
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1
-      if (rowOffsetTop(mid) + rowHeightAt(mid) > top) {
-        first = mid
-        hi = mid - 1
-      } else {
-        lo = mid + 1
-      }
-    }
+    const first = firstRowBelow(total, top, geometry)
     let last = first
     while (last + 1 < total && rowOffsetTop(last + 1) < bottom) last++
     return {
@@ -166,7 +213,6 @@ export function useGitGraphWindow<Node extends { hash: string }>(
     }
   })
 
-  const topSpacerHeight = computed(() => rowOffsetTop(visibleRange.value.start))
   const bottomSpacerHeight = computed(() => {
     const total = commits.value.length
     const { end } = visibleRange.value
@@ -177,12 +223,10 @@ export function useGitGraphWindow<Node extends { hash: string }>(
 
   const visibleRows = computed<VisibleRow[]>(() => {
     const { start, end } = visibleRange.value
-    if (end < start) return []
     const rows: VisibleRow[] = []
     for (let i = start; i <= end; i++) {
       const commit = commits.value[i]
-      if (!commit) continue
-      rows.push({ commit, index: i, colour: vertexColours.value[i] ?? 0 })
+      if (commit) rows.push({ commit, index: i, colour: vertexColours.value[i] ?? 0 })
     }
     return rows
   })
@@ -192,47 +236,23 @@ export function useGitGraphWindow<Node extends { hash: string }>(
   // the path's y-extent, incl. expandY shift); nodes are filtered by hash set
   // (layout order may differ from display order after child-before-parent
   // reorder, so index-based filtering would be wrong).
-
-  const visibleNodeHashes = computed(() => {
-    const { start, end } = visibleRange.value
-    const set = new Set<string>()
-    for (let i = start; i <= end; i++) {
-      const hash = commits.value[i]?.hash
-      if (hash) set.add(hash)
-    }
-    return set
-  })
-
-  const visibleBranches = computed<VisibleBranchPath[]>(() => {
-    const { start, end } = visibleRange.value
-    if (end < start) return []
-    const top = rowOffsetTop(start) - OVERSCAN_ROWS * GIT_GRAPH_GRID_Y
-    const bottom = rowOffsetTop(end) + rowHeightAt(end) + OVERSCAN_ROWS * GIT_GRAPH_GRID_Y
-    const out: VisibleBranchPath[] = []
-    renderedBranches.value.forEach((branch, branchIndex) => {
-      if (!branch.d) return
-      const range = pathYRange(branch.d)
-      // No parseable extent → keep (safe fallback, never drop lines).
-      if (!range || (range.max >= top && range.min <= bottom)) {
-        out.push({ key: `branch-${String(branchIndex)}`, d: branch.d, colour: branch.colour })
-      }
-    })
-    return out
-  })
-
-  const visibleNodes = computed(() =>
-    renderedNodes.value.filter((node) => visibleNodeHashes.value.has(node.hash)),
+  const visibleNodeHashes = computed(
+    () => new Set(visibleRows.value.map((row) => row.commit.hash).filter(Boolean)),
   )
 
   return {
-    scrollHost,
-    readScrollMetrics,
-    attachScrollTracking,
-    detachScrollTracking,
-    topSpacerHeight,
+    scrollHost: scroll.scrollHost,
+    readScrollMetrics: scroll.readScrollMetrics,
+    attachScrollTracking: scroll.attachScrollTracking,
+    detachScrollTracking: scroll.detachScrollTracking,
+    topSpacerHeight: computed(() => rowOffsetTop(visibleRange.value.start)),
     bottomSpacerHeight,
     visibleRows,
-    visibleBranches,
-    visibleNodes,
+    visibleBranches: computed(() =>
+      branchesInWindow(renderedBranches.value, visibleRange.value, geometry),
+    ),
+    visibleNodes: computed(() =>
+      renderedNodes.value.filter((node) => visibleNodeHashes.value.has(node.hash)),
+    ),
   }
 }

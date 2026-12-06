@@ -3,7 +3,7 @@ import { computed, getCurrentScope, onScopeDispose, ref, watch, type Ref } from 
 import { useDesktopStore } from '@/stores/desktop'
 import { useNotificationStore } from '@/stores/notifications'
 import * as workspacesApi from '@/services/workspaces.api'
-import { copyWithExecCommand } from '@/lib/clipboardWrite'
+import { asyncClipboard, copyWithExecCommand } from '@/lib/clipboardWrite'
 import { copyToClipboard } from '@/stores/clipboard'
 import { onEvent } from '@/services/socket'
 import { computerUseRunId } from '@opencuria/chat-core/desktopSurface'
@@ -24,79 +24,224 @@ export interface DesktopSessionOptions {
   stopPollIntervalMs?: number
 }
 
-export function useDesktopSession(workspaceId: Ref<string>, options?: DesktopSessionOptions) {
+type DesktopStore = ReturnType<typeof useDesktopStore>
+type ViewerSession = ReturnType<typeof desktopViewerSession>
+type Notifications = ReturnType<typeof useNotificationStore>
+
+/** Lifetime bookkeeping shared by the session's parts. */
+interface SessionState {
+  disposed: boolean
+  /** Bumped on every workspace switch; operations of an older one are dropped. */
+  workspaceGeneration: number
+  reconnectPending: Promise<void> | null
+  readonly vmClipboardControllers: Set<AbortController>
+  readonly retained: Set<string>
+  readonly cleanupFns: (() => void)[]
+}
+
+interface VmCopyOptions {
+  delayMs?: number
+  context?: Window
+  fallback?: 'dialog' | 'none'
+  loadText?: () => Promise<string>
+}
+
+/** Another workspace's viewer is connected or connecting: it keeps the store. */
+function otherWorkspaceHoldsViewer(store: DesktopStore, id: string): boolean {
+  return Boolean(
+    store.workspaceId && store.workspaceId !== id && (store.isConnected || store.isConnecting),
+  )
+}
+
+/** Mirror the session's status into the store (connection, Computer Use, stale routes). */
+function applyStatus(
+  store: DesktopStore,
+  id: string,
+  state: ViewerSession,
+  status: NonNullable<ViewerSession['status']>,
+): void {
+  store.setComputerUseActive(status.computer_use_active)
+  if (!status.active || !status.proxy_url) {
+    // A stale route/status must not preserve an old connected store flag.
+    if (store.workspaceId === id) store.setDisconnected()
+    return
+  }
+  if (!state.connecting) {
+    store.setConnected(id, status.proxy_url)
+    return
+  }
+  if (status.revision !== null && status.revision !== state.revision) {
+    // The old route does not authorize the replacement intent yet.
+    // Withdraw its viewer until the new lease is confirmed.
+    store.setDisconnected()
+  }
+  store.setConnecting(id)
+}
+
+function applyViewerState(store: DesktopStore, id: string, state: ViewerSession): void {
+  const startupFailed = Boolean(state.startupDeadline && !state.connecting && state.error)
+  if (startupFailed && store.workspaceId === id) {
+    // A failure wins over an older active snapshot retained in the session.
+    store.setDisconnected()
+  } else if (state.status) {
+    applyStatus(store, id, state, state.status)
+  }
+  store.setViewerIntent(state.wanted ? state.revision : null, state.leaseState)
+  if (state.connecting) store.setConnecting(id)
+}
+
+/** A promise that resolves false once `signal` aborts (at once if it already has). */
+function falseOnAbort(signal: AbortSignal): { promise: Promise<boolean>; dispose: () => void } {
+  const listener = { dispose: (): void => undefined }
+  const promise = new Promise<boolean>((resolve) => {
+    const onAbort = (): void => {
+      resolve(false)
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    listener.dispose = () => {
+      signal.removeEventListener('abort', onAbort)
+    }
+    if (signal.aborted) onAbort()
+  })
+  return {
+    promise,
+    dispose: () => {
+      listener.dispose()
+    },
+  }
+}
+
+function abortVmClipboard(state: SessionState): void {
+  for (const controller of state.vmClipboardControllers) controller.abort()
+  state.vmClipboardControllers.clear()
+}
+
+/** Reconnect the viewer once at a time; a remount bumps the viewer of the same workspace. */
+function reconnectOnce(
+  state: SessionState,
+  workspaceId: Ref<string>,
+  startDesktop: () => Promise<void>,
+): Promise<void> {
+  if (state.reconnectPending) return state.reconnectPending
   const desktopStore = useDesktopStore()
-  const notifications = useNotificationStore()
+  const id = workspaceId.value
+  const pending = (async () => {
+    const connected = desktopStore.isConnected && desktopStore.workspaceId === id
+    const remount = await reconnectDesktopViewer(id, connected, startDesktop)
+    if (remount && !state.disposed && workspaceId.value === id) desktopStore.bumpViewer()
+  })().finally(() => {
+    state.reconnectPending = null
+  })
+  state.reconnectPending = pending
+  return pending
+}
+
+/** Checks that an operation started now still targets the same, usable viewer. */
+function viewerGuard(workspaceId: Ref<string>, state: SessionState) {
+  const desktopStore = useDesktopStore()
+  const id = workspaceId.value
+  const generation = state.workspaceGeneration
+  const sameWorkspace = () =>
+    !state.disposed &&
+    state.workspaceGeneration === generation &&
+    workspaceId.value === id &&
+    desktopStore.workspaceId === id
+  const usable = () =>
+    sameWorkspace() && desktopStore.isConnected && !desktopStore.computerUseActive
+  return { id, sameWorkspace, usable }
+}
+
+type Guard = ReturnType<typeof viewerGuard>
+
+/** The VM clipboard text, read only while the viewer stays usable for this request. */
+async function loadVmText(guard: Guard, signal: AbortSignal, options?: VmCopyOptions) {
+  const stillUsable = () => !signal.aborted && guard.usable()
+  const delayMs = options?.delayMs ?? 0
+  if (delayMs > 0) await new Promise<void>((resolve) => window.setTimeout(resolve, delayMs))
+  if (!stillUsable()) throw new Error('VM clipboard request is no longer current')
+  let text: string
+  try {
+    text = options?.loadText
+      ? await options.loadText()
+      : (await workspacesApi.readDesktopClipboard(guard.id)).text
+  } catch {
+    // Do not expose API/network details through the generic clipboard error.
+    throw new Error('Unable to load VM clipboard')
+  }
+  if (!stillUsable()) throw new Error('VM clipboard request is no longer current')
+  return text || ''
+}
+
+/** Copy options of a VM clipboard copy: silent, abortable, with the caller's realm and fallback. */
+function vmCopyOptions(signal: AbortSignal, options?: VmCopyOptions) {
+  return {
+    success: 'silent' as const,
+    signal,
+    ...(options?.context !== undefined ? { context: options.context } : {}),
+    ...(options?.fallback !== undefined ? { fallback: options.fallback } : {}),
+  }
+}
+
+/** Copy the VM clipboard into the browser's; an abort settles it as not copied. */
+async function copyVmText(
+  guard: Guard,
+  signal: AbortSignal,
+  options?: VmCopyOptions,
+): Promise<boolean> {
+  const copyRequest = copyToClipboard(
+    () => loadVmText(guard, signal, options),
+    'VM clipboard',
+    vmCopyOptions(signal, options),
+  )
+  const aborted = falseOnAbort(signal)
+  try {
+    return await Promise.race([copyRequest, aborted.promise])
+  } finally {
+    aborted.dispose()
+  }
+}
+
+/** Viewer intents of the retained surfaces, mirrored into the desktop store. */
+function createViewerLifecycle(
+  workspaceId: Ref<string>,
+  options: DesktopSessionOptions | undefined,
+  state: SessionState,
+) {
+  const desktopStore = useDesktopStore()
   const session = computed(() => desktopViewerSession(workspaceId.value))
   const error = ref<string | null>(null)
-  const takeControlBusy = ref(false)
-  const clipboardBusy = ref(false)
   const owner = {}
-  const retained = new Set<string>()
-  const cleanupFns: (() => void)[] = []
-  let disposed = false
-  let reconnectPending: Promise<void> | null = null
-  let workspaceGeneration = 0
-  const vmClipboardControllers = new Set<AbortController>()
 
   function retain(id: string): void {
-    if (options?.observer || disposed || retained.has(id)) return
-    retained.add(id)
+    if (options?.observer || state.disposed || state.retained.has(id)) return
+    state.retained.add(id)
     retainDesktopViewer(id, owner)
   }
+
+  async function stopDesktopIfActive(id: string): Promise<void> {
+    if (!state.retained.delete(id)) return
+    await releaseDesktopViewer(id, owner)
+  }
+
   // Refcount surfaces, not starts: a later mount protects an existing intent.
   retain(workspaceId.value)
   if (desktopStore.workspaceId && desktopStore.workspaceId !== workspaceId.value)
     desktopStore.setDisconnected()
   const stopStateWatch = watch(
     session,
-    (state) => {
-      if (disposed) return
+    (viewer) => {
       const id = workspaceId.value
-      if (
-        desktopStore.workspaceId &&
-        desktopStore.workspaceId !== id &&
-        (desktopStore.isConnected || desktopStore.isConnecting)
-      )
-        return
-      error.value = state.error
-      const startupFailed = Boolean(state.startupDeadline && !state.connecting && state.error)
-      if (startupFailed && desktopStore.workspaceId === id) {
-        // A failure wins over an older active snapshot retained in the session.
-        desktopStore.setDisconnected()
-      } else if (state.status) {
-        desktopStore.setComputerUseActive(Boolean(state.status.computer_use_active))
-        if (state.status.active && state.status.proxy_url) {
-          if (state.connecting) {
-            const observedRevision = state.status.revision
-            if (observedRevision !== null && observedRevision !== state.revision) {
-              // The old route does not authorize the replacement intent yet.
-              // Withdraw its viewer until the new lease is confirmed.
-              desktopStore.setDisconnected()
-            }
-            desktopStore.setConnecting(id)
-          } else desktopStore.setConnected(id, state.status.proxy_url)
-        } else if (desktopStore.workspaceId === id) {
-          // A stale route/status must not preserve an old connected store flag.
-          desktopStore.setDisconnected()
-        }
-      }
-      desktopStore.setViewerIntent(state.wanted ? state.revision : null, state.leaseState)
-      if (state.connecting) desktopStore.setConnecting(id)
+      if (state.disposed || otherWorkspaceHoldsViewer(desktopStore, id)) return
+      error.value = viewer.error
+      applyViewerState(desktopStore, id, viewer)
     },
     { deep: true, immediate: true, flush: 'sync' },
   )
-
-  async function stopDesktopIfActive(id: string): Promise<void> {
-    if (!retained.delete(id)) return
-    await releaseDesktopViewer(id, owner)
-  }
   const stopWorkspaceWatch = watch(
     workspaceId,
     (id, previous) => {
-      workspaceGeneration += 1
-      for (const controller of vmClipboardControllers) controller.abort()
-      vmClipboardControllers.clear()
+      state.workspaceGeneration += 1
+      abortVmClipboard(state)
       void stopDesktopIfActive(previous)
       // Previous workspace connection flags must not suppress the new
       // sidebar's auto-start. This is routing state, not inherited ownership.
@@ -107,43 +252,183 @@ export function useDesktopSession(workspaceId: Ref<string>, options?: DesktopSes
   )
 
   function cleanupSocketListeners(): void {
-    if (disposed) return
-    disposed = true
-    for (const controller of vmClipboardControllers) controller.abort()
-    vmClipboardControllers.clear()
+    if (state.disposed) return
+    state.disposed = true
+    abortVmClipboard(state)
     stopStateWatch()
     stopWorkspaceWatch()
-    cleanupFns.splice(0).forEach((fn) => {
+    state.cleanupFns.splice(0).forEach((fn) => {
       fn()
     })
-    for (const id of retained) void stopDesktopIfActive(id)
+    for (const id of state.retained) void stopDesktopIfActive(id)
   }
-  if (getCurrentScope()) onScopeDispose(cleanupSocketListeners)
 
   function startDesktop(): Promise<void> {
-    if (options?.observer || disposed) return Promise.resolve()
+    if (options?.observer || state.disposed) return Promise.resolve()
     retain(workspaceId.value)
     return acquireDesktopViewer(workspaceId.value)
   }
-  function stopDesktop(): Promise<boolean> {
-    if (options?.observer) return Promise.resolve(true)
-    return closeDesktopViewer(workspaceId.value)
+
+  return {
+    error,
+    stopDesktopIfActive,
+    cleanupSocketListeners,
+    startDesktop,
+    stopDesktop: (): Promise<boolean> =>
+      options?.observer ? Promise.resolve(true) : closeDesktopViewer(workspaceId.value),
+    handleReconnect: () => reconnectOnce(state, workspaceId, startDesktop),
   }
-  function handleReconnect(): Promise<void> {
-    if (reconnectPending) return reconnectPending
-    const id = workspaceId.value
-    reconnectPending = (async () => {
-      const remount = await reconnectDesktopViewer(
-        id,
-        desktopStore.isConnected && desktopStore.workspaceId === id,
-        startDesktop,
-      )
-      if (remount && !disposed && workspaceId.value === id) desktopStore.bumpViewer()
-    })().finally(() => {
-      reconnectPending = null
+}
+
+/** Copy and paste between the browser and the VM clipboard, one operation at a time. */
+function createVmClipboard(
+  workspaceId: Ref<string>,
+  state: SessionState,
+  notifications: Notifications,
+) {
+  const clipboardBusy = ref(false)
+
+  async function copyFromVmClipboard(options?: VmCopyOptions): Promise<boolean> {
+    const guard = viewerGuard(workspaceId, state)
+    if (!guard.usable() || clipboardBusy.value) return false
+    clipboardBusy.value = true
+    const controller = new AbortController()
+    state.vmClipboardControllers.add(controller)
+    const { signal } = controller
+    try {
+      const copied = await copyVmText(guard, signal, options)
+      if (!copied || signal.aborted || !guard.sameWorkspace()) return false
+      if (options?.fallback !== 'none') notifications.success('Copied from VM')
+      return true
+    } finally {
+      state.vmClipboardControllers.delete(controller)
+      clipboardBusy.value = false
+    }
+  }
+
+  function copySelectionDuringGesture(context: Window & typeof globalThis, shift = false): boolean {
+    const guard = viewerGuard(workspaceId, state)
+    if (!guard.usable() || clipboardBusy.value) return false
+    clipboardBusy.value = true
+    try {
+      const text = workspacesApi.copyDesktopSelectionDuringGesture(guard.id, context, shift)
+      if (!guard.usable()) return false
+      // No Promise/await between the response and execCommand: this is the
+      // trusted shortcut's original call stack even on HTTP Safari.
+      if (!copyWithExecCommand(text, context.document)) throw new Error('Copy blocked')
+      return true
+    } catch {
+      if (guard.usable())
+        notifications.error('Copy failed', 'Unable to copy the desktop selection. Try again.')
+      return false
+    } finally {
+      clipboardBusy.value = false
+    }
+  }
+
+  function notifyPasteFailure(readingBrowserClipboard: boolean): void {
+    notifications.error(
+      'Paste failed',
+      readingBrowserClipboard
+        ? 'Use Cmd/Ctrl+V inside the desktop to paste.'
+        : 'Unable to write to the VM clipboard. Please try again.',
+    )
+  }
+
+  /** The browser clipboard text, or null when the browser cannot read it here. */
+  async function readBrowserClipboard(guard: Guard): Promise<string | null> {
+    const clipboard = asyncClipboard(window)
+    if (typeof clipboard?.readText !== 'function') {
+      if (guard.usable())
+        notifications.error('Paste failed', 'Use Cmd/Ctrl+V inside the desktop to paste.')
+      return null
+    }
+    return clipboard.readText()
+  }
+
+  async function pasteToVmClipboard(plainText?: string): Promise<boolean> {
+    const guard = viewerGuard(workspaceId, state)
+    if (!guard.usable() || clipboardBusy.value) return false
+    clipboardBusy.value = true
+    const phase = { readingBrowserClipboard: plainText === undefined }
+    try {
+      const text = plainText ?? (await readBrowserClipboard(guard))
+      phase.readingBrowserClipboard = false
+      if (text === null || !guard.usable()) return false
+      await workspacesApi.writeDesktopClipboard(guard.id, text)
+      if (!guard.usable()) return false
+      // Native paste events carry trusted text and must not produce another toast.
+      if (plainText === undefined)
+        notifications.success('Pasted to VM', 'Local clipboard sent to VM clipboard.')
+      return true
+    } catch {
+      if (guard.usable()) notifyPasteFailure(phase.readingBrowserClipboard)
+      return false
+    } finally {
+      clipboardBusy.value = false
+    }
+  }
+
+  return { clipboardBusy, copyFromVmClipboard, copySelectionDuringGesture, pasteToVmClipboard }
+}
+
+/** Desktop and Computer Use events of the bound workspace. */
+function createSocketListeners(workspaceId: Ref<string>, state: SessionState) {
+  const desktopStore = useDesktopStore()
+
+  function onComputerUseEvent(
+    event: 'harness.subtask_started' | 'harness.subtask_finished',
+    apply: (runId: string) => void,
+  ): () => void {
+    return onEvent(event, (data) => {
+      if (data.workspace_id !== workspaceId.value) return
+      const runId = computerUseRunId(data)
+      if (runId) apply(runId)
     })
-    return reconnectPending
   }
+
+  function setupSocketListeners(): void {
+    if (state.disposed || state.cleanupFns.length) return
+    // Broadcast summaries never convey this tab's membership.
+    for (const event of [
+      'desktop:started',
+      'desktop:stopped',
+      'desktop:viewer_released',
+    ] as const) {
+      state.cleanupFns.push(
+        onEvent(event, (data) => {
+          if (data.workspace_id !== workspaceId.value) return
+          void refreshDesktopViewer(workspaceId.value)
+        }),
+      )
+    }
+    state.cleanupFns.push(
+      onComputerUseEvent('harness.subtask_started', (runId) => {
+        desktopStore.markComputerUseStarted(runId)
+      }),
+      onComputerUseEvent('harness.subtask_finished', (runId) => {
+        desktopStore.markComputerUseFinished(runId)
+      }),
+    )
+  }
+
+  return { setupSocketListeners }
+}
+
+export function useDesktopSession(workspaceId: Ref<string>, options?: DesktopSessionOptions) {
+  const desktopStore = useDesktopStore()
+  const notifications = useNotificationStore()
+  const takeControlBusy = ref(false)
+  const state: SessionState = {
+    disposed: false,
+    workspaceGeneration: 0,
+    reconnectPending: null,
+    vmClipboardControllers: new Set(),
+    retained: new Set(),
+    cleanupFns: [],
+  }
+  const lifecycle = createViewerLifecycle(workspaceId, options, state)
+  if (getCurrentScope()) onScopeDispose(lifecycle.cleanupSocketListeners)
 
   async function takeControl(): Promise<void> {
     if (takeControlBusy.value) return
@@ -160,210 +445,11 @@ export function useDesktopSession(workspaceId: Ref<string>, options?: DesktopSes
     }
   }
 
-  async function copyFromVmClipboard(options?: {
-    delayMs?: number
-    context?: Window
-    fallback?: 'dialog' | 'none'
-    loadText?: () => Promise<string>
-  }): Promise<boolean> {
-    const requestedWorkspaceId = workspaceId.value
-    const requestedGeneration = workspaceGeneration
-    if (
-      !desktopStore.isConnected ||
-      desktopStore.workspaceId !== requestedWorkspaceId ||
-      desktopStore.computerUseActive ||
-      clipboardBusy.value ||
-      disposed
-    )
-      return false
-
-    clipboardBusy.value = true
-    const controller = new AbortController()
-    vmClipboardControllers.add(controller)
-    const signal = controller.signal
-    const isCurrentOperation = (): boolean =>
-      !signal.aborted &&
-      !disposed &&
-      workspaceGeneration === requestedGeneration &&
-      workspaceId.value === requestedWorkspaceId &&
-      desktopStore.workspaceId === requestedWorkspaceId
-    const loadText = async (): Promise<string> => {
-      if (options?.delayMs && options.delayMs > 0)
-        await new Promise<void>((resolve) => window.setTimeout(resolve, options.delayMs))
-      if (!isCurrentOperation() || !desktopStore.isConnected || desktopStore.computerUseActive)
-        throw new Error('VM clipboard request is no longer current')
-
-      let text: string
-      try {
-        if (options?.loadText) text = await options.loadText()
-        else {
-          const response = await workspacesApi.readDesktopClipboard(requestedWorkspaceId)
-          text = response.text
-        }
-      } catch {
-        // Do not expose API/network details through the generic clipboard error.
-        throw new Error('Unable to load VM clipboard')
-      }
-      if (!isCurrentOperation() || !desktopStore.isConnected || desktopStore.computerUseActive)
-        throw new Error('VM clipboard request is no longer current')
-      return text || ''
-    }
-
-    let removeAbortListener: (() => void) | undefined
-    try {
-      const copyOptions = {
-        success: 'silent' as const,
-        signal,
-        ...(options?.context !== undefined ? { context: options.context } : {}),
-        ...(options?.fallback !== undefined ? { fallback: options.fallback } : {}),
-      }
-      const copyRequest = copyToClipboard(loadText, 'VM clipboard', copyOptions)
-      const copied = await Promise.race([
-        copyRequest,
-        new Promise<boolean>((resolve) => {
-          const onAbort = (): void => {
-            resolve(false)
-          }
-          signal.addEventListener('abort', onAbort, { once: true })
-          removeAbortListener = () => {
-            signal.removeEventListener('abort', onAbort)
-          }
-          if (signal.aborted) onAbort()
-        }),
-      ])
-      if (!copied || !isCurrentOperation()) return false
-      if (options?.fallback !== 'none') notifications.success('Copied from VM')
-      return true
-    } finally {
-      removeAbortListener?.()
-      vmClipboardControllers.delete(controller)
-      clipboardBusy.value = false
-    }
-  }
-
-  function copySelectionDuringGesture(context: Window & typeof globalThis, shift = false): boolean {
-    const id = workspaceId.value
-    const generation = workspaceGeneration
-    const current = () =>
-      !disposed &&
-      workspaceGeneration === generation &&
-      workspaceId.value === id &&
-      desktopStore.isConnected &&
-      desktopStore.workspaceId === id &&
-      !desktopStore.computerUseActive
-    if (!current() || clipboardBusy.value) return false
-    clipboardBusy.value = true
-    try {
-      const text = workspacesApi.copyDesktopSelectionDuringGesture(id, context, shift)
-      if (!current()) return false
-      // No Promise/await between the response and execCommand: this is the
-      // trusted shortcut's original call stack even on HTTP Safari.
-      if (!copyWithExecCommand(text, context.document)) throw new Error('Copy blocked')
-      return true
-    } catch {
-      if (current())
-        notifications.error('Copy failed', 'Unable to copy the desktop selection. Try again.')
-      return false
-    } finally {
-      clipboardBusy.value = false
-    }
-  }
-
-  async function pasteToVmClipboard(plainText?: string): Promise<boolean> {
-    const requestedWorkspaceId = workspaceId.value
-    const requestedGeneration = workspaceGeneration
-    const isCurrentOperation = (): boolean =>
-      !disposed &&
-      workspaceGeneration === requestedGeneration &&
-      workspaceId.value === requestedWorkspaceId &&
-      desktopStore.isConnected &&
-      desktopStore.workspaceId === requestedWorkspaceId &&
-      !desktopStore.computerUseActive
-
-    if (!isCurrentOperation() || clipboardBusy.value) return false
-    clipboardBusy.value = true
-    let readingBrowserClipboard = false
-    try {
-      if (!isCurrentOperation()) return false
-      let text = plainText
-      if (text === undefined) {
-        readingBrowserClipboard = true
-        if (
-          typeof navigator === 'undefined' ||
-          typeof navigator.clipboard?.readText !== 'function'
-        ) {
-          if (isCurrentOperation())
-            notifications.error('Paste failed', 'Use Cmd/Ctrl+V inside the desktop to paste.')
-          return false
-        }
-        text = await navigator.clipboard.readText()
-        readingBrowserClipboard = false
-        if (!isCurrentOperation()) return false
-      }
-
-      if (!isCurrentOperation()) return false
-      await workspacesApi.writeDesktopClipboard(requestedWorkspaceId, text)
-      if (!isCurrentOperation()) return false
-      // Native paste events carry trusted text and must not produce another toast.
-      if (plainText === undefined)
-        notifications.success('Pasted to VM', 'Local clipboard sent to VM clipboard.')
-      return true
-    } catch {
-      if (isCurrentOperation()) {
-        notifications.error(
-          'Paste failed',
-          readingBrowserClipboard
-            ? 'Use Cmd/Ctrl+V inside the desktop to paste.'
-            : 'Unable to write to the VM clipboard. Please try again.',
-        )
-      }
-      return false
-    } finally {
-      clipboardBusy.value = false
-    }
-  }
-
-  function setupSocketListeners(): void {
-    if (disposed || cleanupFns.length) return
-    // Broadcast summaries never convey this tab's membership.
-    for (const event of [
-      'desktop:started',
-      'desktop:stopped',
-      'desktop:viewer_released',
-    ] as const) {
-      cleanupFns.push(
-        onEvent(event, (data) => {
-          if (data.workspace_id !== workspaceId.value) return
-          void refreshDesktopViewer(workspaceId.value)
-        }),
-      )
-    }
-    cleanupFns.push(
-      onEvent('harness.subtask_started', (data) => {
-        if (data.workspace_id !== workspaceId.value) return
-        const runId = computerUseRunId(data)
-        if (runId) desktopStore.markComputerUseStarted(runId)
-      }),
-      onEvent('harness.subtask_finished', (data) => {
-        if (data.workspace_id !== workspaceId.value) return
-        const runId = computerUseRunId(data)
-        if (runId) desktopStore.markComputerUseFinished(runId)
-      }),
-    )
-  }
   return {
-    error,
+    ...lifecycle,
     takeControlBusy,
-    clipboardBusy,
-    startDesktop,
-    stopDesktop,
-    stopDesktopIfActive,
-    handleReconnect,
     takeControl,
-    copyFromVmClipboard,
-    copySelectionDuringGesture,
-    pasteToVmClipboard,
-    setupSocketListeners,
-    cleanupSocketListeners,
+    ...createVmClipboard(workspaceId, state, notifications),
+    ...createSocketListeners(workspaceId, state),
   }
 }
