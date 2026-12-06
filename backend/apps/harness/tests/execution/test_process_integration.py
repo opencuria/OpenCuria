@@ -13,7 +13,9 @@ import pytest
 from asgiref.sync import sync_to_async
 from django.db import connection
 
-from apps.harness.tests.helpers import create_session
+from apps.harness.tests.helpers import create_session, poll_until
+
+BACKEND_ROOT = Path(__file__).resolve().parents[4]
 
 
 @pytest.mark.django_db(transaction=True)
@@ -37,7 +39,6 @@ async def test_native_execution_survives_request_process_exit(
         "TEST_SESSION_ID": str(session.id),
         "TEST_STATE_DIR": str(tmp_path),
     }
-    backend = Path(__file__).resolve().parents[4]
     worker_code = textwrap.dedent("""
         import asyncio, os, uuid
         from pathlib import Path
@@ -94,11 +95,7 @@ async def test_native_execution_survives_request_process_exit(
     """)
 
     async def wait_for(predicate):
-        async def wait():
-            while not await asyncio.to_thread(predicate):
-                await asyncio.sleep(0.01)
-
-        await asyncio.wait_for(wait(), 10)
+        await poll_until(lambda: asyncio.to_thread(predicate), within=10, interval=0.01)
 
     def persisted():
         with sqlite3.connect(database) as db:
@@ -108,12 +105,24 @@ async def test_native_execution_survives_request_process_exit(
 
     log = (tmp_path / "worker.log").open("wb")
     worker = await asyncio.create_subprocess_exec(
-        sys.executable, "-c", worker_code, env=env, cwd=backend, stdout=log, stderr=log
+        sys.executable,
+        "-c",
+        worker_code,
+        env=env,
+        cwd=BACKEND_ROOT,
+        stdout=log,
+        stderr=log,
     )
     try:
         await wait_for((tmp_path / "ready").exists)
         request = await asyncio.create_subprocess_exec(
-            sys.executable, "-c", api_code, env=env, cwd=backend, stdout=log, stderr=log
+            sys.executable,
+            "-c",
+            api_code,
+            env=env,
+            cwd=BACKEND_ROOT,
+            stdout=log,
+            stderr=log,
         )
         assert await asyncio.wait_for(request.wait(), 10) == 0, (
             tmp_path / "worker.log"

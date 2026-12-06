@@ -20,6 +20,7 @@ from apps.harness.sessions.metadata import (
     SessionMetadataService,
     title_from_prompt,
 )
+from apps.harness.tests.helpers import poll_until
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -212,9 +213,7 @@ async def test_fast_answer_cannot_release_title_snapshot_before_reservation(
     assert turn.active
     assert len(turn.holder_tokens) == 1
     allow_title.set()
-    async with asyncio.timeout(5):
-        while service.provider_turn_roots:
-            await asyncio.sleep(0.01)
+    await poll_until(lambda: not service.provider_turn_roots, within=5, interval=0.01)
     stored = await sync_to_async(HarnessSessionRepository.get_by_id)(session.id)
     assert stored.title == TITLE
     turn = await sync_to_async(service.provider_turn_service.get)(turn.id)

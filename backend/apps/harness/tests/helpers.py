@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import os
 import uuid
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from asgiref.sync import sync_to_async
@@ -163,15 +165,37 @@ def make_runner(
     )
 
 
+async def poll_until(
+    condition: Callable[[], object], *, within: float = 3.0, interval: float = 0.001
+) -> None:
+    """Wait until *condition* (sync or async) is truthy, else TimeoutError.
+
+    For state another thread, process or the database owns; signals of the
+    test's own tasks use an ``asyncio.Event`` instead.
+    """
+    async with asyncio.timeout(within):
+        while True:
+            result = condition()
+            if inspect.isawaitable(result):
+                result = await result
+            if result:
+                return
+            await asyncio.sleep(interval)
+
+
 async def wait_for_part(
     session_id: uuid.UUID, *, part_type: str, within: float = 2.0
 ) -> HarnessPart:
     """Poll until a part of ``part_type`` exists for ``session_id``."""
-    deadline = asyncio.get_running_loop().time() + within
-    while asyncio.get_running_loop().time() < deadline:
+    found: list[HarnessPart] = []
+
+    async def appeared() -> bool:
         parts = await sync_to_async(parts_for_session)(session_id)
-        match = [part for part in parts if part.type == part_type]
-        if match:
-            return match[0]
-        await asyncio.sleep(0.02)
-    raise AssertionError(f"no {part_type} part within {within}s")
+        found[:] = [part for part in parts if part.type == part_type]
+        return bool(found)
+
+    try:
+        await poll_until(appeared, within=within, interval=0.02)
+    except TimeoutError as exc:
+        raise AssertionError(f"no {part_type} part within {within}s") from exc
+    return found[0]

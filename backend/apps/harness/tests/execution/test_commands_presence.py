@@ -22,6 +22,7 @@ from apps.harness.repositories.commands import (
 )
 from apps.harness.repositories.commands import HarnessCommandRepository as Commands
 from apps.harness.tests.execution.commands_support import worker_for
+from apps.harness.tests.helpers import poll_until
 from common.exceptions import ServiceUnavailableError
 
 
@@ -36,12 +37,8 @@ def _client(**kwargs) -> HarnessCommandClient:
 
 
 async def _wait_for_command() -> HarnessCommand:
-    async def queued():
-        while not await sync_to_async(HarnessCommand.objects.exists)():
-            await asyncio.sleep(0.001)
-        return await sync_to_async(HarnessCommand.objects.get)()
-
-    return await asyncio.wait_for(queued(), 3)
+    await poll_until(sync_to_async(HarnessCommand.objects.exists))
+    return await sync_to_async(HarnessCommand.objects.get)()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -180,11 +177,10 @@ async def test_worker_renews_presence_until_its_commands_are_settled(execution_g
 
         first = await sync_to_async(beat_at)()
 
-        async def renewed():
-            while await sync_to_async(beat_at)() == first:
-                await asyncio.sleep(0.005)
+        async def renewed() -> bool:
+            return await sync_to_async(beat_at)() != first
 
-        await asyncio.wait_for(renewed(), 3)
+        await poll_until(renewed, interval=0.005)
         await worker.stop()
         assert not await sync_to_async(Heartbeats.is_alive)()
     finally:

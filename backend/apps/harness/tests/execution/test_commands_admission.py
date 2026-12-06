@@ -15,7 +15,7 @@ from apps.harness.models.commands import HarnessCommand
 from apps.harness.repositories.commands import HarnessCommandRepository as Commands
 from apps.harness.services import HarnessService
 from apps.harness.tests.execution.commands_support import HeldProvider, worker_for
-from apps.harness.tests.helpers import create_session
+from apps.harness.tests.helpers import create_session, poll_until
 
 
 @pytest.mark.django_db(transaction=True)
@@ -170,13 +170,6 @@ async def test_blocked_admissions_are_bounded_and_cannot_starve_control(
             ).count
         )()
 
-    async def wait_for(predicate):
-        async def wait():
-            while not predicate():
-                await asyncio.sleep(0.001)
-
-        await asyncio.wait_for(wait(), 3)
-
     await worker.start()
     try:
         await asyncio.wait_for(admissions_ready.wait(), 3)
@@ -192,12 +185,12 @@ async def test_blocked_admissions_are_bounded_and_cannot_starve_control(
             )()
         ) == 2
         release_controls.set()
-        await wait_for(lambda: len(control_completions) == 3)
+        await poll_until(lambda: len(control_completions) == 3)
         assert await pending_admissions() == 8
         assert max_admissions == 2
         assert max_controls == 1
         release_admissions.set()
-        await wait_for(lambda: worker.dispatcher.execute.await_count == 13)
+        await poll_until(lambda: worker.dispatcher.execute.await_count == 13)
     finally:
         release_admissions.set()
         release_controls.set()

@@ -21,7 +21,7 @@ from apps.harness.models.commands import HarnessCommand
 from apps.harness.repositories.commands import HarnessCommandRepository as Commands
 from apps.harness.services import HarnessService
 from apps.harness.tests.execution.commands_support import HeldProvider, worker_for
-from apps.harness.tests.helpers import create_session
+from apps.harness.tests.helpers import create_session, poll_until
 from common.exceptions import NotFoundError
 
 
@@ -80,12 +80,7 @@ async def test_api_waiter_can_disappear_without_cancelling_native_run(
         api.start_run(session, "hello", organization_id=session.organization_id)
     )
     try:
-
-        async def queued():
-            while not await sync_to_async(HarnessCommand.objects.exists)():
-                await asyncio.sleep(0.001)
-
-        await asyncio.wait_for(queued(), 3)
+        await poll_until(sync_to_async(HarnessCommand.objects.exists))
         first_api.cancel()
         with pytest.raises(asyncio.CancelledError):
             await first_api
