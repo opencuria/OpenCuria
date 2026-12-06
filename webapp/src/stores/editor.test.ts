@@ -12,6 +12,7 @@ import {
 } from '@/services/workspaceFiles.fixtures'
 import { onEditorModelDisposal } from '@/lib/editorModelLifecycle'
 import { present } from '@/components/queries.fixtures'
+import { makeRepoSnapshot } from './git.fixtures'
 
 vi.mock('@/services/editor.api', () => ({
   readEditorFile: vi.fn(),
@@ -60,7 +61,7 @@ beforeEach(() => {
       exists: true,
     }),
   )
-  vi.mocked(runGitOperation).mockResolvedValue({ ok: true, snapshot: {} } as never)
+  vi.mocked(runGitOperation).mockResolvedValue({ ok: true, snapshot: makeRepoSnapshot() })
 })
 
 describe('editor workspace tabs and shared buffers', () => {
@@ -185,7 +186,7 @@ describe('editor safe saves', () => {
 describe('editor Git diffs and partial operations', () => {
   it('stages a hunk using both snapshot revisions and refreshes open files', async () => {
     const store = useEditorStore()
-    await store.openDiff(WS, REPO, 'a.txt')
+    await store.openDiff({ workspaceId: WS, repoPath: REPO, path: 'a.txt' })
     expect(readEditorFile).not.toHaveBeenCalled()
     expect(await store.applyChange(present(store.activeTab).id, 'stage', range)).toBe(true)
     expect(runGitOperation).toHaveBeenCalledWith(WS, {
@@ -201,7 +202,7 @@ describe('editor Git diffs and partial operations', () => {
 
   it('blocks unsaved staging and uses the saved revision on a later operation', async () => {
     const store = useEditorStore()
-    await store.openDiff(WS, REPO, 'a.txt')
+    await store.openDiff({ workspaceId: WS, repoPath: REPO, path: 'a.txt' })
     const id = present(store.activeTab).id
     store.updateContent(id, 'draft\n')
     expect(await store.applyChange(id, 'stage', range)).toBe(false)
@@ -216,7 +217,7 @@ describe('editor Git diffs and partial operations', () => {
 
   it('unstages selected staged hunks and surfaces stale patch errors', async () => {
     const store = useEditorStore()
-    await store.openDiff(WS, REPO, 'a.txt', true)
+    await store.openDiff({ workspaceId: WS, repoPath: REPO, path: 'a.txt', staged: true })
     const id = present(store.activeTab).id
     vi.mocked(runGitOperation).mockRejectedValueOnce(
       new ApiRequestError(409, 'Changed', 'stale_document'),

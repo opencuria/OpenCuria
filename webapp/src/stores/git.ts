@@ -248,13 +248,13 @@ export const useGitStore = defineStore('git', () => {
     viewingDiffStaged.value = staged
     const repo = currentRepo.value
     if (workspaceId.value && repo) {
-      await useEditorStore().openDiff(
-        workspaceId.value,
-        repo.path,
+      await useEditorStore().openDiff({
+        workspaceId: workspaceId.value,
+        repoPath: repo.path,
         path,
         staged,
-        repo.changes.find((change) => change.path === path)?.oldPath ?? path,
-      )
+        oldPath: repo.changes.find((change) => change.path === path)?.oldPath ?? path,
+      })
     }
   }
 
@@ -280,13 +280,13 @@ export const useGitStore = defineStore('git', () => {
     const selected = viewingCommitDiff.value
     const repo = currentRepo.value
     if (selected && path && workspaceId.value && repo) {
-      void useEditorStore().openCommitDiff(
-        workspaceId.value,
-        repo.path,
+      void useEditorStore().openCommitDiff({
+        workspaceId: workspaceId.value,
+        repoPath: repo.path,
         path,
-        selected.hash,
-        selected.file.oldPath,
-      )
+        commitHash: selected.hash,
+        oldPath: selected.file.oldPath,
+      })
     }
   }
 
