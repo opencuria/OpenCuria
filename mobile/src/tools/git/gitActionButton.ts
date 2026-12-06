@@ -27,6 +27,53 @@ const OPERATIONS: Record<GitActionKind, readonly string[]> = {
   sync: ["sync", "push", "pull"],
 };
 
+interface ButtonSpec {
+  kind: GitActionKind;
+  title: string;
+  symbol: string;
+  enabled: boolean;
+  stagesAll?: boolean;
+}
+
+/** The commit button: Continue during a merge, staging all if nothing is. */
+function commitButton(repo: GitRepo | null): ButtonSpec {
+  const staged = stagedGitChanges(repo).length;
+  const unstaged = bulkUnstagedGitPaths(repo).length;
+  const merging = Boolean(repo?.mergeState.merging);
+  const conflicted = Boolean(repo?.changes.some((c) => c.conflict !== null));
+  return {
+    kind: "commit",
+    title: merging ? "Continue" : "Commit",
+    symbol: "arrow.up",
+    enabled: !conflicted && (staged + unstaged > 0 || merging),
+    stagesAll: staged === 0 && unstaged > 0,
+  };
+}
+
+/** Publish or sync the clean current branch; null when neither applies. */
+function branchButton(repo: GitRepo): ButtonSpec | null {
+  const branch = currentGitBranch(repo);
+  if (!branch) return null;
+  if (!branch.upstream)
+    return repo.remotes.length
+      ? {
+          kind: "publish",
+          title: "Publish Branch",
+          symbol: "arrow.up",
+          enabled: true,
+        }
+      : null;
+  const { ahead, behind } = branch;
+  if (!ahead && !behind) return null;
+  const counts = `${behind ? ` ${String(behind)}↓` : ""}${ahead ? ` ${String(ahead)}↑` : ""}`;
+  return {
+    kind: "sync",
+    title: `Sync Changes${counts}`,
+    symbol: "arrow.up.arrow.down",
+    enabled: true,
+  };
+}
+
 /**
  * VS Code's SCM action button: Commit while there are changes, otherwise
  * Publish Branch (no upstream yet), otherwise Sync Changes (ahead or behind),
@@ -38,45 +85,19 @@ export function gitActionButton(
   repo: GitRepo | null,
   busyOperation: string | null,
 ): GitActionButton {
+  const commit = commitButton(repo);
+  const clean =
+    repo !== null &&
+    !repo.mergeState.merging &&
+    stagedGitChanges(repo).length + bulkUnstagedGitPaths(repo).length === 0;
+  const spec = (clean ? branchButton(repo) : null) ?? commit;
   const busy = busyOperation !== null;
-  const button = (
-    kind: GitActionKind,
-    title: string,
-    symbol: string,
-    enabled: boolean,
-    stagesAll = false,
-  ): GitActionButton => ({
-    kind,
-    title,
-    symbol,
-    enabled: enabled && !busy,
-    running: busy && OPERATIONS[kind].includes(busyOperation),
-    stagesAll,
-  });
-
-  const staged = stagedGitChanges(repo).length;
-  const unstaged = bulkUnstagedGitPaths(repo).length;
-  const hasChanges = staged + unstaged > 0;
-  const merging = Boolean(repo?.mergeState.merging);
-  const conflicted = Boolean(repo?.changes.some((c) => c.conflict !== null));
-  const commit = button(
-    "commit",
-    merging ? "Continue" : "Commit",
-    "arrow.up",
-    !conflicted && (hasChanges || merging),
-    staged === 0 && unstaged > 0,
-  );
-  if (!repo || hasChanges || merging) return commit;
-
-  const branch = currentGitBranch(repo);
-  if (!branch) return commit;
-  if (!branch.upstream)
-    return repo.remotes.length
-      ? button("publish", "Publish Branch", "arrow.up", true)
-      : commit;
-  const ahead = branch.ahead ?? 0;
-  const behind = branch.behind ?? 0;
-  if (!ahead && !behind) return commit;
-  const counts = `${behind ? ` ${String(behind)}↓` : ""}${ahead ? ` ${String(ahead)}↑` : ""}`;
-  return button("sync", `Sync Changes${counts}`, "arrow.up.arrow.down", true);
+  return {
+    kind: spec.kind,
+    title: spec.title,
+    symbol: spec.symbol,
+    enabled: spec.enabled && !busy,
+    running: busy && OPERATIONS[spec.kind].includes(busyOperation),
+    stagesAll: spec.stagesAll ?? false,
+  };
 }

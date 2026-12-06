@@ -31,13 +31,13 @@ describe("buildLineDiff", () => {
     expect(diff.deletions).toBe(1);
     const kinds = diff.rows.map((row) => row.kind);
     expect(kinds[0]).toBe("gap");
-    expect(diff.rows[0]!.hidden).toBe(16);
+    expect(diff.rows[0]?.hidden).toBe(16);
     expect(kinds.at(-1)).toBe("gap");
-    expect(diff.rows.at(-1)!.hidden).toBe(17);
-    const deleted = diff.rows.find((row) => row.kind === "del")!;
-    const added = diff.rows.find((row) => row.kind === "add")!;
-    expect([deleted.oldNo, deleted.text]).toEqual([20, "line 20"]);
-    expect([added.newNo, added.text]).toEqual([20, "line twenty"]);
+    expect(diff.rows.at(-1)?.hidden).toBe(17);
+    const deleted = diff.rows.find((row) => row.kind === "del");
+    const added = diff.rows.find((row) => row.kind === "add");
+    expect([deleted?.oldNo, deleted?.text]).toEqual([20, "line 20"]);
+    expect([added?.newNo, added?.text]).toEqual([20, "line twenty"]);
   });
 
   it("counts deletions of a removed file", () => {

@@ -1,11 +1,17 @@
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { GitController } from "@opencuria/chat-core/gitController";
-import type { GitNotice } from "@opencuria/chat-core/gitSnapshot";
+import type { GitNotice, GitTransport } from "@opencuria/chat-core/gitSnapshot";
 import { NativeGitSelectionStorage } from "../../platform/gitSelection";
 import { showToast } from "../../ui/toast";
 
 /** Serialize preference reads/writes across controller lifetimes. */
 const selectedRepos = new NativeGitSelectionStorage();
+
+/** The parts of the client a Git controller uses. */
+interface GitClient {
+  api: Pick<OpenCuriaClient["api"], "getContext">;
+  git: GitTransport;
+}
 
 /**
  * Shared Git controller of one workspace for the native Git panel. The
@@ -13,7 +19,7 @@ const selectedRepos = new NativeGitSelectionStorage();
  * @internal Exported for its tests.
  */
 export function createGitController(
-  client: OpenCuriaClient,
+  client: GitClient,
   workspaceId: string,
   notify: (notice: GitNotice) => void = showToast,
 ): GitController {
