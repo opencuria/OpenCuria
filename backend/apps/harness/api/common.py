@@ -7,31 +7,67 @@ can replace a service on this module.
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
+from typing import TypeVar
 
 from django.http import HttpRequest
 from ninja import Status
 
+from apps.accounts.api_auth import authenticated_user, check_api_key_permission
+from apps.accounts.models import APIKeyPermission, User
+from apps.harness.execution.service import HarnessFacade, get_harness_service
+from apps.harness.models.sessions import HarnessSession
+from apps.harness.presenters import session_to_out_with_unread
+from apps.harness.scheduled_messages.service import ScheduledMessageService
+from apps.harness.schemas import HarnessSessionOut
+from apps.harness.sessions.access import SessionAccessService
+from apps.harness.sessions.conversations import ConversationService
 from apps.organizations.services import OrganizationService
-from apps.runners.services.composition import get_runner_service
-from common.exceptions import NotFoundError
+from apps.runners.services.composition import RunnerService, get_runner_service
+from common.api_errors import api_key_permission_denied
+from common.exceptions import (
+    AuthenticationError,
+    ConflictError,
+    NotFoundError,
+    ServiceError,
+)
+from common.request_context import get_organization_id
+
+_Body = TypeVar("_Body")
+
+#: The ``{"detail", "code"}`` body of every harness error answer.
+ErrorBody = dict[str, str]
+#: A harness answer: the body or an error.
+Answer = Status[_Body] | Status[ErrorBody]
+
+#: HTTP status of the service errors endpoints answer instead of raising.
+_SERVICE_ERROR_STATUS: tuple[tuple[type[ServiceError], int], ...] = (
+    (AuthenticationError, 403),
+    (NotFoundError, 404),
+    (ConflictError, 409),
+)
 
 
-def runner_service():
+@dataclass(frozen=True)
+class Member:
+    """An active member of the request's organization."""
+
+    org_id: uuid.UUID
+    user: User
+
+
+def runner_service() -> RunnerService:
     """Return the runners service (owner scoping lives there)."""
     return get_runner_service()
 
 
-def resolve_harness_service():
+def resolve_harness_service() -> HarnessFacade:
     """Resolve persisted command submission for the API process."""
-    from apps.harness.execution.service import get_harness_service
-
     return get_harness_service()
 
 
-def scheduled_message_service():
+def scheduled_message_service() -> ScheduledMessageService:
     """Resolve the scheduled-message service (tests inject fakes)."""
-    from apps.harness.scheduled_messages.service import ScheduledMessageService
-
     return ScheduledMessageService()
 
 
@@ -41,27 +77,96 @@ def non_empty(value: str) -> str | None:
     return stripped or None
 
 
-def owned_workspace(request: HttpRequest, org_id: uuid.UUID, workspace_id: uuid.UUID):
-    """Return a workspace only to its owner as an active member (404 otherwise)."""
+def scope_denied(
+    request: HttpRequest, permission: APIKeyPermission
+) -> Status[ErrorBody] | None:
+    """Return the 403 answer when the request's API key lacks *permission*."""
+    if check_api_key_permission(request, permission):
+        return None
+    return api_key_permission_denied(permission.value)
+
+
+def error_answer(exc: Exception) -> Status[ErrorBody]:
+    """Answer a service error by its type, anything else as a validation error."""
+    if isinstance(exc, ServiceError):
+        for error_type, status in _SERVICE_ERROR_STATUS:
+            if isinstance(exc, error_type):
+                return Status(status, {"detail": exc.message, "code": exc.code})
+    return Status(400, {"detail": str(exc), "code": "validation_error"})
+
+
+def member(request: HttpRequest) -> Member:
+    """Require an active membership in the request's organization."""
+    org_id = get_organization_id(request)
+    user = authenticated_user(request)
+    OrganizationService().require_membership(user, org_id)
+    return Member(org_id=org_id, user=user)
+
+
+def owned_workspace_id(
+    request: HttpRequest, org_id: uuid.UUID, workspace_id: uuid.UUID
+) -> uuid.UUID:
+    """Confirm a workspace to its owner as an active member (404 otherwise)."""
     service = runner_service()
     try:
-        return service.workspace_access.get_workspace_for_user(
+        workspace = service.workspace_access.get_workspace_for_user(
             workspace_id,
-            user=request.user,
+            user=authenticated_user(request),
             organization_id=org_id,
         )
-    except NotFoundError:
-        raise NotFoundError("Workspace", str(workspace_id))
+    except NotFoundError as exc:
+        raise NotFoundError("Workspace", str(workspace_id)) from exc
+    return workspace.id
 
 
-def org_admin_denied(request: HttpRequest, org_id: uuid.UUID) -> Status[dict] | None:
+def owned_session(
+    request: HttpRequest, org_id: uuid.UUID, session_id: uuid.UUID
+) -> HarnessSession:
+    """Return a session whose workspace the requesting member owns."""
+    session = ConversationService().get_session(session_id)
+    owned_workspace_id(request, org_id, session.workspace_id)
+    return session
+
+
+def require_session_owner(session: HarnessSession, user: User) -> None:
+    """Require the session owner when the session uses a personal engine account."""
+    SessionAccessService.require_external_owner(
+        engine_id=session.harness_id,
+        owner_id=session.created_by_id,
+        user_id=user.id,
+    )
+
+
+def owner_denied(session: HarnessSession, user: User) -> Status[ErrorBody] | None:
+    """Return the 403 answer when *user* may not drive *session*'s engine."""
+    try:
+        require_session_owner(session, user)
+    except AuthenticationError as exc:
+        return Status(403, {"detail": exc.message, "code": "permission_denied"})
+    return None
+
+
+def org_admin_denied(
+    request: HttpRequest, org_id: uuid.UUID
+) -> Status[ErrorBody] | None:
     """Return a 403 response unless the user administers the organization.
 
     Organization-wide harness settings apply to every member's runs, so only
     admins may change them; members keep read access for their own runs.
     """
     organizations = OrganizationService()
-    organizations.require_membership(request.user, org_id)
-    if organizations.get_user_role(request.user, org_id) != "admin":
+    user = authenticated_user(request)
+    organizations.require_membership(user, org_id)
+    if organizations.get_user_role(user, org_id) != "admin":
         return Status(403, {"detail": "Admin role required", "code": "forbidden"})
     return None
+
+
+def session_out(session: HarnessSession) -> HarnessSessionOut:
+    """Map a session with its unread and attention flags."""
+    return session_to_out_with_unread(ConversationService(), session)
+
+
+def fresh_session_out(session_id: uuid.UUID) -> HarnessSessionOut:
+    """Re-read a session after a command and map it."""
+    return session_out(ConversationService().get_session(session_id))

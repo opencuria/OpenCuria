@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import uuid
 
+from asgiref.sync import sync_to_async
 from django.http import HttpRequest
 from ninja import Router, Status
 
-from apps.accounts.api_auth import check_api_key_permission
+from apps.accounts.api_auth import authenticated_user
 from apps.accounts.models import APIKeyPermission
-from apps.harness.presenters import session_to_out, session_to_out_with_unread
+from apps.harness.contracts.steering import SteerEntry
+from apps.harness.execution.service import HarnessFacade
+from apps.harness.models.sessions import HarnessSession
+from apps.harness.presenters import session_to_out
 from apps.harness.schemas import (
     HarnessForkIn,
     HarnessMessageEditIn,
@@ -24,17 +28,21 @@ from apps.harness.schemas import (
 from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.settings import SessionSettingsService
-from apps.organizations.services import OrganizationService
-from common.api_errors import api_key_permission_denied
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.request_context import get_organization_id
 
 from . import common
+from .common import Answer
 
 session_router = Router(tags=["harness"])
 
+_RUN = APIKeyPermission.HARNESS_RUN
 
-def _steer_to_out(entry) -> HarnessSteerOut:
+#: Errors a run request answers (403, 404, 409, 400) instead of raising.
+_RUN_ERRORS = (AuthenticationError, NotFoundError, ConflictError, ValueError, KeyError)
+
+
+def _steer_to_out(entry: SteerEntry) -> HarnessSteerOut:
     """Map a :class:`SteerEntry` to its response schema."""
     return HarnessSteerOut(
         id=uuid.UUID(entry.id), content=entry.content, created_at=entry.created_at
@@ -46,31 +54,79 @@ def _steer_to_out(entry) -> HarnessSteerOut:
     response={200: list[HarnessSessionOut], 403: dict, 404: dict},
     summary="List harness sessions for a workspace",
 )
-def list_harness_sessions(request: HttpRequest, workspace_id: uuid.UUID):
+def list_harness_sessions(
+    request: HttpRequest, workspace_id: uuid.UUID
+) -> Answer[list[HarnessSessionOut]]:
     """Return all harness sessions of a workspace (owner-scoped)."""
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_READ):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_READ.value)
+    if denied := common.scope_denied(request, APIKeyPermission.HARNESS_READ):
+        return denied
     org_id = get_organization_id(request)
     try:
-        common.owned_workspace(request, org_id, workspace_id)
-        conversations = ConversationService()
-        sessions = conversations.list_sessions(workspace_id)
-        unread_map = conversations.unread_for_sessions(sessions)
-        attention_map = conversations.attention_for_sessions(sessions)
-        return Status(
-            200,
-            [
-                session_to_out(
-                    session,
-                    unread=unread_map.get(session.id, False),
-                    manual_unread=session.manual_unread_at is not None,
-                    attention=attention_map.get(session.id),
-                )
-                for session in sessions
-            ],
-        )
+        common.owned_workspace_id(request, org_id, workspace_id)
+        return Status(200, _workspace_sessions(workspace_id))
     except NotFoundError as exc:
-        return Status(404, {"detail": exc.message, "code": exc.code})
+        return common.error_answer(exc)
+
+
+def _workspace_sessions(workspace_id: uuid.UUID) -> list[HarnessSessionOut]:
+    """Map every session of a workspace with its unread and attention flags."""
+    conversations = ConversationService()
+    sessions = conversations.list_sessions(workspace_id)
+    unread_map = conversations.unread_for_sessions(sessions)
+    attention_map = conversations.attention_for_sessions(sessions)
+    return [
+        session_to_out(
+            session,
+            unread=unread_map.get(session.id, False),
+            manual_unread=session.manual_unread_at is not None,
+            attention=attention_map.get(session.id),
+        )
+        for session in sessions
+    ]
+
+
+def _create_session(
+    request: HttpRequest,
+    service: HarnessFacade,
+    payload: HarnessSessionCreateIn,
+    workspace_id: uuid.UUID,
+) -> HarnessSession:
+    """Create the session row of a new chat in an owned workspace."""
+    org_id = get_organization_id(request)
+    return service.create_session(
+        workspace_id=common.owned_workspace_id(request, org_id, workspace_id),
+        organization_id=org_id,
+        prompt=payload.prompt,
+        agent_name=payload.agent_name or "build",
+        harness_id=payload.harness_id,
+        connection_id=payload.connection_id,
+        mode=payload.mode or "build",
+        model=payload.model or "",
+        reasoning_effort=payload.reasoning_effort or "",
+        skill_ids=payload.skill_ids or [],
+        user_id=authenticated_user(request).id,
+    )
+
+
+async def _start_first_run(
+    request: HttpRequest,
+    service: HarnessFacade,
+    session: HarnessSession,
+    payload: HarnessSessionCreateIn,
+) -> None:
+    """Start a new chat's first run; a refused run leaves no empty chat behind."""
+    try:
+        await service.start_run(
+            session,
+            payload.prompt,
+            organization_id=get_organization_id(request),
+            workspace_id=str(session.workspace_id),
+            user_id=authenticated_user(request).id,
+            skill_ids=payload.skill_ids or [],
+        )
+    except Exception:
+        await ConversationService().discard_empty_chat(session)
+        raise
 
 
 @session_router.post(
@@ -86,60 +142,57 @@ def list_harness_sessions(request: HttpRequest, workspace_id: uuid.UUID):
 )
 async def create_harness_session(
     request: HttpRequest, workspace_id: uuid.UUID, payload: HarnessSessionCreateIn
-):
+) -> Answer[HarnessSessionOut]:
     """Create a session and dispatch the first prompt as a background run."""
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
-    from asgiref.sync import sync_to_async
-
-    org_id = get_organization_id(request)
+    if denied := common.scope_denied(request, _RUN):
+        return denied
     try:
-        workspace = await sync_to_async(common.owned_workspace)(
-            request, org_id, workspace_id
-        )
         service = common.resolve_harness_service()
-        session = await sync_to_async(service.create_session)(
-            workspace_id=workspace.id,
-            organization_id=org_id,
-            prompt=payload.prompt,
-            agent_name=payload.agent_name or "build",
-            harness_id=payload.harness_id,
-            connection_id=payload.connection_id,
-            mode=payload.mode or "build",
-            model=payload.model or "",
-            reasoning_effort=payload.reasoning_effort or "",
-            skill_ids=payload.skill_ids or [],
-            user_id=request.user.id,
+        session = await sync_to_async(_create_session)(
+            request, service, payload, workspace_id
         )
-        try:
-            await service.start_run(
-                session,
-                payload.prompt,
-                organization_id=org_id,
-                workspace_id=str(workspace.id),
-                user_id=request.user.id,
-                skill_ids=payload.skill_ids or [],
-            )
-        except Exception:
-            # No empty chat stays behind when the first run is refused.
-            await ConversationService().discard_empty_chat(session)
-            raise
-        fresh = await sync_to_async(ConversationService().get_session)(session.id)
-        return Status(
-            201,
-            await sync_to_async(session_to_out_with_unread)(
-                ConversationService(), fresh
-            ),
-        )
+        await _start_first_run(request, service, session, payload)
+        return Status(201, await sync_to_async(common.fresh_session_out)(session.id))
     except AuthenticationError as exc:
         status = 403 if exc.code == "authentication_error" else 401
         return Status(status, {"detail": exc.message, "code": exc.code})
-    except NotFoundError as exc:
-        return Status(404, {"detail": exc.message, "code": exc.code})
-    except ConflictError as exc:
-        return Status(409, {"detail": exc.message, "code": exc.code})
-    except (ValueError, KeyError) as exc:
-        return Status(400, {"detail": str(exc), "code": "validation_error"})
+    except (NotFoundError, ConflictError, ValueError, KeyError) as exc:
+        return common.error_answer(exc)
+
+
+def _apply_run_settings(
+    session: HarnessSession, payload: HarnessMessageIn
+) -> HarnessSession:
+    """Switch mode, model and effort of an idle session before its next run."""
+    settings = SessionSettingsService()
+    if payload.mode and payload.mode.strip():
+        session = settings.set_mode(session.id, payload.mode)
+    if payload.model and payload.model.strip():
+        session = settings.set_model(session.id, payload.model)
+    if payload.reasoning_effort and payload.reasoning_effort.strip():
+        session = settings.set_reasoning_effort(session.id, payload.reasoning_effort)
+    return session
+
+
+async def _send_message(
+    service: HarnessFacade,
+    session: HarnessSession,
+    payload: HarnessMessageIn,
+    caller: common.Member,
+) -> HarnessSessionOut:
+    """Start a follow-up run (settings switch only while idle)."""
+    SessionAccessService.require_user_promptable(session.parent_id)
+    if not await sync_to_async(service.is_running)(session.id):
+        session = await sync_to_async(_apply_run_settings)(session, payload)
+    await service.start_run(
+        session,
+        payload.prompt,
+        organization_id=caller.org_id,
+        workspace_id=str(session.workspace_id),
+        user_id=caller.user.id,
+        skill_ids=payload.skill_ids if payload.skill_ids else None,
+    )
+    return await sync_to_async(common.fresh_session_out)(session.id)
 
 
 @session_router.post(
@@ -156,67 +209,32 @@ async def create_harness_session(
 )
 async def send_harness_message(
     request: HttpRequest, session_id: uuid.UUID, payload: HarnessMessageIn
-):
+) -> Answer[HarnessSessionOut]:
     """Start a follow-up run on an idle session (409 when busy)."""
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
-    from asgiref.sync import sync_to_async
-
-    org_id = get_organization_id(request)
-    org_service = OrganizationService()
-    await sync_to_async(org_service.require_membership)(request.user, org_id)
+    if denied := common.scope_denied(request, _RUN):
+        return denied
+    caller = await sync_to_async(common.member)(request)
     try:
         service = common.resolve_harness_service()
-        session = await sync_to_async(ConversationService().get_session)(session_id)
-        await sync_to_async(common.owned_workspace)(
-            request, org_id, session.workspace_id
+        session = await sync_to_async(common.owned_session)(
+            request, caller.org_id, session_id
         )
-        try:
-            SessionAccessService.require_external_owner(
-                engine_id=getattr(session, "harness_id", "native"),
-                owner_id=getattr(session, "created_by_id", None),
-                user_id=request.user.id,
-            )
-        except AuthenticationError as exc:
-            return Status(403, {"detail": exc.message, "code": "permission_denied"})
-        SessionAccessService.require_user_promptable(session.parent_id)
-        if not await sync_to_async(service.is_running)(session.id):
-            settings = SessionSettingsService()
-            if payload.mode and payload.mode.strip():
-                session = await sync_to_async(settings.set_mode)(
-                    session.id, payload.mode
-                )
-            if payload.model and payload.model.strip():
-                session = await sync_to_async(settings.set_model)(
-                    session.id, payload.model
-                )
-            if payload.reasoning_effort and payload.reasoning_effort.strip():
-                session = await sync_to_async(settings.set_reasoning_effort)(
-                    session.id, payload.reasoning_effort
-                )
-        await service.start_run(
-            session,
-            payload.prompt,
-            organization_id=org_id,
-            workspace_id=str(session.workspace_id),
-            user_id=request.user.id,
-            skill_ids=payload.skill_ids if payload.skill_ids else None,
-        )
-        fresh = await sync_to_async(ConversationService().get_session)(session.id)
-        return Status(
-            202,
-            await sync_to_async(session_to_out_with_unread)(
-                ConversationService(), fresh
-            ),
-        )
-    except AuthenticationError as exc:
-        return Status(403, {"detail": exc.message, "code": exc.code})
-    except NotFoundError as exc:
-        return Status(404, {"detail": exc.message, "code": exc.code})
-    except ConflictError as exc:
-        return Status(409, {"detail": exc.message, "code": exc.code})
-    except (ValueError, KeyError) as exc:
-        return Status(400, {"detail": str(exc), "code": "validation_error"})
+        if denied := common.owner_denied(session, caller.user):
+            return denied
+        return Status(202, await _send_message(service, session, payload, caller))
+    except _RUN_ERRORS as exc:
+        return common.error_answer(exc)
+
+
+async def _owned_engine_session(
+    request: HttpRequest, caller: common.Member, session_id: uuid.UUID
+) -> HarnessSession:
+    """Return an owned session whose engine the caller may drive."""
+    session = await sync_to_async(common.owned_session)(
+        request, caller.org_id, session_id
+    )
+    common.require_session_owner(session, caller.user)
+    return session
 
 
 @session_router.post(
@@ -226,42 +244,23 @@ async def send_harness_message(
 )
 async def steer_harness_session(
     request: HttpRequest, session_id: uuid.UUID, payload: HarnessSteerIn
-):
+) -> Answer[HarnessSteerOut]:
     """Queue a message the active run picks up at its next step boundary.
 
     Answers 409 ``no_active_run`` when the run already ended; clients then
     send the message as a regular prompt. A message still queued when the
     run settles automatically starts a follow-up run.
     """
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
-    from asgiref.sync import sync_to_async
-
-    org_id = get_organization_id(request)
-    await sync_to_async(OrganizationService().require_membership)(request.user, org_id)
+    if denied := common.scope_denied(request, _RUN):
+        return denied
+    caller = await sync_to_async(common.member)(request)
     try:
         service = common.resolve_harness_service()
-        session = await sync_to_async(ConversationService().get_session)(session_id)
-        await sync_to_async(common.owned_workspace)(
-            request, org_id, session.workspace_id
-        )
-        SessionAccessService.require_external_owner(
-            engine_id=getattr(session, "harness_id", "native"),
-            owner_id=getattr(session, "created_by_id", None),
-            user_id=request.user.id,
-        )
-        entry = await service.steer_run(
-            session, payload.prompt, user_id=request.user.id
-        )
-        return Status(202, _steer_to_out(entry))
-    except AuthenticationError as exc:
-        return Status(403, {"detail": exc.message, "code": exc.code})
-    except NotFoundError as exc:
-        return Status(404, {"detail": exc.message, "code": exc.code})
-    except ConflictError as exc:
-        return Status(409, {"detail": exc.message, "code": exc.code})
-    except (ValueError, KeyError) as exc:
-        return Status(400, {"detail": str(exc), "code": "validation_error"})
+        session = await _owned_engine_session(request, caller, session_id)
+        entry = await service.steer_run(session, payload.prompt, user_id=caller.user.id)
+    except _RUN_ERRORS as exc:
+        return common.error_answer(exc)
+    return Status(202, _steer_to_out(entry))
 
 
 @session_router.delete(
@@ -271,31 +270,18 @@ async def steer_harness_session(
 )
 async def withdraw_harness_steer(
     request: HttpRequest, session_id: uuid.UUID, steer_id: uuid.UUID
-):
+) -> Answer[HarnessSteerOut]:
     """Remove a queued message; 404 ``not_found`` once the run consumed it."""
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
-    from asgiref.sync import sync_to_async
-
-    org_id = get_organization_id(request)
-    await sync_to_async(OrganizationService().require_membership)(request.user, org_id)
+    if denied := common.scope_denied(request, _RUN):
+        return denied
+    caller = await sync_to_async(common.member)(request)
     try:
         service = common.resolve_harness_service()
-        session = await sync_to_async(ConversationService().get_session)(session_id)
-        await sync_to_async(common.owned_workspace)(
-            request, org_id, session.workspace_id
-        )
-        SessionAccessService.require_external_owner(
-            engine_id=getattr(session, "harness_id", "native"),
-            owner_id=getattr(session, "created_by_id", None),
-            user_id=request.user.id,
-        )
+        session = await _owned_engine_session(request, caller, session_id)
         entry = await service.withdraw_steer(session, str(steer_id))
-        return Status(200, _steer_to_out(entry))
-    except AuthenticationError as exc:
-        return Status(403, {"detail": exc.message, "code": exc.code})
-    except NotFoundError as exc:
-        return Status(404, {"detail": exc.message, "code": exc.code})
+    except (AuthenticationError, NotFoundError) as exc:
+        return common.error_answer(exc)
+    return Status(200, _steer_to_out(entry))
 
 
 @session_router.post(
@@ -305,28 +291,44 @@ async def withdraw_harness_steer(
 )
 async def fork_harness_session(
     request: HttpRequest, session_id: uuid.UUID, payload: HarnessForkIn
-):
+) -> Answer[HarnessSessionOut]:
     """Fork a session through the selected assistant answer."""
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
-    from asgiref.sync import sync_to_async
-
-    org_id = get_organization_id(request)
-    org_service = OrganizationService()
-    await sync_to_async(org_service.require_membership)(request.user, org_id)
+    if denied := common.scope_denied(request, _RUN):
+        return denied
+    caller = await sync_to_async(common.member)(request)
     try:
-        service = ConversationService()
-        session = await sync_to_async(service.get_session)(session_id)
-        await sync_to_async(common.owned_workspace)(
-            request, org_id, session.workspace_id
+        session = await sync_to_async(common.owned_session)(
+            request, caller.org_id, session_id
         )
-        forked = await service.fork_session(session.id, payload.message_id)
-        out = await sync_to_async(session_to_out_with_unread)(service, forked)
-        return Status(201, out)
-    except NotFoundError as exc:
-        return Status(404, {"detail": exc.message, "code": exc.code})
-    except (ValueError, KeyError) as exc:
-        return Status(400, {"detail": str(exc), "code": "validation_error"})
+        forked = await ConversationService().fork_session(
+            session.id, payload.message_id
+        )
+        return Status(201, await sync_to_async(common.session_out)(forked))
+    except (NotFoundError, ValueError, KeyError) as exc:
+        return common.error_answer(exc)
+
+
+async def _edit_message(
+    service: HarnessFacade,
+    session: HarnessSession,
+    message_id: uuid.UUID,
+    payload: HarnessMessageEditIn,
+    caller: common.Member,
+) -> HarnessSessionOut:
+    """Edit a user message and rerun the session from there."""
+    await service.edit_user_message(
+        session.id,
+        message_id=message_id,
+        prompt=payload.prompt,
+        mode=common.non_empty(payload.mode),
+        model=common.non_empty(payload.model),
+        reasoning_effort=common.non_empty(payload.reasoning_effort),
+        skill_ids=payload.skill_ids if payload.skill_ids else None,
+        organization_id=caller.org_id,
+        workspace_id=str(session.workspace_id),
+        user_id=caller.user.id,
+    )
+    return await sync_to_async(common.fresh_session_out)(session.id)
 
 
 @session_router.post(
@@ -346,56 +348,33 @@ async def edit_harness_message(
     session_id: uuid.UUID,
     message_id: uuid.UUID,
     payload: HarnessMessageEditIn,
-):
+) -> Answer[HarnessSessionOut]:
     """Edit a user message, drop the suffix, and start a rerun (409 busy)."""
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
-    from asgiref.sync import sync_to_async
-
-    org_id = get_organization_id(request)
-    org_service = OrganizationService()
-    await sync_to_async(org_service.require_membership)(request.user, org_id)
+    if denied := common.scope_denied(request, _RUN):
+        return denied
+    caller = await sync_to_async(common.member)(request)
     try:
         service = common.resolve_harness_service()
-        session = await sync_to_async(ConversationService().get_session)(session_id)
-        await sync_to_async(common.owned_workspace)(
-            request, org_id, session.workspace_id
+        session = await sync_to_async(common.owned_session)(
+            request, caller.org_id, session_id
         )
-        try:
-            SessionAccessService.require_external_owner(
-                engine_id=getattr(session, "harness_id", "native"),
-                owner_id=getattr(session, "created_by_id", None),
-                user_id=request.user.id,
-            )
-        except AuthenticationError as exc:
-            return Status(403, {"detail": exc.message, "code": "permission_denied"})
-        await service.edit_user_message(
-            session.id,
-            message_id=message_id,
-            prompt=payload.prompt,
-            mode=common.non_empty(payload.mode),
-            model=common.non_empty(payload.model),
-            reasoning_effort=common.non_empty(payload.reasoning_effort),
-            skill_ids=payload.skill_ids if payload.skill_ids else None,
-            organization_id=org_id,
-            workspace_id=str(session.workspace_id),
-            user_id=request.user.id,
-        )
-        fresh = await sync_to_async(ConversationService().get_session)(session.id)
+        if denied := common.owner_denied(session, caller.user):
+            return denied
         return Status(
-            202,
-            await sync_to_async(session_to_out_with_unread)(
-                ConversationService(), fresh
-            ),
+            202, await _edit_message(service, session, message_id, payload, caller)
         )
-    except AuthenticationError as exc:
-        return Status(403, {"detail": exc.message, "code": exc.code})
-    except NotFoundError as exc:
-        return Status(404, {"detail": exc.message, "code": exc.code})
-    except ConflictError as exc:
-        return Status(409, {"detail": exc.message, "code": exc.code})
-    except (ValueError, KeyError) as exc:
-        return Status(400, {"detail": str(exc), "code": "validation_error"})
+    except _RUN_ERRORS as exc:
+        return common.error_answer(exc)
+
+
+def _rename(
+    request: HttpRequest, caller: common.Member, session_id: uuid.UUID, title: str
+) -> HarnessSessionOut:
+    """Rename an owned session."""
+    session = common.owned_session(request, caller.org_id, session_id)
+    if not (title or "").strip():
+        raise ValueError("title must not be empty")
+    return common.session_out(SessionSettingsService().update_title(session.id, title))
 
 
 @session_router.patch(
@@ -405,35 +384,16 @@ async def edit_harness_message(
 )
 async def patch_harness_session(
     request: HttpRequest, session_id: uuid.UUID, payload: HarnessSessionPatchIn
-):
+) -> Answer[HarnessSessionOut]:
     """Rename a harness session (owner-scoped)."""
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
-    from asgiref.sync import sync_to_async
-
-    org_id = get_organization_id(request)
-    org_service = OrganizationService()
-    await sync_to_async(org_service.require_membership)(request.user, org_id)
+    if denied := common.scope_denied(request, _RUN):
+        return denied
+    caller = await sync_to_async(common.member)(request)
     try:
-        session = await sync_to_async(ConversationService().get_session)(session_id)
-        await sync_to_async(common.owned_workspace)(
-            request, org_id, session.workspace_id
-        )
-        if not (payload.title or "").strip():
-            raise ValueError("title must not be empty")
-        updated = await sync_to_async(SessionSettingsService().update_title)(
-            session.id, payload.title
-        )
-        return Status(
-            200,
-            await sync_to_async(session_to_out_with_unread)(
-                ConversationService(), updated
-            ),
-        )
-    except NotFoundError as exc:
-        return Status(404, {"detail": exc.message, "code": exc.code})
-    except (ValueError, KeyError) as exc:
-        return Status(400, {"detail": str(exc), "code": "validation_error"})
+        out = await sync_to_async(_rename)(request, caller, session_id, payload.title)
+    except (NotFoundError, ValueError, KeyError) as exc:
+        return common.error_answer(exc)
+    return Status(200, out)
 
 
 @session_router.delete(
@@ -441,27 +401,31 @@ async def patch_harness_session(
     response={204: None, 403: dict, 404: dict, 409: dict},
     summary="Delete a harness session",
 )
-async def delete_harness_session(request: HttpRequest, session_id: uuid.UUID):
+async def delete_harness_session(
+    request: HttpRequest, session_id: uuid.UUID
+) -> Answer[None]:
     """Delete a session, aborting any active run first (owner-scoped)."""
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
-    from asgiref.sync import sync_to_async
-
-    org_id = get_organization_id(request)
-    org_service = OrganizationService()
-    await sync_to_async(org_service.require_membership)(request.user, org_id)
+    if denied := common.scope_denied(request, _RUN):
+        return denied
+    caller = await sync_to_async(common.member)(request)
     try:
         service = common.resolve_harness_service()
-        session = await sync_to_async(ConversationService().get_session)(session_id)
-        await sync_to_async(common.owned_workspace)(
-            request, org_id, session.workspace_id
+        session = await sync_to_async(common.owned_session)(
+            request, caller.org_id, session_id
         )
         await service.delete_session(session.id)
-        return Status(204, None)
-    except NotFoundError as exc:
-        return Status(404, {"detail": exc.message, "code": exc.code})
-    except ConflictError as exc:
-        return Status(409, {"detail": exc.message, "code": exc.code})
+    except (NotFoundError, ConflictError) as exc:
+        return common.error_answer(exc)
+    return Status(204, None)
+
+
+def _switch_mode(
+    service: HarnessFacade, session: HarnessSession, mode: str
+) -> HarnessSessionOut:
+    """Switch the mode of an idle session (409 while a run is active)."""
+    if service.is_running(session.id):
+        raise ConflictError(f"Harness session '{session.id}' already has an active run")
+    return common.session_out(SessionSettingsService().set_mode(session.id, mode))
 
 
 @session_router.patch(
@@ -471,40 +435,20 @@ async def delete_harness_session(request: HttpRequest, session_id: uuid.UUID):
 )
 async def set_harness_session_mode(
     request: HttpRequest, session_id: uuid.UUID, payload: HarnessModeIn
-):
+) -> Answer[HarnessSessionOut]:
     """Switch mode on an idle session (409 when a run is active)."""
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
-    from asgiref.sync import sync_to_async
-
-    org_id = get_organization_id(request)
-    org_service = OrganizationService()
-    await sync_to_async(org_service.require_membership)(request.user, org_id)
+    if denied := common.scope_denied(request, _RUN):
+        return denied
+    caller = await sync_to_async(common.member)(request)
     try:
         service = common.resolve_harness_service()
-        session = await sync_to_async(ConversationService().get_session)(session_id)
-        await sync_to_async(common.owned_workspace)(
-            request, org_id, session.workspace_id
+        session = await sync_to_async(common.owned_session)(
+            request, caller.org_id, session_id
         )
-        if await sync_to_async(service.is_running)(session.id):
-            raise ConflictError(
-                f"Harness session '{session.id}' already has an active run"
-            )
-        updated = await sync_to_async(SessionSettingsService().set_mode)(
-            session.id, payload.mode
-        )
-        return Status(
-            200,
-            await sync_to_async(session_to_out_with_unread)(
-                ConversationService(), updated
-            ),
-        )
-    except NotFoundError as exc:
-        return Status(404, {"detail": exc.message, "code": exc.code})
-    except ConflictError as exc:
-        return Status(409, {"detail": exc.message, "code": exc.code})
-    except (ValueError, KeyError) as exc:
-        return Status(400, {"detail": str(exc), "code": "validation_error"})
+        out = await sync_to_async(_switch_mode)(service, session, payload.mode)
+    except (NotFoundError, ConflictError, ValueError, KeyError) as exc:
+        return common.error_answer(exc)
+    return Status(200, out)
 
 
 @session_router.post(
@@ -512,29 +456,19 @@ async def set_harness_session_mode(
     response={200: HarnessSessionOut, 403: dict, 404: dict, 409: dict},
     summary="Abort the active run of a harness session",
 )
-async def abort_harness_session(request: HttpRequest, session_id: uuid.UUID):
+async def abort_harness_session(
+    request: HttpRequest, session_id: uuid.UUID
+) -> Answer[HarnessSessionOut]:
     """Cancel the active run task and mark message/parts aborted."""
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
-    from asgiref.sync import sync_to_async
-
-    org_id = get_organization_id(request)
-    org_service = OrganizationService()
-    await sync_to_async(org_service.require_membership)(request.user, org_id)
+    if denied := common.scope_denied(request, _RUN):
+        return denied
+    caller = await sync_to_async(common.member)(request)
     try:
         service = common.resolve_harness_service()
-        session = await sync_to_async(ConversationService().get_session)(session_id)
-        await sync_to_async(common.owned_workspace)(
-            request, org_id, session.workspace_id
+        session = await sync_to_async(common.owned_session)(
+            request, caller.org_id, session_id
         )
         aborted = await service.abort_run(session.id)
-        return Status(
-            200,
-            await sync_to_async(session_to_out_with_unread)(
-                ConversationService(), aborted
-            ),
-        )
-    except NotFoundError as exc:
-        return Status(404, {"detail": exc.message, "code": exc.code})
-    except ConflictError as exc:
-        return Status(409, {"detail": exc.message, "code": exc.code})
+        return Status(200, await sync_to_async(common.session_out)(aborted))
+    except (NotFoundError, ConflictError) as exc:
+        return common.error_answer(exc)

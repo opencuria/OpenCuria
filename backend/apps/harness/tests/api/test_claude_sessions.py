@@ -403,8 +403,8 @@ async def test_rest_claude_gate_resolution_is_restricted_to_session_owner(
     monkeypatch.setattr(data["service"].interactions, resolver_name, resolver)
     monkeypatch.setattr(
         harness_api,
-        "owned_workspace",
-        lambda _request, _org_id, _workspace_id: data["owned"],
+        "owned_workspace_id",
+        lambda _request, _org_id, _workspace_id: data["owned"].id,
     )
     gate_id = uuid.uuid4()
     response = await data["client"].post(

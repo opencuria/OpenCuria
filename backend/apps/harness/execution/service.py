@@ -17,12 +17,15 @@ from apps.harness.execution.commands import RemoteHarnessService
 from apps.harness.services import HarnessService
 from apps.runners.services.composition import get_runner_service
 
+#: What adapters drive: the live service or the API process's remote facade.
+HarnessFacade = HarnessService | RemoteHarnessService
+
 
 @dataclass
 class _ProcessService:
     """The harness service installed in this process (None until first use)."""
 
-    service: HarnessService | RemoteHarnessService | None = None
+    service: HarnessFacade | None = None
 
 
 _process = _ProcessService()
@@ -51,7 +54,7 @@ def create_default_harness_service() -> HarnessService:
     )
 
 
-def get_harness_service() -> HarnessService | RemoteHarnessService:
+def get_harness_service() -> HarnessFacade:
     """Resolve API command submission or the explicitly installed execution owner."""
     if _process.service is None:
         _process.service = RemoteHarnessService(create_default_harness_service())

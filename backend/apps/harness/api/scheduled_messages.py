@@ -3,45 +3,72 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 
+from asgiref.sync import sync_to_async
 from django.http import HttpRequest
 from ninja import Router, Status
 
-from apps.accounts.api_auth import check_api_key_permission
+from apps.accounts.api_auth import authenticated_user
 from apps.accounts.models import APIKeyPermission
-from apps.harness.presenters import session_to_out_with_unread
+from apps.harness.models.scheduled_messages import HarnessScheduledMessage
+from apps.harness.models.sessions import HarnessSession
+from apps.harness.scheduled_messages.service import (
+    ScheduledMessageService,
+    scheduled_message_payload,
+)
 from apps.harness.schemas import (
     HarnessScheduledMessageIn,
     HarnessScheduledMessageOut,
     HarnessScheduledMessagePatchIn,
     HarnessSessionOut,
 )
-from apps.harness.sessions.access import SessionAccessService
-from apps.harness.sessions.conversations import ConversationService
-from apps.organizations.services import OrganizationService
-from common.api_errors import api_key_permission_denied
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
-from common.request_context import get_organization_id
+from common.generated.realtime_frontend import (
+    HarnessScheduledMessage as ScheduledMessagePayload,
+)
 
 from . import common
+from .common import Answer
 
 scheduled_message_router = Router(tags=["harness"])
 
+_RUN = APIKeyPermission.HARNESS_RUN
 
-async def _scheduling_session(request: HttpRequest, session_id: uuid.UUID):
+#: Errors a scheduling request answers (403, 404, 409, 400) instead of raising.
+_SCHEDULE_ERRORS = (
+    AuthenticationError,
+    NotFoundError,
+    ConflictError,
+    ValueError,
+    KeyError,
+)
+
+#: One scheduled-message change: the service call that returns the changed row.
+_Change = Callable[[ScheduledMessageService, HarnessSession], HarnessScheduledMessage]
+
+
+async def _scheduling_session(
+    request: HttpRequest, session_id: uuid.UUID
+) -> HarnessSession:
     """Return an owned session whose scheduled messages the caller may manage."""
-    from asgiref.sync import sync_to_async
-
-    org_id = get_organization_id(request)
-    await sync_to_async(OrganizationService().require_membership)(request.user, org_id)
-    session = await sync_to_async(ConversationService().get_session)(session_id)
-    await sync_to_async(common.owned_workspace)(request, org_id, session.workspace_id)
-    SessionAccessService.require_external_owner(
-        engine_id=getattr(session, "harness_id", "native"),
-        owner_id=getattr(session, "created_by_id", None),
-        user_id=request.user.id,
+    caller = await sync_to_async(common.member)(request)
+    session = await sync_to_async(common.owned_session)(
+        request, caller.org_id, session_id
     )
+    common.require_session_owner(session, caller.user)
     return session
+
+
+async def _change(
+    request: HttpRequest, session_id: uuid.UUID, change: _Change
+) -> ScheduledMessagePayload:
+    """Apply one change to a session's scheduled messages and publish them."""
+    session = await _scheduling_session(request, session_id)
+    service = common.scheduled_message_service()
+    row = await sync_to_async(change)(service, session)
+    await service.publish(session.id)
+    return scheduled_message_payload(row)
 
 
 @scheduled_message_router.post(
@@ -57,24 +84,21 @@ async def _scheduling_session(request: HttpRequest, session_id: uuid.UUID):
 )
 async def schedule_harness_message(
     request: HttpRequest, session_id: uuid.UUID, payload: HarnessScheduledMessageIn
-):
+) -> Answer[ScheduledMessagePayload]:
     """Store a message the server sends at ``send_at``.
 
     At that time it starts a turn like ``/message``, or steers the running turn
     like ``/steer`` while the agent is working.
     """
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
-    from asgiref.sync import sync_to_async
+    if denied := common.scope_denied(request, _RUN):
+        return denied
 
-    from apps.harness.scheduled_messages.service import scheduled_message_payload
-
-    try:
-        session = await _scheduling_session(request, session_id)
-        service = common.scheduled_message_service()
-        row = await sync_to_async(service.create)(
+    def create(
+        service: ScheduledMessageService, session: HarnessSession
+    ) -> HarnessScheduledMessage:
+        return service.create(
             session,
-            user_id=request.user.id,
+            user_id=authenticated_user(request).id,
             prompt=payload.prompt,
             send_at=payload.send_at,
             mode=payload.mode,
@@ -82,16 +106,11 @@ async def schedule_harness_message(
             reasoning_effort=payload.reasoning_effort,
             skill_ids=payload.skill_ids,
         )
-        await service.publish(session.id)
-        return Status(201, scheduled_message_payload(row))
-    except AuthenticationError as exc:
-        return Status(403, {"detail": exc.message, "code": exc.code})
-    except NotFoundError as exc:
-        return Status(404, {"detail": exc.message, "code": exc.code})
-    except ConflictError as exc:
-        return Status(409, {"detail": exc.message, "code": exc.code})
-    except (ValueError, KeyError) as exc:
-        return Status(400, {"detail": str(exc), "code": "validation_error"})
+
+    try:
+        return Status(201, await _change(request, session_id, create))
+    except _SCHEDULE_ERRORS as exc:
+        return common.error_answer(exc)
 
 
 @scheduled_message_router.patch(
@@ -110,30 +129,20 @@ async def reschedule_harness_message(
     session_id: uuid.UUID,
     message_id: uuid.UUID,
     payload: HarnessScheduledMessagePatchIn,
-):
+) -> Answer[ScheduledMessagePayload]:
     """Change ``send_at``; a failed message becomes pending again."""
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
-    from asgiref.sync import sync_to_async
+    if denied := common.scope_denied(request, _RUN):
+        return denied
 
-    from apps.harness.scheduled_messages.service import scheduled_message_payload
+    def reschedule(
+        service: ScheduledMessageService, session: HarnessSession
+    ) -> HarnessScheduledMessage:
+        return service.reschedule(session, message_id, send_at=payload.send_at)
 
     try:
-        session = await _scheduling_session(request, session_id)
-        service = common.scheduled_message_service()
-        row = await sync_to_async(service.reschedule)(
-            session, message_id, send_at=payload.send_at
-        )
-        await service.publish(session.id)
-        return Status(200, scheduled_message_payload(row))
-    except AuthenticationError as exc:
-        return Status(403, {"detail": exc.message, "code": exc.code})
-    except NotFoundError as exc:
-        return Status(404, {"detail": exc.message, "code": exc.code})
-    except ConflictError as exc:
-        return Status(409, {"detail": exc.message, "code": exc.code})
-    except (ValueError, KeyError) as exc:
-        return Status(400, {"detail": str(exc), "code": "validation_error"})
+        return Status(200, await _change(request, session_id, reschedule))
+    except _SCHEDULE_ERRORS as exc:
+        return common.error_answer(exc)
 
 
 @scheduled_message_router.delete(
@@ -143,26 +152,20 @@ async def reschedule_harness_message(
 )
 async def withdraw_harness_scheduled_message(
     request: HttpRequest, session_id: uuid.UUID, message_id: uuid.UUID
-):
+) -> Answer[ScheduledMessagePayload]:
     """Delete the message and return it, e.g. to edit it in the composer."""
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
-    from asgiref.sync import sync_to_async
+    if denied := common.scope_denied(request, _RUN):
+        return denied
 
-    from apps.harness.scheduled_messages.service import scheduled_message_payload
+    def withdraw(
+        service: ScheduledMessageService, session: HarnessSession
+    ) -> HarnessScheduledMessage:
+        return service.withdraw(session, message_id)
 
     try:
-        session = await _scheduling_session(request, session_id)
-        service = common.scheduled_message_service()
-        row = await sync_to_async(service.withdraw)(session, message_id)
-        await service.publish(session.id)
-        return Status(200, scheduled_message_payload(row))
-    except AuthenticationError as exc:
-        return Status(403, {"detail": exc.message, "code": exc.code})
-    except NotFoundError as exc:
-        return Status(404, {"detail": exc.message, "code": exc.code})
-    except ConflictError as exc:
-        return Status(409, {"detail": exc.message, "code": exc.code})
+        return Status(200, await _change(request, session_id, withdraw))
+    except (AuthenticationError, NotFoundError, ConflictError) as exc:
+        return common.error_answer(exc)
 
 
 @scheduled_message_router.post(
@@ -178,33 +181,19 @@ async def withdraw_harness_scheduled_message(
 )
 async def send_harness_scheduled_message(
     request: HttpRequest, session_id: uuid.UUID, message_id: uuid.UUID
-):
+) -> Answer[HarnessSessionOut]:
     """Deliver the message immediately, exactly as at its scheduled time.
 
     A failed delivery keeps the message with its reason and answers with the
     error, so the client can show it next to the message.
     """
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
-    from asgiref.sync import sync_to_async
-
+    if denied := common.scope_denied(request, _RUN):
+        return denied
     try:
         session = await _scheduling_session(request, session_id)
         await common.scheduled_message_service().send_now(
             session, message_id, harness=common.resolve_harness_service()
         )
-        fresh = await sync_to_async(ConversationService().get_session)(session.id)
-        return Status(
-            202,
-            await sync_to_async(session_to_out_with_unread)(
-                ConversationService(), fresh
-            ),
-        )
-    except AuthenticationError as exc:
-        return Status(403, {"detail": exc.message, "code": exc.code})
-    except NotFoundError as exc:
-        return Status(404, {"detail": exc.message, "code": exc.code})
-    except ConflictError as exc:
-        return Status(409, {"detail": exc.message, "code": exc.code})
-    except (ValueError, KeyError) as exc:
-        return Status(400, {"detail": str(exc), "code": "validation_error"})
+        return Status(202, await sync_to_async(common.fresh_session_out)(session.id))
+    except _SCHEDULE_ERRORS as exc:
+        return common.error_answer(exc)

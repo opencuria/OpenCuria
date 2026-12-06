@@ -6,7 +6,7 @@ Pure mapping for the REST and MCP adapters: no business rules, no ORM queries.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -25,6 +25,7 @@ from apps.harness.schemas import (
     ProviderConfigOut,
 )
 from apps.harness.sessions.conversations import NO_ATTENTION, SessionAttention
+from common.generated import realtime_frontend as frontend_events
 
 if TYPE_CHECKING:
     from apps.harness.agent_settings.service import ComputerUseSettings
@@ -52,7 +53,9 @@ class TimelineSources:
 
     interactions: PendingInteractionsReader
     pending_steers: Callable[[uuid.UUID], list[SteerEntry]]
-    scheduled_messages: Callable[[uuid.UUID], list[dict[str, Any]]] | None = None
+    scheduled_messages: (
+        Callable[[uuid.UUID], Sequence[frontend_events.HarnessScheduledMessage]] | None
+    ) = None
 
 
 @dataclass(frozen=True)
